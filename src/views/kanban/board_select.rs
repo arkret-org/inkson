@@ -1,5 +1,4 @@
 use super::model::*;
-use crate::views::helpers::short_protocol_id;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn select_kanban_board(
@@ -10,7 +9,7 @@ pub(super) fn select_kanban_board(
     selected_card: Cage<Option<KanbanCard>>,
     board_route_realm_id: String,
     adding_card_to: Cage<Option<String>>,
-    board_status: Cage<String>,
+    board_status: BoardStatus,
 ) {
     // Board switching is pure selection: set `selected_board` and the
     // URL, then let the `columns` `use_memo` (keyed on the selection + the op
@@ -40,12 +39,7 @@ pub(super) fn select_kanban_board(
                 *value = next;
             });
         }
-        Some(board_id) => {
-            board_status.revise(|value| {
-                let next = format!("Board selected · {}", short_protocol_id(board_id.as_str()));
-                *value = next;
-            });
-        }
+        Some(_) => board_status.revise(String::clear),
     }
     replace_kanban_board_url(
         app.clone(),

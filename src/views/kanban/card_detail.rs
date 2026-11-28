@@ -345,7 +345,7 @@ pub(super) async fn save_card_detail_edit(
     card_detail_edit_status: Cage<String>,
     selected_card: Cage<Option<KanbanCard>>,
     state_store: SharedStateStore,
-    board_status: Cage<String>,
+    board_status: BoardStatus,
 ) {
     let Some(active_account) = app.active_account.get().clone() else {
         card_detail_edit_status.revise(|value| {
@@ -718,6 +718,10 @@ pub(super) fn card_detail_draft_for_edit_scope(
     let mut draft = card_detail_draft_from_card(current);
     match edit_scope {
         CardEditScope::Summary => {
+            draft.description = description.trim().to_owned();
+            (draft, None)
+        }
+        CardEditScope::Metadata => {
             draft.title = title.trim().to_owned();
             draft.description = description.trim().to_owned();
             draft.labels = parse_card_labels(labels);
@@ -756,7 +760,7 @@ pub(super) async fn save_card_due_edit(
     due_edit_status: Cage<String>,
     selected_card: Cage<Option<KanbanCard>>,
     state_store: SharedStateStore,
-    board_status: Cage<String>,
+    board_status: BoardStatus,
 ) -> bool {
     let mut draft = card_detail_draft_from_card(&current);
     draft.due = due_value.trim().to_owned();
@@ -822,7 +826,7 @@ pub(super) async fn save_card_calendar_edit(
     card_detail_edit_status: Cage<String>,
     selected_card: Cage<Option<KanbanCard>>,
     state_store: SharedStateStore,
-    board_status: Cage<String>,
+    board_status: BoardStatus,
 ) -> bool {
     let mut draft = card_detail_draft_from_card(&current);
     draft.calendar = calendar;
@@ -913,7 +917,7 @@ pub(super) fn dispatch_calendar_rsvp(
     status: &'static str,
     occurrence: String,
     state_store: SharedStateStore,
-    board_status: Cage<String>,
+    board_status: BoardStatus,
 ) {
     if card.state != CardState::Synced {
         board_status.revise(|value| {

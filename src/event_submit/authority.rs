@@ -486,7 +486,7 @@ impl EventSubmitter {
         &self,
         mut record: arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapRecord,
     ) -> anyhow::Result<EventSubmissionProgress> {
-        let _single_writer = outbound_submit_lock().lock().await;
+        let mut writer = OutboundWriter::acquire().await;
         #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
         let _trace = OutboundWriterTrace::acquired("creator_genesis");
         let vault = self.outbound(OutboundLane::Standard)?.store().clone();
@@ -519,7 +519,7 @@ impl EventSubmitter {
         };
         let local_operation_id = submission.event_id.to_string();
         let item = self
-            .enqueue_and_drive(QueuedWrite {
+            .enqueue_and_drive(&mut writer, QueuedWrite {
                 lane: OutboundLane::Standard,
                 submission,
                 local_operation_id,

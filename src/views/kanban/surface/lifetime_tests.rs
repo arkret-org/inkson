@@ -117,7 +117,7 @@ async fn accepted_card_updates_keep_the_open_card_composer_and_save_button() {
     }]);
     let write_ready = scope.cage(true);
     let board = Board {
-        app: context,
+        app: context.clone(),
         controller,
         realm: realm.clone(),
         local_realm: realm,
@@ -130,6 +130,7 @@ async fn accepted_card_updates_keep_the_open_card_composer_and_save_button() {
         ready: scope.bond(move || write_ready.get()),
         synthesis: scope.bond(Vec::new),
         page: scope.cage(0),
+        receipts: controller::CardReceiptFeedback::new(scope, context),
     };
     app.mount(widget(move |scope| {
         board_allowed(scope, board.clone()).build(scope)

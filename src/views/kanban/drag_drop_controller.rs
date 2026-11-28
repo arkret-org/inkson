@@ -21,15 +21,32 @@ pub(super) fn reconcile_kanban_operation_submission(
     operation_id: &str,
     result: &Result<crate::models::EventSubmissionProgress, crate::transport::auth::ApiCallError>,
 ) {
-    let retained_event = store
-        .load()
+    let snapshot = store.load();
+    let row = snapshot
         .raw_operations
         .iter()
-        .find(|record| record.operation_id == operation_id)
+        .find(|record| record.operation_id == operation_id);
+    let retained_event = row
         .and_then(|record| record.payload.get("event_id").and_then(Value::as_str))
         .map(str::to_owned);
+    if result.is_err() && retained_event.is_some() {
+        // Once frozen, the durable queue owns the outcome. A late transport
+        // error cannot supersede its receipt or release the write for retry.
+        return;
+    }
     match result {
         Ok(response) => {
+            if response.status != garth::SendQueueStatus::Committed
+                && (retained_event
+                    .as_deref()
+                    .is_some_and(|id| id != response.event_id)
+                    || row
+                        .and_then(|record| record.payload.get("write_state"))
+                        .and_then(Value::as_str)
+                        .is_some_and(|state| matches!(state, "accepted" | "committed" | "synced")))
+            {
+                return;
+            }
             let exact_commit = response.commit.as_ref().is_some_and(|commit| {
                 commit.event_ref.as_str() == response.event_id
                     && retained_event.as_deref() == Some(response.event_id.as_str())
@@ -47,7 +64,12 @@ pub(super) fn reconcile_kanban_operation_submission(
                 garth::SendQueueStatus::Failed if response.commit.is_none() => {
                     ("failed", response.rejection_reason_code.clone())
                 }
-                garth::SendQueueStatus::Cancelled if response.commit.is_none() => {
+                garth::SendQueueStatus::AwaitingConfirmation if response.commit.is_none() => {
+                    ("unconfirmed", None)
+                }
+                garth::SendQueueStatus::Withdrawn | garth::SendQueueStatus::Cancelled
+                    if response.commit.is_none() =>
+                {
                     ("cancelled", None)
                 }
                 _ => (
@@ -269,7 +291,7 @@ pub(super) fn submit_kanban_operation_event(
     // R4: three-state security signal (see `kanban_plaintext_block_reason`).
     scope_security_encrypted: Option<bool>,
     state_store: SharedStateStore,
-    board_status: Cage<String>,
+    board_status: BoardStatus,
 ) {
     if !state_store.read(|store| store.realm_allows_spaces(&realm_id)) {
         board_status.revise(|value| {
@@ -311,13 +333,15 @@ pub(super) fn submit_kanban_operation_event(
             return;
         }
     };
+    let is_board =
+        matches!(&body, QueuedSpaceOperationBody::Create(create) if create.object.kind == "board");
     {
-        let record = match serde_json::to_value(QueuedSpaceOperationRecord {
+        let mut record = match serde_json::to_value(QueuedSpaceOperationRecord {
             kind: operation.kind().clone(),
             operation_id: &operation_id,
             actor_id: &actor_id,
             created_at: &created_at,
-            write_state: "queued",
+            write_state: if is_board { "optimistic" } else { "queued" },
             body,
             // A create names its object only once accepted, so until then the
             // record keys it by the write's holder-local handle.
@@ -335,17 +359,38 @@ pub(super) fn submit_kanban_operation_event(
         // The holder-local operation id is the durable retry key. Upsert it
         // instead of appending a second optimistic row so a failed create can
         // return to `queued` and be driven again without duplicating a Board.
-        state_store.write(|store| {
-            store.upsert_raw_operation(operation_id.clone(), Some(realm_id), record)
+        let started = state_store.write(|store| {
+            if is_board
+                && let Some(previous) = store
+                    .load()
+                    .raw_operations
+                    .iter()
+                    .find(|row| row.operation_id == operation_id)
+            {
+                if !PendingBoardStatus::from_payload(&previous.payload).is_retryable() {
+                    return false;
+                }
+                // The explicit retry starts a fresh attempt of this draft. A
+                // refused Event's id must not be inherited by the new request.
+                if let Some(prior) = previous
+                    .payload
+                    .get("event_id")
+                    .or_else(|| previous.payload.get("replaces_event_id"))
+                {
+                    record["replaces_event_id"] = prior.clone();
+                }
+                store.update_raw_operation_write_state(&operation_id, "optimistic", None, None);
+            }
+            store.upsert_outbound_draft(operation_id.clone(), Some(realm_id), record);
+            true
         });
+        if !started {
+            return;
+        }
     }
-    board_status.revise(|value| {
-        let next = format!(
-            "submitting {kind} operation {}",
-            short_protocol_id(&operation_id)
-        );
-        *value = next;
-    });
+    board_status
+        .0
+        .revise(|notice| *notice = BoardNotice::Operation(operation_id.clone()));
     let api_token = token.get();
     let operation_id_for_status = operation_id.clone();
     let operation_id_for_reconcile = operation_id.clone();
@@ -402,94 +447,6 @@ pub(super) fn submit_kanban_operation_event(
     };
 }
 
-pub(super) fn submit_column_order_updates(
-    app: Rc<InksonContext>,
-    base_url: String,
-    token: Cage<String>,
-    realm_id: String,
-    actor_id: String,
-    ordered_columns: Vec<KanbanColumn>,
-    // R4: three-state security signal (see `kanban_plaintext_block_reason`).
-    scope_security_encrypted: Option<bool>,
-    state_store: SharedStateStore,
-    board_status: Cage<String>,
-) {
-    if actor_id.trim().is_empty() {
-        board_status.revise(|value| {
-            let next = "sign in before reordering lists".to_owned();
-            *value = next;
-        });
-        return;
-    }
-    if realm_id.trim().is_empty() {
-        board_status.revise(|value| {
-            let next = "select a Realm before reordering lists".to_owned();
-            *value = next;
-        });
-        return;
-    }
-    let updates = ordered_columns
-        .into_iter()
-        .map(|column| (column.id, column.rank))
-        .collect::<Vec<_>>();
-    if updates.is_empty() {
-        return;
-    }
-    // Reordering rewrites every List's rank. Do not emit a partial reorder
-    // while any List still has only its holder-local create handle.
-    if updates
-        .iter()
-        .any(|(column_id, _)| arkret_sdk::SpaceId::new(column_id.clone()).is_err())
-    {
-        board_status.revise(|value| {
-            let next = "Wait for all lists to finish creating before reordering.".to_owned();
-            *value = next;
-        });
-        return;
-    }
-    let update_count = updates.len();
-    board_status.revise(|value| {
-        let next = format!("Column order sending... ({update_count} rank updates)");
-        *value = next;
-    });
-    for (column_id, rank) in updates {
-        let op = match crate::operation::ak_ops::space_update_patch(
-            &realm_id,
-            &actor_id,
-            &column_id,
-            json!({ "rank": rank }),
-        ) {
-            Ok(builder) => match builder.build_sdk_event("inkson") {
-                Ok(event) => event,
-                Err(err) => {
-                    board_status.revise(|value| {
-                        let next = format!("Column order failed: {err}");
-                        *value = next;
-                    });
-                    return;
-                }
-            },
-            Err(err) => {
-                board_status.revise(|value| {
-                    let next = format!("Column order failed: {err:#}");
-                    *value = next;
-                });
-                return;
-            }
-        };
-        submit_kanban_operation_event(
-            app.clone(),
-            base_url.clone(),
-            token,
-            realm_id.clone(),
-            op,
-            scope_security_encrypted,
-            state_store.clone(),
-            board_status,
-        );
-    }
-}
-
 /// Rename a list (column) by submitting a `ak.space.update` title patch.
 /// The optimistic projection folds the patch into the `columns` memo, so the
 /// new title renders immediately while the envelope is in flight
@@ -505,7 +462,7 @@ pub(super) fn submit_column_rename(
     // R4: three-state security signal (see `kanban_plaintext_block_reason`).
     scope_security_encrypted: Option<bool>,
     state_store: SharedStateStore,
-    board_status: Cage<String>,
+    board_status: BoardStatus,
 ) {
     let title = title.trim().to_owned();
     if title.is_empty() {
@@ -583,15 +540,15 @@ pub(super) fn submit_kanban_card_create(
     // R4: three-state security signal (see `kanban_plaintext_block_reason`).
     scope_security_encrypted: Option<bool>,
     state_store: SharedStateStore,
-    board_status: Cage<String>,
-) {
+    board_status: BoardStatus,
+) -> Option<crate::outbound_store::card_placement::CardPlacement> {
     let kind = event_kind_str::STRAND_CREATE;
     if actor_id.trim().is_empty() {
         board_status.revise(|value| {
             let next = "sign in before updating cards".to_owned();
             *value = next;
         });
-        return;
+        return None;
     }
     // realm-and-space.md §3.6 types the placement's List reference as
     // `id:space`. A List whose create has not been accepted yet is still keyed
@@ -608,7 +565,7 @@ pub(super) fn submit_kanban_card_create(
                 "This list is still being created; add cards after server confirmation.".to_owned();
             *value = next;
         });
-        return;
+        return None;
     }
     if command.rank.is_empty()
         || command.rank.len() > 128
@@ -621,7 +578,7 @@ pub(super) fn submit_kanban_card_create(
             let next = "cannot submit card: invalid position rank".to_owned();
             *value = next;
         });
-        return;
+        return None;
     }
     let envelope =
         crate::operation::ak_ops::kanban_card_strand_create(&realm_id, &actor_id, &command.title);
@@ -632,7 +589,7 @@ pub(super) fn submit_kanban_card_create(
                 let next = format!("cannot submit card update: {err:#}");
                 *value = next;
             });
-            return;
+            return None;
         }
     };
     let event = match envelope {
@@ -642,7 +599,7 @@ pub(super) fn submit_kanban_card_create(
                 let next = format!("cannot submit card update: {err}");
                 *value = next;
             });
-            return;
+            return None;
         }
     };
     if let Some(reason) = kanban_plaintext_block_reason(scope_security_encrypted, &event) {
@@ -650,7 +607,7 @@ pub(super) fn submit_kanban_card_create(
             let next = reason;
             *value = next;
         });
-        return;
+        return None;
     }
     let wire_kind = event.kind().as_str().to_owned();
     // A create names its Strand by `retype(event_id)` of the FINAL Event, which
@@ -679,7 +636,7 @@ pub(super) fn submit_kanban_card_create(
                 let next = format!("cannot queue card create: {err:#}");
                 *value = next;
             });
-            return;
+            return None;
         }
     };
     let record = match serde_json::to_value(QueuedCardCreateRecord {
@@ -703,21 +660,9 @@ pub(super) fn submit_kanban_card_create(
                 let next = format!("cannot queue card create: {err}");
                 *value = next;
             });
-            return;
+            return None;
         }
     };
-    // Persist the optimistic create before starting the request. The user can
-    // open this card immediately, which changes the route and may unmount the
-    // Kanban component before a component-scoped projector effect gets a turn.
-    // A durable row is also the reconciliation target for the detached submit
-    // task below, so neither projection nor receipt handling depends on the
-    // lifetime of this event-handler scope.
-    state_store
-        .write(|store| store.upsert_raw_operation(op_id.clone(), Some(realm_id.clone()), record));
-    board_status.revise(|value| {
-        let next = format!("submitting {wire_kind} event {}", short_protocol_id(&op_id));
-        *value = next;
-    });
     let api_token = token.get();
     let realm_for_record = realm_id.clone();
     let (board_space_id, list_space_id) = match (
@@ -730,7 +675,7 @@ pub(super) fn submit_kanban_card_create(
                 let next = error.to_string();
                 *value = next;
             });
-            return;
+            return None;
         }
     };
     let placement = match crate::outbound_store::card_placement::CardPlacement::new(
@@ -745,11 +690,23 @@ pub(super) fn submit_kanban_card_create(
                 let next = error.to_string();
                 *value = next;
             });
-            return;
+            return None;
         }
     };
+    // Persist the optimistic create before starting the request. The user can
+    // open this card immediately, which changes the route and may unmount the
+    // Kanban component before a component-scoped projector effect gets a turn.
+    // A durable row is also the reconciliation target for the detached submit
+    // task below, so neither projection nor receipt handling depends on the
+    // lifetime of this event-handler scope.
+    state_store
+        .write(|store| store.upsert_outbound_draft(op_id.clone(), Some(realm_id.clone()), record));
+    board_status
+        .0
+        .revise(|notice| *notice = BoardNotice::CardCreate(placement.clone()));
     let kind_for_record = kind.to_owned();
     let op_for_track = op_id.clone();
+    let submitted_placement = placement.clone();
     let submit_event = event;
     // Opening the optimistic card changes `/board/<id>` to
     // `/board/<id>/task/<local-id>`. A normal `spawn` is owned by the current
@@ -766,7 +723,7 @@ pub(super) fn submit_kanban_card_create(
             let result = with_authed_api(&base_url, api_token.clone(), |api| async move {
                 api.event_submitter()?
                     .with_state_store(submit_state_store)
-                    .submit_card_create(&submit_event, placement)
+                    .submit_card_create(&submit_event, submitted_placement)
                     .await
             })
             .await;
@@ -779,9 +736,7 @@ pub(super) fn submit_kanban_card_create(
                             state.slug(),
                             Some(resp.event_id.clone()),
                             resp.rejection_reason_code.clone(),
-                        )
-                    });
-                    state_store.write(|store| {
+                        );
                         store.record_move_submission_with_event_id(
                             op_for_track.clone(),
                             Some(resp.event_id.clone()),
@@ -831,6 +786,7 @@ pub(super) fn submit_kanban_card_create(
             }
         });
     };
+    Some(placement)
 }
 
 /// `(prev_rank, next_rank)` for a drop landing. `None` on either side
@@ -863,7 +819,7 @@ pub(super) fn dispatch_strand_position_move(
     target_column_id: String,
     neighbours: ColumnNeighbours,
     state_store: SharedStateStore,
-    board_status: Cage<String>,
+    board_status: BoardStatus,
 ) {
     // Don't emit a Move when the drag and drop land on the same exact
     // position: same column, dragged card already sits between
@@ -974,7 +930,7 @@ pub(super) fn dispatch_space_container_lifecycle(
     space_container_id: String,
     target: SpaceContainerLifecycleState,
     state_store: SharedStateStore,
-    board_status: Cage<String>,
+    board_status: BoardStatus,
 ) {
     // Only Active <-> Archived are dispatchable; Tombstone is server-only.
     let builder = match target {
@@ -1107,7 +1063,7 @@ pub(super) fn dispatch_strand_lifecycle(
     strand_id: String,
     target: StrandLifecycleState,
     state_store: SharedStateStore,
-    board_status: Cage<String>,
+    board_status: BoardStatus,
 ) {
     // Only Active <-> Archived are dispatchable; Redaction is server-only.
     let builder = match target {
@@ -1221,7 +1177,7 @@ pub(super) fn dispatch_board_archive_cascade(
     board_space_id: String,
     projected_columns: Vec<KanbanColumn>,
     state_store: SharedStateStore,
-    board_status: Cage<String>,
+    board_status: BoardStatus,
 ) {
     if board_space_id.trim().is_empty() {
         board_status.revise(|value| {
@@ -1394,7 +1350,7 @@ pub(super) fn submit_strand_position_move(
     expected: StrandPositionExpectation,
     effect: StrandPositionEffect,
     state_store: SharedStateStore,
-    board_status: Cage<String>,
+    board_status: BoardStatus,
 ) {
     if actor_id.trim().is_empty() {
         board_status.revise(|value| {
@@ -1496,13 +1452,16 @@ pub(super) fn submit_strand_position_move(
             return;
         }
     };
+    // Install the display intent in the same input turn that releases the
+    // pointer. The detached author and the current cell reconcile this row.
     state_store.write(|store| {
-        store.enqueue_local_projection_command(move_id.clone(), Some(realm_id.clone()), record)
+        store.upsert_outbound_draft(move_id.clone(), Some(realm_id.clone()), record)
     });
-    board_status.revise(|value| {
-        let next = format!("submitting {kind} event {}", short_protocol_id(&move_id));
-        *value = next;
-    });
+    let revision = state_store.revision();
+    app.state_revision.revise(|value| *value = revision);
+    board_status
+        .0
+        .revise(|notice| *notice = BoardNotice::Operation(move_id.clone()));
     let api_token = token.get();
     let move_for_track = move_id.clone();
     let kind_for_record = kind.to_owned();
@@ -1528,9 +1487,7 @@ pub(super) fn submit_strand_position_move(
                             submission_state.slug(),
                             Some(resp.event_id.clone()),
                             resp.rejection_reason_code.clone(),
-                        )
-                    });
-                    state_store.write(|store| {
+                        );
                         store.record_move_submission_with_event_id(
                             move_for_track.clone(),
                             Some(resp.event_id.clone()),
@@ -1541,29 +1498,8 @@ pub(super) fn submit_strand_position_move(
                             None,
                         )
                     });
-                    if submission_state == MoveSubmissionState::Effective {
-                        board_status.revise(|value|{let next=format!(
-                        "{kind_for_record} event {} committed; awaiting current projection (event_id={})",
-                        short_protocol_id(&move_for_track),
-                        short_protocol_id(&resp.event_id)
-                    );*value=next;});
-                    } else {
-                        board_status.revise(|value| {
-                            let next = format!(
-                                "{kind_for_record} event {} is {}",
-                                short_protocol_id(&move_for_track),
-                                submission_state.slug()
-                            );
-                            *value = next;
-                        });
-                    }
                 }
-                Err(err) if crate::event_submit::is_durably_queued_error(err.inner()) => {
-                    board_status.revise(|value| {
-                        let next = WriteState::Queued.localized_explanation();
-                        *value = next;
-                    });
-                }
+                Err(err) if crate::event_submit::is_durably_queued_error(err.inner()) => {}
                 Err(err) => {
                     let err_text = err.display();
                     let cas_conflict = err_text.contains("cas_conflict");
@@ -1579,10 +1515,6 @@ pub(super) fn submit_strand_position_move(
                             None,
                             Some(err_text.to_string()),
                         )
-                    });
-                    board_status.revise(|value| {
-                        let next = format!("{kind_for_record} event {err_text}");
-                        *value = next;
                     });
                 }
             }

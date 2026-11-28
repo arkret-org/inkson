@@ -62,8 +62,7 @@ impl DurableOutboundState {
         }
         let payload: arkret_sdk::StrandCreatePayload =
             serde_json::from_value(serde_json::to_value(&event.payload)?)?;
-        if !payload.object.tracks.contains_key("synthesis")
-        {
+        if !payload.object.tracks.contains_key("synthesis") {
             return Err(garth::Error::Protocol(
                 "card initializer requires a Realm card".into(),
             ));
@@ -91,7 +90,11 @@ impl DurableOutboundState {
             let mut queue = garth::SendQueue::from_snapshot(garth::SendQueueSnapshot {
                 items: self.items.clone(),
             });
-            queue.enqueue(submission.clone(), crate::clock::now_utc())?;
+            queue.enqueue_with_local_operation(
+                submission.clone(),
+                crate::clock::now_utc(),
+                Some(plan.local_operation_id.clone()),
+            )?;
             self.items = queue.snapshot().items;
         }
         self.card_placements
@@ -104,7 +107,7 @@ impl DurableOutboundState {
         &mut self,
         create: &EventId,
         candidate: garth::QueuedSubmission,
-    ) -> garth::Result<garth::QueuedSubmission> {
+    ) -> garth::Result<garth::SendQueueItem> {
         let plan = self
             .card_placements
             .get(create)
@@ -129,26 +132,26 @@ impl DurableOutboundState {
                 "card Move changed the accepted create or intended position".into(),
             ));
         }
-        if let Some(id) = &plan.move_event {
-            return self
-                .items
-                .iter()
-                .find(|item| item.event_id() == id)
-                .map(|item| item.submission.clone())
-                .ok_or_else(|| {
-                    garth::Error::Storage("card initializer lost its frozen Move".into())
-                });
-        }
-        let mut queue = garth::SendQueue::from_snapshot(garth::SendQueueSnapshot {
-            items: self.items.clone(),
-        });
-        queue.enqueue(candidate.clone(), crate::clock::now_utc())?;
-        self.items = queue.snapshot().items;
-        self.card_placements
-            .get_mut(create)
-            .ok_or_else(|| garth::Error::Storage("missing card initializer".into()))?
-            .move_event = Some(candidate.event_id.clone());
-        Ok(candidate)
+        let move_id = if let Some(id) = &plan.move_event {
+            id.clone()
+        } else {
+            let id = candidate.event_id.clone();
+            let mut queue = garth::SendQueue::from_snapshot(garth::SendQueueSnapshot {
+                items: self.items.clone(),
+            });
+            queue.enqueue(candidate, crate::clock::now_utc())?;
+            self.items = queue.snapshot().items;
+            self.card_placements
+                .get_mut(create)
+                .ok_or_else(|| garth::Error::Storage("missing card initializer".into()))?
+                .move_event = Some(id.clone());
+            id
+        };
+        self.items
+            .iter()
+            .find(|item| item.event_id() == &move_id)
+            .cloned()
+            .ok_or_else(|| garth::Error::Storage("card initializer lost its frozen Move".into()))
     }
 }
 
@@ -164,6 +167,7 @@ impl InksonOutboundStore {
 
     pub(crate) async fn card_placement_work(
         &self,
+        create_id: Option<&EventId>,
     ) -> garth::Result<
         Vec<(
             garth::QueuedSubmission,
@@ -171,16 +175,25 @@ impl InksonOutboundStore {
             Option<garth::SendQueueItem>,
         )>,
     > {
-        self.mutate_state(|state| {
+        self.inspect_state(|state| {
             let mut work = Vec::new();
-            for (id, plan) in &state.card_placements {
-                let create = state
-                    .items
-                    .iter()
-                    .find(|item| item.event_id() == id)
-                    .ok_or_else(|| {
-                        garth::Error::Storage("card initializer lost its create".into())
-                    })?;
+            let plans = match create_id {
+                Some(id) => state.card_placements.range(id.clone()..=id.clone()),
+                None => state.card_placements.range(..),
+            };
+            let mut plans = plans.peekable();
+            if plans.peek().is_none() {
+                return Ok(work);
+            }
+            let items: std::collections::HashMap<_, _> = state
+                .items
+                .iter()
+                .map(|item| (item.event_id(), item))
+                .collect();
+            for (id, plan) in plans {
+                let create = items.get(id).ok_or_else(|| {
+                    garth::Error::Storage("card initializer lost its create".into())
+                })?;
                 if create.status != garth::SendQueueStatus::Committed || create.commit().is_none() {
                     continue;
                 }
@@ -188,14 +201,9 @@ impl InksonOutboundStore {
                     .move_event
                     .as_ref()
                     .map(|id| {
-                        state
-                            .items
-                            .iter()
-                            .find(|item| item.event_id() == id)
-                            .cloned()
-                            .ok_or_else(|| {
-                                garth::Error::Storage("card initializer lost its Move".into())
-                            })
+                        items.get(id).copied().cloned().ok_or_else(|| {
+                            garth::Error::Storage("card initializer lost its Move".into())
+                        })
                     })
                     .transpose()?;
                 work.push((create.submission.clone(), plan.clone(), placed));
@@ -209,7 +217,7 @@ impl InksonOutboundStore {
         &self,
         create: &EventId,
         candidate: garth::QueuedSubmission,
-    ) -> garth::Result<garth::QueuedSubmission> {
+    ) -> garth::Result<garth::SendQueueItem> {
         self.mutate_state(|state| state.freeze_card_move(create, candidate))
             .await
     }

@@ -537,15 +537,14 @@
   z-index: 2;
   display: inline-flex;
   margin: 0;
-  opacity: 0.7;
   transition: opacity 100ms ease;
 }
 
-.discussion-message:hover .chat-message-actions,
-.discussion-message:focus-within .chat-message-actions,
-.chat-message-actions.is-open {
-  opacity: 1;
-  pointer-events: auto;
+@media (hover: hover) and (pointer: fine) {
+  .discussion-message:not(:hover) .chat-message-actions:not(.is-open):not(:has(:focus-visible)) {
+    opacity: 0;
+    pointer-events: none;
+  }
 }
 
 .discussion-message .chat-message-menu-button[data-size] {
@@ -590,10 +589,6 @@
 }
 
 @media (pointer: coarse) {
-  .chat-message-actions {
-    opacity: 1;
-  }
-
   .discussion-message .chat-message-menu-button[data-size] {
     width: 40px;
     height: 40px;

@@ -49,14 +49,6 @@
   .tabs { flex-wrap: wrap; }
 }
 
-@media (max-width: 1200px) {
-
-  .topbar-command-search.is-open {
-    width: min(32vw, 300px);
-    min-width: 220px;
-  }
-}
-
 @media (max-width: 860px) {
   html,
   body {
@@ -103,20 +95,6 @@
     min-height: 100dvh;
     height: 100dvh;
     overflow: hidden;
-  }
-
-  .notifications-drawer-layer {
-    justify-items: stretch;
-  }
-
-  .notifications-drawer-panel,
-  .shell.rtl .notifications-drawer-panel {
-    width: 100vw;
-    height: 100%;
-    max-height: none;
-    margin: 0;
-    border: 0;
-    border-radius: 0;
   }
 
   .sidebar {
@@ -168,11 +146,6 @@
   .realm-body > .timeline,
   .realm-body > .settings,
   .realm-body > .workflow-form {
-    min-width: 0;
-  }
-
-  .topbar-command-search.is-open {
-    width: min(58vw, 320px);
     min-width: 0;
   }
 
@@ -319,36 +292,7 @@
     max-width: min(86vw, 340px);
   }
 
-  .board-toolbar-main {
-    flex-wrap: nowrap;
-    gap: 8px;
-  }
-
-  .board-toolbar-options .sapid-menu-trigger { width: 44px; height: 44px; }
-
-  .board-toolbar-controls {
-    align-items: center;
-    flex-direction: row;
-    flex-wrap: wrap;
-    flex: 1 1 0;
-    gap: 8px;
-  }
-
-  .board-toolbar-controls > .board-select-label { display: none; }
-  .board-toolbar-controls > .board-select-menu-host { flex: 1 1 180px; }
   .board-toolbar-add-list .sapid-popover-trigger { min-height: 44px; }
-
-  .board-select-menu-host,
-  .board-select-menu-host .sapid-popover-trigger {
-    width: 100%;
-    min-width: 0;
-    max-width: 100%;
-  }
-
-  .board-select-menu-panel {
-    width: 100%;
-    max-width: 100%;
-  }
 
   .discussion-shell,
   .discussion-shell.left-collapsed,

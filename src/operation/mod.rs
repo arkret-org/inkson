@@ -211,6 +211,46 @@ impl std::fmt::Display for LocalOperationId {
     }
 }
 
+/// Live authoring owners in this process. Clones share a lease. A second
+/// builder adopting the same holder key keeps it live until both are gone.
+#[derive(Debug)]
+pub(crate) struct ActiveWrite(LocalOperationId);
+
+static LIVE_WRITES: std::sync::Mutex<std::collections::BTreeMap<String, usize>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+impl ActiveWrite {
+    pub(crate) fn start(id: LocalOperationId) -> std::sync::Arc<Self> {
+        *LIVE_WRITES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(id.to_string())
+            .or_default() += 1;
+        std::sync::Arc::new(Self(id))
+    }
+
+    pub(crate) fn contains(id: &str) -> bool {
+        LIVE_WRITES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains_key(id)
+    }
+}
+
+impl Drop for ActiveWrite {
+    fn drop(&mut self) {
+        let mut owners = LIVE_WRITES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(count) = owners.get_mut(self.0.as_str()) {
+            *count -= 1;
+            if *count == 0 {
+                owners.remove(self.0.as_str());
+            }
+        }
+    }
+}
+
 /// A user write as this client holds it before submission: the semantic Event
 /// intent, plus the holder-local identities only this device uses.
 ///
@@ -221,7 +261,7 @@ impl std::fmt::Display for LocalOperationId {
 #[derive(Clone, Debug)]
 pub struct LocalOperation {
     intent: EventIntent,
-    local_operation_id: LocalOperationId,
+    authoring: std::sync::Arc<ActiveWrite>,
     local_target_ref: Option<String>,
     publication_event: Option<arkret_sdk::Event>,
 }
@@ -233,7 +273,7 @@ impl LocalOperation {
     pub fn new(intent: EventIntent) -> Self {
         Self {
             intent,
-            local_operation_id: LocalOperationId::new(),
+            authoring: ActiveWrite::start(LocalOperationId::new()),
             local_target_ref: None,
             publication_event: None,
         }
@@ -263,7 +303,7 @@ impl LocalOperation {
     }
 
     pub fn local_operation_id(&self) -> &LocalOperationId {
-        &self.local_operation_id
+        &self.authoring.0
     }
 
     /// The object this write targets, when the payload already names one.
@@ -283,7 +323,7 @@ impl LocalOperation {
     pub fn local_object_handle(&self) -> &str {
         self.local_target_ref
             .as_deref()
-            .unwrap_or_else(|| self.local_operation_id.as_str())
+            .unwrap_or_else(|| self.local_operation_id().as_str())
     }
 
     /// Adopt a holder-local identity that was allocated before this write could
@@ -293,7 +333,7 @@ impl LocalOperation {
     /// write the payload cannot even be sealed until the epoch's Event is
     /// authored — so the identity is minted first and the write joins it here.
     pub fn with_local_operation_id(mut self, local_operation_id: LocalOperationId) -> Self {
-        self.local_operation_id = local_operation_id;
+        self.authoring = ActiveWrite::start(local_operation_id);
         self
     }
 
@@ -541,7 +581,7 @@ impl TypedOperationBuilder {
         let _ = node_id;
         Ok(LocalOperation {
             intent: self.intent?,
-            local_operation_id: LocalOperationId::new(),
+            authoring: ActiveWrite::start(LocalOperationId::new()),
             local_target_ref: self.target_ref,
             publication_event: None,
         })

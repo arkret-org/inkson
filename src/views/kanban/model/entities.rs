@@ -247,26 +247,56 @@ pub(crate) struct PendingBoardCreate {
     pub(crate) rank: Option<String>,
     pub(crate) operation_id: crate::operation::LocalOperationId,
     pub(crate) title: String,
-    pub(crate) state: CardState,
+    pub(crate) state: PendingBoardStatus,
     pub(crate) error: Option<String>,
 }
 
-impl PendingBoardCreate {
-    /// Short status suffix for the switcher label while the create is in
-    /// flight. Failure states surface as failures; everything else is the
-    /// in-progress "creating" state.
-    pub(crate) fn status_hint(&self) -> &'static str {
-        match self.state {
-            CardState::SoftFailed | CardState::Quarantined | CardState::Conflict => "create failed",
-            _ => "creating",
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PendingBoardStatus {
+    Creating,
+    AwaitingConfirmation,
+    Interrupted,
+    Failed { retryable: bool },
+    Unconfirmed,
+}
+
+impl PendingBoardStatus {
+    pub(crate) fn from_payload(payload: &Value) -> Self {
+        let state = payload.get("write_state").and_then(Value::as_str);
+        let signed = payload.get("event_id").and_then(Value::as_str).is_some();
+        match state {
+            Some("interrupted") if !signed => Self::Interrupted,
+            Some("unconfirmed") => Self::Unconfirmed,
+            _ => match raw_operation_card_state(payload) {
+                CardState::SoftFailed | CardState::Quarantined | CardState::Conflict => {
+                    Self::Failed {
+                        retryable: !signed || state == Some("rejected"),
+                    }
+                }
+                _ if signed => Self::AwaitingConfirmation,
+                _ => Self::Creating,
+            },
         }
     }
 
+    pub(crate) fn is_retryable(self) -> bool {
+        matches!(self, Self::Interrupted | Self::Failed { retryable: true })
+    }
+}
+
+impl PendingBoardCreate {
+    pub(crate) fn status_hint(&self) -> String {
+        crate::i18n::tr(match self.state {
+            PendingBoardStatus::Creating => "kanban.create.preparing",
+            PendingBoardStatus::AwaitingConfirmation => "kanban.create.waiting",
+            PendingBoardStatus::Interrupted => "kanban.create.interrupted",
+            PendingBoardStatus::Failed { .. } => "kanban.create.failed",
+            PendingBoardStatus::Unconfirmed => "kanban.create.unconfirmed",
+        })
+    }
+
     pub(crate) fn is_retryable(&self) -> bool {
-        matches!(
-            self.state,
-            CardState::SoftFailed | CardState::Quarantined | CardState::Conflict
-        )
+        self.state.is_retryable()
     }
 }
 
@@ -275,8 +305,8 @@ pub(crate) enum BoardToolbarPopover {
     #[default]
     None,
     SelectBoard,
+    ManageBoards,
     AddList,
-    Options,
     CreateBoard,
 }
 
@@ -311,6 +341,7 @@ pub(crate) enum CardDetailSidebarTab {
 pub(crate) enum CardEditScope {
     #[default]
     Summary,
+    Metadata,
     Description,
     Synthesis,
     Calendar,
@@ -322,6 +353,7 @@ pub(crate) enum CardState {
     Optimistic,
     Queued,
     Submitted,
+    Unconfirmed,
     Accepted,
     SoftFailed,
     Quarantined,
@@ -335,6 +367,7 @@ impl CardState {
             CardState::Optimistic => WriteState::Optimistic,
             CardState::Queued => WriteState::Queued,
             CardState::Submitted => WriteState::Submitted,
+            CardState::Unconfirmed => WriteState::Unconfirmed,
             CardState::Accepted => WriteState::Accepted,
             CardState::SoftFailed => WriteState::SoftFailed,
             CardState::Quarantined => WriteState::Quarantined,
@@ -348,6 +381,7 @@ impl CardState {
             CardState::Optimistic => "optimistic",
             CardState::Queued => "queued",
             CardState::Submitted => "submitted",
+            CardState::Unconfirmed => "unconfirmed",
             CardState::Accepted => "accepted",
             CardState::SoftFailed => "soft_failed",
             CardState::Quarantined => "quarantined",
@@ -370,57 +404,12 @@ pub(crate) fn card_state_from_write_state(write_state: &str) -> CardState {
         Some(WriteState::Optimistic) => CardState::Optimistic,
         Some(WriteState::Queued) => CardState::Queued,
         Some(WriteState::Submitted) => CardState::Submitted,
+        Some(WriteState::Unconfirmed) => CardState::Unconfirmed,
         Some(WriteState::Accepted) => CardState::Accepted,
         Some(WriteState::SoftFailed) => CardState::SoftFailed,
         Some(WriteState::Quarantined) => CardState::Quarantined,
         Some(WriteState::CasConflict) => CardState::Conflict,
         None => CardState::Queued,
-    }
-}
-
-/// Which Board the toolbar names, and under which title.
-pub(crate) struct BoardHeader {
-    /// The pending create the surface stands in for while no confirmed Board
-    /// is selected. `None` once a confirmed Board is selected, even if creates
-    /// are still in flight.
-    #[cfg(test)]
-    pub(crate) active_pending_board: Option<PendingBoardCreate>,
-    pub(crate) title: String,
-}
-
-/// Resolve the Board header from the confirmed selection and the durable
-/// pending creates.
-///
-/// The active surface is either the confirmed selection or, while no confirmed
-/// Board is selected, the most recent pending create — so the user sees their
-/// titled Board surface from the moment they click Create, without the pending
-/// write ever borrowing a protocol identity. An unresolved title stays empty;
-/// the surface supplies a localized pending label instead of an object id.
-pub(crate) fn board_header(
-    selected_board: Option<&arkret_sdk::SpaceId>,
-    board_space_options: &[BoardSpaceOption],
-    pending_board_creates: Vec<PendingBoardCreate>,
-) -> BoardHeader {
-    let Some(board_id) = selected_board else {
-        let active_pending_board = pending_board_creates.into_iter().next_back();
-        let title = active_pending_board
-            .as_ref()
-            .map(|pending| format!("{} ({})", pending.title, pending.status_hint()))
-            .unwrap_or_else(|| "Select board".to_owned());
-        return BoardHeader {
-            #[cfg(test)]
-            active_pending_board,
-            title,
-        };
-    };
-    BoardHeader {
-        #[cfg(test)]
-        active_pending_board: None,
-        title: board_space_options
-            .iter()
-            .find(|option| option.id == *board_id)
-            .map(|option| option.title.clone())
-            .unwrap_or_default(),
     }
 }
 

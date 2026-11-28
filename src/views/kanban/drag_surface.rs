@@ -1,8 +1,11 @@
+mod columns;
+pub(super) use columns::floating_style;
 use std::cell::{Cell, RefCell};
 
 use glory::render::{DragPhase, Event, NodeId, Query, QueryValue, Rect};
 
 use super::*;
+use crate::presentation::widgets::reactive_distinct;
 #[derive(Clone)]
 pub(super) enum DragSubject {
     Board(arkret_sdk::SpaceId),
@@ -17,12 +20,10 @@ enum Landing {
     },
     Column {
         column: String,
-        tail: Option<String>,
     },
     Card {
         column: String,
-        previous: Option<String>,
-        next: String,
+        id: String,
     },
 }
 #[derive(Clone)]
@@ -30,13 +31,23 @@ struct Target {
     node: Cage<Option<NodeId>>,
     landing: Landing,
 }
+#[derive(Clone, PartialEq)]
+struct Slot {
+    column: String,
+    before: Option<String>,
+}
 pub(super) struct BoardDrag {
     board: Board,
+    pub(super) lists: columns::ListDrag,
     owner: glory::ui::WeakScope,
     targets: RefCell<Vec<std::rc::Weak<Target>>>,
     rects: RefCell<Vec<(Landing, Rect)>>,
     subject: RefCell<Option<(DragSubject, Option<arkret_sdk::SpaceId>)>>,
     pub(super) board_target: Cage<Option<(arkret_sdk::SpaceId, bool)>>,
+    origin: Cell<(f64, f64)>,
+    pointer: Cell<(f64, f64)>,
+    pub(super) preview: Cage<Option<(String, Rect)>>,
+    slot: Cage<Option<(Slot, f64)>>,
     remaining: Cell<usize>,
     ticket: Cell<u64>,
     pending_drop: Cell<Option<(f64, f64)>>,
@@ -45,11 +56,16 @@ impl BoardDrag {
     pub(super) fn new(scope: &Scope, board: Board) -> Rc<Self> {
         Rc::new(Self {
             board,
+            lists: columns::ListDrag::new(scope),
             owner: scope.downgrade(),
             targets: RefCell::new(vec![]),
             rects: RefCell::new(vec![]),
             subject: RefCell::new(None),
             board_target: scope.cage(None),
+            origin: Cell::new((0., 0.)),
+            pointer: Cell::new((0., 0.)),
+            preview: scope.cage(None),
+            slot: scope.cage(None),
             remaining: Cell::new(0),
             ticket: Cell::new(0),
             pending_drop: Cell::new(None),
@@ -69,11 +85,6 @@ impl BoardDrag {
                     .targets
                     .borrow_mut()
                     .retain(|value| value.strong_count() > 0);
-                owner.ticket.set(owner.ticket.get().wrapping_add(1));
-                owner.rects.borrow_mut().clear();
-                if owner.owner.upgrade().is_some() {
-                    owner.clear();
-                }
             }
         });
     }
@@ -103,11 +114,6 @@ impl BoardDrag {
                 node,
                 landing: Landing::Column {
                     column: column.id.clone(),
-                    tail: column
-                        .cards
-                        .iter()
-                        .rfind(|card| card.lifecycle == StrandLifecycleState::Active)
-                        .map(|card| card.rank.clone()),
                 },
             },
         );
@@ -117,7 +123,6 @@ impl BoardDrag {
         scope: &Scope,
         node: Cage<Option<NodeId>>,
         column: &str,
-        previous: Option<String>,
         card: &KanbanCard,
     ) {
         self.register(
@@ -126,8 +131,7 @@ impl BoardDrag {
                 node,
                 landing: Landing::Card {
                     column: column.into(),
-                    previous,
-                    next: card.rank.clone(),
+                    id: card.id.clone(),
                 },
             },
         );
@@ -151,8 +155,106 @@ impl BoardDrag {
                 other => other.clone(),
             })
     }
+    // Use the undisturbed layout captured on pickup for both preview and drop.
+    // The placeholder itself must never change which insertion point it selects.
+    fn card_slot(&self, id: &str, x: f64, y: f64) -> Option<Slot> {
+        let rects = self.rects.borrow();
+        let shown = self.slot.get_untracked();
+        let (column, bounds) = rects.iter().find_map(|(target, rect)| match target {
+            Landing::Column { column }
+                if x >= rect.x
+                    && x <= rect.x + rect.width
+                    && y >= rect.y
+                    && y <= rect.y
+                        + rect.height
+                        + shown
+                            .as_ref()
+                            .filter(|(slot, _)| &slot.column == column)
+                            .map_or(0., |(_, height)| *height) =>
+            {
+                Some((column, rect))
+            }
+            _ => None,
+        })?;
+        let before = rects
+            .iter()
+            .filter_map(|(target, r)| match target {
+                Landing::Card {
+                    column: c,
+                    id: other,
+                } if c == column
+                    && other != id
+                    && r.y + r.height > bounds.y
+                    && y < r.y + r.height / 2. =>
+                {
+                    Some((r.y, other))
+                }
+                _ => None,
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, id)| id.clone());
+        Some(Slot {
+            column: column.clone(),
+            before,
+        })
+    }
+
+    fn show_card(&self) {
+        let Some((DragSubject::Card(card), _)) = self.subject.borrow().clone() else {
+            return;
+        };
+        let source = self
+            .rects
+            .borrow()
+            .iter()
+            .find_map(|(target, r)| match target {
+                Landing::Card { id, .. } if id == &card.card_id => Some(*r),
+                _ => None,
+            });
+        let Some(mut rect) = source else { return };
+        let (x, y) = self.pointer.get();
+        let (ox, oy) = self.origin.get();
+        rect.x += x - ox;
+        rect.y += y - oy;
+        let slot = self
+            .card_slot(&card.card_id, x, y)
+            .map(|s| (s, rect.height));
+        if slot != self.slot.get_untracked() {
+            self.slot.revise(|v| *v = slot);
+        }
+        self.preview.revise(|v| *v = Some((card.card_id, rect)));
+    }
+
+    pub(super) fn placeholder(
+        &self,
+        scope: &Scope,
+        column: String,
+        before: Option<String>,
+    ) -> View {
+        let slot = self.slot;
+        let height = scope.bond(move || {
+            slot.get()
+                .and_then(|(s, h)| (s.column == column && s.before == before).then_some(h))
+        });
+        reactive_distinct(height, |_, height| match height {
+            Some(h) => Box::new(
+                glory::ui::view()
+                    .class("board-card-placeholder")
+                    .style(glory::style::Style::new().height(glory::style::Length::Px(h))),
+            ),
+            None => empty(),
+        })
+    }
+
     fn clear(&self) {
         self.subject.borrow_mut().take();
+        self.lists.clear();
+        if self.preview.get_untracked().is_some() {
+            self.preview.revise(|v| *v = None);
+        }
+        if self.slot.get_untracked().is_some() {
+            self.slot.revise(|v| *v = None);
+        }
         if self.board_target.is_alive() && self.board_target.get_untracked().is_some() {
             self.board_target.revise(|target| *target = None);
         }
@@ -164,7 +266,6 @@ impl BoardDrag {
     }
     fn finish(&self, x: f64, y: f64) {
         if self.owner.upgrade().is_none() {
-            self.clear();
             return;
         }
         let Some((subject, board_id)) = self.subject.borrow_mut().take() else {
@@ -175,13 +276,20 @@ impl BoardDrag {
             return;
         }
         let target = self.hit(x, y);
-        self.clear();
-        let Some(target) = target else {
-            return;
+        let slot = match &subject {
+            DragSubject::Card(card) => self.card_slot(&card.card_id, x, y),
+            _ => None,
         };
+        let list_slot = match &subject {
+            DragSubject::Column(column) if self.lists.preview.get_untracked().is_some() => {
+                self.list_slot(&column.column_id, x, y)
+            }
+            _ => None,
+        };
+        self.clear();
         match subject {
             DragSubject::Board(id) => {
-                if let Landing::Board { id: target, after } = target {
+                if let Some(Landing::Board { id: target, after }) = target {
                     self.board.move_board(&id, &target, after);
                 }
             }
@@ -189,27 +297,44 @@ impl BoardDrag {
                 let Some(board_id) = board_id else {
                     return;
                 };
-                let (column, neighbours) = match target {
-                    Landing::Board { .. } => return,
-                    Landing::Card {
-                        column,
-                        previous,
-                        next,
-                    } => (
-                        column,
-                        ColumnNeighbours {
-                            prev_rank: previous,
-                            next_rank: Some(next),
-                        },
-                    ),
-                    Landing::Column { column, tail } => (
-                        column,
-                        ColumnNeighbours {
-                            prev_rank: tail,
-                            next_rank: None,
-                        },
-                    ),
+                let Some(slot) = slot else {
+                    return;
                 };
+                let columns = self.board.columns.get_untracked();
+                let Some(destination) = columns.iter().find(|c| c.id == slot.column) else {
+                    return;
+                };
+                let cards = destination
+                    .cards
+                    .iter()
+                    .filter(|c| c.lifecycle == StrandLifecycleState::Active && c.id != card.card_id)
+                    .collect::<Vec<_>>();
+                let index = match slot.before {
+                    Some(id) => {
+                        let Some(index) = cards.iter().position(|c| c.id == id) else {
+                            return;
+                        };
+                        index
+                    }
+                    None => cards.len(),
+                };
+                let neighbours = ColumnNeighbours {
+                    prev_rank: index.checked_sub(1).map(|i| cards[i].rank.clone()),
+                    next_rank: cards.get(index).map(|c| c.rank.clone()),
+                };
+                if slot.column == card.from_column_id
+                    && neighbours
+                        .prev_rank
+                        .as_ref()
+                        .is_none_or(|r| r < &card.from_rank)
+                    && neighbours
+                        .next_rank
+                        .as_ref()
+                        .is_none_or(|r| r > &card.from_rank)
+                {
+                    return;
+                }
+                let column = slot.column;
                 dispatch_strand_position_move(
                     self.board.app.clone(),
                     self.board.app.base_url.get_untracked(),
@@ -225,23 +350,8 @@ impl BoardDrag {
                 );
             }
             DragSubject::Column(column) => {
-                let target = match target {
-                    Landing::Board { .. } => return,
-                    Landing::Card { column, .. } | Landing::Column { column, .. } => column,
-                };
-                let mut columns = self.board.columns.get_untracked();
-                if reorder_column_before(&mut columns, &column.column_id, &target) {
-                    submit_column_order_updates(
-                        self.board.app.clone(),
-                        self.board.app.base_url.get_untracked(),
-                        self.board.app.token,
-                        self.board.realm.clone(),
-                        self.board.principal.to_string(),
-                        columns,
-                        self.board.security.get_untracked(),
-                        self.board.app.state_store.clone(),
-                        self.board.controller.board_status,
-                    );
+                if let Some(before) = list_slot {
+                    self.board.move_column(&column.column_id, before.as_deref());
                 }
             }
         }
@@ -256,6 +366,8 @@ impl BoardDrag {
                     return;
                 };
                 self.clear();
+                self.origin.set((x, y));
+                self.pointer.set((x, y));
                 self.rects.borrow_mut().clear();
                 self.ticket.set(self.ticket.get().wrapping_add(1));
                 let ticket = self.ticket.get();
@@ -263,6 +375,9 @@ impl BoardDrag {
                     subject.clone(),
                     self.board.controller.selected_board.get_untracked(),
                 ));
+                if matches!(&subject, DragSubject::Column(_)) {
+                    self.track_list_viewport(&scope, ticket);
+                }
                 match subject {
                     DragSubject::Board(_) => {}
                     DragSubject::Card(card) => self
@@ -299,6 +414,9 @@ impl BoardDrag {
                             state.rects.borrow_mut().push((landing.clone(), rect));
                         }
                         state.remaining.set(state.remaining.get().saturating_sub(1));
+                        if state.remaining.get() == 0 {
+                            state.show_preview();
+                        }
                         if state.remaining.get() == 0
                             && let Some((x, y)) = state.pending_drop.take()
                         {
@@ -311,6 +429,16 @@ impl BoardDrag {
                 }
             }
             DragPhase::Move => {
+                self.pointer.set((x, y));
+                if self.remaining.get() == 0 {
+                    self.show_preview();
+                }
+                if matches!(
+                    self.subject.borrow().as_ref(),
+                    Some((DragSubject::Column(_), _))
+                ) {
+                    return;
+                }
                 let landing = self.hit(x, y);
                 if matches!(subject, DragSubject::Board(_)) {
                     let target = landing.and_then(|landing| match landing {

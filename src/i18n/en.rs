@@ -8,6 +8,7 @@ use super::{TranslationDict, UiLocale};
 /// Build the default English translation dictionary.
 pub fn english_translations() -> TranslationDict {
     let mut dict = TranslationDict::new(UiLocale::En);
+    dict.set("app.switch_view", "Switch view");
     dict.set("contacts.my_agent", "My Agent");
     dict.set("nav.realms", "Realms");
     dict.set("search.result_source", "Search result source");
@@ -40,6 +41,11 @@ pub fn english_translations() -> TranslationDict {
     dict.set("consent.confirm", "Confirm and submit replacement");
 
     for (state, label, description) in [
+        (
+            "unconfirmed",
+            "Awaiting confirmation",
+            "Waiting for the Station to confirm the original request.",
+        ),
         (
             "synced",
             "Synced",
@@ -115,10 +121,7 @@ pub fn english_translations() -> TranslationDict {
         "Agenda unavailable: {error}",
     );
     dict.set("kanban.ui.all_day", "All day");
-    dict.set(
-        "kanban.ui.archive_this_card_ak_strand_archive",
-        "Archive this card (ak.strand.archive)",
-    );
+    dict.set("kanban.ui.archive_card", "Archive card");
     dict.set("kanban.ui.archived_cards", "{count} card(s)");
     dict.set("kanban.ui.archived_lists", "{count} list(s)");
     dict.set("kanban.ui.asia_shanghai", "Asia/Shanghai");
@@ -168,6 +171,28 @@ pub fn english_translations() -> TranslationDict {
     dict.set("kanban.ui.confirmed", "Confirmed");
     dict.set("kanban.ui.copy_strand_link", "Copy strand link");
     dict.set("kanban.ui.create_board", "Create Board");
+    dict.set("kanban.create.preparing", "creating");
+    dict.set("kanban.create.waiting", "awaiting confirmation");
+    dict.set("kanban.create.interrupted", "creation interrupted");
+    dict.set("kanban.create.failed", "create failed");
+    dict.set("kanban.create.unconfirmed", "submission unconfirmed");
+    dict.set("kanban.create.retry", "Retry creation");
+    dict.set(
+        "kanban.create.preparing_hint",
+        "Preparing your Board for submission…",
+    );
+    dict.set(
+        "kanban.create.waiting_hint",
+        "You can add lists once the server confirms this Board.",
+    );
+    dict.set(
+        "kanban.create.interrupted_hint",
+        "Creation stopped before the request was sent. Your Board title is saved.",
+    );
+    dict.set(
+        "kanban.create.unconfirmed_hint",
+        "The original submission could not be confirmed.",
+    );
     dict.set(
         "kanban.ui.custom_repeat_rules_are_configured",
         "Custom repeat rules are configured",
@@ -282,6 +307,11 @@ pub fn english_translations() -> TranslationDict {
     );
     dict.set("kanban.ui.strand_id", "Strand ID");
     dict.set("kanban.ui.sun", "Sun");
+    dict.set("kanban.sync.pending", "Saving changes");
+    dict.set("kanban.sync.placing", "Placing card in list");
+    dict.set("kanban.sync.complete", "Changes saved");
+    dict.set("kanban.sync.failed", "Changes could not be saved");
+    dict.set("kanban.ui.manage_boards", "Manage boards");
     dict.set("kanban.ui.switch_board", "Switch board");
     dict.set("kanban.ui.switch_board_title", "Switch board: {title}");
     dict.set("kanban.ui.synthesis", "Synthesis");
@@ -326,7 +356,10 @@ pub fn english_translations() -> TranslationDict {
     dict.set("direct.new_chat", "New private chat");
     dict.set("direct.search_chats", "Search private chats");
     dict.set("direct.choose_chat", "Select a chat to view its messages.");
-    dict.set("direct.choose_recipient", "Choose a person or agent to start a private chat.");
+    dict.set(
+        "direct.choose_recipient",
+        "Choose a person or agent to start a private chat.",
+    );
     dict.set("direct.empty_chats", "No private chats yet.");
     dict.set("direct.no_matches", "No matching chats.");
     dict.set("nav.contacts", "Contacts");
@@ -339,7 +372,6 @@ pub fn english_translations() -> TranslationDict {
     dict.set("sidebar.realms_empty", "No Realms loaded yet");
     dict.set("sidebar.realms_sign_in", "Sign in to load Realms");
     dict.set("sidebar.realms_no_results", "No matching Realms");
-
 
     // Directory
 
@@ -2584,7 +2616,10 @@ pub fn english_translations() -> TranslationDict {
     dict.set("applets.feedback.revoke_failed", "revoke failed: {error}");
     dict.set("chat.composer.sending", "Sending…");
     dict.set("chat.composer.opening", "Opening…");
-    dict.set("chat.composer.private_scope", "Private Sidecar: you and your currently authorized Agents. Group members do not receive this message.");
+    dict.set(
+        "chat.composer.private_scope",
+        "Private · You and your authorized agents",
+    );
     dict.set("chat.composer.mixed_targets", "Agent modes are unknown or these targets cannot share a scope. Edit the mentions to continue.");
     dict.set(
         "chat.composer.private_not_ready",
@@ -2599,7 +2634,8 @@ pub fn english_translations() -> TranslationDict {
     dict.set("chat.composer.search_members", "Search members");
     dict.set("chat.composer.mention_member", "Mention member");
     dict.set("chat.composer.add_attachment", "Add attachment");
-    dict.set("chat.composer.drop_attachment", "Choose or drop files");
+    dict.set("chat.composer.placeholder", "Write a message…");
+    dict.set("chat.composer.drop_attachment", "Attach files");
     dict.set("chat.composer.choose_files", "Choose files");
     dict.set("chat.composer.schedule_message", "Schedule message");
     dict.set("chat.composer.poll_question", "Question");
@@ -2617,23 +2653,12 @@ pub fn english_translations() -> TranslationDict {
         "chat.composer.private_state_pending",
         "Waiting for this device's verified private encryption state.",
     );
-    dict.set("chat.composer.placeholder_mentions", "Message this discussion. Use @alice:example.com to mention a member or #task-123 to link a card.");
-    dict.set(
-        "chat.composer.placeholder_direct",
-        "Message this discussion. Use #task-123 to link a card.",
-    );
-    dict.set(
-        "chat.composer.direct_scope",
-        "Visible to the two participants in this direct conversation",
-    );
-    dict.set(
-        "chat.composer.original_scope",
-        "Send to this Realm discussion; visible to authorized readers of this scope",
-    );
-
 
     dict.set("chat.direct_structure.reply_hint", "Reply preference applies only to the selected Chat. Other permissions and encryption readiness are checked separately.");
-    dict.set("chat.sidecar.enable_private_reply", "Allow {agents} to join this private chat and reply");
+    dict.set(
+        "chat.sidecar.enable_private_reply",
+        "Allow {agents} to join this private chat and reply",
+    );
     dict.set(
         "chat.direct_structure.allow_agent_reply",
         "Allow Agent replies in this Chat",
@@ -3635,7 +3660,6 @@ fn add_generic_error_keys(dict: &mut TranslationDict) {
     );
 }
 
-
 /// Setup surface: the `ak.realm.create` wizard, the `ak.space.create` form,
 /// and the surface-map overview. Split out of [`english_translations`] only
 /// to keep that function readable — the keys share the flat `setup.*`
@@ -4509,12 +4533,6 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("app.nav.scope_toggle", "Collaboration and contacts");
     dict.set("app.nav.show_navigation", "Show navigation");
     dict.set("app.nav.hide_navigation", "Hide navigation");
-    dict.set("connection.online", "Connected to server");
-    dict.set("connection.offline", "Offline");
-    dict.set("connection.connecting", "Connecting");
-    dict.set("connection.reconnecting", "Reconnecting");
-    dict.set("connection.sign_in", "Sign-in required");
-    dict.set("connection.stopped", "Sync stopped");
     dict.set("app.brand.home", "Inkson | Arkret Home");
     dict.set("app.main_content", "Main content");
     dict.set("app.sidebar.hide_own_agents", "Hide your AI agents");
@@ -4531,6 +4549,8 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("app.sidebar.direct_badge", "DM");
     dict.set("app.sidebar.agent_count", "Agents {count}");
     dict.set("app.sidebar.contact_actions", "Contact actions");
+    dict.set("app.sidebar.resize", "Resize sidebar");
+    dict.set("app.sidebar.join_realm", "Join an existing Realm");
     dict.set("app.sidebar.realm_actions", "Realm actions");
     dict.set("app.sidebar.close_row_actions", "Close row actions");
     dict.set("app.sidebar.delete_contact", "Delete Contact");
@@ -4791,7 +4811,6 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("notifications.priority.action", "Needs action");
     dict.set("notifications.priority.mention", "Mentions");
     dict.set("notifications.priority.other", "Other notifications");
-    dict.set("chat.composer.scope_details", "Sending scope identifiers");
 
     dict.set("call.choose_target", "Choose a call target");
     dict.set("call.technical_details", "Call technical information");

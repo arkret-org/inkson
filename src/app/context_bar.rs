@@ -26,21 +26,11 @@ pub(super) fn context_bar(
     let members = matches!(route, Route::RealmMembers { .. });
     let links = {
         let context = context.clone();
-        move |popup: bool| {
+        let realm_id = realm_id.clone();
+        let account = account.clone();
+        move || {
             let mut children = Vec::<View>::new();
-            let class = |active: bool| {
-                if popup {
-                    if active {
-                        "realm-nav-menu-item is-active"
-                    } else {
-                        "realm-nav-menu-item"
-                    }
-                } else if active {
-                    "primary"
-                } else {
-                    "secondary"
-                }
-            };
+            let class = |active: bool| if active { "primary" } else { "secondary" };
             let make_link = |target: Route,
                              label: String,
                              icon: &str,
@@ -110,45 +100,89 @@ pub(super) fn context_bar(
             children
         }
     };
-    let normal = block("actions realm-nav-inline", links(false));
-    let (label, icon) = match current {
-        Some(surface) => (context.tr(surface.short_label_key()), surface.icon_name()),
-        None if members => (context.tr("realm_admin.members"), "users"),
-        None => (context.tr("nav.settings"), "settings"),
+    let normal = block("actions realm-nav-inline", links());
+    let mut choices = RealmSurface::top_nav()
+        .into_iter()
+        .filter(|_| allows)
+        .map(|surface| {
+            (
+                surface.route(realm_id.clone()),
+                context.tr(surface.short_label_key()),
+                surface.is_available(board_ready),
+                Some(surface),
+            )
+        })
+        .collect::<Vec<_>>();
+    choices.push((
+        Route::RealmMembers {
+            realm_id: realm_id.clone(),
+        },
+        context.tr("realm_admin.members"),
+        true,
+        None,
+    ));
+    choices.push((
+        Route::RealmAdmin {
+            realm_id: realm_id.clone(),
+        },
+        context.tr("nav.settings"),
+        true,
+        None,
+    ));
+    let selected = match current {
+        Some(surface) => surface.route(realm_id.clone()),
+        None if members => Route::RealmMembers {
+            realm_id: realm_id.clone(),
+        },
+        None => Route::RealmAdmin {
+            realm_id: realm_id.clone(),
+        },
     };
+    let compact = sapid::select(format!("realm-view-{}", scope.id().slot()))
+        .unstyled()
+        .class("select")
+        .class("realm-view-select")
+        .name(context.translated(scope, "app.switch_view"))
+        .placeholder(context.tr("app.switch_view"))
+        .value(
+            choices
+                .iter()
+                .position(|(route, ..)| *route == selected)
+                .map(|index| format!("view-{index}")),
+        )
+        .open(menu)
+        .on_open_change(move |open| menu.revise(|value| *value = open))
+        .options(
+            choices
+                .iter()
+                .enumerate()
+                .map(|(index, (_, label, enabled, _))| {
+                    sapid::select_option(format!("view-{index}"), label.clone()).disabled(!enabled)
+                }),
+        )
+        .on_value_change(move |next| {
+            if let Some((target, _, _, surface)) = next
+                .and_then(|key| {
+                    key.strip_prefix("view-")
+                        .and_then(|index| index.parse::<usize>().ok())
+                })
+                .and_then(|index| choices.get(index))
+                .filter(|(_, _, enabled, _)| *enabled)
+            {
+                if let Some(surface) = surface {
+                    context.state_store.write(|store| {
+                        persist_realm_surface_preference(store, &account, &realm_id, *surface)
+                    });
+                }
+                menu.revise(|value| *value = false);
+                context.navigate(target.clone());
+            }
+        });
     block(
         "realm-context-bar",
         vec![
             normal,
-            Box::new(
-                view()
-                    .class(scope.bond(move || {
-                        if menu.get() {
-                            "realm-nav-menu-host is-open".to_owned()
-                        } else {
-                            "realm-nav-menu-host".to_owned()
-                        }
-                    }))
-                    .fill(
-                        sapid::popover("realm-view-menu")
-                            .unstyled()
-                            .class("realm-nav-menu-panel")
-                            .label(format!("Switch view: {label}"))
-                            .open(menu)
-                            .on_open_change(move |open| menu.revise(|value| *value = open))
-                            .show_close(false)
-                            .placement(
-                                glory::render::AnchorPlacement::new(
-                                    glory::render::AnchorSide::Bottom,
-                                    glory::render::AnchorAlign::End,
-                                )
-                                .gap(8.0),
-                            )
-                            .width(sapid::PopoverWidth::Px(190.0))
-                            .trigger_content(move || crate::components::ui_icon(icon))
-                            .content(move || block("realm-nav-menu-items", links(true))),
-                    ),
-            ),
+            block("realm-view-select-host", vec![Box::new(compact)]),
         ],
     )
 }

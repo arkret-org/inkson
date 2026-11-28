@@ -1450,6 +1450,16 @@ impl ChatController {
     }
 
     pub fn retry_message(self, context: ChatCommandContext, message: ChatMessage) {
+        // Re-read the row at dispatch. A receipt or an earlier click may have
+        // settled it since the retry control was rendered.
+        let Some(message) = self
+            .messages
+            .get_untracked()
+            .into_iter()
+            .find(|row| row.matches_id_or_protocol(&message.id) && row.failed && !row.pending)
+        else {
+            return;
+        };
         let Some(original_scope) = message.local_scope.clone() else {
             {
                 let next_value = "Original send scope is unavailable. Reopen the original private conversation to compose a request.".to_owned();
@@ -1704,7 +1714,7 @@ impl ChatController {
                         }
                         {
                             let next_value = if status == garth::SendQueueStatus::Committed {
-                                "Message sent".to_owned()
+                                String::new()
                             } else {
                                 "Message queued; waiting for server confirmation".to_owned()
                             };
@@ -1854,7 +1864,7 @@ impl ChatController {
                     }
                     {
                         let next_value = if submitted.status == garth::SendQueueStatus::Committed {
-                            "Message sent".to_owned()
+                            String::new()
                         } else {
                             "Message queued; waiting for server confirmation".to_owned()
                         };
@@ -2491,8 +2501,6 @@ impl ChatController {
             self.finish_strand_watch_write(ticket, target, result);
         });
     }
-
-
 }
 
 fn mark_message_command_succeeded(messages: &mut Cage<Vec<ChatMessage>>, message_id: &str) {

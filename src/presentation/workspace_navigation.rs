@@ -6,24 +6,27 @@ use crate::routes::Route;
 #[derive(Clone)]
 pub struct WorkspaceNavigation {
     pub layout: sapid::ShellLayout,
+    pub header_portals: sapid::PortalContext,
     pub list_expanded: Cage<bool>,
     pub detail_open: Cage<bool>,
     pub settings_query: Cage<String>,
 }
 
 impl WorkspaceNavigation {
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::expect_used,
+            reason = "The shell breakpoint and header portal namespace are fixed valid values"
+        )
+    )]
     pub fn new(scope: &Scope, route: &Route) -> Self {
-        #[cfg_attr(
-            not(test),
-            expect(
-                clippy::expect_used,
-                reason = "The fixed finite width and positive breakpoint satisfy ShellLayout validation"
-            )
-        )]
         let layout =
             sapid::ShellLayout::new(scope, 1024.0, 861.0).expect("valid workspace breakpoint");
         Self {
             layout,
+            header_portals: sapid::portal_context(scope, "workspace-header")
+                .expect("valid workspace header namespace"),
             list_expanded: scope.cage(true),
             detail_open: scope.cage(route_opens_detail(route)),
             settings_query: scope.cage(String::new()),

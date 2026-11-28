@@ -106,8 +106,9 @@ pub fn shortcut_help_overlay(
         let dismiss = Box::new(
             sapid::button()
                 .unstyled()
-                .class("secondary")
-                .label(context.translated(scope, "shortcuts.dismiss"))
+                .class("btn icon")
+                .name(context.translated(scope, "common.close"))
+                .fill(crate::components::ui_icon("x"))
                 .on_press(move || visible.revise(|value| *value = false)),
         ) as View;
         let rows = default_shortcuts()

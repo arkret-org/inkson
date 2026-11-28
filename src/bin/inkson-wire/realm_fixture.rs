@@ -1105,6 +1105,33 @@ impl Builder {
                 strand.id = Some(id.clone());
                 self.row(full, CurrentSelector::Strand { strand_id: id }, strand)?;
             }
+            EventKind::StrandUpdate => {
+                let update = full.event.typed_payload::<event_spec::StrandUpdate>()?;
+                let patch = &update.patch;
+                let selector = CurrentSelector::Strand {
+                    strand_id: update.strand_id.clone(),
+                };
+                let prior = self
+                    .rows
+                    .iter()
+                    .find_map(|row| match row {
+                        CurrentState::Value {
+                            selector: key,
+                            value,
+                            ..
+                        } if key == &selector => Some(value),
+                        _ => None,
+                    })
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("fixture Strand update requires its current value")
+                    })?;
+                let mut post = patch.apply_for_typed_target(prior, update.strand_id.as_str())?;
+                post["updated_by"] = serde_json::to_value(&full.event.actor_id)?;
+                post["updated_at"] = json!(arkret_sdk::canonical::format_timestamp_canonical(
+                    full.event.created_at.max(full.commit.committed_at),
+                ));
+                self.row(full, selector, serde_json::from_value::<Strand>(post)?)?;
+            }
             EventKind::StrandWatchSet => {
                 let watch = full.event.typed_payload::<event_spec::StrandWatchSet>()?;
                 ensure!(
@@ -1223,18 +1250,25 @@ impl Builder {
                 value.validate_for_subject(redaction.target_ref.as_str())?;
                 self.row(full, selector, value)?;
             }
-            EventKind::StrandMove => {
-                let payload: StrandMovePayload = serde_json::from_value(payload)?;
+            EventKind::StrandMove | EventKind::StrandReorder => {
+                let (board_space_id, strand_id, list_space_id, rank) =
+                    if full.event.kind == EventKind::StrandMove {
+                        let p: StrandMovePayload = serde_json::from_value(payload)?;
+                        (p.board_space_id, p.strand_id, p.target_space_id, p.rank)
+                    } else {
+                        let p: StrandReorderPayload = serde_json::from_value(payload)?;
+                        (p.board_space_id, p.strand_id, p.space_id, p.rank)
+                    };
                 self.row(
                     full,
                     CurrentSelector::StrandPosition {
-                        board_space_id: payload.board_space_id,
-                        strand_id: payload.strand_id,
+                        board_space_id,
+                        strand_id,
                     },
                     Some(
                         arkret_models_collaboration::objects::strand::StrandPositionCurrent {
-                            list_space_id: payload.target_space_id,
-                            rank: payload.rank,
+                            list_space_id,
+                            rank,
                         },
                     ),
                 )?;

@@ -42,12 +42,10 @@ html, body, #app { min-width: 0; min-height: 100%; }
 /* Settings and remaining page migration: original semantic layout aliases. */
 .settings-avatar-preview{width:128px;height:128px;font-size:42px;}
 .settings-avatar-preview img,.settings-avatar-preview [data-gly-kind=graphic]{width:100%;height:100%;max-width:none;max-height:none;border-radius:50%;object-fit:cover;}
-.settings-notification-defaults>.metric-grid{grid-template-columns:repeat(4,minmax(0,1fr));}
 .settings-profile-fields>.form-field{display:grid;align-items:start;gap:6px;min-width:0;}
 .settings-profile-fields>.form-field>[data-gly-kind=text]{display:block;font-weight:600;line-height:1.3;}
 .settings .field .sapid-select,.settings .field .sapid-text-field{min-width:0;width:100%;}
 .settings .destructive,.realm-settings .destructive{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 45%,var(--border));}
-@media(max-width:900px){.settings-notification-defaults>.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr));}}
 
 /* Markdown semantic nodes preserve the original inline/block typography. */
 .content-html-p{display:block;margin:0 0 .75em}

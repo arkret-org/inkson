@@ -79,13 +79,10 @@ test("chat composer copy follows the active language while original drafts and s
     const input = inputByClass(composer, "chat-input");
     await input.fill("");
     await expect(byClass(composer, "chat-input-hint")).toHaveText(zh
-      ? "在此讨论中发送消息。用 @alice:example.com 提及成员，或用 #task-123 链接卡片。"
-      : "Message this discussion. Use @alice:example.com to mention a member or #task-123 to link a card.");
+      ? "输入消息…"
+      : "Write a message…");
     const scope = byClass(composer, "composer-send-scope");
-    await expect(scope).toHaveText(zh
-      ? /^原始 Strand：ak:strand:[A-Za-z0-9_-]+。仅限获授权读取此范围的成员。$/
-      : /^Original Strand: ak:strand:[A-Za-z0-9_-]+\. Members authorized to read this scope\.$/);
-    const originalScope = await scope.textContent();
+    await expect(scope).toHaveCount(0);
     const send = byClass(composer, "send-chat-button");
     await expect(send).toHaveText(zh ? "发送" : "Send");
     // This test title selects the unchanged harness's ordinary plaintext
@@ -124,7 +121,7 @@ test("chat composer copy follows the active language while original drafts and s
     // The official file owner remains mounted for any accepted in-flight read.
     await expect(composer.locator(".attachment-menu")).toBeHidden();
     await expect(input).toHaveValue(literalDraft);
-    await expect(scope).toHaveText(originalScope!);
+    await expect(scope).toHaveCount(0);
     await expectSendReady(composer, send);
 
     const pollToggle = byClass(composer, "open-poll-composer-button");
@@ -192,7 +189,7 @@ test("chat composer copy follows the active language while original drafts and s
     await scheduleToggle.click();
     await expect(schedule).toHaveCount(0);
     await expect(input).toHaveValue(literalDraft);
-    await expect(scope).toHaveText(originalScope!);
+    await expect(scope).toHaveCount(0);
     await expectSendReady(composer, send);
     await expect(byClass(page, "chat-message")).toHaveCount(0);
     await byClass(page, "card-detail-close-button").click();

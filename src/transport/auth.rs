@@ -103,6 +103,18 @@ pub fn authed_api_with_sync(
     authenticated_transport(base_url, session_credential, wait_for_sync_token)
 }
 
+fn provider_error(error: anyhow::Error) -> ApiCallError {
+    if matches!(
+        error.downcast_ref::<garth::Error>(),
+        Some(garth::Error::SessionRefreshProofRejected(_))
+    ) || is_terminal_session_grant_error(&error)
+    {
+        ApiCallError::AuthExpired(error)
+    } else {
+        ApiCallError::Unavailable(error)
+    }
+}
+
 async fn ensure_self_path_auth_material_ready() -> Result<(), ApiCallError> {
     #[cfg(target_arch = "wasm32")]
     {
@@ -225,7 +237,7 @@ where
                 %error,
                 "authenticated transport initialization failed"
             );
-            ApiCallError::Unavailable(error)
+            provider_error(error)
         })?;
     let api = crate::transport::TransportClient::from_http(
         http,
@@ -259,7 +271,7 @@ where
     ensure_self_path_auth_material_ready().await?;
     let http = crate::identity::session_refresh::provide_authenticated_sdk_client(base_url)
         .await
-        .map_err(ApiCallError::Unavailable)?;
+        .map_err(provider_error)?;
     let mut context = crate::transport::RequestContext::new("");
     if let Some(cursor) = wait_for_sync_token {
         context = context.with_cursor(cursor);
@@ -295,7 +307,7 @@ where
     ensure_self_path_auth_material_ready().await?;
     let http = crate::identity::session_refresh::provide_authenticated_sdk_client(base_url)
         .await
-        .map_err(ApiCallError::Unavailable)?;
+        .map_err(provider_error)?;
     match f(http).await {
         Ok(value) => Ok(value),
         Err(err) => Err(classify_api_call_error(err).await),
@@ -323,7 +335,7 @@ where
     ensure_self_path_auth_material_ready().await?;
     crate::identity::session_refresh::provide_authenticated_sdk_client(principal_base_url)
         .await
-        .map_err(ApiCallError::Unavailable)?;
+        .map_err(provider_error)?;
     let directory =
         crate::transport::directory::verified_directory_client(directory_candidate_base_url)
             .await
@@ -352,7 +364,7 @@ where
     ensure_self_path_auth_material_ready().await?;
     let http = crate::identity::session_refresh::provide_authenticated_sdk_client(base_url)
         .await
-        .map_err(ApiCallError::Unavailable)?;
+        .map_err(provider_error)?;
     let mut context = crate::transport::RequestContext::new("");
     if let Some(cursor) = cursor {
         context = context.with_cursor(cursor);

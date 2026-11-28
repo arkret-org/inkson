@@ -258,7 +258,7 @@ pub(super) fn dispatch_card_assignees_update(
     selected_actor_ids: BTreeSet<arkret_sdk::ActorId>,
     selected_card: Cage<Option<KanbanCard>>,
     state_store: SharedStateStore,
-    board_status: Cage<String>,
+    board_status: BoardStatus,
     assignee_edit_status: Cage<String>,
 ) -> bool {
     let selected_actor_ids = match normalize_assignee_selection(selected_actor_ids) {

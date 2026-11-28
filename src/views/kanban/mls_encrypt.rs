@@ -410,7 +410,7 @@ pub(super) async fn dispatch_card_detail_update(
     synthesis_revision_body: Option<String>,
     _selected_card: Cage<Option<KanbanCard>>,
     state_store: SharedStateStore,
-    board_status: Cage<String>,
+    board_status: BoardStatus,
 ) -> bool {
     let mut current = current;
     if arkret_sdk::StrandId::new(current.id.clone()).is_err() {
@@ -510,11 +510,7 @@ pub(super) async fn dispatch_card_detail_update(
                 return false;
             }
         };
-        if !private_values.is_empty()
-            && matches!(
-                &source_scope,
-                arkret_sdk::ScopeRef::Realm { .. }
-            )
+        if !private_values.is_empty() && matches!(&source_scope, arkret_sdk::ScopeRef::Realm { .. })
         {
             let device = match arkret_sdk::DeviceId::new(device_id.clone()) {
                 Ok(device) => device,
@@ -683,6 +679,7 @@ pub(super) async fn dispatch_card_detail_update(
     // exists, which is exactly why the optimistic row can be keyed by it: the
     // Event id is only known after the epoch's Event has been authored.
     let local_operation_id = crate::operation::LocalOperationId::new();
+    let authoring = crate::operation::ActiveWrite::start(local_operation_id.clone());
     let operation_id = local_operation_id.to_string();
     let synthesis_entry_id = synthesis_revision_body
         .as_ref()
@@ -714,13 +711,9 @@ pub(super) async fn dispatch_card_detail_update(
         )
     });
     state_store.write(|store| store.project_pending_local_commands());
-    board_status.revise(|value| {
-        let next = format!(
-            "submitting {kind} operation {}",
-            short_protocol_id(&operation_id)
-        );
-        *value = next;
-    });
+    board_status
+        .0
+        .revise(|notice| *notice = BoardNotice::Operation(operation_id.clone()));
     // X11.2 — first-write trigger. Read the context-provided
     // `needs_mls_backup` signal HERE (inside the Dioxus scope), so the
     // encrypted-write success arm can flip the backup prompt on directly,
@@ -780,6 +773,7 @@ pub(super) async fn dispatch_card_detail_update(
     {
         let task_context = app.clone();
         spawn_write(task_context, async move {
+            let _authoring = authoring;
             let submit_event = match build_card_detail_update_operation(
                 &update_realm_id,
                 &update_actor_id,
@@ -933,7 +927,6 @@ pub(super) async fn dispatch_card_detail_update(
                         crate::mls::coverage_liveness::note_e2ee_submit_refusal_in_store(
                             store,
                             &realm_id,
-
                             err.inner(),
                         )
                     });

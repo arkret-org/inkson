@@ -257,7 +257,7 @@ impl InksonOutboundStore {
         &self,
         realm: &RealmId,
     ) -> garth::Result<Option<StrandId>> {
-        self.mutate_state(|state| state.completed_discussion(realm))
+        self.inspect_state(|state| state.completed_discussion(realm))
             .await
     }
 
@@ -266,7 +266,7 @@ impl InksonOutboundStore {
         realm: &RealmId,
         step: CreatorDiscussionStep,
     ) -> garth::Result<Option<garth::QueuedSubmission>> {
-        self.mutate_state(|state| state.discussion_submission(realm, step))
+        self.inspect_state(|state| state.discussion_submission(realm, step))
             .await
     }
 

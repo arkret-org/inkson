@@ -463,65 +463,41 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, route: Route) -> View {
                 }
             })
     };
-    let open = scope.cage(false);
+    let options = station_options_for(
+        &context.base_url.get_untracked(),
+        &context.config_store.with(LocalConfigStore::load).stations,
+    );
+    let choices = options.clone();
+    let selected = scope.bond(move || {
+        choices
+            .iter()
+            .position(|option| same_server_url(option, &state.station.get()))
+            .map(|index| format!("station-{index}"))
+    });
     let presets_context = context.clone();
-    let presets = sapid::popover(format!("login-station-presets-{}", scope.id().slot()))
+    let presets = sapid::select(format!("login-station-presets-{}", scope.id().slot()))
         .unstyled()
-        .class("auth-combobox-menu")
-        .label(context.translated(scope, "login.show_preset_servers"))
-        .name(context.translated(scope, "login.preset_servers"))
+        .class("select")
+        .name(context.translated(scope, "login.show_preset_servers"))
+        .placeholder(context.tr("login.preset_servers"))
+        .value(selected)
         .enabled(ready)
-        .open(open)
-        .on_open_change(move |next| open.revise(|value| *value = next))
-        .show_close(false)
-        .placement(sapid::AnchorPlacement::new(
-            sapid::AnchorSide::Bottom,
-            sapid::AnchorAlign::End,
-        ))
-        .offset(12.0)
-        .trigger_content(move || {
-            glory::ui::when(open, || crate::components::ui_icon("chevron-up"))
-                .otherwise(|| crate::components::ui_icon("chevron-down"))
-        })
-        .content(move || {
-            let context = presets_context.clone();
-            let options = station_options_for(
-                &context.base_url.get_untracked(),
-                &context.config_store.with(LocalConfigStore::load).stations,
-            );
-            let mut children = Vec::new();
-            for option in options {
-                let click_context = context.clone();
-                let selected = same_server_url(&option, &context.base_url.get_untracked());
-                children.push(Box::new(
-                    sapid::button()
-                        .unstyled()
-                        .class(if selected {
-                            "auth-combobox-option active"
-                        } else {
-                            "auth-combobox-option"
-                        })
-                        .name(option.clone())
-                        .fill(
-                            glory::ui::group().fill((
-                                glory::ui::text()
-                                    .class("auth-combobox-option-url mono")
-                                    .content(option.clone()),
-                                glory::ui::text()
-                                    .class("auth-combobox-option-check")
-                                    .content(if selected { "✓" } else { "" }),
-                            )),
-                        )
-                        .on_press(move || {
-                            retain_station(&click_context, state, &option);
-                            click_context.token.revise(String::clear);
-                            open.revise(|value| *value = false);
-                        }),
-                ) as View);
+        .options(options.iter().enumerate().map(|(index, option)| {
+            sapid::select_option(format!("station-{index}"), option.clone())
+        }))
+        .on_value_change(move |next| {
+            if let Some(option) = next
+                .and_then(|key| {
+                    key.strip_prefix("station-")
+                        .and_then(|index| index.parse::<usize>().ok())
+                })
+                .and_then(|index| options.get(index))
+            {
+                retain_station(&presets_context, state, option);
+                presets_context.token.revise(String::clear);
             }
-            view().class("auth-combobox-options").fill(children)
         });
-    let mut presets = Some(Box::new(presets) as View);
+    let mut presets = Some(Box::new(view().class("auth-station-presets").fill(presets)) as View);
     let station = sapid::field("login-station")
         .unstyled()
         .class("auth-station-field")

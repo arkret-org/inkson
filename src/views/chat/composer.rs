@@ -78,34 +78,6 @@ pub(super) fn chat_mentions_enabled(direct_mode: bool) -> bool {
     !direct_mode
 }
 
-pub(super) fn chat_composer_placeholder(mentions_enabled: bool) -> String {
-    crate::i18n::tr(if mentions_enabled {
-        "chat.composer.placeholder_mentions"
-    } else {
-        "chat.composer.placeholder_direct"
-    })
-}
-
-/// Local presentation copy is keyed by the typed route, never by user text.
-fn composer_scope_label(
-    route: arkret_sdk::AgentMentionRoute,
-    scope: arkret_sdk::AgentMentionComposerScope,
-) -> String {
-    if matches!(
-        route,
-        arkret_sdk::AgentMentionRoute::Sidecar
-            | arkret_sdk::AgentMentionRoute::BlockedMixedPrivateTargets
-    ) {
-        return crate::i18n::tr("chat.composer.private_scope");
-    }
-    let key = match scope {
-        arkret_sdk::AgentMentionComposerScope::Direct => "chat.composer.direct_scope",
-        arkret_sdk::AgentMentionComposerScope::Realm
-        | arkret_sdk::AgentMentionComposerScope::Sidecar => "chat.composer.original_scope",
-    };
-    crate::i18n::tr(key)
-}
-
 pub(super) fn active_composer_mention_token(
     mentions_enabled: bool,
     value: &str,
@@ -212,7 +184,6 @@ fn installed_sidecar_send_blocked(
 #[derive(Clone, PartialEq)]
 struct Preview {
     route: arkret_sdk::AgentMentionRoute,
-    scope: arkret_sdk::AgentMentionComposerScope,
     upload_scope: Option<arkret_sdk::ScopeRef>,
     plaintext: bool,
     plain_enabled: bool,
@@ -227,10 +198,7 @@ struct Preview {
 fn draft_route(
     controller: ChatController,
     context: &ChatComposerContext,
-) -> (
-    arkret_sdk::AgentMentionComposerScope,
-    arkret_sdk::AgentMentionRoute,
-) {
+) -> arkret_sdk::AgentMentionRoute {
     let scope = if !context.mentions_enabled {
         arkret_sdk::AgentMentionComposerScope::Direct
     } else {
@@ -247,15 +215,14 @@ fn draft_route(
         &candidates,
         context.principal_id.as_str(),
     );
-    let route = composer_agent_mode_route(
+    composer_agent_mode_route(
         scope,
         &mentions,
         &context.participants,
         &context.authority,
         &candidates,
         &context.interaction_modes,
-    );
-    (scope, route)
+    )
 }
 
 fn preview(
@@ -266,7 +233,7 @@ fn preview(
     #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
     observed_gate: &std::cell::Cell<Option<[bool; 15]>>,
 ) -> Preview {
-    let (scope, route) = draft_route(controller, context);
+    let route = draft_route(controller, context);
     let private = route == arkret_sdk::AgentMentionRoute::Sidecar;
     let mixed = route == arkret_sdk::AgentMentionRoute::BlockedMixedPrivateTargets;
     let private_scope = sidecar_session_for_draft(route, context.active_sidecar_session.as_ref())
@@ -417,7 +384,6 @@ fn preview(
     };
     Preview {
         route,
-        scope,
         upload_scope,
         plaintext: !context.selected_channel_security_encrypted && !private,
         plain_enabled,
@@ -590,7 +556,7 @@ pub(super) fn chat_composer(
     use crate::presentation::widgets::{empty, line, paragraph, plain, reactive_distinct};
     let private_scope = scope.bond(move || {
         let context = context.get();
-        let (_, route) = draft_route(controller, &context);
+        let route = draft_route(controller, &context);
         sidecar_session_for_draft(route, context.active_sidecar_session.as_ref()).and_then(
             |session| {
                 Some(arkret_sdk::ScopeRef::Sidecar {
@@ -734,7 +700,7 @@ pub(super) fn chat_composer(
         },
         move || keyboard_send(!preview.get_untracked().plaintext),
     );
-    let hint_context = context;
+    let hint_app = app.clone();
     let hint = reactive_distinct(
         scope.bond(move || controller.draft.get().is_empty()),
         move |scope, visible| {
@@ -743,7 +709,7 @@ pub(super) fn chat_composer(
             };
             paragraph(
                 "chat-input-hint",
-                scope.bond(move || chat_composer_placeholder(hint_context.get().mentions_enabled)),
+                hint_app.translated(scope, "chat.composer.placeholder"),
             )
         },
     );
@@ -908,10 +874,13 @@ pub(super) fn chat_composer(
             }))
             .fill(menu_items),
     ));
-    let scope_label = scope.bond(move || {
-        let preview = preview.get();
-        composer_scope_label(preview.route, preview.scope)
-    });
+    let private_label_app = app.clone();
+    let audience = reactive_distinct(
+        scope.bond(move || matches!(preview.get().route, arkret_sdk::AgentMentionRoute::Sidecar)),
+        move |scope, private| if private {
+            paragraph("composer-send-scope", private_label_app.translated(scope, "chat.composer.private_scope"))
+        } else { empty() },
+    );
     let reply_app = app.clone();
     let reply_source = scope.bond(move || {
         let current = context.get();
@@ -1251,16 +1220,7 @@ pub(super) fn chat_composer(
     block(
         "discussion-composer chat-composer",
         vec![
-            paragraph("composer-send-scope", scope_label),
-            Box::new(
-                sapid::collapsible(format!("composer-scope-{}", scope.id().slot()))
-                    .unstyled()
-                    .class("composer-scope-details")
-                    .label(app.translated(scope, "chat.composer.scope_details"))
-                    .default_open(false)
-                    .content_policy(sapid::ContentPolicy::KeepMounted)
-                    .content(move || paragraph("mono", controller.selected_channel)),
-            ),
+            audience,
             paragraph(
                 "muted composer-send-diagnostic",
                 scope.bond(move || preview.get().title),
@@ -1306,7 +1266,7 @@ fn edit_draft(
             picker.close();
         }
     });
-    let (_, route) = draft_route(controller, context);
+    let route = draft_route(controller, context);
     if matches!(
         route,
         arkret_sdk::AgentMentionRoute::Sidecar

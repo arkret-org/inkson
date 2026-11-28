@@ -67,30 +67,6 @@ pub(super) fn icon_action(
             .on_press(handler),
     )
 }
-fn notifications_button(
-    scope: &Scope,
-    context: &InksonContext,
-    unread: Bond<bool>,
-    handler: impl FnMut() + 'static,
-) -> View {
-    Box::new(
-        sapid::button()
-            .unstyled()
-            .class("btn icon topbar-notifications-link")
-            .name(context.translated(scope, "nav.notifications"))
-            .fill((
-                crate::components::ui_icon("bell"),
-                reactive_distinct(unread, |_, unread| {
-                    if unread {
-                        Box::new(text().class("topbar-notifications-badge").content(""))
-                    } else {
-                        empty()
-                    }
-                }),
-            ))
-            .on_press(handler),
-    )
-}
 pub(super) fn nav(
     context: Rc<InksonContext>,
     route: Route,
@@ -181,15 +157,6 @@ fn route_boundary(
 pub(super) fn shell(scope: &Scope, context: Rc<InksonContext>) -> View {
     let ui = ShellState::new(scope, &context);
     super::shell_effects::install(scope, context.clone(), ui.clone());
-    let unread = scope.bond({
-        let context = context.clone();
-        move || {
-            let _ = context.state_revision.get();
-            context
-                .state_store
-                .read(|store| unread_notification_count(&store.load()) > 0)
-        }
-    });
     #[cfg(target_arch = "wasm32")]
     super::global_shortcuts::install(scope, context.clone(), ui.clone());
     let content = route_boundary(scope, context.clone(), {
@@ -197,10 +164,8 @@ pub(super) fn shell(scope: &Scope, context: Rc<InksonContext>) -> View {
         let ui = ui.clone();
         move |scope, route| {
             let header_context = context.clone();
-            let header_ui = ui.clone();
-            let header: WorkspaceHeader = Rc::new(move |scope| {
-                topbar(scope, header_context.clone(), header_ui.clone(), unread)
-            });
+            let header: WorkspaceHeader =
+                Rc::new(move |scope| topbar(scope, header_context.clone(), false));
             super::route_surface::surface(scope, context.clone(), route, ui.clone(), header)
         }
     });
@@ -211,12 +176,11 @@ pub(super) fn shell(scope: &Scope, context: Rc<InksonContext>) -> View {
         }),
         {
             let context = context.clone();
-            let ui = ui.clone();
             move |scope, page_columns| {
                 if page_columns {
                     empty()
                 } else {
-                    topbar(scope, context.clone(), ui.clone(), unread)
+                    topbar(scope, context.clone(), true)
                 }
             }
         },
@@ -292,7 +256,7 @@ pub(super) fn shell(scope: &Scope, context: Rc<InksonContext>) -> View {
             crate::components::agent_runtime_approval_prompt(scope, context.clone()),
             crate::components::recovery_key_setup_prompt(scope, context.clone()),
             health_prompt(scope, context.clone()),
-            super::sidebar::sidebar(scope, context.clone()),
+            super::sidebar::sidebar(scope, context.clone(), ui.clone()),
             Box::new(
                 view()
                     .class(scope.bond({
@@ -459,39 +423,50 @@ fn connection_status_region(scope: &Scope, context: Rc<InksonContext>) -> View {
             ]),
     )
 }
-fn topbar(
-    scope: &Scope,
-    context: Rc<InksonContext>,
-    ui: Rc<ShellState>,
-    unread: Bond<bool>,
-) -> View {
+fn topbar(scope: &Scope, context: Rc<InksonContext>, board_header: bool) -> View {
     let source = scope.bond({
         let context = context.clone();
         move || {
+            context.state_revision.get();
+            let route = context.route.get();
+            let navigation = super::sidebar::navigation_model(&context, &route, "");
+            let id = navigation.active_projection_realm_id;
+            let active = route_uses_realm_context(&route) && !id.is_empty();
+            let (allows_spaces, current) = if active {
+                context.state_store.read(|store| {
+                    (
+                        store.realm_allows_spaces(&id),
+                        super::resolve_realm_surface(
+                            &route,
+                            store,
+                            &super::principal_id_owned(context.principal_id.get()),
+                            Some(&id),
+                        ),
+                    )
+                })
+            } else {
+                (false, None)
+            };
             (
-                context.route.get(),
-                context.selected_realm_id.get(),
-                context.realm_tree_nodes.get(),
-                context.state_revision.get(),
+                route,
+                id,
+                navigation.selected_preview.map(|node| node.title),
+                navigation.active_realm_security_encrypted,
+                allows_spaces,
+                current,
                 context.locale.get(),
                 context.server_description.get(),
             )
         }
     });
-    let title = reactive(source, {
+    let title_model = scope.bond({
         let context = context.clone();
-        move |scope, (route, selected, nodes, _, _, _description)| {
-            let _ = (selected, nodes);
-            let navigation = super::sidebar::navigation_model(&context, &route, "");
-            let id = navigation.active_projection_realm_id.clone();
+        move || {
+            let (route, id, preview, encrypted, _, current, ..) = source.get();
             let title = if matches!(route, Route::PrivateChats | Route::NewPrivateChat) {
                 context.tr(route_label_key(&route))
             } else {
-                navigation
-                    .selected_preview
-                    .as_ref()
-                    .map(|node| node.title.clone())
-                    .unwrap_or_else(|| context.tr(route_label_key(&route)))
+                preview.unwrap_or_else(|| context.tr(route_label_key(&route)))
             };
             let title_class =
                 if matches!(route, Route::Contacts) || super::sidebar::is_agents_route(&route) {
@@ -499,50 +474,7 @@ fn topbar(
                 } else {
                     "topbar-context-title"
                 };
-            let mut children = vec![Box::new(text().class(title_class).content(title)) as View];
-            if route_uses_realm_context(&route) && !id.is_empty() {
-                children.push(Box::new(
-                    text()
-                        .class("sr-only mono selected-realm-id")
-                        .content(id.clone()),
-                ));
-                let encrypted = navigation.active_realm_security_encrypted;
-                children.insert(
-                    0,
-                    crate::components::security_state_badge(
-                        scope,
-                        context.clone(),
-                        crate::components::SecurityStateBadgeProps {
-                            encrypted: encrypted == Some(true),
-                            unknown: encrypted.is_none(),
-                            compact: false,
-                            test_id: None,
-                        },
-                    ),
-                );
-                children.push(crate::components::mls_creator_retry::creator_mls_retry(
-                    scope,
-                    context.clone(),
-                    crate::components::mls_creator_retry::CreatorMlsRetryProps {
-                        realm_id: id.clone().into(),
-
-                        refresh_hint: scope
-                            .bond({
-                                let error = context.last_error;
-                                move || error.get().unwrap_or_default()
-                            })
-                            .into(),
-                        token: context.token,
-                    },
-                ));
-                let current = context.state_store.read(|store| {
-                    super::resolve_realm_surface(
-                        &route,
-                        store,
-                        &super::principal_id_owned(context.principal_id.get()),
-                        Some(&id),
-                    )
-                });
+            let realm = if route_uses_realm_context(&route) && !id.is_empty() {
                 let (label, icon) = match current {
                     Some(surface) => (context.tr(surface.short_label_key()), surface.icon_name()),
                     None if matches!(route, Route::RealmMembers { .. }) => {
@@ -550,37 +482,104 @@ fn topbar(
                     }
                     None => (context.tr("nav.settings"), "settings"),
                 };
-                children.push(block(
-                    "topbar-current-surface",
-                    vec![
-                        crate::components::ui_icon(icon),
-                        paragraph("topbar-current-surface-label", label),
-                    ],
-                ));
-            }
-            block("topbar-context", children)
+                Some((id, encrypted, label, icon))
+            } else {
+                None
+            };
+            (title, title_class, realm)
         }
     });
+    let security = reactive_distinct(
+        scope.bond(move || title_model.get().2.map(|(_, encrypted, ..)| encrypted)),
+        {
+            let context = context.clone();
+            move |scope, security| {
+                let Some(encrypted) = security else {
+                    return empty();
+                };
+                crate::components::security_state_badge(
+                    scope,
+                    context.clone(),
+                    crate::components::SecurityStateBadgeProps {
+                        encrypted: encrypted == Some(true),
+                        unknown: encrypted.is_none(),
+                        compact: false,
+                        test_id: None,
+                    },
+                )
+            }
+        },
+    );
+    let realm_info = reactive_distinct(
+        scope.bond(move || {
+            title_model
+                .get()
+                .2
+                .map(|(id, _, label, icon)| (id, label, icon))
+        }),
+        {
+            let context = context.clone();
+            move |scope, realm| {
+                let Some((id, label, icon)) = realm else {
+                    return empty();
+                };
+                Box::new(glory::ui::group().fill(vec![
+                        Box::new(
+                            text()
+                                .class("sr-only mono selected-realm-id")
+                                .content(id.clone()),
+                        ) as View,
+                        crate::components::mls_creator_retry::creator_mls_retry(
+                            scope,
+                            context.clone(),
+                            crate::components::mls_creator_retry::CreatorMlsRetryProps {
+                                realm_id: id.into(),
+                                refresh_hint: scope
+                                    .bond({
+                                        let error = context.last_error;
+                                        move || error.get().unwrap_or_default()
+                                    })
+                                    .into(),
+                                token: context.token,
+                            },
+                        ),
+                        block(
+                            "topbar-current-surface",
+                            vec![
+                                crate::components::ui_icon(icon),
+                                paragraph("topbar-current-surface-label", label),
+                            ],
+                        ),
+                    ]))
+            }
+        },
+    );
+    let title = block(
+        "topbar-context",
+        vec![
+            security,
+            Box::new(
+                text()
+                    .class(scope.bond(move || title_model.get().1.to_owned()))
+                    .content(scope.bond(move || title_model.get().0)),
+            ),
+            if board_header {
+                Box::new(sapid::portal_target(
+                    &context.workspace_navigation.header_portals,
+                    "board-status",
+                ))
+            } else {
+                empty()
+            },
+            realm_info,
+        ],
+    );
     let realm_navigation_model = scope.bond({
-        let context = context.clone();
         move || {
-            let (route, _, _, _, locale, description) = source.get();
-            let navigation = super::sidebar::navigation_model(&context, &route, "");
-            let id = navigation.active_projection_realm_id;
+            let (route, id, _, _, allows_spaces, surface, locale, description) = source.get();
             if !route_uses_realm_context(&route) || id.is_empty() {
                 return None;
             }
-            let (allows_spaces, surface) = context.state_store.read(|store| {
-                (
-                    store.realm_allows_spaces(&id),
-                    super::resolve_realm_surface(
-                        &route,
-                        store,
-                        &super::principal_id_owned(context.principal_id.get()),
-                        Some(&id),
-                    ),
-                )
-            });
             Some((
                 route,
                 id,
@@ -621,9 +620,6 @@ fn topbar(
             })
         }
     });
-    let search = Box::new(view().class("topbar-command-search").fill(vec![
-        super::command_palette::search_trigger(scope, &context, ui.clone()),
-    ])) as View;
     block(
         "topbar realm-header",
         vec![
@@ -644,27 +640,16 @@ fn topbar(
                     title,
                 ],
             ),
+            if board_header {
+                Box::new(sapid::portal_target(
+                    &context.workspace_navigation.header_portals,
+                    "board-selector",
+                ))
+            } else {
+                empty()
+            },
             realm_navigation,
-            block(
-                "actions",
-                vec![
-                    search,
-                    icon_action(
-                        "btn icon topbar-shortcuts",
-                        context.translated(scope, "shortcuts.title"),
-                        "keyboard",
-                        {
-                            let ui = ui.clone();
-                            move || ui.shortcut_open.revise(|value| *value = !*value)
-                        },
-                    ),
-                    notifications_button(scope, &context, unread, {
-                        let ui = ui.clone();
-                        move || ui.notifications_open.revise(|value| *value = !*value)
-                    }),
-                    connection_status_region(scope, context.clone()),
-                ],
-            ),
+            connection_status_region(scope, context),
         ],
     )
 }
@@ -1166,28 +1151,21 @@ mod tests {
                 app.flush().unwrap();
                 assert_eq!(class_nodes("command-palette"), palette, "{route:?}");
                 assert_eq!(class_nodes("realm-header").len(), 1, "{route:?}");
-                assert_eq!(class_nodes("topbar-shortcuts").len(), 1, "{route:?}");
+                assert_eq!(class_nodes("rail-shortcuts").len(), 1, "{route:?}");
                 assert!(class_nodes("theme-toggle-button").is_empty(), "{route:?}");
             }
         }
     }
 
     #[test]
-    fn both_notification_buttons_follow_the_shared_unread_projection() {
+    fn rail_notification_badge_follows_the_unread_projection() {
         let (app, context, _directory) = crate::views::settings::restored_surface_tests::harness();
-        let unread = app.scope().bond({
-            let context = context.clone();
-            move || {
-                let _ = context.state_revision.get();
-                context
-                    .state_store
-                    .read(|store| unread_notification_count(&store.load()) > 0)
-            }
-        });
-        app.mount(group().fill((
-            notifications_button(app.scope(), &context, unread, || {}),
-            notifications_button(app.scope(), &context, unread, || {}),
-        )))
+        let ui = ShellState::new(app.scope(), &context);
+        app.mount(super::super::sidebar::sidebar(
+            app.scope(),
+            context.clone(),
+            ui,
+        ))
         .unwrap();
         let badge_count = || {
             let tree = app.tree();
@@ -1200,7 +1178,7 @@ mod tests {
                         .view()
                         .classes
                         .iter()
-                        .any(|class| class == "topbar-notifications-badge"),
+                        .any(|class| class == "rail-notifications-badge"),
                 );
                 pending.extend(node.children.iter().copied());
             }
@@ -1214,9 +1192,9 @@ mod tests {
             None,
             serde_json::json!({}),
         );
-        for expected in [2, 0, 2, 0] {
+        for expected in [1, 0, 1, 0] {
             context.state_store.write(|store| {
-                store.save_notification_projection(if expected == 2 {
+                store.save_notification_projection(if expected == 1 {
                     vec![notification.clone()]
                 } else {
                     Vec::new()
@@ -1761,16 +1739,10 @@ mod tests {
         context
             .selected_realm_id
             .revise(|value| *value = first.clone());
-        let ui = ShellState::new(app.scope(), &context);
-        app.mount(topbar(
-            app.scope(),
-            context.clone(),
-            ui,
-            app.scope().bond(|| false),
-        ))
-        .unwrap();
+        app.mount(topbar(app.scope(), context.clone(), false))
+            .unwrap();
         app.flush().unwrap();
-        let triggers = nodes(&app, "sapid-popover-trigger")
+        let triggers = nodes(&app, "sapid-select")
             .into_iter()
             .filter(|id| {
                 app.tree()
@@ -1787,13 +1759,13 @@ mod tests {
         app.dispatch(trigger, glory::render::Event::Activate)
             .unwrap();
         app.flush().unwrap();
-        let panel = nodes(&app, "realm-nav-menu-panel");
+        let panel = nodes(&app, "sapid-select-listbox");
         assert_eq!(panel.len(), 1);
         for _ in 0..3 {
             context.state_revision.revise(|revision| *revision += 1);
             app.flush().unwrap();
             assert_eq!(
-                nodes(&app, "sapid-popover-trigger")
+                nodes(&app, "sapid-select")
                     .into_iter()
                     .filter(|id| app
                         .tree()
@@ -1808,7 +1780,7 @@ mod tests {
                 triggers
             );
             assert_eq!(
-                nodes(&app, "realm-nav-menu-panel"),
+                nodes(&app, "sapid-select-listbox"),
                 panel,
                 "background commits must not dispose an open Realm menu"
             );
@@ -1825,7 +1797,7 @@ mod tests {
         });
         app.flush().unwrap();
         assert_eq!(
-            nodes(&app, "realm-nav-menu-panel").len(),
+            nodes(&app, "sapid-select-listbox").len(),
             1,
             "canonical navigation inside the same Realm must preserve the open menu intent"
         );
@@ -1838,7 +1810,7 @@ mod tests {
             .selected_realm_id
             .revise(|value| *value = second.clone());
         app.flush().unwrap();
-        let next_panel = nodes(&app, "realm-nav-menu-panel")[0];
+        let next_panel = nodes(&app, "sapid-select-listbox")[0];
         assert!(
             app.tree()
                 .node(next_panel)
@@ -1847,7 +1819,7 @@ mod tests {
                 .view()
                 .hidden()
         );
-        let next_trigger = nodes(&app, "sapid-popover-trigger")
+        let next_trigger = nodes(&app, "sapid-select")
             .into_iter()
             .find(|id| {
                 app.tree()
@@ -1864,7 +1836,7 @@ mod tests {
         app.dispatch(next_trigger, glory::render::Event::Activate)
             .unwrap();
         app.flush().unwrap();
-        let settings = nodes(&app, "realm-nav-menu-item")
+        let settings = nodes(&app, "sapid-select-option")
             .into_iter()
             .find(|id| {
                 app.tree()

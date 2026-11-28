@@ -91,7 +91,9 @@ fn production_rail_routes_and_account_link_remain_mounted() {
     let app = glory::App::memory();
     let dir = tempfile::tempdir().unwrap();
     let context = fixture(&app, dir.path());
-    app.mount(sidebar(app.scope(), context.clone())).unwrap();
+    let ui = ShellState::new(app.scope(), &context);
+    app.mount(sidebar(app.scope(), context.clone(), ui))
+        .unwrap();
     assert!(nodes(&app, "server-switch-button").is_empty());
     assert_eq!(nodes(&app, "rail-logo").len(), 1);
     let avatar = nodes(&app, "rail-account")[0];

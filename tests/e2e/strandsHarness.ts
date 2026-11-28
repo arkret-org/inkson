@@ -362,6 +362,8 @@ export async function assertRealmTreeSeeded(
   await dismissBlockingRecoveryModal(page);
   if (!(await page.locator(".workspace-list .realm-tree-list").isVisible())) {
     await latestByClass(page, "rail-realms").click();
+    const back = page.getByRole("button", { name: "Back to list", exact: true });
+    if (await back.isVisible()) await back.click();
   }
   const seededRealm = page
     .locator(".realm-tree-list .sidebar-row-main")

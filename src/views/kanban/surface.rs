@@ -27,94 +27,65 @@ fn disclosure(
     )
 }
 
-pub(super) fn board_selector(
-    scope: &Scope,
-    state: Cage<BoardToolbarPopover>,
-    label: glory::Vary<String>,
-    trigger: View,
-    body: View,
+pub(super) fn selector_in_header(
+    app: &InksonContext,
+    label: View,
+    selector: View,
+    actions: View,
 ) -> View {
-    let open = scope.bond(move || state.get() == BoardToolbarPopover::SelectBoard);
-    let mut trigger = Some(trigger);
-    let mut body = Some(body);
+    let mut controls = Some(line("board-space-selector", vec![label, selector, actions]));
     Box::new(
-        glory::ui::view().class("board-select-menu-host").fill(
-            sapid::popover(format!("board-selector-{}", scope.id().slot()))
-                .unstyled()
-                .class("board-toolbar-popover")
-                .content_policy(sapid::ContentPolicy::KeepMounted)
-                .label(label)
-                .open(open)
-                .show_close(false)
-                .width(sapid::PopoverWidth::Px(240.0))
-                .placement(
-                    glory::render::AnchorPlacement::new(
-                        glory::render::AnchorSide::Bottom,
-                        glory::render::AnchorAlign::Start,
-                    )
-                    .gap(8.0),
-                )
-                .on_open_change(move |next| {
-                    state.revise(|value| {
-                        if next {
-                            *value = BoardToolbarPopover::SelectBoard;
-                        } else if *value == BoardToolbarPopover::SelectBoard {
-                            *value = BoardToolbarPopover::None;
-                        }
-                    })
-                })
-                .trigger_content(move || trigger.take().unwrap_or_else(empty))
-                .content(move || body.take().unwrap_or_else(empty)),
-        ),
+        sapid::portal(&app.workspace_navigation.header_portals, "board-selector")
+            .content(move || controls.take().unwrap_or_else(empty)),
     )
 }
 
-pub(super) fn board_options(
+pub(super) fn board_actions(
     scope: &Scope,
-    app: &InksonContext,
+    app: Rc<InksonContext>,
     state: Cage<BoardToolbarPopover>,
+    can_manage: impl Into<glory::Vary<bool>>,
     can_archive: impl Into<glory::Vary<bool>>,
-    archive: impl FnMut() + 'static,
+    mut archive: impl FnMut() + 'static,
 ) -> View {
-    let menu = sapid::dropdown_menu(format!("board-options-{}", scope.id().slot()))
-        .unstyled()
-        .class("board-options-menu")
-        .label(app.translated(scope, "kanban.ui.board_options"))
-        .trigger_content(crate::components::ui_icon("settings"))
-        .width(192.)
-        .position(
-            glory::render::AnchorPlacement::new(
-                glory::render::AnchorSide::Bottom,
-                glory::render::AnchorAlign::End,
-            )
-            .gap(4.),
-        )
-        .open(scope.bond(move || state.get() == BoardToolbarPopover::Options))
-        .on_open_change(move |open| {
-            state.revise(|current| {
-                if open {
-                    *current = BoardToolbarPopover::Options;
-                } else if *current == BoardToolbarPopover::Options {
-                    *current = BoardToolbarPopover::None;
-                }
-            });
-        })
-        .item(
-            sapid::menu_item("create")
-                .class("board-new-item")
-                .label(app.translated(scope, "kanban.ui.new_board"))
-                .left_section(crate::components::ui_icon("plus"))
-                .on_activate(move || state.revise(|v| *v = BoardToolbarPopover::CreateBoard)),
-        )
-        .item(
-            sapid::menu_item("archive")
-                .class("archive-board-button")
-                .label(app.translated(scope, "kanban.archive_board_action"))
-                .left_section(crate::components::ui_icon("archive"))
-                .enabled(can_archive)
-                .on_activate(archive),
-        );
-    Box::new(glory::ui::view().class("board-toolbar-options").fill(menu))
+    line(
+        "board-selector-actions",
+        vec![
+            Box::new(
+                sapid::button()
+                    .unstyled()
+                    .class("board-header-action board-new-item")
+                    .name(app.translated(scope, "kanban.ui.new_board"))
+                    .fill(crate::components::ui_icon("plus"))
+                    .on_press(move || {
+                        state.revise(|value| *value = BoardToolbarPopover::CreateBoard)
+                    }),
+            ),
+            Box::new(
+                sapid::button()
+                    .unstyled()
+                    .class("board-header-action board-manage")
+                    .name(app.translated(scope, "kanban.ui.manage_boards"))
+                    .enabled(can_manage)
+                    .fill(crate::components::ui_icon("menu"))
+                    .on_press(move || {
+                        state.revise(|value| *value = BoardToolbarPopover::ManageBoards)
+                    }),
+            ),
+            Box::new(
+                sapid::button()
+                    .unstyled()
+                    .class("board-header-action archive-board-button")
+                    .name(app.translated(scope, "kanban.archive_board_action"))
+                    .enabled(can_archive)
+                    .fill(crate::components::ui_icon("archive"))
+                    .on_press(move || {
+                        state.revise(|value| *value = BoardToolbarPopover::None);
+                        archive();
+                    }),
+            ),
+        ],
+    )
 }
 
 pub(super) fn create_dialog(
@@ -205,82 +176,119 @@ fn add_list_popover(
 fn board_allowed(scope: &Scope, board: Board) -> View {
     let app = board.app.clone();
     let c = board.controller;
-    let title = {
+    let pending_boards = scope.bond({
         let board = board.clone();
-        scope.bond(move || {
-            let _ = board.app.state_revision.get();
-            let pending = board.app.state_store.read(|store| {
-                pending_board_creates_from_ops(&store.load().raw_operations, &board.local_realm)
+        move || {
+            board.app.state_revision.get();
+            board.app.state_store.read(|store| {
+                store.with_unoverlaid_account_fields(|state| {
+                    pending_board_creates_from_ops(&state.raw_operations, &board.local_realm)
+                })
+            })
+        }
+    });
+    let selector = {
+        let board = board.clone();
+        let options = scope.bond(move || c.board_space_options.get());
+        reactive_distinct(options, move |scope, options| {
+            let keys = options
+                .iter()
+                .map(|option| option.id.clone())
+                .collect::<Vec<_>>();
+            let selected = scope.bond(move || {
+                c.selected_board
+                    .get()
+                    .and_then(|id| keys.iter().position(|key| *key == id))
+                    .map(|index| format!("board-{index}"))
             });
-            let selected = c.selected_board.get();
-            let header = board_header(selected.as_ref(), &c.board_space_options.get(), pending);
-            kanban_title_label(
-                &header.title,
-                selected.as_ref().map_or("", arkret_sdk::SpaceId::as_str),
-                &crate::i18n::tr("kanban.title_pending"),
-            )
+            let select_board = board.clone();
+            Box::new(
+                glory::ui::view().class("board-select").fill(
+                    sapid::select(format!("board-selector-{}", scope.id().slot()))
+                        .unstyled()
+                        .class("select")
+                        .name(board.app.translated(scope, "kanban.ui.switch_board"))
+                        .placeholder(board.app.tr("kanban.ui.select_board"))
+                        .popup_placement(
+                            sapid::AnchorPlacement::new(
+                                sapid::AnchorSide::Bottom,
+                                sapid::AnchorAlign::Start,
+                            )
+                            .gap(4.0),
+                        )
+                        .enabled(!options.is_empty())
+                        .value(selected)
+                        .open(scope.bond(move || {
+                            c.board_popover.get() == BoardToolbarPopover::SelectBoard
+                        }))
+                        .on_open_change(move |open| {
+                            c.board_popover.revise(|state| {
+                                if open {
+                                    *state = BoardToolbarPopover::SelectBoard;
+                                } else if *state == BoardToolbarPopover::SelectBoard {
+                                    *state = BoardToolbarPopover::None;
+                                }
+                            })
+                        })
+                        .options(options.iter().enumerate().map(|(index, option)| {
+                            sapid::select_option(
+                                format!("board-{index}"),
+                                kanban_title_label(
+                                    &option.title,
+                                    option.id.as_str(),
+                                    &board.app.tr("kanban.title_pending"),
+                                ),
+                            )
+                        }))
+                        .on_value_change(move |next| {
+                            if let Some(option) = next
+                                .and_then(|key| {
+                                    key.strip_prefix("board-")
+                                        .and_then(|index| index.parse::<usize>().ok())
+                                })
+                                .and_then(|index| options.get(index))
+                            {
+                                select_board.select(Some(option.id.clone()));
+                            }
+                        }),
+                ),
+            ) as View
         })
     };
-    let switch: View = Box::new(glory::ui::group().fill(vec![
-        crate::components::ui_icon("board"),
-        super::card_detail_surface::inline_label("board-select-button-label", title),
-        crate::components::ui_icon("chevron-down"),
-    ]));
-    let popover = {
+    let management = {
         let board = board.clone();
-        reactive(c.board_popover, move |scope, popover| match popover {
-            BoardToolbarPopover::None => empty(),
-            BoardToolbarPopover::SelectBoard => {
-                let inventory = board.clone();
+        reactive_distinct(c.board_popover, move |scope, state| {
+            if state != BoardToolbarPopover::ManageBoards {
+                return empty();
+            }
+            let app = board.app.clone();
+            let content = {
+                let ready = board.ready;
                 let source = scope.bond(move || {
-                    let _ = inventory.app.state_revision.get();
-                    let pending = inventory.app.state_store.read(|store| {
-                        pending_board_creates_from_ops(
-                            &store.load().raw_operations,
-                            &inventory.local_realm,
-                        )
-                    });
-                    (c.board_space_options.get(), pending, inventory.ready.get())
+                    (
+                        c.board_space_options.get(),
+                        pending_boards.get(),
+                        ready.get(),
+                    )
                 });
                 let board = board.clone();
                 reactive_distinct(source, move |scope, (options, pending, writable)| {
-                    let mut rows = vec![Box::new(
-                        sapid::button()
-                            .unstyled()
-                            .class(scope.bond(move || {
-                                if c.selected_board.get().is_none() {
-                                    "secondary board-select-menu-item is-active"
-                                } else {
-                                    "secondary board-select-menu-item"
-                                }
-                                .to_owned()
-                            }))
-                            .name(crate::i18n::tr("kanban.ui.select_board"))
-                            .fill(vec![
-                                crate::components::ui_icon("board"),
-                                plain(crate::i18n::tr("kanban.ui.select_board")),
-                            ])
-                            .on_press({
-                                let board = board.clone();
-                                move || board.select(None)
-                            }),
-                    ) as View];
+                    let reorderable = writable && options.len() > 1;
+                    let mut rows = Vec::new();
                     let drag = drag_surface::BoardDrag::new(scope, board.clone());
                     rows.extend(options.into_iter().map(|option| {
-                        let board = board.clone();
                         let label = kanban_title_label(
                             &option.title,
                             option.id.as_str(),
                             &crate::i18n::tr("kanban.title_pending"),
                         );
-                        let selected = option.id.clone();
-                        let id = selected.clone();
-                        let row_id = selected.clone();
+                        let id = option.id.clone();
+                        let row_id = id.clone();
                         let node = scope.cage(None);
                         drag.board_row(scope, node, id.clone());
                         let target = drag.board_target;
                         let mut controls: Vec<View> = Vec::new();
-                        if option.state == SpaceContainerLifecycleState::Active && writable {
+                        if option.state == SpaceContainerLifecycleState::Active && reorderable {
                             let drag = drag.clone();
                             controls.push(Box::new(
                                 glory::prelude::view()
@@ -294,7 +302,7 @@ fn board_allowed(scope: &Scope, board: Board) -> View {
                                         drag_capture: Some(glory::render::DragCapture::Press),
                                         ..Default::default()
                                     })))
-                                    .fill(crate::components::ui_icon("grip-vertical"))
+                                    .fill(crate::components::ui_icon("menu"))
                                     .on(glory::render::EventKind::Drag, move |event| {
                                         drag.event(
                                             event,
@@ -303,20 +311,9 @@ fn board_allowed(scope: &Scope, board: Board) -> View {
                                     }),
                             ));
                         }
-                        controls.push(Box::new(
-                            sapid::button()
-                                .unstyled()
-                                .class(scope.bond(move || {
-                                    if c.selected_board.get().as_ref() == Some(&selected) {
-                                        "secondary board-select-menu-item is-active"
-                                    } else {
-                                        "secondary board-select-menu-item"
-                                    }
-                                    .to_owned()
-                                }))
-                                .name(label.clone())
-                                .fill(vec![crate::components::ui_icon("board"), plain(label)])
-                                .on_press(move || board.select(Some(option.id.clone()))),
+                        controls.push(super::card_detail_surface::inline_label(
+                            "board-management-name",
+                            label,
                         ));
                         Box::new(
                             glory::ui::view()
@@ -341,41 +338,43 @@ fn board_allowed(scope: &Scope, board: Board) -> View {
                         let ready = board.ready;
                         let retryable = pending.is_retryable();
                         let operation_id = pending.operation_id.clone();
-                        let label = format!("{} ({})", pending.title, pending.status_hint());
+                        let mut label = format!("{} ({})", pending.title, pending.status_hint());
+                        if retryable {
+                            label.push_str(&format!(
+                                " · {}",
+                                crate::i18n::tr("kanban.create.retry")
+                            ));
+                        }
                         rows.push(Box::new(
                             sapid::button()
                                 .unstyled()
-                                .class("secondary board-select-menu-item board-create-pending")
+                                .class("secondary board-create-pending")
                                 .enabled(scope.bond(move || retryable && ready.get()))
                                 .name(label.clone())
                                 .fill(vec![crate::components::ui_icon("board"), plain(label)])
                                 .on_press(move || retry.retry_board(operation_id.clone())),
                         ));
                     }
-                    stack("board-select-menu-panel", rows)
+                    stack("board-management-panel", rows)
                 })
-            }
-            BoardToolbarPopover::Options
-            | BoardToolbarPopover::CreateBoard
-            | BoardToolbarPopover::AddList => empty(),
+            };
+            confirmation(
+                scope,
+                app.clone(),
+                "board-management-dialog",
+                app.translated(scope, "kanban.ui.manage_boards"),
+                content,
+                move || {
+                    c.board_popover
+                        .revise(|value| *value = BoardToolbarPopover::None)
+                },
+            )
         })
     };
     let add_list = {
         let board = board.clone();
-        let active = scope.bond({
-            let board = board.clone();
-            move || {
-                let _ = board.app.state_revision.get();
-                c.selected_board.get().is_some()
-                    || board.app.state_store.read(|store| {
-                        !pending_board_creates_from_ops(
-                            &store.load().raw_operations,
-                            &board.local_realm,
-                        )
-                        .is_empty()
-                    })
-            }
-        });
+        let active = scope
+            .bond(move || c.selected_board.get().is_some() || !pending_boards.get().is_empty());
         reactive_distinct(active, move |scope, selected| {
             if selected {
                 let board = board.clone();
@@ -428,47 +427,89 @@ fn board_allowed(scope: &Scope, board: Board) -> View {
         move || create.create_board(),
     );
     let ready = board.ready;
-    let header = stack(
-        "event board-header board-toolbar",
-        vec![line(
-            "board-toolbar-main",
-            vec![
-                line(
-                    "actions board-toolbar-controls board-space-selector",
-                    vec![
-                        super::card_detail_surface::inline_label(
-                            "board-select-label",
-                            app.translated(scope, "kanban.board_header"),
-                        ),
-                        board_selector(
-                            scope,
-                            c.board_popover,
-                            app.translated(scope, "kanban.ui.switch_board").into(),
-                            switch,
-                            popover,
-                        ),
-                        add_list,
-                    ],
-                ),
-                board_options(
-                    scope,
-                    &app,
-                    c.board_popover,
-                    scope.bond(move || ready.get() && c.selected_board.get().is_some()),
-                    move || c.archive_board_confirm_open.revise(|v| *v = true),
-                ),
-            ],
-        )],
+    let header = selector_in_header(
+        &app,
+        super::card_detail_surface::inline_label(
+            "board-select-label",
+            app.translated(scope, "kanban.board_header"),
+        ),
+        selector,
+        board_actions(
+            scope,
+            app.clone(),
+            c.board_popover,
+            scope.bond(move || {
+                !c.board_space_options.get().is_empty() || !pending_boards.get().is_empty()
+            }),
+            scope.bond(move || ready.get() && c.selected_board.get().is_some()),
+            move || c.archive_board_confirm_open.revise(|value| *value = true),
+        ),
     );
-    let status = {
-        let board = board.clone();
-        scope.bond(move || {
-            board.app.state_store.read(|store| {
-                kanban_operation_status_text(&c.board_status.get(), &store.load().raw_operations)
+    let feedback = scope.bond({
+        let app = app.clone();
+        move || {
+            let notice = c.board_status.0.get();
+            if let BoardNotice::Message(message) = notice {
+                return BoardFeedback::Message(message);
+            }
+            app.state_revision.get();
+            app.state_store.read(|store| {
+                store.with_unoverlaid_account_fields(|state| {
+                    operation_feedback(&notice, &state.raw_operations)
+                })
             })
-        })
-    };
-    let grid = board_grid(scope, board.clone());
+        }
+    });
+    let indicator = scope.bond({
+        let app = app.clone();
+        move || {
+            app.locale.get();
+            match feedback.get() {
+                BoardFeedback::Message(message) => ("activity", message),
+                BoardFeedback::Pending => ("refresh", app.tr("kanban.sync.pending")),
+                BoardFeedback::Placing => ("refresh", app.tr("kanban.sync.placing")),
+                BoardFeedback::Complete => ("check", app.tr("kanban.sync.complete")),
+                BoardFeedback::Failed(reason) => (
+                    "alert",
+                    reason.map_or_else(
+                        || app.tr("kanban.sync.failed"),
+                        |detail| format!("{} · {detail}", app.tr("kanban.sync.failed")),
+                    ),
+                ),
+            }
+        }
+    });
+    let visible = scope.bond(move || !indicator.get().1.is_empty());
+    let status = reactive_distinct(visible, move |scope, visible| {
+        if !visible {
+            return empty();
+        }
+        let label = scope.bond(move || indicator.get().1);
+        let symbol = scope.bond(move || indicator.get().0);
+        let mut icon = Some(reactive_distinct(symbol, |_, icon| {
+            crate::components::icons::ui_icon_with_class(
+                icon,
+                &format!("ui-icon board-status-{icon}"),
+            )
+        }));
+        Box::new(
+            glory::ui::view().class("board-sync-status").fill(
+                sapid::popover(format!("board-write-status-{}", scope.id().slot()))
+                    .unstyled()
+                    .class("board-toolbar-popover board-sync-details")
+                    .label(label)
+                    .show_close(false)
+                    .trigger_content(move || icon.take().unwrap_or_else(empty))
+                    .content(move || plain(label)),
+            ),
+        ) as View
+    });
+    let mut status = Some(status);
+    let status = Box::new(
+        sapid::portal(&app.workspace_navigation.header_portals, "board-status")
+            .content(move || status.take().unwrap_or_else(empty)),
+    );
+    let grid = board_grid(scope, board.clone(), add_list);
     let maintenance = maintenance(scope, board.clone());
     let dialogs = dialogs(scope, board.clone());
     let detail = card_detail(
@@ -490,7 +531,8 @@ fn board_allowed(scope: &Scope, board: Board) -> View {
         vec![
             header,
             create_panel,
-            paragraph("muted board-status", status),
+            management,
+            status,
             grid,
             maintenance,
             dialogs,
@@ -542,7 +584,8 @@ pub(super) fn board_surface(scope: &Scope, board: Board) -> View {
     })
 }
 
-fn board_grid(scope: &Scope, board: Board) -> View {
+fn board_grid(scope: &Scope, board: Board, add_list: View) -> View {
+    let grid_node = scope.cage(None);
     let columns = board.columns;
     let current = board.page;
     let selected = board.controller.selected_card;
@@ -607,6 +650,31 @@ fn board_grid(scope: &Scope, board: Board) -> View {
             .map(|id| id.to_string())
             .collect::<BTreeSet<_>>()
     });
+    let local_keys = scope.bond({
+        let app = board.app.clone();
+        let realm = board.local_realm.clone();
+        move || {
+            let _ = app.state_revision.get();
+            app.state_store.read(|store| {
+                store.with_unoverlaid_account_fields(|state| {
+                    state
+                        .raw_operations
+                        .iter()
+                        .filter(|row| {
+                            row.realm_id.as_deref() == Some(realm.as_str())
+                                && row.payload.get("effect").is_some()
+                        })
+                        .filter_map(|row| {
+                            Some((
+                                raw_operation_create_target_id(&row.payload)?,
+                                row.operation_id.clone(),
+                            ))
+                        })
+                        .collect::<BTreeMap<_, _>>()
+                })
+            })
+        }
+    });
     let phase = scope.bond({
         let board = board.clone();
         move || {
@@ -614,79 +682,115 @@ fn board_grid(scope: &Scope, board: Board) -> View {
                 return None;
             }
             let _ = board.app.state_revision.get();
-            Some(
-                board.controller.selected_board.get().is_some()
-                    || board.app.state_store.read(|store| {
-                        !pending_board_creates_from_ops(
-                            &store.load().raw_operations,
-                            &board.local_realm,
-                        )
-                        .is_empty()
-                    }),
-            )
+            let selected = board.controller.selected_board.get().is_some();
+            let pending = if selected {
+                None
+            } else {
+                board.app.state_store.read(|store| {
+                    store
+                        .with_unoverlaid_account_fields(|state| {
+                            pending_board_creates_from_ops(
+                                &state.raw_operations,
+                                &board.local_realm,
+                            )
+                        })
+                        .pop()
+                })
+            };
+            Some((selected, pending))
         }
     });
-    let grid = reactive_distinct(phase, move |scope, empty_state| {
-        if let Some(selected) = empty_state {
-            return stack(
-                "board-grid kanban-board-grid",
-                vec![stack(
-                    "board-empty-state",
-                    vec![crate::components::empty_state(
+    let controller = board.controller;
+    let lists = reactive_distinct(phase, move |scope, empty_state| {
+        if let Some((selected, pending)) = empty_state {
+            if let Some(pending) = pending {
+                let message = match pending.state {
+                    PendingBoardStatus::Creating => "kanban.create.preparing_hint",
+                    PendingBoardStatus::AwaitingConfirmation => "kanban.create.waiting_hint",
+                    PendingBoardStatus::Interrupted => "kanban.create.interrupted_hint",
+                    PendingBoardStatus::Unconfirmed => "kanban.create.unconfirmed_hint",
+                    PendingBoardStatus::Failed { .. } => "kanban.create.failed",
+                };
+                let mut content = vec![plain(
+                    pending
+                        .error
+                        .clone()
+                        .unwrap_or_else(|| board.app.tr(message)),
+                )];
+                if pending.is_retryable() {
+                    let board = board.clone();
+                    content.push(action(
                         scope,
                         board.app.clone(),
-                        crate::components::EmptyStateProps {
-                            title: crate::i18n::tr(if selected {
-                                "kanban.ui.no_lists_yet"
-                            } else {
-                                "kanban.ui.no_board_selected"
-                            }),
-                            kind: crate::components::EmptyStateKind::Empty,
-                            message: Some(board.app.tr(if selected {
-                                "kanban.ui.add_list_hint"
-                            } else {
-                                "kanban.ui.choose_board_hint"
-                            })),
-                            test_id: Some("kanban-empty-board".into()),
-                        },
-                    )],
+                        "retry-board-create",
+                        "kanban.create.retry",
+                        "secondary",
+                        board.ready,
+                        move || board.retry_board(pending.operation_id.clone()),
+                    ));
+                }
+                return stack("board-empty-state", content);
+            }
+            if selected {
+                return empty();
+            }
+            return stack(
+                "board-empty-state",
+                vec![crate::components::empty_state(
+                    scope,
+                    board.app.clone(),
+                    crate::components::EmptyStateProps {
+                        title: board.app.tr("kanban.ui.no_board_selected"),
+                        kind: crate::components::EmptyStateKind::Empty,
+                        message: Some(board.app.tr("kanban.ui.choose_board_hint")),
+                        test_id: Some("kanban-empty-board".into()),
+                    },
                 )],
             );
         }
         let drag = drag_surface::BoardDrag::new(scope, board.clone());
-        let controller = board.controller;
+        drag.lists.grid.set(Some(grid_node));
         let board = board.clone();
         Box::new(
-            glory::prelude::view()
-                .class(scope.bond(move || {
-                    format!(
-                        "board-grid kanban-board-grid{}{}",
-                        if controller.dragging_card.get().is_some() {
-                            " is-dragging"
-                        } else {
-                            ""
-                        },
-                        if controller.dragging_column.get().is_some() {
-                            " is-column-dragging"
-                        } else {
-                            ""
-                        }
-                    )
-                }))
-                .fill(
-                    glory::ui::each(active)
-                        .key(|column| column.id.clone())
-                        .children(move |row| {
-                            let board = board.clone();
-                            let drag = drag.clone();
-                            glory::ui::widget(move |scope| {
-                                column_view(scope, board.clone(), row.value, ids, drag.clone())
-                                    .build(scope)
-                            })
-                        }),
-                ),
-        )
+            glory::ui::each(active)
+                .key(|column| column.id.clone())
+                .children(move |row| {
+                    let board = board.clone();
+                    let drag = drag.clone();
+                    glory::ui::widget(move |scope| {
+                        column_view(
+                            scope,
+                            board.clone(),
+                            row.value,
+                            ids,
+                            local_keys,
+                            drag.clone(),
+                        )
+                        .build(scope)
+                    })
+                }),
+        ) as View
     });
+    let grid = Box::new(
+        glory::ui::view()
+            .node_ref(grid_node)
+            .class(scope.bond(move || {
+                format!(
+                    "board-grid kanban-board-grid{}{}",
+                    if controller.dragging_card.get().is_some() {
+                        " is-dragging"
+                    } else {
+                        ""
+                    },
+                    if controller.dragging_column.get().is_some() {
+                        " is-column-dragging"
+                    } else {
+                        ""
+                    },
+                )
+            }))
+            .fill(vec![lists, add_list]),
+    ) as View;
     stack("kanban-board-container", vec![pages, grid])
 }
 fn column_view(
@@ -694,6 +798,7 @@ fn column_view(
     board: Board,
     column: Cage<KanbanColumn>,
     ids: glory::Bond<BTreeSet<String>>,
+    local_keys: glory::Bond<BTreeMap<String, String>>,
     drag: Rc<drag_surface::BoardDrag>,
 ) -> View {
     let c = board.controller;
@@ -707,28 +812,11 @@ fn column_view(
             &crate::i18n::tr("kanban.title_pending"),
         )
     });
-    let grip = {
-        let drag = drag.clone();
-        let column_id = column_id.clone();
-        Box::new(
-            glory::prelude::view()
-                .class("column-drag-handle")
-                .name(scope.bond(move || format!("Move list {}", title.get())))
-                .semantics(Some(Box::new(glory::render::Semantics {
-                    drag_capture: Some(glory::render::DragCapture::Press),
-                    ..Default::default()
-                })))
-                .fill(plain("::"))
-                .on(glory::render::EventKind::Drag, move |event| {
-                    drag.event(
-                        event,
-                        drag_surface::DragSubject::Column(DraggedColumn {
-                            column_id: column_id.clone(),
-                        }),
-                    )
-                }),
-        ) as View
-    };
+    let grip = Box::new(
+        glory::ui::view()
+            .class("column-drag-handle")
+            .fill(crate::components::ui_icon("grip-vertical")),
+    ) as View;
     let title_view = {
         let board = board.clone();
         let column_id = column_id.clone();
@@ -776,61 +864,77 @@ fn column_view(
             .count()
             .to_string()
     });
-    let header = line(
-        "event-head board-column-head",
-        vec![
-            line("board-column-title", vec![grip, title_view]),
-            paragraph("badge", count),
-        ],
-    );
+    let header = {
+        let drag = drag.clone();
+        let column_id = column_id.clone();
+        Box::new(
+            glory::ui::view()
+                .class("event-head board-column-head")
+                .name(scope.bond(move || format!("Move list {}", title.get())))
+                .semantics(Some(Box::new(glory::render::Semantics {
+                    drag_capture: Some(glory::render::DragCapture::Press),
+                    ..Default::default()
+                })))
+                .on(glory::render::EventKind::Drag, move |event| {
+                    drag.event(
+                        event,
+                        drag_surface::DragSubject::Column(DraggedColumn {
+                            column_id: column_id.clone(),
+                        }),
+                    )
+                })
+                .fill(vec![
+                    line("board-column-title", vec![grip, title_view]),
+                    paragraph("badge", count),
+                ]),
+        ) as View
+    };
+    drag.column(scope, node, &column.get_untracked());
     let cards = {
         let board = board.clone();
         let drag = drag.clone();
-        let source = scope.bond(move || (column.get(), ids.get()));
-        reactive_distinct(source, move |scope, (column, ids)| {
-            drag.column(scope, node, &column);
-            let active = column
+        let column_id = column_id.clone();
+        let active = scope.bond(move || {
+            let ids = ids.get();
+            let keys = local_keys.get();
+            column
+                .get()
                 .cards
-                .iter()
-                .filter(|card| card.lifecycle == StrandLifecycleState::Active)
-                .cloned()
-                .collect::<Vec<_>>();
-            let mut body = Vec::new();
-            let mut previous = None;
-            for card in active {
-                let rank = card.rank.clone();
-                if ids.contains(&card.id) {
-                    body.push(card_tile(
-                        scope,
-                        board.clone(),
-                        &column,
+                .into_iter()
+                .filter(|card| {
+                    card.lifecycle == StrandLifecycleState::Redacted
+                        || (card.lifecycle == StrandLifecycleState::Active
+                            && (ids.contains(&card.id)
+                                || (!card.state.is_settled()
+                                    && keys.contains_key(&card.id)
+                                    && arkret_sdk::StrandId::new(card.id.clone()).is_err())))
+                })
+                .map(|card| {
+                    (
+                        keys.get(&card.id)
+                            .cloned()
+                            .unwrap_or_else(|| card.id.clone()),
                         card,
-                        previous.clone(),
-                        drag.clone(),
-                    ));
-                }
-                previous = Some(rank);
-            }
-            for card in column
-                .cards
-                .iter()
-                .filter(|card| card.lifecycle == StrandLifecycleState::Redacted)
-            {
-                body.push(stack(
-                    "board-card board-card-redacted",
-                    vec![
-                        crate::components::ui_icon("eye-off"),
-                        paragraph(
-                            "board-card-redacted-label",
-                            crate::i18n::tr("Redacted card"),
-                        ),
-                        paragraph("muted", short_protocol_id(&card.id)),
-                    ],
-                ));
-            }
-            Box::new(glory::ui::fragment(body))
-        })
+                    )
+                })
+                .collect::<Vec<_>>()
+        });
+        Box::new(
+            glory::ui::each(active)
+                .key(|(key, _)| key.clone())
+                .children(move |row| {
+                    let board = board.clone();
+                    let drag = drag.clone();
+                    let column_id = column_id.clone();
+                    glory::ui::widget(move |scope| {
+                        let card = scope.bond(move || row.value.get().1);
+                        card_tile(scope, board.clone(), column_id.clone(), card, drag.clone())
+                            .build(scope)
+                    })
+                }),
+        ) as View
     };
+    let tail = drag.placeholder(scope, column_id.clone(), None);
     let composer = {
         let board = board.clone();
         reactive(c.adding_card_to, move |scope, adding| {
@@ -924,12 +1028,20 @@ fn column_view(
         },
     );
     let drag_column_id = column_id.clone();
-    Box::new(
+    let placeholder = drag.lists.placeholder(scope, column_id.clone());
+    let preview = drag.lists.preview;
+    let style = drag.lists.column_style(scope, column_id.clone());
+    let tile = Box::new(
         glory::prelude::view()
             .class(scope.bond(move || {
                 format!(
-                    "event board-column kanban-column{}{}",
-                    if c.dragging_card.get().is_some() || c.dragging_column.get().is_some() {
+                    "event board-column kanban-column{}{}{}",
+                    if preview.get().is_some_and(|(id, _)| id == column_id) {
+                        " list-drag-source"
+                    } else {
+                        ""
+                    },
+                    if c.dragging_card.get().is_some() {
                         " drop-zone-available"
                     } else {
                         ""
@@ -941,8 +1053,19 @@ fn column_view(
                     }
                 )
             }))
+            .style(style)
             .node_ref(node)
             .on(glory::render::EventKind::Drag, move |event| {
+                // Only the header starts a List drag. The body still receives Card drops.
+                if matches!(
+                    event,
+                    glory::render::Event::Drag {
+                        phase: glory::render::DragPhase::Start,
+                        ..
+                    }
+                ) {
+                    return;
+                }
                 drag.event(
                     event,
                     drag_surface::DragSubject::Column(DraggedColumn {
@@ -950,50 +1073,139 @@ fn column_view(
                     }),
                 );
             })
-            .fill(vec![header, cards, composer, archive]),
-    )
+            .fill(vec![header, cards, tail, composer, archive]),
+    ) as View;
+    Box::new(glory::ui::fragment(vec![placeholder, tile]))
 }
 fn card_tile(
     scope: &Scope,
     board: Board,
-    column: &KanbanColumn,
-    card: KanbanCard,
-    previous: Option<String>,
+    column: String,
+    card: glory::Bond<KanbanCard>,
     drag: Rc<drag_surface::BoardDrag>,
 ) -> View {
-    let c = board.controller;
     let node = scope.cage(None);
-    drag.card(scope, node, &column.id, previous, &card);
-    let snapshot = DraggedCard {
-        card_id: card.id.clone(),
-        from_column_id: column.id.clone(),
-        from_rank: card.rank.clone(),
+    // Rebind identity without remounting the tile when the signed create
+    // replaces the local handle. Rank and content changes keep the same node.
+    let registration = {
+        let drag = drag.clone();
+        let column = column.clone();
+        let identity = scope.bond(move || card.get().id);
+        reactive_distinct(identity, move |scope, id| {
+            drag.card(scope, node, &column, &card.get_untracked());
+            drag.placeholder(scope, column.clone(), Some(id))
+        })
     };
-    let grip_drag = drag.clone();
-    let grip_snapshot = snapshot.clone();
+    let preview = drag.preview;
+    let open = board.clone();
+    let keyboard_open = board.clone();
+    let contents = reactive_distinct(card, move |scope, card| card_contents(scope, &board, card));
+    let tile = glory::ui::view()
+        .class(scope.bond(move || {
+            let card = card.get();
+            if card.lifecycle == StrandLifecycleState::Redacted {
+                return "board-card board-card-redacted".to_owned();
+            }
+            format!(
+                "event board-card kanban-card{}{}",
+                if card.state.is_settled() {
+                    ""
+                } else {
+                    " is-draft"
+                },
+                if preview.get().is_some_and(|(id, _)| id == card.id) {
+                    " dragging-source"
+                } else {
+                    ""
+                }
+            )
+        }))
+        .style(scope.bond(move || {
+            drag_surface::floating_style(
+                preview
+                    .get()
+                    .and_then(|(id, r)| (id == card.get().id).then_some(r)),
+            )
+        }))
+        .node_ref(node)
+        .role(glory::render::Role::Group)
+        .semantics(Some(Box::new(glory::render::Semantics {
+            drag_capture: Some(glory::render::DragCapture::Threshold),
+            ..Default::default()
+        })))
+        .name(scope.bond(move || card.get().title))
+        .focus(glory::render::FocusMode::TabStop)
+        .on(glory::render::EventKind::Activate, move |_| {
+            let value = card.get_untracked();
+            if value.lifecycle == StrandLifecycleState::Active {
+                open.open_card(value);
+            }
+        })
+        .on(glory::render::EventKind::Keyboard, move |event| {
+            if let glory::render::Event::Keyboard {
+                from,
+                command: glory::render::KeyboardCommand::Submit,
+            } = event
+                && node.get_untracked() == Some(from)
+                && card.get_untracked().lifecycle == StrandLifecycleState::Active
+            {
+                keyboard_open.open_card(card.get_untracked());
+            }
+        })
+        .on(glory::render::EventKind::Drag, move |event| {
+            let card = card.get_untracked();
+            let pickup = matches!(
+                event,
+                glory::render::Event::Drag {
+                    phase: glory::render::DragPhase::Start,
+                    ..
+                }
+            );
+            if !pickup
+                || (card.lifecycle == StrandLifecycleState::Active && card.state.is_settled())
+            {
+                drag.event(
+                    event,
+                    drag_surface::DragSubject::Card(DraggedCard {
+                        card_id: card.id,
+                        from_rank: card.rank,
+                        from_column_id: column.clone(),
+                    }),
+                );
+            }
+        })
+        .fill(contents);
+    Box::new(glory::ui::fragment(vec![
+        registration,
+        Box::new(tile) as View,
+    ]))
+}
+
+fn card_contents(scope: &Scope, board: &Board, card: KanbanCard) -> View {
+    if card.lifecycle == StrandLifecycleState::Redacted {
+        return stack(
+            "board-card-redacted-content",
+            vec![
+                crate::components::ui_icon("eye-off"),
+                paragraph(
+                    "board-card-redacted-label",
+                    crate::i18n::tr("Redacted card"),
+                ),
+                paragraph("muted", short_protocol_id(&card.id)),
+            ],
+        );
+    }
     let grip = Box::new(
-        glory::prelude::view()
+        glory::ui::view()
             .class("board-card-drag-handle")
             .name(format!("Move task {}", card.title))
-            .semantics(Some(Box::new(glory::render::Semantics {
-                drag_capture: Some(glory::render::DragCapture::Press),
-                ..Default::default()
-            })))
-            .fill(crate::components::ui_icon("grip-vertical"))
-            .on(glory::render::EventKind::Drag, move |event| {
-                grip_drag.event(
-                    event,
-                    drag_surface::DragSubject::Card(grip_snapshot.clone()),
-                )
-            }),
+            .fill(crate::components::ui_icon("grip-vertical")),
     ) as View;
     let title = kanban_title_label(
         &card.title,
         &card.id,
         &crate::i18n::tr("kanban.title_pending"),
     );
-    let open = board.clone();
-    let shown = card.clone();
     let mut head = vec![Box::new(
         glory::ui::text()
             .class("entity-title board-card-title")
@@ -1005,6 +1217,17 @@ fn card_tile(
             crate::i18n::tr("kanban.card.draft"),
         ));
     }
+    let archive = board.clone();
+    let archived = card.clone();
+    head.push(Box::new(
+        sapid::button()
+            .unstyled()
+            .class("card-archive-button")
+            .name(board.app.translated(scope, "kanban.ui.archive_card"))
+            .enabled(card.state.is_settled())
+            .fill(crate::components::ui_icon("archive"))
+            .on_press(move || archive.lifecycle_card(&archived, StrandLifecycleState::Archived)),
+    ));
     let mut children = vec![line("event-head board-card-title-row", head)];
     if !card.labels.is_empty() {
         children.push(line(
@@ -1070,74 +1293,33 @@ fn card_tile(
     if !meta.is_empty() {
         children.push(line("card-meta board-card-meta", meta));
     }
-    let archive = board.clone();
-    let archived = card.clone();
-    let settled = card.state.is_settled();
-    children.push(line(
-        "board-card-footer",
-        vec![
-            action(
-                scope,
-                board.app.clone(),
-                "card-archive-button",
-                "kanban.ui.archive_this_card_ak_strand_archive",
-                "secondary kanban-inline-action",
-                settled,
-                move || archive.lifecycle_card(&archived, StrandLifecycleState::Archived),
-            ),
+    let app = board.app.clone();
+    let state = card.state;
+    let receipts = board.receipts.clone();
+    let show_badge = scope.bond({
+        let receipts = receipts.clone();
+        let id = card.id.clone();
+        move || !state.is_settled() || receipts.is_visible(&id)
+    });
+    let badge = reactive_distinct(show_badge, move |scope, show| {
+        if show {
+            if state.is_settled() {
+                receipts.presented(&card.id);
+            }
             crate::components::write_state::write_state_badge(
                 scope,
-                board.app.clone(),
+                app.clone(),
                 crate::components::WriteStateBadgeProps {
-                    state: card.state.write_state(),
+                    state: state.write_state(),
                     icon_only: Some(true),
                 },
-            ),
-            grip,
-        ],
-    ));
-    let id = card.id.clone();
-    let keyboard_open = board.clone();
-    let keyboard_card = card.clone();
-    Box::new(
-        glory::prelude::view()
-            .class(scope.bond(move || {
-                format!(
-                    "event board-card kanban-card{}{}",
-                    if c.dragging_card
-                        .get()
-                        .as_ref()
-                        .is_some_and(|drag| drag.card_id == id)
-                    {
-                        " dragging-source"
-                    } else {
-                        ""
-                    },
-                    if settled { "" } else { " is-draft" }
-                )
-            }))
-            .node_ref(node)
-            .role(glory::render::Role::Group)
-            .name(title)
-            .focus(glory::render::FocusMode::TabStop)
-            .on(glory::render::EventKind::Activate, move |_| {
-                open.open_card(shown.clone())
-            })
-            .on(glory::render::EventKind::Keyboard, move |event| {
-                if let glory::render::Event::Keyboard {
-                    from,
-                    command: glory::render::KeyboardCommand::Submit,
-                } = event
-                    && node.get_untracked() == Some(from)
-                {
-                    keyboard_open.open_card(keyboard_card.clone());
-                }
-            })
-            .on(glory::render::EventKind::Drag, move |event| {
-                drag.event(event, drag_surface::DragSubject::Card(snapshot.clone()))
-            })
-            .fill(children),
-    )
+            )
+        } else {
+            empty()
+        }
+    });
+    children.push(line("board-card-footer", vec![badge, grip]));
+    Box::new(glory::ui::fragment(children))
 }
 
 fn maintenance(scope: &Scope, board: Board) -> View {

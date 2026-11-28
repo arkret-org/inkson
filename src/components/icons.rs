@@ -64,6 +64,7 @@ fn icon(name: &str, class: &str, fixed_size: bool) -> View {
         "archive" => "M21 8v13H3V8M1 3h22v5H1V3Zm9 9h4",
         "activity" => "M3 12h4l3 7 4-14 3 7h4",
         "at-sign" => "M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8M16 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z",
+        "grip-vertical" => "M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01",
         "help-circle" => {
             "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm-3 7a3 3 0 1 1 5 2.24C12 12.5 12 13 12 14m0 3h.01"
         }

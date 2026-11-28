@@ -1,5 +1,145 @@
 use super::*;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum BoardNotice {
+    Message(String),
+    Operation(String),
+    CardCreate(crate::outbound_store::card_placement::CardPlacement),
+}
+
+/// Only creates initiated in this board view are eligible for a receipt flash.
+#[derive(Clone)]
+pub(super) struct CardReceiptFeedback {
+    awaiting: Cage<Vec<crate::outbound_store::card_placement::CardPlacement>>,
+    // A receipt becomes timed on its first presentation, across tile remounts.
+    confirmed: Cage<BTreeMap<String, ReceiptDisplay>>,
+    owner: glory::ui::WeakScope,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReceiptDisplay {
+    Ready,
+    Shown,
+}
+
+impl CardReceiptFeedback {
+    pub(super) fn new(scope: &Scope, app: Rc<InksonContext>) -> Self {
+        let awaiting =
+            scope.cage(Vec::<crate::outbound_store::card_placement::CardPlacement>::new());
+        let confirmed = scope.cage(BTreeMap::new());
+        scope.effect(move || {
+            let plans = awaiting.get();
+            if plans.is_empty() {
+                return;
+            }
+            app.state_revision.get();
+            let finished = app.state_store.read(|store| {
+                store.with_unoverlaid_account_fields(|state| {
+                    let rows = &state.raw_operations;
+                    plans
+                        .into_iter()
+                        .filter_map(|plan| {
+                            let id = plan.local_operation_id.clone();
+                            match operation_feedback(&BoardNotice::CardCreate(plan), rows) {
+                                BoardFeedback::Complete => {
+                                    let strand = rows
+                                        .iter()
+                                        .rev()
+                                        .find(|row| row.operation_id == id)
+                                        .and_then(|row| row.payload.get("event_id")?.as_str())
+                                        .and_then(|id| arkret_sdk::EventId::new(id).ok())
+                                        .map(|id| {
+                                            arkret_sdk::StrandId::from_event_id(&id).to_string()
+                                        });
+                                    Some((id, strand))
+                                }
+                                BoardFeedback::Failed(_) | BoardFeedback::Message(_) => {
+                                    Some((id, None))
+                                }
+                                _ => None,
+                            }
+                        })
+                        .collect::<BTreeMap<_, _>>()
+                })
+            });
+            if !finished.is_empty() {
+                awaiting.revise(|plans| {
+                    plans.retain(|plan| !finished.contains_key(&plan.local_operation_id))
+                });
+                confirmed.revise(|map| {
+                    map.extend(
+                        finished
+                            .into_values()
+                            .flatten()
+                            .map(|id| (id, ReceiptDisplay::Ready)),
+                    )
+                });
+            }
+        });
+        Self {
+            awaiting,
+            confirmed,
+            owner: scope.downgrade(),
+        }
+    }
+
+    pub(super) fn is_visible(&self, card_id: &str) -> bool {
+        self.confirmed.with(|map| map.contains_key(card_id))
+    }
+
+    pub(super) fn presented(&self, card_id: &str) {
+        if !self
+            .confirmed
+            .with_untracked(|map| map.get(card_id) == Some(&ReceiptDisplay::Ready))
+        {
+            return;
+        }
+        let Some(owner) = self.owner.upgrade() else {
+            return;
+        };
+        let confirmed = self.confirmed;
+        let id = card_id.to_owned();
+        confirmed.revise(|map| {
+            map.insert(id.clone(), ReceiptDisplay::Shown);
+        });
+        let _ = owner.spawn(async move {
+            // Yield the rendering turn before starting the display interval.
+            crate::runtime_helpers::sleep_for(std::time::Duration::ZERO).await;
+            crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(2)).await;
+            confirmed.revise(|map| {
+                map.remove(&id);
+            });
+        });
+    }
+
+    pub(super) fn track(&self, plan: crate::outbound_store::card_placement::CardPlacement) {
+        self.awaiting.revise(|plans| plans.push(plan));
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct BoardStatus(pub(super) Cage<BoardNotice>);
+
+impl BoardStatus {
+    pub(super) fn revise(self, update: impl FnOnce(&mut String)) {
+        self.0.revise(|notice| {
+            if !matches!(notice, BoardNotice::Message(_)) {
+                *notice = BoardNotice::Message(String::new());
+            }
+            if let BoardNotice::Message(message) = notice {
+                update(message);
+            }
+        });
+    }
+
+    pub(super) fn get(self) -> String {
+        match self.0.get() {
+            BoardNotice::Message(message) => message,
+            _ => String::new(),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(super) enum KanbanCommand {
     SubmitOperation {
@@ -74,7 +214,7 @@ pub(super) struct KanbanController {
     pub drop_target_column: Cage<Option<String>>,
     pub editing_column_id: Cage<Option<String>>,
     pub editing_column_title: Cage<String>,
-    pub board_status: Cage<String>,
+    pub board_status: BoardStatus,
     pub command_queue: Cage<std::collections::VecDeque<KanbanCommand>>,
     pub(super) awaiting_board_ops: Cage<BTreeSet<String>>,
 }
@@ -164,7 +304,7 @@ pub(super) fn new_kanban_controller(
         drop_target_column: scope.cage(None),
         editing_column_id: scope.cage(None),
         editing_column_title: scope.cage(String::new()),
-        board_status: scope.cage(String::new()),
+        board_status: BoardStatus(scope.cage(BoardNotice::Message(String::new()))),
         command_queue: scope.cage(std::collections::VecDeque::new()),
         awaiting_board_ops: scope.cage(BTreeSet::new()),
     }
@@ -198,7 +338,10 @@ impl KanbanController {
         let _ = self.card_edit_assignee.try_revise(String::clear);
         let _ = self.card_edit_due.try_revise(String::clear);
         let _ = self.editing_column_title.try_revise(String::clear);
-        let _ = self.board_status.try_revise(String::clear);
+        let _ = self
+            .board_status
+            .0
+            .try_revise(|notice| *notice = BoardNotice::Message(String::new()));
         let _ = self.selected_card.try_revise(|value| *value = None);
         let _ = self
             .card_edit_calendar

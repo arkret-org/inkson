@@ -1,6 +1,45 @@
 use super::*;
 
 #[test]
+fn list_drop_uses_visible_neighbours_and_skips_unchanged_slots() {
+    let column = |id: &str, rank: &str| KanbanColumn {
+        id: id.into(),
+        rank: rank.into(),
+        title: id.into(),
+        cards: Vec::new(),
+        state: SpaceContainerLifecycleState::Active,
+    };
+    let mut hidden = column("archived", "W");
+    hidden.state = SpaceContainerLifecycleState::Archived;
+    let columns = [
+        column("first", "U"),
+        hidden,
+        column("middle", "f"),
+        column("last", "p"),
+    ];
+    assert_eq!(
+        column_drop_rank(&columns, "first", Some("middle")).unwrap(),
+        None
+    );
+    assert_eq!(column_drop_rank(&columns, "last", None).unwrap(), None);
+    assert_eq!(
+        column_drop_rank(&columns, "first", Some("archived")).unwrap(),
+        None
+    );
+    assert!(
+        column_drop_rank(&columns, "first", None)
+            .unwrap()
+            .unwrap()
+            .as_str()
+            > "p"
+    );
+    let between = column_drop_rank(&columns, "first", Some("last"))
+        .unwrap()
+        .unwrap();
+    assert!("f" < between.as_str() && between.as_str() < "p");
+}
+
+#[test]
 fn direct_conversation_blocks_spaces_but_collaboration_realm_keeps_boards() {
     let mut store = isolated_store_for_tests("direct-conversation-board-unavailable");
     assert!(store.realm_allows_spaces(TEST_REALM_ID));
@@ -76,7 +115,7 @@ fn explicit_rank_equal_to_a_legacy_key_uses_space_id() {
     assert!(boards[0].rank.is_none());
 }
 
-fn pending(title: &str, state: CardState) -> PendingBoardCreate {
+fn pending(title: &str, state: PendingBoardStatus) -> PendingBoardCreate {
     PendingBoardCreate {
         rank: None,
         operation_id: crate::operation::LocalOperationId::new(),
@@ -91,33 +130,12 @@ fn new_board_follows_legacy_confirmed_and_pending_boards() {
     let options = [option(BOARD_A, "Legacy")];
     let first = board_append_rank(&options, &[]).unwrap();
     assert!(first.as_str() > options[0].ordering_rank().as_ref());
-    let mut queued = pending("First create", CardState::Queued);
+    let mut queued = pending("First create", PendingBoardStatus::Creating);
     queued.rank = Some(first.clone());
     assert!(board_append_rank(&options, &[queued]).unwrap() > first);
     assert_eq!(
         board_append_rank(&[], &[]).unwrap(),
         rank_for_drop(None, None).unwrap()
-    );
-}
-
-#[test]
-fn a_confirmed_board_is_named_by_its_option_title() {
-    let header = board_header(
-        Some(&space_id(BOARD_A)),
-        &[option(BOARD_B, "Roadmap"), option(BOARD_A, "Sprint")],
-        Vec::new(),
-    );
-    assert_eq!(header.title, "Sprint");
-    assert!(header.active_pending_board.is_none());
-}
-
-#[test]
-fn a_confirmed_board_whose_title_has_not_arrived_keeps_the_title_unresolved() {
-    let header = board_header(Some(&space_id(BOARD_A)), &[], Vec::new());
-    assert!(header.title.is_empty());
-    assert_eq!(
-        kanban_title_label(&header.title, BOARD_A, "Title pending sync"),
-        "Title pending sync"
     );
 }
 
@@ -133,47 +151,4 @@ fn kanban_titles_do_not_render_projection_ids_while_metadata_is_pending() {
         kanban_title_label("Sprint", BOARD_A, "Title pending sync"),
         "Sprint"
     );
-}
-
-#[test]
-fn a_confirmed_selection_never_stands_in_for_a_pending_create() {
-    // Creates can still be in flight while an older Board is open; the header
-    // belongs to the Board the user is actually looking at.
-    let header = board_header(
-        Some(&space_id(BOARD_A)),
-        &[option(BOARD_A, "Sprint")],
-        vec![pending("Fresh", CardState::Queued)],
-    );
-    assert_eq!(header.title, "Sprint");
-    assert!(header.active_pending_board.is_none());
-}
-
-#[test]
-fn the_newest_pending_create_owns_the_surface_until_a_board_is_confirmed() {
-    let header = board_header(
-        None,
-        &[],
-        vec![
-            pending("Older", CardState::Queued),
-            pending("Newest", CardState::Queued),
-        ],
-    );
-    assert_eq!(header.title, "Newest (creating)");
-    assert_eq!(
-        header.active_pending_board.map(|pending| pending.title),
-        Some("Newest".to_owned())
-    );
-}
-
-#[test]
-fn a_failed_pending_create_says_so_in_the_header() {
-    let header = board_header(None, &[], vec![pending("Broken", CardState::SoftFailed)]);
-    assert_eq!(header.title, "Broken (create failed)");
-}
-
-#[test]
-fn nothing_selected_and_nothing_pending_prompts_for_a_selection() {
-    let header = board_header(None, &[], Vec::new());
-    assert_eq!(header.title, "Select board");
-    assert!(header.active_pending_board.is_none());
 }

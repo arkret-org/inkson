@@ -19,46 +19,49 @@ pub(crate) fn workspace_detail(
     class: &str,
     content: View,
 ) -> View {
-    workspace_pane(
-        scope,
-        context,
-        true,
-        Box::new(view().class("workspace-detail-column").fill(vec![
-            header(scope),
-            Box::new(view().class(format!("workspace-detail-content {class}")).fill(content)),
-        ])),
-    )
+    let column = view().class("workspace-detail-column").fill(vec![
+        header(scope),
+        Box::new(
+            view()
+                .class(format!("workspace-detail-content {class}"))
+                .fill(content),
+        ),
+    ]);
+    Box::new(pane(scope, context, true, None).fill(column))
 }
 
-pub(crate) fn workspace_pane(
+pub(crate) use super::workspace_split::workspace_list_pane;
+
+pub(super) fn pane(
     scope: &Scope,
     context: &Rc<InksonContext>,
     detail: bool,
-    content: View,
-) -> View {
+    id: Option<glory::render::SemanticId>,
+) -> glory::ui::View {
     let navigation = context.workspace_navigation.clone();
+    let mobile = navigation.layout.mobile();
     let visible = scope.bond(move || navigation.pane_visible(detail));
-    Box::new(
-        view()
-            .class(scope.bond(move || {
-                format!(
-                    "workspace-pane workspace-pane-{}{}",
-                    if detail { "detail" } else { "list" },
-                    if visible.get() {
-                        " is-visible"
-                    } else {
-                        " is-hidden"
-                    }
-                )
+    view()
+        .class(scope.bond(move || {
+            format!(
+                "workspace-pane workspace-pane-{} {}",
+                if detail { "detail" } else { "list" },
+                if visible.get() {
+                    "is-visible"
+                } else {
+                    "is-hidden"
+                }
+            )
+        }))
+        .semantics(scope.bond(move || {
+            Some(Box::new(glory::render::Semantics {
+                id: id.clone(),
+                // On desktop the list stays in layout while its width animates to zero.
+                hidden: !visible.get() && (detail || mobile.get()),
+                inert: !visible.get(),
+                ..Default::default()
             }))
-            .semantics(scope.bond(move || {
-                Some(Box::new(glory::render::Semantics {
-                    hidden: !visible.get(),
-                    ..Default::default()
-                }))
-            }))
-            .fill(content),
-    )
+        }))
 }
 
 pub(crate) fn navigation_heading(

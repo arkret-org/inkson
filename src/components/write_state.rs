@@ -14,7 +14,7 @@
 //!
 //! State machine:
 //! ```text
-//! Optimistic → Queued → Submitted → Accepted | SoftFailed | CasConflict | Quarantined
+//! Optimistic → Queued → Submitted → Unconfirmed | Accepted | SoftFailed | CasConflict | Quarantined
 //!                                                                    ↑
 //!                                                         (Accepted ⇒ Synced)
 //! ```
@@ -41,6 +41,8 @@ pub enum WriteState {
     Queued,
     /// Submitted to the Station; awaiting acknowledgement.
     Submitted,
+    /// The original may have reached the Station and has no definitive outcome.
+    Unconfirmed,
     /// The exact Event has a verified covering RealmCommit; its local current
     /// projection may still be catching up.
     Accepted,
@@ -59,7 +61,7 @@ impl WriteState {
             Self::Synced | Self::Accepted => "badge green",
             Self::Optimistic | Self::Queued | Self::Submitted => "badge blue",
             Self::SoftFailed | Self::CasConflict => "badge red",
-            Self::Quarantined => "badge amber",
+            Self::Unconfirmed | Self::Quarantined => "badge amber",
         }
     }
 
@@ -69,6 +71,7 @@ impl WriteState {
             Self::Optimistic => "optimistic",
             Self::Queued => "queued",
             Self::Submitted => "submitted",
+            Self::Unconfirmed => "unconfirmed",
             Self::Accepted => "accepted",
             Self::SoftFailed => "soft_failed",
             Self::CasConflict => "cas_conflict",
@@ -89,6 +92,9 @@ impl WriteState {
             },
             Self::Submitted => WriteStateIconSpec {
                 class_suffix: "is-submitted",
+            },
+            Self::Unconfirmed => WriteStateIconSpec {
+                class_suffix: "is-unconfirmed",
             },
             Self::Accepted => WriteStateIconSpec {
                 class_suffix: "is-accepted",
@@ -126,10 +132,11 @@ impl WriteState {
             | "pending_commit"
             | "pending_mls_binding" => Some(Self::Submitted),
             "accepted" | "committed" | "effective" => Some(Self::Accepted),
-            "failed" | "rejected" | "soft_failed" | "cancelled" | "dropped" => {
+            "interrupted" | "failed" | "rejected" | "soft_failed" | "cancelled" | "dropped" => {
                 Some(Self::SoftFailed)
             }
             "conflict" | "cas_conflict" => Some(Self::CasConflict),
+            "unconfirmed" => Some(Self::Unconfirmed),
             "quarantined" => Some(Self::Quarantined),
             _ => None,
         }
@@ -144,12 +151,13 @@ impl WriteState {
     }
 
     /// All variants, ordered the way the UI prefers to display them.
-    pub fn all() -> [Self; 8] {
+    pub fn all() -> [Self; 9] {
         [
             Self::Synced,
             Self::Optimistic,
             Self::Queued,
             Self::Submitted,
+            Self::Unconfirmed,
             Self::Accepted,
             Self::SoftFailed,
             Self::CasConflict,
@@ -207,7 +215,7 @@ mod tests {
         labels.dedup();
         assert_eq!(
             labels.len(),
-            8,
+            WriteState::all().len(),
             "every WriteState variant must have a unique local tag"
         );
     }
@@ -236,7 +244,7 @@ mod tests {
             .collect();
         suffixes.sort();
         suffixes.dedup();
-        assert_eq!(suffixes.len(), 8);
+        assert_eq!(suffixes.len(), WriteState::all().len());
     }
 
     #[test]

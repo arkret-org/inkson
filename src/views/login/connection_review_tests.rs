@@ -52,7 +52,7 @@ fn production_login_mounts_and_preset_toggle_retains_the_station_input() {
     let inputs = nodes(&app, None, true);
     assert_eq!(inputs.len(), 1);
     let input = inputs[0];
-    let initial_toggles = nodes(&app, Some("sapid-popover-trigger"), false);
+    let initial_toggles = nodes(&app, Some("sapid-select"), false);
     assert_eq!(initial_toggles.len(), 1);
     let toggle = initial_toggles[0];
     {
@@ -63,7 +63,7 @@ fn production_login_mounts_and_preset_toggle_retains_the_station_input() {
         };
         assert!(
             props.label.is_empty(),
-            "the icon-only preset trigger must not render its accessible name"
+            "the Select exposes its name separately from its selected value"
         );
         assert!(
             descriptor
@@ -91,12 +91,15 @@ fn production_login_mounts_and_preset_toggle_retains_the_station_input() {
         .unwrap()
     );
     for open in [true, false, true, false] {
-        let toggles = nodes(&app, Some("sapid-popover-trigger"), false);
+        let toggles = nodes(&app, Some("sapid-select"), false);
         assert_eq!(toggles, vec![toggle]);
         assert!(app.dispatch(toggles[0], Event::Activate).unwrap());
         app.flush().unwrap();
         assert_eq!(
-            nodes(&app, Some("auth-combobox-options"), false).len(),
+            nodes(&app, Some("sapid-select-listbox"), false)
+                .iter()
+                .filter(|id| !app.tree().node(**id).unwrap().descriptor.view().hidden())
+                .count(),
             usize::from(open)
         );
         assert_eq!(nodes(&app, None, true), vec![input]);

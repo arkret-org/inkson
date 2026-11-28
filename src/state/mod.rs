@@ -431,6 +431,18 @@ impl LocalStateStore {
 
     pub(crate) const SECURE_SESSION_GRANT_KEY: &'static str = "auth.session_grant.v1";
 
+    /// Holder-private metadata. Only drafts whose authoring path atomically
+    /// freezes the owner key in the standard outbound vault use this marker.
+    pub(crate) fn upsert_outbound_draft(
+        &mut self,
+        operation_id: impl Into<String>,
+        realm_id: Option<String>,
+        mut payload: Value,
+    ) -> bool {
+        payload["outbound_draft"] = Value::Bool(true);
+        self.upsert_raw_operation(operation_id, realm_id, payload)
+    }
+
     pub(crate) fn enqueue_local_projection_command(
         &mut self,
         operation_id: impl Into<String>,
@@ -456,7 +468,9 @@ impl LocalStateStore {
                     operation_id,
                     realm_id,
                     payload,
-                } => self.append_raw_operation(operation_id, realm_id, payload),
+                } => {
+                    self.upsert_outbound_draft(operation_id, realm_id, payload);
+                }
             }
         }
     }

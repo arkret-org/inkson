@@ -1181,6 +1181,18 @@ fn clearing_card_summary_emits_unset() {
 }
 
 #[test]
+fn summary_edits_only_the_current_cards_summary() {
+    let current = test_card("ak:strand:ACO0mgcDtIZrNCmU08vIqkIuP8CD6VrARiuEFskkdlWs", "U");
+    let (draft, _) = card_detail_draft_for_edit_scope(&current, CardEditScope::Summary, &[], None,
+        "stale title", "New summary", "stale body", "stale synthesis", "stale labels", "", "stale due");
+    assert_eq!(draft.title, current.title);
+    assert_eq!(draft.description, "New summary");
+    assert_eq!(draft.labels, current.labels);
+    assert_eq!(draft.due, current.due);
+    assert_eq!(draft.description_body, current.description_body);
+}
+
+#[test]
 fn synthesis_edit_scope_preserves_metadata_fields() {
     let mut current = test_card(
         "ak:strand:ACO0mgcDtIZrNCmU08vIqkIuP8CD6VrARiuEFskkdlWs",

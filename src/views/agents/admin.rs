@@ -431,10 +431,10 @@ pub(crate) fn page_with_header(
         vec![line(
             "agent-admin-layout",
             vec![
-                crate::presentation::widgets::workspace_pane(
+                crate::presentation::widgets::workspace_list_pane(
                     scope,
                     &context,
-                    false,
+                    "agents",
                     stack(
                         "agent-admin-list-pane agent-admin-list",
                         vec![

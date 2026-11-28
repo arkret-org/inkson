@@ -264,6 +264,27 @@ fn install_realm_selection(scope: &Scope, context: Rc<InksonContext>) {
 fn account_owner(scope: &Scope, context: Rc<InksonContext>) -> View {
     super::secure_store_effects::install(scope, context.clone());
     super::connection_effects::install(scope, context.clone());
+    let recovery_scope = scope.downgrade();
+    let recovery_context = context.clone();
+    scope.effect(move || {
+        let account = recovery_context.active_account.get();
+        if recovery_context.secure_store_bootstrap.get() != super::SecureStoreBootstrap::Ready {
+            return;
+        }
+        let (Some(scope), Some(account)) = (recovery_scope.upgrade(), account) else {
+            return;
+        };
+        let store = recovery_context.state_store.handle();
+        if let Err(error) = scope.spawn(async move {
+            if let Err(error) =
+                crate::event_submit::recovery::recover_on_open(store, account.authority).await
+            {
+                tracing::warn!(%error, "could not recover local outbound writes");
+            }
+        }) {
+            scope.report_error(error);
+        }
+    });
     let projection_context = context.clone();
     scope.effect(move || {
         let _ = projection_context.session_generation.get();

@@ -32,7 +32,7 @@ test.afterEach(async ({ page }) => {
 
 async function openInviteNotification(page: import("@playwright/test").Page) {
   await dismissBlockingRecoveryModal(page);
-  await page.locator(".topbar .topbar-notifications-link").click();
+  await page.locator(".navigation-rail .rail-notifications").click();
   await expect(page.locator(".notifications-drawer-layer")).toBeVisible();
   const item = page
     .locator("[class~=\"notification-item\"]")
@@ -189,7 +189,7 @@ test("notifications are derived from index projections and respect per-realm mut
 }) => {
   await refreshServer(page);
   const realmUrl = page.url();
-  await page.locator(".topbar .topbar-notifications-link").click();
+  await page.locator(".navigation-rail .rail-notifications").click();
 
   expect(page.url()).toBe(realmUrl);
   await expect(page.locator(".notifications-drawer-layer")).toBeVisible();
@@ -218,7 +218,7 @@ test("notifications are derived from index projections and respect per-realm mut
   await expect(page.locator("[class~=\"settings-muted-realm-row\"]")).toHaveCount(0);
 });
 
-test("topbar notifications drawer keeps the active realm navigation visible", async ({
+test("notifications drawer opens beside the rail and keeps realm navigation available", async ({
   page,
 }) => {
   await refreshServer(page);
@@ -227,7 +227,7 @@ test("topbar notifications drawer keeps the active realm navigation visible", as
   await dismissBlockingRecoveryModal(page);
   const realmUrl = page.url();
 
-  await page.locator(".topbar .topbar-notifications-link").click();
+  await page.locator(".navigation-rail .rail-notifications").click();
 
   expect(page.url()).toBe(realmUrl);
   await expect(page.locator(".notifications-drawer-layer")).toBeVisible();
@@ -240,54 +240,94 @@ test("topbar notifications drawer keeps the active realm navigation visible", as
     "Notification settings",
   );
 
-  const drawerLayout = await page.evaluate(() => {
-    const header = document
-      .querySelector(".realm-header")
-      ?.getBoundingClientRect();
-    const sidebar = document
-      .querySelector("[class~=\"sidebar\"]")
-      ?.getBoundingClientRect();
-    const panel = document
-      .querySelector("[class~=\"notifications-drawer-panel\"]")
-      ?.getBoundingClientRect();
-    if (!header || !sidebar || !panel) {
-      return null;
-    }
-    const sidebarHit = document.elementFromPoint(
-      sidebar.left + Math.min(24, sidebar.width / 2),
-      sidebar.top + Math.min(24, sidebar.height / 2),
-    );
-    return {
-      headerBottom: header.bottom,
-      sidebarRight: sidebar.right,
-      panelTop: panel.top,
-      panelLeft: panel.left,
-      panelRight: panel.right,
-      panelBottom: panel.bottom,
-      sidebarHitInsideDrawer: Boolean(
-        sidebarHit?.closest(".notifications-drawer-layer"),
-      ),
-      viewportWidth: window.innerWidth,
-      viewportHeight: window.innerHeight,
-    };
-  });
-  expect(drawerLayout).not.toBeNull();
-  expect(
-    Math.abs(drawerLayout!.panelTop - drawerLayout!.headerBottom),
-  ).toBeLessThanOrEqual(1);
-  expect(drawerLayout!.panelLeft).toBeGreaterThanOrEqual(
-    drawerLayout!.sidebarRight - 1,
-  );
-  expect(drawerLayout!.sidebarHitInsideDrawer).toBe(false);
-  expect(
-    Math.abs(drawerLayout!.panelRight - drawerLayout!.viewportWidth),
-  ).toBeLessThanOrEqual(1);
-  expect(
-    Math.abs(drawerLayout!.panelBottom - drawerLayout!.viewportHeight),
-  ).toBeLessThanOrEqual(1);
+  const rail = page.locator(".navigation-rail");
+  const tools = rail.locator(".rail-tools");
+  const toolButtons = tools.getByRole("button");
+  await expect(toolButtons).toHaveCount(3);
+  await expect(toolButtons.nth(0)).toHaveClass(/command-palette-trigger/);
+  await expect(toolButtons.nth(1)).toHaveClass(/rail-shortcuts/);
+  await expect(toolButtons.nth(2)).toHaveClass(/rail-notifications/);
+  const settings = (await rail.locator(".rail-settings").boundingBox())!;
+  const railBox = (await rail.boundingBox())!;
+  const toolsBox = (await tools.boundingBox())!;
+  expect(settings.y - toolsBox.y - toolsBox.height).toBeCloseTo(8, 0);
+  expect(railBox.y + railBox.height - settings.y).toBeLessThan(150);
+  const panel = page.locator(".notifications-drawer-panel");
+  await expect.poll(async () => (await panel.boundingBox())!.x).toBeCloseTo(railBox.x + railBox.width, 0);
+  const panelBox = (await panel.boundingBox())!;
+  expect(panelBox.y).toBe(0);
+  expect(panelBox.height).toBe(page.viewportSize()!.height);
+  await expect(panel).toHaveCSS("animation-name", "notifications-drawer-enter");
+  const header = page.locator(".realm-header:visible");
+  const drawerHeader = panel.locator(".notifications-drawer-header");
+  const expectAlignedHeaders = async () => {
+    const pageHeader = (await header.boundingBox())!;
+    const notificationsHeader = (await drawerHeader.boundingBox())!;
+    expect(notificationsHeader.y).toBeCloseTo(pageHeader.y, 0);
+    expect(notificationsHeader.height).toBeCloseTo(pageHeader.height, 0);
+  };
+  await expectAlignedHeaders();
+  await drawerHeader.locator(".notifications-drawer-title").click();
+  await expect(panel).toBeVisible();
 
+  const settingsLink = rail.locator(".rail-settings");
+  const tooltip = settingsLink.locator(".rail-label");
+  const expectTooltipOnTop = async () => {
+    await expect(tooltip).toBeVisible();
+    // The tooltip ignores pointer events in production. Enable hit testing only for this measurement.
+    const onTop = await tooltip.evaluate(el => {
+      const label = el as HTMLElement;
+      const bounds = label.getBoundingClientRect();
+      label.style.pointerEvents = "auto";
+      try {
+        return document.elementFromPoint(bounds.right - 5, bounds.top + bounds.height / 2) === label;
+      } finally {
+        label.style.removeProperty("pointer-events");
+      }
+    });
+    expect(onTop).toBe(true);
+  };
+  await settingsLink.hover();
+  await expectTooltipOnTop();
+  await rail.locator(".rail-notifications").focus();
+  await page.mouse.move(1, 1);
+  await page.keyboard.press("Tab");
+  await expect(settingsLink).toBeFocused();
+  await expectTooltipOnTop();
+  await page.setViewportSize({ width: 1280, height: 540 });
+  await settingsLink.hover();
+  await expectTooltipOnTop();
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.screenshot({ animations: "disabled", path: test.info().outputPath("notifications-desktop.png") });
+  await rail.locator(".rail-notifications").click();
+  await expect(panel).toBeHidden();
+
+  await rail.locator(".rail-notifications").click();
+  await expect(panel).toBeVisible();
+  const viewport = page.viewportSize()!;
+  await page.mouse.click(viewport.width - 80, 15);
+  await expect(panel).toBeHidden();
+  await rail.locator(".rail-notifications").click();
+  await settingsLink.click();
+  await expect(panel).toBeHidden();
+  await expect(page).toHaveURL(/\/settings$/);
+  await page.goBack();
+  await expect(page).toHaveURL(realmUrl);
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 320, height: 640 });
+  await rail.locator(".rail-notifications").click();
+  await expect(panel).toBeVisible();
+  await expect(panel).toHaveCSS("animation-name", "none");
+  await expectAlignedHeaders();
+  const mobileRail = (await rail.boundingBox())!;
+  const mobilePanel = (await panel.boundingBox())!;
+  expect(mobilePanel.x).toBe(0);
+  expect(mobilePanel.y).toBe(0);
+  expect(mobilePanel.width).toBe(320);
+  expect(mobilePanel.height).toBeCloseTo(mobileRail.y, 0);
   await page.locator(".notifications-drawer-actions button").click();
-  await expect(page.locator(".notifications-drawer-layer")).toBeHidden();
+  await expect(panel).toBeHidden();
   expect(page.url()).toBe(realmUrl);
 });
 
@@ -456,7 +496,7 @@ test("notification feed controls and local mute feedback follow the active langu
   };
   for (const language of ["en", "zh", "en"] as const) {
     await selectLanguage(language);
-    await page.locator(".topbar .topbar-notifications-link").click();
+    await page.locator(".navigation-rail .rail-notifications").click();
     const panel = page.locator("[class~=\"notifications-panel\"]");
     await expect(panel).toHaveAttribute(
       "aria-label", language === "zh" ? "通知" : "Notifications",
@@ -482,7 +522,7 @@ test("notification feed controls and local mute feedback follow the active langu
   await selectLanguage("zh");
   const localeWriteCount = writes.length;
   expect(writes.map(write => write.path)).toEqual(languageWrites);
-  await page.locator(".topbar .topbar-notifications-link").click();
+  await page.locator(".navigation-rail .rail-notifications").click();
   const message = page.locator("[class~=\"notification-item\"]").filter({
     hasText: "Alice sent a message in Demo Realm",
   });

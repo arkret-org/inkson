@@ -170,42 +170,64 @@ fn current_space_requires_exact_realm_and_complete_resolved_siblings() {
 }
 
 #[test]
-fn detached_space_submission_status_settles_and_preserves_newer_ui_actions() {
+fn board_feedback_follows_the_exact_write_through_receipt_and_failure() {
     let mut record = accepted_board_create_record();
-    let submitting = format!(
-        "submitting ak.space.create operation {}",
-        crate::views::helpers::short_protocol_id(&record.operation_id)
-    );
-    record.payload["write_state"] = json!("queued");
+    let tracked = BoardNotice::Operation(record.operation_id.clone());
+    for (state, expected) in [
+        ("queued", BoardFeedback::Pending),
+        ("accepted", BoardFeedback::Complete),
+        ("effective", BoardFeedback::Complete),
+        (
+            "quarantined",
+            BoardFeedback::Failed(Some("parent not readable".into())),
+        ),
+    ] {
+        record.payload["write_state"] = json!(state);
+        record.payload["error"] = json!("parent not readable");
+        assert_eq!(
+            operation_feedback(&tracked, std::slice::from_ref(&record)),
+            expected
+        );
+    }
+    record.operation_id = format!("{}-other", record.operation_id);
     assert_eq!(
-        kanban_operation_status_text(&submitting, &[record.clone()]),
-        submitting
+        operation_feedback(&tracked, &[record]),
+        BoardFeedback::Message(String::new())
     );
-    record.payload["write_state"] = json!("accepted");
+}
+
+#[test]
+fn board_feedback_tracks_card_placement_after_create_confirmation() {
+    let mut create = accepted_board_create_record();
+    create.payload["kind"] = json!("ak.strand.create");
+    let event = arkret_sdk::EventId::new(PENDING_TEST_EVENT).unwrap();
+    let plan = crate::outbound_store::card_placement::CardPlacement::new(
+        arkret_sdk::SpaceId::new(PENDING_TEST_SPACE).unwrap(),
+        arkret_sdk::SpaceId::new(PENDING_TEST_SPACE).unwrap(),
+        "U".into(),
+        create.operation_id.clone(),
+    )
+    .unwrap();
+    let mut placement = create.clone();
+    placement.operation_id = "placement".into();
+    placement.payload =
+        json!({"kind": "ak.strand.move", "body": plan.payload(&event), "write_state": "queued"});
+    let tracked = BoardNotice::CardCreate(plan);
     assert_eq!(
-        kanban_operation_status_text(&submitting, &[record.clone()]),
-        "ak.space.create completed"
+        operation_feedback(&tracked, std::slice::from_ref(&create)),
+        BoardFeedback::Placing
     );
-    record.payload["write_state"] = json!("failed");
-    record.payload["error"] = json!("parent not readable");
-    assert_eq!(
-        kanban_operation_status_text(&submitting, &[record.clone()]),
-        "ak.space.create failed: parent not readable"
-    );
-    assert_eq!(
-        kanban_operation_status_text("Board selected", &[record.clone()]),
-        "Board selected"
-    );
-    record
-        .payload
-        .as_object_mut()
-        .unwrap()
-        .remove("write_state");
-    record.payload["producer_proof"] = json!({});
-    assert_eq!(
-        kanban_operation_status_text(&submitting, &[record]),
-        "ak.space.create completed"
-    );
+    for (state, expected) in [
+        ("queued", BoardFeedback::Placing),
+        ("rejected", BoardFeedback::Failed(None)),
+        ("accepted", BoardFeedback::Complete),
+    ] {
+        placement.payload["write_state"] = json!(state);
+        assert_eq!(
+            operation_feedback(&tracked, &[create.clone(), placement.clone()]),
+            expected
+        );
+    }
 }
 
 const PENDING_TEST_REALM: &str = "ak:realm:AZQnaSleDidYaYIvfwYy3au5gnd_DSinxyUHEl7ewtxk";
@@ -262,7 +284,7 @@ fn pending_board_create_derives_title_and_write_state_from_the_op_log() {
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].operation_id.as_str(), PENDING_TEST_OPERATION);
     assert_eq!(pending[0].title, "Design board");
-    assert_eq!(pending[0].state, CardState::Queued);
+    assert_eq!(pending[0].state, PendingBoardStatus::Creating);
     assert_eq!(pending[0].status_hint(), "creating");
     assert!(!pending[0].is_retryable());
     assert_eq!(pending[0].error, None);
@@ -274,7 +296,10 @@ fn pending_board_create_derives_title_and_write_state_from_the_op_log() {
         PENDING_TEST_REALM,
     );
     assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].state, CardState::SoftFailed);
+    assert_eq!(
+        pending[0].state,
+        PendingBoardStatus::Failed { retryable: true }
+    );
     assert_eq!(pending[0].status_hint(), "create failed");
     assert!(pending[0].is_retryable());
 

@@ -99,6 +99,24 @@ fn restore_retained_message_authority(
     )
 }
 
+/// Slow send stages are visible in the developer console without logging message data.
+pub(crate) struct SendTiming(u64);
+
+impl SendTiming {
+    pub(crate) fn start() -> Self {
+        Self(crate::clock::now_unix_ms())
+    }
+
+    pub(crate) fn mark(&mut self, stage: &'static str) {
+        let now = crate::clock::now_unix_ms();
+        let elapsed_ms = now.saturating_sub(self.0);
+        if elapsed_ms >= 100 {
+            tracing::warn!(stage, elapsed_ms, "message send timing");
+        }
+        self.0 = now;
+    }
+}
+
 impl EventSubmitter {
     pub(crate) async fn prepare_message_encryption_intent(
         &self,
@@ -149,6 +167,7 @@ impl EventSubmitter {
         &self,
         attempt: &MessageSendAttempt,
     ) -> std::result::Result<QueuedSubmission, MessageAuthoringFailure> {
+        let mut timing = SendTiming::start();
         let plan = &attempt.session;
         let operation = crate::operation::TypedOperationBuilder::new_for_actor::<
             arkret_sdk::event_spec::MessageCreate,
@@ -167,21 +186,26 @@ impl EventSubmitter {
         self.ensure_recovery_material_ready(&event_intent)
             .await
             .map_err(|error| classify_presubmit_failure(&error))?;
+        timing.mark("recovery material");
         self.await_application_current(&event_intent)
             .await
             .map_err(|error| classify_presubmit_failure(&error))?;
+        timing.mark("current projection");
         self.ensure_application_send_gate(&event_intent)
             .await
             .map_err(|error| classify_presubmit_failure(&error))?;
+        timing.mark("send gate");
         self.refresh_direct_message_authority(&event_intent, None)
             .await
             .map_err(|error| classify_presubmit_failure(&error))?;
         #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
         tracing::warn!(stage = "authoring", "ordinary message pre-submit stage");
+        timing.mark("direct authority");
         let event = self
             .author_message_intent(&event_intent, &plan.intent)
             .await
             .map_err(|error| classify_presubmit_failure(&error))?;
+        timing.mark("author and sign");
         event_submission(&event).map_err(|error| failure(format!("{error}")))
     }
 
@@ -315,27 +339,54 @@ impl EventSubmitter {
         let outbound = self.outbound(write.lane).map_err(failure)?;
         #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
         tracing::warn!(stage = "persisting", "ordinary message outbound stage");
-        self.persist_queued_write(&write, &outbound)
+        let started = crate::clock::now_unix_ms();
+        let existing = self
+            .persist_queued_write(&write, &outbound)
             .await
             .map_err(|error| classify_presubmit_failure(&error))?;
-        #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
-        tracing::warn!(stage = "waiting_writer", "ordinary message outbound stage");
-        let _single_writer = outbound_submit_lock().lock().await;
-        #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
-        let _trace = super::OutboundWriterTrace::acquired("send_message");
-        #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
-        tracing::warn!(stage = "driving", "ordinary message outbound stage");
-        let item = self.enqueue_and_drive(write).await.map_err(|error| {
-            if is_durably_queued_error(&error) {
-                MessageAuthoringFailure::SubmissionOutcomeUnknown {
-                    detail: format!("{error:#}"),
-                }
+        let persisted = crate::clock::now_unix_ms();
+        let item = if let Some(item) = existing {
+            item
+        } else {
+            let mut writer = OutboundWriter::acquire().await;
+            let acquired = crate::clock::now_unix_ms();
+            let item = if let Some(item) = self
+                .retained_terminal_item(&outbound, &write.submission.event_id)
+                .await
+                .map_err(failure)?
+            {
+                self.settle_outbound_item(&outbound, &item);
+                item
             } else {
-                classify_submit_failure(&error)
+                self.drive_retained_write(&mut writer, write, outbound, || Ok(()))
+                    .await
+                    .map_err(|error| {
+                        if is_durably_queued_error(&error) {
+                            MessageAuthoringFailure::SubmissionOutcomeUnknown {
+                                detail: format!("{error:#}"),
+                            }
+                        } else {
+                            classify_submit_failure(&error)
+                        }
+                    })?
+            };
+            let finished = crate::clock::now_unix_ms();
+            if finished.saturating_sub(started) >= 1_000 {
+                tracing::warn!(
+                    persist_ms = persisted.saturating_sub(started),
+                    writer_wait_ms = acquired.saturating_sub(persisted),
+                    drive_ms = finished.saturating_sub(acquired),
+                    "slow message submission"
+                );
             }
-        })?;
-        #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
-        tracing::warn!(stage = "settled", "ordinary message outbound stage");
+            item
+        };
+        if matches!(
+            item.status,
+            SendQueueStatus::Failed | SendQueueStatus::Cancelled | SendQueueStatus::Withdrawn
+        ) {
+            return Err(failure(item.last_error.as_deref().unwrap_or("Message was not delivered")));
+        }
         match item.rejection_reason_code() {
             Some(reason_code) => Err(garth::classify_authority_rejection(reason_code)),
             None => Ok(EventSubmissionProgress::from(&item)),

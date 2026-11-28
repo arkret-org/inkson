@@ -73,7 +73,16 @@ fn explicit_refusal_drops_optimistic_card_but_a_queued_retry_remains_visible() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = LocalStateStore::with_path(dir.path().join("state.json"));
     store.upsert_raw_operation(LOCAL, Some(REALM.to_owned()), holder_record("queued"));
-    let refusal = Err(ApiCallError::Failed(anyhow::anyhow!("capability_denied")));
+    let lost_response = Err(ApiCallError::Failed(anyhow::anyhow!("connection reset")));
+    reconcile_kanban_operation_submission(&mut store, LOCAL, &lost_response);
+    assert_eq!(
+        store.load().raw_operations[0].payload,
+        holder_record("queued")
+    );
+    let refusal = Ok(crate::models::EventSubmissionProgress::rejected(
+        EVENT.to_owned(),
+        "capability_denied".to_owned(),
+    ));
     reconcile_kanban_operation_submission(&mut store, LOCAL, &refusal);
     let refused = store.load();
     assert!(local_card_create_from_raw_operation(&refused.raw_operations[0]).is_none());

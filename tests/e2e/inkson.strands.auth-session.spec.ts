@@ -146,8 +146,8 @@ test("bootstrap login and sync shows the connected realm", async ({ page }) => {
   await expect(byClass(page, "realm-nav-inline").getByRole("link", { name: "Boards", exact: true })).toBeVisible();
   await expect(byClass(page, "board-select-label")).toHaveText("Board");
   await page.setViewportSize({ width: 900, height: 720 });
-  await page.getByRole("button", { name: "Switch view: Boards", exact: true }).click();
-  await expect(byClass(page, "realm-nav-menu-items").getByRole("link", { name: "Boards", exact: true })).toBeVisible();
+  await page.getByRole("combobox", { name: "Switch view", exact: true }).click();
+  await expect(page.getByRole("listbox").getByRole("option", { name: "Boards", exact: true })).toBeVisible();
 });
 
 test("a second browser tab is blocked until the active Inkson tab closes", async ({
@@ -334,7 +334,7 @@ test("login page delegates account lifecycle to coauth OIDC", async ({
     "https://local.host/",
   );
   // Neutral client: the station field is a free-text URL input with a
-  // preset popover that does not participate in browser URL autocomplete.
+  // preset Select that does not participate in browser URL autocomplete.
   await expect(page.getByRole("textbox", { name: "Account server URL", exact: true })).not.toHaveAttribute(
     "list",
     /.*/,
@@ -344,15 +344,15 @@ test("login page delegates account lifecycle to coauth OIDC", async ({
   ).toHaveCount(0);
   // The preset list is collapsed until the toggle is clicked, then offers the
   // configured presets as one-click choices.
-  await expect(byClass(page, "auth-combobox-menu")).toBeHidden();
-  const presetToggle = loginPanel(page).getByRole("button", { name: "Show preset servers", exact: true });
+  await expect(page.getByRole("listbox")).toBeHidden();
+  const presetToggle = loginPanel(page).getByRole("combobox", { name: "Show preset servers", exact: true });
   await presetToggle.click();
-  await expect(byClass(page, "auth-combobox-menu")).toBeVisible();
-  await expect(byClass(page, "auth-combobox-option").first()).toContainText(
+  await expect(page.getByRole("listbox")).toBeVisible();
+  await expect(page.getByRole("listbox").getByRole("option").first()).toContainText(
     "https://local.host",
   );
   await presetToggle.click();
-  await expect(byClass(page, "auth-combobox-menu")).toBeHidden();
+  await expect(page.getByRole("listbox")).toBeHidden();
   // Account lifecycle is delegated to coauth OIDC: a single Continue action,
   // no in-app account selection.
   await expect(byClass(page, "login-account-hint")).toHaveCount(0);

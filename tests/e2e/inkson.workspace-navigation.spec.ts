@@ -12,22 +12,23 @@ async function expectInstantList(list: Locator) {
     .map(element => element.className))).toEqual([]);
 }
 
-test("Home logo reflects the server connection across network changes", async ({ page, context }) => {
+test("Home logo links to the dashboard and the account avatar shows online status", async ({ page, context }) => {
   await gotoAndDismissRecovery(page, "/realms/manage");
   const brand = byClass(page, "rail-brand");
-  const badge = byClass(brand, "rail-connection");
-  await expect(badge).toHaveClass(/is-online/);
+  const homeLabel = "Inkson | Arkret Home";
+  await expect(byClass(brand, "rail-logo")).toBeVisible();
+  await expect(page.locator(".rail-account .dot-online")).toBeVisible();
+  await expect(byClass(brand, "rail-connection")).toHaveCount(0);
+  await expect(brand).toHaveAccessibleName(homeLabel);
   await brand.hover();
-  await expect(byClass(brand, "rail-brand-tooltip")).toContainText("Connected to server");
+  await expect(byClass(brand, "rail-brand-tooltip")).toHaveText(homeLabel);
   await context.setOffline(true);
   try {
-    await expect(badge).toHaveClass(/is-offline/);
-    await expect(brand).toHaveAccessibleName(/Offline/);
+    await expect(brand).toHaveAccessibleName(homeLabel);
+    await expect(byClass(brand, "rail-connection")).toHaveCount(0);
   } finally {
     await context.setOffline(false);
   }
-  await expect(badge).toHaveClass(/is-online/, { timeout: 90000 });
-  await expect(brand).toHaveAccessibleName(/Connected to server/);
   await brand.click();
   await expect(byClass(page, "dashboard-panel")).toBeVisible();
 });
@@ -159,6 +160,10 @@ for (const viewport of [{ width: 1440, height: 960 }, { width: 390, height: 844 
     }
     await page.screenshot({ animations: "disabled", path: test.info().outputPath(`contacts-${viewport.width}.png`) });
     await byClass(page, "rail-realms").click();
+    if (mobile) {
+      await expect(byClass(page, "kanban-panel")).toBeVisible();
+      await backToList.click();
+    }
     await expect(byClass(page, "workspace-list")).toBeVisible();
     await expect(byClass(page, "rail-realms")).toHaveAttribute("aria-current", "page");
     await page.screenshot({ animations: "disabled", path: test.info().outputPath(`realms-${viewport.width}.png`) });
@@ -211,12 +216,7 @@ for (const viewport of [{ width: 1440, height: 960 }, { width: 390, height: 844 
       await expect(page).toHaveURL(/\/account$/);
     }
     await expect(byClass(page, "command-palette")).toHaveCount(1);
-    if (mobile) {
-      await expect(page.locator(".topbar .command-palette-trigger")).toBeHidden();
-      await page.keyboard.press("Control+K");
-    } else {
-      await page.locator(".topbar .command-palette-trigger").click();
-    }
+    await page.locator(".navigation-rail .command-palette-trigger").click();
     const command = page.getByRole("dialog", { name: "Command palette", exact: true });
     await expect(command).toBeVisible();
     await command.getByRole("combobox").fill("Contacts");
@@ -226,3 +226,110 @@ for (const viewport of [{ width: 1440, height: 960 }, { width: 390, height: 844 
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
 }
+
+test("split panes retain bounded widths independently across pages and reloads", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 850 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await gotoAndDismissRecovery(page, "/settings/theme");
+  const pane = page.locator(".workspace-pane-list");
+  const divider = page.getByRole("separator", { name: "Resize sidebar" });
+  const expectWidth = (pixels: number) => expect.poll(async () => (await pane.boundingBox())?.width).toBe(pixels);
+  await expectWidth(264);
+  const box = (await divider.boundingBox())!;
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await expect(pane.locator(".workspace-divider")).toHaveClass(/is-dragging/);
+  await page.mouse.move(x + 80, y, { steps: 4 });
+  await expectWidth(344);
+  await page.mouse.up();
+  await expectWidth(344);
+
+  await page.locator(".rail-realms").click();
+  await expectWidth(264);
+  await divider.press("End");
+  await expectWidth(460);
+  await divider.press("ArrowRight");
+  await expectWidth(460);
+  await divider.press("Home");
+  await expectWidth(200);
+  await divider.press("ArrowLeft");
+  await expectWidth(200);
+  await divider.press("ArrowRight");
+  await expectWidth(208);
+  await page.locator(".rail-settings").click();
+  await expectWidth(344);
+  await page.reload();
+  await dismissBlockingRecoveryModal(page);
+  await expectWidth(344);
+
+  for (const [label, width] of [["Collapse list", 0], ["Expand list", 344]] as const) {
+    await pane.evaluate(element => {
+      element.removeAttribute("data-width-transition-ended");
+      element.addEventListener("transitionend", function ended(event) {
+        if (event.target === element && (event as TransitionEvent).propertyName === "width") {
+          element.removeEventListener("transitionend", ended);
+          element.setAttribute("data-width-transition-ended", "true");
+        }
+      });
+    });
+    await page.getByRole("button", { name: label, exact: true }).click();
+    await expect(pane).toHaveAttribute("data-width-transition-ended", "true");
+    await expect.poll(() => pane.evaluate(node => node.getBoundingClientRect().width)).toBe(width);
+  }
+  await page.locator(".rail-realms").click();
+  await expectWidth(208);
+  for (const rail of [".rail-private-chats", ".rail-contacts", ".rail-agents"]) {
+    await page.locator(rail).click();
+    await expectWidth(264);
+    await expect(divider).toBeVisible();
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(divider).toBeHidden();
+  await expectWidth(390);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 1280, height: 850 });
+  await page.locator(".rail-settings").click();
+  await expectWidth(344);
+  await expect(pane).toHaveCSS("transition-duration", "0s");
+});
+
+test("Realms rail opens the first listed Realm and its menu stacks actions on desktop and mobile", async ({ page }) => {
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await gotoAndDismissRecovery(page, "/realms/manage");
+    const rail = page.locator(".rail-realms");
+    const realms = page.locator(".workspace-list a.realm-tree-item");
+    await expect(realms.nth(1)).toBeVisible();
+    const first = (await realms.first().getAttribute("href"))!;
+    await expect(rail).toHaveAttribute("href", first);
+    await realms.nth(1).click();
+    await rail.click();
+    await expect.poll(() => new URL(page.url()).pathname).toBe(first);
+    await expect(page.locator(".kanban-panel")).toBeVisible();
+    const back = page.getByRole("button", { name: "Back to list", exact: true });
+    if (width === 390) await back.click();
+    const trigger = page.locator(".realm-list-actions .sapid-menu-trigger");
+    await expect(trigger).toHaveCSS("border-top-width", "0px");
+    await trigger.click();
+    const menu = page.getByRole("menu", { name: "Realm actions" });
+    const create = menu.getByRole("menuitem", { name: "New Realm", exact: true });
+    const join = menu.getByRole("menuitem", { name: "Join an existing Realm" });
+    await expect(join).toBeInViewport();
+    const firstBox = (await create.boundingBox())!;
+    const secondBox = (await join.boundingBox())!;
+    expect(firstBox.x).toBe(secondBox.x);
+    expect(firstBox.y + firstBox.height).toBeLessThanOrEqual(secondBox.y);
+    expect(firstBox.width).toBe(secondBox.width);
+    await expect(create).toHaveCSS("border-top-width", "0px");
+    await page.screenshot({ path: test.info().outputPath(`realm-actions-${width}.png`) });
+    await join.click();
+    await expect(page.getByRole("textbox", { name: "Paste invitation link after signing in" })).toBeVisible();
+    if (width === 390) await back.click();
+    await trigger.click();
+    await create.click();
+    await expect(page).toHaveURL(/\/setup\/realms$/);
+    await expect(page.locator(".setup-panel")).toBeVisible();
+  }
+});

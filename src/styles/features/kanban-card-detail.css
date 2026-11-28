@@ -599,6 +599,7 @@
 .card-synthesis-entry .card-detail-edit-form {
   max-width: none;
 }
+.card-detail-summary-editor { width: 100%; min-width: 0; max-width: none; box-sizing: border-box; }
 .card-detail-inline-edit-form {
   margin-top: 2px;
 }

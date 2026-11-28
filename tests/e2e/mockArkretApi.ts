@@ -2155,7 +2155,8 @@ export async function mockArkretApi(
         const realmId = body.realm_id ?? DEMO_REALM;
       }
       for (const event of submittedEvents) {
-        if (event.kind !== "ak.strand.create" && event.kind !== "ak.strand.move") {
+        const isPlacement = event.kind === "ak.strand.move" || event.kind === "ak.strand.reorder";
+        if (event.kind !== "ak.strand.create" && !isPlacement) {
           continue;
         }
         const full = accepted.fixture.committed_events.find(
@@ -2183,7 +2184,7 @@ export async function mockArkretApi(
         if (!currentFull || currentFull.commit.realm_id !== realmId) {
           throw new Error("Strand display projection requires its accepted current revision");
         }
-        const positions = event.kind === "ak.strand.move"
+        const positions = isPlacement
           ? accepted.fixture.snapshot.current_state_entries.filter(
             (row: Record<string, any>) => row.selector.kind === "strand_position"
               && row.selector.board_space_id === event.payload.board_space_id
@@ -2191,7 +2192,7 @@ export async function mockArkretApi(
               && row.value !== null,
           )
           : [];
-        if (event.kind === "ak.strand.move" && (positions.length !== 1
+        if (isPlacement && (positions.length !== 1
           || positions[0].source_stream_ref.realm_id !== realmId
           || positions[0].revision.commit_id !== full.commit.commit_id
           || positions[0].revision.stream_position !== full.commit.stream_position)) {

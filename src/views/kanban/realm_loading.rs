@@ -29,55 +29,24 @@ pub(super) fn surface(scope: &Scope, app: Rc<InksonContext>, empty_realm: bool) 
 fn unselected_frame(scope: &Scope, app: Rc<InksonContext>) -> View {
     let popover = scope.cage(BoardToolbarPopover::None);
     let title = scope.cage("Board".to_owned());
-    let status = scope.cage(String::new());
-    let switch: View = Box::new(glory::ui::group().fill(vec![
-        crate::components::ui_icon("board"),
-        plain(app.translated(scope, "kanban.ui.select_board")),
-        crate::components::ui_icon("chevron-down"),
-    ]));
-    let select_app = app.clone();
-    let options = crate::presentation::widgets::reactive_distinct(popover, move |scope, open| {
-        if open != BoardToolbarPopover::SelectBoard {
-            return empty();
-        }
-        stack(
-            "board-select-menu-panel",
-            vec![action(
-                scope,
-                select_app.clone(),
-                "board-select-menu-item",
-                "kanban.ui.select_board",
-                "secondary is-active",
-                true,
-                move || popover.revise(|value| *value = BoardToolbarPopover::None),
-            )],
-        )
-    });
     let create_panel = super::surface::create_dialog(app.clone(), popover, title, false, || {});
-    let header = stack(
-        "event board-header board-toolbar",
-        vec![line(
-            "board-toolbar-main",
-            vec![
-                line(
-                    "actions board-toolbar-controls board-space-selector",
-                    vec![
-                        super::card_detail_surface::inline_label(
-                            "board-select-label",
-                            app.translated(scope, "kanban.board_header"),
-                        ),
-                        super::surface::board_selector(
-                            scope,
-                            popover,
-                            app.translated(scope, "kanban.ui.switch_board").into(),
-                            switch,
-                            options,
-                        ),
-                    ],
-                ),
-                super::surface::board_options(scope, &app, popover, false, || {}),
-            ],
-        )],
+    let header = super::surface::selector_in_header(
+        &app,
+        super::card_detail_surface::inline_label(
+            "board-select-label",
+            app.translated(scope, "kanban.board_header"),
+        ),
+        Box::new(
+            glory::ui::view().class("board-select").fill(
+                sapid::select(format!("board-selector-{}", scope.id().slot()))
+                    .unstyled()
+                    .class("select")
+                    .name(app.translated(scope, "kanban.ui.switch_board"))
+                    .placeholder(app.tr("kanban.ui.select_board"))
+                    .enabled(false),
+            ),
+        ),
+        super::surface::board_actions(scope, app.clone(), popover, false, false, || {}),
     );
     let grid = stack(
         "board-grid kanban-board-grid",
@@ -97,12 +66,7 @@ fn unselected_frame(scope: &Scope, app: Rc<InksonContext>) -> View {
     );
     stack(
         "timeline kanban-panel kanban-unselected-realm",
-        vec![
-            header,
-            create_panel,
-            paragraph("muted board-status", status),
-            grid,
-        ],
+        vec![header, create_panel, grid],
     )
 }
 
@@ -142,7 +106,7 @@ mod tests {
                 .view()
                 .classes
                 .iter()
-                .any(|class| class == "sapid-popover-trigger" || class == "sapid-menu-trigger")
+                .any(|class| class == "sapid-select" || class == "sapid-menu-trigger")
             {
                 return id;
             }
@@ -176,6 +140,11 @@ mod tests {
             Route::Kanban,
             |_| Box::pin(std::future::pending()),
         );
+        app.mount(sapid::portal_target(
+            &context.workspace_navigation.header_portals,
+            "board-selector",
+        ))
+        .unwrap();
         app.mount(super::super::page(
             app.scope(),
             context.clone(),
@@ -210,12 +179,10 @@ mod tests {
         assert!(classes(&app, "board-column").is_empty());
         assert!(classes(&app, "kanban-card").is_empty());
         assert!(context.selected_realm_id.get_untracked().is_empty());
-        app.dispatch(
-            toolbar_trigger(&app, "board-toolbar-options"),
-            Event::Activate,
-        )
-        .unwrap();
-        app.flush().unwrap();
+        let selector = toolbar_trigger(&app, "board-select");
+        assert!(
+            matches!(app.tree().node(selector).unwrap().descriptor.view().props, Props::Button(value) if !value.enabled)
+        );
         let archive = classes(&app, "archive-board-button")[0];
         assert!(
             matches!(app.tree().node(archive).unwrap().descriptor.view().props, Props::Button(value) if !value.enabled)
@@ -266,16 +233,12 @@ mod tests {
         assert!(context.selected_realm_id.get_untracked().is_empty());
         app.dispatch(classes(&app, "sapid-layer-close")[0], Event::Activate)
             .unwrap();
-        app.dispatch(
-            toolbar_trigger(&app, "board-select-menu-host"),
-            Event::Activate,
-        )
-        .unwrap();
         app.flush().unwrap();
-        app.dispatch(classes(&app, "board-select-menu-item")[0], Event::Activate)
-            .unwrap();
-        app.flush().unwrap();
-        assert!(classes(&app, "board-select-menu-panel").is_empty());
+        assert!(
+            classes(&app, "sapid-select-listbox")
+                .into_iter()
+                .all(|id| app.tree().node(id).unwrap().descriptor.view().hidden())
+        );
         assert!(
             context
                 .state_store

@@ -40,8 +40,10 @@ mod card_placement;
 #[cfg(all(not(target_arch = "wasm32"), feature = "spec-conformance"))]
 pub(crate) mod conformance_transport;
 mod message_authoring;
+pub(crate) use message_authoring::SendTiming;
 mod metadata;
 mod outbound_recovery;
+pub(crate) mod recovery;
 mod strand_watch;
 #[cfg(test)]
 pub(crate) use authoring_unit::author_event_unit_for_test;
@@ -238,8 +240,6 @@ pub(crate) fn creator_intent_for_submission(
     )
 }
 
-
-
 /// A browser runtime has multiple outbound triggers: the foreground writer and
 /// the account-sync drain. Engines opened on the same durable store do not
 /// share an in-memory lease, so forwarding needs a runtime single-writer gate.
@@ -248,6 +248,20 @@ pub(crate) fn creator_intent_for_submission(
 fn outbound_submit_lock() -> &'static tokio::sync::Mutex<()> {
     static LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
     LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+struct OutboundWriter(Option<tokio::sync::MutexGuard<'static, ()>>);
+
+impl OutboundWriter {
+    async fn acquire() -> Self {
+        Self(Some(outbound_submit_lock().lock().await))
+    }
+
+    async fn wait_for_retry(&mut self, delay: Duration) {
+        drop(self.0.take());
+        crate::runtime_helpers::sleep_for(delay).await;
+        self.0 = Some(outbound_submit_lock().lock().await);
+    }
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
@@ -440,7 +454,7 @@ async fn ensure_direct_confirmation_settled(
         if event.kind == arkret_sdk::EventKind::DirectConversationBound
             && &event.realm_id == realm
             && item.status != SendQueueStatus::Committed
-            && !mls_submission_definitively_rejected(item)
+            && !item.is_definitively_rejected()
         {
             return Err(DurablyQueuedError {
                 operation_id: event.event_id.to_string(),
@@ -464,7 +478,7 @@ fn pending_consent_replacement_from_snapshot(
         if event.kind != arkret_sdk::EventKind::ConsentReplace
             || event.actor_id.as_account_id() != Some(authority)
             || item.status == SendQueueStatus::Committed
-            || mls_submission_definitively_rejected(item)
+            || item.is_definitively_rejected()
         {
             continue;
         }
@@ -535,27 +549,18 @@ pub(crate) async fn ensure_consent_replacement_settled(
     Ok(())
 }
 
-fn pending_chat_event_ids_from_snapshot(
-    snapshot: &garth::SendQueueSnapshot,
-    realm_id: &str,
-    strand_id: &str,
-) -> BTreeSet<String> {
-    snapshot
-        .items
-        .iter()
-        .filter(|item| is_unsettled(item.status))
-        .map(queued_event)
-        .filter(|event| {
-            event.kind == arkret_sdk::EventKind::MessageCreate
-                && event.realm_id.as_str() == realm_id
-                && event
-                    .payload
-                    .get("strand_id")
-                    .and_then(Value::as_str)
-                    .is_some_and(|value| value == strand_id)
-        })
-        .map(|event| event.event_id.to_string())
-        .collect()
+fn pending_chat_items<'a>(
+    snapshot: &'a garth::SendQueueSnapshot,
+    realm_id: &'a str,
+    strand_id: &'a str,
+) -> impl Iterator<Item = &'a garth::SendQueueItem> {
+    snapshot.items.iter().filter(move |item| {
+        let event = queued_event(item);
+        is_unsettled(item.status)
+            && event.kind == arkret_sdk::EventKind::MessageCreate
+            && event.realm_id.as_str() == realm_id
+            && event.payload.get("strand_id").and_then(Value::as_str) == Some(strand_id)
+    })
 }
 
 /// Project the pending chat sends of one Strand directly from the durable
@@ -593,13 +598,12 @@ fn pending_chat_local_operation_ids_from_snapshot(
     strand_id: &str,
     state: &crate::state::ClientLocalState,
 ) -> BTreeSet<String> {
-    pending_chat_event_ids_from_snapshot(snapshot, realm_id, strand_id)
-        .into_iter()
-        .map(|event_id| {
-            arkret_sdk::EventId::new(event_id.clone())
-                .ok()
-                .and_then(|event_id| local_operation_for_event(state, &event_id))
-                .unwrap_or(event_id)
+    pending_chat_items(snapshot, realm_id, strand_id)
+        .map(|item| {
+            item.local_operation_id
+                .clone()
+                .or_else(|| local_operation_for_event(&state.raw_operations, item.event_id()))
+                .unwrap_or_else(|| item.event_id().to_string())
         })
         .collect()
 }
@@ -617,21 +621,8 @@ fn pending_mls_commit_for_realm_from_snapshot(
                 || (matches!(
                     item.status,
                     SendQueueStatus::Failed | SendQueueStatus::Cancelled
-                ) && !mls_submission_definitively_rejected(item)))
+                ) && !item.is_definitively_rejected()))
     })
-}
-
-/// Only an exact authority rejection settles the candidate. An HTTP refusal
-/// proves nothing about an earlier lost response or concurrent admission.
-fn mls_submission_definitively_rejected(item: &garth::SendQueueItem) -> bool {
-    item.status == SendQueueStatus::Rejected
-        && matches!(
-            &item.submission.state,
-            garth::SubmissionState::Rejected {
-                status: arkret_wire::AuthorityRejectionStatus::Rejected,
-                ..
-            }
-        )
 }
 
 fn durable_mls_genesis_for_realm_from_snapshot(
@@ -666,20 +657,51 @@ fn record_queued_operation_identity(
     // durable queue-to-operation join. An ordinary chat bubble may exist only
     // in memory; its identity record must still survive queue replay.
     state_store.project_pending_local_commands();
-    if state_store.update_raw_operation_write_state(
-        local_operation_id,
-        "queued",
-        Some(event.event_id.to_string()),
-        None,
-    ) {
-        return true;
-    }
-    if state_store
-        .load()
-        .raw_operations
+    let rows = state_store.raw_operation_records();
+    if let Some(row) = rows
         .iter()
-        .any(|row| row.operation_id == local_operation_id)
+        .find(|row| row.operation_id == local_operation_id)
     {
+        let stamp = row.payload.get("event_id").and_then(Value::as_str);
+        if row.payload.get("producer_proof").is_some()
+            || row.payload.get("replaces_event_id").and_then(Value::as_str)
+                == Some(event.event_id.as_str())
+            || stamp.is_some_and(|id| id != event.event_id.as_str())
+        {
+            return false;
+        }
+        if event.kind == arkret_sdk::EventKind::MessageCreate
+            && row.payload.get("event").is_none()
+            && row.payload.get("redacted") != Some(&Value::Bool(true))
+        {
+            let mut payload = row.payload.clone();
+            payload["event"] = serde_json::json!(event);
+            payload["event_id"] = serde_json::json!(event.event_id);
+            if stamp.is_none() {
+                payload["write_state"] = serde_json::json!("queued");
+            }
+            return state_store.upsert_raw_operation(
+                local_operation_id,
+                Some(event.realm_id.to_string()),
+                payload,
+            );
+        }
+        if stamp.is_some() {
+            // The holder already has this exact binding. Leave its newer
+            // receipt and error metadata intact.
+            return true;
+        }
+        return state_store.update_raw_operation_write_state(
+            local_operation_id,
+            "queued",
+            Some(event.event_id.to_string()),
+            None,
+        );
+    }
+    if rows.iter().any(|row| {
+        row.operation_id == event.event_id.as_str()
+            || row.payload.get("event_id").and_then(Value::as_str) == Some(event.event_id.as_str())
+    }) {
         return false;
     }
     if event.kind != arkret_sdk::EventKind::MessageCreate {
@@ -700,15 +722,13 @@ fn record_queued_operation_identity(
 
 /// The holder-local operation whose optimistic row already names this Event.
 ///
-/// The durable queue holds only the frozen submission, so after a restart the
-/// join back to the user's operation is read from the row the enqueue stamped.
+/// Also resolves submissions frozen without a holder key when the row already
+/// contains the exact Event identity.
 fn local_operation_for_event(
-    state: &crate::state::ClientLocalState,
+    rows: &[crate::state::RawOperationRecord],
     event_id: &arkret_sdk::EventId,
 ) -> Option<String> {
-    state
-        .raw_operations
-        .iter()
+    rows.iter()
         .find(|record| {
             // A signed Event row names its own id but is not a holder-local
             // operation row.
@@ -763,11 +783,26 @@ fn reconcile_settled_outbound_item(
     let event_id = item.event_id().clone();
     let (write_state, error) = match item.status {
         SendQueueStatus::Committed
+            if item
+                .commit()
+                .is_none_or(|commit| commit.event_ref != event_id) =>
+        {
+            (
+                "unconfirmed",
+                Some("submission has no covering Commit for its Event".to_owned()),
+            )
+        }
+        SendQueueStatus::Committed
             if queued_event(item).kind == arkret_sdk::EventKind::MessageCreate =>
         {
             ("committed", None)
         }
         SendQueueStatus::Committed => ("accepted", None),
+        SendQueueStatus::Rejected
+            if item.local_operation_id.is_some() && !item.is_definitively_rejected() =>
+        {
+            ("unconfirmed", item.last_error.clone())
+        }
         SendQueueStatus::Rejected => (
             "rejected",
             Some(
@@ -776,6 +811,15 @@ fn reconcile_settled_outbound_item(
                     .to_owned(),
             ),
         ),
+        // A local failure cannot exclude an earlier lost acceptance. Keep the
+        // original holder identity and withhold re-authoring until resolved.
+        SendQueueStatus::Failed
+            if item.local_operation_id.is_some()
+                && (queued_event(item).kind != arkret_sdk::EventKind::MessageCreate
+                    || item.last_problem.is_none()) =>
+        {
+            ("unconfirmed", item.last_error.clone())
+        }
         // A typed API refusal is a definite holder-local failure even when
         // it is not an authority-submit Rejected response. Preserve the
         // frozen submission; only its local display metadata changes. Without
@@ -788,11 +832,82 @@ fn reconcile_settled_outbound_item(
                     .map(|problem| problem.code().to_owned())
             }),
         ),
+        SendQueueStatus::AwaitingConfirmation if item.local_operation_id.is_some() => {
+            ("unconfirmed", item.last_error.clone())
+        }
+        SendQueueStatus::Withdrawn | SendQueueStatus::Cancelled
+            if item.local_operation_id.is_some() =>
+        {
+            ("cancelled", item.last_error.clone())
+        }
         _ => return false,
     };
-    let operation_id = local_operation_for_event(&state_store.load(), &event_id);
-    let committed_message = item.status == SendQueueStatus::Committed
-        && queued_event(item).kind == arkret_sdk::EventKind::MessageCreate;
+    if let Some(owner) = item.local_operation_id.as_deref() {
+        record_queued_operation_identity(state_store, owner, queued_event(item));
+        // A late outcome for an earlier attempt must not overwrite its replacement.
+        if let Some(row) = state_store
+            .raw_operation_records()
+            .iter()
+            .find(|row| row.operation_id == owner)
+            && (row.payload.get("replaces_event_id").and_then(Value::as_str)
+                == Some(event_id.as_str())
+                || row
+                    .payload
+                    .get("event_id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| id != event_id.as_str()))
+        {
+            return false;
+        }
+    }
+    let tracks_card_display = matches!(
+        queued_event(item).kind,
+        arkret_sdk::EventKind::StrandUpdate
+            | arkret_sdk::EventKind::StrandMove
+            | arkret_sdk::EventKind::StrandReorder
+    ) || (queued_event(item).kind == arkret_sdk::EventKind::SpaceUpdate
+        && queued_event(item)
+            .payload
+            .get("patch")
+            .and_then(|patch| patch.get("rank"))
+            .is_some());
+    let rows = state_store.raw_operation_records();
+    if let Some(row) = rows
+        .iter()
+        .find(|row| row.payload.get("event_id").and_then(Value::as_str) == Some(event_id.as_str()))
+    {
+        let current = row.payload.get("write_state").and_then(Value::as_str);
+        if tracks_card_display
+            && write_state == "accepted"
+            && matches!(current, Some("synced" | "effective"))
+            && row.payload.get("producer_proof").is_none()
+            && !row
+                .payload
+                .get("card_display_commit")
+                .is_some_and(Value::is_object)
+            && let Some(commit) = item.commit()
+        {
+            let owner = row.operation_id.clone();
+            state_store.record_card_display_commit(&owner, commit);
+            return true;
+        }
+        if row.payload.get("producer_proof").is_some()
+            || matches!(current, Some("synced" | "effective"))
+            || (!matches!(write_state, "accepted" | "committed")
+                && matches!(current, Some("accepted" | "committed")))
+            || (current == Some(write_state)
+                && row.payload.get("error").and_then(Value::as_str) == error.as_deref()
+                && (!tracks_card_display
+                    || row
+                        .payload
+                        .get("card_display_commit")
+                        .is_some_and(Value::is_object)))
+        {
+            return false;
+        }
+    }
+    let operation_id = local_operation_for_event(rows, &event_id);
+    let committed_message = write_state == "committed";
     if committed_message {
         // Keep the exact signed Event separate from holder-local write metadata.
         // A committed sender must be able to project its own message before
@@ -812,7 +927,8 @@ fn reconcile_settled_outbound_item(
     let Some(operation_id) = operation_id else {
         return false;
     };
-    if queued_event(item).kind == arkret_sdk::EventKind::StrandUpdate
+    if write_state == "accepted"
+        && tracks_card_display
         && let garth::SubmissionState::Committed { commit, .. } = &item.submission.state
     {
         state_store.record_card_display_commit(&operation_id, commit);
@@ -1712,7 +1828,7 @@ impl EventSubmitter {
         self.ensure_application_send_gate(&intent).await?;
         self.refresh_direct_message_authority(&intent, None).await?;
         let local_operation_id = operation.local_operation_id().to_string();
-        let _single_writer = outbound_submit_lock().lock().await;
+        let mut writer = OutboundWriter::acquire().await;
         if intent.kind() == &arkret_sdk::EventKind::DirectConversationBound {
             ensure_direct_confirmation_settled(
                 self.authority()?,
@@ -1760,19 +1876,25 @@ impl EventSubmitter {
                 .await?;
         }
         let item = self
-            .enqueue_and_drive(QueuedWrite {
-                lane: OutboundLane::Standard,
-                submission,
-                local_operation_id,
-                post_accept: PostAccept::None,
-                retry_scope: InteractiveRetryScope::Ordinary,
-            })
+            .enqueue_and_drive(
+                &mut writer,
+                QueuedWrite {
+                    lane: OutboundLane::Standard,
+                    submission,
+                    local_operation_id,
+                    post_accept: PostAccept::None,
+                    retry_scope: InteractiveRetryScope::Ordinary,
+                },
+            )
             .await?;
         let result = settled_outbound_result(&item)?;
         // Product continuation is owned by the durable writer, even if the
         // component is gone or the create was recovered by another drain.
         let pending = if continue_card_placement {
-            match self.resume_card_placements(&outbound).await {
+            match self
+                .resume_card_placements(&outbound, Some(&event.event_id))
+                .await
+            {
                 Ok(pending) => pending,
                 Err(error) => {
                     tracing::warn!(%error, "accepted card retains its durable placement intent");
@@ -1784,13 +1906,16 @@ impl EventSubmitter {
         };
         for submission in pending {
             if let Err(error) = self
-                .enqueue_and_drive(QueuedWrite {
-                    lane: OutboundLane::Standard,
-                    local_operation_id: submission.event_id.to_string(),
-                    submission,
-                    post_accept: PostAccept::None,
-                    retry_scope: InteractiveRetryScope::Ordinary,
-                })
+                .enqueue_and_drive(
+                    &mut writer,
+                    QueuedWrite {
+                        lane: OutboundLane::Standard,
+                        local_operation_id: submission.event_id.to_string(),
+                        submission,
+                        post_accept: PostAccept::None,
+                        retry_scope: InteractiveRetryScope::Ordinary,
+                    },
+                )
                 .await
             {
                 tracing::debug!(%error, "card placement retained for background recovery");
@@ -1798,8 +1923,6 @@ impl EventSubmitter {
         }
         Ok(result)
     }
-
-
 
     pub(crate) async fn creator_bootstrap_records(
         &self,
@@ -1880,7 +2003,7 @@ impl EventSubmitter {
         let intent = EventIntent::from_authored(&authored);
         self.ensure_recovery_material_ready(&intent).await?;
         self.ensure_application_send_gate(&intent).await?;
-        let _single_writer = outbound_submit_lock().lock().await;
+        let mut writer = OutboundWriter::acquire().await;
         self.ensure_realm_detail_current(event.realm_id.as_str())
             .await?;
         check_session()?;
@@ -1893,13 +2016,16 @@ impl EventSubmitter {
             },
         ))?;
         let item = self
-            .enqueue_and_drive(QueuedWrite {
-                lane: OutboundLane::Standard,
-                submission,
-                local_operation_id: event.event_id.to_string(),
-                post_accept: PostAccept::None,
-                retry_scope: InteractiveRetryScope::Ordinary,
-            })
+            .enqueue_and_drive(
+                &mut writer,
+                QueuedWrite {
+                    lane: OutboundLane::Standard,
+                    submission,
+                    local_operation_id: event.event_id.to_string(),
+                    post_accept: PostAccept::None,
+                    retry_scope: InteractiveRetryScope::Ordinary,
+                },
+            )
             .await?;
         check_session()?;
         settled_outbound_result(&item)
@@ -1924,7 +2050,7 @@ impl EventSubmitter {
             self.ensure_application_send_gate(&EventIntent::from_authored(event))
                 .await?;
         }
-        let _single_writer = outbound_submit_lock().lock().await;
+        let mut writer = OutboundWriter::acquire().await;
         let mut results = Vec::with_capacity(sdk_events.len());
         #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
         let _trace = OutboundWriterTrace::acquired("submit_ordered");
@@ -1933,13 +2059,16 @@ impl EventSubmitter {
                 .await?;
             let submission = event_submission(event)?;
             let item = self
-                .enqueue_and_drive(QueuedWrite {
-                    lane: OutboundLane::Standard,
-                    submission,
-                    local_operation_id: event.event_id().to_string(),
-                    post_accept: PostAccept::None,
-                    retry_scope: InteractiveRetryScope::Ordinary,
-                })
+                .enqueue_and_drive(
+                    &mut writer,
+                    QueuedWrite {
+                        lane: OutboundLane::Standard,
+                        submission,
+                        local_operation_id: event.event_id().to_string(),
+                        post_accept: PostAccept::None,
+                        retry_scope: InteractiveRetryScope::Ordinary,
+                    },
+                )
                 .await?;
             results.push(settled_outbound_result(&item)?);
         }
@@ -1958,7 +2087,7 @@ impl EventSubmitter {
         local_operation_id: String,
         mls_creator_device: Option<&arkret_sdk::DeviceId>,
     ) -> anyhow::Result<CommittedRealmBootstrap> {
-        let _single_writer = outbound_submit_lock().lock().await;
+        let mut writer = OutboundWriter::acquire().await;
         #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
         let _trace = OutboundWriterTrace::acquired("bootstrap_realm");
         let events = self.author_event_unit(steps).await?;
@@ -1981,13 +2110,16 @@ impl EventSubmitter {
                 .await?;
         }
         let item = self
-            .enqueue_and_drive(QueuedWrite {
-                lane: OutboundLane::Standard,
-                submission,
-                local_operation_id,
-                post_accept: PostAccept::None,
-                retry_scope: InteractiveRetryScope::RealmBootstrap,
-            })
+            .enqueue_and_drive(
+                &mut writer,
+                QueuedWrite {
+                    lane: OutboundLane::Standard,
+                    submission,
+                    local_operation_id,
+                    post_accept: PostAccept::None,
+                    retry_scope: InteractiveRetryScope::RealmBootstrap,
+                },
+            )
             .await?;
         let garth::SubmissionState::UnitCommitted { outcome } = &item.submission.state else {
             settled_outbound_result(&item)?;
@@ -2023,7 +2155,7 @@ impl EventSubmitter {
         if let Some(strand) = store.completed_creator_discussion(realm).await? {
             return Ok(strand);
         }
-        let _single_writer = outbound_submit_lock().lock().await;
+        let mut writer = OutboundWriter::acquire().await;
         // The foreground or another holder may have completed while waiting.
         #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
         let _trace = OutboundWriterTrace::acquired("create_discussion");
@@ -2068,13 +2200,16 @@ impl EventSubmitter {
                 };
             let id = submission.event_id.clone();
             let item = self
-                .enqueue_and_drive(QueuedWrite {
-                    lane: OutboundLane::Standard,
-                    submission,
-                    local_operation_id: id.to_string(),
-                    post_accept: PostAccept::None,
-                    retry_scope: InteractiveRetryScope::Ordinary,
-                })
+                .enqueue_and_drive(
+                    &mut writer,
+                    QueuedWrite {
+                        lane: OutboundLane::Standard,
+                        submission,
+                        local_operation_id: id.to_string(),
+                        post_accept: PostAccept::None,
+                        retry_scope: InteractiveRetryScope::Ordinary,
+                    },
+                )
                 .await?;
             settled_outbound_result(&item)?;
             if matches!(step, CreatorDiscussionStep::Create) {
@@ -2126,7 +2261,7 @@ impl EventSubmitter {
         &self,
         events: Vec<arkret_sdk::AuthoredEvent>,
     ) -> anyhow::Result<Vec<EventSubmissionProgress>> {
-        let _single_writer = outbound_submit_lock().lock().await;
+        let mut writer = OutboundWriter::acquire().await;
         #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
         let _trace = OutboundWriterTrace::acquired("found_direct");
         let idempotency_key = arkret_wire::UuidV7::new(arkret_sdk::identifiers::uuid_v7_at(
@@ -2156,13 +2291,16 @@ impl EventSubmitter {
             .freeze_creator_intent(intent, submission.clone())
             .await?;
         let item = self
-            .enqueue_and_drive(QueuedWrite {
-                lane: OutboundLane::Standard,
-                submission,
-                local_operation_id,
-                post_accept: PostAccept::None,
-                retry_scope: InteractiveRetryScope::RealmBootstrap,
-            })
+            .enqueue_and_drive(
+                &mut writer,
+                QueuedWrite {
+                    lane: OutboundLane::Standard,
+                    submission,
+                    local_operation_id,
+                    post_accept: PostAccept::None,
+                    retry_scope: InteractiveRetryScope::RealmBootstrap,
+                },
+            )
             .await?;
         let garth::SubmissionState::UnitCommitted { outcome } = &item.submission.state else {
             settled_outbound_result(&item)?;
@@ -2188,7 +2326,7 @@ impl EventSubmitter {
         scheduled_send_id: arkret_identifiers::ScheduledSendId,
         submission: QueuedSubmission,
     ) -> anyhow::Result<EventSubmissionProgress> {
-        let _single_writer = outbound_submit_lock().lock().await;
+        let mut writer = OutboundWriter::acquire().await;
         #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
         let _trace = OutboundWriterTrace::acquired("dispatch_scheduled");
         let submission = self
@@ -2197,13 +2335,16 @@ impl EventSubmitter {
             .freeze_scheduled_dispatch(scheduled_send_id.clone(), submission)
             .await?;
         let item = self
-            .enqueue_and_drive(QueuedWrite {
-                lane: OutboundLane::Standard,
-                submission,
-                local_operation_id: scheduled_send_id.to_string(),
-                post_accept: PostAccept::None,
-                retry_scope: InteractiveRetryScope::Ordinary,
-            })
+            .enqueue_and_drive(
+                &mut writer,
+                QueuedWrite {
+                    lane: OutboundLane::Standard,
+                    submission,
+                    local_operation_id: scheduled_send_id.to_string(),
+                    post_accept: PostAccept::None,
+                    retry_scope: InteractiveRetryScope::Ordinary,
+                },
+            )
             .await?;
         settled_outbound_result(&item)
     }
@@ -2230,7 +2371,7 @@ impl EventSubmitter {
             "the MLS commit lane carries only ak.mls.commit"
         );
         let authority = self.authority()?.clone();
-        let _single_writer = outbound_submit_lock().lock().await;
+        let mut writer = OutboundWriter::acquire().await;
         #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
         let _trace = OutboundWriterTrace::acquired("submit_mls");
         validate_signed_sdk_event_for_submit(commit.event(), commit.digest_suite())?;
@@ -2267,18 +2408,21 @@ impl EventSubmitter {
         self.prepare_frozen_mls_checkpoint(outbound.store(), commit.event(), state_store)
             .await?;
         let item = self
-            .enqueue_and_drive(QueuedWrite {
-                lane: OutboundLane::MlsCommit,
-                submission,
-                local_operation_id: commit.event_id().to_string(),
-                post_accept: PostAccept::InstallMlsCommit {
-                    authority,
-                    device_id,
-                    authority_hints,
-                    state_store: state_store.clone(),
+            .enqueue_and_drive(
+                &mut writer,
+                QueuedWrite {
+                    lane: OutboundLane::MlsCommit,
+                    submission,
+                    local_operation_id: commit.event_id().to_string(),
+                    post_accept: PostAccept::InstallMlsCommit {
+                        authority,
+                        device_id,
+                        authority_hints,
+                        state_store: state_store.clone(),
+                    },
+                    retry_scope: InteractiveRetryScope::Ordinary,
                 },
-                retry_scope: InteractiveRetryScope::Ordinary,
-            })
+            )
             .await?;
         settled_outbound_result(&item)
     }
@@ -2583,66 +2727,73 @@ impl EventSubmitter {
         check()?;
         let event_id = &write.submission.event_id;
         let event = write.submission.primary_event();
-        let existing = outbound
-            .snapshot()
-            .await?
-            .items
-            .into_iter()
-            .find(|item| item.event_id() == event_id);
-        check()?;
-        if let Some(item) = &existing {
-            ensure_exact_queued_request(&item.submission, &write.submission)?;
-        }
-        match existing {
-            // The Station already answered for these exact bytes. Authoring is
-            // one-shot, so a repeat call for the same operation is the same
-            // Event, and its committed answer is the answer.
-            Some(item) if item.status.is_terminal() => {
-                if let Some(state_store) = self.state_store.as_ref() {
-                    state_store.write(|store| {
-                        reconcile_settled_outbound_item(store, &item);
-                    });
+        // Chat may freeze before acquiring the foreground writer. Compare and
+        // install under the same vault mutation as every other enqueue owner.
+        use garth::OutboundQueueStore;
+        let (owner, existing) = outbound
+            .store()
+            .mutate_outbound(|queue| {
+                check().map_err(|error| garth::Error::Protocol(error.to_string()))?;
+                if let Some(item) = queue.get(event_id) {
+                    ensure_exact_queued_request(&item.submission, &write.submission)
+                        .map_err(|error| garth::Error::Protocol(error.to_string()))?;
+                    let owner = item
+                        .local_operation_id
+                        .as_deref()
+                        .unwrap_or(&write.local_operation_id);
+                    if write.local_operation_id != event_id.as_str()
+                        && write.local_operation_id != owner
+                    {
+                        return Err(garth::Error::Protocol(
+                            "this frozen Event belongs to another local operation".into(),
+                        ));
+                    }
+                    Ok((
+                        owner.to_owned(),
+                        item.status.is_terminal().then(|| item.clone()),
+                    ))
+                } else {
+                    queue.enqueue_with_local_operation(
+                        write.submission.clone(),
+                        crate::clock::now_utc(),
+                        (write.local_operation_id != event_id.as_str())
+                            .then(|| write.local_operation_id.clone()),
+                    )?;
+                    Ok((write.local_operation_id.clone(), None))
                 }
-                return Ok(Some(item));
-            }
-            Some(_) => {}
-            None => {
-                outbound
-                    .enqueue(write.submission.clone())
-                    .await
-                    .map_err(anyhow::Error::from)?;
-            }
-        }
+            })
+            .await?;
         check()?;
-        if let Some(state_store) = self.state_store.as_ref() {
-            state_store.write(|store| {
-                record_queued_operation_identity(store, &write.local_operation_id, event);
-            });
+        self.update_outbound_projection(outbound, |store| {
+            record_queued_operation_identity(store, &owner, event);
+        });
+        if let Some(item) = existing {
+            self.settle_outbound_item(outbound, &item);
+            return Ok(Some(item));
         }
 
         // A concurrent drain may have settled the item between durable enqueue
         // and the holder-local identity join. Reconcile that answer as well.
-        let settled = outbound
-            .snapshot()
-            .await?
-            .items
-            .into_iter()
-            .find(|item| item.event_id() == event_id && item.status.is_terminal());
+        let settled = self.retained_terminal_item(outbound, event_id).await?;
         check()?;
-        if let (Some(state_store), Some(item)) = (self.state_store.as_ref(), settled.as_ref()) {
-            state_store.write(|store| {
-                reconcile_settled_outbound_item(store, item);
-            });
+        if let Some(item) = settled.as_ref() {
+            self.settle_outbound_item(outbound, item);
         }
         Ok(settled)
     }
 
-    async fn enqueue_and_drive(&self, write: QueuedWrite) -> anyhow::Result<garth::SendQueueItem> {
-        self.enqueue_and_drive_checked(write, || Ok(())).await
+    async fn enqueue_and_drive(
+        &self,
+        writer: &mut OutboundWriter,
+        write: QueuedWrite,
+    ) -> anyhow::Result<garth::SendQueueItem> {
+        self.enqueue_and_drive_checked(writer, write, || Ok(()))
+            .await
     }
 
     async fn enqueue_and_drive_checked(
         &self,
+        writer: &mut OutboundWriter,
         write: QueuedWrite,
         check: impl Fn() -> anyhow::Result<()> + garth::MaybeSendSync,
     ) -> anyhow::Result<garth::SendQueueItem> {
@@ -2655,6 +2806,17 @@ impl EventSubmitter {
             check()?;
             return Ok(item);
         }
+        self.drive_retained_write(writer, write, outbound, check)
+            .await
+    }
+
+    async fn drive_retained_write(
+        &self,
+        writer: &mut OutboundWriter,
+        write: QueuedWrite,
+        outbound: InksonOutboundEngine,
+        check: impl Fn() -> anyhow::Result<()> + garth::MaybeSendSync,
+    ) -> anyhow::Result<garth::SendQueueItem> {
         let QueuedWrite {
             submission,
             local_operation_id,
@@ -2686,7 +2848,7 @@ impl EventSubmitter {
             check()?;
             let replay_store = outbound.store().clone();
             let check_send = &check;
-            match outbound
+            let delay = match outbound
                 .submit_next_checked(&authority_client, &options, |request| async move {
                     check_send().map_err(|error| error.to_string())?;
                     crate::runtime::boxed_future_from(|| {
@@ -2725,20 +2887,12 @@ impl EventSubmitter {
                     check()?;
                     self.run_post_accept(&post_accept, &item, &commit).await?;
                     check()?;
-                    if let Some(state_store) = self.state_store.as_ref() {
-                        state_store.write(|store| {
-                            reconcile_settled_outbound_item(store, &item);
-                        });
-                    }
+                    self.settle_outbound_item(&outbound, &item);
                     return Ok(*item);
                 }
                 OutboundEngineOutcome::Rejected { item, .. } if item.event_id() == &event_id => {
                     check()?;
-                    if let Some(state_store) = self.state_store.as_ref() {
-                        state_store.write(|store| {
-                            reconcile_settled_outbound_item(store, &item);
-                        });
-                    }
+                    self.settle_outbound_item(&outbound, &item);
                     return Ok(*item);
                 }
                 OutboundEngineOutcome::Failed {
@@ -2747,7 +2901,7 @@ impl EventSubmitter {
                     problem,
                 } if item.event_id() == &event_id => {
                     check()?;
-                    self.settle_other_item(&item);
+                    self.settle_outbound_item(&outbound, &item);
                     #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
                     if let Some(problem) = problem.as_ref() {
                         let wire_code = problem
@@ -2798,10 +2952,7 @@ impl EventSubmitter {
                         .into());
                     }
                     interactive_retries = interactive_retries.saturating_add(1);
-                    crate::runtime_helpers::sleep_for(
-                        delay.saturating_add(Duration::from_millis(25)),
-                    )
-                    .await;
+                    delay
                 }
                 OutboundEngineOutcome::Idle => {
                     // Either an earlier item is backing off, or this one was
@@ -2818,7 +2969,8 @@ impl EventSubmitter {
                 | OutboundEngineOutcome::Rejected { item, .. }
                 | OutboundEngineOutcome::Failed { item, .. } => {
                     check()?;
-                    self.settle_other_item(&item);
+                    self.settle_outbound_item(&outbound, &item);
+                    continue;
                 }
                 OutboundEngineOutcome::Retry { item, delay } => {
                     if retry_scope == InteractiveRetryScope::RealmBootstrap
@@ -2849,21 +3001,52 @@ impl EventSubmitter {
                         .into());
                     }
                     interactive_retries = interactive_retries.saturating_add(1);
-                    crate::runtime_helpers::sleep_for(
-                        delay.saturating_add(Duration::from_millis(25)),
-                    )
-                    .await;
+                    delay
                 }
+            };
+            let delay = delay.saturating_add(Duration::from_millis(25));
+            writer.wait_for_retry(delay).await;
+            check()?;
+            // A second writer can settle our frozen request during backoff.
+            // Resume from the exact Event's durable result before forwarding again.
+            if let Some(item) = self.retained_terminal_item(&outbound, &event_id).await? {
+                check()?;
+                if let Some(commit) = item.commit() {
+                    self.run_post_accept(&post_accept, &item, commit).await?;
+                }
+                self.settle_outbound_item(&outbound, &item);
+                return Ok(item);
             }
         }
     }
 
-    fn settle_other_item(&self, item: &garth::SendQueueItem) {
-        if let Some(state_store) = self.state_store.as_ref() {
-            state_store.write(|store| {
-                reconcile_settled_outbound_item(store, item);
+    async fn retained_terminal_item(
+        &self,
+        outbound: &InksonOutboundEngine,
+        event_id: &arkret_sdk::EventId,
+    ) -> anyhow::Result<Option<garth::SendQueueItem>> {
+        Ok(outbound.store().terminal_item(event_id).await?)
+    }
+
+    fn update_outbound_projection(
+        &self,
+        outbound: &InksonOutboundEngine,
+        update: impl FnOnce(&mut crate::state::LocalStateStore),
+    ) {
+        if let Some(handle) = &self.state_store {
+            handle.write(|store| {
+                let account = outbound.store().account_id();
+                if account.is_none() || store.active_authority().as_ref() == account {
+                    update(store);
+                }
             });
         }
+    }
+
+    fn settle_outbound_item(&self, outbound: &InksonOutboundEngine, item: &garth::SendQueueItem) {
+        self.update_outbound_projection(outbound, |store| {
+            reconcile_settled_outbound_item(store, item);
+        });
     }
 
     async fn run_post_accept(
@@ -2931,7 +3114,7 @@ impl EventSubmitter {
                 .ok_or_else(|| anyhow::anyhow!("Consent recovery requires an active device"))?
                 .to_owned(),
         )?;
-        let _single_writer = outbound_submit_lock().lock().await;
+        let mut writer = OutboundWriter::acquire().await;
         let outbound = self.outbound(OutboundLane::Standard)?;
         let check = || -> anyhow::Result<()> {
             fence.check()?;
@@ -2991,16 +3174,13 @@ impl EventSubmitter {
         .await?
         {
             check()?;
-            if let Some(state) = &self.state_store {
-                state.write(|store| {
-                    reconcile_settled_outbound_item(store, &settled);
-                });
-            }
+            self.settle_outbound_item(&outbound, &settled);
             return Ok(Some(settled_outbound_result(&settled)?));
         }
         check()?;
         let item = self
             .enqueue_and_drive_checked(
+                &mut writer,
                 QueuedWrite {
                     lane: OutboundLane::Standard,
                     submission: original.submission,
@@ -3045,7 +3225,7 @@ impl EventSubmitter {
         );
         let snapshot = self.outbound(OutboundLane::MlsCommit)?.snapshot().await?;
         for item in snapshot.items {
-            if mls_submission_definitively_rejected(&item) {
+            if item.is_definitively_rejected() {
                 self.recover_rejected_mls_commit(queued_event(&item), state, &endpoint)
                     .await?;
                 continue;
@@ -3203,16 +3383,24 @@ impl EventSubmitter {
         lane: OutboundLane,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<usize>> + '_>> {
         crate::runtime::boxed_future_from(|| async move {
-            let _single_writer = outbound_submit_lock().lock().await;
+            let mut writer = outbound_submit_lock().lock().await;
             #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
             let trace = OutboundWriterTrace::acquired(match lane {
                 OutboundLane::Standard => "drain_standard",
                 OutboundLane::MlsCommit => "drain_mls",
             });
             let outbound = self.outbound(lane)?;
-            if lane == OutboundLane::MlsCommit {
+            let mut snapshot = outbound.snapshot().await?;
+            if lane == OutboundLane::MlsCommit
+                && snapshot.items.iter().any(|item| {
+                    matches!(
+                        item.status,
+                        SendQueueStatus::Failed | SendQueueStatus::Cancelled
+                    ) && queued_event(item).kind == arkret_sdk::EventKind::MlsCommit
+                })
+            {
                 let now = crate::clock::now_utc();
-                outbound
+                snapshot = outbound
                     .store()
                     .mutate_outbound(move |queue| {
                         for item in queue.snapshot().items {
@@ -3220,19 +3408,19 @@ impl EventSubmitter {
                                 queue.retry_unknown(&item.submission.event_id, now)?;
                             }
                         }
-                        Ok(())
+                        Ok(queue.snapshot())
                     })
                     .await?;
             }
             if lane == OutboundLane::MlsCommit
                 && let Some(state) = self.state_store.as_ref()
             {
-                for item in outbound.snapshot().await?.items {
+                for item in &snapshot.items {
                     if is_unsettled(item.status) || item.status == SendQueueStatus::Committed {
                         crate::runtime::boxed_future_from(|| {
                             self.prepare_frozen_mls_checkpoint(
                                 outbound.store(),
-                                queued_event(&item),
+                                queued_event(item),
                                 state,
                             )
                         })
@@ -3243,13 +3431,21 @@ impl EventSubmitter {
             // A previous task can be dropped after the queue durably records a
             // commit but before the caller updates its optimistic row. Replay that
             // join before draining active work.
-            if let Some(state_store) = self.state_store.as_ref() {
-                let snapshot = outbound.snapshot().await?;
-                state_store.write(|store| {
-                    for item in &snapshot.items {
-                        reconcile_settled_outbound_item(store, item);
+            if self.state_store.is_some() {
+                self.update_outbound_projection(&outbound, |store| {
+                    if lane == OutboundLane::Standard {
+                        recovery::recover(store, &snapshot);
+                    } else {
+                        for item in &snapshot.items {
+                            reconcile_settled_outbound_item(store, item);
+                        }
                     }
                 });
+            }
+            // Projection and checkpoint recovery above also apply to terminal
+            // items. A fully settled lane has nothing to authenticate or send.
+            if !snapshot.items.iter().any(|item| is_unsettled(item.status)) {
+                return Ok(0);
             }
             let authority_client =
                 crate::runtime::boxed_future_from(|| self.authority_client()).await?;
@@ -3270,8 +3466,10 @@ impl EventSubmitter {
                     .await?,
                 );
                 if lane == OutboundLane::Standard {
-                    crate::runtime::boxed_future_from(|| self.resume_card_placements(&outbound))
-                        .await?;
+                    crate::runtime::boxed_future_from(|| {
+                        self.resume_card_placements(&outbound, None)
+                    })
+                    .await?;
                 }
                 let fence = crate::runtime::boxed_future_from(|| {
                     self.resolve_queue_generation_fence(&outbound)
@@ -3326,8 +3524,11 @@ impl EventSubmitter {
                     OutboundEngineOutcome::Committed { item, .. }
                     | OutboundEngineOutcome::Rejected { item, .. }
                     | OutboundEngineOutcome::Failed { item, .. } => {
-                        self.settle_other_item(&item);
+                        self.settle_outbound_item(&outbound, &item);
                         completed = completed.saturating_add(1);
+                        // Let queued interactive sends run between background deliveries.
+                        drop(writer);
+                        writer = outbound_submit_lock().lock().await;
                     }
                     OutboundEngineOutcome::Idle | OutboundEngineOutcome::Retry { .. } => {
                         return Ok(completed);
@@ -3344,10 +3545,8 @@ impl EventSubmitter {
     /// within the existing 15-second current-refresh window before sealing
     /// or authoring; an incomplete cut never means plaintext permission.
     async fn await_application_current(&self, intent: &EventIntent) -> anyhow::Result<()> {
-        if !matches!(
-            intent.scope_ref(),
-            arkret_sdk::ScopeRef::Realm { .. }
-        ) || crate::mls::send_gate::ApplicationBody::of_event(intent)?.is_none()
+        if !matches!(intent.scope_ref(), arkret_sdk::ScopeRef::Realm { .. })
+            || crate::mls::send_gate::ApplicationBody::of_event(intent)?.is_none()
         {
             return Ok(());
         }
@@ -3643,10 +3842,7 @@ impl EventSubmitter {
             return Ok(());
         };
         let event = &submission.event;
-        if !matches!(
-            event.scope_ref,
-            arkret_sdk::ScopeRef::Realm { .. }
-        ) {
+        if !matches!(event.scope_ref, arkret_sdk::ScopeRef::Realm { .. }) {
             return Ok(());
         }
         if let Some(body) = crate::mls::send_gate::ApplicationBody::of_event(event)? {
@@ -3669,10 +3865,7 @@ impl EventSubmitter {
     /// epoch and group-state reference with a covered key-access revision.
     /// Sidecar scopes ride their own contract and are not gated here.
     async fn ensure_application_send_gate(&self, intent: &EventIntent) -> anyhow::Result<()> {
-        if !matches!(
-            intent.scope_ref(),
-            arkret_sdk::ScopeRef::Realm { .. }
-        ) {
+        if !matches!(intent.scope_ref(), arkret_sdk::ScopeRef::Realm { .. }) {
             return Ok(());
         }
         let Some(body) = crate::mls::send_gate::ApplicationBody::of_event(intent)? else {
@@ -3852,7 +4045,6 @@ impl EventSubmitter {
             arkret_sdk::ActorId::account(authority.clone()),
             device_id.clone(),
             stream_head_ref,
-
             payload.signal_class(),
             crate::clock::now_utc(),
         );

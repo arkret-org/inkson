@@ -91,7 +91,7 @@ type ScheduledDispatches =
 
 /// Holder-private dispatch identities share the queue's single durable write.
 /// This adds no protocol wire field or second storage key.
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DurableOutboundState {
     items: Vec<garth::SendQueueItem>,
@@ -463,7 +463,13 @@ impl DurableOutboundState {
                 ));
             }
         } else {
-            queue.enqueue(submission, crate::clock::now_utc())?;
+            use arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody;
+            let owner = match &submission.request {
+                SelfAuthoritySubmitRequestBody::OrdinaryRealmBootstrap(unit) => Some(&unit.idempotency_key),
+                SelfAuthoritySubmitRequestBody::DirectConversationFounding(unit) => Some(&unit.idempotency_key),
+                _ => None,
+            }.map(|key| format!("ak:operation:{}", key.as_uuid()));
+            queue.enqueue_with_local_operation(submission, crate::clock::now_utc(), owner)?;
         }
         self.items = queue.snapshot().items;
         Ok(())
@@ -527,25 +533,109 @@ async fn mutate_state_in_store<R>(
     mutate_authenticated_state_in_store(store, storage_key, None, mutation).await
 }
 
+// A decoded queue is reusable only after a fresh durable read of *the exact
+// same bytes*. A revision or a notification alone cannot establish that
+// another browser tab has not changed the vault.
+struct ValidatedQueue {
+    key: String,
+    owner: Option<arkret_sdk::AccountId>,
+    bytes: arkret_sdk::KeyBytes,
+    state: std::sync::Arc<DurableOutboundState>,
+}
+
+thread_local! {
+    static VALIDATED_QUEUES: std::cell::RefCell<Vec<ValidatedQueue>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub(crate) fn clear_validated_queues() {
+    VALIDATED_QUEUES.with(|queues| queues.borrow_mut().clear());
+}
+
+fn remember_validated_queue(
+    key: &str,
+    owner: Option<&arkret_sdk::AccountId>,
+    bytes: &[u8],
+    state: std::sync::Arc<DurableOutboundState>,
+) {
+    #[cfg(target_arch = "wasm32")]
+    if owner.is_some_and(|owner| {
+        crate::secure_key_store::active_device_seed_scope()
+            .is_none_or(|scope| &scope.authority != owner)
+    }) {
+        return;
+    }
+    VALIDATED_QUEUES.with(|queues| {
+        let mut queues = queues.borrow_mut();
+        queues.retain(|entry| entry.key != key);
+        if queues.len() >= 2 {
+            queues.remove(0);
+        }
+        queues.push(ValidatedQueue {
+            key: key.to_owned(),
+            owner: owner.cloned(),
+            bytes: arkret_sdk::KeyBytes::new(bytes.to_vec()),
+            state,
+        });
+    });
+}
+
+async fn read_validated_queue(
+    store: &dyn crate::secure_key_store::SecureKeyStore,
+    key: &str,
+    owner: Option<&arkret_sdk::AccountId>,
+) -> garth::Result<(
+    Option<arkret_sdk::KeyBytes>,
+    std::sync::Arc<DurableOutboundState>,
+    bool,
+)> {
+    let mut timing = crate::event_submit::SendTiming::start();
+    let bytes = store
+        .read_secret_bytes_durable(key)
+        .await
+        .map_err(|error| {
+            garth::Error::Storage(format!("read committed outbound queue: {error}"))
+        })?;
+    timing.mark("read durable outbound vault");
+    let Some(raw) = bytes.as_ref() else {
+        return Ok((None, Default::default(), false));
+    };
+    let cached = VALIDATED_QUEUES.with(|queues| {
+        queues
+            .borrow()
+            .iter()
+            .find(|entry| {
+                entry.key == key
+                    && entry.owner.as_ref() == owner
+                    && entry.bytes.as_slice() == raw.as_slice()
+            })
+            .map(|entry| entry.state.clone())
+    });
+    if let Some(state) = cached {
+        return Ok((bytes, state, false));
+    }
+    let text = std::str::from_utf8(raw.as_slice())
+        .map_err(|error| garth::Error::Storage(format!("decode outbound queue bytes: {error}")))?;
+    let (state, quarantined) = creator_quarantine::decode_for_recovery(Some(text), owner)?;
+    let state = std::sync::Arc::new(state);
+    timing.mark("validate outbound vault");
+    if !quarantined {
+        remember_validated_queue(key, owner, raw.as_slice(), state.clone());
+    }
+    Ok((bytes, state, quarantined))
+}
+
 async fn mutate_authenticated_state_in_store<R>(
     store: &dyn crate::secure_key_store::SecureKeyStore,
     storage_key: &str,
     authority: Option<&arkret_sdk::AccountId>,
     mutation: impl FnOnce(&mut DurableOutboundState) -> garth::Result<R>,
 ) -> garth::Result<R> {
-    let stored_bytes = store
-        .read_secret_bytes_durable(storage_key)
-        .await
-        .map_err(|error| {
-            garth::Error::Storage(format!("read committed outbound queue: {error}"))
-        })?;
-    let stored = stored_bytes
-        .as_ref()
-        .map(|bytes| std::str::from_utf8(bytes.as_slice()))
-        .transpose()
-        .map_err(|error| garth::Error::Storage(format!("decode outbound queue bytes: {error}")))?;
-    let (mut state, quarantined) = creator_quarantine::decode_for_recovery(stored, authority)?;
-    let before = encode_snapshot(&state)?;
+    let (stored_bytes, baseline, quarantined) =
+        read_validated_queue(store, storage_key, authority).await?;
+    let mut state = std::sync::Arc::unwrap_or_clone(baseline);
+    // decode_for_recovery already validated this exact baseline. Validate the
+    // replacement once in encode_snapshot when a mutation actually changes it.
+    let before = serde_json::to_string(&state)?;
     let creators_before = state.creator_bootstrap_records.clone();
     let result = if quarantined {
         Err(garth::Error::Storage(
@@ -697,7 +787,9 @@ async fn mutate_state_in_file<R>(
         plaintext.as_deref(),
         protection.map(|(authority, _)| authority),
     )?;
-    let before = encode_snapshot(&state)?;
+    // decode_for_recovery already validated this exact baseline. Validate the
+    // replacement once in encode_snapshot when a mutation actually changes it.
+    let before = serde_json::to_string(&state)?;
     let creators_before = state.creator_bootstrap_records.clone();
     let result = if quarantined {
         Err(garth::Error::Storage(
@@ -943,7 +1035,7 @@ impl InksonOutboundStore {
         &self,
         event_id: &arkret_sdk::EventId,
     ) -> garth::Result<Option<garth::mls::checkpoint::MlsLocalCheckpointEnvelope>> {
-        self.mutate_state(|state| Ok(state.mls_commit_checkpoints.get(event_id).cloned()))
+        self.inspect_state(|state| Ok(state.mls_commit_checkpoints.get(event_id).cloned()))
             .await
     }
 
@@ -1039,6 +1131,48 @@ impl InksonOutboundStore {
         }
     }
 
+    async fn inspect_state<R>(
+        &self,
+        read: impl FnOnce(&DurableOutboundState) -> garth::Result<R>,
+    ) -> garth::Result<R> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let store = secure_outbound_store()?;
+            let (_, state, quarantined) =
+                read_validated_queue(store.as_ref(), &self.storage_key, Some(&self.authority))
+                    .await?;
+            if !quarantined {
+                return read(&state);
+            }
+            // Use the normal compare-and-swap path for a required repair. A
+            // concurrent writer may have repaired or replaced it since the read.
+            let _guard = outbound_write_gate().lock().await;
+            mutate_authenticated_state_in_store(
+                store.as_ref(),
+                &self.storage_key,
+                Some(&self.authority),
+                |state| read(state),
+            )
+            .await
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.mutate_state(|state| read(state)).await
+    }
+
+    pub(crate) async fn terminal_item(
+        &self,
+        id: &arkret_sdk::EventId,
+    ) -> garth::Result<Option<garth::SendQueueItem>> {
+        self.inspect_state(|state| {
+            Ok(state
+                .items
+                .iter()
+                .find(|item| item.event_id() == id && item.status.is_terminal())
+                .cloned())
+        })
+        .await
+    }
+
     async fn mutate_state<R>(
         &self,
         mutation: impl FnOnce(&mut DurableOutboundState) -> garth::Result<R>,
@@ -1130,7 +1264,7 @@ impl InksonOutboundStore {
         &self,
         owner: &arkret_sdk::ActorId,
     ) -> garth::Result<Vec<MlsCreatorBootstrapRecord>> {
-        self.mutate_state(|state| {
+        self.inspect_state(|state| {
             Ok(state
                 .creator_bootstrap_records
                 .iter()
@@ -1147,7 +1281,7 @@ impl InksonOutboundStore {
         &self,
         scope: &arkret_sdk::ScopeRef,
     ) -> garth::Result<bool> {
-        self.mutate_state(|state| {
+        self.inspect_state(|state| {
             Ok(state
                 .creator_bootstrap_records
                 .iter()
@@ -1179,7 +1313,7 @@ impl InksonOutboundStore {
         owner: &arkret_sdk::ActorId,
         scope: &arkret_sdk::ScopeRef,
     ) -> garth::Result<Option<MlsCreatorBootstrapRecord>> {
-        self.mutate_state(|state| {
+        self.inspect_state(|state| {
             Ok(state
                 .creator_bootstrap_records
                 .iter()
@@ -1512,7 +1646,7 @@ impl InksonOutboundStore {
         &self,
         scope: &arkret_sdk::ScopeRef,
     ) -> garth::Result<()> {
-        self.mutate_state(|state| {
+        self.inspect_state(|state| {
             if state.creator_bootstrap_records.iter().any(|record| {
                 record.intent().effective_scope() == scope
                     && record.quarantine_diagnostic().is_some()
@@ -1530,7 +1664,7 @@ impl InksonOutboundStore {
         &self,
         event: &arkret_sdk::Event,
     ) -> garth::Result<()> {
-        self.mutate_state(|state| {
+        self.inspect_state(|state| {
             if let Some(record) = state
                 .creator_bootstrap_records
                 .iter()
@@ -1587,7 +1721,7 @@ impl InksonOutboundStore {
         scope: &arkret_sdk::ScopeRef,
         genesis: &arkret_sdk::EventId,
     ) -> garth::Result<Option<MlsCreatorBootstrapRecord>> {
-        self.mutate_state(|state| {
+        self.inspect_state(|state| {
             if let Some(record) = state
                 .creator_bootstrap_records
                 .iter()
@@ -1736,7 +1870,7 @@ impl InksonOutboundStore {
                     });
             }
             let event_id = submission.event_id.clone();
-            queue.enqueue(submission.clone(), crate::clock::now_utc())?;
+            queue.enqueue_with_local_operation(submission.clone(), crate::clock::now_utc(), Some(id.to_string()))?;
             dispatches.insert(id, event_id);
             Ok(submission)
         })
@@ -1745,6 +1879,14 @@ impl InksonOutboundStore {
 }
 
 impl OutboundQueueStore for InksonOutboundStore {
+    fn outbound_snapshot(&self) -> BoxOutboundFuture<'_, garth::SendQueueSnapshot> {
+        Box::pin(self.inspect_state(|state| {
+            Ok(garth::SendQueueSnapshot {
+                items: state.items.clone(),
+            })
+        }))
+    }
+
     fn mutate_outbound<'a, R>(
         &'a self,
         mutation: impl FnOnce(&mut garth::SendQueue) -> garth::Result<R> + garth::MaybeSend + 'a,
@@ -1910,6 +2052,43 @@ mod tests {
     }
 
     const CREATOR_DEVICE: &str = "ak:device:01904100-0000-7000-8000-000000000001";
+
+    #[tokio::test]
+    async fn validated_vault_rechecks_changed_bytes_and_account_at_the_same_position() {
+        let (intent, submission) = creator_fixture(CREATOR_DEVICE);
+        let owner = intent.owner_actor_id().as_account_id().unwrap().clone();
+        let mut state = DurableOutboundState::default();
+        state.freeze_creator_intent(intent, submission).unwrap();
+        let raw = encode_snapshot(&state).unwrap();
+        let store = crate::secure_key_store::MemorySecureKeyStore::new();
+        let key = "validated-vault-test";
+        store.store_secret_bytes(key, raw.as_bytes()).unwrap();
+        let (_, first, _) = read_validated_queue(&store, key, Some(&owner))
+            .await
+            .unwrap();
+        let (_, second, _) = read_validated_queue(&store, key, Some(&owner))
+            .await
+            .unwrap();
+        assert!(std::sync::Arc::ptr_eq(&first, &second));
+        let foreign = arkret_sdk::AccountId::new(
+            fixture::core_id("ak:did_core:web:other.example"),
+            fixture::core_id("ak:did_core:web:foreign.example"),
+        );
+        assert!(
+            read_validated_queue(&store, key, Some(&foreign))
+                .await
+                .is_err()
+        );
+        let mut damaged: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        damaged["items"] = serde_json::json!([]);
+        store
+            .store_secret_bytes(key, damaged.to_string().as_bytes())
+            .unwrap();
+        let (_, _, quarantined) = read_validated_queue(&store, key, Some(&owner))
+            .await
+            .unwrap();
+        assert!(quarantined);
+    }
 
     #[tokio::test]
     async fn ordinary_queue_commits_do_not_invalidate_creator_readiness() {

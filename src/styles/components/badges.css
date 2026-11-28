@@ -76,10 +76,12 @@
 }
 .write-state-icon.is-soft-failed,
 .write-state-icon.is-conflict,
+.write-state-icon.is-unconfirmed,
 .write-state-icon.is-quarantined {
   background: currentColor;
 }
 .write-state-icon.is-soft-failed::before,
+.write-state-icon.is-unconfirmed::before,
 .write-state-icon.is-quarantined::before {
   content: "!";
   color: var(--text-on-accent);

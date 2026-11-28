@@ -729,10 +729,10 @@ pub(crate) fn page_with_header(
         vec![stack(
             "settings-shell",
             vec![
-                crate::presentation::widgets::workspace_pane(
+                crate::presentation::widgets::workspace_list_pane(
                     scope,
                     &context,
-                    false,
+                    "settings",
                     stack(
                         "settings-sidebar-column",
                         vec![

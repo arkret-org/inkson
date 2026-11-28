@@ -49,7 +49,7 @@ test("invite preview dashboard notification defaults follow the active language"
   await dismissBlockingRecoveryModal(page);
   // Recover the actual holder-private delivery through the drawer's normal
   // authenticated GET before inspecting the same durable projection on Home.
-  await page.locator(".topbar .topbar-notifications-link").click();
+  await page.locator(".navigation-rail .rail-notifications").click();
   const drawer = byClass(page, "notifications-drawer-layer");
   await expect(drawer).toBeVisible();
   const group = drawer.getByRole("radiogroup", { name: "Notification grouping" });

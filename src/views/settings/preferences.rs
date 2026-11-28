@@ -232,7 +232,7 @@ pub(super) fn notifications(scope: &Scope, context: Rc<InksonContext>) -> View {
                 context.clone(),
                 "settings.notifications.defaults_title",
                 vec![
-                    stack("metric-grid", kind_controls),
+                    stack("settings-notification-kinds", kind_controls),
                     line(
                         "actions",
                         vec![

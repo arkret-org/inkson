@@ -19,29 +19,19 @@
   background: var(--bg);
 }
 
-.event.board-toolbar {
-  flex: 0 0 auto;
-  display: grid;
-  gap: 8px;
-  padding: 10px 12px;
-}
-
-.board-toolbar-main {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+.realm-header:has(.board-space-selector) { display: flex; }
+.realm-header > .sapid-portal-target:empty { display: none; }
+.realm-header > .sapid-portal-target:has(.board-space-selector) {
+  flex: 0 1 auto;
   min-width: 0;
-  justify-content: flex-start;
-}
-
-.board-toolbar-options {
-  flex: none;
   margin-inline-start: auto;
 }
-
-.board-toolbar-options .sapid-menu-trigger {
+.board-space-selector { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.board-selector-actions { display: flex; align-items: center; flex: none; gap: 2px; }
+.board-header-action {
   display: grid;
   place-items: center;
+  position: relative;
   width: var(--control-md);
   height: var(--control-md);
   padding: 0;
@@ -51,64 +41,29 @@
   color: var(--text-2);
   cursor: pointer;
 }
-
-.board-toolbar-options .sapid-menu-trigger:is(:hover, [aria-expanded="true"]) {
-  background: var(--surface-2);
-  color: var(--text);
-}
-
-.board-toolbar-options .ui-icon {
-  width: 18px;
-  height: 18px;
-}
-
-.board-options-menu {
-  box-sizing: border-box;
-  max-width: calc(100vw - 16px);
-  padding: 4px;
-  border: 1px solid var(--border);
+.board-header-action:is(:hover, :focus-visible):enabled { background: var(--hover-strong); color: var(--text); }
+.board-header-action:disabled { opacity: .45; cursor: default; }
+.board-header-action:is(:hover, :focus-visible):enabled::after {
+  content: attr(aria-label);
+  position: absolute;
+  z-index: 2;
+  inset-block-start: calc(100% + 4px);
+  inset-inline-end: 0;
+  width: max-content;
+  padding: 4px 8px;
   border-radius: var(--radius-sm);
+  color: var(--text);
   background: var(--surface-solid);
-  color: var(--text);
   box-shadow: var(--shadow-lg);
+  pointer-events: none;
 }
-
-.board-options-menu .sapid-menu-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: var(--control-md);
-  padding: 6px 10px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: start;
-  cursor: pointer;
-}
-
-.board-options-menu .sapid-menu-item:is(:disabled, [aria-disabled="true"]) {
-  color: var(--text-3);
-  opacity: .65;
-  cursor: default;
-}
-
-.board-options-menu .sapid-menu-item:enabled:is(:hover, :focus-visible) {
-  background: var(--surface-2);
-}
-
-.board-options-menu .ui-icon {
-  width: 16px;
-  height: 16px;
-}
-
 .board-toolbar-add-list {
+  flex: 0 0 min(260px, 82vw);
   min-width: 0;
-  flex: 0 0 auto;
+  scroll-snap-align: start;
 }
 .board-toolbar-add-list .sapid-popover-trigger {
+  width: 100%; justify-content: center;
   display: inline-flex;
   align-items: center;
   min-height: 38px;
@@ -140,19 +95,7 @@
   font-size: 12px;
 }
 
-.board-toolbar-controls,
-.board-list-compose {
-  align-items: center;
-  gap: 6px;
-}
-
-.board-toolbar-controls {
-  flex: 1 1 auto;
-  min-width: 0;
-  flex-wrap: wrap;
-  row-gap: 8px;
-}
-
+.board-list-compose { align-items: center; gap: 6px; }
 .board-select-label {
   flex: 0 0 auto;
   color: var(--text, var(--ak-ink));
@@ -169,65 +112,38 @@
   width: 100%;
   min-width: 0;
 }
-.board-status:empty { display: none; }
-
-.board-select-menu-host {
-  position: relative;
-  flex: 0 0 auto;
-  min-width: 184px;
-}
-
-.board-select-menu-host .sapid-popover-trigger {
-  width: 184px;
-  min-width: 172px;
-  max-width: 240px;
-  min-height: 38px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  border: 1px solid var(--border-strong);
+.topbar-context > .sapid-portal-target:not(:has(.board-sync-status)) { display: none; }
+.topbar-context > .sapid-portal-target:has(.board-sync-status) { flex: none; }
+.board-sync-status .sapid-popover-trigger {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
   border-radius: var(--radius-sm);
-  padding: 0 10px;
-  background: var(--surface-solid);
-  color: var(--text);
-  font-size: var(--text-label);
-  font-weight: var(--weight-medium);
+  background: transparent;
+  color: var(--text-2);
   cursor: pointer;
 }
-.board-select-menu-host .sapid-popover-trigger:hover { background: var(--surface-2); }
-.board-select-menu-host .sapid-popover-trigger[aria-expanded=true] { border-color: var(--focus); }
+.board-sync-status .sapid-popover-trigger:is(:hover, :focus-visible) { background: var(--hover-strong); }
+.board-sync-status .ui-icon { width: 15px; height: 15px; }
+.board-sync-status .board-status-check { color: var(--success, var(--text-2)); }
+.board-sync-status .board-status-alert { color: var(--danger, var(--text)); }
+.board-sync-details { padding: 8px 12px; overflow-wrap: anywhere; }
 
-.board-select-menu-host .sapid-popover-trigger .ui-icon:first-child {
-  flex: 0 0 auto;
-  width: 15px;
-  height: 15px;
-  color: var(--accent, var(--ak-brand));
-}
-
-.board-select-menu-host .sapid-popover-trigger .ui-icon:last-child {
-  flex: 0 0 auto;
-  width: 15px;
-  height: 15px;
-  color: var(--text-3, var(--ak-muted));
-}
-
-.board-select-button-label {
+.board-select {
+  width: clamp(96px, 17cqi, 184px);
   min-width: 0;
-  flex: 1 1 auto;
-  overflow: hidden;
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  max-width: 100%;
 }
-
-.board-select-menu-panel {
-  max-height: min(360px, calc(100vh - 180px));
-  overflow: auto;
-  display: grid;
-  gap: 4px;
-  padding: 6px;
+.board-select .sapid-select { width: 100%; min-width: 0; }
+.board-select .sapid-select-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@container realm-header (max-width: 660px) {
+  .board-select-label { display: none; }
 }
+.board-management-panel { display: grid; gap: 4px; max-height: 60vh; overflow: auto; }
+.board-management-name { min-width: 0; padding: 8px; overflow-wrap: anywhere; }
 
 .board-order-row {
   display: flex;
@@ -247,50 +163,6 @@
   touch-action: none;
 }
 .board-order-grip:active { cursor: grabbing; }
-.board-order-row .board-select-menu-item { min-width: 0; }
-
-.board-select-menu-item {
-  min-height: 36px;
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  padding: 0 10px;
-  color: var(--text, var(--ak-ink));
-  background: transparent;
-  font-size: 13px;
-  font-weight: 700;
-  text-align: left;
-  cursor: pointer;
-}
-
-.board-select-menu-item:hover,
-.board-select-menu-item:focus-visible {
-  border-color: color-mix(in srgb, var(--accent, var(--ak-brand)) 34%, transparent);
-  background: color-mix(in srgb, var(--accent, var(--ak-brand)) 10%, var(--surface, var(--ak-surface)));
-}
-
-.board-select-menu-item.is-active {
-  border-color: color-mix(in srgb, var(--accent, var(--ak-brand)) 48%, var(--border, var(--ak-line)));
-  background: color-mix(in srgb, var(--accent, var(--ak-brand)) 18%, var(--surface, var(--ak-surface)));
-}
-
-.board-select-menu-item .ui-icon {
-  flex: 0 0 auto;
-  width: 15px;
-  height: 15px;
-  color: var(--accent, var(--ak-brand));
-}
-
-.board-select-menu-item span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .board-grid {
   display: flex;
   gap: 12px;
@@ -310,12 +182,6 @@
   max-width: 680px;
   box-shadow: none;
   align-items: start;
-}
-.board-header {
-  gap: 8px;
-}
-.board-header .entity-title {
-  margin-bottom: 0;
 }
 .event.board-column {
   flex: 0 0 300px;
@@ -378,17 +244,14 @@
   min-height: 14px;
   padding-top: 2px;
 }
-.board-column-actions [class~="list-archive-button"],
-.board-card-footer [class~="card-archive-button"] {
+.board-column-actions [class~="list-archive-button"] {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
   transition: opacity 120ms ease, visibility 120ms ease;
 }
 .board-column:hover .board-column-actions [class~="list-archive-button"],
-.board-column:focus-within .board-column-actions [class~="list-archive-button"],
-.board-card:hover .board-card-footer [class~="card-archive-button"],
-.board-card:focus-within .board-card-footer [class~="card-archive-button"] {
+.board-column:focus-within .board-column-actions [class~="list-archive-button"] {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
@@ -443,7 +306,32 @@
   align-items: flex-start;
 }
 .board-card .event-head.board-card-title-row {
-  display: block;
+  padding-inline-end: 26px;
+}
+.board-card .card-archive-button {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-end: 4px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-3, var(--ak-muted));
+  cursor: pointer;
+}
+.card-archive-button .ui-icon { width: 14px; height: 14px; }
+.card-archive-button:is(:hover, :focus-visible):enabled {
+  color: var(--text);
+  background: var(--hover-strong);
+}
+.card-archive-button:disabled { opacity: .4; cursor: default; }
+@media (hover: hover) and (pointer: fine) {
+  .board-card:not(:hover):not(:focus-within) .card-archive-button { opacity: 0; }
 }
 .board-card-title {
   display: block;
@@ -591,22 +479,7 @@
   .settings-shell,
   .settings-card-grid { grid-template-columns: 1fr; }
 }
-/* F-KANBAN-DRAG-VFX-1: visual feedback for HTML5 drag-and-drop on the
-   kanban board. Three layered classes the rsx! root toggles when
-   `dragging_card` is `Some`:
-     - .board-grid.is-dragging      — sets cursor on the whole grid so
-                                       the pointer reads "this is a drag"
-                                       even outside of a card.
-     - .board-column.drop-zone-available
-                                     — subtle dashed outline + soft
-                                       background tint on every column,
-                                       so the user can see *which*
-                                       columns are valid drop targets.
-     - .board-card.dragging-source   — the card the user is currently
-                                       holding fades to ~35% opacity so
-                                       the placeholder behaviour is
-                                       obvious even before any drop
-                                       happens. */
+/* Keep the pointer and the insertion slot visible while sorting. */
 .board-grid.is-dragging,
 .board-grid.is-column-dragging,
 .board-grid.is-dragging .board-card,
@@ -630,41 +503,55 @@
     line-height: 1;
 }
 .column-drag-handle:active { cursor: grabbing; }
-.column-drop-target-before {
-    display: block;
-    height: 8px;
-    margin: -2px 0 6px;
-    overflow: hidden;
-    border-radius: 4px;
-    outline: 1px dashed transparent;
-    outline-offset: -1px;
-    opacity: 0;
-    background-color: transparent;
-    transition: opacity 120ms ease, background-color 120ms ease, outline-color 120ms ease;
+.board-column-head { cursor: grab; touch-action: none; user-select: none; }
+.board-column-head:active { cursor: grabbing; }
+.board-grid.is-column-dragging { scroll-snap-type: none; overflow-anchor: none; }
+.board-column.list-drag-source {
+    z-index: 30;
+    pointer-events: none;
+    box-sizing: border-box;
+    margin: 0;
+    box-shadow: var(--shadow-lg);
 }
-.board-grid.is-column-dragging .column-drop-target-before {
-    opacity: 1;
-    outline-color: var(--accent);
-    background-color: color-mix(in srgb, var(--accent) 10%, transparent);
+.board-list-placeholder {
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    align-self: flex-start;
+    border: 1px dashed var(--accent);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--accent) 9%, transparent);
+    pointer-events: none;
 }
-.board-column.drop-zone-available {
-    outline: 2px dashed var(--accent);
-    outline-offset: -2px;
-    background-color: color-mix(in srgb, var(--accent) 6%, transparent);
-    transition: background-color 120ms ease-out, outline-color 120ms ease-out;
+@media (prefers-reduced-motion: no-preference) {
+    .board-grid.is-column-dragging .board-column:not(.list-drag-source) {
+        transition: left 130ms ease-out;
+    }
 }
-/* The specific column under the drag pointer gets a solid accent border +
-   stronger tint so the drop destination is unambiguous (M1). */
 .board-column.is-drop-target {
-    outline: 2px solid var(--accent);
-    outline-offset: -2px;
-    background-color: color-mix(in srgb, var(--accent) 14%, transparent);
+    border-color: var(--accent);
 }
 .board-card.dragging-source {
-    opacity: 0.35;
-    filter: saturate(60%);
-    transition: opacity 120ms ease-out, filter 120ms ease-out;
+    box-sizing: border-box;
+    z-index: 30;
+    pointer-events: none;
+    margin: 0;
+    box-shadow: var(--shadow-lg);
+    cursor: grabbing;
 }
+.board-card-placeholder {
+    box-sizing: border-box;
+    border: 1px dashed var(--accent);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--accent) 9%, transparent);
+    pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+    .board-card-placeholder { animation: open-card-slot 100ms ease-out; }
+    @keyframes open-card-slot { from { height: 0; opacity: 0; } }
+}
+.board-card { touch-action: pan-y; }
+.board-card-drag-handle { touch-action: none; }
+
 
 .board-card-title {
   overflow: hidden;
@@ -674,8 +561,6 @@
 }
 
 /* Sapid owns toolbar layers and collapse semantics. */
-.board-select-menu-host > .sapid-popover { display: contents; }
-.board-select-menu-host .sapid-popover-trigger > [data-gly-kind=group] { display: contents; }
 .board-toolbar-popover { max-width: calc(100vw - 24px); max-height: min(420px, calc(100dvh - 40px)); overflow: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-solid, var(--surface)); color: var(--text); box-shadow: var(--shadow-lg); }
 .board-maintenance > .sapid-collapsible-trigger { width: 100%; padding: 8px; border: 0; background: transparent; color: var(--text); font: inherit; font-weight: 600; text-align: start; cursor: pointer; }
 

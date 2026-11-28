@@ -1,13 +1,28 @@
 /* Sapid owns command input, listbox, focus, dismissal, and keyboard selection. */
 .workspace-shell > .command-palette { display: contents; }
 .command-palette > .sapid-command-trigger { display: none !important; }
-.sapid-command-dialog { --command-inset: 18px; display: flex; flex-direction: column; gap: 12px; width: min(560px, calc(100vw - 32px)); max-height: 85dvh; padding: var(--command-inset); border: 1px solid var(--border); border-radius: 12px; background: var(--surface-solid, var(--surface)); color: var(--text); box-shadow: var(--shadow-lg); overflow-y: auto; }
-.sapid-command-search { width: 100%; min-width: 0; min-height: 38px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; }
-.sapid-command-results { display: flex; flex-direction: column; gap: 12px; min-height: 0; margin-inline: calc(-1 * var(--command-inset)); padding-inline: var(--command-inset); overflow-y: auto; }
+.sapid-command-dialog { --command-inset: 18px; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr); align-items: center; gap: 12px 8px; width: min(560px, calc(100vw - 32px)); max-height: 85dvh; padding: var(--command-inset); border: 1px solid var(--border); border-radius: 12px; background: var(--surface-solid, var(--surface)); color: var(--text); box-shadow: var(--shadow-lg); overflow-y: auto; }
+.sapid-command-search { grid-area: 1 / 1; width: 100%; min-width: 0; min-height: 38px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; }
+.sapid-command-results { grid-area: 2 / 1 / 3 / -1; align-self: stretch; display: flex; flex-direction: column; gap: 12px; min-height: 0; margin-inline: calc(-1 * var(--command-inset)); padding-inline: var(--command-inset); overflow-y: auto; }
+.sapid-command-dialog > [role="status"] { grid-column: 1 / -1; }
+.sapid-command-dialog > [role="status"]:has(> :only-child:empty) { position: absolute; }
 .sapid-command-group > [data-gly-kind=text] { color: var(--text-3); font-size: 12px; font-weight: 600; }
 .sapid-command-option { width: 100%; padding: 10px 12px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font: inherit; text-align: start; cursor: pointer; }
 .sapid-command-option:hover, .sapid-command-option[aria-selected=true] { background: var(--accent-soft); color: var(--accent-ink); }
-.sapid-command-close { align-self: flex-end; padding: 6px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); color: var(--text); font: inherit; cursor: pointer; }
+.sapid-command-close {
+  grid-area: 1 / 2; position: relative;
+  width: var(--control-md); height: var(--control-md); padding: 0;
+  border: 1px solid var(--border); border-radius: 6px;
+  background: transparent; color: var(--text); font-size: 0; cursor: pointer;
+}
+.sapid-command-close::before, .sapid-command-close::after {
+  content: ""; position: absolute; inset: 0; margin: auto;
+  width: 14px; height: 0; border-top: 1.5px solid currentColor;
+  transform: rotate(45deg);
+}
+.sapid-command-close::after { transform: rotate(-45deg); }
+.sapid-command-close:hover { background: var(--surface-2); }
+
 
 /* Semantic host layout and control integration. */
 /* The original search form uses a named placeholder input, without an extra field label. */

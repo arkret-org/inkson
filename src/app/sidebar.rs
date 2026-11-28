@@ -738,7 +738,9 @@ pub(super) fn workspace_list_kind(route: &Route) -> Option<bool> {
         | Route::KanbanTask { .. }
         | Route::RealmMembers { .. }
         | Route::RealmAdmin { .. }
-        | Route::RealmAdminSection { .. } | Route::Setup | Route::SetupSection { .. } => Some(false),
+        | Route::RealmAdminSection { .. }
+        | Route::Setup
+        | Route::SetupSection { .. } => Some(false),
         _ => None,
     }
 }
@@ -759,45 +761,46 @@ pub(super) fn has_page_columns(route: &Route) -> bool {
     )
 }
 
-pub(super) fn sidebar(scope: &Scope, context: Rc<InksonContext>) -> View {
-    let home_context = context.clone();
-    let network = context.network_state;
-    let available = context.network_available;
-    let status = scope.bond(move || {
-        if !available.get() {
-            return ("offline", "connection.offline");
-        }
-        match network.get().as_str() {
-            "online" => ("online", "connection.online"),
-            "offline" => ("offline", "connection.offline"),
-            "reconnecting" => ("pending", "connection.reconnecting"),
-            "sign-in-required" => ("attention", "connection.sign_in"),
-            "stopped" => ("attention", "connection.stopped"),
-            _ => ("pending", "connection.connecting"),
+fn notifications_button(scope: &Scope, context: Rc<InksonContext>, open: Cage<bool>) -> View {
+    let unread = scope.bond({
+        let context = context.clone();
+        move || {
+            let _ = context.state_revision.get();
+            context
+                .state_store
+                .read(|store| unread_notification_count(&store.load()) > 0)
         }
     });
-    let label = {
-        let context = context.clone();
-        scope.bond(move || {
-            format!(
-                "{} · {}",
-                context.tr("app.brand.home"),
-                context.tr(status.get().1)
-            )
-        })
-    };
+    let label = context.translated(scope, "nav.notifications");
+    Box::new(
+        sapid::button()
+            .unstyled()
+            .class("rail-link rail-notifications")
+            .name(label)
+            .fill((
+                crate::components::ui_icon("bell"),
+                text().class("rail-label").content(label),
+                reactive_distinct(unread, |_, unread| {
+                    if unread {
+                        Box::new(text().class("rail-notifications-badge").content(""))
+                    } else {
+                        empty()
+                    }
+                }),
+            ))
+            .on_press(move || open.revise(|value| *value = !*value)),
+    )
+}
+pub(super) fn sidebar(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> View {
+    let home_context = context.clone();
+    let label = context.translated(scope, "app.brand.home");
     let brand = Box::new(
         internal_link()
             .class("rail-link rail-brand")
             .target(Route::Dashboard.to_string())
             .name(label)
             .fill((
-                view().class("rail-brand-icon").fill((
-                    arkret_logo("rail-logo"),
-                    view().class(
-                        scope.bond(move || format!("rail-connection is-{}", status.get().0)),
-                    ),
-                )),
+                arkret_logo("rail-logo"),
                 text().class("rail-label rail-brand-tooltip").content(label),
                 text()
                     .class("rail-brand-mobile-label")
@@ -828,6 +831,28 @@ pub(super) fn sidebar(scope: &Scope, context: Rc<InksonContext>) -> View {
         ),
         (Route::Settings, "nav.settings", "settings", "settings"),
     ] {
+        if section == "settings" {
+            let shortcuts = ui.shortcut_open;
+            let label = context.translated(scope, "shortcuts.title");
+            links.push(block(
+                "rail-tools",
+                vec![
+                    super::command_palette::search_trigger(scope, &context, ui.clone()),
+                    Box::new(
+                        sapid::button()
+                            .unstyled()
+                            .class("rail-link rail-shortcuts")
+                            .name(label)
+                            .fill((
+                                crate::components::ui_icon("keyboard"),
+                                text().class("rail-label").content(label),
+                            ))
+                            .on_press(move || shortcuts.revise(|value| *value = !*value)),
+                    ),
+                    notifications_button(scope, context.clone(), ui.notifications_open),
+                ],
+            ));
+        }
         let route = context.route;
         let class = scope.bond(move || {
             let route = route.get();
@@ -846,11 +871,28 @@ pub(super) fn sidebar(scope: &Scope, context: Rc<InksonContext>) -> View {
                 if active { " is-active" } else { "" }
             )
         });
+        let destination = scope.bond({
+            let context = context.clone();
+            move || {
+                if section != "realms" {
+                    return target.clone();
+                }
+                context.state_revision.get();
+                navigation_model(&context, &Route::RealmsManage, "")
+                    .filtered_realm_tree
+                    .into_iter()
+                    .find(|item| item.node.kind == crate::models::RealmTreeNodeKind::Realm)
+                    .map_or(Route::RealmsManage, |item| Route::Realm {
+                        realm_id: item.node.projection_realm_id().to_owned(),
+                    })
+            }
+        });
         let rail_context = context.clone();
+        let realm_query = ui.realm_query;
         let name = context.translated(scope, label);
         links.push(Box::new(
             internal_link()
-                .target(target.to_string())
+                .target(scope.bond(move || destination.get().to_string()))
                 .class(class)
                 .name(name)
                 .semantics(scope.bond(move || {
@@ -867,7 +909,15 @@ pub(super) fn sidebar(scope: &Scope, context: Rc<InksonContext>) -> View {
                     text().class("rail-label").content(name),
                 )))
                 .on(EventKind::Activate, move |_| {
-                    rail_context.navigate(target.clone())
+                    let target = destination.get_untracked();
+                    if section == "realms" {
+                        realm_query.revise(String::clear);
+                    }
+                    if let Route::Realm { realm_id } = target {
+                        open_sidebar_realm(&rail_context, realm_id);
+                    } else {
+                        rail_context.navigate(target);
+                    }
                 }),
         ) as View);
     }
@@ -918,14 +968,65 @@ pub(super) fn workspace_list(
         } else {
             (ui.realm_query, "sidebar.search_realms", "nav.realms")
         };
-        let add = if picking {
-            Route::Contacts
-        } else if direct {
-            Route::NewPrivateChat
+        let toolbar_action = if direct {
+            icon_link(
+                context.clone(),
+                if picking {
+                    Route::Contacts
+                } else {
+                    Route::NewPrivateChat
+                },
+                "sidebar-toolbar-action",
+                context.translated(
+                    scope,
+                    if picking {
+                        "contacts.empty_add"
+                    } else {
+                        "direct.new_chat"
+                    },
+                ),
+                "plus",
+            )
         } else {
-            Route::SetupSection {
-                section: "realms".into(),
-            }
+            let create = context.clone();
+            let join = context.clone();
+            block(
+                "realm-list-actions",
+                vec![Box::new(
+                    sapid::dropdown_menu("realms-actions")
+                        .unstyled()
+                        .class("realm-row-actions-panel realm-list-actions-menu")
+                        .width(208.0)
+                        .label(context.translated(scope, "app.sidebar.realm_actions"))
+                        .trigger_content(crate::components::ui_icon("more-horizontal"))
+                        .position(
+                            glory::render::AnchorPlacement::new(
+                                glory::render::AnchorSide::Bottom,
+                                glory::render::AnchorAlign::End,
+                            )
+                            .gap(4.),
+                        )
+                        .item(
+                            sapid::menu_item("create")
+                                .class("sidebar-row-menu-item")
+                                .label(context.translated(scope, "setup.new_realm"))
+                                .on_activate(move || {
+                                    create.navigate(Route::SetupSection {
+                                        section: "realms".into(),
+                                    })
+                                }),
+                        )
+                        .item(
+                            sapid::menu_item("join")
+                                .class("sidebar-row-menu-item")
+                                .label(context.translated(scope, "app.sidebar.join_realm"))
+                                .on_activate(move || {
+                                    join.navigate(Route::RealmsManage);
+                                    join.workspace_navigation.open_detail();
+                                }),
+                        ),
+                )],
+            )
         };
         let rows = if picking {
             contacts(scope, context.clone(), ui.clone())
@@ -966,10 +1067,10 @@ pub(super) fn workspace_list(
                 },
             )
         };
-        workspace_pane(
+        workspace_list_pane(
             scope,
             &context,
-            false,
+            if direct { "direct" } else { "realms" },
             block(
                 "workspace-list",
                 vec![
@@ -984,22 +1085,7 @@ pub(super) fn workspace_list(
                         heading(2, "workspace-list-title", context.translated(scope, title)),
                         label,
                         value,
-                        vec![icon_link(
-                            context.clone(),
-                            add,
-                            "sidebar-toolbar-action",
-                            context.translated(
-                                scope,
-                                if picking {
-                                    "contacts.empty_add"
-                                } else if direct {
-                                    "direct.new_chat"
-                                } else {
-                                    "setup.new_realm"
-                                },
-                            ),
-                            "plus",
-                        )],
+                        vec![toolbar_action],
                     ),
                     block("workspace-list-rows", vec![rows, paging]),
                 ],
@@ -1036,6 +1122,11 @@ fn realm_link_with_description(
                 }))),
         )),
     )
+}
+
+fn open_sidebar_realm(context: &InksonContext, realm_id: String) {
+    context.selected_realm_id.revise(|value| *value = realm_id.clone());
+    context.navigate(Route::Realm { realm_id });
 }
 
 fn realm_rows(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> View {
@@ -1178,12 +1269,7 @@ fn realm_rows(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> 
                         let context = context.clone();
                         let realm = target.clone();
                         move |_| {
-                            context
-                                .selected_realm_id
-                                .revise(|value| *value = realm.clone());
-                            context.navigate(Route::Realm {
-                                realm_id: realm.clone(),
-                            });
+                            open_sidebar_realm(&context, realm.clone());
                         }
                     }),
             );

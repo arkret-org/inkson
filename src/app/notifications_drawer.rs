@@ -13,6 +13,8 @@ pub(crate) fn notifications_drawer(
     context: Rc<InksonContext>,
     open: Cage<bool>,
 ) -> View {
+    #[cfg(target_arch = "wasm32")]
+    dismiss_on_outside_click(_scope, open);
     reactive(open, move |scope, visible| {
         if !visible {
             return empty();
@@ -57,8 +59,6 @@ pub(crate) fn notifications_drawer(
                 ),
             ],
         );
-        // This is a nonmodal side panel: retain the original CSS containing
-        // block below the header and leave the sidebar available for navigation.
         let panel = Box::new(
             view()
                 .role(glory::render::Role::Section)
@@ -82,6 +82,51 @@ pub(crate) fn notifications_drawer(
         ) as View;
         block("notifications-drawer-layer", vec![panel])
     })
+}
+
+#[cfg(target_arch = "wasm32")]
+fn dismiss_on_outside_click(scope: &Scope, open: Cage<bool>) {
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen::closure::Closure;
+
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let click = Closure::<dyn FnMut(web_sys::Event)>::new(move |event: web_sys::Event| {
+        if !open.get_untracked() {
+            return;
+        }
+        let inside = event.composed_path().iter().any(|target| {
+            target.dyn_ref::<web_sys::Element>().is_some_and(|element| {
+                element
+                    .matches(".notifications-drawer-panel, .rail-notifications")
+                    .unwrap_or(false)
+            })
+        });
+        if !inside {
+            open.revise(|value| *value = false);
+        }
+    });
+    if let Err(error) = window.add_event_listener_with_callback_and_bool(
+        "click",
+        click.as_ref().unchecked_ref(),
+        true,
+    ) {
+        tracing::warn!(
+            ?error,
+            "could not observe clicks outside the notifications drawer"
+        );
+        return;
+    }
+    if let Err(error) = scope.on_cleanup(move || {
+        let _ = window.remove_event_listener_with_callback_and_bool(
+            "click",
+            click.as_ref().unchecked_ref(),
+            true,
+        );
+    }) {
+        scope.report_error(error);
+    }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

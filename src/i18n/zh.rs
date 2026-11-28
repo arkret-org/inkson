@@ -6,6 +6,7 @@ use super::{TranslationDict, UiLocale};
 
 /// R3 spec sync — Chinese error toast strings.
 fn add_r3_error_keys_zh(dict: &mut TranslationDict) {
+    dict.set("app.switch_view", "切换视图");
     dict.set(
         "error.agent.pairing_request_expired",
         "配对请求已过期 — 请重新发起配对并重新扫描。",
@@ -203,6 +204,11 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("consent.confirm", "确认并提交替换");
 
     for (state, label, description) in [
+        (
+            "unconfirmed",
+            "等待确认",
+            "正在等待服务器确认原请求的结果。",
+        ),
         ("synced", "已同步", "已接受的修改已显示在本地视图中。"),
         ("optimistic", "草稿", "已保存在本地，尚未加入发送队列。"),
         ("queued", "排队中", "已保存在离线队列中，等待网络恢复。"),
@@ -240,10 +246,7 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("kanban.ui.advanced_calendar_settings", "高级日程设置");
     dict.set("kanban.ui.agenda_unavailable", "日程不可用：{error}");
     dict.set("kanban.ui.all_day", "全天");
-    dict.set(
-        "kanban.ui.archive_this_card_ak_strand_archive",
-        "归档此卡片",
-    );
+    dict.set("kanban.ui.archive_card", "归档卡片");
     dict.set("kanban.ui.archived_cards", "{count} 张卡片");
     dict.set("kanban.ui.archived_lists", "{count} 个列表");
     dict.set("kanban.ui.asia_shanghai", "例如：Asia/Shanghai");
@@ -290,6 +293,22 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("kanban.ui.confirmed", "已确认");
     dict.set("kanban.ui.copy_strand_link", "复制卡片链接");
     dict.set("kanban.ui.create_board", "创建看板");
+    dict.set("kanban.create.preparing", "创建中");
+    dict.set("kanban.create.waiting", "等待服务器确认");
+    dict.set("kanban.create.interrupted", "创建已中断");
+    dict.set("kanban.create.failed", "创建失败");
+    dict.set("kanban.create.unconfirmed", "提交状态待核实");
+    dict.set("kanban.create.retry", "重试创建");
+    dict.set("kanban.create.preparing_hint", "正在准备提交看板…");
+    dict.set("kanban.create.waiting_hint", "服务器确认后即可添加列表。");
+    dict.set(
+        "kanban.create.interrupted_hint",
+        "创建请求在发送前中断，看板名称已保留。",
+    );
+    dict.set(
+        "kanban.create.unconfirmed_hint",
+        "暂时无法确认原创建请求的结果。",
+    );
     dict.set(
         "kanban.ui.custom_repeat_rules_are_configured",
         "已设置自定义重复规则",
@@ -395,6 +414,11 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("kanban.ui.strand_content_sections", "卡片内容分区");
     dict.set("kanban.ui.strand_id", "Strand ID");
     dict.set("kanban.ui.sun", "周日");
+    dict.set("kanban.sync.pending", "正在保存更改");
+    dict.set("kanban.sync.placing", "正在将卡片放入列表");
+    dict.set("kanban.sync.complete", "更改已保存");
+    dict.set("kanban.sync.failed", "更改保存失败");
+    dict.set("kanban.ui.manage_boards", "管理看板");
     dict.set("kanban.ui.switch_board", "切换看板");
     dict.set("kanban.ui.switch_board_title", "切换看板：{title}");
     dict.set("kanban.ui.synthesis", "总结");
@@ -2321,7 +2345,7 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("chat.composer.opening", "打开中…");
     dict.set(
         "chat.composer.private_scope",
-        "私密对话：仅你与当前获授权的 Agent。群组成员不会收到这条消息。",
+        "私密 · 仅你和获授权的 Agent 可见",
     );
     dict.set(
         "chat.composer.mixed_targets",
@@ -2337,7 +2361,8 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("chat.composer.search_members", "搜索成员");
     dict.set("chat.composer.mention_member", "提及成员");
     dict.set("chat.composer.add_attachment", "添加附件");
-    dict.set("chat.composer.drop_attachment", "选择或拖入文件");
+    dict.set("chat.composer.placeholder", "输入消息…");
+    dict.set("chat.composer.drop_attachment", "添加附件");
     dict.set("chat.composer.choose_files", "选择文件");
     dict.set("chat.composer.schedule_message", "定时发送消息");
     dict.set("chat.composer.poll_question", "问题");
@@ -2355,26 +2380,15 @@ pub fn chinese_translations() -> TranslationDict {
         "chat.composer.private_state_pending",
         "正在等待验证此设备的私密对话加密状态。",
     );
-    dict.set(
-        "chat.composer.placeholder_mentions",
-        "在此讨论中发送消息。用 @alice:example.com 提及成员，或用 #task-123 链接卡片。",
-    );
-    dict.set(
-        "chat.composer.placeholder_direct",
-        "在此讨论中发送消息。用 #task-123 链接卡片。",
-    );
-    dict.set("chat.composer.direct_scope", "仅此直接对话的两位参与者可见");
-    dict.set(
-        "chat.composer.original_scope",
-        "发送到当前 Realm 的讨论；仅获授权读取此范围的成员可见",
-    );
-
 
     dict.set(
         "chat.direct_structure.reply_hint",
         "回复偏好仅适用于所选聊天。其他权限和加密就绪状态会单独检查。",
     );
-    dict.set("chat.sidecar.enable_private_reply", "允许 {agents} 加入此私聊并回复");
+    dict.set(
+        "chat.sidecar.enable_private_reply",
+        "允许 {agents} 加入此私聊并回复",
+    );
     dict.set(
         "chat.direct_structure.allow_agent_reply",
         "允许 Agent 在此聊天中回复",
@@ -3858,12 +3872,6 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("app.nav.scope_toggle", "协作与联系人");
     dict.set("app.nav.show_navigation", "显示导航");
     dict.set("app.nav.hide_navigation", "隐藏导航");
-    dict.set("connection.online", "已连接到服务器");
-    dict.set("connection.offline", "离线");
-    dict.set("connection.connecting", "正在连接");
-    dict.set("connection.reconnecting", "正在重连");
-    dict.set("connection.sign_in", "需要登录");
-    dict.set("connection.stopped", "同步已停止");
     dict.set("app.brand.home", "Inkson | Arkret 首页");
     dict.set("app.main_content", "主内容");
     dict.set("app.sidebar.hide_own_agents", "隐藏你的 AI 助理");
@@ -3877,6 +3885,8 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("app.sidebar.direct_badge", "私聊");
     dict.set("app.sidebar.agent_count", "助理 {count}");
     dict.set("app.sidebar.contact_actions", "联系人操作");
+    dict.set("app.sidebar.resize", "调整侧栏宽度");
+    dict.set("app.sidebar.join_realm", "加入已有 Realm");
     dict.set("app.sidebar.realm_actions", "Realm 操作");
     dict.set("app.sidebar.close_row_actions", "关闭这一行的操作");
     dict.set("app.sidebar.delete_contact", "删除联系人");
@@ -4095,7 +4105,6 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("notifications.priority.action", "需要我处理");
     dict.set("notifications.priority.mention", "提及我");
     dict.set("notifications.priority.other", "其他通知");
-    dict.set("chat.composer.scope_details", "查看发送范围标识");
 
     dict.set("call.choose_target", "选择通话对象");
     dict.set("call.technical_details", "通话技术信息");

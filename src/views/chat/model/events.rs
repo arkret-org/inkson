@@ -1239,7 +1239,7 @@ fn chat_message_from_event_with_proof(
         edited: false,
         revisions: Vec::new(),
         revision_source: None,
-        pending: matches!(write_state, Some("queued" | "forwarding")),
+        pending: matches!(write_state, Some("queued" | "forwarding" | "unconfirmed")),
         failed: matches!(write_state, Some("rejected" | "failed" | "cancelled")),
         error: event
             .get("error")

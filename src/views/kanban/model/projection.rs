@@ -254,9 +254,7 @@ pub(crate) fn space_container_views_from_current(
             else {
                 return None;
             };
-            if source.as_str() != realm_id
-                || value.get("parent_space_id").is_some()
-            {
+            if source.as_str() != realm_id || value.get("parent_space_id").is_some() {
                 return None;
             }
             let parent = value_for(&CurrentSelector::SpaceParent {
@@ -269,9 +267,7 @@ pub(crate) fn space_container_views_from_current(
             let mut joined = value.clone();
             joined["parent_space_id"] = parent.get("parent_space_id")?.clone();
             let space: arkret_sdk::Space = serde_json::from_value(joined).ok()?;
-            if space.id.as_ref() != Some(space_id)
-                || space.realm_id.as_str() != realm_id
-            {
+            if space.id.as_ref() != Some(space_id) || space.realm_id.as_str() != realm_id {
                 return None;
             }
             Some(
@@ -343,50 +339,86 @@ pub(crate) fn kanban_space_current_selectors(
 /// Settle only the status of the write still displayed by this panel. A root
 /// submission may outlive its component; render its durable result instead of
 /// capturing a component-owned status signal across the await.
-pub(crate) fn kanban_operation_status_text(
-    status: &str,
-    operations: &[RawOperationRecord],
-) -> String {
-    operations
-        .iter()
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::views::kanban) enum BoardFeedback {
+    Message(String),
+    Pending,
+    Placing,
+    Complete,
+    Failed(Option<String>),
+}
+
+fn write_feedback(row: &RawOperationRecord) -> BoardFeedback {
+    let payload = &row.payload;
+    let state = payload
+        .get("write_state")
+        .and_then(Value::as_str)
+        .and_then(WriteState::from_local_state);
+    match state {
+        Some(WriteState::Accepted | WriteState::Synced) => BoardFeedback::Complete,
+        Some(WriteState::Quarantined | WriteState::SoftFailed | WriteState::CasConflict) => {
+            BoardFeedback::Failed(
+                payload
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+            )
+        }
+        None if payload.get("producer_proof").is_some_and(Value::is_object) => {
+            BoardFeedback::Complete
+        }
+        _ => BoardFeedback::Pending,
+    }
+}
+
+pub(in crate::views::kanban) fn operation_feedback(
+    notice: &BoardNotice,
+    rows: &[RawOperationRecord],
+) -> BoardFeedback {
+    let id = match notice {
+        BoardNotice::Message(message) => return BoardFeedback::Message(message.clone()),
+        BoardNotice::Operation(id) => id,
+        BoardNotice::CardCreate(plan) => &plan.local_operation_id,
+    };
+    let Some(create) = rows.iter().rev().find(|row| row.operation_id == *id) else {
+        // Local progress is scoped to the bounded operation log. An evicted
+        // write cannot provide evidence of a new pending submission.
+        return BoardFeedback::Message(String::new());
+    };
+    let feedback = write_feedback(create);
+    let BoardNotice::CardCreate(plan) = notice else {
+        return feedback;
+    };
+    if feedback != BoardFeedback::Complete {
+        return feedback;
+    }
+    let Some(event_id) = create
+        .payload
+        .get("event_id")
+        .and_then(Value::as_str)
+        .and_then(|id| arkret_sdk::EventId::new(id).ok())
+    else {
+        return BoardFeedback::Placing;
+    };
+    // Match the immutable initial placement in both the local and verified Event
+    // representations. Subsequent drags carry a different expected position.
+    let expected =
+        serde_json::to_value(plan.payload(&event_id)).expect("typed move is serializable");
+    rows.iter()
         .rev()
-        .find_map(|record| {
-            let kind = record.payload.get("kind")?.as_str()?;
-            if status
-                != format!(
-                    "submitting {kind} operation {}",
-                    short_protocol_id(&record.operation_id)
-                )
-            {
-                return None;
-            }
-            let write_state = record
-                .payload
-                .get("write_state")
-                .and_then(Value::as_str)
-                .or_else(|| {
-                    record
-                        .payload
-                        .get("producer_proof")
-                        .filter(|proof| proof.is_object())
-                        .map(|_| "synced")
-                });
-            match write_state {
-                Some("accepted" | "synced") => Some(format!("{kind} completed")),
-                Some("failed" | "rejected" | "quarantined" | "dropped" | "cancelled") => {
-                    Some(format!(
-                        "{kind} failed: {}",
-                        record
-                            .payload
-                            .get("error")
-                            .and_then(Value::as_str)
-                            .unwrap_or("operation did not complete")
-                    ))
-                }
-                _ => None,
-            }
+        .filter(|row| row.realm_id == create.realm_id)
+        .find(|row| {
+            row.payload.get("kind").and_then(Value::as_str)
+                == Some(arkret_wire::event_kind_str::STRAND_MOVE)
+                && row
+                    .payload
+                    .get("body")
+                    .or_else(|| row.payload.get("payload"))
+                    == Some(&expected)
         })
-        .unwrap_or_else(|| status.to_owned())
+        .map(write_feedback)
+        .filter(|state| *state != BoardFeedback::Pending)
+        .unwrap_or(BoardFeedback::Placing)
 }
 
 /// Read only negative lifecycle facts from the installed verified current index.
@@ -471,17 +503,14 @@ pub(crate) fn columns_from_lifecycle_projection_for_actor(
             } else {
                 view.title.clone()
             },
-            rank: view.rank.clone().unwrap_or_default(),
+            rank: view.rank.clone().unwrap_or_else(|| {
+                hex::encode_upper(view.space_id.trim_start_matches("ak:space:"))
+            }),
             cards: Vec::new(),
             state: space_container_state_from_projection(&view.state),
         })
         .collect::<Vec<_>>();
-    cols.sort_by(|left, right| {
-        left.rank
-            .cmp(&right.rank)
-            .then(left.title.cmp(&right.title))
-            .then(left.id.cmp(&right.id))
-    });
+    cols.sort_by(|left, right| left.rank.cmp(&right.rank).then(left.id.cmp(&right.id)));
 
     // Placement comes from the projection row's own columns only — see
     // [`strand_projection_placement_string`]. A Strand with no List is not a
@@ -521,29 +550,32 @@ pub(crate) fn sort_kanban_cards(cards: &mut [KanbanCard]) {
     });
 }
 
-pub(crate) fn reorder_column_before(
-    columns: &mut Vec<KanbanColumn>,
-    dragged_id: &str,
-    target_id: &str,
-) -> bool {
-    if dragged_id == target_id {
-        return false;
+/// The anchor is the next visible List, or the end of the Board.
+pub(crate) fn column_drop_rank(
+    columns: &[KanbanColumn],
+    moved: &str,
+    before: Option<&str>,
+) -> anyhow::Result<Option<String>> {
+    let active: Vec<_> = columns
+        .iter()
+        .filter(|c| c.state == SpaceContainerLifecycleState::Active)
+        .collect();
+    let Some(from) = active.iter().position(|c| c.id == moved) else {
+        return Ok(None);
+    };
+    let index = match before {
+        None => active.len(),
+        Some(id) => {
+            let Some(index) = active.iter().position(|c| c.id == id) else {
+                return Ok(None);
+            };
+            index
+        }
+    };
+    if index == from || index == from + 1 {
+        return Ok(None);
     }
-    let Some(from_index) = columns.iter().position(|column| column.id == dragged_id) else {
-        return false;
-    };
-    let Some(target_index) = columns.iter().position(|column| column.id == target_id) else {
-        return false;
-    };
-    let dragged = columns.remove(from_index);
-    let insert_index = if from_index < target_index {
-        target_index.saturating_sub(1)
-    } else {
-        target_index
-    };
-    columns.insert(insert_index, dragged);
-    for (index, column) in columns.iter_mut().enumerate() {
-        column.rank = format!("r{:03}", index + 1);
-    }
-    true
+    let prev = index.checked_sub(1).map(|i| active[i].rank.as_str());
+    let next = active.get(index).map(|c| c.rank.as_str());
+    Ok(Some(rank_for_drop(prev, next)?))
 }

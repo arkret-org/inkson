@@ -639,6 +639,26 @@ pub(crate) fn space_container_views_from_projection_and_ops(
                 Some("queued" | "submitting" | "submitted")
             )
         {
+            // Retain only the confirmed rank while its Space cell still lags.
+            if kind == event_kind_str::SPACE_UPDATE
+                && matches!(
+                    record.payload.get("write_state").and_then(Value::as_str),
+                    Some("synced" | "accepted" | "effective")
+                )
+                && let Some(id) = op_space_target_id(record)
+                && let Some(view) = by_id.get_mut(&id)
+                && view.state == arkret_sdk::SpaceState::Active
+                && let Some(Some(rank)) = op_body(record)
+                    .and_then(|b| b.get("patch"))
+                    .and_then(|p| patch_entry_string(p, &["rank"]))
+                && display_commit_ahead_of_current(
+                    record,
+                    current_entries,
+                    |selector| matches!(selector,arkret_wire::CurrentSelector::Space{space_id} if space_id.as_str()==id),
+                )
+            {
+                view.rank = Some(rank);
+            }
             // Current has already selected the accepted metadata/lifecycle.
             // Only a pending local edit may overlay that value.
             continue;
@@ -743,6 +763,62 @@ pub(crate) fn project_board_with_projection_for_actor(
     )
 }
 
+/// A position receipt can precede publication of the corresponding current cell.
+fn position_ahead_of_current(
+    record: &RawOperationRecord,
+    entries: &[arkret_wire::CurrentState],
+) -> bool {
+    if !matches!(
+        op_kind(record).as_deref(),
+        Some(event_kind_str::STRAND_MOVE | event_kind_str::STRAND_REORDER)
+    ) || !matches!(
+        record.payload.get("write_state").and_then(Value::as_str),
+        Some("accepted" | "effective" | "synced")
+    ) {
+        return false;
+    }
+    let (Some(strand), Some(board)) = (
+        op_strand_target_id(record),
+        json_path_string(op_body(record), &["board_space_id"]),
+    ) else {
+        return false;
+    };
+    display_commit_ahead_of_current(record, entries, |selector| {
+        matches!(selector,
+        arkret_wire::CurrentSelector::StrandPosition {board_space_id,strand_id} if board_space_id.as_str()==board && strand_id.as_str()==strand)
+    })
+}
+
+fn display_commit_ahead_of_current(
+    record: &RawOperationRecord,
+    entries: &[arkret_wire::CurrentState],
+    matches_cell: impl Fn(&arkret_wire::CurrentSelector) -> bool,
+) -> bool {
+    let Some(marker) = record.payload.get("card_display_commit") else {
+        return false;
+    };
+    let (Some(stream), Some(position)) = (
+        marker
+            .get("stream_ref")
+            .and_then(|v| serde_json::from_value::<arkret_wire::CommitStreamRef>(v.clone()).ok()),
+        marker
+            .pointer("/revision/stream_position")
+            .and_then(Value::as_u64),
+    ) else {
+        return false;
+    };
+    !entries.iter().any(|entry| {
+        let arkret_wire::CurrentState::Value {
+            selector,
+            revision,
+            source_stream_ref,
+            ..
+        } = entry;
+        matches_cell(selector)
+            && (source_stream_ref != &stream || revision.stream_position >= position)
+    })
+}
+
 pub(crate) fn project_board_with_current_inventory_for_actor(
     ops: &[RawOperationRecord],
     projected_containers: &[crate::state::projection_views::SpaceContainerProjectionView],
@@ -803,6 +879,7 @@ pub(crate) fn project_board_with_current_inventory_for_actor(
             ops.iter()
                 .filter(|record| {
                     kanban_operation_is_pending(record)
+                        || position_ahead_of_current(record, current_entries)
                         || raw_operation_kind_matches(&record.payload, event_kind_str::RSVP_SET)
                 })
                 .cloned()
@@ -863,9 +940,35 @@ pub(crate) fn project_board_with_current_inventory_for_actor(
     // overlay reads the write's holder-local `effect` — see
     // [`local_card_create_from_raw_operation`] — never a placement smuggled
     // into the create payload.
+    // Keep the local create across receipt arrival. A placement already covered
+    // by current consumes that fallback, including when the card was removed.
+    let create_rows: Cow<'_, [RawOperationRecord]> = if complete_current {
+        Cow::Owned(
+            ops.iter()
+                .filter(|row| {
+                    row.realm_id.as_deref() == Some(realm_id)
+                        && !position_ahead_of_current(row, current_entries)
+                        && (row.payload.get("effect").is_some()
+                            && raw_operation_create_target_id(&row.payload).is_some_and(|id| {
+                                !projected_strands.iter().any(|strand| {
+                                    strand.strand_id == id
+                                        && strand.state != arkret_sdk::ObjectState::Active
+                                })
+                            })
+                            || raw_operation_kind_matches(
+                                &row.payload,
+                                event_kind_str::STRAND_MOVE,
+                            ))
+                })
+                .cloned()
+                .collect(),
+        )
+    } else {
+        Cow::Borrowed(ops)
+    };
     let columns = overlay_local_card_create_records(
         columns,
-        &pending,
+        &create_rows,
         board_id.as_deref().unwrap_or_default(),
     );
     let columns = overlay_local_card_update_records(columns, &pending, decrypt_ctx);
@@ -1905,6 +2008,47 @@ mod tests {
         );
         assert_eq!(columns[0].cards[0].id, canonical_card);
         assert_eq!(columns[0].cards[0].title, "same card");
+    }
+
+    #[test]
+    fn position_receipt_hands_off_at_its_own_board_and_strand_revision() {
+        let strand = arkret_sdk::StrandId::from_event_id(&arkret_sdk::EventId::from_digest(
+            arkret_sdk::DigestSuite::Sha256,
+            [12; 32],
+        ));
+        let stream = arkret_wire::CommitStreamRef::Realm {
+            realm_id: sdk_realm_id(),
+        };
+        let row = local_op(
+            "move",
+            "2026-06-28T00:06:00.000Z",
+            json!({
+                "kind": "ak.strand.move", "write_state": "effective",
+                "body": {"strand_id": strand, "board_space_id": BOARD, "target_space_id": LIST_A, "rank": "U"},
+                "card_display_commit": {"stream_ref": stream, "revision": {
+                    "stream_position": 7, "commit_id": arkret_sdk::RealmCommitId::from_digest([7;32])}}
+            }),
+        );
+        let cell = |board: &str, position: u64| arkret_wire::CurrentState::Value {
+            selector: arkret_wire::CurrentSelector::StrandPosition {
+                board_space_id: board.parse().unwrap(),
+                strand_id: strand.clone(),
+            },
+            source_stream_ref: stream.clone(),
+            revision: arkret_wire::CurrentRevision {
+                commit_id: arkret_sdk::RealmCommitId::from_digest([position as u8; 32]),
+                stream_position: position,
+            },
+            value: Value::Null,
+        };
+        assert!(position_ahead_of_current(&row, &[]));
+        assert!(position_ahead_of_current(
+            &row,
+            &[cell(BOARD, 6), cell(LIST_A, 9)]
+        ));
+        for position in [7, 8] {
+            assert!(!position_ahead_of_current(&row, &[cell(BOARD, position)]));
+        }
     }
 
     /// The local position update (from `submit_strand_position_move`) carries

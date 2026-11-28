@@ -27,6 +27,19 @@ fn sdk_api_error(status: StatusCode, code: &str, detail: &str) -> anyhow::Error 
 }
 
 #[test]
+fn rejected_refresh_proof_requires_login_but_an_ordinary_proof_error_does_not_retire_a_grant() {
+    let problem = decode_problem(StatusCode::UNAUTHORIZED, "proof_invalid", "invalid proof");
+    let refresh = anyhow::Error::from(garth::Error::SessionRefreshProofRejected(Box::new(problem)))
+        .context("provide authenticated session transport");
+    assert!(is_terminal_session_grant_refresh_error(&refresh));
+    assert!(!is_terminal_session_grant_refresh_error(&sdk_api_error(
+        StatusCode::UNAUTHORIZED,
+        "proof_invalid",
+        "invalid proof"
+    )));
+}
+
+#[test]
 fn decodes_canonical_problem_details() {
     let body = serde_json::to_vec(
         &arkret_sdk::Problem::new(

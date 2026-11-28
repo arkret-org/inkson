@@ -1049,7 +1049,7 @@ pub(crate) fn pending_board_creates_from_ops(
                     record.operation_id.clone(),
                 ),
                 title,
-                state: raw_operation_card_state(&record.payload),
+                state: PendingBoardStatus::from_payload(&record.payload),
                 error: json_path_string(Some(&record.payload), &["error"]),
             },
         );

@@ -29,18 +29,19 @@ for (const language of ["en", "zh"] as const) {
     const originalUrl = await input.inputValue();
     expect(originalUrl).not.toBe("");
     await expect(input).toHaveAccessibleName(zh ? "账号服务器地址" : "Account server URL");
-    const toggle = login.getByRole("button", { name: zh ? "显示预设服务器" : "Show preset servers", exact: true });
+    const toggle = login.getByRole("combobox", { name: zh ? "显示预设服务器" : "Show preset servers", exact: true });
+    await expect(toggle).toHaveAccessibleName(zh ? "显示预设服务器" : "Show preset servers");
     await toggle.click();
-    await expect(byClass(login, "auth-combobox-menu")).toHaveAccessibleName(zh ? "预设服务器" : "Preset servers");
-    const selected = login.locator("button.auth-combobox-option.active");
+    await expect(login.getByRole("listbox")).toBeVisible();
+    const selected = login.getByRole("option", { selected: true });
     await expect(selected).toHaveCount(1);
     await expect(selected).toBeVisible();
-    const selectedUrl = await selected.locator(".auth-combobox-option-url").innerText();
+    const selectedUrl = await selected.getAttribute("aria-label");
     // Presets normalize a root URL's trailing slash; the input remains literal.
-    expect(new URL(selectedUrl).href).toBe(new URL(originalUrl).href);
+    expect(new URL(selectedUrl!).href).toBe(new URL(originalUrl).href);
     await expect(input).toHaveValue(originalUrl);
     await page.keyboard.press("Escape");
-    await expect(byClass(page, "auth-combobox-menu")).toBeHidden();
+    await expect(page.getByRole("listbox")).toBeHidden();
     await expect(toggle).toBeFocused();
     await expect(input).toHaveValue(originalUrl);
     await expect(byClass(page, "auth-connection-review")).toHaveCount(0);

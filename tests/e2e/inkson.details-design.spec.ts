@@ -11,10 +11,11 @@ async function expectComposerLayout(composer: Locator) {
   await expect(attachment).toBeVisible();
   const field = (await input.boundingBox())!;
   const action = (await send.boundingBox())!;
+  const actions = (await composer.locator('.composer-send-actions').boundingBox())!;
   const tool = (await attachment.boundingBox())!;
   expect(action.y - (field.y + field.height), 'gap between input and Send').toBeGreaterThanOrEqual(6);
   expect(tool.y - (field.y + field.height), 'gap between input and attachment button').toBeGreaterThanOrEqual(6);
-  expect(Math.abs(action.x + action.width - field.x - field.width), 'trailing edge of Send').toBeLessThanOrEqual(1);
+  expect(Math.abs(actions.x + actions.width - field.x - field.width), 'trailing edge of send actions').toBeLessThanOrEqual(1);
   if (action.y < tool.y + tool.height) {
     expect(tool.x + tool.width).toBeLessThanOrEqual(action.x);
     expect(Math.abs(action.y + action.height / 2 - tool.y - tool.height / 2)).toBeLessThanOrEqual(1);
@@ -84,11 +85,20 @@ test('empty card summary uses the lightweight action and opens its editor from t
   await expect(inputByClass(detail, 'card-detail-summary-input')).toBeVisible();
   const status = byClass(detail, 'card-detail-edit-status');
   await expect(status).toBeHidden();
-  await inputByClass(detail, 'card-detail-title-input').fill('');
+  await expect(detail.locator('.card-detail-title-input, .card-detail-edit-labels')).toHaveCount(0);
+  const editor = detail.locator('.card-detail-summary-editor');
+  const viewport = page.viewportSize()!;
+  for (const width of [viewport.width, 390]) {
+    await page.setViewportSize({ ...viewport, width });
+    const bounds = (await editor.boundingBox())!;
+    const tabs = (await detail.locator('.card-detail-tabs-section').boundingBox())!;
+    expect(Math.abs(bounds.x - tabs.x)).toBeLessThanOrEqual(2);
+    expect(Math.abs(bounds.x + bounds.width - tabs.x - tabs.width)).toBeLessThanOrEqual(2);
+  }
+  await page.setViewportSize(viewport);
+  await inputByClass(detail, 'card-detail-summary-input').fill('Only the summary changed');
   await byClass(detail, 'card-detail-save-button').click();
-  await expect(status).toHaveText('card title is required');
-  await expect(status).toBeVisible();
-  await byClass(detail, 'card-detail-cancel-edit-button').click();
+  await expect(detail.locator('.card-detail-summary')).toHaveText('Only the summary changed');
   await byClass(detail, 'card-detail-tab-discussion').click();
   await expect(detail.locator('.discussion-composer')).toBeVisible();
   await detail.screenshot({ path: info.outputPath('empty-summary-and-discussion.png') });
@@ -184,16 +194,49 @@ test('call entry keeps the discussion Realm and requires explicit group particip
   await expect(page.locator('.call-start-voice-button')).toBeDisabled();
 });
 
-test('composer retains a concise visible audience and discloses its exact strand on demand', async ({ page }, info) => {
+test('discussion composer keeps the input and actions without protocol details', async ({ page }, info) => {
   await openKanban(page);const realm = decodeURIComponent(new URL(page.url()).pathname.split('/')[2]);
   await page.goto(`/chat/${encodeURIComponent(realm)}`);await dismissHistoryRecoveryModal(page);await dismissBlockingRecoveryModal(page);
   const shell=page.locator('.discussion-shell:not(.embedded)');await shell.locator('.channel-item').filter({ hasText:'Legal review for public beta' }).click();
-  await expect(shell.locator('.composer-send-scope')).toContainText('authorized readers');
-  await expect(shell.locator('.composer-send-scope')).not.toContainText('ak:strand:');
+  await expect(shell.locator('.composer-send-scope, .composer-scope-details')).toHaveCount(0);
   await expectComposerLayout(shell.locator('.discussion-composer'));
-  const input=shell.locator('textarea');await input.fill('Scope details must not discard this unsent draft');
-  const trigger=shell.locator('.composer-scope-details > .sapid-collapsible-trigger');await trigger.click();
-  await expect(shell.locator('.composer-scope-details .mono')).toContainText('ak:strand:');await trigger.click();
-  await expect(input).toHaveValue('Scope details must not discard this unsent draft');
+  await expect(shell.locator('.chat-input-hint')).toHaveText('Write a message…');
   await page.screenshot({path:info.outputPath('composer-audience.png')});
+});
+
+test('ordinary discussion send reaches the Station and becomes canonical', async ({ page }, info) => {
+  await openKanban(page);
+  const realm = decodeURIComponent(new URL(page.url()).pathname.split('/')[2]);
+  await page.goto(`/chat/${encodeURIComponent(realm)}`);
+  await dismissHistoryRecoveryModal(page);
+  await dismissBlockingRecoveryModal(page);
+  const shell = page.locator('.discussion-shell:not(.embedded)');
+  await shell.locator('.channel-item').filter({ hasText: 'Legal review for public beta' }).click();
+  const composer = shell.locator('.discussion-composer');
+  const message = 'Discussion send timing probe';
+  await composer.locator('textarea').fill(message);
+  const send = composer.locator('.send-chat-button');
+  await expect(send).toBeEnabled();
+  await send.evaluate(node => node.addEventListener('click', () => performance.mark('discussion-send-click'), { once: true }));
+  const isMessage = (request: import('@playwright/test').Request) =>
+    request.method() === 'POST' && new URL(request.url()).pathname === '/_arkret/self/events'
+    && request.postData()?.includes('"ak.message.create"') === true;
+  let requestAt = 0;
+  page.on('request', request => {
+    if (isMessage(request) && !requestAt) requestAt = Date.now();
+  });
+  const receipt = page.waitForResponse(response => isMessage(response.request())).then(response => ({ response, at: Date.now() }));
+  await send.click();
+  const { response, at: responseAt } = await receipt;
+  expect(response.ok()).toBe(true);
+  await response.finished();
+  await expect(shell.locator('.chat-message.is-canonical-message').filter({ hasText: message })).toHaveCount(1);
+  const canonicalAt = Date.now();
+  const click = await page.evaluate(() => performance.timeOrigin + performance.getEntriesByName('discussion-send-click')[0].startTime);
+  const measured = { clickToRequestMs: Math.round(requestAt - click), httpMs: responseAt - requestAt, clickToCanonicalMs: Math.round(canonicalAt - click) };
+  console.log('Mock Station send timing', measured);
+  await info.attach('discussion-send-timing.json', {
+    contentType: 'application/json',
+    body: JSON.stringify(measured),
+  });
 });

@@ -763,7 +763,7 @@ fn pending_chat_projection_ignores_settled_items_and_other_conversations() {
     ]);
 
     assert_eq!(
-        pending_chat_event_ids_from_snapshot(&snapshot, REALM, strand),
+        pending_chat_items(&snapshot, REALM, strand).map(|item| item.event_id().to_string()).collect::<BTreeSet<_>>(),
         BTreeSet::from([pending.event_id().to_string()]),
         "only the unsettled send in this Strand is pending"
     );
@@ -854,7 +854,7 @@ fn mls_candidate_release_requires_a_definitive_negative_authority_answer() {
     let mut snapshot = snapshot_of(vec![(mls_commit_event(&signer), SendQueueStatus::Failed)]);
     let item = &mut snapshot.items[0];
     item.last_error = Some("network connection reset".to_owned());
-    assert!(!mls_submission_definitively_rejected(item));
+    assert!(!item.is_definitively_rejected());
     for (status, code, expected) in [
         (400, "param_invalid", false),
         (422, "schema_violation", false),
@@ -867,7 +867,7 @@ fn mls_candidate_release_requires_a_definitive_negative_authority_answer() {
     ] {
         item.last_problem = Some(Box::new(arkret_wire::Problem::new(code, status, "refused")));
         assert_eq!(
-            mls_submission_definitively_rejected(item),
+            item.is_definitively_rejected(),
             expected,
             "{status} {code}"
         );
@@ -880,7 +880,7 @@ fn mls_candidate_release_requires_a_definitive_negative_authority_answer() {
         ),
     ));
     assert!(
-        !mls_submission_definitively_rejected(item),
+        !item.is_definitively_rejected(),
         "a later zero-write request does not exclude an earlier accepted attempt"
     );
     item.last_problem = Some(Box::new(arkret_wire::Problem::new(
@@ -889,7 +889,7 @@ fn mls_candidate_release_requires_a_definitive_negative_authority_answer() {
         "governance_binding_mismatch",
     )));
     assert!(
-        !mls_submission_definitively_rejected(item),
+        !item.is_definitively_rejected(),
         "unstructured error text is insufficient"
     );
     item.last_problem = None;
@@ -900,19 +900,19 @@ fn mls_candidate_release_requires_a_definitive_negative_authority_answer() {
             serde_json::json!(arkret_wire::ReasonCode::GOVERNANCE_BINDING_MISMATCH),
         ),
     ));
-    assert!(!mls_submission_definitively_rejected(item));
+    assert!(!item.is_definitively_rejected());
     item.last_problem = None;
     item.status = SendQueueStatus::Rejected;
     item.submission.state = garth::SubmissionState::Rejected {
         status: arkret_wire::AuthorityRejectionStatus::RetryableUnavailable,
         reason_code: "revision_unavailable".to_owned(),
     };
-    assert!(!mls_submission_definitively_rejected(item));
+    assert!(!item.is_definitively_rejected());
     item.submission.state = garth::SubmissionState::Rejected {
         status: arkret_wire::AuthorityRejectionStatus::Rejected,
         reason_code: "forbidden".to_owned(),
     };
-    assert!(mls_submission_definitively_rejected(item));
+    assert!(item.is_definitively_rejected());
 }
 
 #[test]
@@ -972,6 +972,181 @@ fn mls_genesis_event_lookup_filters_kind_and_realm() {
 
 // ─────────────────────── optimistic-row reconciliation ─────────────────────
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn board_create_reopen_distinguishes_live_interrupted_and_frozen_requests() {
+    let object =
+        arkret_sdk::Space::create_object(realm_id(REALM), "board", "Board1", account_actor());
+    let at = arkret_sdk::canonical::format_timestamp_canonical(object.created_at);
+    let body = arkret_sdk::SpaceCreatePayload::new(object);
+    let intent = serde_json::from_value(json!({
+        "kind": "ak.space.create", "scope_ref": {"kind":"realm", "realm_id":REALM},
+        "actor_id": account_actor(), "created_at": at, "payload": body,
+    }))
+    .unwrap();
+    let event = author_and_sign(intent, &test_signer());
+    let local = crate::operation::uuid_v7();
+    let draft = json!({ "kind": "ak.space.create", "actor_id": account_actor().to_string(),
+        "local_target_ref": local, "created_at": at, "body": body, "write_state": "queued" });
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.json");
+    let mut store = crate::state::LocalStateStore::with_path(&path);
+    store.upsert_raw_operation(&local, Some(REALM.into()), draft.clone());
+    let empty = garth::SendQueueSnapshot::default();
+    let attempt = crate::operation::ActiveWrite::start(
+        crate::operation::LocalOperationId::from_holder_key(&local),
+    );
+    recovery::recover(&mut store, &empty);
+    assert_eq!(store.load().raw_operations[0].payload, draft);
+    drop(attempt);
+    let mut reopened = crate::state::LocalStateStore::with_path(&path);
+    recovery::recover(&mut reopened, &empty);
+    assert_eq!(
+        reopened.load().raw_operations[0].payload["write_state"],
+        "interrupted"
+    );
+
+    let mut queue = garth::SendQueue::default();
+    queue
+        .enqueue_with_local_operation(
+            event_submission(&event).unwrap(),
+            chrono::Utc::now(),
+            Some(local.clone()),
+        )
+        .unwrap();
+    let bytes = serde_json::to_vec(&queue.snapshot()).unwrap();
+    let mut snapshot: garth::SendQueueSnapshot = serde_json::from_slice(&bytes).unwrap();
+    reopened.upsert_raw_operation(&local, Some(REALM.into()), draft.clone());
+    recovery::recover(&mut reopened, &snapshot);
+    let rows = reopened.load().raw_operations;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].payload["event_id"], event.event_id().as_str());
+    assert_eq!(rows[0].payload["write_state"], "queued");
+    snapshot.items[0].status = SendQueueStatus::Committed;
+    snapshot.items[0].submission.state = garth::SubmissionState::Committed {
+        status: arkret_wire::AuthorityCommitStatus::Committed,
+        commit: Box::new(commit_for(event.event(), 0)),
+    };
+    recovery::recover(&mut reopened, &snapshot);
+    assert_eq!(
+        reopened.load().raw_operations[0].payload["write_state"],
+        "accepted"
+    );
+
+    // Without an exact local binding, a matching timestamp is not a receipt
+    // and does not authorize a second create.
+    let mut ambiguous = crate::state::LocalStateStore::with_path(dir.path().join("ambiguous.json"));
+    ambiguous.upsert_raw_operation(&local, Some(REALM.into()), draft);
+    snapshot.items[0].local_operation_id = None;
+    recovery::recover(&mut ambiguous, &snapshot);
+    assert_eq!(
+        ambiguous.load().raw_operations[0].payload["write_state"],
+        "unconfirmed"
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn reopen_projects_a_frozen_chat_without_a_stamp_and_replays_its_receipt_once() {
+    let strand = "ak:strand:AT3p9polsnQ_WOix32QZimMdE2zPe62HptJu2PaO3V1h";
+    let event = author_and_sign(message_intent(REALM, strand), &test_signer());
+    let owner = "local-message:reload";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("chat.json");
+    let mut store = crate::state::LocalStateStore::with_path(&path);
+    let mut snapshot = snapshot_of(vec![(event.clone(), SendQueueStatus::Queued)]);
+    snapshot.items[0].local_operation_id = Some(owner.to_owned());
+    assert_eq!(
+        pending_chat_local_operation_ids_from_snapshot(&snapshot, REALM, strand, &store.load()),
+        BTreeSet::from([owner.to_owned()])
+    );
+    recovery::recover(&mut store, &snapshot);
+    let mut store = crate::state::LocalStateStore::with_path(&path);
+    let projected = store.load();
+    assert_eq!(projected.raw_operations.len(), 1);
+    assert_eq!(projected.raw_operations[0].operation_id, owner);
+    assert_eq!(
+        projected.raw_operations[0].payload["event"],
+        json!(event.event())
+    );
+    assert_eq!(projected.raw_operations[0].payload["write_state"], "queued");
+
+    let mut unknown = snapshot.clone();
+    unknown.items[0].status = SendQueueStatus::AwaitingConfirmation;
+    recovery::recover(&mut store, &unknown);
+    assert_eq!(
+        store.load().raw_operations[0].payload["write_state"],
+        "unconfirmed"
+    );
+    let messages = crate::views::chat::model::chat_messages_from_local_state_with_sidecar(
+        &store.load(),
+        None,
+        None,
+    );
+    assert!(messages[0].pending && !messages[0].failed);
+    // A queue status alone cannot establish acceptance.
+    unknown.items[0].status = SendQueueStatus::Committed;
+    recovery::recover(&mut store, &unknown);
+    assert_eq!(
+        store.load().raw_operations[0].payload["write_state"],
+        "unconfirmed"
+    );
+
+    let mut settled = snapshot_of(vec![(event.clone(), SendQueueStatus::Committed)]);
+    settled.items[0].local_operation_id = Some(owner.to_owned());
+    recovery::recover(&mut store, &settled);
+    recovery::recover(&mut store, &settled);
+    // Even a late pre-settlement read must not move a committed bubble back to queued.
+    recovery::recover(&mut store, &snapshot);
+    let reopened = crate::state::LocalStateStore::with_path(&path).load();
+    assert_eq!(reopened.raw_operations.len(), 1);
+    assert_eq!(reopened.raw_operations[0].operation_id, owner);
+    assert_eq!(
+        reopened.raw_operations[0].payload["write_state"],
+        "committed"
+    );
+    let timeline = crate::views::chat::model::chat_messages_from_local_state_with_sidecar(
+        &reopened, None, None,
+    );
+    assert_eq!(timeline.len(), 1);
+    assert_eq!(timeline[0].body, "hello");
+    assert!(!timeline[0].pending && !timeline[0].failed);
+}
+
+#[test]
+fn draft_recovery_respects_every_live_owner_and_never_consumes_an_earlier_refusal() {
+    let operation = crate::operation::LocalOperation::new(message_intent(
+        REALM,
+        "ak:strand:AT3p9polsnQ_WOix32QZimMdE2zPe62HptJu2PaO3V1h",
+    ));
+    let owner = operation.local_operation_id().to_string();
+    let previous = author_and_sign(operation.intent().clone(), &test_signer());
+    let second = crate::operation::LocalOperation::new(operation.intent().clone())
+        .with_local_operation_id(operation.local_operation_id().clone());
+    let mut snapshot = snapshot_of(vec![(previous.clone(), SendQueueStatus::Rejected)]);
+    snapshot.items[0].local_operation_id = Some(owner.clone());
+    let mut store = local_state_store("replacement-interrupted");
+    store.enqueue_local_projection_command(
+        &owner,
+        Some(REALM.to_owned()),
+        json!({
+            "write_state":"submitted", "replaces_event_id":previous.event_id(), "move_id":owner
+        }),
+    );
+    drop(operation);
+    recovery::recover(&mut store, &snapshot);
+    assert_eq!(
+        store.load().raw_operations[0].payload["write_state"],
+        "submitted"
+    );
+    drop(second);
+    recovery::recover(&mut store, &snapshot);
+    recovery::recover(&mut store, &snapshot);
+    let payload = store.load().raw_operations[0].payload.clone();
+    assert_eq!(payload["write_state"], "interrupted");
+    assert!(payload.get("event_id").is_none());
+}
+
 #[test]
 fn enqueueing_stamps_the_final_event_identity_on_the_optimistic_row() {
     let signer = test_signer();
@@ -1005,7 +1180,7 @@ fn enqueueing_stamps_the_final_event_identity_on_the_optimistic_row() {
     assert_eq!(row.payload["event_id"], event.event_id().as_str());
     assert_eq!(row.payload["write_state"], "queued");
     assert_eq!(
-        local_operation_for_event(&state, event.event_id()).as_deref(),
+        local_operation_for_event(&state.raw_operations, event.event_id()).as_deref(),
         Some(local_operation_id),
         "the durable queue joins back to the operation through the stamped id"
     );
@@ -1029,7 +1204,7 @@ fn queued_message_without_a_holder_record_keeps_identity_and_pending_projection(
     ));
     let state = store.load();
     assert_eq!(
-        local_operation_for_event(&state, event.event_id()).as_deref(),
+        local_operation_for_event(&state.raw_operations, event.event_id()).as_deref(),
         Some(local_id)
     );
     assert_eq!(
@@ -2522,6 +2697,18 @@ async fn application_authoring_waits_for_detail_even_with_a_complete_durable_cut
 
 #[cfg(not(target_arch = "wasm32"))]
 #[tokio::test]
+async fn retry_backoff_releases_the_writer_for_another_send() {
+    let mut writer = OutboundWriter::acquire().await;
+    tokio::select! {
+        biased;
+        _ = writer.wait_for_retry(Duration::from_secs(60)) => panic!("waited for a different Event's retry"),
+        result = tokio::time::timeout(Duration::from_secs(3), outbound_submit_lock().lock()) => {
+            drop(result.expect("a second writer must acquire during the first writer's backoff"));
+        }
+    }
+}
+
+#[tokio::test]
 async fn ordinary_message_is_durable_while_the_network_writer_is_busy() {
     let directory = tempfile::tempdir().unwrap();
     let state_path = directory.path().join("state.json");
@@ -2601,7 +2788,7 @@ async fn ordinary_message_is_durable_while_the_network_writer_is_busy() {
     );
     let restored_state = crate::state::LocalStateStore::with_path(state_path);
     assert_eq!(
-        local_operation_for_event(&restored_state.load(), &event.event().event_id),
+        local_operation_for_event(&restored_state.load().raw_operations, &event.event().event_id),
         Some("offline-message".to_owned()),
     );
     assert_eq!(

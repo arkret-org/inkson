@@ -159,7 +159,7 @@ impl EventSubmitter {
                 .ok_or_else(|| anyhow::anyhow!("watch recovery requires an active device"))?
                 .to_owned(),
         )?;
-        let _single_writer = outbound_submit_lock().lock().await;
+        let mut writer = OutboundWriter::acquire().await;
         let outbound = self.outbound(OutboundLane::Standard)?;
         let check = || -> anyhow::Result<()> {
             fence.check()?;
@@ -223,7 +223,7 @@ impl EventSubmitter {
         check()?;
         let item = self
             .enqueue_and_drive_checked(
-                QueuedWrite {
+                &mut writer, QueuedWrite {
                     lane: OutboundLane::Standard,
                     submission: original.submission,
                     local_operation_id: pending.event_id().to_string(),

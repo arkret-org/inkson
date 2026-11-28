@@ -603,10 +603,12 @@ pub(crate) async fn build_secure_send(
         .map_err(|e| e.to_string())?
         .with_authority(authority.clone())
         .with_state_store(state_store.clone());
+    let mut timing = crate::event_submit::SendTiming::start();
     let frozen = submitter
         .prepare_message_encryption_intent(effective_scope.clone(), &plaintext_message, created_at)
         .await
         .map_err(|e| e.to_string())?;
+    timing.mark("prepare encryption intent");
     let material = crate::mls::content_roots::prepare_material(
         api,
         state_store,
@@ -633,6 +635,7 @@ pub(crate) async fn build_secure_send(
     } else {
         None
     };
+    timing.mark("prepare content roots");
     let encryption = run_local_mls_encrypt(
         state_store,
         realm_id,
@@ -647,6 +650,7 @@ pub(crate) async fn build_secure_send(
         metadata_material,
     )
     .map_err(|error| error.user_message())?;
+    timing.mark("MLS encryption");
 
     let encrypted_payload = encryption.content;
     let encrypted_metadata_message = encryption.metadata;
@@ -931,6 +935,7 @@ pub(crate) async fn submit_secure_send(
     // no commit is required. Freeze either path into the account-state writer
     // and await its IndexedDB barrier before the server can accept ciphertext
     // that a reload of this device would no longer be able to account for.
+    let mut timing = crate::event_submit::SendTiming::start();
     let durable_state = match state_store.read(|store| store.begin_durable_flush()) {
         Ok(barrier) => barrier,
         Err(error) => {
@@ -945,6 +950,7 @@ pub(crate) async fn submit_secure_send(
         };
     }
 
+    timing.mark("persist MLS ratchet");
     if !context.session_matches(generation, &account) {
         return SecureSendOutcome::MessageFailed {
             message: "Account or device changed. Open this conversation again.".into(),

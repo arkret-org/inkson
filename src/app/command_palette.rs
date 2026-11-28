@@ -88,12 +88,16 @@ pub(super) fn search_trigger(
     context: &crate::presentation::InksonContext,
     ui: std::rc::Rc<super::shell_state::ShellState>,
 ) -> crate::presentation::View {
+    let label = context.translated(scope, "sidebar.search");
     Box::new(
         sapid::button()
             .unstyled()
-            .class("btn icon command-palette-trigger")
-            .name(context.translated(scope, "sidebar.search"))
-            .fill(crate::components::ui_icon("search"))
+            .class("rail-link command-palette-trigger")
+            .name(label)
+            .fill((
+                crate::components::ui_icon("search"),
+                glory::ui::text().class("rail-label").content(label),
+            ))
             .on_press(move || {
                 if ui.search_open.get_untracked() {
                     close_palette(&ui);

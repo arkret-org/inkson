@@ -23,48 +23,40 @@ import {
 
 registerStrandsBeforeEach();
 
-async function openBoardOptions(page: import("@playwright/test").Page) {
-  const trigger = page.locator(".board-toolbar-options .sapid-menu-trigger");
-  if (await trigger.getAttribute("aria-expanded") !== "true") await trigger.click();
-}
-
-test("board options opens below the gear without shifting the board", async ({ page }, testInfo) => {
+test("board selector lists only boards with create and archive icons to its right", async ({ page }, testInfo) => {
   await openKanban(page);
-  const trigger = page.getByRole("button", { name: "Board options", exact: true });
-  const menu = page.getByRole("menu").filter({ has: page.locator(".board-new-item") });
-  const toolbar = page.locator(".board-toolbar");
-  const grid = page.locator(".kanban-board-grid");
-  for (const width of [1280, 390]) {
+  const header = page.locator(".realm-header:visible");
+  const selector = header.getByRole("combobox", { name: "Switch board" });
+  const create = header.getByRole("button", { name: "New Board", exact: true });
+  const archive = header.getByRole("button", { name: "Archive board", exact: true });
+  const panel = page.locator(".board-select .sapid-select-listbox");
+  for (const width of [1440, 390, 320]) {
     await page.setViewportSize({ width, height: 800 });
-    await expect(trigger).toBeVisible();
-    await expect(trigger).toHaveText("");
-    await trigger.click({ trial: true });
-    const headerBefore = await toolbar.boundingBox();
-    const boardBefore = await grid.boundingBox();
-    await trigger.click();
-    await expect(menu).toBeVisible();
-    await expect(trigger).toHaveAttribute("aria-expanded", "true");
-    const gear = (await trigger.boundingBox())!;
-    const popup = (await menu.boundingBox())!;
-    expect(popup.y).toBeGreaterThanOrEqual(gear.y + gear.height - 1);
-    expect(Math.abs(popup.x + popup.width - gear.x - gear.width)).toBeLessThanOrEqual(2);
-    expect(popup.x).toBeGreaterThanOrEqual(0);
-    expect(popup.x + popup.width).toBeLessThanOrEqual(width);
-    expect(await toolbar.boundingBox()).toEqual(headerBefore);
-    expect(await grid.boundingBox()).toEqual(boardBefore);
-    await expect(menu.getByRole("menuitem", { name: "Archive board" })).toBeEnabled();
-    await page.screenshot({ path: testInfo.outputPath(`board-options-${width}.png`) });
+    let right = 0;
+    for (const control of [selector, create, archive, header.locator(".realm-context-bar")]) {
+      const box = (await control.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(right - 1);
+      right = box.x + box.width;
+    }
+    expect(right).toBeLessThanOrEqual(width);
+    await expect(create).toHaveText("");
+    await expect(archive).toBeEnabled();
+    await selector.click();
+    await expect(panel.getByRole("option").first()).toBeVisible();
+    await expect(panel.getByRole("option", { name: /^(Select board|New Board|Archive board)$/i })).toHaveCount(0);
+    const menu = (await panel.boundingBox())!;
+    expect(menu.width).toBeGreaterThanOrEqual(180);
+    expect(menu.x).toBeGreaterThanOrEqual(0);
+    expect(menu.x + menu.width).toBeLessThanOrEqual(width);
+    await expect(panel.getByRole("option")).not.toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath(`board-select-${width}.png`), animations: "disabled" });
     await page.keyboard.press("Escape");
-    await expect(menu).toBeHidden();
-    await expect(trigger).toBeFocused();
+    await expect(panel).toBeHidden();
   }
-  await trigger.click();
-  await toolbar.click({ position: { x: 2, y: 2 } });
-  await expect(menu).toBeHidden();
-  await trigger.press("ArrowDown");
-  await expect(menu).toBeVisible();
-  await menu.getByRole("menuitem", { name: "Archive board" }).click();
-  await expect(menu).toBeHidden();
+  await create.click();
+  await expect(inputByClass(page, "new-board-title-input")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await archive.click();
   await expect(page.locator(".archive-board-confirm-modal")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.locator(".archive-board-confirm-modal")).toBeHidden();
@@ -73,12 +65,16 @@ test("board options opens below the gear without shifting the board", async ({ p
 test("a board without archives keeps its toolbar and columns in place when adding a list", async ({ page }) => {
   await openKanban(page);
   await expect(page.locator(".kanban-maintenance")).toHaveCount(0);
-  const toolbar = page.locator(".board-toolbar");
+  const toolbar = page.locator(".realm-header:visible");
   const columns = page.locator(".kanban-board-grid");
-  const add = toolbar.locator(".board-toolbar-add-list .sapid-popover-trigger");
+  const add = columns.locator(".board-toolbar-add-list .sapid-popover-trigger");
   const title = inputByClass(page, "new-column-input");
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 800 });
+    const listBoxes = await columns.locator(".board-column").evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().right));
+    const addBox = (await add.boundingBox())!;
+    expect(listBoxes.length).toBeGreaterThan(0);
+    expect(addBox.x).toBeGreaterThanOrEqual(Math.max(...listBoxes));
     await add.click({ trial: true });
     const toolbarBefore = await toolbar.boundingBox();
     const columnsBefore = await columns.boundingBox();
@@ -114,16 +110,17 @@ test("kanban coalesces delayed inventory reads into one worker", async ({ page }
   const active = { spaces: 0, strands: 0 };
   const maximum = { spaces: 0, strands: 0 };
   const totals = { spaces: 0, strands: 0 };
-  const discoveryStatuses: number[] = [];
+  const inventoryResponses = { spaces: [] as number[], strands: [] as number[] };
   page.on("response", response => {
-    if (/\/_arkret\/self\/realms\/[^/]+\/streams$/.test(new URL(response.url()).pathname)) {
-      discoveryStatuses.push(response.status());
-    }
+    const collection = requests.get(response.request());
+    if (collection) inventoryResponses[collection].push(response.status());
   });
   page.on("request", request => {
     const path = new URL(request.url()).pathname;
-    const collection = path.match(/\/_arkret\/self\/realms\/[^/]+\/(spaces|strands)$/)?.[1] as "spaces" | "strands" | undefined;
-    if (!collection || request.method() !== "GET") return;
+    const match = path.match(/\/_arkret\/self\/realms\/([^/]+)\/(spaces|strands)$/);
+    if (!match || decodeURIComponent(match[1]) !== DEMO_REALM) return;
+    const collection = match[2] as "spaces" | "strands";
+    if (request.method() !== "GET") return;
     requests.set(request, collection);
     totals[collection]++;
     maximum[collection] = Math.max(maximum[collection], ++active[collection]);
@@ -144,8 +141,10 @@ test("kanban coalesces delayed inventory reads into one worker", async ({ page }
     await route.fallback();
   });
   await openKanban(page);
-  await expect.poll(() => discoveryStatuses.filter(status => status === 200).length).toBeGreaterThan(0);
-  expect(discoveryStatuses).not.toContain(404);
+  for (const statuses of Object.values(inventoryResponses)) {
+    await expect.poll(() => statuses.includes(200)).toBe(true);
+    expect(statuses).not.toContain(404);
+  }
   await expect.poll(() => active.spaces + active.strands).toBe(0);
   expect(maximum.spaces).toBeLessThanOrEqual(1);
   expect(maximum.strands).toBeLessThanOrEqual(1);
@@ -158,7 +157,7 @@ test("kanban coalesces delayed inventory reads into one worker", async ({ page }
   await expect.poll(() => active.spaces + active.strands).toBe(0);
   expect(totals).toEqual(settled);
   await testInfo.attach("kanban-inventory-concurrency.json", {
-    body: Buffer.from(JSON.stringify({ totals, maximum, discoveryStatuses }, null, 2)),
+    body: Buffer.from(JSON.stringify({ totals, maximum, inventoryResponses }, null, 2)),
     contentType: "application/json",
   });
 
@@ -400,9 +399,9 @@ test("kanban hides list creation until a board exists", async ({ page }) => {
     "BOARD",
   );
 
-  await openBoardOptions(page);
-  await expect(page.getByRole("menuitem", { name: "Archive board" })).toBeDisabled();
-  await page.getByRole("menuitem", { name: "New Board" }).click();
+  await expect(page.getByRole("button", { name: "Switch board" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Archive board" })).toBeDisabled();
+  await page.getByRole("button", { name: "New Board" }).click();
   await expect(inputByClass(page, "new-board-title-input")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(inputByClass(page, "new-board-title-input")).toHaveCount(0);
@@ -426,8 +425,7 @@ test("kanban hides list creation until a board exists", async ({ page }) => {
     await route.fallback();
   });
 
-  await openBoardOptions(page);
-  await page.getByRole("menuitem", { name: "New Board" }).click();
+  await page.getByRole("button", { name: "New Board" }).click();
   await inputByClass(page, "new-board-title-input").fill("Design board");
   await byClass(page, "create-board-space-button").click();
   await page.locator(".board-toolbar-add-list .sapid-popover-trigger").click();
@@ -436,19 +434,106 @@ test("kanban hides list creation until a board exists", async ({ page }) => {
   await expect(byClass(page, "board-space-selector")).toContainText(
     "Design board",
   );
-  await expect(byClass(page, "kanban-empty-board")).toContainText(
-    "No lists yet",
-  );
+  await expect(byClass(page, "board-space-selector")).toContainText("awaiting confirmation");
+  await expect(page.locator(".kanban-board-grid")).toContainText("once the server confirms");
+  await expect(page.getByRole("button", { name: "Retry creation" })).toHaveCount(0);
   expect(new URL(page.url()).pathname).not.toContain("/board/");
 
   acceptBoardCreate?.();
   await expect(byClass(page, "add-column-button")).toBeEnabled();
   await expect(page).toHaveURL(/\/board\/ak:space:[^/]+$/);
   await expect(byClass(page, "board-space-selector")).toContainText("Design board");
-  const addList = page.getByRole("button", { name: "Add List", exact: true });
+  const addList = page.locator(".board-toolbar-add-list .sapid-popover-trigger");
   if (await addList.getAttribute("aria-expanded") !== "true") await addList.click();
   await inputByClass(page, "new-column-input").fill("Planning");
   await expect(inputByClass(page, "new-column-input")).toHaveValue("Planning");
+  expect((await page.pageErrors()).map(error => error.message)).toEqual([]);
+});
+
+async function holdOutboundRead(page: import("@playwright/test").Page) {
+  await page.evaluate(() => {
+    const get = IDBObjectStore.prototype.get;
+    IDBObjectStore.prototype.get = function (key) {
+      const request = get.call(this, key);
+      if (typeof key === "string" && key.startsWith("inkson.outbound.v1::") && key.endsWith(".standard")) {
+        request.addEventListener("success", event => {
+          event.stopImmediatePropagation();
+          document.documentElement.dataset.outboundReadHeld = "true";
+        }, { once: true });
+      }
+      return request;
+    };
+  });
+}
+
+test("an unsigned list disappears after reload and can be created once", async ({ page }) => {
+  await openKanban(page);
+  const title = "Interrupted list";
+  const add = page.locator(".board-toolbar-add-list .sapid-popover-trigger");
+  const column = byClass(page, "kanban-column").filter({ hasText: title });
+  const submits: string[] = [];
+  page.on("request", request => {
+    if (request.method() !== "POST" || new URL(request.url()).pathname !== "/_arkret/self/events") return;
+    const event = submittedEvent(request.postDataJSON());
+    if (event?.payload?.object?.title === title) submits.push(event.event_id);
+  });
+  await add.click();
+  await inputByClass(page, "new-column-input").fill(title);
+  const grid = byClass(page, "kanban-board-grid");
+  const gridTop = (await grid.boundingBox())!.y;
+  await holdOutboundRead(page);
+  await byClass(page, "add-column-button").click();
+  await expect(page.locator("html")).toHaveAttribute("data-outbound-read-held", "true");
+  await expect(column).toHaveCount(1);
+  await expect(page.locator(".topbar-context").getByRole("button", { name: "Saving changes" })).toBeVisible();
+  expect((await grid.boundingBox())!.y).toBe(gridTop);
+  expect(submits).toHaveLength(0);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await dismissHistoryRecoveryModal(page);
+  await dismissBlockingRecoveryModal(page);
+  await expect(add).toBeVisible();
+  await expect(column).toHaveCount(0);
+  await add.click();
+  await inputByClass(page, "new-column-input").fill(title);
+  await byClass(page, "add-column-button").click();
+  await expect.poll(() => submits.length).toBe(1);
+  await expect(column).toHaveCount(1);
+  await expect(page.locator(".topbar-context").getByRole("button", { name: "Changes saved" })).toBeVisible();
+  expect((await page.pageErrors()).map(error => error.message)).toEqual([]);
+});
+
+test("an interrupted Board draft can be retried once after reload", async ({ page }) => {
+  await openKanban(page);
+  await page.getByRole("button", { name: "New Board" }).click();
+  const title = "Interrupted board";
+  await inputByClass(page, "new-board-title-input").fill(title);
+  const submitted: string[] = [];
+  page.on("request", request => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === "/_arkret/self/events") {
+      const event = submittedEvent(request.postDataJSON());
+      if (event?.payload?.object?.title === title) submitted.push(event.event_id);
+    }
+  });
+  // Lose the page after the optimistic draft is visible, before the writer
+  // can enqueue its signed request. Reload restores the real IndexedDB API.
+  await holdOutboundRead(page);
+  await byClass(page, "create-board-space-button").click();
+  await expect(page.locator("html")).toHaveAttribute("data-outbound-read-held", "true");
+  await expect(byClass(page, "board-space-selector")).toContainText(`${title} (creating)`);
+  expect(submitted).toHaveLength(0);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await dismissHistoryRecoveryModal(page);
+  await dismissBlockingRecoveryModal(page);
+  await expect(byClass(page, "board-space-selector")).toContainText(`${title} (creation interrupted)`);
+  await expect(byClass(page, "kanban-column")).toHaveCount(0);
+  const retry = page.getByRole("button", { name: "Retry creation", exact: true });
+  await expect(retry).toBeEnabled();
+  await retry.click();
+  await expect(page).toHaveURL(/\/board\/ak:space:[^/]+$/);
+  await expect(page.getByRole("button", { name: "Switch board" })).toHaveText(title);
+  expect(submitted).toHaveLength(1);
+  expect(decodeURIComponent(new URL(page.url()).pathname).split("/board/").pop())
+    .toBe(submitted[0].replace("ak:event:", "ak:space:"));
   expect((await page.pageErrors()).map(error => error.message)).toEqual([]);
 });
 
@@ -482,6 +567,7 @@ test("kanban submits canonical card-create events", async ({ page }) => {
   expect(moveBody.payload.board_space_id).toBe(DEMO_BOARD_SPACE);
   expect(moveBody.payload.target_space_id).toMatch(/^ak:space:/);
   expect(moveBody.payload.strand_id).toMatch(/^ak:strand:/);
+  await expect(page.locator(".topbar-context").getByRole("button", { name: "Changes saved" })).toBeVisible();
   await page.reload({ waitUntil: "domcontentloaded" });
   await dismissHistoryRecoveryModal(page);
   await dismissBlockingRecoveryModal(page);
@@ -489,6 +575,81 @@ test("kanban submits canonical card-create events", async ({ page }) => {
   await expect(byClass(page, "kanban-board-grid")).toContainText(
     "Move-backed card",
   );
+});
+
+test("a card flashes its creation receipt once and stays clear after reload", async ({ page }) => {
+  await openKanban(page);
+  const title = "Receipt flash card";
+  const success = ".write-state-synced, .write-state-accepted";
+  const cards = page.locator(".kanban-card");
+  const tile = cards.filter({ hasText: title });
+  await expect(cards.first()).toBeVisible();
+  await expect(cards.locator(success)).toHaveCount(0);
+
+  await page.evaluate(({ title, success }) => {
+    const trace: { visible: boolean; time: number }[] = [];
+    Object.assign(window, { cardReceiptTrace: trace });
+    const observer = new MutationObserver(() => {
+      const card = [...document.querySelectorAll(".kanban-card")].find(
+        node => node.querySelector(".board-card-title")?.textContent === title,
+      );
+      const visible = Boolean(card?.querySelector(success));
+      if (visible !== (trace.at(-1)?.visible ?? false)) {
+        trace.push({ visible, time: performance.now() });
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+  }, { title, success });
+  await byClass(page, "add-card-button").first().click();
+  await inputByClass(page, "new-card-title-input").fill(title);
+  await byClass(page, "save-card-button").click();
+  const trace = () => page.evaluate(() =>
+    (window as Window & { cardReceiptTrace?: { visible: boolean; time: number }[] }).cardReceiptTrace ?? [],
+  );
+  await expect.poll(async () => (await trace()).map(entry => entry.visible), { timeout: 60_000 }).toEqual([true, false]);
+  const [shown, hidden] = await trace();
+  expect(hidden.time - shown.time).toBeGreaterThanOrEqual(1900);
+  expect(hidden.time - shown.time).toBeLessThan(3500);
+
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await dismissHistoryRecoveryModal(page);
+  await dismissBlockingRecoveryModal(page);
+  await expect(tile).toBeVisible();
+  await expect(cards.locator(success)).toHaveCount(0);
+});
+
+test("a card sends its archive action from the small icon in its top corner", async ({ page }) => {
+  await openKanban(page);
+  const tile = page.locator(".kanban-card").filter({ hasText: "Legal review for public beta" });
+  await tile.hover();
+  const archive = tile.getByRole("button", { name: "Archive card", exact: true });
+  await expect(archive).toHaveText("");
+  await expect(archive.locator(".ui-icon")).toBeVisible();
+  const box = (await tile.boundingBox())!;
+  const button = (await archive.boundingBox())!;
+  for (const inset of [button.y - box.y, box.x + box.width - button.x - button.width]) {
+    expect(inset).toBeGreaterThanOrEqual(0);
+    expect(inset).toBeLessThanOrEqual(8);
+  }
+  expect(button.width).toBeLessThanOrEqual(26);
+  expect(button.height).toBeLessThanOrEqual(26);
+
+  // The native fixture projects card creation and placement. Capture the
+  // archive command at the HTTP boundary to verify the button independently.
+  let target: string | undefined;
+  await page.route("**/_arkret/self/events", async route => {
+    const request = route.request();
+    const event = request.method() === "POST" ? submittedEvent(request.postDataJSON()) : undefined;
+    if (event?.kind === "ak.strand.archive") {
+      target = event.payload.target_ref;
+      await route.abort();
+    } else {
+      await route.fallback();
+    }
+  });
+  await archive.click();
+  await expect.poll(() => target).toMatch(/^ak:strand:/);
+  await expect(byClass(page, "card-detail-modal")).toHaveCount(0);
 });
 
 test("card create receipt survives opening the optimistic card", async ({
@@ -527,6 +688,8 @@ test("card create receipt survives opening the optimistic card", async ({
   await inputByClass(page, "new-card-title-input").fill("Route-safe card");
   await byClass(page, "save-card-button").click();
   await cardCreateObserved;
+  await expect(page.locator(".topbar-context").getByRole("button", { name: "Saving changes" })).toBeVisible();
+  await expect(byClass(page, "kanban-panel")).not.toContainText("submitting ak.");
 
   const optimisticCard = byClass(page, "kanban-card")
     .filter({ hasText: "Route-safe card" });
@@ -563,8 +726,8 @@ test("kanban board selector swaps projected board columns", async ({
     "Legal review for public beta",
   );
 
-  await page.locator(".board-select-menu-host .sapid-popover-trigger").click();
-  await byClass(page, "board-select-menu-panel").getByRole("button", { name: "Secondary planning board", exact:true }).click();
+  await page.locator(".board-select .sapid-select").click();
+  await page.getByRole("listbox").getByRole("option", { name: "Secondary planning board", exact:true }).click();
 
   await expect(byClass(page, "kanban-column")).toHaveCount(1);
   await expect(byClass(page, "kanban-board-grid")).toContainText(
@@ -575,10 +738,29 @@ test("kanban board selector swaps projected board columns", async ({
   );
 });
 
+test("board Select supports keyboard selection, Escape and restored selection", async ({ page }) => {
+  await openKanban(page);
+  const selector = page.getByRole("combobox", { name: "Switch board", exact: true });
+  await selector.focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("listbox")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("listbox")).toBeHidden();
+  await expect(selector).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("listbox")).toBeHidden();
+  await expect(selector).toHaveText(/Secondary planning board/);
+  await expect(byClass(page, "kanban-board-grid")).toContainText("Secondary board card");
+  await page.reload();
+  await dismissBlockingRecoveryModal(page);
+  await expect(selector).toHaveText(/Secondary planning board/);
+});
+
 test("a new Board follows the existing Boards regardless of title", async ({ page }) => {
   await openKanban(page);
-  await openBoardOptions(page);
-  await page.getByRole("menuitem", { name: "New Board" }).click();
+  await page.getByRole("button", { name: "New Board" }).click();
   await inputByClass(page, "new-board-title-input").fill("Aardvark");
   const create = page.waitForRequest(request => {
     if (request.method() !== "POST" || new URL(request.url()).pathname !== "/_arkret/self/events") return false;
@@ -588,18 +770,18 @@ test("a new Board follows the existing Boards regardless of title", async ({ pag
   await byClass(page, "create-board-space-button").click();
   const event = submittedEvent((await create).postDataJSON());
   expect(event.payload.object.rank > "V").toBe(true);
-  await page.locator(".board-select-menu-host .sapid-popover-trigger").click();
-  const rows = page.locator(".board-select-menu-panel .board-order-row");
+  await page.locator(".board-select .sapid-select").click();
+  const rows = page.locator(".board-select .sapid-select-listbox").getByRole("option");
   await expect(rows).toHaveCount(3);
-  await expect(rows.last().getByRole("button")).toHaveText("Aardvark");
+  await expect(rows.last()).toHaveAccessibleName("Aardvark");
 });
 
-test("dragging a Board in the selector persists its new rank", async ({ page }) => {
+test("dragging a Board in management persists its new rank", async ({ page }) => {
   await openKanban(page);
-  await page.locator(".board-select-menu-host .sapid-popover-trigger").click();
-  const rows = page.locator(".board-select-menu-panel .board-order-row");
+  await page.getByRole("button", { name: "Manage boards", exact: true }).click();
+  const rows = page.locator(".board-management-panel .board-order-row");
   await expect(rows).toHaveCount(2);
-  const moved = await rows.nth(1).getByRole("button").innerText();
+  const moved = await rows.nth(1).locator(".board-management-name").innerText();
   const first = await rows.first().boundingBox();
   const grip = rows.nth(1).locator(".board-order-grip");
   const update = page.waitForRequest(request => {
@@ -609,43 +791,252 @@ test("dragging a Board in the selector persists its new rank", async ({ page }) 
   await grip.dragTo(rows.first(), { targetPosition: { x: 12, y: Math.floor(first!.height / 4) } });
   const event = submittedEvent((await update).postDataJSON());
   expect(event.payload.patch).toEqual({ rank: { $op: "set", value: expect.stringMatching(/^[A-Za-z0-9]{1,128}$/) } });
-  await expect(rows.first().getByRole("button")).toHaveText(moved);
+  await expect(rows.first().locator(".board-management-name")).toHaveText(moved);
   await page.reload();
   await dismissBlockingRecoveryModal(page);
-  await page.locator(".board-select-menu-host .sapid-popover-trigger").click();
-  await expect(rows.first().getByRole("button")).toHaveText(moved);
+  await page.getByRole("button", { name: "Manage boards", exact: true }).click();
+  await expect(rows.first().locator(".board-management-name")).toHaveText(moved);
 });
 
-test("kanban card drag submits a strand move", async ({ page }, testInfo) => {
-  const moveRequests: unknown[]=[];
-  page.on("request", request=>{if(request.method()==="POST" && new URL(request.url()).pathname==="/_arkret/self/events"){const event=submittedEvent(request.postDataJSON());moveRequests.push({kind:event?.kind,payload:event?.kind==="ak.strand.move"?event.payload:undefined});}});
-  try {
-  await refreshServer(page);
-  await gotoAndDismissRecovery(page, `/kanban/${DEMO_REALM}`);
-  await expect(byClass(page, "kanban-panel")).toBeVisible();
-
-  // Target the real committed card after its metadata read, rather than an
-  // initial unavailable placeholder which may be replaced during the drag.
-  const source = byClass(page, "kanban-card").filter({hasText:"Legal review for public beta"});
-  await expect(source).toBeVisible();
-  await expect(byClass(page, "add-card-button").first()).toBeEnabled();
-  await page.evaluate(() => {
-    (window as any).__kanbanDragEvents=[];
-    for(const name of ["pointerdown","pointermove","pointerup"]) document.addEventListener(name,event=>{
-      const list=(window as any).__kanbanDragEvents; if(list.length>=30)return;
-      const el=event.target instanceof Element?event.target:null; const p=event as PointerEvent;
-      list.push({type:name,x:p.clientX,y:p.clientY,target:el?.getAttribute("class"),interactive:el?.closest("button,a,input,textarea")?.tagName,capture:el?.closest("[data-gly-drag-capture]")?.getAttribute("data-gly-drag-capture"),source:document.querySelector(".dragging-source")?.getAttribute("class")});
-    },{capture:true});
+test("List drag follows the pointer and preserves each drop across receipts", async ({ page }) => {
+  test.setTimeout(300_000);
+  await page.setViewportSize({ width: 1700, height: 850 });
+  await openKanban(page);
+  const grid = page.locator(".kanban-board-grid");
+  const columns = grid.locator(".kanban-column");
+  const titles = grid.locator(".kanban-column-title");
+  const initial = ["To Do", "In Progress", "Done"];
+  await expect(titles).toHaveText(initial);
+  const source = columns.filter({ has: page.getByRole("button", { name: /^To Do \(/ }) });
+  const grip = source.locator(".column-drag-handle");
+  const space = (await source.locator(".kanban-column-title").getAttribute("aria-label"))!.match(/\((ak:space:[^)]+)\)/)![1];
+  let held: Promise<void> | undefined;
+  const writes: Record<string, any>[] = [];
+  await page.route("**/_arkret/self/events", async route => {
+    if (route.request().method() === "POST") {
+      const event = submittedEvent(route.request().postDataJSON());
+      if (event?.kind === "ak.space.update") {
+        writes.push(event.payload);
+        if (held) await held;
+      }
+    }
+    await route.fallback();
   });
-  await source.dragTo(byClass(page, "kanban-column").nth(1));
-
-  await expect(byClass(page, "kanban-column").nth(1)).toContainText(
-    "Legal review for public beta",
-  );
-  } finally {
-    const observation=await page.evaluate(()=>({pointerEvents:(window as any).__kanbanDragEvents??[],status:[...document.querySelectorAll(".board-status")].map(el=>el.textContent)})).catch(()=>null);
-    await testInfo.attach("real-card-drag-observation",{body:JSON.stringify({observation,moveRequests}),contentType:"application/json"});
+  await page.evaluate(() => {
+    const frames: string[] = [];
+    Object.assign(window, { listDragFrames: frames });
+    function sample() {
+      const grid = document.querySelector(".kanban-board-grid");
+      const value = grid?.querySelector(".list-drag-source") ? "drag"
+        : [...grid?.querySelectorAll(".kanban-column-title") ?? []].map(el => el.textContent).join("|");
+      if (frames.at(-1) !== value) frames.push(value);
+      requestAnimationFrame(sample);
+    }
+    requestAnimationFrame(sample);
+  });
+  const frames = () => page.evaluate(() => (window as Window & { listDragFrames: string[] }).listDragFrames);
+  async function pickup() {
+    const box = (await grip.boundingBox())!;
+    const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    return at;
   }
+  async function drop(targetIndex: number, after: boolean, order: string[]) {
+    const target = (await columns.nth(targetIndex).boundingBox())!;
+    const original = (await source.boundingBox())!;
+    const at = await pickup();
+    const x = target.x + target.width * (after ? 0.8 : 0.2);
+    const y = target.y + 25;
+    const start = (await frames()).length;
+    await page.mouse.move(x, y, { steps: 10 });
+    await expect(source).toHaveClass(/list-drag-source/);
+    const floating = (await source.boundingBox())!;
+    expect(Math.abs(floating.x - original.x - x + at.x)).toBeLessThan(3);
+    expect(Math.abs(floating.y - original.y - y + at.y)).toBeLessThan(3);
+    const gap = grid.locator(".board-list-placeholder");
+    await expect(gap).toHaveCount(1);
+    await expect.poll(async () => Math.round((await gap.boundingBox())!.width)).toBe(Math.round(original.width));
+    const gapBox = (await gap.boundingBox())!;
+    await expect.poll(() => columns.evaluateAll((els, left) =>
+      els.filter(el => !el.classList.contains("list-drag-source") && el.getBoundingClientRect().x < left - 1).length, gapBox.x)).toBe(order.indexOf("To Do"));
+    const count = writes.length;
+    let release!: () => void;
+    held = new Promise(resolve => { release = resolve; });
+    const receipt = page.waitForResponse(response => response.request().method() === "POST"
+      && new URL(response.url()).pathname === "/_arkret/self/events"
+      && submittedEvent(response.request().postDataJSON())?.kind === "ak.space.update");
+    try {
+      await page.mouse.up();
+      await expect(titles).toHaveText(order);
+      await expect.poll(() => writes.length).toBe(count + 1);
+      expect(writes[count].space_id).toBe(space);
+      expect(writes[count].patch).toEqual({ rank: { $op: "set", value: expect.stringMatching(/^[A-Za-z0-9]{1,128}$/) } });
+    } finally {
+      held = undefined;
+      release();
+    }
+    expect((await receipt).ok()).toBe(true);
+    await expect(page.locator(".topbar-context").getByRole("button", { name: "Changes saved" })).toBeVisible();
+    expect((await frames()).slice(start)).toEqual(["drag", order.join("|")]);
+    await expect(gap).toHaveCount(0);
+  }
+  const origin = await pickup();
+  await page.mouse.move(origin.x + 12, origin.y, { steps: 4 });
+  await expect(source).toHaveClass(/list-drag-source/);
+  await page.mouse.up();
+  await expect(source).not.toHaveClass(/list-drag-source/);
+  await expect(titles).toHaveText(initial);
+  expect(writes).toHaveLength(0);
+  await drop(2, true, ["In Progress", "Done", "To Do"]);
+  await drop(1, false, ["In Progress", "To Do", "Done"]);
+  await drop(0, false, initial);
+  await pickup();
+  const header = (await page.locator(".realm-header:visible").boundingBox())!;
+  await page.mouse.move(header.x + header.width / 2, header.y + 5, { steps: 8 });
+  await page.mouse.up();
+  await expect(titles).toHaveText(initial);
+  await expect(grid.locator(".board-list-placeholder, .list-drag-source")).toHaveCount(0);
+  await drop(2, true, ["In Progress", "Done", "To Do"]);
+  expect(writes).toHaveLength(4);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await dismissBlockingRecoveryModal(page);
+  await expect(titles).toHaveText(["In Progress", "Done", "To Do"]);
+});
+
+test("List drag follows the visible edge to an offscreen destination", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 760 });
+  await openKanban(page);
+  const grid = page.locator(".kanban-board-grid");
+  const titles = grid.locator(".kanban-column-title");
+  await expect(titles).toHaveText(["To Do", "In Progress", "Done"]);
+  const bounds = (await grid.boundingBox())!;
+  expect(await grid.evaluate(el => el.scrollWidth - el.clientWidth)).toBeGreaterThan(80);
+  const handle = (await grid.locator(".column-drag-handle").first().boundingBox())!;
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + bounds.width - 8, handle.y + 10, { steps: 12 });
+  await expect.poll(() => grid.evaluate(el => el.scrollLeft)).toBeGreaterThan(50);
+  // Keep the pointer stationary until the Board has carried the last List
+  // under it and the preview has opened the trailing slot.
+  await expect.poll(() => grid.evaluate(el => {
+    const slot = el.querySelector(".board-list-placeholder")?.getBoundingClientRect();
+    const last = [...el.querySelectorAll(".kanban-column")].at(-1)?.getBoundingClientRect();
+    return !!slot && !!last && slot.x >= last.right - 1;
+  })).toBe(true);
+  await page.mouse.up();
+  await expect(titles).toHaveText(["In Progress", "Done", "To Do"]);
+  await expect(page.locator(".topbar-context").getByRole("button", { name: "Changes saved" })).toBeVisible();
+});
+
+test("card stays visible through create, reorder and cross-list receipts", async ({ page }) => {
+  test.setTimeout(300_000);
+  await openKanban(page);
+  const title = "Continuous card";
+  const columns = page.locator(".kanban-column");
+  const todo = columns.filter({ has: page.getByRole("button", { name: /^To Do \(/ }) });
+  const progress = columns.filter({ has: page.getByRole("button", { name: /^In Progress \(/ }) });
+  const tile = page.locator(".kanban-card").filter({ hasText: title });
+  const review = todo.locator(".kanban-card").filter({ hasText: "Legal review for public beta" });
+  const onboarding = progress.locator(".kanban-card").filter({ hasText: "Onboarding copy" });
+
+  // Sample presented frames from the first optimistic paint, through both
+  // independently delayed writes. Track the List and order on every change.
+  await page.evaluate((title) => {
+    const state = { frames: [] as string[], started: false };
+    Object.assign(window, { cardTrace: state });
+    function sample() {
+      const cards = [...document.querySelectorAll<HTMLElement>(".kanban-card")];
+      const matching = cards.filter(el => el.querySelector(".board-card-title")?.textContent === title);
+      if (matching.length) state.started = true;
+      if (state.started) {
+        const el = matching[0];
+        const list = el?.closest(".kanban-column");
+        const rows = [...list?.querySelectorAll(".kanban-card") ?? []];
+        const value = el?.classList.contains("dragging-source") ? "dragging"
+          : matching.length === 1 ? list?.querySelector(".kanban-column-title")?.textContent + "/" + rows.indexOf(el)
+          : "count-" + matching.length;
+        if (state.frames.at(-1) !== value) state.frames.push(value);
+      }
+      requestAnimationFrame(sample);
+    }
+    requestAnimationFrame(sample);
+  }, title);
+  const accepted: string[] = [];
+  page.on("response", response => {
+    const request = response.request();
+    if (new URL(request.url()).pathname === "/_arkret/self/events" && request.method() === "POST" && response.ok()) {
+      accepted.push(submittedEvent(request.postDataJSON())?.kind);
+    }
+  });
+  let holdDrop: Promise<void> | undefined;
+  await page.route("**/_arkret/self/events", async route => {
+    if (route.request().method() === "POST") {
+      if (holdDrop) await holdDrop;
+      else await new Promise(resolve => setTimeout(resolve, 450));
+    }
+    await route.fallback();
+  });
+  await todo.locator(".add-card-button").click();
+  await inputByClass(page, "new-card-title-input").fill(title);
+  await byClass(page, "save-card-button").click();
+  await expect(tile).toBeVisible();
+  await expect.poll(() => accepted).toContain("ak.strand.move");
+  await expect(tile).not.toHaveClass(/is-draft/);
+  const trace = () => page.evaluate(() => (window as Window & { cardTrace?: { frames: string[] } }).cardTrace!.frames);
+  expect(await trace()).toEqual(["To Do/1"]);
+
+  async function drag(target: typeof tile, after: boolean, kind: string, expected: string) {
+    const sourceBox = (await tile.boundingBox())!;
+    const targetBox = (await target.boundingBox())!;
+    const start = { x: sourceBox.x + 24, y: sourceBox.y + 16 };
+    const dest = { x: targetBox.x + 30, y: targetBox.y + targetBox.height * (after ? 0.75 : 0.25) };
+    const count = accepted.filter(event => event === kind).length;
+    const offset = (await trace()).length;
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(dest.x,dest.y,{steps:10});
+    await expect(tile).toHaveClass(/dragging-source/);
+    await expect(page.locator(".board-card-placeholder")).toHaveCount(1);
+    const ghost = (await tile.boundingBox())!;
+    expect(Math.abs(ghost.x - (dest.x - 24))).toBeLessThan(3);
+    expect(Math.abs(ghost.y - (dest.y - 16))).toBeLessThan(3);
+    let release!: () => void;
+    holdDrop = new Promise(resolve => { release = resolve; });
+    try {
+      await page.mouse.up();
+      await expect.poll(async () => (await trace()).at(-1)).toBe(expected);
+      expect(accepted.filter(event => event === kind)).toHaveLength(count);
+    } finally {
+      holdDrop = undefined;
+      release();
+    }
+    await expect.poll(() => accepted.filter(event => event === kind).length).toBe(count + 1);
+    await expect(page.locator(".topbar-context").getByRole("button", {name:"Changes saved"})).toBeVisible();
+    expect((await trace()).slice(offset)).toEqual(["dragging", expected]);
+    await expect(page.locator(".board-card-placeholder")).toHaveCount(0);
+  }
+  await drag(review,false,"ak.strand.reorder","To Do/0");
+  await drag(review,true,"ak.strand.reorder","To Do/1");
+  await drag(onboarding,false,"ak.strand.move","In Progress/0");
+  expect(await trace()).toEqual([
+    "To Do/1", "dragging", "To Do/0", "dragging", "To Do/1", "dragging", "In Progress/0",
+  ]);
+  const source = (await tile.boundingBox())!;
+  const top = (await page.locator(".realm-header:visible").boundingBox())!;
+  const count = accepted.length;
+  await page.mouse.move(source.x + 20, source.y + 15);
+  await page.mouse.down();
+  await page.mouse.move(top.x + top.width / 2, top.y + 10, { steps: 8 });
+  await expect(tile).toHaveClass(/dragging-source/);
+  await expect(page.locator(".board-card-placeholder")).toHaveCount(0);
+  await page.mouse.up();
+  await expect(tile).not.toHaveClass(/dragging-source/);
+  await expect(progress.locator(".kanban-card").first()).toContainText(title);
+  expect(accepted).toHaveLength(count);
+  await page.reload({waitUntil:"domcontentloaded"});
+  await dismissBlockingRecoveryModal(page);
+  await expect(progress.locator(".kanban-card").first()).toContainText(title);
 });
 
 test("kanban board routes keep the board Space under its home Realm", async ({

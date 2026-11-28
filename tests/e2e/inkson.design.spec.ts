@@ -13,7 +13,7 @@ test("theme text and action colors retain contrast on their surfaces", async ({ 
   const measurements: unknown[] = [];
   for (const scheme of ["light", "dark"] as const) {
     await setSystemTheme(page, scheme);
-    const palette = await page.locator(".board-toolbar").evaluate(element => {
+    const palette = await page.locator(".realm-header:visible").evaluate(element => {
       const style = getComputedStyle(element);
       const read = (name: string) => style.getPropertyValue(name).trim();
       return Object.fromEntries(["--text-3", "--surface-solid", "--surface-2", "--surface-3", "--accent", "--accent-2", "--text-on-accent", "--nav-muted", "--nav-bg-2", "--success", "--warning", "--danger", "--info"].map(name => [name, read(name)]));
@@ -46,7 +46,7 @@ for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 720 });
     await openKanban(page);
     await setSystemTheme(page, "dark");
-    const options = page.locator(".board-toolbar-options .sapid-menu-trigger");
+    const options = page.locator(".board-select .sapid-select");
     const addList = page.locator(".board-toolbar-add-list .sapid-popover-trigger");
     const title = page.locator(".new-column-input");
     await expect(options).toHaveAttribute("aria-expanded", "false");

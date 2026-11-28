@@ -27,7 +27,9 @@ mod editors;
 mod effects;
 mod model;
 mod projection_reads;
-use controller::{KanbanCommand, KanbanController, new_kanban_controller};
+use controller::{
+    BoardNotice, BoardStatus, KanbanCommand, KanbanController, new_kanban_controller,
+};
 use due_calendar::*;
 pub(crate) use model::strand_views_from_ops;
 use model::*;
@@ -174,6 +176,7 @@ struct Board {
     ready: glory::Bond<bool>,
     synthesis: glory::Bond<Vec<CardSynthesisTrackEntry>>,
     page: Cage<usize>,
+    receipts: controller::CardReceiptFeedback,
 }
 pub fn page(scope: &Scope, app: Rc<InksonContext>, route: Route) -> View {
     let Some(account) = app.active_account.get_untracked() else {
@@ -230,6 +233,11 @@ pub fn page(scope: &Scope, app: Rc<InksonContext>, route: Route) -> View {
         return empty();
     };
     if matches!(route, Route::KanbanRealm { .. }) {
+        if initial.1 && controller.selected_board.get_untracked().is_some() {
+            controller
+                .selected_board
+                .revise(|selected| *selected = None);
+        }
         app.on_realm_create_dialog(scope, route.clone(), move || {
             controller
                 .board_popover
@@ -283,10 +291,12 @@ pub fn page(scope: &Scope, app: Rc<InksonContext>, route: Route) -> View {
             let active = app.active_account.get();
             let inventory = current_inventory.get();
             app.state_store.read(|decrypt_store| {
-                let board_id = selected_board
-                    .get()
-                    .map(|board_id| board_id.to_string())
-                    .unwrap_or_default();
+                let Some(board_id) = selected_board.get() else {
+                    // An unconfirmed draft has no Space id. The Realm inventory
+                    // may still contain lists belonging to a different Board.
+                    return Vec::new();
+                };
+                let board_id = board_id.to_string();
 
                 if active.as_ref().is_none_or(|active| {
                     decrypt_store.active_authority().as_ref() != Some(&active.authority)
@@ -462,6 +472,7 @@ pub fn page(scope: &Scope, app: Rc<InksonContext>, route: Route) -> View {
         ready,
         synthesis,
         page: scope.cage(0),
+        receipts: controller::CardReceiptFeedback::new(scope, app.clone()),
     };
     effects::mount_effects(
         scope,
@@ -521,38 +532,80 @@ impl Board {
     }
 
     fn move_board(&self, moved: &arkret_sdk::SpaceId, target: &arkret_sdk::SpaceId, after: bool) {
+        let options = self.controller.board_space_options.get_untracked();
+        self.set_space_rank(
+            moved.as_str(),
+            board_drop_rank(&options, moved, target, after),
+        );
+    }
+
+    fn move_column(&self, moved: &str, before: Option<&str>) {
+        let columns = self.columns.get_untracked();
+        self.set_space_rank(moved, column_drop_rank(&columns, moved, before));
+    }
+
+    fn set_space_rank(&self, moved: &str, rank: anyhow::Result<Option<String>>) {
         if !self.ready.get_untracked() || !self.controller.command_queue.is_alive() {
             return;
         }
         let result = (|| -> anyhow::Result<_> {
-            let options = self.controller.board_space_options.get_untracked();
-            let Some(rank) = board_drop_rank(&options, moved, target, after)? else {
+            let Some(rank) = rank? else {
                 return Ok(None);
             };
             let patch = serde_json::json!({"rank": {"$op": "set", "value": rank}});
-            let event = crate::operation::ak_ops::space_update_patch(
-                &self.realm,
-                self.principal.as_ref(),
-                moved.as_str(),
-                patch,
-            )?
-            .build_sdk_event("inkson")?;
-            Ok(Some(event))
+            Ok(Some(
+                crate::operation::ak_ops::space_update_patch(
+                    &self.realm,
+                    self.principal.as_ref(),
+                    moved,
+                    patch,
+                )?
+                .build_sdk_event("inkson")?,
+            ))
         })();
         match result {
-            Ok(Some(event)) => self.controller.enqueue_operation(
-                self.app.base_url.get_untracked(),
-                self.app.token,
-                self.realm.clone(),
-                event,
-                self.security.get_untracked(),
-            ),
+            Ok(Some(event)) => {
+                submit_kanban_operation_event(
+                    self.app.clone(),
+                    self.app.base_url.get_untracked(),
+                    self.app.token,
+                    self.realm.clone(),
+                    event,
+                    self.security.get_untracked(),
+                    self.app.state_store.clone(),
+                    self.controller.board_status,
+                );
+                let revision = self.app.state_store.revision();
+                self.app.state_revision.revise(|value| *value = revision);
+            }
             Ok(None) => {}
             Err(error) => self
                 .controller
                 .board_status
                 .revise(|value| *value = error.to_string()),
         }
+    }
+
+    fn submit_board_create(
+        &self,
+        operation: crate::operation::LocalOperation,
+        security: Option<bool>,
+    ) {
+        // Publish the draft before replacing the route. A remounted Realm root
+        // must already see it when deciding whether to select an existing Board.
+        self.controller.awaiting_board_ops.revise(|ids| {
+            ids.insert(operation.local_operation_id().to_string());
+        });
+        submit_kanban_operation_event(
+            self.app.clone(),
+            self.app.base_url.get_untracked(),
+            self.app.token,
+            self.realm.clone(),
+            operation,
+            security,
+            self.app.state_store.clone(),
+            self.controller.board_status,
+        );
     }
 
     fn retry_board(&self, operation_id: crate::operation::LocalOperationId) {
@@ -562,9 +615,15 @@ impl Board {
         let Some(account) = self.app.active_account.get_untracked() else {
             return;
         };
+        let route = self.app.route.get_untracked();
         if account.authority != self.authority
             || self.app.device_id.get_untracked() != self.device.to_string()
-            || self.app.selected_realm_id.get_untracked() != self.realm
+            || route.to_view() != crate::views::AppView::Kanban
+            || route
+                .realm_id()
+                .map(str::to_owned)
+                .unwrap_or_else(|| self.app.selected_realm_id.get_untracked())
+                != self.realm
         {
             return;
         }
@@ -606,13 +665,7 @@ impl Board {
                     self.controller.board_status.revise(|value| *value = reason);
                     return;
                 }
-                self.controller.enqueue_operation(
-                    self.app.base_url.get_untracked(),
-                    self.app.token,
-                    self.realm.clone(),
-                    operation,
-                    security,
-                );
+                self.submit_board_create(operation, security);
                 self.controller
                     .board_status
                     .revise(|value| *value = "Retrying Board creation".into());
@@ -630,8 +683,6 @@ impl Board {
         let app = self.app.clone();
         let controller = self.controller;
         let state_store = app.state_store.clone();
-        let base_url = app.base_url.get_untracked();
-        let token = app.token;
         let principal_id = self.principal.to_string();
         let device_id = self.device.to_string();
         let selected_realm_id = self.realm.clone();
@@ -698,7 +749,6 @@ impl Board {
             return;
         }
         let handler = {
-            let base = base_url.clone();
             let realm = selected_realm_id.clone();
             let actor = principal_id.clone();
             let create_route_realm_id = board_route_realm_id.clone();
@@ -775,13 +825,7 @@ impl Board {
                     let next = None;
                     *value = next;
                 });
-                controller.enqueue_operation(
-                    base.clone(),
-                    token,
-                    realm.clone(),
-                    op,
-                    selected_scope_security_encrypted,
-                );
+                self.submit_board_create(op, selected_scope_security_encrypted);
                 selected_board.revise(|value| {
                     let next = None;
                     *value = next;
@@ -903,12 +947,19 @@ impl Board {
                     });
                     return;
                 };
-                let col_count = columns
-                    .get()
+                let columns = columns.get();
+                let tail = columns
                     .iter()
-                    .filter(|column| column.state == SpaceContainerLifecycleState::Active)
-                    .count();
-                let rank = format!("r{:03}", col_count + 1);
+                    .filter(|c| c.state == SpaceContainerLifecycleState::Active)
+                    .map(|c| c.rank.as_str())
+                    .max();
+                let rank = match rank_for_drop(tail, None) {
+                    Ok(rank) => rank,
+                    Err(error) => {
+                        board_status.revise(|value| *value = error.to_string());
+                        return;
+                    }
+                };
                 let op = match crate::operation::ak_ops::space_create(
                     &realm,
                     &actor,
@@ -961,6 +1012,7 @@ impl Board {
         handler(());
     }
     fn create_card(&self, column: KanbanColumn) {
+        let receipts = self.receipts.clone();
         let app = self.app.clone();
         let controller = self.controller;
         let state_store = app.state_store.clone();
@@ -1085,7 +1137,7 @@ impl Board {
                     title,
                     rank,
                 };
-                submit_kanban_card_create(
+                let Some(plan) = submit_kanban_card_create(
                     app.clone(),
                     base.clone(),
                     token,
@@ -1095,7 +1147,10 @@ impl Board {
                     selected_scope_security_encrypted,
                     state_store.clone(),
                     board_status,
-                );
+                ) else {
+                    return;
+                };
+                receipts.track(plan);
                 // Continuous-create (design/kanban-baseline.md M1):
                 // keep the composer open and clear the field so the
                 // user can add several cards without re-opening it.

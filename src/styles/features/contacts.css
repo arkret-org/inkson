@@ -1,9 +1,6 @@
 /* The contacts list and the invite flows that start from it.
  */
 .blocklist-empty { margin: 0; }
-.settings-content-column > .content-card:has(.blocklist-form) {
-  max-inline-size: 46rem;
-}
 .blocklist-form {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

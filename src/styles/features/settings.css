@@ -174,7 +174,6 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
-  max-inline-size: 52rem;
   gap: 12px;
   width: 100%;
   min-width: 0;
@@ -623,7 +622,22 @@ label.avatar-upload-button .ui-icon {
 .invite-policy-panel .invite-policy-domain-field .input { width: 100%; }
 /* Keep control geometry local to the personal settings detail pane. */
 .settings-content-column {
+  grid-template-columns: minmax(0, 1fr);
   overflow-wrap: anywhere;
+}
+.settings-page .settings-content-column > * {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  inline-size: 100%;
+}
+.settings-notification-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.settings-notification-kinds > .metric {
+  flex: 1 1 calc(50% - 6px);
+  min-inline-size: min(100%, 18rem);
 }
 .settings-content-column .field {
   min-width: 0;
@@ -656,7 +670,6 @@ label.avatar-upload-button .ui-icon {
   .settings-content-column :is(.settings-toggle, .settings-switch) { min-height: var(--control-lg); }
 }
 
-.privacy-settings { max-inline-size: 46rem; }
 .privacy-settings > .event { gap: 12px; }
 .privacy-settings .realm-preference-picker { width: min(100%, 24rem); }
 .settings-presence-editor {
@@ -704,7 +717,7 @@ label.avatar-upload-button .ui-icon {
   .settings-nav-item.active { border-color: Highlight; }
 }
 
-.settings-content-column > .settings-about { max-inline-size: 46rem; gap: 0; }
+.settings-content-column > .settings-about { gap: 0; }
 .settings-about > .settings-content-title { margin-block-end: 6px; }
 .settings-about-row {
   display: grid;

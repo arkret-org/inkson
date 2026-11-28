@@ -1632,10 +1632,10 @@ fn contacts_panel_with_header(
             stack(
                 "contacts-layout",
                 vec![
-                    crate::presentation::widgets::workspace_pane(
+                    crate::presentation::widgets::workspace_list_pane(
                         scope,
                         &context,
-                        false,
+                        "contacts",
                         stack(
                             "contacts-list-pane",
                             vec![

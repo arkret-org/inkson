@@ -304,7 +304,7 @@ pub(super) async fn refresh_session_credential_for_active_context(
             crate::runtime::session::CurrentSessionRefresh::Credential(session_credential)
         }
         Err(error) if crate::api_error::is_terminal_session_grant_refresh_error(&error) => {
-            state_store.write(|store| store.set_session_grant(None));
+            // The generation-fenced invalidator captures the rejected grant for durable cleanup.
             crate::runtime::session::CurrentSessionRefresh::LoginRequired {
                 reason: format!("session grant could not be rotated: {error}"),
             }

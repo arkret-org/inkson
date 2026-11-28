@@ -126,6 +126,7 @@ pub fn set_active_device_seed_scope(scope: Option<(&AccountId, &DeviceId)>) {
     if let Ok(mut guard) = ACTIVE_DEVICE_SEED_SCOPE.write()
         && guard.scope != normalized
     {
+        crate::outbound_store::clear_validated_queues();
         match guard.epoch.checked_add(1) {
             Some(epoch) => {
                 guard.epoch = epoch;

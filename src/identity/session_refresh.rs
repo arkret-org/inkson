@@ -708,25 +708,57 @@ fn load_session_holder(
 pub(crate) async fn provide_authenticated_session(
     station_url: &str,
 ) -> anyhow::Result<AuthenticatedSession> {
-    provide_authenticated_session_with_secure_store(
-        station_url,
-        crate::secure_key_store::default_secure_key_store("inkson"),
-    )
-    .await
+    authenticated_session(station_url, RefreshTrigger::IfDue).await
 }
 
-async fn provide_authenticated_session_with_secure_store(
+enum RefreshTrigger {
+    IfDue,
+    Unauthorized,
+}
+
+async fn authenticated_session(
     station_url: &str,
-    secure_store: Arc<dyn crate::secure_key_store::SecureKeyStore + Send + Sync>,
+    trigger: RefreshTrigger,
 ) -> anyhow::Result<AuthenticatedSession> {
+    let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
+    let generation =
+        crate::presentation::current_context().map(|app| app.services.session.generation());
     let grant = load_active_session_grant(station_url, secure_store.as_ref())?;
     let device_handle = load_session_holder(&grant, secure_store.as_ref())?;
     let runtime = session_grant_runtime();
     let provider =
         session_transport_provider(runtime.as_ref(), &grant, &device_handle, secure_store).await?;
-    let client = provider.provide().await.map_err(|error| {
-        anyhow::Error::from(error).context("provide authenticated session transport")
-    })?;
+    let on_error = |error: garth::Error| {
+        if matches!(&error, garth::Error::SessionRefreshProofRejected(_))
+            && let (Some(generation), Some(app)) =
+                (generation, crate::presentation::current_context())
+            && app.state_store.read(|store| {
+                store.session_grant().is_some_and(|live| {
+                    live.account_id == grant.account_id
+                        && live.device_id == grant.device_id
+                        && live.grant_ref == grant.grant_ref
+                })
+            })
+        {
+            app.services.session.invalidate_if_generation(
+                generation,
+                crate::api_error::localized_error_copy("error.session_expired"),
+            );
+        }
+        anyhow::Error::from(error)
+    };
+    if matches!(trigger, RefreshTrigger::Unauthorized) {
+        provider
+            .refresh_after_unauthorized()
+            .await
+            .map_err(&on_error)
+            .context("session grant refresh")?;
+    }
+    let client = provider
+        .provide()
+        .await
+        .map_err(on_error)
+        .context("provide authenticated session transport")?;
     let state = provider
         .session()
         .current_state()
@@ -740,11 +772,7 @@ async fn provide_authenticated_session_with_secure_store(
 pub(crate) async fn refresh_authenticated_session_after_unauthorized(
     station_url: &str,
 ) -> anyhow::Result<AuthenticatedSession> {
-    refresh_authenticated_session_after_unauthorized_with_secure_store(
-        station_url,
-        crate::secure_key_store::default_secure_key_store("inkson"),
-    )
-    .await
+    authenticated_session(station_url, RefreshTrigger::Unauthorized).await
 }
 
 /// One-shot joint-test scheduling fault: rotate the real issuer grant while a
@@ -785,33 +813,6 @@ pub(crate) async fn rotate_captured_transport_for_test(
         serde_json::to_string(&previous.grant_ref)?,
         serde_json::to_string(&successor.grant_ref)?,
     ))
-}
-
-async fn refresh_authenticated_session_after_unauthorized_with_secure_store(
-    station_url: &str,
-    secure_store: Arc<dyn crate::secure_key_store::SecureKeyStore + Send + Sync>,
-) -> anyhow::Result<AuthenticatedSession> {
-    let grant = load_active_session_grant(station_url, secure_store.as_ref())?;
-    let device_handle = load_session_holder(&grant, secure_store.as_ref())?;
-    let runtime = session_grant_runtime();
-    let provider =
-        session_transport_provider(runtime.as_ref(), &grant, &device_handle, secure_store).await?;
-    if let Err(error) = provider.refresh_after_unauthorized().await {
-        let error = anyhow::Error::from(error).context("session grant refresh");
-        // The generation-fenced app coordinator owns terminal cleanup.
-        return Err(error);
-    }
-    let client = provider.provide().await.map_err(|error| {
-        anyhow::Error::from(error).context("rebuild authenticated session transport")
-    })?;
-    let state = provider
-        .session()
-        .current_state()
-        .context("refreshed session provider has no grant state")?;
-    Ok(AuthenticatedSession {
-        client,
-        grant: persisted_session_grant_from_state(&state, &grant.station_url, &device_handle)?,
-    })
 }
 
 pub(crate) fn cached_authenticated_sdk_client(

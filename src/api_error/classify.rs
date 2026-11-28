@@ -210,7 +210,11 @@ pub fn is_terminal_session_grant_error(error: &anyhow::Error) -> bool {
 /// expiry handling at the call site: only a structured refresh-specific
 /// envelope is allowed to clear the persisted grant.
 pub fn is_terminal_session_grant_refresh_error(error: &anyhow::Error) -> bool {
-    if is_device_revoked_error(error) {
+    if matches!(
+        error.downcast_ref::<garth::Error>(),
+        Some(garth::Error::SessionRefreshProofRejected(_))
+    ) || is_device_revoked_error(error)
+    {
         return true;
     }
     api_error_status_and_envelope(error).is_some_and(|(status, envelope)| {

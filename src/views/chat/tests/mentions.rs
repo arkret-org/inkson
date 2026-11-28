@@ -261,10 +261,6 @@ fn direct_chat_disables_mention_ui_triggers_and_send_metadata() {
     let mentions_enabled = composer::chat_mentions_enabled(true);
     assert!(!mentions_enabled);
     assert!(
-        !composer::chat_composer_placeholder(mentions_enabled).contains('@'),
-        "direct-chat placeholder must not advertise mentions"
-    );
-    assert!(
         composer::active_composer_mention_token(mentions_enabled, "hello @").is_none(),
         "typing @ in direct chat must not activate the picker"
     );
@@ -288,10 +284,6 @@ fn direct_chat_disables_mention_ui_triggers_and_send_metadata() {
     assert!(
         composer::active_composer_mention_token(collaboration_mentions_enabled, "hello @")
             .is_some()
-    );
-    assert!(
-        composer::chat_composer_placeholder(collaboration_mentions_enabled).contains('@'),
-        "collaboration composer must keep advertising mentions"
     );
 }
 

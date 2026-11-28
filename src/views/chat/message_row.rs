@@ -362,17 +362,26 @@ fn row_surface(
                     "!",
                 ));
             } else if own && message.pending {
-                let queued = head_app
-                    .state_store
-                    .read(|store| {
-                        crate::event_submit::pending_chat_message_identities(
-                            &controller.queued_outbound_local_operation_ids.get(),
-                            &store.load(),
-                        )
-                    })
-                    .iter()
-                    .any(|id| message.matches_id_or_protocol(id));
-                parts.push(if queued {
+                let pending_state = head_app.state_store.read(|store| {
+                    let state = store.load();
+                    if state.raw_operations.iter().any(|record|
+                        record.payload.get("write_state").and_then(serde_json::Value::as_str) == Some("unconfirmed")
+                            && (message.matches_id_or_protocol(&record.operation_id)
+                                || record.payload.get("event_id").and_then(serde_json::Value::as_str)
+                                    .is_some_and(|id| message.matches_id_or_protocol(id)))) {
+                        return crate::components::WriteState::Unconfirmed;
+                    }
+                    if crate::event_submit::pending_chat_message_identities(
+                        &controller.queued_outbound_local_operation_ids.get(), &state,
+                    ).iter().any(|id| message.matches_id_or_protocol(id)) {
+                        crate::components::WriteState::Queued
+                    } else {
+                        crate::components::WriteState::Submitted
+                    }
+                });
+                parts.push(if pending_state == crate::components::WriteState::Unconfirmed {
+                    paragraph("badge message-send-status", head_app.translated(scope, "write_state.unconfirmed.label"))
+                } else if pending_state == crate::components::WriteState::Queued {
                     paragraph(
                         "message-status-icon is-queued-offline message-send-status",
                         "⏸",

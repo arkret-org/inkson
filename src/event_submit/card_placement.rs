@@ -19,49 +19,43 @@ impl EventSubmitter {
     pub(super) async fn resume_card_placements(
         &self,
         outbound: &InksonOutboundEngine,
+        create_id: Option<&arkret_sdk::EventId>,
     ) -> anyhow::Result<Vec<QueuedSubmission>> {
         let mut pending = Vec::new();
-        let mut work = outbound.store().card_placement_work().await?;
+        let mut work = outbound.store().card_placement_work(create_id).await?;
         for (create, plan, placed) in &mut work {
-            let item = match placed.as_ref() {
-                Some(item) => item.clone(),
-                None => {
-                    let event = create.primary_event();
-                    anyhow::ensure!(
-                        event.actor_id.as_account_id() == Some(self.authority()?),
-                        "card continuation changed Account"
-                    );
-                    let intent =
-                        arkret_sdk::TypedEventDraft::<arkret_sdk::event_spec::StrandMove>::new(
-                            event.scope_ref.clone(),
-                            event.actor_id.clone(),
-                            plan.payload(&create.event_id),
-                        )?
-                        .into_intent(crate::clock::now_utc())?;
-                    let candidate = match self.author_intent(&intent).await {
-                        Ok(event) => event_submission(&event)?,
-                        Err(error) => {
-                            tracing::debug!(%error, create = %create.event_id, "card placement awaits current authoring authority");
-                            continue;
-                        }
-                    };
-                    let frozen = outbound
+            if placed.is_none() {
+                let event = create.primary_event();
+                anyhow::ensure!(
+                    event.actor_id.as_account_id() == Some(self.authority()?),
+                    "card continuation changed Account"
+                );
+                let intent =
+                    arkret_sdk::TypedEventDraft::<arkret_sdk::event_spec::StrandMove>::new(
+                        event.scope_ref.clone(),
+                        event.actor_id.clone(),
+                        plan.payload(&create.event_id),
+                    )?
+                    .into_intent(crate::clock::now_utc())?;
+                let candidate = match self.author_intent(&intent).await {
+                    Ok(event) => event_submission(&event)?,
+                    Err(error) => {
+                        tracing::debug!(%error, create = %create.event_id, "card placement awaits current authoring authority");
+                        continue;
+                    }
+                };
+                *placed = Some(
+                    outbound
                         .store()
                         .freeze_card_move(&create.event_id, candidate)
-                        .await?;
-                    outbound
-                        .snapshot()
-                        .await?
-                        .items
-                        .into_iter()
-                        .find(|item| item.event_id() == &frozen.event_id)
-                        .ok_or_else(|| anyhow::anyhow!("frozen card Move is missing"))?
-                }
-            };
-            if is_unsettled(item.status) {
+                        .await?,
+                );
+            }
+            if let Some(item) = placed
+                && is_unsettled(item.status)
+            {
                 pending.push(item.submission.clone());
             }
-            *placed = Some(item);
         }
         if !work.is_empty()
             && let Some(store) = &self.state_store
@@ -150,6 +144,8 @@ fn card_placement_projection_updates(
         };
         if previous.is_some_and(|row| {
             row.get("event_id").and_then(Value::as_str) == Some(id.as_str())
+                && (item.commit().is_none()
+                    || row.get("card_display_commit").is_some_and(Value::is_object))
                 && (row.get("write_state").and_then(Value::as_str) == Some(state)
                     || row.get("write_state").and_then(Value::as_str) == Some("synced"))
         }) {
@@ -170,7 +166,12 @@ fn card_placement_projection_updates(
                 "expected_position": null,
                 "target_position": {"list_space_id": plan.list_space_id, "rank": plan.rank},
                 "body": event.payload,
+                "card_display_commit": item.commit().map(|commit| serde_json::json!({
+                    "stream_ref": commit.stream_ref,
+                    "revision": {"commit_id": commit.commit_id, "stream_position": commit.stream_position}
+                })),
                 "write_state": state,
+                "error": item.last_error,
             }),
         ));
     }
@@ -295,7 +296,7 @@ mod tests {
             .freeze_card_create(create.clone(), plan.clone())
             .await
             .unwrap();
-        assert!(store.card_placement_work().await.unwrap().is_empty());
+        assert!(store.card_placement_work(None).await.unwrap().is_empty());
         assert!(
             store
                 .freeze_card_move(&create.event_id, movement(&create, &plan, 1))
@@ -303,20 +304,50 @@ mod tests {
                 .is_err()
         );
         let store = InksonOutboundStore::for_test_path(path.clone());
+        let snapshot = store.card_test_snapshot().await.unwrap();
+        assert_eq!(snapshot.items[0].request(), &create.request);
         assert_eq!(
-            store.card_test_snapshot().await.unwrap().items[0].request(),
-            &create.request
+            snapshot.items[0].local_operation_id.as_ref(),
+            Some(&plan.local_operation_id)
+        );
+        let mut projection =
+            crate::state::LocalStateStore::with_path(directory.path().join("view.json"));
+        projection.upsert_outbound_draft(
+            &plan.local_operation_id,
+            None,
+            serde_json::json!({"write_state":"queued"}),
+        );
+        super::super::recovery::recover(&mut projection, &snapshot);
+        assert_eq!(
+            projection.load().raw_operations[0].payload["event_id"],
+            create.event_id.as_str()
         );
         settle(&store, &create.event_id, true).await;
         drop(store);
         let store = InksonOutboundStore::for_test_path(path.clone());
-        assert_eq!(store.card_placement_work().await.unwrap().len(), 1);
+        assert_eq!(store.card_placement_work(None).await.unwrap().len(), 1);
+        assert_eq!(
+            store
+                .card_placement_work(Some(&create.event_id))
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        let unrelated = EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [99; 32]);
+        assert!(
+            store
+                .card_placement_work(Some(&unrelated))
+                .await
+                .unwrap()
+                .is_empty()
+        );
         let first = movement(&create, &plan, 1);
         let frozen = store
             .freeze_card_move(&create.event_id, first.clone())
             .await
             .unwrap();
-        assert_eq!(frozen, first);
+        assert_eq!(frozen.submission, first);
         let reopened = InksonOutboundStore::for_test_path(path.clone());
         let other = movement(&create, &plan, 2);
         assert_ne!(other.event_id, first.event_id);
@@ -324,8 +355,8 @@ mod tests {
             reopened.freeze_card_move(&create.event_id, other.clone()),
             store.freeze_card_move(&create.event_id, other),
         );
-        assert_eq!(a.unwrap().request, first.request);
-        assert_eq!(b.unwrap().request, first.request);
+        assert_eq!(a.unwrap().submission.request, first.request);
+        assert_eq!(b.unwrap().submission.request, first.request);
         reopened
             .mutate_outbound(|queue| {
                 let mut snapshot = queue.snapshot();
@@ -343,7 +374,7 @@ mod tests {
             .unwrap();
         drop(reopened);
         let reopened = InksonOutboundStore::for_test_path(path);
-        let work = reopened.card_placement_work().await.unwrap();
+        let work = reopened.card_placement_work(None).await.unwrap();
         assert_eq!(work[0].2.as_ref().unwrap().request(), &first.request);
         assert_eq!(reopened.card_test_snapshot().await.unwrap().items.len(), 2);
         settle(&reopened, &first.event_id, true).await;
@@ -356,6 +387,7 @@ mod tests {
                 .freeze_card_move(&create.event_id, movement(&create, &plan, 3))
                 .await
                 .unwrap()
+                .submission
                 .request,
             first.request
         );
@@ -386,9 +418,9 @@ mod tests {
                     .freeze_card_move(&create.event_id, movement(&create, &plan, 2))
                     .await
                     .unwrap();
-                assert_eq!(retained.request, candidate.request);
+                assert_eq!(retained.submission.request, candidate.request);
                 assert_eq!(
-                    reopened.card_placement_work().await.unwrap()[0]
+                    reopened.card_placement_work(None).await.unwrap()[0]
                         .2
                         .as_ref()
                         .unwrap()
@@ -419,7 +451,7 @@ mod tests {
                 );
                 assert!(
                     InksonOutboundStore::for_test_path(path)
-                        .card_placement_work()
+                        .card_placement_work(None)
                         .await
                         .unwrap()
                         .is_empty()
@@ -444,7 +476,7 @@ mod tests {
             .await
             .unwrap();
         settle(&queue, &movement.event_id, true).await;
-        let work = queue.card_placement_work().await.unwrap();
+        let work = queue.card_placement_work(None).await.unwrap();
         let path = directory.path().join("state.json");
         let mut state = crate::state::LocalStateStore::with_path(&path);
         state.upsert_raw_operation(
@@ -480,7 +512,7 @@ mod tests {
             .await
             .unwrap();
         settle(&queue, &movement.event_id, true).await;
-        let work = queue.card_placement_work().await.unwrap();
+        let work = queue.card_placement_work(None).await.unwrap();
         let mut state =
             crate::state::LocalStateStore::with_path(directory.path().join("signed.json"));
         for (id, event) in [

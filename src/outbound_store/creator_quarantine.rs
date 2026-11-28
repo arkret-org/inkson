@@ -190,6 +190,23 @@ pub(super) fn stop_creator(
 
 /// Decode only an already-authenticated local vault. Unknown coordinates or
 /// unrelated corruption stay opaque and are never replaced by an empty store.
+fn check_owner(
+    state: &DurableOutboundState,
+    authority: Option<&arkret_sdk::AccountId>,
+) -> garth::Result<()> {
+    if let Some(owner) = authority
+        && state
+            .creator_bootstrap_records
+            .iter()
+            .any(|record| record.intent().owner_actor_id().as_account_id() != Some(owner))
+    {
+        return Err(garth::Error::Storage(
+            "creator record belongs to another account vault".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// A true result requires the caller to commit the quarantine before returning
 /// an error; it must not execute the requested queue mutation in that cut.
 pub(super) fn decode_for_recovery(
@@ -199,6 +216,14 @@ pub(super) fn decode_for_recovery(
     let Some(raw) = raw else {
         return Ok((DurableOutboundState::default(), false));
     };
+    // Healthy vaults need one validation. Only malformed snapshots require
+    // per-record reconstruction and durable quarantine.
+    if let Ok(state) = serde_json::from_str::<DurableOutboundState>(raw) {
+        check_owner(&state, authority)?;
+        if state.validate().is_ok() {
+            return Ok((state, false));
+        }
+    }
     let mut value: Value = serde_json::from_str(raw).map_err(|error| {
         garth::Error::Storage(format!("decode authenticated outbound vault: {error}"))
     })?;

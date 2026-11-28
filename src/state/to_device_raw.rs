@@ -868,6 +868,11 @@ impl LocalStateStore {
         true
     }
 
+    pub(crate) fn raw_operation_records(&mut self) -> &[RawOperationRecord] {
+        self.ensure_cached_loaded();
+        &self.cached.raw_operations
+    }
+
     /// Receipt watermark for a holder-local card display overlay. A submit
     /// receipt does not mean the product current view has reached this commit.
     pub(crate) fn record_card_display_commit(
@@ -1011,7 +1016,11 @@ fn update_operation_write_state_payload(
     };
     // Holder-local write metadata never enters a signed Event row: any extra
     // member makes it fail closed Event verification.
-    if raw_payload_is_signed_event(payload) {
+    if raw_payload_is_signed_event(payload)
+        || (event_id.is_none()
+            && payload.get("event_id").is_some_and(Value::is_string)
+            && matches!(write_state, "failed" | "dropped" | "cancelled" | "rejected"))
+    {
         return false;
     }
     payload.insert(

@@ -391,5 +391,3 @@
 }
 
 .composer-send-scope { font-weight: 600; }
-.composer-scope-details > .sapid-collapsible-trigger { font: inherit; font-size: 12px; color: var(--text-2); background: none; border: 0; padding: 2px 0; cursor: pointer; }
-.composer-scope-details .mono { overflow-wrap: anywhere; font-size: 12px; }

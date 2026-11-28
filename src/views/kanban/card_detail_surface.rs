@@ -913,7 +913,7 @@ fn detail_contents(scope: &Scope, detail: Detail, card: KanbanCard) -> View {
                 (
                     c.card_detail_actions_open.get(),
                     c.editing_card_detail.get()
-                        && c.card_edit_scope.get() == CardEditScope::Summary,
+                        && c.card_edit_scope.get() == CardEditScope::Metadata,
                 )
             }),
             move |scope, (open, editing)| {
@@ -962,7 +962,7 @@ fn detail_contents(scope: &Scope, detail: Detail, card: KanbanCard) -> View {
                     "common.edit",
                     "secondary card-detail-action-menu-item",
                     ready,
-                    move || edit.begin(CardEditScope::Summary, None),
+                    move || edit.begin(CardEditScope::Metadata, None),
                 )];
                 if let Some(card) = c.selected_card.get_untracked()
                     && matches!(
@@ -1006,7 +1006,7 @@ fn detail_contents(scope: &Scope, detail: Detail, card: KanbanCard) -> View {
             scope.bond(move || {
                 let editing = c.editing_card_detail.get();
                 let kind = c.card_edit_scope.get();
-                let card = if editing && kind == CardEditScope::Summary {
+                let card = if editing && matches!(kind, CardEditScope::Summary | CardEditScope::Metadata) {
                     None
                 } else {
                     displayed.get()
@@ -1015,9 +1015,20 @@ fn detail_contents(scope: &Scope, detail: Detail, card: KanbanCard) -> View {
             }),
             move |scope, (editing, kind, current)| {
                 let card = current.unwrap_or_else(|| card.clone());
-                if editing && kind == CardEditScope::Summary {
+                if editing && matches!(kind, CardEditScope::Summary | CardEditScope::Metadata) {
                     let save = detail.clone();
                     let cancel = detail.clone();
+                    if kind == CardEditScope::Summary {
+                        return stack(
+                            "workflow-form card-detail-summary-editor",
+                            vec![
+                                field(scope, detail.app.clone(), "card-detail-summary-input", "kanban.ui.summary",
+                                    c.card_edit_description, true, true, move |next| c.card_edit_description.revise(|v| *v = next)),
+                                edit_actions(scope, detail.app.clone(), c.card_detail_edit_status, detail.save_ready(scope),
+                                    move || save.save(), move || cancel.cancel()),
+                            ],
+                        );
+                    }
                     stack(
                         "workflow-form card-detail-section card-detail-edit-form",
                         vec![
@@ -1027,7 +1038,7 @@ fn detail_contents(scope: &Scope, detail: Detail, card: KanbanCard) -> View {
                                     "card-detail-section-title",
                                     vec![
                                         crate::components::ui_icon("file"),
-                                        plain(detail.app.translated(scope, "kanban.ui.summary")),
+                                        plain(detail.app.translated(scope, "common.edit")),
                                     ],
                                 )],
                             ),
@@ -2093,7 +2104,7 @@ fn details_fields(
             "kanban.ui.add_labels",
             "btn ghost card-detail-mini-action",
             card_detail_edit_ready(&card),
-            move || edit.begin(CardEditScope::Summary, None),
+            move || edit.begin(CardEditScope::Metadata, None),
         ));
     }
     let access = vec![

@@ -1300,7 +1300,7 @@ pub(super) fn send_plaintext_message(
                 }
                 {
                     let next_value = if resp.status == garth::SendQueueStatus::Committed {
-                        "Message sent".to_owned()
+                        String::new()
                     } else {
                         "Message queued; waiting for server confirmation".to_owned()
                     };
@@ -2211,7 +2211,7 @@ pub(super) fn send_encrypted_message(
             }
             {
                 let next_value = if resp_status == garth::SendQueueStatus::Committed {
-                    "Encrypted message sent".to_owned()
+                    String::new()
                 } else {
                     "Encrypted message queued; waiting for server confirmation".to_owned()
                 };

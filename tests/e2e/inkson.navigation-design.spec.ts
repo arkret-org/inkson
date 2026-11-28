@@ -22,6 +22,56 @@ test('settings rows stay readable and the sidebar scrolls at the pane edge', asy
   expect(await heading.boundingBox()).toEqual(headingBox);
 });
 
+test('Settings sections use the detail pane width and notification switches reflow', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.route('**/_arkret/self/consent/results', route => route.fulfill({ json: { consents: [] } }));
+  await page.setViewportSize({ width: 1500, height: 900 });
+  await gotoAndDismissRecovery(page, '/settings/privacy');
+  const links = page.locator('.settings-nav-list a');
+  const destinations = await links.evaluateAll(items => items.map(item => item.getAttribute('href')!));
+  expect(destinations).toContain('/settings/blocklist');
+  const column = page.locator('.settings-content-column');
+  // Pairing and MIMI have detail pages reachable outside the settings menu.
+  for (const href of [...destinations, '/settings/devices/pair', '/settings/mimi']) {
+    if (destinations.includes(href)) {
+      await links.and(page.locator(`[href="${href}"]`)).click();
+    } else {
+      await gotoAndDismissRecovery(page, href);
+    }
+    await expect(page).toHaveURL(new RegExp(href + '$'));
+    await expect(column).toBeVisible();
+    const widths = await column.evaluate(el => {
+      const css = getComputedStyle(el);
+      const width = el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+      return Array.from(el.children).filter(child => child.getBoundingClientRect().height > 0)
+        .map(child => Math.abs(child.getBoundingClientRect().width - width));
+    });
+    expect(widths.length, href).toBeGreaterThan(0);
+    for (const difference of widths) expect(difference, href).toBeLessThanOrEqual(1);
+  }
+  await page.locator('.settings-nav-list [href="/settings/notifications"]').click();
+  const cards = page.locator('.settings-notification-kinds > .metric');
+  await expect(cards).toHaveCount(4);
+  for (const [width, columns] of [[1500, 2], [1100, 2], [980, 1], [390, 1], [320, 1]]) {
+    await page.setViewportSize({ width, height: 780 });
+    await expect(cards.first()).toBeVisible();
+    const boxes = await cards.evaluateAll(items => items.map(item => {
+      const rect = item.getBoundingClientRect();
+      return { x: rect.x, right: rect.right, y: rect.y, overflow: item.scrollWidth - item.clientWidth };
+    }));
+    expect(new Set(boxes.map(box => box.x)).size, String(width)).toBe(columns);
+    expect(new Set(boxes.map(box => box.y)).size, String(width)).toBe(4 / columns);
+    for (const box of boxes) {
+      expect(box.right).toBeLessThanOrEqual(width);
+      expect(box.overflow).toBeLessThanOrEqual(1);
+    }
+    await expect(cards.getByRole('switch')).toHaveCount(4);
+    if (width === 1500 || width === 320) {
+      await page.screenshot({ animations: 'disabled', path: test.info().outputPath(`notification-defaults-${width}.png`) });
+    }
+  }
+});
+
 test('one theme selector follows system appearance and translates in place on narrow screens', async ({ page }, info) => {
   await page.setViewportSize({ width: 320, height: 720 });
   await page.emulateMedia({ colorScheme: 'dark' });
@@ -36,12 +86,12 @@ test('one theme selector follows system appearance and translates in place on na
   await expect(page.getByRole('radio', { name: '跟随系统', exact: true })).toBeChecked();
   await expect(page.getByRole('radiogroup', { name: '主题' }).getByText('深色', { exact: true })).toBeVisible();
   await expect(page.locator('.theme-effective-description')).toContainText('浅色');
-  await expect(page.locator('.rail-link:visible .rail-label')).toHaveCount(4);
-  const shortcuts = page.locator('.topbar-shortcuts');
-  const search = page.locator('.topbar .command-palette-trigger');
-  const notifications = page.locator('.topbar-notifications-link');
-  await expect(shortcuts).toBeHidden();
-  await expect(search).toBeHidden();
+  await expect(page.locator('a.rail-link:not(.rail-brand):not(.rail-account):visible .rail-label:visible')).toHaveCount(4);
+  const shortcuts = page.locator('.rail-shortcuts');
+  const search = page.locator('.navigation-rail .command-palette-trigger');
+  const notifications = page.locator('.rail-notifications');
+  await expect(shortcuts).toBeInViewport();
+  await expect(search).toBeInViewport();
   await expect(notifications).toBeInViewport();
   await expect(page.locator('.topbar .theme-switcher, .theme-toggle-button')).toHaveCount(0);
   await expect(page.locator('.topbar-context-title')).toBeVisible();
@@ -56,8 +106,8 @@ test('one theme selector follows system appearance and translates in place on na
   await expect(search).toBeVisible();
   await expect(shortcuts).toBeVisible();
   await page.setViewportSize({ width: 860, height: 720 });
-  await expect(search).toBeHidden();
-  await expect(shortcuts).toBeHidden();
+  await expect(search).toBeInViewport();
+  await expect(shortcuts).toBeInViewport();
   await expect(notifications).toBeInViewport();
 });
 
@@ -148,6 +198,39 @@ test('contacts distinguish loading, failure, first use and filtered results in t
   await page.screenshot({ path: info.outputPath('contacts-first-use.png') });
   await list.locator('.contacts-empty-add-button').click();
   await expect(page.locator('.add-contact-modal')).toBeVisible();
+});
+
+test('shortcut help and command search close from their top row', async ({ page }) => {
+  await gotoAndDismissRecovery(page, '/settings/notifications');
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: 720 });
+    await page.locator('.rail-shortcuts').click();
+    const help = page.locator('.shortcut-help-card');
+    const dismiss = help.getByRole('button', { name: 'Close', exact: true });
+    await expect(dismiss.locator('.ui-icon')).toBeVisible();
+    await expect(help).not.toContainText('shortcuts.dismiss');
+    await dismiss.click();
+    await expect(help).toBeHidden();
+
+    await page.locator('.command-palette-trigger').click();
+    const palette = page.getByRole('dialog', { name: 'Command palette' });
+    const input = palette.getByRole('combobox');
+    await expect(input).toBeFocused();
+    await input.fill('Contacts');
+    const close = palette.getByRole('button', { name: 'Close commands' });
+    const box = (await close.boundingBox())!;
+    const search = (await input.boundingBox())!;
+    expect(box.x).toBeGreaterThan(search.x + search.width);
+    expect(box.y + box.height / 2).toBeCloseTo(search.y + search.height / 2, 0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    await close.screenshot({ path: test.info().outputPath(`command-close-${width}.png`) });
+    await close.click();
+    await expect(palette).toBeHidden();
+    await page.keyboard.press('Control+k');
+    await expect(input).toHaveValue('');
+    await page.keyboard.press('Escape');
+    await expect(palette).toBeHidden();
+  }
 });
 
 test('global search focuses on its shortcut and leaves focus alone on reload', async ({ page }) => {

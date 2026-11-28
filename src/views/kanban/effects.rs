@@ -290,7 +290,7 @@ pub(super) fn mount_effects(
                 // the pending surface (title + creating state) can show instead of
                 // snapping back to the previous Board.
                 if selected_board.get_untracked().is_none()
-                    && pending_board_creates_from_ops(&raw_operations, &realm).is_empty()
+                    && pending_board_creates_from_ops(&operations, &realm).is_empty()
                     && let Some(first) = options.first()
                 {
                     selected_board.revise(|value| {
@@ -325,24 +325,6 @@ pub(super) fn mount_effects(
                         operation,
                         scope_security_encrypted,
                     } => {
-                        // Remember this create before starting the detached submit.
-                        // A local Coland can accept the Event before Dioxus gets a
-                        // render pass that observes the queued op-log row. Without
-                        // this producer-side marker, that fast queued -> accepted
-                        // transition is indistinguishable from a cold-start row and
-                        // the canonical Board route is never installed.
-                        if *operation.kind() == arkret_sdk::EventKind::SpaceCreate
-                            && operation
-                                .typed_payload::<arkret_wire::event_spec::SpaceCreate>()
-                                .is_ok_and(|payload| {
-                                    payload.object.kind == "board"
-                                        && payload.object.realm_id.as_str() == realm_id
-                                })
-                        {
-                            awaiting_board_ops.revise(|value| {
-                                value.insert(operation.local_operation_id().to_string())
-                            });
-                        }
                         submit_kanban_operation_event(
                             app.clone(),
                             base_url,

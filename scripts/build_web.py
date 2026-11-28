@@ -51,6 +51,9 @@ def main():
     args = parser.parse_args()
     if args.release and args.profile:
         parser.error("choose either --release or --profile")
+    # Exercise the normal crypto and queue paths at the development optimization level.
+    if not args.release and args.profile is None:
+        args.profile = "wasm-dev"
     require_registry_alignment()
     if "web" not in {feature.strip() for feature in args.features.split(",")} :
         parser.error("The browser bundle requires the web feature")

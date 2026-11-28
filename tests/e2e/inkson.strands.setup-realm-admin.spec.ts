@@ -182,7 +182,9 @@ test("setup, onboarding, and Board entry works", async ({ page }) => {
   await expect(page).toHaveURL(/\/$/);
   await expect(page.locator(".shell.app")).toBeVisible();
 
-  await page.getByRole("navigation", { name: "Main navigation", exact: true }).getByRole("link", { name: "New Realm", exact: true }).click();
+  await page.locator(".rail-realms").click();
+  await page.locator(".realm-list-actions .sapid-menu-trigger").click();
+  await page.getByRole("menuitem", { name: "New Realm", exact: true }).click();
   const setupPanel = byClass(page, "setup-panel");
   await expect(setupPanel).toBeVisible();
   await dismissRecoveryMissingModal(page);
