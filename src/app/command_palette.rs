@@ -1,14 +1,35 @@
 use super::*;
 
-pub(super) fn palette_destinations() -> Vec<(&'static str, &'static str, Route)> {
+// Keep routine navigation here; setup, recovery and moderation stay in their
+// owning flows. Settings shortcuts form a separate group below the workspaces.
+pub(super) fn palette_destinations() -> Vec<(&'static str, &'static str, &'static str, Route)> {
     vec![
         (
+            "destinations",
             "route.dashboard",
             "home overview recent activity",
             Route::Dashboard,
         ),
-        ("route.contacts", "contacts people", Route::Contacts),
         (
+            "destinations",
+            "nav.realms",
+            "realms workspaces projects",
+            Route::RealmsManage,
+        ),
+        (
+            "destinations",
+            "nav.private_chats",
+            "private chats direct messages conversations",
+            Route::PrivateChats,
+        ),
+        (
+            "destinations",
+            "route.contacts",
+            "contacts people",
+            Route::Contacts,
+        ),
+        (
+            "destinations",
             "settings.section.agents",
             "agents bots",
             Route::SettingsSection {
@@ -17,53 +38,30 @@ pub(super) fn palette_destinations() -> Vec<(&'static str, &'static str, Route)>
             },
         ),
         (
+            "destinations",
             "route.notifications",
             "notifications inbox mentions approvals",
             Route::Notifications,
         ),
         (
+            "destinations",
             "search.title",
             "search messages across realms",
             Route::Search,
         ),
         (
-            "nav.directory",
-            "directory search realms orgs actors",
-            Route::Directory,
-        ),
-        (
-            "route.onboarding",
-            "onboarding DID handle device recovery",
-            Route::Onboarding,
-        ),
-        (
+            "settings",
             "route.settings",
             "settings account encryption push server",
             Route::Settings,
         ),
         (
+            "settings",
             "route.settings.theme",
             "appearance theme light dark system locale language",
             Route::SettingsSection {
                 section: "theme".into(),
                 filter: String::new(),
-            },
-        ),
-        (
-            "route.recovery",
-            "recovery key 24 words",
-            Route::SettingsRecovery,
-        ),
-        (
-            "route.quarantine",
-            "quarantine review held invites admin",
-            Route::Quarantine,
-        ),
-        (
-            "route.setup_realms",
-            "new realm create security boundary",
-            Route::SetupSection {
-                section: "realms".into(),
             },
         ),
     ]
@@ -119,55 +117,54 @@ pub(super) fn command_palette(
         move || {
             let query = ui.search_query.get();
             let _ = context.locale.get();
+            let _ = context.state_revision.get();
             let mut actions = Vec::new();
             let mut targets = std::collections::BTreeMap::new();
-            if !query.trim().is_empty() {
-                actions.push(
-                    sapid::command_action("search-directory", context.tr("route.directory"))
-                        .description(query.chars().take(256).collect::<String>())
-                        .group("search"),
-                );
-                targets.insert("search-directory".to_owned(), Route::Directory);
-            }
-            for (index, node) in context
-                .realm_tree_nodes
-                .get()
+            let navigation = super::sidebar::navigation_model(&context, &context.route.get(), "");
+            for (index, row) in navigation
+                .manage_realm_rows
                 .into_iter()
                 .enumerate()
-                .filter(|(_, node)| palette_filter(&query, &format!("{} {}", node.title, node.id)))
+                .filter(|(_, row)| {
+                    palette_filter(
+                        &query,
+                        &format!("{} {} {}", row.display_name, row.title, row.realm_id),
+                    )
+                })
                 .take(10)
             {
                 let key = format!("realm-{index}");
                 actions.push(
                     sapid::command_action(
                         key.clone(),
-                        node.title.chars().take(64).collect::<String>(),
+                        row.display_name.chars().take(64).collect::<String>(),
                     )
-                    .description(short_protocol_id(&node.id))
                     .group("realms"),
                 );
                 targets.insert(
                     key,
                     Route::Realm {
-                        realm_id: node.projection_realm_id().to_owned(),
+                        realm_id: row.realm_id,
                     },
                 );
             }
-            for (index, (key, keywords, route)) in palette_destinations().into_iter().enumerate() {
+            for (index, (group, key, keywords, route)) in
+                palette_destinations().into_iter().enumerate()
+            {
                 let label = context.tr(key);
                 if !palette_filter(&query, &format!("{label} {keywords}")) {
                     continue;
                 }
                 let key = format!("destination-{index}");
-                actions.push(sapid::command_action(key.clone(), label).group("destinations"));
+                actions.push(sapid::command_action(key.clone(), label).group(group));
                 targets.insert(key, route);
             }
             let results = sapid::CommandResults {
                 actions,
                 groups: vec![
-                    sapid::command_group("search", context.tr("route.directory")),
-                    sapid::command_group("realms", context.tr("command_palette.realms")),
                     sapid::command_group("destinations", context.tr("command_palette.jump_to")),
+                    sapid::command_group("realms", context.tr("command_palette.realms")),
+                    sapid::command_group("settings", context.tr("nav.settings")),
                 ],
             };
             (sapid::CommandResponse { query, results }, targets)

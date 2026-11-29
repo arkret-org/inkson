@@ -85,7 +85,7 @@ fn exercise(app: App) {
     app.dispatch(trigger, Event::Activate).unwrap();
     app.flush().unwrap();
     let input = class(&app, "sapid-command-search");
-    change(&app, input, "demo");
+    change(&app, input, "private chats");
     app.dispatch(
         input,
         Event::Choice {
@@ -95,7 +95,7 @@ fn exercise(app: App) {
     )
     .unwrap();
     app.flush().unwrap();
-    assert_eq!(context.route.get_untracked(), Route::Directory);
+    assert_eq!(context.route.get_untracked(), Route::PrivateChats);
     assert!(!ui.search_open.get_untracked());
     assert!(ui.search_query.get_untracked().is_empty());
     app.dispatch(trigger, Event::Activate).unwrap();
@@ -112,12 +112,142 @@ fn exercise(app: App) {
     app.flush().unwrap();
     assert!(!ui.search_open.get_untracked());
     assert!(ui.search_query.get_untracked().is_empty());
-    assert_eq!(context.route.get_untracked(), Route::Directory);
+    assert_eq!(context.route.get_untracked(), Route::PrivateChats);
 }
 
 #[test]
-fn real_sapid_query_commits_directory_and_escape_clears_without_extra_navigation() {
+fn real_sapid_query_commits_private_chats_and_escape_clears_without_extra_navigation() {
     exercise(App::memory());
+}
+
+fn option_labels(app: &App) -> Vec<String> {
+    nodes(app)
+        .into_iter()
+        .filter_map(|id| {
+            let tree = app.tree();
+            let view = tree.node(id).unwrap().descriptor.view();
+            if view
+                .classes
+                .iter()
+                .any(|class| class == "sapid-command-option")
+                && let Props::Button(button) = &view.props
+            {
+                return Some(button.label.clone());
+            }
+            None
+        })
+        .collect()
+}
+
+#[test]
+fn deferred_and_contextual_flows_are_absent_even_when_searched() {
+    let (app, context, ui, _directory) = mount(App::memory());
+    ui.search_open.revise(|value| *value = true);
+    app.flush().unwrap();
+    let input = class(&app, "sapid-command-search");
+    for query in [
+        "directory",
+        "onboarding",
+        "recovery key",
+        "quarantine",
+        "new realm",
+    ] {
+        change(&app, input, query);
+        assert!(
+            option_labels(&app).is_empty(),
+            "unexpected result for {query}"
+        );
+        app.dispatch(
+            input,
+            Event::Choice {
+                from: input,
+                command: ChoiceCommand::Commit,
+            },
+        )
+        .unwrap();
+        app.flush().unwrap();
+        assert_eq!(context.route.get_untracked(), Route::Dashboard);
+        assert!(ui.search_open.get_untracked());
+    }
+    change(&app, input, "search messages");
+    app.dispatch(
+        input,
+        Event::Choice {
+            from: input,
+            command: ChoiceCommand::Commit,
+        },
+    )
+    .unwrap();
+    app.flush().unwrap();
+    assert_eq!(context.route.get_untracked(), Route::Search);
+}
+
+#[test]
+fn realm_results_follow_sidebar_names_and_exclude_spaces_and_direct_realms() {
+    let (app, context, ui, _directory) = mount(App::memory());
+    let realm_id = "ak:realm:AZQnaSleDidYaYIvfwYy3au5gnd_DSinxyUHEl7ewtxk";
+    let node = RealmTreeNode {
+        id: realm_id.into(),
+        title: "Engineering".into(),
+        description: None,
+        tags: Default::default(),
+        public: false,
+        category: None,
+        direct_conversation: false,
+        parent_space_id: None,
+        child_space_ids: Vec::new(),
+        kind: crate::models::RealmTreeNodeKind::Realm,
+        realm_id: realm_id.into(),
+    };
+    let mut space = node.clone();
+    space.id = "ak:space:design".into();
+    space.title = "Design space".into();
+    space.kind = crate::models::RealmTreeNodeKind::Space;
+    let mut direct = node.clone();
+    direct.id = "ak:realm:AVFSR4O2uTcP6zGsyewp0OdaGeDZBXQAUZ9VIEKLSXYo".into();
+    direct.realm_id = direct.id.clone();
+    direct.title = "Direct conversation".into();
+    direct.direct_conversation = true;
+    context
+        .realm_tree_nodes
+        .revise(|nodes| *nodes = vec![node, space, direct]);
+    let mut remark = crate::account_data::RealmRemark::new(
+        arkret_sdk::RealmId::new(realm_id.to_owned()).unwrap(),
+        chrono::Utc::now(),
+    );
+    remark.local_name = "My team".into();
+    context
+        .state_store
+        .write(|store| store.set_realm_remark(realm_id.to_owned(), remark));
+    context.state_revision.revise(|revision| *revision += 1);
+    ui.search_open.revise(|value| *value = true);
+    app.flush().unwrap();
+    let labels = option_labels(&app);
+    assert!(labels.contains(&"My team".to_owned()));
+    assert!(!labels.iter().any(|label| label.contains("ak:realm:")
+        || label.contains("Design space")
+        || label.contains("Direct conversation")));
+    let input = class(&app, "sapid-command-search");
+    for query in ["Engineering", "my TEAM", realm_id] {
+        change(&app, input, query);
+        assert_eq!(option_labels(&app), vec!["My team"]);
+    }
+    app.dispatch(
+        input,
+        Event::Choice {
+            from: input,
+            command: ChoiceCommand::Commit,
+        },
+    )
+    .unwrap();
+    app.flush().unwrap();
+    assert_eq!(
+        context.route.get_untracked(),
+        Route::Realm {
+            realm_id: realm_id.into()
+        }
+    );
+    assert_eq!(context.selected_realm_id.get_untracked(), realm_id);
 }
 
 #[test]
