@@ -392,7 +392,7 @@ pub fn english_translations() -> TranslationDict {
     dict.set("nav.notifications", "Notifications");
     dict.set("nav.settings", "Settings");
     dict.set("nav.collaboration", "Collaboration");
-    dict.set("nav.private_chats", "Direct Chats");
+    dict.set("nav.private_chats", "Chats");
     dict.set("direct.new_chat", "New direct chat");
     dict.set("direct.search_chats", "Search direct chats");
     dict.set("direct.choose_chat", "Select a chat to view its messages.");
@@ -419,7 +419,7 @@ pub fn english_translations() -> TranslationDict {
     // Terminology humanised: Capabilities → App authorizations, Blocked actors → Block list,
     // Consent → Invites & consent, Diagnostics → Release status.
     dict.set("settings.section.account", "Account information");
-    dict.set("settings.section.agents", "My Agents");
+    dict.set("settings.section.agents", "Agents");
     dict.set("settings.section.server", "Server information");
     dict.set("settings.section.devices", "Devices & sessions");
     dict.set("settings.section.storage", "Data & sync");

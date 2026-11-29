@@ -279,7 +279,7 @@ for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 844 });
     await dismissBlockingRecoveryModal(page);
     const rail = page.locator(".navigation-rail");
-    const entry = rail.getByRole("link", { name: "Direct Chats", exact: true });
+    const entry = rail.getByRole("link", { name: "Chats", exact: true });
     await expect(rail.locator(".rail-realms + .rail-private-chats")).toHaveCount(1);
     await entry.click();
     await expect(entry).toHaveAttribute("aria-current", "page");

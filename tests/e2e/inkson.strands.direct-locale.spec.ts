@@ -52,7 +52,7 @@ test("Direct structure local controls preserve action values and refuse writes w
     // this fixture has no complete typed Current or restorable MLS state.
     await gotoAndDismissRecovery(page, "/contacts/manage");
     const shell = page.locator(".shell.app");
-    await shell.getByRole("link", { name: language === "zh" ? "私聊" : "Direct Chats", exact: true }).click();
+    await shell.getByRole("link", { name: language === "zh" ? "私聊" : "Chats", exact: true }).click();
     const bobRow = byClass(shell, "direct-conversation-row").filter({ hasText: bobIdentity });
     await expect(bobRow).toHaveAccessibleDescription(bobIdentity);
     await bobRow.click();

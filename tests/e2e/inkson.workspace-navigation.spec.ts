@@ -99,6 +99,7 @@ for (const viewport of [{ width: 1440, height: 960 }, { width: 390, height: 844 
         const box = (await target.boundingBox())!;
         expect(box.x).toBeGreaterThanOrEqual(previousRight);
         expect(box.y).toBe(avatarBox.y);
+        expect(Math.abs(box.width - avatarBox.width)).toBeLessThanOrEqual(1);
         expect(box.width).toBeGreaterThanOrEqual(44);
         expect(box.height).toBeGreaterThanOrEqual(44);
         const labelRect = await target.locator(".rail-label").evaluate(label => {
@@ -169,7 +170,7 @@ for (const viewport of [{ width: 1440, height: 960 }, { width: 390, height: 844 
       await byClass(page, "agent-admin-create-open-button").click();
       await expect(backToList).toBeInViewport();
       await expect(page.locator(".workspace-pane-detail .workspace-detail-content")).toHaveCSS("animation-name", "workspace-detail-enter");
-      await expect(page.locator(".topbar-context-title")).toHaveText("My Agents");
+      await expect(page.locator(".topbar-context-title")).toHaveText("Agents");
       await backToList.click();
       await expect(byClass(page, "agent-admin-list-pane")).toBeVisible();
     }

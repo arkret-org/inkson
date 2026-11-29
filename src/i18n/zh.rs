@@ -687,7 +687,7 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("settings.unregister_push", "注销推送");
     // Settings navigation - section labels (design/settings-ia-reorg.md 3.1).
     dict.set("settings.section.account", "账号信息");
-    dict.set("settings.section.agents", "我的智能体");
+    dict.set("settings.section.agents", "智能体");
     dict.set("settings.section.server", "服务器信息");
     dict.set("settings.section.devices", "设备与会话");
     dict.set("settings.section.storage", "数据与同步");
