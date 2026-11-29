@@ -1,13 +1,15 @@
 //! Pointer sorting for a retained list of navigation entries.
-use super::View;
-use super::realm_navigation::NavigationEntry;
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
 use glory::prelude::Widget;
 use glory::render::{DragPhase, Event, EventKind, NodeId, Query, QueryValue, Rect};
 use glory::style::{Length, Position, Style};
 use glory::{Cage, Scope};
-use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
-use std::rc::Rc;
+
+use super::View;
+use super::realm_navigation::NavigationEntry;
 
 #[derive(Clone, PartialEq)]
 struct Drag {
@@ -163,6 +165,7 @@ impl SortRows {
 pub(crate) fn reorder_list(
     scope: &Scope,
     entries: glory::Bond<Vec<NavigationEntry>>,
+    enabled: glory::Bond<std::collections::BTreeSet<String>>,
     on_move: impl Fn(&str, &str, bool) + 'static,
 ) -> View {
     let rows = Rc::new(SortRows {
@@ -196,6 +199,8 @@ pub(crate) fn reorder_list(
                         let weak = scope.downgrade();
                         let drag = rows.clone();
                         let label = row.value;
+                        let enabled_id = id.clone();
+                        let enabled_class_id = id.clone();
                         glory::ui::view()
                             .class(scope.bond(move || {
                                 if moving.get().is_some_and(|drag| drag.id == class_id) {
@@ -209,7 +214,14 @@ pub(crate) fn reorder_list(
                             .fill(vec![
                                 Box::new(
                                     glory::ui::view()
-                                        .class("realm-order-grip")
+                                        .class(scope.bond(move || {
+                                            if enabled.get().contains(&enabled_class_id) {
+                                                "realm-order-grip"
+                                            } else {
+                                                "realm-order-grip is-disabled"
+                                            }
+                                            .to_owned()
+                                        }))
                                         .name(scope.bond(move || {
                                             format!(
                                                 "{} {}",
@@ -225,7 +237,16 @@ pub(crate) fn reorder_list(
                                         })))
                                         .fill(crate::components::ui_icon("grip-vertical"))
                                         .on(EventKind::Drag, move |event| {
-                                            if let Some(scope) = weak.upgrade() {
+                                            if (enabled.get_untracked().contains(&enabled_id)
+                                                || matches!(
+                                                    event,
+                                                    Event::Drag {
+                                                        phase: DragPhase::Drop | DragPhase::Cancel,
+                                                        ..
+                                                    }
+                                                ))
+                                                && let Some(scope) = weak.upgrade()
+                                            {
                                                 drag.event(&scope, &id, event);
                                             }
                                         }),

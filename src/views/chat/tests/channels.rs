@@ -74,3 +74,40 @@ fn channel_restore_is_isolated_to_selected_realm() {
     }
     assert!(channels_from_current_view(None, CHANNEL_REALM).is_empty());
 }
+
+#[test]
+fn chat_discovery_resolves_primary_instead_of_exposing_card_discussion() {
+    let mut current = current_strand(CHANNEL_REALM, "Card with a discussion", false);
+    let arkret_wire::CurrentState::Value { value, .. } = &mut current;
+    value["tracks"] = json!({
+        "synthesis": {"is_primary": true, "profile": "kanban_card"},
+        "discussion": {"profile": "discussion"}
+    });
+    assert!(channels_from_current_view(Some(&view(CHANNEL_REALM, vec![current.clone()])), CHANNEL_REALM).is_empty());
+
+    // A default synthesis track still wins when no explicit primary is given.
+    let arkret_wire::CurrentState::Value { value, .. } = &mut current;
+    value["tracks"]["synthesis"].as_object_mut().unwrap().remove("is_primary");
+    assert!(channels_from_current_view(Some(&view(CHANNEL_REALM, vec![current.clone()])), CHANNEL_REALM).is_empty());
+
+    // An explicit conversion preserves both surfaces while changing discovery.
+    let arkret_wire::CurrentState::Value { value, .. } = &mut current;
+    value["tracks"]["discussion"]["is_primary"] = json!(true);
+    assert_eq!(channels_from_current_view(Some(&view(CHANNEL_REALM, vec![current.clone()])), CHANNEL_REALM).len(), 1);
+    let arkret_wire::CurrentState::Value { value, .. } = &mut current;
+    value["state"] = json!("archived");
+    assert!(channels_from_current_view(Some(&view(CHANNEL_REALM, vec![current])), CHANNEL_REALM).is_empty());
+}
+
+#[test]
+fn disabled_or_ambiguous_primary_never_discovers_a_chat() {
+    for tracks in [
+        json!({"discussion": {"is_primary":true,"enabled":false}}),
+        json!({"discussion": {"is_primary":true},"synthesis":{"is_primary":true}}),
+    ] {
+        let mut current = current_strand(CHANNEL_REALM, "Not a Chat", false);
+        let arkret_wire::CurrentState::Value { value, .. } = &mut current;
+        value["tracks"] = tracks;
+        assert!(channels_from_current_view(Some(&view(CHANNEL_REALM, vec![current])), CHANNEL_REALM).is_empty());
+    }
+}

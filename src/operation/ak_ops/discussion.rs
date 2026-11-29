@@ -1,8 +1,6 @@
 //! Discussion Strand builders.
 
-use super::{
-    TypedOperationBuilder, strand_create_operation, trim_realm_id,
-};
+use super::{TypedOperationBuilder, strand_create_operation, trim_realm_id};
 
 /// Build a canonical `ak.strand.create` discussion operation with the full
 /// typed Strand payload expected by the current reducers.
@@ -18,10 +16,8 @@ use super::{
 /// `metadata.summary`. The Strand object schema is closed, so writing them
 /// onto the serialized payload instead would put non-spec members on the wire.
 ///
-/// Ordering is deliberately absent. `strand.schema.json#/$defs/metadata_fields`
-/// forbids `rank` there, and Strand carries no top-level rank: placement is
-/// owned by the position component that `ak.strand.move` / `ak.strand.reorder`
-/// write, so a create-time copy would be a second, unread source of truth.
+/// Optional `chat_rank` is only a flat Chat navigation default. Board placement
+/// remains exclusively owned by `ak.strand.move` / `ak.strand.reorder`.
 pub fn discussion_strand_create(
     realm_id: &str,
     actor: &str,
@@ -29,6 +25,7 @@ pub fn discussion_strand_create(
     category: &str,
     summary: Option<&str>,
     with_synthesis: bool,
+    chat_rank: Option<String>,
 ) -> anyhow::Result<TypedOperationBuilder> {
     let typed_realm_id = arkret_sdk::RealmId::new(trim_realm_id(realm_id))
         .map_err(|e| anyhow::anyhow!("invalid realm_id: {e:?}"))?;
@@ -42,12 +39,11 @@ pub fn discussion_strand_create(
         .with_metadata_field("category", serde_json::json!(category))
         .with_metadata_field("has_synthesis", serde_json::json!(with_synthesis))
         .with_track("discussion", arkret_sdk::StrandTrack::discussion_primary());
+    strand.chat_rank = chat_rank;
     if with_synthesis {
         strand = strand.with_track(
             "synthesis",
-            arkret_sdk::StrandTrack::new()
-                .primary()
-                .with_profile("kanban_card"),
+            arkret_sdk::StrandTrack::new().with_profile("kanban_card"),
         );
     }
     if let Some(summary) = summary.map(str::trim).filter(|value| !value.is_empty()) {

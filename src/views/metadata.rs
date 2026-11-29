@@ -5,6 +5,15 @@ use serde_json::Value;
 use crate::identity::metadata::open_metadata;
 use crate::state::LocalStateStore;
 
+/// A missing or unavailable title is a display placeholder, never an object ID.
+pub(crate) fn discussion_title(title: &str) -> String {
+    if title.trim().is_empty() {
+        crate::i18n::tr("kanban.ui.discussion")
+    } else {
+        title.to_owned()
+    }
+}
+
 pub(crate) fn current_metadata(
     store: &LocalStateStore,
     realm: &str,
@@ -49,5 +58,29 @@ pub(crate) fn current_title(
     current_metadata(store, realm, id, account, device)?
         .get("title")?
         .as_str()
+        .filter(|title| !title.trim().is_empty())
         .map(str::to_owned)
+}
+
+/// Navigation may read another Realm's durable current without installing it
+/// as the selected product view. Decrypt its title from that same typed row.
+pub(crate) fn strand_title(
+    store: &LocalStateStore,
+    strand: &arkret_sdk::Strand,
+    account: &arkret_sdk::AccountId,
+    device: &arkret_sdk::DeviceId,
+) -> Option<String> {
+    let metadata = match &strand.encrypted_metadata {
+        Some(envelope) => {
+            let opened = open_metadata(store, strand.realm_id.as_str(), strand.id.as_ref()?.as_str(),
+                envelope, account, device)?;
+            let mut current = strand.clone();
+            current.encrypted_metadata = None;
+            current.metadata = Some(serde_json::from_value(opened).ok()?);
+            current.validate_profile_activation().ok()?;
+            current.metadata
+        }
+        None => strand.metadata.clone(),
+    }?;
+    metadata.title.filter(|title| !title.trim().is_empty())
 }

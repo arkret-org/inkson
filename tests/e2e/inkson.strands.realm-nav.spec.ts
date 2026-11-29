@@ -211,7 +211,7 @@ test("Realm menu invites directly over the current Board or Chat without losing 
   await page.unroute(permissionURL);
   await expect(page).toHaveURL(boardURL);
 
-  await selectRealmChat(page, "Legal review for public beta");
+  await selectRealmChat(page, "Team discussion");
   const chatURL = page.url();
   const composer = inputByClass(page, "chat-input");
   await composer.fill("Keep this unsent draft while inviting a member");

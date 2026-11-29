@@ -2,12 +2,9 @@ use super::*;
 #[derive(Clone, PartialEq)]
 pub(super) struct ChatSnapshot {
     pub(super) sidecar_session: Option<crate::sidecar::HostedSidecarState>,
-    pub(super) visible_message_count: usize,
     pub(super) channels_empty: bool,
     pub(super) selected_channel_info: Option<ChannelEntity>,
     pub(super) selected_channel_name: String,
-    pub(super) selected_channel_category: String,
-    pub(super) selected_channel_unread: usize,
     pub(super) selected_channel_security_encrypted: bool,
 
     pub(super) send_scope: Option<arkret_sdk::ScopeRef>,
@@ -64,6 +61,7 @@ pub(super) fn snapshot(
     modes: agent_modes::Modes,
 ) -> ChatSnapshot {
     let _ = app.state_revision.get();
+    app.locale.get();
     let ChatPanelProps {
         selected_realm_id,
         initial_strand_id,
@@ -103,27 +101,13 @@ pub(super) fn snapshot(
         .find(|channel| channel.strand_id == selected_channel_value)
         .cloned();
     let selected_channel_name = if embedded {
-        "Discussion".to_owned()
+        crate::views::metadata::discussion_title("")
     } else {
         selected_channel_info
             .as_ref()
-            .map(|channel| channel.name.clone())
+            .map(|channel| crate::views::metadata::discussion_title(&channel.name))
             .unwrap_or_else(|| crate::i18n::tr("chat.empty.title"))
     };
-    let selected_channel_category = selected_channel_info
-        .as_ref()
-        .map(|channel| channel.category.clone())
-        .unwrap_or_else(|| "discussion".to_owned());
-    let selected_channel_unread = selected_channel_info
-        .as_ref()
-        .filter(|channel| {
-            sidecar_privacy_gate.allows_strand(
-                crate::sidecar::SidecarDisclosureSurface::Unread,
-                &channel.strand_id,
-            )
-        })
-        .map(|channel| channel.unread)
-        .unwrap_or(0);
     // Unknown scope current keeps the secure path blocked until verification.
 
     let send_scope = selected_channel_info
@@ -526,6 +510,6 @@ pub(super) fn snapshot(
         })
         .flatten();
 
-ChatSnapshot {sidecar_session,visible_message_count,channels_empty,selected_channel_info,selected_channel_name,selected_channel_category,selected_channel_unread,selected_channel_security_encrypted,send_scope,selected_realm_pending_mls_binding_reason,selected_realm_pending_mls_binding,send_readiness_checking,sidecar_security_label:sidecar_security_label.map(str::to_owned),sidecar_send_block_reason,participants,participants_for_messages,composer_participants,presence_participants,sidecar_owned_agents,public_agent_ids,public_agent_accounts,interaction_modes_snapshot,readable_participation_agent_ids,agent_participation_sync_key,participant_ids_for_presence,has_remote_presence,presence_sync_key,self_presence_actor,discussion_feed_loading,sidecar_delivery_diagnostics,direct_mls_epoch,shared_sync_finished,account_display_label,mode_key}
+ChatSnapshot {sidecar_session,channels_empty,selected_channel_info,selected_channel_name,selected_channel_security_encrypted,send_scope,selected_realm_pending_mls_binding_reason,selected_realm_pending_mls_binding,send_readiness_checking,sidecar_security_label:sidecar_security_label.map(str::to_owned),sidecar_send_block_reason,participants,participants_for_messages,composer_participants,presence_participants,sidecar_owned_agents,public_agent_ids,public_agent_accounts,interaction_modes_snapshot,readable_participation_agent_ids,agent_participation_sync_key,participant_ids_for_presence,has_remote_presence,presence_sync_key,self_presence_actor,discussion_feed_loading,sidecar_delivery_diagnostics,direct_mls_epoch,shared_sync_finished,account_display_label,mode_key}
 })
 }

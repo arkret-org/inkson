@@ -41,7 +41,7 @@ test('Realm header opens one shared member drawer across Boards and Chats', asyn
   await expect(drawer).toHaveCount(0);
   await expect(trigger).toBeFocused();
 
-  await selectRealmChat(page, 'Legal review for public beta');
+  await selectRealmChat(page, 'Team discussion');
   const chat = page.locator('.discussion-shell:not(.embedded)');
   await expect(chat.locator('.discussion-users-toggle')).toHaveCount(0);
   const composer = inputByClass(chat, 'chat-input');

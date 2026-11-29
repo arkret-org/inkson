@@ -1282,12 +1282,34 @@ fn invite_modal(_scope: &Scope, state: &MembersPage) -> View {
         let context = state.context.clone();
         let selected = state.controller.selected_contacts;
         let target = state.controller.invite_target;
+        let target_reference = scope.cage(None);
+        let focus_pending = scope.cage(true);
+        let focus_owner = scope.downgrade();
+        scope.effect(move || {
+            if focus_pending.get_untracked()
+                && let Some(node) = target_reference.get()
+                && let Some(scope) = focus_owner.upgrade()
+                && scope
+                    .capabilities()
+                    .is_ok_and(|capabilities| capabilities.focus)
+            {
+                focus_pending.revise(|pending| *pending = false);
+                if let Err(error) = scope.action(glory::render::Action::Focus(node)) {
+                    scope.report_error(error);
+                }
+            }
+        });
         let feedback = state.controller.invite_contacts_status;
         let permissions = state.controller.permissions;
         let contacts = state.controller.invite_contacts;
         let contacts_context = context.clone();
+        let contact_command = state.clone();
         let contact_list = reactive(contacts, move |scope, contacts| {
+            if contacts.is_empty() {
+                return empty();
+            }
             let context = contacts_context.clone();
+            let contact_command = contact_command.clone();
             let mut rows = Vec::new();
             for contact in contacts {
                 let actor = contact.peer.contact_actor_id();
@@ -1317,9 +1339,48 @@ fn invite_modal(_scope: &Scope, state: &MembersPage) -> View {
                         }),
                 ) as View);
             }
-            stack("invite-contact-list", rows)
+            stack(
+                "invite-from-contacts",
+                vec![
+                    paragraph(
+                        "invite-section-title",
+                        context.translated(scope, "realm_admin.invite_from_contacts"),
+                    ),
+                    stack("invite-contact-list", rows),
+                    action(
+                        scope,
+                        context.clone(),
+                        "realm-invite-send",
+                        "realm_admin.invite_selected",
+                        "primary",
+                        scope.bond(move || {
+                            permissions.get().can_invite && !selected.get().is_empty()
+                        }),
+                        move || {
+                            let selected = selected.get();
+                            let targets = contact_command
+                                .controller
+                                .invite_contacts
+                                .get()
+                                .into_iter()
+                                .filter(|contact| {
+                                    selected.contains(&contact.peer.contact_actor_id().to_string())
+                                        && crate::models::contact_grants_me_invite(contact)
+                                })
+                                .filter_map(|contact| {
+                                    contact.peer.contact_actor_id().as_account_id().cloned()
+                                })
+                                .collect::<Vec<_>>();
+                            if targets.is_empty() {
+                                return;
+                            }
+                            contact_command
+                                .dispatch(RealmMembersCommand::InviteContacts { targets });
+                        },
+                    ),
+                ],
+            )
         });
-        let contact_command = state.clone();
         let direct_command = state.clone();
         let close = state.controller.invite_modal_open;
         let body = stack(
@@ -1328,46 +1389,6 @@ fn invite_modal(_scope: &Scope, state: &MembersPage) -> View {
                 status(state.controller.status_msg),
                 status(feedback),
                 contact_list,
-                action(
-                    scope,
-                    context.clone(),
-                    "realm-invite-send",
-                    "realm_admin.invite_selected",
-                    "primary",
-                    scope.bond(move || permissions.get().can_invite && !selected.get().is_empty()),
-                    move || {
-                        let selected = selected.get();
-                        let targets = contact_command
-                            .controller
-                            .invite_contacts
-                            .get()
-                            .into_iter()
-                            .filter(|contact| {
-                                selected.contains(&contact.peer.contact_actor_id().to_string())
-                                    && crate::models::contact_grants_me_invite(contact)
-                            })
-                            .filter_map(|contact| {
-                                contact.peer.contact_actor_id().as_account_id().cloned()
-                            })
-                            .collect::<Vec<_>>();
-                        if targets.is_empty() {
-                            return;
-                        }
-                        contact_command.dispatch(RealmMembersCommand::InviteContacts { targets });
-                    },
-                ),
-                paragraph(
-                    "invite-divider muted",
-                    context.translated(scope, "realm_admin.invite_divider"),
-                ),
-                paragraph(
-                    "muted",
-                    context.translated(scope, "realm_admin.invite_by_address"),
-                ),
-                paragraph(
-                    "muted",
-                    context.translated(scope, "realm_admin.invite_link_recommended"),
-                ),
                 Box::new(
                     sapid::field("invite-target-input")
                         .unstyled()
@@ -1384,6 +1405,7 @@ fn invite_modal(_scope: &Scope, state: &MembersPage) -> View {
                                             .unstyled()
                                             .class("input")
                                             .field(field.clone())
+                                            .node_ref(target_reference)
                                             .value(target)
                                             .on_value_change(move |next| {
                                                 target.revise(|value| *value = next)
@@ -1394,17 +1416,15 @@ fn invite_modal(_scope: &Scope, state: &MembersPage) -> View {
                             }
                         }),
                 ) as View,
-                paragraph(
-                    "muted",
-                    context.translated(scope, "realm_admin.invite_hint"),
-                ),
                 action(
                     scope,
                     context.clone(),
                     "send-invite-button",
                     "realm_admin.roster.send_invite",
                     "primary",
-                    scope.bond(move || permissions.get().can_invite && !target.get().trim().is_empty()),
+                    scope.bond(move || {
+                        permissions.get().can_invite && !target.get().trim().is_empty()
+                    }),
                     move || {
                         let target = target.get().trim().to_owned();
                         if target.is_empty() {
@@ -1418,17 +1438,31 @@ fn invite_modal(_scope: &Scope, state: &MembersPage) -> View {
                 ),
             ],
         );
-        let mut body = Some(Box::new(glory::ui::group().fill(vec![
-            line(
-                "modal-head",
-                vec![
-                        heading(
-                            3,
-                            "",
-                            context.translated(scope, "realm_admin.roster.invite_member"),
+        let mut body = Some(Box::new(
+            glory::ui::group().fill(vec![
+                line(
+                    "modal-head",
+                    vec![
+                        line(
+                            "invite-modal-title",
+                            vec![
+                                heading(
+                                    3,
+                                    "",
+                                    context.translated(scope, "realm_admin.roster.invite_member"),
+                                ),
+                                crate::components::help_tip(
+                                    scope,
+                                    context.clone(),
+                                    crate::components::HelpTipProps {
+                                        text: context.tr("realm_admin.invite_hint"),
+                                    },
+                                ),
+                            ],
                         ),
                         Box::new(
-                            sapid::button().unstyled()
+                            sapid::button()
+                                .unstyled()
                                 .class("secondary icon-button close invite-modal-close")
                                 .name(context.translated(scope, "common.close"))
                                 .fill(crate::components::ui_icon("x"))
@@ -1437,21 +1471,22 @@ fn invite_modal(_scope: &Scope, state: &MembersPage) -> View {
                                 }),
                         ) as View,
                     ],
-            ),
-            body,
-            line(
-                "modal-foot",
-                vec![action(
-                    scope,
-                    context.clone(),
-                    "invite-modal-cancel",
-                    "common.cancel",
-                    "secondary",
-                    true,
-                    move || close.revise(|value| *value = false),
-                )],
-            ),
-        ])) as View);
+                ),
+                body,
+                line(
+                    "modal-foot",
+                    vec![action(
+                        scope,
+                        context.clone(),
+                        "invite-modal-cancel",
+                        "common.cancel",
+                        "secondary",
+                        true,
+                        move || close.revise(|value| *value = false),
+                    )],
+                ),
+            ]),
+        ) as View);
         Box::new(
             sapid::dialog("invite-modal")
                 .unstyled()

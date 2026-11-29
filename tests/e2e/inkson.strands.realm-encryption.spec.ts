@@ -37,7 +37,7 @@ test.describe('Unencrypted and unverified Realms', () => {
     await expect(page.getByRole('tooltip').filter({ hasText: /not been verified/i })).toBeVisible();
     await page.screenshot({ path: info.outputPath('unencrypted-and-unknown.png') });
     await page.mouse.move(700, 600);
-    await selectRealmChat(page, 'Legal review for public beta');
+    await selectRealmChat(page, 'Team discussion');
     await checkPlacement(page, row, 'plaintext', 'Unencrypted');
     await page.emulateMedia({ colorScheme: 'dark' });
     await page.screenshot({ path: info.outputPath('realm-security-dark.png') });
@@ -67,7 +67,7 @@ test.describe('Verified encrypted Realm', () => {
     await expect(page.getByRole('tooltip').filter({ hasText: 'Encrypted Realm' })).toBeVisible();
     await page.screenshot({ path: info.outputPath('encrypted-realm.png') });
     await page.mouse.move(700, 600);
-    await selectRealmChat(page, 'Legal review for public beta');
+    await selectRealmChat(page, 'Team discussion');
     await checkPlacement(page, row, 'encrypted', 'Encrypted');
     expect((await page.pageErrors()).map(error => error.message)).toEqual([]);
   });

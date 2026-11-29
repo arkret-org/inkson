@@ -69,7 +69,7 @@ for (const width of [1280, 390]) {
     await dismissBlockingRecoveryModal(page);
     const shell = page.locator(".discussion-shell:not(.embedded)");
     await expect(shell).toHaveClass(/right-collapsed/);
-    await selectRealmChat(page, "Legal review for public beta");
+    await selectRealmChat(page, "Team discussion");
     const input = shell.locator("textarea");
     await expect(input).toBeVisible();
     await expect(shell.locator(".retry-attachment-upload")).toHaveCount(0);
@@ -110,7 +110,7 @@ test("attachment failures expose retry while preserving the message draft", asyn
   await dismissHistoryRecoveryModal(page);
   await dismissBlockingRecoveryModal(page);
   const shell = page.locator(".discussion-shell:not(.embedded)");
-  await selectRealmChat(page, "Legal review for public beta");
+  await selectRealmChat(page, "Team discussion");
   const input = shell.locator("textarea");
   await input.fill("Keep this draft when the attachment service is unavailable");
   const retry = shell.locator(".retry-attachment-upload");

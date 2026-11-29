@@ -638,12 +638,14 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("chat.empty_messages", "尚无消息。");
     dict.set("chat.loading_messages", "正在加载讨论...");
     // F-CHAT-DEAD-UI-1: discussion settings panel copy synced with the en dict.
-    dict.set("chat.settings.mute_notifications", "静音通知");
     dict.set("chat.settings.read_receipts", "已读回执");
-    dict.set(
-        "chat.settings.show_others_read_receipts",
-        "显示他人的已读回执",
-    );
+    dict.set("chat.settings.show_others_read_receipts", "显示他人的已读回执");
+    dict.set("chat.settings.send_read_receipts", "发送已读回执");
+    dict.set("chat.settings.receipts_help", "这些偏好只用于当前聊天。恢复默认会移除当前聊天的覆盖值，依次采用 Realm 偏好和账号默认值。Realm 可以强制启用或禁用已读回执。隐藏回执不会改变你的私有阅读进度。");
+    dict.set("chat.settings.use_defaults", "恢复默认");
+    dict.set("chat.settings.receipts_required", "此 Realm 要求发送回执");
+    dict.set("chat.settings.receipts_disabled", "此 Realm 已禁用回执");
+    dict.set("chat.settings.receipts_checking", "正在检查 Realm 策略…");
     dict.set("realm_admin.no_members_loaded", "还没有成员。");
     dict.set(
         "realm_admin.members_empty_hint",
@@ -652,7 +654,11 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("realm_admin.members_no_match", "没有匹配的成员。");
     dict.set(
         "realm_admin.invite_hint",
-        "请使用对方主动分享的个人邀请链接，或完整邀请地址。单独的用户名、账号标识或 DID 不能作为完整邀请地址。",
+        "粘贴对方分享的个人邀请链接，或完整邀请地址（JSON）。单独的用户名、handle 或 DID 不够。对方接受邀请后才会加入 Realm。",
+    );
+    dict.set(
+        "realm_admin.invite_invalid_target",
+        "请使用对方的个人邀请链接或完整邀请地址（JSON）。",
     );
 
     // F-NOTIF-VLIST-1: pagination button copy synced with the en dict.
@@ -1626,10 +1632,11 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("chat.move", "移动聊天");
     dict.set("chat.chats", "聊天");
     dict.set("chat.no_chats", "暂无聊天");
-    dict.set(
-        "chat.personal_order",
-        "拖动排列你的侧栏聊天。顺序保存在当前设备。",
-    );
+    dict.set("chat.personal_order", "拖动排列你的侧栏聊天，顺序仅对你的账号生效。");
+    dict.set("realm.navigation_order_pending", "顺序已保存在当前设备，重新打开导航可重试同步到你的账号服务器。");
+    dict.set("realm.navigation_order_reset", "使用 Realm 默认顺序");
+    dict.set("realm.navigation_order_personal", "我的顺序");
+    dict.set("realm.navigation_order_default", "Realm 默认顺序");
     dict.set("chat.new_chat", "新建聊天");
     dict.set("chat.label.title", "标题");
     dict.set("chat.label.summary", "概述");
@@ -1799,6 +1806,7 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("realm.add_member", "添加成员");
     dict.set("realm.settings", "设置");
     dict.set("realm.security_encrypted_title", "已加密的 Realm");
+    dict.set("realm.content_board_fallback", "看板");
     dict.set("realm.security_encrypted", "已加密");
     dict.set("realm.security_unencrypted", "未加密");
     dict.set("realm.security_unknown_short", "未知");
@@ -3182,7 +3190,6 @@ fn add_contacts_keys_zh(dict: &mut TranslationDict) {
         "realm_admin.invite_contacts_failed",
         "加载联系人失败:{error}",
     );
-    dict.set("realm_admin.invite_no_contacts", "还没有可邀请的联系人。");
     dict.set("realm_admin.invite_unauthorized", "对方未授权邀请");
     dict.set(
         "realm_admin.invite_none_eligible",
@@ -3195,9 +3202,6 @@ fn add_contacts_keys_zh(dict: &mut TranslationDict) {
         "已邀请 {ok}/{total} 位联系人;部分失败:{error}",
     );
     dict.set("realm_admin.invite_selected", "邀请所选联系人");
-    dict.set("realm_admin.invite_divider", "或使用邀请地址");
-    dict.set("realm_admin.invite_by_address", "使用邀请地址");
-    dict.set("realm_admin.invite_link_recommended", "推荐个人邀请链接");
     dict.set("realm_admin.invite_target_label", "邀请地址");
     dict.set("realm_admin.invite_bad_server", "无效的服务器地址:{error}");
 }

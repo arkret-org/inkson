@@ -284,6 +284,11 @@
 }
 .watch-level-toggle {
   display: inline-flex;
+  box-sizing: border-box;
+  inline-size: 244px;
+  min-inline-size: 244px;
+  max-inline-size: 244px;
+  flex: 0 0 244px;
   align-items: center;
   gap: 6px;
   padding: 6px 10px;
@@ -310,12 +315,19 @@
   cursor: default;
 }
 .watch-level-status {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: start;
   padding: 2px 6px;
   border-radius: 4px;
   background: color-mix(in srgb, var(--text) 8%, transparent);
   font-size: 12px;
   font-weight: 400;
 }
+.watch-level-toggle .ui-icon { flex: none; }
 .watch-level-toggle-caret {
   display: flex;
   opacity: 0.7;
@@ -389,12 +401,20 @@
   border-bottom-color: var(--accent);
 }
 
-@media (max-width: 768px) {
+@media (max-width: 860px) {
   .watch-level-status { display: none; }
+  .watch-level-toggle {
+    inline-size: 52px;
+    min-inline-size: 52px;
+    max-inline-size: 52px;
+    flex-basis: 52px;
+    padding-inline: 8px;
+  }
+  .workspace-pane-detail:has(.discussion-details-panel) { position: relative; }
   .discussion-details-panel {
-    position: fixed;
+    position: absolute;
     inset: auto 0 0 0;
-    max-height: 70vh;
+    max-height: min(70dvh, 100%);
     border-radius: 14px 14px 0 0;
     z-index: var(--layer-local-popover);
     background: var(--surface-solid, var(--surface));
@@ -638,6 +658,9 @@
 
 /* Compact local preferences; leave the full Settings-page controls unchanged. */
 .discussion-settings-panel .settings-switch { min-height: 28px; gap: 12px; }
+.discussion-preferences-heading { display: flex; align-items: center; gap: 8px; margin-block-end: 12px; font-weight: 600; }
+.discussion-receipt-preferences > .write-status { margin-block: 0 12px; }
+.discussion-settings-reset-receipts { margin-block-start: 12px; align-self: start; justify-self: start; width: max-content; max-width: 100%; }
 .discussion-settings-panel .sapid-switch-label { line-height: 1.4; }
 .discussion-settings-panel .sapid-switch-track {
   /* An inset outline preserves the component's thumb coordinates. A real

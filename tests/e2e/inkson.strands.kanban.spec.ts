@@ -910,22 +910,30 @@ test("dragging a Board in management persists its new rank", async ({ page }) =>
   await byClass(page, "realm-admin-nav-item-boards").click();
   await expect(page).toHaveURL(/\/settings\/boards$/);
   await expect(page.locator(".board-management-dialog")).toHaveCount(0);
+  await byClass(page, "navigation-order-default").click();
   const rows = page.locator(".board-management-panel .board-order-row");
   await expect(rows).toHaveCount(2);
   const moved = await rows.nth(1).locator(".board-management-name").innerText();
-  const first = await rows.first().boundingBox();
   const grip = rows.nth(1).locator(".board-order-grip");
+  await expect(grip).toBeVisible();
+  let first = await rows.first().boundingBox();
+  let handle = await grip.boundingBox();
+  await expect.poll(async () => {
+    first = await rows.first().boundingBox(); handle = await grip.boundingBox();
+    return !!first && !!handle;
+  }).toBe(true);
+  if (!first || !handle) throw new Error("Board reorder rows have no layout boxes");
+  const source = first;
   const update = page.waitForRequest(request => {
     if (request.method() !== "POST" || new URL(request.url()).pathname !== "/_arkret/self/events") return false;
     return submittedEvent(request.postDataJSON())?.kind === "ak.space.update";
-  });
-  const handle = (await grip.boundingBox())!;
+  }, {timeout:30_000});
   const x = handle.x + handle.width / 2;
   await page.mouse.move(x, handle.y + handle.height / 2);
   await page.mouse.down();
-  await page.mouse.move(x, first!.y + first!.height / 4, { steps: 12 });
+  await page.mouse.move(x, source.y + source.height / 4, { steps: 12 });
   await expect(rows.nth(1)).toHaveClass(/dragging/);
-  await expect.poll(async () => (await rows.first().boundingBox())!.y).toBeGreaterThan(first!.y + 10);
+  await expect.poll(async () => (await rows.first().boundingBox())?.y ?? 0).toBeGreaterThan(source.y + 10);
   await page.mouse.up();
   const event = submittedEvent((await update).postDataJSON());
   expect(event.payload.patch).toEqual({ rank: { $op: "set", value: expect.stringMatching(/^[A-Za-z0-9]{1,128}$/) } });

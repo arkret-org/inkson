@@ -434,21 +434,21 @@ fn shell(
             },
         ));
         if props.direct_mode {
-        actions.push(icon_button(
-            "users",
-            "Members",
-            "secondary icon-button discussion-users-toggle",
-            true,
-            move || {
-                right_panel.revise(|value| {
-                    *value = if *value == Some(DiscussionSidePanel::Users) {
-                        None
-                    } else {
-                        Some(DiscussionSidePanel::Users)
-                    }
-                })
-            },
-        ));
+            actions.push(icon_button(
+                "users",
+                "Members",
+                "secondary icon-button discussion-users-toggle",
+                true,
+                move || {
+                    right_panel.revise(|value| {
+                        *value = if *value == Some(DiscussionSidePanel::Users) {
+                            None
+                        } else {
+                            Some(DiscussionSidePanel::Users)
+                        }
+                    })
+                },
+            ));
         }
     }
     let title_context = context.clone();
@@ -785,15 +785,25 @@ fn create_dialog(
                                 .trim()
                                 .to_owned();
                             let create_card = controller.new_channel_create_card.get_untracked();
-                            let operation = ak_ops::discussion_strand_create(
-                                &realm,
-                                actor.as_str(),
-                                &title,
-                                "general",
-                                (!summary.is_empty()).then_some(summary.as_str()),
-                                create_card,
-                            )
-                            .and_then(|builder| builder.build_sdk_event("inkson"));
+                            let operation = create_context
+                                .state_store
+                                .read(|store| {
+                                    crate::presentation::realm_navigation::shared::append_rank(
+                                        store, &realm,
+                                    )
+                                })
+                                .and_then(|rank| {
+                                    ak_ops::discussion_strand_create(
+                                        &realm,
+                                        actor.as_str(),
+                                        &title,
+                                        "general",
+                                        (!summary.is_empty()).then_some(summary.as_str()),
+                                        create_card,
+                                        Some(rank),
+                                    )
+                                })
+                                .and_then(|builder| builder.build_sdk_event("inkson"));
                             match operation {
                                 Ok(operation) => {
                                     controller
@@ -1099,7 +1109,6 @@ fn watch_picker(
         trigger_content: Rc::new(move |_| {
             Box::new(group().fill((
                 crate::components::ui_icon("bell"),
-                text().class("watch-level-toggle-label").content(prefix),
                 text().class("watch-level-status").content(status),
                 crate::components::ui_icon("chevron-down"),
             )))

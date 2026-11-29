@@ -160,16 +160,11 @@ pub(super) fn invitation(
                     context
                         .state_store
                         .write(|store| store.replace_accepted_human_contacts(&accepted));
-                    let empty = accepted.is_empty();
                     contacts.revise(|value| {
                         *value = accepted;
                     });
                     feedback.revise(|value| {
-                        *value = if empty {
-                            context.tr("realm_admin.invite_no_contacts")
-                        } else {
-                            String::new()
-                        };
+                        value.clear();
                     });
                 }
                 Err(error) => {

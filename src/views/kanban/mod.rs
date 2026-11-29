@@ -538,6 +538,20 @@ pub fn page(scope: &Scope, app: Rc<InksonContext>, route: Route) -> View {
 }
 #[allow(unused_variables)]
 impl Board {
+    // Space.rank is public structure, not an encrypted message/body. Its
+    // intent needs the current account and Realm route, while signed admission
+    // independently checks the target Space's write permission and lifecycle.
+    fn structural_rank_ready(&self) -> bool {
+        self.controller.command_queue.is_alive()
+            && self.app.active_account.get_untracked().as_ref().is_some_and(|account|
+                account.authority == self.authority && account.device_id == self.device)
+            && self.app.state_store.read(|store|
+                !store.current_reset_required()
+                    && !store.account_scope_read_denied(&self.local_realm)
+                    && store.station_realm_digest_suite(&self.realm).is_some()
+                    && store.realm_allows_spaces(&self.realm))
+    }
+
     fn next_board_rank(&self) -> anyhow::Result<String> {
         let options = self.controller.board_space_options.get_untracked();
         let pending = self.app.state_store.read(|store| {
@@ -547,11 +561,21 @@ impl Board {
     }
 
     fn move_board(&self, moved: &arkret_sdk::SpaceId, target: &arkret_sdk::SpaceId, after: bool) {
+        if self.app.active_account.get_untracked().as_ref().is_none_or(|account|
+            account.authority != self.authority || account.device_id != self.device)
+            || !self.controller.command_queue.is_alive() { return; }
         let options = self.controller.board_space_options.get_untracked();
-        self.set_space_rank(
-            moved.as_str(),
-            board_drop_rank(&options, moved, target, after),
+        crate::presentation::realm_navigation::move_navigation(
+            self.app.clone(), &self.local_realm, crate::account_data::NavigationKind::Boards,
+            options.iter().map(|option| crate::presentation::realm_navigation::NavigationEntry {
+                id: option.id.to_string(), title: option.title.clone(),
+            }).collect(), moved.as_str(), target.as_str(), after,
         );
+    }
+
+    fn move_board_default(&self, moved: &arkret_sdk::SpaceId, target: &arkret_sdk::SpaceId, after: bool) {
+        let options = self.controller.board_space_options.get_untracked();
+        self.set_space_rank(moved.as_str(), board_drop_rank(&options, moved, target, after));
     }
 
     fn move_column(&self, moved: &str, before: Option<&str>) {
@@ -560,7 +584,7 @@ impl Board {
     }
 
     fn set_space_rank(&self, moved: &str, rank: anyhow::Result<Option<String>>) {
-        if !self.ready.get_untracked() || !self.controller.command_queue.is_alive() {
+        if !self.structural_rank_ready() {
             return;
         }
         let result = (|| -> anyhow::Result<_> {

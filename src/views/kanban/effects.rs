@@ -241,10 +241,11 @@ pub(super) fn mount_effects(
             scope.effect(move || {
                 let _ = app.state_revision.get();
                 let operations = state_store.read(|store| store.load()).raw_operations;
+                let entries = state_store.read(|store| store.realm_current_state_entries(&realm));
                 let (projected, raw_operations) = match current_inventory.get() {
                     Ok(Some(inventory)) => (
                         inventory.containers,
-                        std::borrow::Cow::Owned(kanban_pending_operations(&operations)),
+                        std::borrow::Cow::Owned(kanban_container_display_operations(&operations, &entries)),
                     ),
                     Ok(None) => (
                         lifecycle_container_projection.get(),
@@ -252,7 +253,6 @@ pub(super) fn mount_effects(
                     ),
                     Err(_) => (Vec::new(), std::borrow::Cow::Borrowed(&[][..])),
                 };
-                let entries = state_store.read(|store| store.realm_current_state_entries(&realm));
                 let mut containers = space_container_views_from_projection_and_ops(
                     &projected,
                     &raw_operations,

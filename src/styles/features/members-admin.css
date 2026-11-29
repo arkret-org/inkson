@@ -491,6 +491,9 @@
   font-size: 15px;
   font-weight: 600;
 }
+.invite-modal-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.invite-modal-title h3, .invite-section-title { margin: 0; }
+.invite-section-title { font-weight: 600; }
 
 .members-empty {
   display: flex;

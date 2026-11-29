@@ -521,9 +521,6 @@ struct SettingsModel {
     security: Option<String>,
     realm: String,
     strand: String,
-    category: String,
-    unread: usize,
-    messages: usize,
     locale: crate::i18n::UiLocale,
 }
 
@@ -555,9 +552,6 @@ pub(super) fn settings_panel(
                 security: value.sidecar_security_label,
                 realm: props.selected_realm_id.clone(),
                 strand: controller.selected_channel.get(),
-                category: value.selected_channel_category,
-                unread: value.selected_channel_unread,
-                messages: value.visible_message_count,
                 locale: context.locale.get(),
             }
         }
@@ -601,70 +595,170 @@ pub(super) fn settings_panel(
                 )),
             ))));
         }
-        let muted = scope.bond({
+        if model.sidecar.is_some() {
+            return Box::new(view().class("discussion-settings-sections").fill(sections));
+        }
+        use arkret_sdk::ReadReceiptDisclosure;
+        let receipts = scope.bond({
             let context = context.clone();
             let realm = model.realm.clone();
-            move || {
-                let _ = context.state_revision.get();
-                context
-                    .state_store
-                    .read(|store| store.muted_realms().contains(&realm))
-            }
-        });
-        let sending = scope.bond({
-            let context = context.clone();
             let strand = model.strand.clone();
             move || {
                 let _ = context.state_revision.get();
                 context.state_store.read(|store| {
-                    store
-                        .read_receipt_strand_override(&strand)
-                        .unwrap_or_else(|| store.read_receipt_default_send())
+                    (
+                        store.read_receipt_should_send(Some(&strand), Some(&realm)),
+                        store.read_receipt_should_display(Some(&strand), Some(&realm)),
+                        store.read_receipt_strand_override(&strand).is_some()
+                            || store
+                                .read_receipt_strand_display_override(&strand)
+                                .is_some(),
+                        store
+                            .read_receipt_policy_for_realm(&realm)
+                            .map(|policy| policy.disclosure),
+                    )
                 })
             }
         });
-        let displaying = scope.bond({
-            let context = context.clone();
-            let strand = model.strand.clone();
-            move || {
-                let _ = context.state_revision.get();
-                context.state_store.read(|store| {
-                    store
-                        .read_receipt_strand_display_override(&strand)
-                        .unwrap_or_else(|| store.read_receipt_default_display())
-                })
-            }
+        let sending = scope.bond(move || match receipts.get().3 {
+            Some(ReadReceiptDisclosure::Required) => true,
+            Some(ReadReceiptDisclosure::Disabled) => false,
+            _ => receipts.get().0,
         });
-        let mute_context = context.clone();
+        let displaying = scope.bond(move || {
+            receipts.get().3 != Some(ReadReceiptDisclosure::Disabled) && receipts.get().1
+        });
+        let has_strand = !model.strand.is_empty();
+        let send_enabled =
+            scope.bond(move || has_strand && receipts.get().3 == Some(ReadReceiptDisclosure::Optional));
+        let display_enabled = scope.bond(move || {
+            has_strand
+                && receipts.get().3.is_some()
+                && receipts.get().3 != Some(ReadReceiptDisclosure::Disabled)
+        });
+        let reset_enabled = scope.bond(move || has_strand && receipts.get().2);
+        let locale = model.locale;
+        let policy_status = scope.bond(move || {
+            let key = match receipts.get().3 {
+                Some(ReadReceiptDisclosure::Required) => "chat.settings.receipts_required",
+                Some(ReadReceiptDisclosure::Disabled) => "chat.settings.receipts_disabled",
+                Some(ReadReceiptDisclosure::Optional) => return String::new(),
+                None => "chat.settings.receipts_checking",
+            };
+            crate::i18n::tr_for_locale(locale, key)
+        });
         let send_context = context.clone();
         let display_context = context.clone();
+        let reset_context = context.clone();
         let send_strand = model.strand.clone();
         let display_strand = model.strand.clone();
-        let realm = model.realm.clone();
+        let reset_strand = model.strand.clone();
         let generation = context.session_generation.get_untracked();
         let account = context.active_account.get_untracked();
-        let mute_account = account.clone();
         let send_account = account.clone();
-        sections.push(Box::new(view().class("discussion-detail-section").fill((
-            settings_switch("discussion-settings-mute", crate::i18n::tr_for_locale(model.locale,"chat.settings.mute_notifications"), muted, Rc::new(move |value| {if mute_context.session_matches(generation,&mute_account) {
-                    mute_context.state_store.write(|store|store.set_realm_muted(realm.clone(),value));
-                    let revision=mute_context.state_store.revision();mute_context.state_revision.revise(|value|*value=revision);
-                }})),
-            settings_switch("discussion-settings-read-receipts", crate::i18n::tr_for_locale(model.locale,"chat.settings.read_receipts"), sending, Rc::new(move |value| {if send_context.session_matches(generation,&send_account) {
-                    send_context.state_store.write(|store|store.set_read_receipt_strand_override(send_strand.clone(),Some(value)));
-                    let revision=send_context.state_store.revision();send_context.state_revision.revise(|value|*value=revision);
-                }})),
-            settings_switch("discussion-settings-read-receipts-display", crate::i18n::tr_for_locale(model.locale,"chat.settings.show_others_read_receipts"), displaying, Rc::new(move |value| {if display_context.session_matches(generation,&account) {
-                    display_context.state_store.write(|store|store.set_read_receipt_strand_display_override(display_strand.clone(),Some(value)));
-                    let revision=display_context.state_store.revision();display_context.state_revision.revise(|value|*value=revision);
-                }})),
-        ))));
-        sections.push(Box::new(view().class("discussion-detail-section").fill((
-            subhead("Selected"),
-            detail("Category", model.category, ""),
-            detail("Unread", model.unread.to_string(), ""),
-            detail("Messages", model.messages.to_string(), ""),
-        ))));
+        let display_account = account.clone();
+        sections.push(Box::new(
+            view()
+                .class("discussion-detail-section discussion-receipt-preferences")
+                .fill((
+                    view().class("discussion-preferences-heading").fill((
+                        text().content(crate::i18n::tr_for_locale(
+                            locale,
+                            "chat.settings.read_receipts",
+                        )),
+                        crate::components::help_tip(
+                            scope,
+                            context.clone(),
+                            crate::components::HelpTipProps {
+                                text: crate::i18n::tr_for_locale(locale, "chat.settings.receipts_help"),
+                            },
+                        ),
+                    )),
+                    crate::views::settings::widgets::status(policy_status),
+                    settings_switch(
+                        "discussion-settings-read-receipts",
+                        crate::i18n::tr_for_locale(locale, "chat.settings.send_read_receipts"),
+                        sending,
+                        send_enabled,
+                        Rc::new(move |value| {
+                            if send_context.session_matches(generation, &send_account) {
+                                send_context.state_store.write(|store| {
+                                    store.set_read_receipt_strand_override(
+                                        send_strand.clone(),
+                                        Some(value),
+                                    )
+                                });
+                                let revision = send_context.state_store.revision();
+                                send_context
+                                    .state_revision
+                                    .revise(|value| *value = revision);
+                                crate::views::settings::account_data::push_read_receipt_account_data(
+                                    send_context.clone(),
+                                    send_context.base_url.get_untracked(),
+                                    send_context.token.get_untracked(),
+                                    send_context.state_store.clone(),
+                                );
+                            }
+                        }),
+                    ),
+                    settings_switch(
+                        "discussion-settings-read-receipts-display",
+                        crate::i18n::tr_for_locale(locale, "chat.settings.show_others_read_receipts"),
+                        displaying,
+                        display_enabled,
+                        Rc::new(move |value| {
+                            if display_context.session_matches(generation, &display_account) {
+                                display_context.state_store.write(|store| {
+                                    store.set_read_receipt_strand_display_override(
+                                        display_strand.clone(),
+                                        Some(value),
+                                    )
+                                });
+                                let revision = display_context.state_store.revision();
+                                display_context
+                                    .state_revision
+                                    .revise(|value| *value = revision);
+                                crate::views::settings::account_data::push_read_receipt_account_data(
+                                    display_context.clone(),
+                                    display_context.base_url.get_untracked(),
+                                    display_context.token.get_untracked(),
+                                    display_context.state_store.clone(),
+                                );
+                            }
+                        }),
+                    ),
+                    sapid::button()
+                        .unstyled()
+                        .variant(sapid::ButtonVariant::Secondary)
+                        .class("btn btn-secondary discussion-settings-reset-receipts")
+                        .label(crate::i18n::tr_for_locale(
+                            locale,
+                            "chat.settings.use_defaults",
+                        ))
+                        .enabled(reset_enabled)
+                        .on_press(move || {
+                            if reset_context.session_matches(generation, &account) {
+                                reset_context.state_store.write(|store| {
+                                    store.set_read_receipt_strand_override(reset_strand.clone(), None);
+                                    store.set_read_receipt_strand_display_override(
+                                        reset_strand.clone(),
+                                        None,
+                                    );
+                                });
+                                let revision = reset_context.state_store.revision();
+                                reset_context
+                                    .state_revision
+                                    .revise(|value| *value = revision);
+                                crate::views::settings::account_data::push_read_receipt_account_data(
+                                    reset_context.clone(),
+                                    reset_context.base_url.get_untracked(),
+                                    reset_context.token.get_untracked(),
+                                    reset_context.state_store.clone(),
+                                );
+                            }
+                        }),
+                )),
+        ));
         Box::new(view().class("discussion-settings-sections").fill(sections))
     });
     Box::new(
@@ -690,6 +784,7 @@ fn settings_switch(
     key: &str,
     label: impl Into<Vary<String>>,
     checked: Bond<bool>,
+    enabled: Bond<bool>,
     changed: Rc<dyn Fn(bool)>,
 ) -> View {
     Box::new(
@@ -700,6 +795,7 @@ fn settings_switch(
             .label_position(sapid::SwitchLabelPosition::Before)
             .label(label)
             .checked(checked)
+            .enabled(enabled)
             .on_checked_change(move |value| changed(value)),
     )
 }

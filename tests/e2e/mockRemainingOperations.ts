@@ -7,6 +7,8 @@ type Context = {
   nativeFixtures: Map<string, any>; agents: Map<string, any>; pairingBootstraps: Map<string, any>;
   agentProjection: (id: string) => any; agentAxes: (id: string) => any;
   stationAccountData: () => any | null;
+  initialAccountDataEvents?: any[];
+  onAccountDataAccepted?: (event: any) => void;
   accountDataRules: any[];
   native: (command: string, value: any) => any;
   validate: (reference: string, value: any) => void;
@@ -40,6 +42,19 @@ export function remainingOperationMock(context: Context) {
     event, controller_account_id: context.accountId, controller_did: context.did,
     device_id: context.deviceId, seed_b64url: context.seed,
   });
+  for (const event of context.initialAccountDataEvents ?? []) {
+    verify(event);
+    if (event.kind !== "ak.account_data.set" || canonical(event.actor_id) !== canonical(context.actor)
+      || event.realm_id !== context.principalRealmId) throw new Error("private fixture owner mismatch");
+    const key = event.payload.key;
+    const revision = event.payload.expected_server_revision + 1;
+    if (revision <= (revisions.get(key) ?? 0)) throw new Error("private fixture revision regressed");
+    const outcome = { account_data_key: key, revision,
+      content: event.payload.encrypted_payload, updated_at: event.payload.updated_at ?? event.created_at };
+    revisions.set(key, revision);
+    if (event.payload.tombstone) entries.delete(key); else entries.set(key, outcome);
+    acceptedPrivateEvents.set(event.event_id, { bytes: canonical(event), outcome });
+  }
   const liveEntries = () => {
     const result = new Map(entries);
     const station = context.stationAccountData();
@@ -167,6 +182,7 @@ export function remainingOperationMock(context: Context) {
         content: event.payload.encrypted_payload ?? event.payload.body, updated_at: event.payload.updated_at ?? event.created_at };
       acceptedPrivateEvents.set(event.event_id, { bytes: canonical(event), outcome });
       if (deletion) entries.delete(key); else entries.set(key, outcome);
+      context.onAccountDataAccepted?.(event);
       return respond(outcome);
     }
 

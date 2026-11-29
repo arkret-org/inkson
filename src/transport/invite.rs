@@ -344,10 +344,7 @@ impl crate::transport::TransportClient {
         if let Some(invitee) = parse_explicit_invite_target(target)? {
             return Ok(invitee);
         }
-        if arkret_sdk::Did::new(target.to_owned()).is_ok() {
-            anyhow::bail!("raw DID invite target also needs a recipient server DID");
-        }
-        anyhow::bail!("invite target must be a locator, principal locator JSON, or DID + server")
+        anyhow::bail!(crate::i18n::tr("realm_admin.invite_invalid_target"))
     }
 }
 

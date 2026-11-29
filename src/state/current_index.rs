@@ -1513,10 +1513,7 @@ impl CurrentIndex {
             .realm_id_opt()
             .ok_or_else(|| anyhow::anyhow!("receipt scope has no Realm"))?;
         anyhow::ensure!(
-            matches!(
-                scope,
-                arkret_sdk::ScopeRef::Realm { .. }
-            ),
+            matches!(scope, arkret_sdk::ScopeRef::Realm { .. }),
             "unsupported receipt scope"
         );
         let _lease = self.acquire_lease().await?;
@@ -1796,9 +1793,7 @@ impl CurrentIndex {
     ) -> anyhow::Result<arkret_wire::CurrentRevision> {
         self.read_parent_membership_revision_at_complete_cut(realm, member)
             .await?
-            .ok_or_else(|| {
-                anyhow::anyhow!("membership requires a complete verified Realm cut")
-            })
+            .ok_or_else(|| anyhow::anyhow!("membership requires a complete verified Realm cut"))
     }
 
     pub(crate) async fn read_parent_membership_revision_at_complete_cut(
@@ -1823,9 +1818,43 @@ impl CurrentIndex {
             .await?
             .and_then(|entry| entry.active_realm_member_revision(realm, member))
             .map(Some)
-            .ok_or_else(|| {
-                anyhow::anyhow!("the target has no verified current Realm join")
-            })
+            .ok_or_else(|| anyhow::anyhow!("the target has no verified current Realm join"))
+    }
+
+    /// Read only the requested navigation candidates at one frozen generation.
+    /// Positive, product-ready current rows determine mode; missing rows never
+    /// imply Chat. This avoids scanning message history for a sidebar update.
+    pub(crate) async fn read_navigation_strands(
+        &self,
+        realm: &arkret_sdk::RealmId,
+        ids: &[arkret_sdk::StrandId],
+    ) -> anyhow::Result<Vec<CurrentState>> {
+        let _lease = self.acquire_lease().await?;
+        anyhow::ensure!(
+            !self.is_poisoned(),
+            "current pointer durability is unresolved"
+        );
+        let generation = self.generation.load(Ordering::Acquire);
+        let mut strands = Vec::new();
+        for id in ids {
+            if self
+                .read_strand_at_generation(realm, id, generation)
+                .await?
+                .is_some()
+                && let Some(row) = self
+                    .ready_selector(
+                        realm.as_str(),
+                        &CurrentSelector::Strand {
+                            strand_id: id.clone(),
+                        },
+                        generation,
+                    )
+                    .await?
+            {
+                strands.push(row);
+            }
+        }
+        Ok(strands)
     }
 
     /// The installed complete verified cut, not a cached projection, binds a
@@ -1878,8 +1907,8 @@ impl CurrentIndex {
                     "Strand current differs from its selected subject"
                 );
                 let expected_stream = arkret_sdk::CommitStreamRef::Realm {
-                        realm_id: current.realm_id.clone(),
-                    };
+                    realm_id: current.realm_id.clone(),
+                };
                 anyhow::ensure!(
                     source_stream_ref == expected_stream,
                     "Strand current source stream differs from its security scope"
@@ -3952,11 +3981,7 @@ mod tests {
                 .await
                 .unwrap()
                 .is_some();
-            assert_eq!(
-                visible,
-                matches!(scenario, "valid"),
-                "{scenario}"
-            );
+            assert_eq!(visible, matches!(scenario, "valid"), "{scenario}");
         }
     }
 
@@ -4595,8 +4620,6 @@ mod tests {
         );
     }
 
-
-
     #[tokio::test]
     async fn mls_group_reader_requires_complete_coverage_and_exact_scope() {
         let path = path();
@@ -4604,12 +4627,7 @@ mod tests {
         let scope = arkret_sdk::ScopeRef::Realm {
             realm_id: arkret_sdk::RealmId::new(REALM).unwrap(),
         };
-        assert!(
-            index
-                .read_mls_group_ready(&scope)
-                .await
-                .is_err()
-        );
+        assert!(index.read_mls_group_ready(&scope).await.is_err());
         index
             .stage_frame(
                 0,
@@ -4621,17 +4639,15 @@ mod tests {
             .await
             .unwrap()
             .finish();
-        let current = index
-            .read_mls_group_ready(&scope)
-            .await
-            .unwrap()
-            .unwrap();
+        let current = index.read_mls_group_ready(&scope).await.unwrap().unwrap();
         assert_eq!(current.effective_scope, scope);
         assert_eq!(current.epoch, 1);
-        let other_realm_scope = arkret_sdk::ScopeRef::Realm { realm_id: arkret_sdk::RealmId::from_event_id(&arkret_sdk::EventId::from_digest(
+        let other_realm_scope = arkret_sdk::ScopeRef::Realm {
+            realm_id: arkret_sdk::RealmId::from_event_id(&arkret_sdk::EventId::from_digest(
                 arkret_sdk::DigestSuite::Sha256,
                 [9; 32],
-            )) };
+            )),
+        };
         assert!(
             index
                 .read_mls_group_ready(&other_realm_scope)
@@ -4643,12 +4659,7 @@ mod tests {
         let other_scope = arkret_sdk::ScopeRef::Realm {
             realm_id: arkret_sdk::RealmId::new(OTHER_REALM).unwrap(),
         };
-        assert!(
-            index
-                .read_mls_group_ready(&other_scope)
-                .await
-                .is_err()
-        );
+        assert!(index.read_mls_group_ready(&other_scope).await.is_err());
         index
             .stage_frame(
                 1,
@@ -4718,7 +4729,9 @@ mod tests {
             "verified irreversible activation survives an unrelated committed cut"
         );
         let missing = realms.iter().map(|realm| (realm.clone(), None)).collect();
-        store.install_realm_security_view(&alice, 2, missing).unwrap();
+        store
+            .install_realm_security_view(&alice, 2, missing)
+            .unwrap();
         assert_eq!(
             store.realm_security_states()[REALM],
             Some(true),
@@ -4751,17 +4764,29 @@ mod tests {
         store.set_current_generation(3);
         assert_eq!(store.realm_security_states()[REALM], Some(true));
         assert_eq!(
-            store.realm_security_states()[OTHER_REALM], None,
+            store.realm_security_states()[OTHER_REALM],
+            None,
             "absence of activation requires the exact current generation"
         );
         store.set_current_generation(1);
-        assert!(store.realm_security_states().is_empty(), "a rolled-back cut cannot use future evidence");
+        assert!(
+            store.realm_security_states().is_empty(),
+            "a rolled-back cut cannot use future evidence"
+        );
         store.set_current_generation(2);
         store.set_current_reset_required(true);
-        assert!(store.realm_security_states().is_empty(), "reset retires activation evidence");
+        assert!(
+            store.realm_security_states().is_empty(),
+            "reset retires activation evidence"
+        );
         store.set_current_reset_required(false);
-        assert!(store.realm_security_states().is_empty(), "reset evidence cannot reappear");
-        store.install_realm_security_view(&alice, generation, states.clone()).unwrap();
+        assert!(
+            store.realm_security_states().is_empty(),
+            "reset evidence cannot reappear"
+        );
+        store
+            .install_realm_security_view(&alice, generation, states.clone())
+            .unwrap();
         store.flush().unwrap();
 
         let other_station = AccountId::new(
@@ -4904,12 +4929,7 @@ mod tests {
             .await
             .unwrap()
             .finish();
-        assert!(
-            index
-                .read_mls_group_ready(&scope)
-                .await
-                .is_err()
-        );
+        assert!(index.read_mls_group_ready(&scope).await.is_err());
         assert_eq!(index.read_complete_cut(REALM).await.unwrap(), None);
         assert_eq!(
             index
@@ -4937,13 +4957,7 @@ mod tests {
             .await
             .unwrap()
             .finish();
-        assert!(
-            index
-                .read_mls_group_ready(&scope)
-                .await
-                .unwrap()
-                .is_some()
-        );
+        assert!(index.read_mls_group_ready(&scope).await.unwrap().is_some());
         assert!(index.read_complete_cut(REALM).await.unwrap().is_some());
         assert_eq!(
             index
@@ -4965,12 +4979,7 @@ mod tests {
         );
         let reset = serde_json::from_value(json!({"kind":"resync_required"})).unwrap();
         index.stage_frame(2, &reset).await.unwrap().finish();
-        assert!(
-            index
-                .read_mls_group_ready(&scope)
-                .await
-                .is_err()
-        );
+        assert!(index.read_mls_group_ready(&scope).await.is_err());
         assert_eq!(index.read_complete_cut(REALM).await.unwrap(), None);
         assert!(
             index
@@ -4997,12 +5006,7 @@ mod tests {
             .await
             .unwrap()
             .finish();
-        assert!(
-            index
-                .read_mls_group_ready(&scope)
-                .await
-                .is_err()
-        );
+        assert!(index.read_mls_group_ready(&scope).await.is_err());
     }
     #[tokio::test]
     async fn cancelled_caller_cannot_release_an_inflight_transaction_lease() {

@@ -117,8 +117,6 @@ fn operation_builder_generates_valid_envelope() {
     event.verify_identity().unwrap();
 }
 
-
-
 #[test]
 fn operation_builder_delegates_event_time_normalization_to_the_sdk() {
     let op = message_builder(
@@ -396,6 +394,7 @@ fn discussion_strand_create_emits_discussion_track() {
         "general",
         None,
         false,
+        None,
     )
     .unwrap()
     .build("node");
@@ -440,7 +439,28 @@ fn discussion_strand_create_emits_discussion_track() {
     assert!(op.payload()["object"].get("kind").is_none());
 }
 
-
+#[test]
+fn chat_with_card_surface_still_has_one_discussion_primary() {
+    let op = ak_ops::discussion_strand_create(
+        "ak:realm:AZQnaSleDidYaYIvfwYy3au5gnd_DSinxyUHEl7ewtxk",
+        "did:web:alice.example",
+        "Chat with synthesis",
+        "general",
+        None,
+        true,
+        None,
+    )
+    .unwrap()
+    .build("node");
+    let tracks = serde_json::from_value(op.payload()["object"]["tracks"].clone()).unwrap();
+    let primary =
+        arkret_models_collaboration::objects::profiles::resolve_primary_track(&tracks, None)
+            .unwrap()
+            .unwrap();
+    assert_eq!(primary.0, "discussion");
+    assert!(tracks.contains_key("synthesis"));
+    assert_registered_payload_valid(&op);
+}
 
 #[test]
 fn strand_tracks_update_primary_uses_is_primary_patch_key() {

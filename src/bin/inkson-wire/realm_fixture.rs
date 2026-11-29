@@ -1103,6 +1103,9 @@ impl Builder {
                 let mut strand = payload.object;
                 let id = StrandId::from_event_id(&full.event.event_id);
                 strand.id = Some(id.clone());
+                // Lifecycle is reducer-derived. Real create drafts omit it;
+                // only the accepted fixture projector stamps the initial state.
+                strand.state = Some(ObjectState::Active);
                 self.row(full, CurrentSelector::Strand { strand_id: id }, strand)?;
             }
             EventKind::StrandUpdate => {
@@ -1125,6 +1128,7 @@ impl Builder {
                     .ok_or_else(|| {
                         anyhow::anyhow!("fixture Strand update requires its current value")
                     })?;
+                update.validate_chat_rank_update(prior)?;
                 let mut post = patch.apply_for_typed_target(prior, update.strand_id.as_str())?;
                 post["updated_by"] = serde_json::to_value(&full.event.actor_id)?;
                 post["updated_at"] = json!(arkret_sdk::canonical::format_timestamp_canonical(
@@ -1807,7 +1811,10 @@ pub(super) fn build(input: Value) -> Result<Value> {
             let mut strand = Strand::new_create(realm.clone(), title, builder.actor.clone());
             strand.created_at = at(builder.events.len() + 10);
             strand.state = Some(ObjectState::Active);
-            strand.tracks = serde_json::from_value(json!({"discussion":{}}))?;
+            strand.tracks = serde_json::from_value(json!({
+                "synthesis": {"is_primary": true, "profile": "kanban_card"},
+                "discussion": {"profile": "discussion"}
+            }))?;
             if let Some(metadata) = strand.metadata.as_mut() {
                 metadata
                     .fields
@@ -1857,11 +1864,24 @@ pub(super) fn build(input: Value) -> Result<Value> {
                     rank,
                 ),
             )?;
+        }
+        // Navigation tests need actual standalone Chats, separately from Cards'
+        // embedded discussion tracks. All rows still come from native admission.
+        for (index, key, title) in [
+            (0, "chat_general", "Team discussion"),
+            (1, "chat_operations", "Operations"),
+            (2, "chat_planning", "Planning"),
+        ] {
+            let mut strand = Strand::new_create(realm.clone(), title, builder.actor.clone());
+            strand.chat_rank=Some(["H","O","U"][index].into());
+            strand.created_at = at(builder.events.len() + 10);
+            strand.tracks = serde_json::from_value(json!({"discussion":{"is_primary":true,"profile":"discussion"}}))?;
+            let event = builder.author::<event_spec::StrandCreate>(&realm, StrandCreatePayload { object: strand })?;
+            let id = StrandId::from_event_id(&event.event_id);
+            builder.ids.insert(key.to_owned(), id.to_string());
             if index == 0 {
-                builder.author::<event_spec::RealmSetDefaultStrand>(
-                    &realm,
-                    RealmSetDefaultStrandPayload::new(realm.clone(), id),
-                )?;
+                builder.author::<event_spec::RealmSetDefaultStrand>(&realm,
+                    RealmSetDefaultStrandPayload::new(realm.clone(), id))?;
             }
         }
     }

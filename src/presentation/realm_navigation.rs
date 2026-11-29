@@ -1,9 +1,12 @@
-//! Account-scoped display inventory and device-local discussion order.
+//! Account-scoped display inventory and holder-private navigation order.
+mod order;
+pub(crate) mod shared;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use glory::{Cage, Scope};
+pub(crate) use order::{move_navigation, ordered_entries, reset_navigation};
 
 use super::InksonContext;
 
@@ -12,10 +15,11 @@ pub(crate) struct NavigationEntry {
     pub id: String,
     pub title: String,
 }
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq)]
 pub(crate) struct RealmContents {
     pub boards: Vec<NavigationEntry>,
     pub chats: Vec<NavigationEntry>,
+    pub chat_current: BTreeMap<String, arkret_sdk::CurrentState>,
 }
 #[derive(Clone, Copy)]
 pub(crate) struct ContentsState {
@@ -29,12 +33,14 @@ struct InventoryOwner {
 pub(crate) struct RealmNavigation {
     scope: glory::ui::WeakScope,
     entries: RefCell<BTreeMap<String, InventoryOwner>>,
+    order_writers: RefCell<std::collections::BTreeSet<String>>,
 }
 impl RealmNavigation {
     pub(crate) fn new(scope: &Scope) -> Self {
         Self {
             scope: scope.downgrade(),
             entries: RefCell::new(BTreeMap::new()),
+            order_writers: RefCell::new(Default::default()),
         }
     }
     pub(crate) fn retire_session(&self) {
@@ -43,6 +49,7 @@ impl RealmNavigation {
         }
     }
     pub(crate) fn contents(&self, app: Rc<InksonContext>, realm: String) -> Option<ContentsState> {
+        order::flush(app.clone());
         let account = app.active_account.get_untracked()?;
         let generation = app.session_generation.get_untracked();
         let key = format!(
@@ -65,6 +72,11 @@ impl RealmNavigation {
         let task = Rc::new(RefCell::new(None::<glory::core::TaskToken>));
         let weak = scope.downgrade();
         let current_rows = RefCell::new(Vec::<String>::new());
+        let snapshots = Rc::new(RefCell::new(
+            garth::own_station_results::OwnStationReplica::new(
+                arkret_sdk::RealmId::new(realm.clone()).ok()?,
+            ),
+        ));
         scope.effect(move || {
             app.state_revision.get();
             let base = app.base_url.get();
@@ -184,12 +196,13 @@ impl RealmNavigation {
             let app = app.clone();
             let realm = realm.clone();
             let account = account.clone();
+            let snapshots = snapshots.clone();
             let fence = app
                 .state_store
                 .read(|store| store.realm_list_read_fence(&realm));
             let future = scope.spawn(async move {
                 let result =
-                    crate::transport::auth::with_authed_sdk_client(&base, credential, |http| {
+                    crate::transport::auth::with_authed_sdk_client(&base, credential.clone(), |http| {
                         let realm = realm.clone();
                         let fence = fence.clone();
                         async move {
@@ -205,11 +218,73 @@ impl RealmNavigation {
                         }
                     })
                     .await;
+                let result = match result {
+                    Ok((spaces, strands)) => {
+                        let classified = async {
+                            let index = crate::state::CurrentIndex::open_committed(
+                                &account.authority,
+                                app.state_store.read(|store| store.current_index_location()),
+                                || app.state_store.read(|store| {
+                                    anyhow::ensure!(
+                                        store.active_authority().as_ref() == Some(&account.authority)
+                                            && !store.current_reset_required(),
+                                        "navigation current account changed"
+                                    );
+                                    Ok(store.current_generation())
+                                }),
+                            ).await?;
+                            let ids = strands.iter().map(|strand| strand.strand_id.clone()).collect::<Vec<_>>();
+                            let mut current = index.read_navigation_strands(
+                                &arkret_sdk::RealmId::new(realm.clone())?, &ids,
+                            ).await?;
+                            // An expanded but never-selected Realm has no durable
+                            // detail baseline yet. Obtain missing mode facts through
+                            // the SDK's session-bound own-Station snapshot contract,
+                            // rather than guessing from placement or hiding its Chats.
+                            let missing = ids.iter().filter(|id| !current.iter().any(|row|
+                                matches!(row, arkret_sdk::CurrentState::Value { selector: arkret_sdk::CurrentSelector::Strand { strand_id }, .. } if strand_id == *id))).cloned().collect::<Vec<_>>();
+                            if !missing.is_empty() {
+                                let realm_id = arkret_sdk::RealmId::new(realm.clone())?;
+                                let response = crate::transport::auth::with_authed_sdk_client(
+                                    &base, credential, |http| async move {
+                                        let bound = crate::transport::own_station_results::client_for_http(&http).await?;
+                                        Ok(bound.snapshot_head(&realm_id).await?)
+                                    },
+                                ).await.map_err(|error| anyhow::anyhow!(error.display()))?;
+                                snapshots.borrow_mut().install_bound_snapshot(&response)?;
+                                let replica = snapshots.borrow();
+                                let snapshot = replica.snapshot().ok_or_else(|| anyhow::anyhow!("navigation snapshot unavailable"))?;
+                                for id in missing {
+                                    if let Some(strand) = crate::current_projection::current_strand(&snapshot.current_state_entries, &id)
+                                        && strand.id.as_ref() == Some(&id)
+                                        && strand.realm_id.as_str() == realm
+                                    {
+                                        if let Some(row) = snapshot.current_state_entries.iter().find(|row| matches!(row,
+                                            arkret_sdk::CurrentState::Value { selector: arkret_sdk::CurrentSelector::Strand { strand_id }, .. } if strand_id == &id)) { current.push(row.clone()); }
+                                    }
+                                }
+                            }
+                            let mut chat_current = BTreeMap::new();
+                            let mut chats = BTreeMap::new();
+                            for row in current {
+                                let arkret_sdk::CurrentState::Value { selector: arkret_sdk::CurrentSelector::Strand { strand_id }, value, .. } = &row else { continue };
+                                let strand: arkret_sdk::Strand = serde_json::from_value(value.clone())?;
+                                if strand.is_active_chat() {
+                                    chats.insert(strand_id.to_string(), strand);
+                                    chat_current.insert(strand_id.to_string(), row);
+                                }
+                            }
+                            Ok::<_, anyhow::Error>((spaces, strands, chats, chat_current))
+                        }.await;
+                        classified.map_err(|error| error.to_string())
+                    }
+                    Err(error) => Err(error.display()),
+                };
                 if !app.session_matches(generation, &Some(account.clone())) {
                     return;
                 }
-                let result = result.map_err(|error| error.display()).and_then(
-                    |(mut spaces, mut strands)| {
+                let result = result.and_then(
+                    |(mut spaces, mut strands, chats, chat_current)| {
                         app.state_store.read(|store| {
                             store
                                 .require_realm_list_read_fence(&realm, Some(&fence))
@@ -221,18 +296,17 @@ impl RealmNavigation {
                                 space.kind == "board"
                                     && space.state == arkret_sdk::SpaceState::Active
                             });
-                            spaces.sort_by(|a, b| {
-                                a.rank
-                                    .cmp(&b.rank)
-                                    .then_with(|| a.space_id.cmp(&b.space_id))
-                            });
-                            strands
-                                .retain(|strand| strand.state == arkret_sdk::ObjectState::Active);
-                            strands.sort_by(|a, b| {
-                                a.created_at
-                                    .cmp(&b.created_at)
-                                    .then_with(|| a.strand_id.cmp(&b.strand_id))
-                            });
+                            // realm-and-space §3.2: rank-less Boards share the
+                            // canonical hexadecimal ID fallback with management.
+                            spaces.sort_by_cached_key(|space| (
+                                space.rank.clone().unwrap_or_else(|| hex::encode_upper(
+                                    space.space_id.as_str().trim_start_matches("ak:space:"))),
+                                space.space_id.clone(),
+                            ));
+                            strands.retain(|strand| strand.state == arkret_sdk::ObjectState::Active
+                                && chats.contains_key(strand.strand_id.as_str()));
+                            strands.sort_by_cached_key(|row| (
+                                chats.get(row.strand_id.as_str()).and_then(|chat| chat.chat_order_key().ok()).unwrap_or_default(), row.strand_id.clone()));
                             let title = |id: &str, fallback: Option<String>| {
                                 crate::views::metadata::current_title(
                                     store,
@@ -243,9 +317,10 @@ impl RealmNavigation {
                                 )
                                 .or(fallback)
                                 .filter(|title| !title.trim().is_empty())
-                                .unwrap_or_else(|| crate::views::helpers::short_protocol_id(id))
+                                .unwrap_or_default()
                             };
                             Ok(RealmContents {
+                                chat_current,
                                 boards: spaces
                                     .into_iter()
                                     .map(|space| NavigationEntry {
@@ -256,7 +331,9 @@ impl RealmNavigation {
                                 chats: strands
                                     .into_iter()
                                     .map(|strand| NavigationEntry {
-                                        title: title(strand.strand_id.as_str(), strand.title),
+                                        title: chats.get(strand.strand_id.as_str()).and_then(|strand|
+                                            crate::views::metadata::strand_title(store, strand, &account.authority, &account.device_id))
+                                            .unwrap_or_default(),
                                         id: strand.strand_id.to_string(),
                                     })
                                     .collect(),
@@ -282,6 +359,7 @@ pub(crate) fn displayed_contents(
     realm: &str,
     mut contents: RealmContents,
 ) -> RealmContents {
+    app.locale.get();
     let Some(account) = app.active_account.get() else {
         return RealmContents::default();
     };
@@ -302,51 +380,28 @@ pub(crate) fn displayed_contents(
                 entry.title = title;
             }
         }
-        contents.chats = ordered_chats(store, realm, contents.chats);
+        for entry in &mut contents.boards {
+            if entry.title.trim().is_empty() {
+                entry.title = app.tr("realm.content_board_fallback");
+            }
+        }
+        for entry in &mut contents.chats {
+            entry.title = crate::views::metadata::discussion_title(&entry.title);
+        }
+        contents.boards = ordered_entries(
+            store,
+            realm,
+            crate::account_data::NavigationKind::Boards,
+            contents.boards,
+        );
+        contents.chats =
+            shared::ordered_chats(store, realm, &contents.chat_current, contents.chats);
+        contents.chats = ordered_entries(
+            store,
+            realm,
+            crate::account_data::NavigationKind::Chats,
+            contents.chats,
+        );
         contents
     })
-}
-
-fn chat_order_key(realm: &str) -> String {
-    format!("realm_chat_order:{realm}")
-}
-
-pub(crate) fn ordered_chats(
-    store: &crate::state::LocalStateStore,
-    realm: &str,
-    mut chats: Vec<NavigationEntry>,
-) -> Vec<NavigationEntry> {
-    let order: Vec<String> = store
-        .load_plain_local_data(&chat_order_key(realm))
-        .and_then(|value| serde_json::from_str(&value).ok())
-        .unwrap_or_default();
-    chats.sort_by_key(|chat| {
-        order
-            .iter()
-            .position(|id| id == &chat.id)
-            .unwrap_or(usize::MAX)
-    });
-    chats
-}
-pub(crate) fn move_chat(
-    app: &InksonContext,
-    realm: &str,
-    entries: Vec<NavigationEntry>,
-    moved: &str,
-    target: &str,
-    after: bool,
-) {
-    let mut ids: Vec<_> = entries.into_iter().map(|entry| entry.id).collect();
-    if moved == target || !ids.iter().any(|id| id == moved) || !ids.iter().any(|id| id == target) {
-        return;
-    }
-    ids.retain(|id| id != moved);
-    let Some(index) = ids.iter().position(|id| id == target) else {
-        return;
-    };
-    ids.insert(index + usize::from(after), moved.to_owned());
-    if let Ok(value) = serde_json::to_string(&ids) {
-        app.state_store
-            .write(|store| store.save_plain_local_data(chat_order_key(realm), value));
-    }
 }

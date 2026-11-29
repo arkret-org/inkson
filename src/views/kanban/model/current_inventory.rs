@@ -19,6 +19,17 @@ pub(crate) fn kanban_pending_operations(
         .collect()
 }
 
+/// A successful receipt can precede publication of its exact Space cell.
+/// Keep only that causally newer rank overlay alongside pending writes;
+/// historical creates and already-covered updates cannot enter this path.
+pub(crate) fn kanban_container_display_operations(
+    operations: &[RawOperationRecord],
+    entries: &[arkret_wire::CurrentState],
+) -> Vec<RawOperationRecord> {
+    operations.iter().filter(|record| kanban_operation_is_pending(record)
+        || space_rank_receipt_ahead_of_current(record, entries)).cloned().collect()
+}
+
 pub(crate) fn overlay_local_card_assignment_records_at_current(
     columns: Vec<KanbanColumn>,
     operations: &[RawOperationRecord],
@@ -219,6 +230,41 @@ mod tests {
     }
     fn actor() -> arkret_sdk::ActorId {
         crate::test_support::account_actor("ak:did_core:web:alice.example")
+    }
+
+    #[test]
+    fn confirmed_space_rank_survives_current_lag_without_replaying_history() {
+        let (mut current, board, _, _) = view(0);
+        let mut accepted = operation(40_001, "ak.space.update", json!({
+            "space_id":board,"patch":{"rank":{"$op":"set","value":"A"}}
+        }));
+        accepted.payload["write_state"] = json!("accepted");
+        accepted.payload["card_display_commit"] = json!({
+            "stream_ref":{"kind":"realm","realm_id":REALM},
+            "revision":{"stream_position":11,"commit_id":arkret_sdk::RealmCommitId::from_digest([11;32])}
+        });
+        let history = operation(40_002, "ak.space.create", json!({"object":{
+            "kind":"board","realm_id":REALM,"title":"Historical Board"
+        }}));
+        let operations = vec![accepted.clone(), history];
+        let retained = kanban_container_display_operations(&operations, &current.entries);
+        assert_eq!(retained.len(), 1);
+        let inventory = kanban_inventory_from_current(&current, Some(&board)).unwrap().unwrap();
+        let displayed = space_container_views_from_projection_and_ops(
+            &inventory.containers, &retained, REALM, &current.entries);
+        assert_eq!(displayed.iter().find(|row| row.space_id == board.as_str()).unwrap().rank.as_deref(), Some("A"));
+        for entry in &mut current.entries {
+            let CurrentState::Value {selector, revision, value, ..} = entry;
+            if matches!(selector, CurrentSelector::Space { space_id } if *space_id == board) {
+                revision.stream_position = 12;
+                value["rank"] = json!("B");
+            }
+        }
+        assert!(kanban_container_display_operations(&operations, &current.entries).is_empty(),
+            "a newer authoritative Space value must replace the receipt overlay");
+        accepted.payload.as_object_mut().unwrap().remove("card_display_commit");
+        assert!(kanban_container_display_operations(&[accepted], &[]).is_empty(),
+            "a local accepted label alone is not a verified receipt watermark");
     }
     fn row(selector: CurrentSelector, value: impl serde::Serialize) -> CurrentState {
         CurrentState::Value {

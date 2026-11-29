@@ -3619,12 +3619,24 @@ pub(crate) fn apply_account_data_entries(
         }
         // Ak.client.ui_state — theme + avatar pointer.
         if account_data_key == AccountDataKey::CLIENT_UI_STATE {
+            if entry.payload.get("tombstone").and_then(Value::as_bool) == Some(true) {
+                if let Some(revision) = entry.payload.get("expected_server_revision")
+                    .and_then(Value::as_u64).and_then(|revision| revision.checked_add(1)) {
+                    crate::account_data::install_navigation_preferences(store, &serde_json::json!({}), revision);
+                }
+                continue;
+            }
             match crate::account_data::decrypt_account_data_entry(
                 authority,
                 account_data_key,
                 &entry.payload,
             ) {
                 Ok(content) => {
+                    if let Some(revision) = entry.payload.get("expected_server_revision")
+                        .and_then(Value::as_u64).and_then(|revision| revision.checked_add(1))
+                    {
+                        crate::account_data::install_navigation_preferences(store, &content, revision);
+                    }
                     let local_theme = store
                         .load_plain_local_data("theme")
                         .unwrap_or_else(|| "system".to_owned());

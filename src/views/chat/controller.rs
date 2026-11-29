@@ -2010,6 +2010,10 @@ impl ChatController {
         let Some(state_store) = self.command_store() else {
             return;
         };
+        let Ok(context) = crate::presentation::require_current_context() else { return };
+        let account = context.active_account.get_untracked();
+        let generation = context.session_generation.get_untracked();
+        let request_route = context.route.get_untracked();
         let frontier_state = draft.frontier_state;
         super::task::dispatch(async move {
             let api = match authed_api_with_sync(&base_url, api_token, wait_for) {
@@ -2036,6 +2040,7 @@ impl ChatController {
                     return;
                 }
             };
+            if !context.session_matches(generation, &account) { return; }
             let strand_id = match arkret_sdk::EventId::new(submitted.event_id.clone()) {
                 Ok(event_id) => arkret_sdk::StrandId::from_event_id(&event_id).into_string(),
                 Err(error) => {
@@ -2071,10 +2076,11 @@ impl ChatController {
                 // resume only from /account/subscribe cursors.
                 store.append_raw_operation(
                     operation.local_operation_id().to_string(),
-                    Some(realm_id),
+                    Some(realm_id.clone()),
                     json!({
                         "strand_id": strand_id,
                         "kind": event_kind_str::STRAND_CREATE,
+                        "write_state": "accepted",
                         "title": draft.title,
                         "category": draft.category,
                         "summary": draft.topic,
@@ -2105,6 +2111,11 @@ impl ChatController {
                 let next_value = false;
                 self.create_dialog_open.revise(|value| *value = next_value);
             };
+            if context.route.get_untracked() == request_route {
+                context.replace_route(crate::routes::Route::ChatThread {
+                    realm_id, strand_id,
+                });
+            }
         });
     }
 

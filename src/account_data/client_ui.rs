@@ -21,6 +21,7 @@ pub enum ClientUiStatePatch {
     Theme(String),
     AvatarBlobRef(String),
     Language(UiLocale),
+    Navigation(super::NavigationMove),
 }
 
 /// Apply field-level mutations while preserving every unrelated value already
@@ -30,11 +31,14 @@ pub fn apply_client_ui_state_patches(body: &mut Value, patches: &[ClientUiStateP
     if !body.is_object() {
         *body = Value::Object(serde_json::Map::new());
     }
-    let Some(map) = body.as_object_mut() else {
-        return;
-    };
     for patch in patches {
+        if let ClientUiStatePatch::Navigation(change) = patch {
+            super::apply_navigation_move(body, change);
+            continue;
+        }
+        let Some(map) = body.as_object_mut() else { return };
         match patch {
+            ClientUiStatePatch::Navigation(_) => unreachable!(),
             ClientUiStatePatch::Theme(theme) => {
                 let theme = theme.trim();
                 if !theme.is_empty() {

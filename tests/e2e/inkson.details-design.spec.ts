@@ -42,11 +42,11 @@ test('Realm discussion has no inner list and New Chat opens from the Realm sideb
   await openKanban(page);
   const realm = new URL(page.url()).pathname.split('/')[2];
   await gotoAndDismissRecovery(page, `/chat/${realm}`);
-  await selectRealmChat(page, 'Legal review for public beta');
+  await selectRealmChat(page, 'Team discussion');
   const chat = page.locator('.discussion-shell:not(.embedded)');
   for (const width of [1380, 1000, 390]) {
     await page.setViewportSize({ width, height: 880 });
-    await selectRealmChat(page, 'Legal review for public beta');
+    await selectRealmChat(page, 'Team discussion');
     await expect(chat.locator('.discussion-composer')).toBeVisible();
     await expect(chat.locator('.discussion-sidebar-panel, .discussion-left-rail, .discussion-filter, .channel-list')).toHaveCount(0);
     await expect(chat).not.toHaveClass(/left-collapsed/);
@@ -277,7 +277,7 @@ test('call entry keeps the discussion Realm and requires explicit group particip
 test('discussion composer keeps the input and actions without protocol details', async ({ page }, info) => {
   await openKanban(page);const realm = decodeURIComponent(new URL(page.url()).pathname.split('/')[2]);
   await page.goto(`/chat/${encodeURIComponent(realm)}`);await dismissHistoryRecoveryModal(page);await dismissBlockingRecoveryModal(page);
-  const shell=page.locator('.discussion-shell:not(.embedded)');await selectRealmChat(page, "Legal review for public beta");
+  const shell=page.locator('.discussion-shell:not(.embedded)');await selectRealmChat(page, "Team discussion");
   await expect(shell.locator('.composer-send-scope, .composer-scope-details')).toHaveCount(0);
   await expectComposerLayout(shell.locator('.discussion-composer'));
   await expect(shell.locator('.chat-input-hint')).toHaveText('Write a message…');
@@ -291,7 +291,7 @@ test('ordinary discussion send reaches the Station and becomes canonical', async
   await dismissHistoryRecoveryModal(page);
   await dismissBlockingRecoveryModal(page);
   const shell = page.locator('.discussion-shell:not(.embedded)');
-  await selectRealmChat(page, "Legal review for public beta");
+  await selectRealmChat(page, "Team discussion");
   const composer = shell.locator('.discussion-composer');
   const message = 'Discussion send timing probe';
   await composer.locator('textarea').fill(message);

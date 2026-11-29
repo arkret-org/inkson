@@ -318,7 +318,7 @@ test("selected Realm security badge matches its encrypted sidebar marker", async
   );
   const realm = new URL(page.url()).pathname.split("/")[2];
   await gotoAndDismissRecovery(page, `/chat/${realm}`);
-  await selectRealmChat(page, "Legal review for public beta");
+  await selectRealmChat(page, "Team discussion");
   const badge = page.locator(".topbar-context .security-state-badge-label");
   await expect(badge).toHaveText("Encrypted");
   await expect(byClass(page, "watch-level-toggle")).toBeEnabled();

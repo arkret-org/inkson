@@ -1051,12 +1051,14 @@ pub fn english_translations() -> TranslationDict {
     dict.set("chat.empty_messages", "No messages yet.");
     dict.set("chat.loading_messages", "Loading discussion...");
     // F-CHAT-DEAD-UI-1: discussion settings panel.
-    dict.set("chat.settings.mute_notifications", "Mute notifications");
     dict.set("chat.settings.read_receipts", "Read receipts");
-    dict.set(
-        "chat.settings.show_others_read_receipts",
-        "Show others' read receipts",
-    );
+    dict.set("chat.settings.show_others_read_receipts", "Show others' read receipts");
+    dict.set("chat.settings.send_read_receipts", "Send read receipts");
+    dict.set("chat.settings.receipts_help", "These preferences apply to this chat. Use defaults removes its overrides and follows your Realm preferences, then account defaults. The Realm can require or disable read receipts. Hiding receipts does not change your private reading progress.");
+    dict.set("chat.settings.use_defaults", "Use defaults");
+    dict.set("chat.settings.receipts_required", "Required by this Realm");
+    dict.set("chat.settings.receipts_disabled", "Disabled by this Realm");
+    dict.set("chat.settings.receipts_checking", "Checking Realm policy…");
     dict.set("realm_admin.no_members_loaded", "No members yet.");
     dict.set(
         "realm_admin.members_empty_hint",
@@ -1068,7 +1070,11 @@ pub fn english_translations() -> TranslationDict {
     );
     dict.set(
         "realm_admin.invite_hint",
-        "Use the personal invitation link shared by the recipient, or a complete invitation address. A username, handle or bare DID is not a complete invitation address.",
+        "Paste the recipient's personal invitation link or complete invitation address (JSON). A username, handle or DID alone is not enough. The recipient must accept to join the Realm.",
+    );
+    dict.set(
+        "realm_admin.invite_invalid_target",
+        "Use the recipient's personal invitation link or a complete invitation address (JSON).",
     );
 
     // F-NOTIF-VLIST-1: client-side paging UI.
@@ -1719,10 +1725,11 @@ pub fn english_translations() -> TranslationDict {
     dict.set("chat.move", "Move Chat");
     dict.set("chat.chats", "Chats");
     dict.set("chat.no_chats", "No chats yet");
-    dict.set(
-        "chat.personal_order",
-        "Drag to arrange your sidebar chats. This order is saved on this device.",
-    );
+    dict.set("chat.personal_order", "Drag to arrange your sidebar chats. Only your account uses this order.");
+    dict.set("realm.navigation_order_pending", "Order saved on this device. Reopen navigation to retry syncing to your account Station.");
+    dict.set("realm.navigation_order_reset", "Use Realm default");
+    dict.set("realm.navigation_order_personal", "My order");
+    dict.set("realm.navigation_order_default", "Realm default order");
     dict.set("chat.new_chat", "New Chat");
     dict.set("chat.label.title", "Title");
     dict.set("chat.label.summary", "Summary");
@@ -1915,6 +1922,7 @@ pub fn english_translations() -> TranslationDict {
     dict.set("realm.add_member", "Add Member");
     dict.set("realm.settings", "Settings");
     dict.set("realm.security_encrypted_title", "Encrypted Realm");
+    dict.set("realm.content_board_fallback", "Board");
     dict.set("realm.security_encrypted", "Encrypted");
     dict.set("realm.security_unencrypted", "Unencrypted");
     dict.set("realm.security_unknown_short", "Unknown");
@@ -3561,10 +3569,6 @@ fn add_contacts_keys(dict: &mut TranslationDict) {
         "Couldn't load contacts: {error}",
     );
     dict.set(
-        "realm_admin.invite_no_contacts",
-        "No contacts available to invite yet.",
-    );
-    dict.set(
         "realm_admin.invite_unauthorized",
         "Hasn't authorized invites",
     );
@@ -3582,12 +3586,6 @@ fn add_contacts_keys(dict: &mut TranslationDict) {
         "Invited {ok}/{total} contact(s); some failed: {error}",
     );
     dict.set("realm_admin.invite_selected", "Invite selected contacts");
-    dict.set("realm_admin.invite_divider", "Or use an invitation address");
-    dict.set("realm_admin.invite_by_address", "Use an invitation address");
-    dict.set(
-        "realm_admin.invite_link_recommended",
-        "Personal invitation link recommended",
-    );
     dict.set("realm_admin.invite_target_label", "Invitation address");
     dict.set(
         "realm_admin.invite_bad_server",

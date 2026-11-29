@@ -371,6 +371,7 @@ mod tests {
             actor_id: crate::mls_api_helpers::local_account_actor_id("did:web:alice.example")
                 .unwrap(),
             ice_servers: Vec::new(),
+            issued_at: chrono::Utc::now(),
             ttl_seconds: 300,
             refresh_lead_seconds: 60,
             turn_required: false,

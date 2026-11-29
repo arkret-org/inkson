@@ -91,6 +91,7 @@ pub(crate) fn strand_create_payload(
             metadata: object.metadata,
             encrypted_metadata: object.encrypted_metadata,
             topic: None,
+            chat_rank: object.chat_rank,
             content: object.content,
             encrypted_content: object.encrypted_content,
             tracks: object.tracks,

@@ -34,12 +34,71 @@ test("Members header icon buttons stay square and centered on wide and narrow sc
   await byClass(panel, "open-invite-modal-button").click();
   const dialog = page.getByRole("dialog", { name: "Invite member", exact: true });
   await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("textbox", { name: "Invitation address", exact: true })).toBeFocused();
+  await expect(page.getByRole("tooltip")).toBeHidden();
   const dialogBox = await dialog.boundingBox();
   expect(dialogBox!.x).toBeGreaterThanOrEqual(0);
   expect(dialogBox!.x + dialogBox!.width).toBeLessThanOrEqual(390);
   await expect(byClass(dialog, "invite-modal-close").locator(".ui-icon")).toBeVisible();
   await page.screenshot({ path: info.outputPath("invite-mobile.png") });
   await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect((await page.pageErrors()).map(error => error.message)).toEqual([]);
+});
+
+test("Invite dialog keeps empty-contact guidance in accessible help on desktop and mobile", async ({ page }, info) => {
+  await page.route(url => url.pathname === "/_arkret/self/contacts", route => route.fulfill({ json: { contacts: [], has_more: false } }));
+  await gotoAndDismissRecovery(page, `/realms/${DEMO_REALM}/members`);
+  const loaded = page.waitForResponse(response => new URL(response.url()).pathname === "/_arkret/self/contacts");
+  await byClass(page, "open-invite-modal-button").click();
+  await loaded;
+  const dialog = page.getByRole("dialog", { name: "Invite member", exact: true });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator(".write-status")).toHaveCount(0);
+  await expect(byClass(dialog, "invite-from-contacts")).toHaveCount(0);
+  await expect(byClass(dialog, "realm-invite-send")).toHaveCount(0);
+  await expect(dialog.getByText("Personal invitation link recommended", { exact: true })).toHaveCount(0);
+  await expect(dialog.locator(".modal-body")).not.toContainText("No contacts");
+  const target = dialog.getByRole("textbox", { name: "Invitation address", exact: true });
+  await expect(target).toBeFocused();
+  await expect(page.getByRole("tooltip")).toBeHidden();
+  await expect(byClass(dialog, "send-invite-button")).toBeDisabled();
+  await target.fill("an unsent invitation draft");
+  const help = dialog.locator(".invite-modal-title .help-tip");
+  await expect(help).toHaveAccessibleName(/recipient's personal invitation link.*complete invitation address \(JSON\).*must accept/);
+
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 850 });
+    for (const theme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: theme });
+      await expect.poll(() => page.locator(".shell.app").evaluate(el => getComputedStyle(el).getPropertyValue("--bg").trim()))
+        .toBe(theme === "dark" ? "#171b1e" : "#f6f7f7");
+      await help.hover();
+      const tooltip = page.getByRole("tooltip");
+      await expect(tooltip).toContainText("The recipient must accept to join the Realm.");
+      const box = (await tooltip.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+      expect(await tooltip.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        return top === el || (top !== null && el.contains(top));
+      })).toBe(true);
+      await page.screenshot({ path: info.outputPath(`invite-help-${theme}-${width}.png`) });
+      await page.mouse.move(0, 0);
+      await expect(tooltip).toBeHidden();
+      await help.focus();
+      await expect(tooltip).toBeVisible();
+      await target.focus();
+      await expect(tooltip).toBeHidden();
+      await expect(target).toHaveValue("an unsent invitation draft");
+      const dialogBox = (await dialog.boundingBox())!;
+      expect(dialogBox.x).toBeGreaterThanOrEqual(0);
+      expect(dialogBox.x + dialogBox.width).toBeLessThanOrEqual(width);
+      await page.screenshot({ path: info.outputPath(`invite-compact-${theme}-${width}.png`) });
+    }
+  }
+  await byClass(dialog, "invite-modal-cancel").click();
   await expect(dialog).toHaveCount(0);
   expect((await page.pageErrors()).map(error => error.message)).toEqual([]);
 });
@@ -109,6 +168,10 @@ test("Member sections and local invite drafts follow the active language without
     const dialog = page.getByRole("dialog", { name: zh ? "邀请成员" : "Invite member", exact: true });
     await expect(dialog).toBeVisible();
     await expect(byClass(dialog, "invite-modal-close")).toHaveAttribute("aria-label", zh ? "关闭" : "Close");
+    await expect(dialog.locator(".invite-modal-title .help-tip")).toHaveAccessibleName(zh
+      ? /个人邀请链接.*完整邀请地址（JSON）.*接受邀请后/
+      : /personal invitation link.*complete invitation address \(JSON\).*must accept/);
+    await expect(dialog.locator(".modal-body")).not.toContainText(zh ? "单独的用户名" : "A username, handle");
     const target = inputByClass(dialog, "invite-target-input");
     await expect(dialog.getByRole("textbox", { name: zh ? "邀请地址" : "Invitation address", exact: true })).toBeVisible();
     await expect(target).toHaveAttribute("placeholder", zh ? "粘贴个人邀请链接" : "Paste a personal invitation link");

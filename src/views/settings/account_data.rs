@@ -33,7 +33,7 @@ pub(crate) fn encrypted_account_data_value(
 /// preferences to coland through `ak.account_data.set`. Read latest values
 /// from the local state store at call time —
 /// the local state is always authoritative; the server-sync is best-effort.
-pub(super) fn push_read_receipt_account_data(
+pub(crate) fn push_read_receipt_account_data(
     context: Rc<InksonContext>,
     base_url: String,
     api_token: String,

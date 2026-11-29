@@ -1,9 +1,11 @@
+use std::rc::Rc;
+
+use glory::prelude::*;
+
 use crate::presentation::realm_navigation::{RealmContents, displayed_contents};
 use crate::presentation::widgets::*;
 use crate::presentation::{InksonContext, View};
 use crate::routes::Route;
-use glory::prelude::*;
-use std::rc::Rc;
 
 #[derive(Clone, PartialEq, Eq)]
 struct Destination {
@@ -293,6 +295,7 @@ mod tests {
         let rows = destinations(
             "realm",
             RealmContents {
+                chat_current: Default::default(),
                 boards: vec![NavigationEntry {
                     id: "board".into(),
                     title: "Board one".into(),

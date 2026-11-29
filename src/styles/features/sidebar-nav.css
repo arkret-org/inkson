@@ -1047,6 +1047,7 @@
   .navigation-rail .rail-link:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
 }
 .navigation-rail .rail-brand { margin-bottom: 12px; }
+.rail-account-mobile-icon { display: none; }
 .navigation-rail .rail-logo { display: block; width: 38px; height: 38px; object-fit: contain; }
 .navigation-rail .rail-icon { width: 22px; height: 22px; }
 .navigation-rail .rail-primary { display: contents; }
@@ -1342,6 +1343,9 @@
     padding: 4px 2px;
   }
   .navigation-rail .rail-brand { display: none; }
+  .navigation-rail .rail-account-avatar { display: none; }
+  .navigation-rail .rail-account-mobile-icon { display: grid; place-items: center; width: 28px; height: 28px; flex: none; }
+  .navigation-rail .rail-account-mobile-icon .rail-icon { width: 24px; height: 24px; flex: none; }
   .navigation-rail .rail-icon { flex: 0 0 28px; height: 28px; }
   .navigation-rail .rail-account-avatar { width: 28px; height: 28px; }
   .navigation-rail .rail-label { display: block; max-width: 100%; font-size: var(--text-caption); line-height: var(--leading-tight); font-weight: var(--weight-medium); white-space: nowrap; text-align: center; }
@@ -1362,7 +1366,8 @@
 .sidebar-realm-contents {
   display: grid;
   gap: 2px;
-  padding: 4px 8px 8px 54px;
+  padding-block: 4px 8px;
+  padding-inline: 24px 8px;
 }
 .sidebar-realm-content {
   display: flex;

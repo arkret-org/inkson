@@ -92,7 +92,7 @@ type SpaceContainerProjection = {
 type StrandProjection = {
   strand_id: string;
   realm_id: string;
-  title: string;
+  title?: string;
   summary?: string;
   state: string;
   is_default: boolean;
@@ -127,6 +127,7 @@ class MockAccountContinuation {
 }
 
 type MockArkretApiOptions = {
+  initialAccountDataEvents?: Array<Record<string, any>>;
   nativeReadEvidence?: boolean;
   accountPrincipalId?: string;
   primaryHandle?: string | null;
@@ -1833,12 +1834,15 @@ export async function mockArkretApi(
       ];
   let appletMetadataResolution: any;
   const pairingBootstraps = new Map<string, any>();
+  const acceptedAccountDataEvents = structuredClone(options.initialAccountDataEvents ?? []);
   const remaining = remainingOperationMock({
     accountId, actor: accountActorId, did: accountPrincipalId, deviceId: currentDeviceId,
     seed: options.currentDeviceSigningSeedB64url ?? Buffer.alloc(32, 1).toString("base64url"),
     realmId: DEMO_REALM, principalRealmId: demoNative.identity.principal_control_realm_id, demo: demoNative,
     nativeFixtures, agents: personalAgents, pairingBootstraps, agentProjection: projectAgent, agentAxes: projectAgentAxes,
     stationAccountData: () => inviteDeliveryContent,
+    initialAccountDataEvents: acceptedAccountDataEvents,
+    onAccountDataAccepted: event => { if (!acceptedAccountDataEvents.some(prior => prior.event_id === event.event_id)) acceptedAccountDataEvents.push(structuredClone(event)); },
     accountDataRules: JSON.parse(readFileSync(resolve(inksonRepoRoot, "../arkret-spec/spec/v1/artifacts/registry/account-data-key-registry.json"), "utf8")).account_data_key_patterns,
     native: (command, value) => inksonWire(command as Parameters<typeof inksonWire>[0], value),
     validate: validateMockSchema, json,
@@ -1978,10 +1982,20 @@ export async function mockArkretApi(
       route.request().method() === "GET"
     ) {
       const realmId = decodeURIComponent(url.pathname.split("/")[4] ?? DEMO_REALM);
+      const strands = boardStrandProjections.filter(strand => strand.realm_id === realmId);
+      // A Strand list is not a Board-only list. Include accepted standalone
+      // Chat current rows without inventing tracks in the wire projection.
+      for (const row of nativeFixtures.get(realmId)?.snapshot.current_state_entries ?? []) {
+        if (row.selector.kind !== "strand" || row.value?.state !== "active"
+          || strands.some(strand => strand.strand_id === row.selector.strand_id)) continue;
+        strands.push({ strand_id: row.selector.strand_id, realm_id: realmId,
+          state: row.value.state, title: row.value.metadata?.title,
+          summary: row.value.metadata?.summary, is_default: row.selector.strand_id === demoNative.ids.chat_general });
+      }
       return json(route, {
         realm_id: realmId,
-        total_count: boardStrandProjections.length,
-        strands: boardStrandProjections.map(
+        total_count: strands.length,
+        strands: strands.map(
           ({ fields: _fields, ...strand }) => strand,
         ),
         has_more: false,
@@ -2219,7 +2233,7 @@ export async function mockArkretApi(
           ...(existing >= 0 ? boardStrandProjections[existing] : {}),
           strand_id: strandId,
           realm_id: realmId,
-          title: object.metadata?.title ?? strandId,
+          title: object.metadata?.title,
           summary: object.metadata?.summary,
           state: object.state ?? "active",
           is_default: accepted.fixture.snapshot.current_state_entries.some(
@@ -2521,7 +2535,7 @@ export async function mockArkretApi(
           deliveries: [],
         },
         account_data: {
-          events: [],
+          events: structuredClone(acceptedAccountDataEvents),
           ...(inviteDeliveryContent ? { station_cas: { upserts: [{
             account_data_key: "ak.account.invite_delivery", revision: 1,
             content: inviteDeliveryContent, updated_at: inviteDeliveryContent.updated_at,
@@ -4071,6 +4085,8 @@ export async function mockArkretApi(
     demoStrands: {
       review: DEMO_STRAND_LEGAL_REVIEW, scope: DEMO_STRAND_ONBOARDING_COPY,
       security: DEMO_STRAND_SECURITY_SIGNOFF, secondary: DEMO_STRAND_SECONDARY_CARD,
+      chatGeneral: demoNative.ids.chat_general, chatOperations: demoNative.ids.chat_operations,
+      chatPlanning: demoNative.ids.chat_planning,
     },
     watchReads,
   };

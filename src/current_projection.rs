@@ -80,10 +80,7 @@ pub(crate) fn read_receipt_policy_from_current(
         "receipt policy requires a complete verified cut"
     );
     anyhow::ensure!(
-        matches!(
-            scope,
-            arkret_sdk::ScopeRef::Realm { .. }
-        ),
+        matches!(scope, arkret_sdk::ScopeRef::Realm { .. }),
         "unsupported receipt scope"
     );
     let selector = CurrentSelector::ScopeReadReceiptPolicy;
@@ -107,7 +104,10 @@ pub(crate) fn read_receipt_policy_from_current(
             revision: revision.clone(),
             value: serde_json::from_value(value.clone())?,
         };
-        anyhow::ensure!(&current.source_stream_ref.scope_ref() == scope, "receipt policy belongs to a different Realm");
+        anyhow::ensure!(
+            &current.source_stream_ref.scope_ref() == scope,
+            "receipt policy belongs to a different Realm"
+        );
         current.validate()?;
         current.value.resolved()
     } else {
@@ -443,7 +443,9 @@ impl RealmCurrentView {
         if self.realm_id != scope.realm_id().as_str() || !self.complete_cut {
             return Ok(None);
         }
-        if !matches!(scope, arkret_sdk::ScopeRef::Realm { .. }) { return Ok(None); }
+        if !matches!(scope, arkret_sdk::ScopeRef::Realm { .. }) {
+            return Ok(None);
+        }
         self.complete_joined_members()
     }
 }
@@ -479,6 +481,12 @@ pub(crate) fn apply_profile_summary(
         }
     }
     Ok(())
+}
+
+/// Chat discovery is a primary-track projection, not a test for an embedded
+/// discussion surface. See strand-and-message.md §§4.5 and 9.4.6.
+pub(crate) fn strand_is_chat(strand: &arkret_sdk::Strand) -> bool {
+    strand.is_active_chat()
 }
 
 /// Decode the current Strand value the Station selected for `strand_id`.

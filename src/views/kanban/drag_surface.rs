@@ -38,6 +38,7 @@ struct Slot {
 }
 pub(super) struct BoardDrag {
     board: Board,
+    pub(super) shared_order: Cell<bool>,
     pub(super) lists: columns::ListDrag,
     owner: glory::ui::WeakScope,
     targets: RefCell<Vec<std::rc::Weak<Target>>>,
@@ -57,6 +58,7 @@ impl BoardDrag {
     pub(super) fn new(scope: &Scope, board: Board) -> Rc<Self> {
         Rc::new(Self {
             board,
+            shared_order: Cell::new(false),
             lists: columns::ListDrag::new(scope),
             owner: scope.downgrade(),
             targets: RefCell::new(vec![]),
@@ -358,7 +360,11 @@ impl BoardDrag {
         let Some((subject, board_id)) = self.subject.borrow_mut().take() else {
             return;
         };
-        if self.board.controller.selected_board.get_untracked() != board_id {
+        // Board order belongs to the Realm. Its gesture remains valid when
+        // navigation chooses a different Board while a receipt is applied.
+        // Card/List moves still belong to their captured Board.
+        if !matches!(&subject, DragSubject::Board(_))
+            && self.board.controller.selected_board.get_untracked() != board_id {
             self.clear();
             return;
         }
@@ -377,7 +383,11 @@ impl BoardDrag {
         match subject {
             DragSubject::Board(id) => {
                 if let Some(Landing::Board { id: target, after }) = target {
-                    self.board.move_board(&id, &target, after);
+                    if self.shared_order.get() {
+                        self.board.move_board_default(&id, &target, after);
+                    } else {
+                        self.board.move_board(&id, &target, after);
+                    }
                 }
             }
             DragSubject::Card(card) => {

@@ -53,17 +53,17 @@ async function openWatchCell(page: Page) {
     page.waitForResponse(response => response.request().method() === "POST"
       && new URL(response.url()).pathname === watchPath
       && response.request().postDataJSON()?.realm_id === realmId
-      && response.request().postDataJSON()?.strand_id === strands.review
+      && response.request().postDataJSON()?.strand_id === strands.chatGeneral
       && response.status() === 200),
     (async () => {
       await gotoAndDismissRecovery(page, `/chat/${realmId}`);
-      await selectRealmChat(page, "Legal review for public beta");
-      await expect(page.getByRole("heading", { name: "Legal review for public beta", exact: true })).toBeVisible();
+      await selectRealmChat(page, "Team discussion");
+      await expect(page.getByRole("heading", { name: "Team discussion", exact: true })).toBeVisible();
     })(),
   ]);
   const request = response.request().postDataJSON();
   expect(request.realm_id).toBe(realmId);
-  expect(request.strand_id).toBe(strands.review);
+  expect(request.strand_id).toBe(strands.chatGeneral);
   expect(request.watcher_actor_id).toEqual(CURRENT_ACCOUNT_ACTOR_ID);
   const target = { realmId: request.realm_id as string, strandId: request.strand_id as string };
   await expect(byClass(page, "watch-level-toggle")).toBeEnabled();
@@ -161,14 +161,14 @@ test("watch target replacement cannot publish an old read or release the new tar
   const controls = strandWatchControls(page);
   const oldRead = controls.holdNext(target);
   const { realmId, strands } = strandWatchTargets(page);
-  const nextTarget = { realmId, strandId: strands.secondary };
+  const nextTarget = { realmId, strandId: strands.chatPlanning };
   expect(nextTarget.strandId).not.toBe(target.strandId);
   const nextRead = controls.holdNext(nextTarget);
   try {
     await refreshWatchThroughMessage(page);
     await awaitEntered(oldRead.entered);
     await inputByClass(page, "chat-input").fill("Draft stays with Legal review");
-    await selectRealmChat(page, "Secondary board card");
+    await selectRealmChat(page, "Planning");
     await expect(inputByClass(page, "chat-input")).toHaveValue("");
     await expect(byClass(page, "chat-message").filter({ hasText: "Refresh this conversation's watch observation" })).toHaveCount(0);
     await expect(byClass(page, "watch-level-toggle")).toBeDisabled();
@@ -180,7 +180,7 @@ test("watch target replacement cannot publish an old read or release the new tar
     nextRead.release();
     await expect(byClass(page, "watch-level-toggle")).toBeEnabled();
     await expect(byClass(page, "watch-level-toggle")).toContainText("Default");
-    await selectRealmChat(page, "Legal review for public beta");
+    await selectRealmChat(page, "Team discussion");
     await expect(inputByClass(page, "chat-input")).toHaveValue("Draft stays with Legal review");
     await expect(byClass(page, "chat-message").filter({ hasText: "Refresh this conversation's watch observation" })).toHaveCount(1);
   } finally {

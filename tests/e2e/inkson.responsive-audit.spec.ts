@@ -108,7 +108,7 @@ test.describe('Shared responsive layout', () => {
 
   test('workspace tracks desktop and mobile widths in both directions', async ({ page }, info) => {
     await openKanban(page);
-    await selectRealmChat(page, 'Legal review for public beta');
+    await selectRealmChat(page, 'Team discussion');
     const snapshots: Awaited<ReturnType<typeof layoutSnapshot>>[] = [];
     for (const width of [1440, 900, 861, 860, 768, 390, 320, 1440]) {
       await page.setViewportSize({ width, height: 850 });

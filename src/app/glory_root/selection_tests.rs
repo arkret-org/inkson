@@ -197,6 +197,7 @@ fn context_header_does_not_render_removed_navigation_links() {
         .unwrap();
     inventory.data.revise(|data| {
         *data = Some(Ok(crate::presentation::realm_navigation::RealmContents {
+            chat_current: Default::default(),
             boards: vec![crate::presentation::realm_navigation::NavigationEntry {
                 id: "ak:space:board".into(),
                 title: "Demo Board".into(),

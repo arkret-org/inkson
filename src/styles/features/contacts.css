@@ -58,11 +58,12 @@
   color: var(--danger);
 }
 
-/* U3 — "from contacts" picker vs the locator (stranger) path. The divider
-   makes the two entry points visually distinct; the contacts path is primary. */
+/* The contact picker is only rendered when accepted contacts are available. */
 .invite-from-contacts {
   display: grid;
   gap: 8px;
+  padding-block-end: 16px;
+  border-block-end: 1px solid var(--border);
 }
 
 .invite-contact-row,
@@ -70,22 +71,6 @@
   display: flex;
   align-items: center;
   gap: 8px;
-}
-
-.invite-divider {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 12px 0 4px;
-  font-size: 0.85rem;
-}
-
-.invite-divider::before,
-.invite-divider::after {
-  content: "";
-  flex: 1;
-  height: 1px;
-  background: var(--border);
 }
 
 .invite-policy-blocked-row {

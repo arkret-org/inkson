@@ -16,7 +16,7 @@ pub(crate) fn discussion_channel_for_strand(strand_id: &str) -> Option<ChannelEn
 
     Some(ChannelEntity {
         strand_id: strand_id.to_string(),
-        name: "Discussion".to_owned(),
+        name: String::new(),
         kind: "discussion".to_owned(),
         category: "discussion".to_owned(),
         topic: None,
@@ -36,7 +36,9 @@ pub(crate) fn channel_from_current_strand(
     realm_id: &str,
     strand: arkret_sdk::Strand,
 ) -> Option<ChannelEntity> {
-    if strand.realm_id.as_str() != realm_id || !strand.tracks.contains_key("discussion") {
+    if strand.realm_id.as_str() != realm_id
+        || !crate::current_projection::strand_is_chat(&strand)
+    {
         return None;
     }
     strand.validate_content_surfaces().ok()?;
@@ -46,7 +48,7 @@ pub(crate) fn channel_from_current_strand(
         .and_then(|metadata| metadata.title.as_ref())
         .filter(|title| !title.trim().is_empty())
         .cloned()
-        .unwrap_or_else(|| strand_id.clone());
+        .unwrap_or_default();
     let category = metadata
         .and_then(|metadata| metadata.fields.get("category"))
         .and_then(Value::as_str)
@@ -128,15 +130,23 @@ pub(crate) fn channels_from_current_view_with_store(
                     _ => None,
                 }
             });
-        if envelope.is_some() {
-            channel.name = crate::views::chat::direct_structure::metadata_title(
+        if let Some(envelope) = envelope {
+            channel.name = crate::identity::metadata::open_metadata(
                 store,
                 realm,
                 &channel.strand_id,
-                envelope.as_ref(),
+                &envelope,
                 &identity.authority,
                 &identity.device_id,
-            );
+            )
+            .and_then(|metadata| {
+                metadata
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .filter(|title| !title.trim().is_empty())
+                    .map(str::to_owned)
+            })
+            .unwrap_or_default();
         }
     }
     channels

@@ -793,6 +793,9 @@ pub(super) fn account_rail_link(scope: &Scope, context: Rc<InksonContext>) -> Vi
             }))
             .fill((
                 avatar,
+                glory::ui::view()
+                    .class("rail-account-mobile-icon")
+                    .fill(crate::components::icons::rail_icon("user")),
                 text()
                     .class("rail-label")
                     .content(context.translated(scope, "route.account")),
