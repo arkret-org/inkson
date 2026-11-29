@@ -1,9 +1,11 @@
 //! Account-scoped display inventory and device-local discussion order.
-use super::InksonContext;
-use glory::{Cage, Scope};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
+
+use glory::{Cage, Scope};
+
+use super::InksonContext;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct NavigationEntry {
@@ -191,14 +193,15 @@ impl RealmNavigation {
                         let realm = realm.clone();
                         let fence = fence.clone();
                         async move {
-                            futures_util::try_join!(
+                            futures_util::future::try_join(
                                 crate::transport::realm_read::list_realm_spaces_scoped(
-                                    &http, &realm, &fence
+                                    &http, &realm, &fence,
                                 ),
                                 crate::transport::realm_read::list_realm_strands_scoped(
-                                    &http, &realm, &fence
+                                    &http, &realm, &fence,
                                 ),
                             )
+                            .await
                         }
                     })
                     .await;
