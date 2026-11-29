@@ -2702,10 +2702,18 @@ async fn retry_backoff_releases_the_writer_for_another_send() {
     tokio::select! {
         biased;
         _ = writer.wait_for_retry(Duration::from_secs(60)) => panic!("waited for a different Event's retry"),
-        result = tokio::time::timeout(Duration::from_secs(3), outbound_submit_lock().lock()) => {
+        result = tokio::time::timeout(Duration::from_secs(3), outbound_submit_lock(OutboundLane::Standard).lock()) => {
             drop(result.expect("a second writer must acquire during the first writer's backoff"));
         }
     }
+}
+
+#[tokio::test]
+async fn mls_recovery_does_not_occupy_the_standard_writer() {
+    let _mls = OutboundWriter::for_lane(OutboundLane::MlsCommit).await;
+    tokio::time::timeout(Duration::from_secs(3), OutboundWriter::acquire())
+        .await
+        .expect("an ordinary send must progress during MLS recovery");
 }
 
 #[tokio::test]
@@ -2755,7 +2763,7 @@ async fn ordinary_message_is_durable_while_the_network_writer_is_busy() {
         post_accept: PostAccept::None,
         retry_scope: InteractiveRetryScope::Ordinary,
     };
-    let _busy_network_writer = outbound_submit_lock().lock().await;
+    let _busy_network_writer = outbound_submit_lock(OutboundLane::Standard).lock().await;
     assert!(
         tokio::time::timeout(
             Duration::from_secs(2),

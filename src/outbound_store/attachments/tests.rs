@@ -65,6 +65,7 @@ async fn native_attachment_input_and_descriptor_are_protected_and_endpoint_bound
     )));
     crate::secure_key_store::store_signing_seed(secrets.as_ref(), &[91; 32]).unwrap();
     let vault = || InksonOutboundStore {
+        lane: crate::outbound_store::OutboundLane::Standard,
         creator_decision: Default::default(),
         path: path.clone(),
         protection: Some((object.authority.clone(), secrets.clone())),

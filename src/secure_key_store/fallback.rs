@@ -149,6 +149,18 @@ impl SecureKeyStore for FallbackSecureKeyStore {
             .compare_exchange_secret_bytes_durable(key, expected, replacement)
     }
 
+    fn compare_exchange_records_durable<'a>(
+        &'a self,
+        key: &'a str,
+        expected: Option<&'a [u8]>,
+        replacement: &'a [u8],
+        records: &'a [(String, Option<Vec<u8>>)],
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<bool, SecureKeyStoreError>> + 'a>>
+    {
+        self.primary
+            .compare_exchange_records_durable(key, expected, replacement, records)
+    }
+
     fn delete_secret(&self, key: &str) -> Result<(), SecureKeyStoreError> {
         let primary = self.primary.delete_secret(key);
         let _ = self.fallback.delete_secret(key);

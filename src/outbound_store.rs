@@ -19,6 +19,7 @@ pub(crate) mod card_placement;
 mod creator_discussion;
 pub(crate) mod creator_protection;
 mod creator_quarantine;
+mod pages;
 use arkret_models_collaboration::mls_creator_bootstrap::{
     MlsCreatorBootstrapIntent, MlsCreatorBootstrapRecord, MlsCreatorBootstrapRejection,
     MlsCreatorBootstrapVerifiedAbsence,
@@ -52,9 +53,13 @@ fn secure_outbound_store()
 }
 
 /// Serialize asynchronous read-modify-write operations to prevent lost updates.
-fn outbound_write_gate() -> &'static tokio::sync::Mutex<()> {
-    static GATE: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
-    GATE.get_or_init(|| tokio::sync::Mutex::new(()))
+fn outbound_write_gate(lane: OutboundLane) -> &'static tokio::sync::Mutex<()> {
+    static STANDARD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    static MLS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    match lane {
+        OutboundLane::Standard => &STANDARD,
+        OutboundLane::MlsCommit => &MLS,
+    }
 }
 
 fn committed_changes() -> &'static tokio::sync::watch::Sender<u64> {
@@ -471,7 +476,7 @@ impl DurableOutboundState {
             }.map(|key| format!("ak:operation:{}", key.as_uuid()));
             queue.enqueue_with_local_operation(submission, crate::clock::now_utc(), owner)?;
         }
-        self.items = queue.snapshot().items;
+        self.items = queue.into_snapshot().items;
         Ok(())
     }
 }
@@ -487,6 +492,7 @@ fn decode_snapshot(raw: Option<&str>) -> garth::Result<DurableOutboundState> {
     Ok(state)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn encode_snapshot(state: &DurableOutboundState) -> garth::Result<String> {
     state.validate()?;
     serde_json::to_string(state)
@@ -518,7 +524,7 @@ async fn mutate_dispatches_in_store<R>(
             items: std::mem::take(&mut state.items),
         });
         let result = mutation(&mut queue, &mut state.scheduled_dispatches)?;
-        state.items = queue.snapshot().items;
+        state.items = queue.into_snapshot().items;
         Ok(result)
     })
     .await
@@ -589,39 +595,61 @@ async fn read_validated_queue(
     bool,
 )> {
     let mut timing = crate::event_submit::SendTiming::start();
-    let bytes = store
+    let mut bytes = store
         .read_secret_bytes_durable(key)
         .await
         .map_err(|error| {
             garth::Error::Storage(format!("read committed outbound queue: {error}"))
         })?;
-    timing.mark("read durable outbound vault");
-    let Some(raw) = bytes.as_ref() else {
-        return Ok((None, Default::default(), false));
-    };
-    let cached = VALIDATED_QUEUES.with(|queues| {
-        queues
-            .borrow()
-            .iter()
-            .find(|entry| {
-                entry.key == key
-                    && entry.owner.as_ref() == owner
-                    && entry.bytes.as_slice() == raw.as_slice()
-            })
-            .map(|entry| entry.state.clone())
-    });
-    if let Some(state) = cached {
-        return Ok((bytes, state, false));
+    for attempt in 0..3 {
+        timing.mark("read durable outbound vault");
+        let Some(raw) = bytes.as_ref() else {
+            return Ok((None, Default::default(), false));
+        };
+        let cached = VALIDATED_QUEUES.with(|queues| {
+            queues
+                .borrow()
+                .iter()
+                .find(|entry| {
+                    entry.key == key
+                        && entry.owner.as_ref() == owner
+                        && entry.bytes.as_slice() == raw.as_slice()
+                })
+                .map(|entry| entry.state.clone())
+        });
+        if let Some(state) = cached {
+            return Ok((bytes, state, false));
+        }
+        let text = std::str::from_utf8(raw.as_slice()).map_err(|error| {
+            garth::Error::Storage(format!("decode outbound queue bytes: {error}"))
+        })?;
+        let (state, quarantined) = match pages::decode(store, key, text, owner).await {
+            Ok(decoded) => decoded,
+            Err(error) if attempt < 2 => {
+                // Another tab may publish a new root between the cold root and
+                // page reads. Only a different durable root justifies retrying.
+                let current = store
+                    .read_secret_bytes_durable(key)
+                    .await
+                    .map_err(|e| garth::Error::Storage(format!("reread outbound root: {e}")))?;
+                if current.as_ref().map(arkret_sdk::KeyBytes::as_slice) == Some(raw.as_slice()) {
+                    return Err(error);
+                }
+                bytes = current;
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        let state = std::sync::Arc::new(state);
+        timing.mark("validate outbound vault");
+        if !quarantined {
+            remember_validated_queue(key, owner, raw.as_slice(), state.clone());
+        }
+        return Ok((bytes, state, quarantined));
     }
-    let text = std::str::from_utf8(raw.as_slice())
-        .map_err(|error| garth::Error::Storage(format!("decode outbound queue bytes: {error}")))?;
-    let (state, quarantined) = creator_quarantine::decode_for_recovery(Some(text), owner)?;
-    let state = std::sync::Arc::new(state);
-    timing.mark("validate outbound vault");
-    if !quarantined {
-        remember_validated_queue(key, owner, raw.as_slice(), state.clone());
-    }
-    Ok((bytes, state, quarantined))
+    Err(garth::Error::Storage(
+        "outbound queue changed during cold read".into(),
+    ))
 }
 
 async fn mutate_authenticated_state_in_store<R>(
@@ -632,57 +660,78 @@ async fn mutate_authenticated_state_in_store<R>(
 ) -> garth::Result<R> {
     let (stored_bytes, baseline, quarantined) =
         read_validated_queue(store, storage_key, authority).await?;
-    let mut state = std::sync::Arc::unwrap_or_clone(baseline);
-    // decode_for_recovery already validated this exact baseline. Validate the
-    // replacement once in encode_snapshot when a mutation actually changes it.
-    let before = serde_json::to_string(&state)?;
-    let creators_before = state.creator_bootstrap_records.clone();
+    let mut state = (*baseline).clone();
+    let expected = stored_bytes.as_ref().map(arkret_sdk::KeyBytes::as_slice);
+    let root = expected.and_then(|bytes| serde_json::from_slice::<pages::Root>(bytes).ok());
+    let before = match &root {
+        Some(root) => root.metadata.clone(),
+        None => pages::digest(&pages::metadata(&mut state)?),
+    };
     let result = if quarantined {
         Err(garth::Error::Storage(
             "creator inconsistency quarantined durably; requested queue mutation stopped".into(),
         ))
     } else {
-        let protected = state
+        let protected = baseline
             .items
             .iter()
             .filter(|item| state.mls_commit_checkpoints.contains_key(item.event_id()))
-            .map(|item| (item.event_id().clone(), item.request().clone()))
+            .map(|item| (item.event_id(), item.request()))
             .collect::<Vec<_>>();
         let result = mutation(&mut state)?;
         for (id, request) in protected {
-            if state.mls_commit_checkpoints.contains_key(&id)
+            if state.mls_commit_checkpoints.contains_key(id)
                 && !state
                     .items
                     .iter()
-                    .any(|item| item.event_id() == &id && item.request() == &request)
+                    .any(|item| item.event_id() == id && item.request() == request)
             {
                 return Err(garth::Error::Storage("frozen MLS recovery material cannot be compacted or rewritten before retirement".into()));
             }
         }
         Ok(result)
     };
-    let changed =
-        serde_json::to_string(&state).map_err(|error| garth::Error::Storage(error.to_string()))?;
-    if !quarantined && changed == before {
+    let metadata = pages::metadata(&mut state)?;
+    if !quarantined && state.items == baseline.items && pages::digest(&metadata) == before {
         return result;
     }
     state.commit_position = state
         .commit_position
         .checked_add(1)
         .ok_or_else(|| garth::Error::Storage("outbound vault commit position exhausted".into()))?;
-    let encoded = encode_snapshot(&state)?;
+    state.validate()?;
+    creator_quarantine::check_owner(&state, authority)?;
+    // The typed cache must not bypass the wire validators on a changed retry
+    // unit. Unchanged units already passed that boundary in the baseline.
+    for (i, item) in state.items.iter().enumerate() {
+        if baseline.items.get(i).map(|old| &old.submission) != Some(&item.submission) {
+            let _: garth::QueuedSubmission =
+                serde_json::from_slice(&serde_json::to_vec(&item.submission)?)?;
+        }
+    }
+    let replacement = pages::encode(
+        store,
+        storage_key,
+        root.as_ref(),
+        &baseline,
+        &state,
+        metadata,
+        quarantined,
+    )
+    .await?;
     let committed = store
-        .compare_exchange_secret_bytes_durable(
+        .compare_exchange_records_durable(
             storage_key,
-            stored_bytes.as_ref().map(arkret_sdk::KeyBytes::as_slice),
-            encoded.as_bytes(),
+            expected,
+            &replacement.root,
+            &replacement.records,
         )
         .await
         .map_err(|error| {
             garth::Error::Protocol(format!(
                 "persist outbound queue ({} item(s), {} encoded bytes): {error}",
                 state.items.len(),
-                encoded.len(),
+                replacement.root.len(),
             ))
         })?;
     if !committed {
@@ -690,9 +739,15 @@ async fn mutate_authenticated_state_in_store<R>(
             "outbound queue changed in another holder; retry from its committed snapshot".into(),
         ));
     }
-    if quarantined || creators_before != state.creator_bootstrap_records {
+    if quarantined || baseline.creator_bootstrap_records != state.creator_bootstrap_records {
         notify_creator_committed_change();
     }
+    remember_validated_queue(
+        storage_key,
+        authority,
+        &replacement.root,
+        std::sync::Arc::new(state),
+    );
     notify_committed_change();
     result
 }
@@ -720,7 +775,7 @@ async fn mutate_dispatches_in_file<R>(
             items: std::mem::take(&mut state.items),
         });
         let result = mutation(&mut queue, &mut state.scheduled_dispatches)?;
-        state.items = queue.snapshot().items;
+        state.items = queue.into_snapshot().items;
         Ok(result)
     })
     .await
@@ -882,6 +937,7 @@ type CreatorDecision = (
 
 #[derive(Clone)]
 pub(crate) struct InksonOutboundStore {
+    lane: OutboundLane,
     creator_decision: std::sync::Arc<std::sync::Mutex<Option<CreatorDecision>>>,
     #[cfg(not(target_arch = "wasm32"))]
     path: std::path::PathBuf,
@@ -1024,9 +1080,33 @@ impl InksonOutboundStore {
             } else {
                 queue.enqueue(submission, crate::clock::now_utc())?;
             }
-            state.items = queue.snapshot().items;
+            state.items = queue.into_snapshot().items;
             state.mls_commit_checkpoints.insert(event_id, checkpoint);
             Ok(())
+        })
+        .await
+    }
+
+    pub(crate) async fn unsettled_items(&self) -> garth::Result<Vec<garth::SendQueueItem>> {
+        self.inspect_state(|state| {
+            Ok(state
+                .items
+                .iter()
+                .filter(|item| !item.status.is_terminal())
+                .cloned()
+                .collect())
+        })
+        .await
+    }
+
+    pub(crate) async fn retained_mls_items(&self) -> garth::Result<Vec<garth::SendQueueItem>> {
+        self.inspect_state(|state| {
+            Ok(state
+                .items
+                .iter()
+                .filter(|item| state.mls_commit_checkpoints.contains_key(item.event_id()))
+                .cloned()
+                .collect())
         })
         .await
     }
@@ -1097,6 +1177,7 @@ impl InksonOutboundStore {
     #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(crate) fn for_test_path(path: std::path::PathBuf) -> Self {
         Self {
+            lane: OutboundLane::Standard,
             creator_decision: Default::default(),
             path,
             protection: None,
@@ -1111,6 +1192,7 @@ impl InksonOutboundStore {
         #[cfg(not(target_arch = "wasm32"))]
         {
             Ok(Self {
+                lane,
                 creator_decision: Default::default(),
                 protection: Some((
                     authority.clone(),
@@ -1124,6 +1206,7 @@ impl InksonOutboundStore {
         #[cfg(target_arch = "wasm32")]
         {
             Ok(Self {
+                lane,
                 creator_decision: Default::default(),
                 authority: authority.clone(),
                 storage_key: format!("{OUTBOUND_QUEUE_KEY_PREFIX}{scope}"),
@@ -1146,7 +1229,7 @@ impl InksonOutboundStore {
             }
             // Use the normal compare-and-swap path for a required repair. A
             // concurrent writer may have repaired or replaced it since the read.
-            let _guard = outbound_write_gate().lock().await;
+            let _guard = outbound_write_gate(self.lane).lock().await;
             mutate_authenticated_state_in_store(
                 store.as_ref(),
                 &self.storage_key,
@@ -1177,7 +1260,7 @@ impl InksonOutboundStore {
         &self,
         mutation: impl FnOnce(&mut DurableOutboundState) -> garth::Result<R>,
     ) -> garth::Result<R> {
-        let _write_guard = outbound_write_gate().lock().await;
+        let _write_guard = outbound_write_gate(self.lane).lock().await;
         #[cfg(not(target_arch = "wasm32"))]
         {
             mutate_state_in_file(
@@ -1421,7 +1504,7 @@ impl InksonOutboundStore {
             } else {
                 queue.enqueue(submission.clone(), crate::clock::now_utc())?;
             }
-            state.items = queue.snapshot().items;
+            state.items = queue.into_snapshot().items;
             *record = next;
             Ok(submission)
         })
@@ -1803,7 +1886,7 @@ impl InksonOutboundStore {
                 items: std::mem::take(&mut state.items),
             });
             let result = mutation(&mut queue, &mut state.scheduled_dispatches)?;
-            state.items = queue.snapshot().items;
+            state.items = queue.into_snapshot().items;
             Ok(result)
         })
         .await
@@ -1905,8 +1988,11 @@ impl OutboundQueueStore for InksonOutboundStore {
                     items: std::mem::take(&mut state.items),
                 });
                 let result = mutation(&mut queue)?;
-                state.items = queue.snapshot().items;
+                state.items = queue.into_snapshot().items;
                 for item in &state.items {
+                    if !state.attachments.iter().any(|attachment| attachment.uploaded && attachment.submitted_operation.is_none()) {
+                        break;
+                    }
                     if let arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::Event(submission) = item.request()
                         && submission.event.kind == arkret_sdk::EventKind::MessageCreate
                     {
@@ -2052,6 +2138,14 @@ mod tests {
     }
 
     const CREATOR_DEVICE: &str = "ak:device:01904100-0000-7000-8000-000000000001";
+
+    #[test]
+    fn mls_vault_mutation_uses_a_separate_gate_from_standard_writes() {
+        assert!(!std::ptr::eq(
+            outbound_write_gate(OutboundLane::MlsCommit),
+            outbound_write_gate(OutboundLane::Standard),
+        ));
+    }
 
     #[tokio::test]
     async fn validated_vault_rechecks_changed_bytes_and_account_at_the_same_position() {
@@ -2316,7 +2410,7 @@ mod tests {
         let cut = arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapAuthority::own_station(snapshot.clone(), payload.object.clone(), account.clone(), grant.clone(), 1, 1).unwrap();
         let accepted = arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapAcceptedCreate::new(&intent, native.accepted_event().clone(), native.covering_commit().clone(), native.digest_suite(), cut).unwrap();
         let original = std::fs::read(&path).unwrap();
-        let lock = outbound_write_gate().lock().await;
+        let lock = outbound_write_gate(OutboundLane::Standard).lock().await;
         let mut waiting = Box::pin(store.accept_creator_realm_guarded(
             expected.clone(),
             accepted.clone(),
@@ -3640,6 +3734,7 @@ mod tests {
             intent.creator_device_id(),
         )));
         let store = InksonOutboundStore {
+            lane: OutboundLane::Standard,
             creator_decision: Default::default(),
             path: path.clone(),
             protection: Some((authority.clone(), secrets.clone())),
@@ -4797,6 +4892,57 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn legacy_queue_migrates_atomically_and_damaged_pages_cannot_be_overwritten() {
+        let store = garth::MemorySecureKeyStore::new();
+        let key = "inkson.outbound.v1::page-test.standard";
+        let mut queue = garth::SendQueue::default();
+        enqueue_items(&mut queue, 24);
+        let old = queue.snapshot();
+        store
+            .store_secret_bytes(key, &serde_json::to_vec(&old).unwrap())
+            .unwrap();
+        mutate_queue_in_store(&store, key, |queue| {
+            queue.enqueue(fixture_submission(24), crate::clock::now_utc())?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let root = store.get_secret_bytes(key).unwrap().unwrap();
+        let page = format!("{key}.page.0");
+        let archived = store.get_secret_bytes(&page).unwrap().unwrap();
+        clear_validated_queues();
+        let (_, loaded, _) = read_validated_queue(&store, key, None).await.unwrap();
+        assert_eq!(loaded.items[..24], old.items[..]);
+        store.store_secret_bytes(&page, b"damaged").unwrap();
+        assert!(
+            mutate_state_in_store(&store, key, |state| {
+                state.items[0].attempts += 1;
+                Ok(())
+            })
+            .await
+            .is_err()
+        );
+        assert_eq!(
+            store.get_secret_bytes(key).unwrap().unwrap().as_slice(),
+            root.as_slice()
+        );
+        clear_validated_queues();
+        assert!(read_validated_queue(&store, key, None).await.is_err());
+        store
+            .store_secret_bytes(&page, archived.as_slice())
+            .unwrap();
+        assert_eq!(
+            read_validated_queue(&store, key, None)
+                .await
+                .unwrap()
+                .1
+                .items
+                .len(),
+            25
+        );
+    }
+
+    #[tokio::test]
     async fn a_queue_past_the_localstorage_quota_round_trips_intact() {
         // The move off localStorage exists for exactly this shape. Encoding and
         // reloading is verified here; that the browser tier actually accepts
@@ -4812,7 +4958,20 @@ mod tests {
         .await
         .unwrap();
 
-        let encoded_len = store.get_secret(key).unwrap().unwrap().len();
+        let encoded_len: usize = store
+            .list_secret_keys(Some(key))
+            .unwrap()
+            .iter()
+            .map(|name| {
+                store
+                    .get_secret_bytes(name)
+                    .unwrap()
+                    .unwrap()
+                    .as_slice()
+                    .len()
+            })
+            .sum();
+        clear_validated_queues();
         assert!(
             encoded_len > 5 * 1024 * 1024,
             "fixture queue is only {encoded_len} bytes; it no longer exceeds the \

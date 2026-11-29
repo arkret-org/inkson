@@ -723,7 +723,11 @@ impl IndexedDbSecureKeyStore {
                 }
                 Err(err) => {
                     tracing::warn!(?err, key=%key_name, "indexedDB entry decrypt failed");
-                    orphaned.push(key_name);
+                    // A missing outbound root means an empty queue. Keep damaged
+                    // originals in place so the authenticated read fails closed.
+                    if !key_name.starts_with(crate::outbound_store::OUTBOUND_QUEUE_KEY_PREFIX) {
+                        orphaned.push(key_name);
+                    }
                 }
             }
         }
@@ -817,11 +821,17 @@ impl IndexedDbSecureKeyStore {
         key: &str,
         expected: Option<&[u8]>,
         replacement: &[u8],
+        records: &[(String, Option<Vec<u8>>)],
     ) -> Result<bool, SecureKeyStoreError> {
         use js_sys::{Object, Reflect, Uint8Array};
         use wasm_bindgen::closure::Closure;
         use wasm_bindgen::{JsCast, JsValue};
 
+        if records.iter().any(|(name, _)| name == key) {
+            return Err(SecureKeyStoreError::Backend(
+                "secondary record aliases primary".into(),
+            ));
+        }
         let write_lock = self.write_lock(key)?;
         let _write_guard = write_lock.lock().await;
 
@@ -840,12 +850,26 @@ impl IndexedDbSecureKeyStore {
         let revision = self.begin_mutation(key)?;
         // WebCrypto finishes before opening the readwrite transaction. Its
         // callback then compares exact ciphertext and queues put without await.
-        let (iv, ciphertext) = Self::subtle_encrypt(&self.crypto_key.0, replacement).await?;
-        let entry = Object::new();
-        for (name, bytes) in [("iv", iv.as_slice()), ("ct", ciphertext.as_slice())] {
-            Reflect::set(&entry, &JsValue::from_str(name), &Uint8Array::from(bytes)).map_err(
-                |error| SecureKeyStoreError::Backend(format!("entry {name}: {error:?}")),
-            )?;
+        let mut writes = Vec::with_capacity(records.len() + 1);
+        for (name, value) in std::iter::once((key, Some(replacement))).chain(
+            records
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_deref())),
+        ) {
+            let wrapped = if let Some(value) = value {
+                let (iv, ciphertext) = Self::subtle_encrypt(&self.crypto_key.0, value).await?;
+                let entry = Object::new();
+                for (field, bytes) in [("iv", iv.as_slice()), ("ct", ciphertext.as_slice())] {
+                    Reflect::set(&entry, &JsValue::from_str(field), &Uint8Array::from(bytes))
+                        .map_err(|error| {
+                            SecureKeyStoreError::Backend(format!("entry {field}: {error:?}"))
+                        })?;
+                }
+                Some(entry)
+            } else {
+                None
+            };
+            writes.push((JsValue::from_str(name), wrapped));
         }
         let tx = self
             .db
@@ -869,7 +893,6 @@ impl IndexedDbSecureKeyStore {
         let callback_changed = changed.clone();
         let callback_request = request.clone();
         let callback_tx = tx.clone();
-        let callback_key = JsValue::from_str(key);
         let checked = Closure::<dyn FnMut(web_sys::Event)>::new(move |_| {
             let result = (|| -> Result<(), SecureKeyStoreError> {
                 let value = callback_request.result().map_err(|error| {
@@ -883,11 +906,12 @@ impl IndexedDbSecureKeyStore {
                 if current != snapshot {
                     return Ok(());
                 }
-                store
-                    .put_with_key(entry.as_ref(), &callback_key)
-                    .map_err(|error| {
-                        SecureKeyStoreError::Backend(format!("compare exchange put: {error:?}"))
-                    })?;
+                for (name, entry) in &writes {
+                    match entry {
+                        Some(entry) => store.put_with_key(entry.as_ref(), name),
+                        None => store.delete(name),
+                    }.map_err(|error| SecureKeyStoreError::Backend(format!("compare exchange record: {error:?}")))?;
+                }
                 callback_changed.set(true);
                 Ok(())
             })();
@@ -943,10 +967,16 @@ impl IndexedDbSecureKeyStore {
                 Err(SecureKeyStoreError::Backend("secret compare exchange completion timeout".into())),
         }?;
         if committed && Self::mutation_is_current(&self.mutations, key, revision)? {
-            self.cache
-                .lock()
-                .map_err(|error| SecureKeyStoreError::Backend(format!("cache lock: {error}")))?
-                .insert(key.to_owned(), replacement.to_owned());
+            let mut cache = self.cache.lock()
+                .map_err(|error| SecureKeyStoreError::Backend(format!("cache lock: {error}")))?;
+            cache.insert(key.to_owned(), replacement.to_owned());
+            for (name, value) in records {
+                if let Some(bytes) = value {
+                    cache.insert(name.clone(), bytes.clone());
+                } else {
+                    cache.remove(name);
+                }
+            }
         }
         Ok(committed)
     }
@@ -1429,7 +1459,18 @@ impl SecureKeyStore for IndexedDbSecureKeyStore {
         replacement: &'a [u8],
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<bool, SecureKeyStoreError>> + 'a>>
     {
-        Box::pin(self.compare_exchange_entry(key, expected, replacement))
+        Box::pin(self.compare_exchange_entry(key, expected, replacement, &[]))
+    }
+
+    fn compare_exchange_records_durable<'a>(
+        &'a self,
+        key: &'a str,
+        expected: Option<&'a [u8]>,
+        replacement: &'a [u8],
+        records: &'a [(String, Option<Vec<u8>>)],
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<bool, SecureKeyStoreError>> + 'a>>
+    {
+        Box::pin(self.compare_exchange_entry(key, expected, replacement, records))
     }
 
     fn list_secret_keys(&self, prefix: Option<&str>) -> Result<Vec<String>, SecureKeyStoreError> {

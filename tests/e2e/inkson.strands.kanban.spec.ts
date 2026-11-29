@@ -572,6 +572,48 @@ test("kanban submits canonical card-create events", async ({ page }) => {
   );
 });
 
+test("restart resumes a committed Card create before its Move was persisted", async ({ page }) => {
+  await openKanban(page);
+  // Stop the encryption of the first vault write that binds the Move. The
+  // previous committed Create and its unplaced plan survive the reload.
+  await page.evaluate(() => {
+    const encrypt = SubtleCrypto.prototype.encrypt;
+    SubtleCrypto.prototype.encrypt = function (algorithm, key, data) {
+      const text = new TextDecoder().decode(data);
+      if (text.includes('"card_placements"') && text.includes('"move_event"')) {
+        document.documentElement.dataset.moveWriteHeld = "true";
+        return new Promise<ArrayBuffer>(() => {});
+      }
+      return encrypt.call(this, algorithm, key, data);
+    };
+  });
+  const creates: string[] = [];
+  const moves: string[] = [];
+  page.on("request", request => {
+    if (request.method() !== "POST" || !request.url().endsWith("/_arkret/self/events")) return;
+    const event = submittedEvent(request.postDataJSON());
+    if (event?.kind === "ak.strand.create") creates.push(event.event_id);
+    if (event?.kind === "ak.strand.move") moves.push(event.payload.strand_id);
+  });
+  await byClass(page, "add-card-button").first().click();
+  await inputByClass(page, "new-card-title-input").fill("Restarted placement");
+  await byClass(page, "save-card-button").click();
+  await expect(page.locator("html")).toHaveAttribute("data-move-write-held", "true");
+  expect(creates).toHaveLength(1);
+  expect(moves).toEqual([]);
+  const receipt = page.waitForResponse(response => {
+    const request = response.request();
+    return request.method() === "POST" && request.url().endsWith("/_arkret/self/events") &&
+      submittedEvent(request.postDataJSON())?.kind === "ak.strand.move";
+  });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  const response = await receipt;
+  const move = submittedEvent(response.request().postDataJSON());
+  expect((await response.json()).commit.event_ref).toBe(move.event_id);
+  expect(creates).toHaveLength(1);
+  expect(moves).toEqual([creates[0].replace("ak:event:", "ak:strand:")]);
+});
+
 test("a card flashes its creation receipt once and stays clear after reload", async ({ page }) => {
   await openKanban(page);
   const title = "Receipt flash card";

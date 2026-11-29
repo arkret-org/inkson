@@ -245,22 +245,36 @@ pub(crate) fn creator_intent_for_submission(
 /// share an in-memory lease, so forwarding needs a runtime single-writer gate.
 /// Durable enqueue uses the store's own mutation gate and must not wait for a
 /// network attempt or its retry delay.
-fn outbound_submit_lock() -> &'static tokio::sync::Mutex<()> {
-    static LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
-    LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+fn outbound_submit_lock(lane: OutboundLane) -> &'static tokio::sync::Mutex<()> {
+    static STANDARD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    static MLS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    match lane {
+        OutboundLane::Standard => &STANDARD,
+        OutboundLane::MlsCommit => &MLS,
+    }
 }
 
-struct OutboundWriter(Option<tokio::sync::MutexGuard<'static, ()>>);
+struct OutboundWriter {
+    lane: OutboundLane,
+    guard: Option<tokio::sync::MutexGuard<'static, ()>>,
+}
 
 impl OutboundWriter {
     async fn acquire() -> Self {
-        Self(Some(outbound_submit_lock().lock().await))
+        Self::for_lane(OutboundLane::Standard).await
+    }
+
+    async fn for_lane(lane: OutboundLane) -> Self {
+        Self {
+            lane,
+            guard: Some(outbound_submit_lock(lane).lock().await),
+        }
     }
 
     async fn wait_for_retry(&mut self, delay: Duration) {
-        drop(self.0.take());
+        drop(self.guard.take());
         crate::runtime_helpers::sleep_for(delay).await;
-        self.0 = Some(outbound_submit_lock().lock().await);
+        self.guard = Some(outbound_submit_lock(self.lane).lock().await);
     }
 }
 
@@ -579,7 +593,9 @@ pub(crate) async fn pending_chat_outbound_local_operation_ids(
         InksonOutboundStore::open(authority, OutboundLane::Standard)?,
         InksonHostClock,
     );
-    let snapshot = outbound.snapshot().await?;
+    let snapshot = garth::SendQueueSnapshot {
+        items: outbound.store().unsettled_items().await?,
+    };
     // Enqueue may finish its holder-local identity join during the async read.
     // Project with that latest durable mapping, not a pre-await UI snapshot.
     Ok(state_store.read(|store| {
@@ -2371,7 +2387,7 @@ impl EventSubmitter {
             "the MLS commit lane carries only ak.mls.commit"
         );
         let authority = self.authority()?.clone();
-        let mut writer = OutboundWriter::acquire().await;
+        let mut writer = OutboundWriter::for_lane(OutboundLane::MlsCommit).await;
         #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
         let _trace = OutboundWriterTrace::acquired("submit_mls");
         validate_signed_sdk_event_for_submit(commit.event(), commit.digest_suite())?;
@@ -2509,11 +2525,16 @@ impl EventSubmitter {
             &secret,
             &salt,
         );
-        checkpoint.group_state_event_id = local.group_state_event_id;
+        checkpoint.group_state_event_id = local.group_state_event_id.clone();
         checkpoint.admission_epoch = local.admission_epoch;
         checkpoint.epoch_started_at = local.epoch_started_at;
         checkpoint.app_messages_observed = local.app_messages_observed;
         let barrier = state.write(|store| {
+            material_fence.check()?;
+            anyhow::ensure!(
+                store.mls_checkpoint_for_scope(binding.effective_scope()).as_ref() == Some(&local),
+                "MLS checkpoint changed while preparing the frozen Commit"
+            );
             store
                 .save_mls_checkpoint_for_scope(binding.effective_scope(), checkpoint)
                 .map_err(anyhow::Error::msg)?;
@@ -2589,10 +2610,7 @@ impl EventSubmitter {
         outbound: &InksonOutboundEngine,
     ) -> anyhow::Result<ResolvedQueueGenerationFence> {
         let mut decisions = BTreeMap::new();
-        for item in outbound.snapshot().await?.items {
-            if !is_unsettled(item.status) {
-                continue;
-            }
+        for item in outbound.store().unsettled_items().await? {
             decisions.insert(
                 item.event_id().clone(),
                 match item.request() {
@@ -2634,10 +2652,7 @@ impl EventSubmitter {
         let standard = self.outbound(OutboundLane::Standard)?.store().clone();
         let owner = arkret_sdk::ActorId::account(self.authority()?.clone());
         let mut stopped = 0;
-        for item in outbound.snapshot().await?.items {
-            if item.status.is_terminal() {
-                continue;
-            }
+        for item in outbound.store().unsettled_items().await? {
             let event = queued_event(&item);
             if standard
                 .creator_record(&owner, &event.scope_ref)
@@ -2688,7 +2703,7 @@ impl EventSubmitter {
         fence: &ResolvedQueueGenerationFence,
     ) -> anyhow::Result<usize> {
         let mut quarantined = 0usize;
-        for item in outbound.snapshot().await?.items {
+        for item in outbound.store().unsettled_items().await? {
             if item.status != SendQueueStatus::Queued {
                 continue;
             }
@@ -3206,7 +3221,7 @@ impl EventSubmitter {
     }
 
     async fn recover_committed_mls_outbound(&self) -> anyhow::Result<()> {
-        let _single_writer = outbound_submit_lock().lock().await;
+        let _single_writer = outbound_submit_lock(OutboundLane::MlsCommit).lock().await;
         #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
         let trace = OutboundWriterTrace::acquired("recover_mls");
         let Some(state) = self.state_store.as_ref() else {
@@ -3223,8 +3238,8 @@ impl EventSubmitter {
             self.http.clone(),
             crate::transport::RequestContext::new(""),
         );
-        let snapshot = self.outbound(OutboundLane::MlsCommit)?.snapshot().await?;
-        for item in snapshot.items {
+        let outbound = self.outbound(OutboundLane::MlsCommit)?;
+        for item in outbound.store().retained_mls_items().await? {
             if item.is_definitively_rejected() {
                 self.recover_rejected_mls_commit(queued_event(&item), state, &endpoint)
                     .await?;
@@ -3383,7 +3398,7 @@ impl EventSubmitter {
         lane: OutboundLane,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<usize>> + '_>> {
         crate::runtime::boxed_future_from(|| async move {
-            let mut writer = outbound_submit_lock().lock().await;
+            let mut writer = outbound_submit_lock(lane).lock().await;
             #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
             let trace = OutboundWriterTrace::acquired(match lane {
                 OutboundLane::Standard => "drain_standard",
@@ -3415,7 +3430,7 @@ impl EventSubmitter {
             if lane == OutboundLane::MlsCommit
                 && let Some(state) = self.state_store.as_ref()
             {
-                for item in &snapshot.items {
+                for item in &outbound.store().retained_mls_items().await? {
                     if is_unsettled(item.status) || item.status == SendQueueStatus::Committed {
                         crate::runtime::boxed_future_from(|| {
                             self.prepare_frozen_mls_checkpoint(
@@ -3444,7 +3459,11 @@ impl EventSubmitter {
             }
             // Projection and checkpoint recovery above also apply to terminal
             // items. A fully settled lane has nothing to authenticate or send.
-            if !snapshot.items.iter().any(|item| is_unsettled(item.status)) {
+            if !snapshot.items.iter().any(|item| is_unsettled(item.status))
+                && (lane != OutboundLane::Standard || crate::runtime::boxed_future_from(|| {
+                    self.resume_card_placements(&outbound, None)
+                }).await?.is_empty())
+            {
                 return Ok(0);
             }
             let authority_client =
@@ -3528,7 +3547,7 @@ impl EventSubmitter {
                         completed = completed.saturating_add(1);
                         // Let queued interactive sends run between background deliveries.
                         drop(writer);
-                        writer = outbound_submit_lock().lock().await;
+                        writer = outbound_submit_lock(lane).lock().await;
                     }
                     OutboundEngineOutcome::Idle | OutboundEngineOutcome::Retry { .. } => {
                         return Ok(completed);

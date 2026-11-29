@@ -190,7 +190,7 @@ pub(super) fn stop_creator(
 
 /// Decode only an already-authenticated local vault. Unknown coordinates or
 /// unrelated corruption stay opaque and are never replaced by an empty store.
-fn check_owner(
+pub(super) fn check_owner(
     state: &DurableOutboundState,
     authority: Option<&arkret_sdk::AccountId>,
 ) -> garth::Result<()> {

@@ -20,9 +20,9 @@ impl EventSubmitter {
     ) -> anyhow::Result<usize> {
         check()?;
         let mut recovered = 0usize;
-        for item in outbound.snapshot().await?.items {
+        for item in outbound.store().unsettled_items().await? {
             check()?;
-            if !is_unsettled(item.status) || item.attempts == 0 {
+            if item.attempts == 0 {
                 continue;
             }
             let SelfAuthoritySubmitRequestBody::Event(submission) = item.request() else {

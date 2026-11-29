@@ -163,6 +163,50 @@ async fn independent_holders_compare_exchange_only_the_committed_winner() {
 }
 
 #[wasm_bindgen_test(async)]
+async fn concurrent_page_batches_leave_only_the_winners_root_and_pages() {
+    let service = format!("outbound-page-race-{}", js_sys::Date::now());
+    let a = IndexedDbSecureKeyStore::new_async(&service).await.unwrap();
+    let b = IndexedDbSecureKeyStore::new_async(&service).await.unwrap();
+    let left = [
+        ("page".to_owned(), Some(b"left".to_vec())),
+        ("left".to_owned(), Some(vec![1])),
+    ];
+    let right = [
+        ("page".to_owned(), Some(b"right".to_vec())),
+        ("right".to_owned(), Some(vec![2])),
+    ];
+    let (one, two) = tokio::join!(
+        a.compare_exchange_records_durable("root", None, b"left", &left),
+        b.compare_exchange_records_durable("root", None, b"right", &right),
+    );
+    let won = one.unwrap();
+    assert_ne!(won, two.unwrap());
+    let (winner, loser) = if won {
+        ("left", "right")
+    } else {
+        ("right", "left")
+    };
+    for key in ["root", "page"] {
+        assert_eq!(
+            b.read_secret_bytes_durable(key)
+                .await
+                .unwrap()
+                .unwrap()
+                .as_slice(),
+            winner.as_bytes()
+        );
+    }
+    assert!(b.read_secret_bytes_durable(loser).await.unwrap().is_none());
+    let remove = [(winner.to_owned(), None)];
+    assert!(
+        b.compare_exchange_records_durable("root", Some(winner.as_bytes()), b"next", &remove)
+            .await
+            .unwrap()
+    );
+    assert!(a.read_secret_bytes_durable(winner).await.unwrap().is_none());
+}
+
+#[wasm_bindgen_test(async)]
 async fn binary_secret_and_text_round_trip_across_reopen() {
     let service_name = format!("binary-secret-test-{}", js_sys::Date::now());
     let secret = (0_u8..=255).collect::<Vec<_>>();
@@ -572,11 +616,19 @@ async fn outbound_queue_past_the_localstorage_quota_round_trips_in_indexeddb() {
     })
     .await
     .expect("persist a queue larger than the localStorage quota");
-    let encoded_len = writer
-        .get_secret(&key)
-        .expect("read back the encoded queue")
-        .expect("queue is present")
-        .len();
+    let encoded_len: usize = writer
+        .list_secret_keys(Some(&key))
+        .unwrap()
+        .iter()
+        .map(|name| {
+            writer
+                .get_secret_bytes(name)
+                .unwrap()
+                .unwrap()
+                .as_slice()
+                .len()
+        })
+        .sum();
     assert!(
         encoded_len > 5 * 1024 * 1024,
         "contract queue is only {encoded_len} bytes and no longer exceeds the quota it tests"
@@ -588,6 +640,21 @@ async fn outbound_queue_past_the_localstorage_quota_round_trips_in_indexeddb() {
     let reader = IndexedDbSecureKeyStore::new_async(&service_name)
         .await
         .expect("reopen reader store");
+    // The runner reuses one WASM instance across handles. Force a genuine
+    // cold decode with equivalent but byte-distinct committed root JSON.
+    let root = reader
+        .read_secret_bytes_durable(&key)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut equivalent = root.as_slice().to_vec();
+    equivalent.push(b' ');
+    assert!(
+        reader
+            .compare_exchange_secret_bytes_durable(&key, Some(root.as_slice()), &equivalent)
+            .await
+            .unwrap()
+    );
     let (items, first, last) =
         inkson::outbound_store_test_api::mutate_outbound_queue(&reader, &key, |queue| {
             let items = queue.items();
@@ -602,6 +669,31 @@ async fn outbound_queue_past_the_localstorage_quota_round_trips_in_indexeddb() {
     assert_eq!(items, 2048, "every queued item must survive the reload");
     assert_eq!(first, contract_submission(0).event_id);
     assert_eq!(last, contract_submission(2047).event_id);
+    // Exercise a normal hot enqueue after the cold load, with every older
+    // submission still pending. Full pages must keep their committed digests.
+    let before: serde_json::Value = serde_json::from_slice(&equivalent).unwrap();
+    let pages = before["pages"].as_array().unwrap();
+    let next = contract_submission(2048);
+    let started = js_sys::Date::now();
+    inkson::outbound_store_test_api::mutate_outbound_queue(&reader, &key, |queue| {
+        queue.enqueue(next, chrono::Utc::now())
+    })
+    .await
+    .expect("append to a long pending queue");
+    let elapsed = js_sys::Date::now() - started;
+    let root = reader
+        .read_secret_bytes_durable(&key)
+        .await
+        .unwrap()
+        .unwrap();
+    let after: serde_json::Value = serde_json::from_slice(root.as_slice()).unwrap();
+    let updated = after["pages"].as_array().unwrap();
+    assert_eq!(updated.len(), pages.len() + 1);
+    assert_eq!(&updated[..pages.len()], pages.as_slice());
+    assert_eq!(after["metadata"], before["metadata"]);
+    console_log!(
+        "append to 2048 pending items in {elapsed} ms; previous queue {encoded_len} bytes"
+    );
 }
 
 #[wasm_bindgen_test(async)]

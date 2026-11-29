@@ -42,7 +42,9 @@ pub(crate) async fn recover_on_open(
     store: crate::runtime::input::StateStoreHandle,
     authority: arkret_sdk::AccountId,
 ) -> anyhow::Result<()> {
-    let _writer = super::outbound_submit_lock().lock().await;
+    let _writer = super::outbound_submit_lock(super::OutboundLane::Standard)
+        .lock()
+        .await;
     if !store.read(|s| s.active_authority().as_ref() == Some(&authority)) {
         return Ok(());
     }
@@ -72,13 +74,31 @@ pub(super) fn recover(store: &mut LocalStateStore, snapshot: &garth::SendQueueSn
         }
         by_event.insert(item.event_id().as_str(), item);
     }
-    let mut superseded = HashSet::new();
-    for row in store
-        .load()
-        .raw_operations
+    // Index the settled messages once. Replaying an idle lane otherwise scans
+    // all projection rows several times per historical chat Commit.
+    let rows = store.raw_operation_records();
+    let mut projected = HashMap::new();
+    let mut owners = HashSet::new();
+    for row in rows.iter() {
+        owners.insert(row.operation_id.clone());
+        if let Some(id) = row.payload.get("event_id").and_then(Value::as_str)
+            && (row.payload.get("producer_proof").is_some()
+                || (row.payload.get("write_state").and_then(Value::as_str) == Some("committed")
+                    && row.payload.get("event").is_some()
+                    && row.payload.get("error").is_none()))
+        {
+            projected
+                .entry(id.to_owned())
+                .or_insert_with(|| row.operation_id.clone());
+        }
+    }
+    let drafts: Vec<_> = rows
         .iter()
         .filter(|row| pending_draft(row))
-    {
+        .cloned()
+        .collect();
+    let mut superseded = HashSet::new();
+    for row in &drafts {
         let id = row.operation_id.as_str();
         let stamp = row.payload.get("event_id").and_then(Value::as_str);
         let previous = row.payload.get("replaces_event_id").and_then(Value::as_str);
@@ -139,6 +159,15 @@ pub(super) fn recover(store: &mut LocalStateStore, snapshot: &garth::SendQueueSn
                     item.submission.primary_event(),
                 );
             }
+        }
+        if item.status == garth::SendQueueStatus::Committed
+            && item.submission.primary_event().kind == arkret_sdk::EventKind::MessageCreate
+            && item.commit().is_some_and(|commit| &commit.event_ref == item.event_id())
+            && projected.get(item.event_id().as_str()).is_some_and(|row_id| {
+                item.local_operation_id.as_ref().is_none_or(|owner| owner == row_id || !owners.contains(owner))
+            })
+        {
+            continue;
         }
         super::reconcile_settled_outbound_item(store, item);
     }

@@ -95,7 +95,7 @@ impl DurableOutboundState {
                 crate::clock::now_utc(),
                 Some(plan.local_operation_id.clone()),
             )?;
-            self.items = queue.snapshot().items;
+            self.items = queue.into_snapshot().items;
         }
         self.card_placements
             .entry(submission.event_id)
@@ -140,7 +140,7 @@ impl DurableOutboundState {
                 items: self.items.clone(),
             });
             queue.enqueue(candidate, crate::clock::now_utc())?;
-            self.items = queue.snapshot().items;
+            self.items = queue.into_snapshot().items;
             self.card_placements
                 .get_mut(create)
                 .ok_or_else(|| garth::Error::Storage("missing card initializer".into()))?

@@ -14,6 +14,11 @@ pub(crate) async fn prepare_material(
     let fence = crate::transport::auth::AuthoringSessionFence::capture()?;
     let active = crate::secure_key_store::active_device_seed_scope()
         .ok_or_else(|| anyhow::anyhow!("content requires an active Device"))?;
+    anyhow::ensure!(
+        fence.belongs_to_account(&active.authority)
+            && fence.signer.device_id() == Some(active.device_id.as_str()),
+        "content publication belongs to another active Account or Device"
+    );
     let actor = arkret_sdk::ActorId::account(active.authority.clone());
     anyhow::ensure!(
         intent.executed_by().unwrap_or_else(|| intent.actor_id()) == &actor,
@@ -54,30 +59,14 @@ pub(crate) async fn prepare_material(
     let retained = vault
         .root_for_group_state(intent.scope_ref(), &current.current_mls_commit_event_ref)
         .await?;
-    let retained_context = if let Some(root) = retained {
-        if vault.published_backup_refs(&root).await?.is_some() {
-            validate_retained_authoring_root(&group, &current, &root)?;
-            Some(root.root_context)
-        } else {
-            None
-        }
+    let published = if let Some(root) = retained
+        && let Some(refs) = vault.published_backup_refs(&root).await?
+    {
+        validate_retained_authoring_root(&group, &current, &root)?;
+        Some((root, refs))
     } else {
         None
     };
-    let context = if let Some(context) = retained_context {
-        context
-    } else {
-        resolve_root_context(
-            &api.sdk_http_client()?,
-            &group,
-            &current.genesis_event_ref,
-            &current.current_mls_commit_event_ref,
-        )
-        .await?
-    };
-    let entry = export_epoch_root(&group, &context)?;
-    let root = entry.root_base64url.clone();
-    let root_ref = entry.root_ref.clone();
     let ensure_backup = async |root: &arkret_models_crypto::ContentRootBackupEntry| {
         crate::runtime::boxed_future_from(|| {
             crate::mls::account_recovery::ensure_content_root_backup(
@@ -90,7 +79,23 @@ pub(crate) async fn prepare_material(
         })
         .await
     };
-    let backups = ensure_backup(&entry).await?;
+    let (entry, backups) = if let Some(published) = published {
+        published
+    } else {
+        let context = resolve_root_context(
+            &api.sdk_http_client()?,
+            &group,
+            &current.genesis_event_ref,
+            &current.current_mls_commit_event_ref,
+        )
+        .await?;
+        let entry = export_epoch_root(&group, &context)?;
+        let refs = ensure_backup(&entry).await?;
+        (entry, refs)
+    };
+    let context = entry.root_context;
+    let root = entry.root_base64url;
+    let root_ref = entry.root_ref;
     fence.check()?;
     let unchanged = state.read(|state| {
         state

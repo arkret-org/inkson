@@ -315,7 +315,10 @@ mod tests {
         );
         assert!(first.is_ok() ^ second.is_ok());
         let saved = store.read_secret_bytes_durable(key).await.unwrap().unwrap();
-        let state: DurableOutboundState = serde_json::from_slice(saved.as_slice()).unwrap();
+        clear_validated_queues();
+        let (_, state, _) = read_validated_queue(&store, key, Some(&original.authority))
+            .await
+            .unwrap();
         assert_eq!(state.agent_provision_records.len(), 1);
         let winner = &state.agent_provision_records[0];
         let mut replacement = winner.clone();
@@ -359,6 +362,7 @@ mod tests {
         .save_signing_seed(secrets.as_ref(), &[97; 32])
         .unwrap();
         let make = || InksonOutboundStore {
+            lane: crate::outbound_store::OutboundLane::Standard,
             creator_decision: Default::default(),
             path: path.clone(),
             protection: Some((record.authority.clone(), secrets.clone())),

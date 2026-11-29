@@ -236,7 +236,7 @@ impl DurableOutboundState {
             items: self.items.clone(),
         });
         queue.enqueue(candidate.clone(), crate::clock::now_utc())?;
-        self.items = queue.snapshot().items;
+        self.items = queue.into_snapshot().items;
         let plan = self
             .creator_realm_discussions
             .get_mut(realm)
