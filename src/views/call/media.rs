@@ -136,7 +136,10 @@ pub(super) async fn incoming_call_focus(
     base: &str,
     realm: &str,
     call: &str,
-) -> anyhow::Result<Option<arkret_sdk::CallFocus>> {
+) -> anyhow::Result<(
+    Option<arkret_sdk::CallFocus>,
+    Vec<arkret_sdk::CallParticipant>,
+)> {
     let http = crate::identity::session_refresh::provide_authenticated_sdk_client(base).await?;
     let own = crate::transport::own_station_results::client_for_http(&http).await?;
     let realm = arkret_sdk::RealmId::new(realm.to_owned())?;
@@ -148,7 +151,11 @@ pub(super) async fn incoming_call_focus(
         response.value()?.current_state_entries.clone(),
         true,
     )?;
-    view.call_focus(&call)
+    Ok((
+        view.call_focus(&call)?,
+        view.call_roster(&call)?
+            .ok_or_else(|| anyhow::anyhow!("Call roster is unavailable"))?,
+    ))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -194,6 +201,7 @@ pub(super) async fn submit_call_state_participant(
         let binding = &session.participant_binding;
         let participant_binding = binding.clone();
         let participant = arkret_sdk::CallParticipant {
+            answer_invitation: None,
             actor_id: session.actor_id.clone(),
             device_id: session.device_id.clone(),
             joined_at: None,
@@ -230,6 +238,113 @@ pub(super) async fn submit_call_state_participant(
         moderation_delta: None,
         mute_override: None,
     };
+    submit_call_payload(base, api_token, realm_id, actor, payload)
+        .await
+        .map(|_| ())
+}
+
+pub(super) async fn submit_peer_leg(
+    base: &str,
+    token: &str,
+    join: &MediaJoinRequest,
+    answer: Option<arkret_sdk::CallAnswerInvitation>,
+) -> Result<arkret_sdk::RealmCommitId, String> {
+    use arkret_sdk::CallLifecycleState::{Connecting, Ringing};
+    let originating = answer.is_none();
+    let participant = arkret_sdk::CallParticipant {
+        actor_id: arkret_sdk::ActorId::account(join.account_id.clone()),
+        device_id: join.device_id.clone(),
+        joined_at: None,
+        focus_id: None,
+        foci_preferred: None,
+        participant_binding: None,
+        participant_id: None,
+        media: Some(arkret_sdk::CallParticipantMedia {
+            audio: Some(join.desired_media.audio),
+            video: Some(join.desired_media.video),
+            screen: Some(join.desired_media.screen),
+        }),
+        answer_invitation: answer,
+    };
+    let payload = arkret_sdk::CallStatePayload {
+        call_id: arkret_sdk::CallId::new(join.call_id.clone()).map_err(|e| e.to_string())?,
+        state_transition: originating.then_some(arkret_sdk::CallStateTransition {
+            from: Ringing,
+            to: Connecting,
+            failure_reason_code: None,
+        }),
+        focus: originating.then_some(arkret_sdk::CallFocus {
+            mode: arkret_sdk::CallMode::P2p,
+            session_focus: None,
+        }),
+        roster_delta: Some(arkret_sdk::CallRosterDelta::Join { participant }),
+        recording_transition: None,
+        transcript_transition: None,
+        moderation_delta: None,
+        mute_override: None,
+    };
+    submit_call_payload(base, token, &join.realm_id, &join.actor_id, payload).await
+}
+
+pub(super) async fn peer_transport(
+    base: &str,
+    token: &str,
+    join: &MediaJoinRequest,
+) -> Result<SharedTransport, String> {
+    let api = crate::transport::auth::authed_api_ready(base, token.to_owned())
+        .await
+        .map_err(|e| e.to_string())?;
+    let ice = crate::media::rtc::peer_ice_config(&api, join)
+        .await
+        .map_err(media_error_label)?;
+    crate::rtc_transport::new_peer_transport(&ice, join.desired_media)
+        .map(|transport| Rc::new(RefCell::new(transport)))
+        .map_err(media_error_label)
+}
+
+/// A completed handshake activates the Call. When setup fails after admission,
+/// withdraw only the leg admitted at this exact roster revision.
+pub(super) async fn finish_peer_answer(
+    base: &str,
+    token: &str,
+    join: &MediaJoinRequest,
+    failed_join: Option<arkret_sdk::RealmCommitId>,
+) -> Result<(), String> {
+    let state_transition = failed_join
+        .is_none()
+        .then_some(arkret_sdk::CallStateTransition {
+            from: arkret_sdk::CallLifecycleState::Connecting,
+            to: arkret_sdk::CallLifecycleState::Active,
+            failure_reason_code: None,
+        });
+    let roster_delta = failed_join.map(|expected_commit_id| arkret_sdk::CallRosterDelta::Leave {
+        actor_id: arkret_sdk::ActorId::account(join.account_id.clone()),
+        device_id: join.device_id.clone(),
+        expected_commit_id,
+    });
+    let payload = arkret_sdk::CallStatePayload {
+        call_id: arkret_sdk::CallId::new(join.call_id.clone()).map_err(|e| e.to_string())?,
+        state_transition,
+        roster_delta,
+        focus: None,
+        recording_transition: None,
+        transcript_transition: None,
+        moderation_delta: None,
+        mute_override: None,
+    };
+    submit_call_payload(base, token, &join.realm_id, &join.actor_id, payload)
+        .await
+        .map(|_| ())
+}
+
+async fn submit_call_payload(
+    base: &str,
+    api_token: &str,
+    realm_id: &str,
+    actor: &str,
+    payload: arkret_sdk::CallStatePayload,
+) -> Result<arkret_sdk::RealmCommitId, String> {
+    let call_id = payload.call_id.clone();
     payload.validate().map_err(str::to_owned)?;
     let op = crate::operation::TypedOperationBuilder::new::<arkret_sdk::event_spec::CallState>(
         realm_id, actor, payload,
@@ -239,18 +354,14 @@ pub(super) async fn submit_call_state_participant(
     .map_err(|err| err.to_string())?;
     with_authed_api(base, api_token.to_owned(), move |api| async move {
         let accepted = api.event_submitter()?.submit_sdk_event(&op).await?;
-        anyhow::ensure!(
-            accepted
-                .commit
-                .as_ref()
-                .is_some_and(|commit| commit.event_ref.as_str() == accepted.event_id),
-            "Call roster submission has no accepted Commit"
-        );
-        Ok(())
+        accepted
+            .commit
+            .filter(|c| c.event_ref.as_str() == accepted.event_id)
+            .map(|c| c.commit_id)
+            .ok_or_else(|| anyhow::anyhow!("Call roster submission has no accepted Commit"))
     })
     .await
-    .map_err(|err| err.display())?;
-    Ok(())
+    .map_err(|err| err.display())
 }
 
 pub(super) fn media_error_label(err: RtcClientError) -> String {

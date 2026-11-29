@@ -20,6 +20,7 @@ pub(super) async fn relay_local_signals(
         arkret_sdk::CallMediaSelection,
         &std::collections::BTreeSet<arkret_sdk::AccountId>,
     )>,
+    initial_answer: Option<arkret_sdk::CallMediaSelection>,
     state_store: &crate::runtime::input::StateStoreHandle,
 ) -> std::result::Result<(), String> {
     let pending = transport.borrow_mut().drain_local_signals();
@@ -56,16 +57,27 @@ pub(super) async fn relay_local_signals(
                 }
             }
             LocalSignal::Answer { sdp } => {
-                arkret_sdk::CallSignalData::Renegotiate(arkret_sdk::CallRenegotiateSignalData {
-                    reason: arkret_sdk::RenegotiationReason::AddTrack,
-                    ice_restart: false,
-                    offer: None,
-                    answer: Some(arkret_sdk::SessionDescription {
-                        sdp_type: arkret_sdk::SessionDescriptionType::Answer,
-                        sdp,
-                    }),
-                    media: None,
-                })
+                let answer = arkret_sdk::SessionDescription {
+                    sdp_type: arkret_sdk::SessionDescriptionType::Answer,
+                    sdp,
+                };
+                match &initial_answer {
+                    Some(media) => {
+                        arkret_sdk::CallSignalData::Answer(arkret_sdk::CallAnswerSignalData {
+                            answer,
+                            accepted_media: media.clone(),
+                        })
+                    }
+                    None => arkret_sdk::CallSignalData::Renegotiate(
+                        arkret_sdk::CallRenegotiateSignalData {
+                            reason: arkret_sdk::RenegotiationReason::AddTrack,
+                            ice_restart: false,
+                            offer: None,
+                            answer: Some(answer),
+                            media: None,
+                        },
+                    ),
+                }
             }
             LocalSignal::Candidate {
                 candidate,
@@ -188,14 +200,7 @@ pub(super) fn apply_inbox_items(
                     match t.borrow_mut().accept_answer(&data.answer.sdp) {
                         Ok(()) => {
                             relay_after = true;
-                            {
-                                let next_value = CallStage::Active;
-                                stage.revise(|value| *value = next_value);
-                            };
-                            {
-                                let next_value = "connected".to_owned();
-                                status.revise(|value| *value = next_value);
-                            };
+                            stage.revise(|value| *value = CallStage::Connecting);
                         }
                         Err(err) => {
                             let next_value = media_error_label(err);
@@ -350,6 +355,7 @@ pub(super) fn apply_inbox_items(
                 &actor,
                 &device,
                 call_seq,
+                None,
                 None,
                 &relay_store,
             )

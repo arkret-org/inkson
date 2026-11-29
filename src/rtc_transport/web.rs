@@ -60,6 +60,8 @@ pub struct WebRtcTransport {
     connect_url: String,
     backend_token: String,
     ice_servers_json: String,
+    relay_only: bool,
+    direct: bool,
     state: Rc<RefCell<TransportState>>,
     local: LocalMediaState,
     frame_key_installed: bool,
@@ -101,21 +103,35 @@ pub struct WebRtcTransport {
 
 impl WebRtcTransport {
     pub fn new(session: &JoinedMediaSession) -> Self {
+        let mut transport = Self::peer(&session.ice_config, session.desired_media);
+        transport.direct = false;
+        transport.connect_url = session.connect_url.clone();
+        transport.backend_token = session.backend_token.clone();
+        transport.local_identity = session.participant_id.clone();
+        transport
+    }
+
+    pub fn peer(
+        ice: &arkret_signatures::media::IceConfig,
+        desired: crate::media::rtc::DesiredMedia,
+    ) -> Self {
         Self {
             pc: None,
-            desired_audio: session.desired_media.audio,
-            desired_video: session.desired_media.video,
-            desired_screen: session.desired_media.screen,
-            connect_url: session.connect_url.clone(),
-            backend_token: session.backend_token.clone(),
-            ice_servers_json: ice_servers_to_json(session),
+            desired_audio: desired.audio,
+            desired_video: desired.video,
+            desired_screen: desired.screen,
+            connect_url: String::new(),
+            backend_token: String::new(),
+            local_identity: String::new(),
+            ice_servers_json: ice_servers_to_json(ice),
+            relay_only: ice.turn_required,
+            direct: true,
             state: Rc::new(RefCell::new(TransportState::Idle)),
             local: LocalMediaState::default(),
             frame_key_installed: false,
             frame_key: Vec::new(),
             remotes: Rc::new(RefCell::new(Vec::new())),
             expected_participants: Rc::new(RefCell::new(BTreeSet::new())),
-            local_identity: session.participant_id.clone(),
             remote_keys: Rc::new(RefCell::new(None)),
             identity_to_device: Rc::new(RefCell::new(BTreeMap::new())),
             room: Rc::new(RefCell::new(None)),
@@ -138,9 +154,16 @@ impl WebRtcTransport {
         let servers = js_sys::JSON::parse(&self.ice_servers_json)
             .map_err(|_| RtcClientError::FocusUnavailableForClient)?;
         config.set_ice_servers(&servers);
+        if self.relay_only {
+            js_sys::Reflect::set(&config, &"iceTransportPolicy".into(), &"relay".into())
+                .map_err(|_| RtcClientError::FocusUnavailableForClient)?;
+        }
         let pc = RtcPeerConnection::new_with_configuration(&config)
             .map_err(|_| RtcClientError::FocusUnavailableForClient)?;
 
+        if self.direct {
+            attach_peer_media(&pc);
+        }
         let (sender, candidates) = tokio::sync::mpsc::unbounded_channel();
         self.candidates = Some(candidates);
         let ice_cb = Closure::wrap(Box::new(move |event: RtcPeerConnectionIceEvent| {
@@ -539,6 +562,20 @@ impl MediaTransport for WebRtcTransport {
     }
 
     fn state(&self) -> TransportState {
+        if self.direct
+            && *self.state.borrow() != TransportState::Failed
+            && let Some(pc) = &self.pc
+        {
+            let state = js_sys::Reflect::get(pc, &"connectionState".into())
+                .ok()
+                .and_then(|s| s.as_string());
+            return match state.as_deref() {
+                Some("connected") => TransportState::Connected,
+                Some("failed" | "disconnected") => TransportState::Failed,
+                Some("closed") => TransportState::Closed,
+                _ => TransportState::Connecting,
+            };
+        }
         *self.state.borrow()
     }
 
@@ -557,6 +594,9 @@ impl MediaTransport for WebRtcTransport {
         }
         *self.participant_cb.borrow_mut() = None;
         if let Some(pc) = self.pc.take() {
+            if self.direct {
+                detach_peer_media(&pc);
+            }
             pc.set_onicecandidate(None);
             pc.close();
         }
@@ -576,13 +616,17 @@ impl MediaTransport for WebRtcTransport {
     }
 
     fn begin_offer(&mut self) -> Result<(), RtcClientError> {
-        self.ensure_frame_key()?;
+        if !self.direct {
+            self.ensure_frame_key()?;
+        }
         let pc = self.ensure_pc()?;
         self.prepare_description(pc, None)
     }
 
     fn accept_offer(&mut self, sdp: &str) -> Result<(), RtcClientError> {
-        self.ensure_frame_key()?;
+        if !self.direct {
+            self.ensure_frame_key()?;
+        }
         if sdp.trim().is_empty() {
             return Err(RtcClientError::ParticipantBindingInvalid);
         }
@@ -661,9 +705,8 @@ impl Drop for WebRtcTransport {
 
 /// Build the JSON `iceServers` array web-sys's `RtcConfiguration` expects
 /// from the verified [`arkret_sdk::IceConfig`].
-fn ice_servers_to_json(session: &JoinedMediaSession) -> String {
-    let entries: Vec<serde_json::Value> = session
-        .ice_config
+fn ice_servers_to_json(ice: &arkret_signatures::media::IceConfig) -> String {
+    let entries: Vec<serde_json::Value> = ice
         .ice_servers
         .iter()
         .map(|server| {
@@ -682,6 +725,10 @@ fn ice_servers_to_json(session: &JoinedMediaSession) -> String {
 
 #[wasm_bindgen(module = "/assets/rtc_peer.js")]
 extern "C" {
+    #[wasm_bindgen(js_name = attachPeerMedia)]
+    fn attach_peer_media(pc: &RtcPeerConnection);
+    #[wasm_bindgen(js_name = detachPeerMedia)]
+    fn detach_peer_media(pc: &RtcPeerConnection);
     #[wasm_bindgen(js_name = localDescription, catch)]
     fn local_description(
         pc: &RtcPeerConnection,

@@ -64,7 +64,15 @@ pub struct CallSignalHub {
     /// Cleared by `CallPanel` once the ring is presented / answered, or when
     /// the call ends.
     pub incoming_call: Cage<Option<IncomingCallInfo>>,
-    pub invitation_contexts: Cage<BTreeMap<String, arkret_sdk::CallInvitationDeliveryView>>,
+    pub invitation_contexts: Cage<
+        BTreeMap<
+            String,
+            (
+                arkret_sdk::CallInvitationDeliveryView,
+                arkret_sdk::SessionDescription,
+            ),
+        >,
+    >,
     /// Per-call FIFO inbox of non-invite signals awaiting `CallPanel`.
     pub inbox: Cage<BTreeMap<String, VecDeque<CallSignalInboxItem>>>,
     /// Processed-signal dedup set.
@@ -211,7 +219,7 @@ pub async fn route_decrypted_call_signals(
         if is_local_echo(&decoded, local_actor, local_device) {
             continue;
         }
-        if matches!(&decoded.signal, arkret_sdk::CallSignalData::Invite(_)) {
+        let context = if let arkret_sdk::CallSignalData::Invite(invite) = &decoded.signal {
             let Some(delivery) = signal.call_invitation.as_deref() else {
                 continue;
             };
@@ -224,10 +232,13 @@ pub async fn route_decrypted_call_signals(
             {
                 continue;
             }
-            hub.invitation_contexts
-                .revise(|contexts| contexts.insert(decoded.call_id.clone(), delivery.clone()));
+            Some((delivery.clone(), invite.offer.clone()))
+        } else {
+            None
+        };
+        if advance_signal_seq(hub, &decoded, local_actor, local_device) {
+            route_decoded_signal(hub, decoded, local_actor, local_device, context);
         }
-        route_verified_decoded_signal(hub, decoded, local_actor, local_device);
     }
 }
 
@@ -306,18 +317,6 @@ pub fn decide_route(
     })
 }
 
-fn route_verified_decoded_signal(
-    hub: &mut CallSignalHub,
-    decoded: DecodedCallSignal,
-    local_actor: &str,
-    local_device: &str,
-) {
-    if !advance_signal_seq(hub, &decoded, local_actor, local_device) {
-        return;
-    }
-    route_decoded_signal(hub, decoded, local_actor, local_device);
-}
-
 fn advance_signal_seq(
     hub: &mut CallSignalHub,
     decoded: &DecodedCallSignal,
@@ -352,6 +351,10 @@ pub fn route_decoded_signal(
     decoded: DecodedCallSignal,
     local_actor: &str,
     local_device: &str,
+    context: Option<(
+        arkret_sdk::CallInvitationDeliveryView,
+        arkret_sdk::SessionDescription,
+    )>,
 ) {
     let key: SignalDedupKey = (
         decoded.realm_id.clone(),
@@ -390,7 +393,13 @@ pub fn route_decoded_signal(
         &ring_state,
     ) {
         RouteDecision::Drop => {}
-        RouteDecision::Ring(info) => hub.incoming_call.revise(|value| *value = Some(info)),
+        RouteDecision::Ring(info) => {
+            if let Some(context) = context {
+                hub.invitation_contexts
+                    .revise(|values| values.insert(info.call_id.clone(), context));
+                hub.incoming_call.revise(|value| *value = Some(info));
+            }
+        }
         RouteDecision::Enqueue(item) => {
             let call_id = item.call_id.clone();
             hub.inbox

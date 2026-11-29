@@ -706,6 +706,40 @@ async fn credential_issuer_client(
     Ok(client)
 }
 
+pub async fn peer_ice_config(
+    api: &TransportClient,
+    request: &MediaJoinRequest,
+) -> Result<IceConfig, RtcClientError> {
+    let ids = request.typed_ids()?;
+    let anchors = request.anchors()?;
+    let issuer = credential_issuer_client(api, request).await?;
+    let query = MediaIceConfigurationRequestBody {
+        realm_id: ids.realm_id,
+        call_id: request.call_id.clone(),
+        actor_id: arkret_sdk::ActorId::account(request.account_id.clone()),
+        device_id: ids.device_id,
+        mode: MediaIceMode::P2p,
+    };
+    let response = crate::transport::EndpointClients::from_http(issuer)
+        .media()
+        .ice_config(&query)
+        .await
+        .map_err(|e| RtcClientError::from_api_error(&e))?;
+    if response.actor_id != query.actor_id
+        || response.device_id != query.device_id
+        || response.realm_id != query.realm_id
+        || response.call_id != query.call_id
+        || response.issued_at > chrono::Utc::now()
+        || response
+            .expires_at()
+            .map_err(|_| RtcClientError::ParticipantBindingInvalid)?
+            <= chrono::Utc::now()
+    {
+        return Err(RtcClientError::ParticipantBindingInvalid);
+    }
+    verify_ice_config_outcome(&response, &anchors).map_err(|e| classify_protocol_error(&e))
+}
+
 /// Run the full media-plane join: token exchange → verify → ICE config →
 /// verify → MLS-exporter SFrame key. `mls_exporter` MUST be the live
 /// realm MLS group; passing a non-MLS source is impossible by the

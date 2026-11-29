@@ -205,6 +205,21 @@ pub fn new_transport(session: &JoinedMediaSession) -> Box<dyn MediaTransport> {
     }
 }
 
+pub fn new_peer_transport(
+    ice: &arkret_signatures::media::IceConfig,
+    desired: crate::media::rtc::DesiredMedia,
+) -> Result<Box<dyn MediaTransport>, RtcClientError> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        Ok(Box::new(web::WebRtcTransport::peer(ice, desired)))
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = (ice, desired);
+        Err(RtcClientError::FocusUnavailableForClient)
+    }
+}
+
 /// SFrame frame-key guard: the key MUST be exactly the 32-byte
 /// MLS-exporter output. Anything else is rejected with
 /// `e2ee_key_source_unauthorised`. Used by the wasm (web) backend, which is

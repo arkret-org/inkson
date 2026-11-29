@@ -516,6 +516,63 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                     governance_evidence,
                     media_service_decryption_requested,
                 };
+                if mode == CallStartMode::P2p {
+                    let result: std::result::Result<(), String> = async {
+                        let shared = super::media::peer_transport(&base, &api_token, &join).await?;
+                        super::media::submit_peer_leg(&base, &api_token, &join, None).await?;
+                        shared
+                            .borrow_mut()
+                            .start_local_capture()
+                            .map_err(media_error_label)?;
+                        shared
+                            .borrow_mut()
+                            .begin_offer()
+                            .map_err(media_error_label)?;
+                        let selection = arkret_sdk::CallMediaSelection {
+                            audio: true,
+                            video: want_video,
+                            screen: Some(false),
+                        };
+                        transport_handle.revise(|value| *value = Some(shared.clone()));
+                        relay_local_signals(
+                            &shared,
+                            &base,
+                            &api_token,
+                            &realm_id,
+                            &call,
+                            &actor,
+                            &device,
+                            call_seq,
+                            Some((selection, &holders)),
+                            None,
+                            &signal_store,
+                        )
+                        .await?;
+                        status.revise(|v| *v = "awaiting answer".to_owned());
+                        stage.revise(|v| *v = CallStage::Connecting);
+                        super::media::wait_for_media(&shared)
+                            .await
+                            .map_err(media_error_label)?;
+                        Ok(())
+                    }
+                    .await;
+                    if stage.get() != CallStage::Ended {
+                        match result {
+                            Ok(()) => {
+                                stage.revise(|v| *v = CallStage::Active);
+                                status.revise(|v| *v = "connected".to_owned());
+                            }
+                            Err(err) => {
+                                if let Some(t) = transport_handle.get() {
+                                    t.borrow_mut().close();
+                                }
+                                last_error.revise(|v| *v = err);
+                                stage.revise(|v| *v = CallStage::Ended);
+                            }
+                        }
+                    }
+                    return;
+                }
                 match join_and_build_transport(
                     &base,
                     &api_token,
@@ -652,6 +709,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                     },
                                     &holders,
                                 )),
+                                None,
                                 &signal_store,
                             )
                             .await
@@ -1138,7 +1196,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                     let delivery = call_signal_hub
                         .as_ref()
                         .and_then(|hub| hub.invitation_contexts.get().get(&call).cloned());
-                    let Some(delivery) = delivery else {
+                    let Some((delivery, offer)) = delivery else {
                         {
                             let next_value =
                                 "accepted invitation context is unavailable".to_owned();
@@ -1150,17 +1208,45 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                         };
                         return;
                     };
-                    let accepted_focus = super::media::incoming_call_focus(&base, &realm_id, &call).await;
-                    let focus_id = match accepted_focus {
-                        Ok(Some(focus)) if matches!(focus.mode, arkret_models_collaboration::events_payloads::call::CallMode::Sfu | arkret_models_collaboration::events_payloads::call::CallMode::Mcu)
-                            && focus.session_focus.as_ref().is_some_and(|id| id.as_str() == focus_id) => focus_id,
-                        Ok(None) => {
-                            last_error.revise(|v| *v = "P2P admission requires a verified answer".to_owned());
-                            stage.revise(|v| *v = CallStage::Ended);
-                            return;
+                    let accepted_focus =
+                        super::media::incoming_call_focus(&base, &realm_id, &call).await;
+                    use arkret_models_collaboration::events_payloads::call::CallMode;
+                    let direct = match accepted_focus {
+                        Ok((Some(focus), _))
+                            if matches!(focus.mode, CallMode::Sfu | CallMode::Mcu)
+                                && focus
+                                    .session_focus
+                                    .as_ref()
+                                    .is_some_and(|id| id.as_str() == focus_id) =>
+                        {
+                            false
+                        }
+                        Ok((focus, roster))
+                            if focus.as_ref().is_none_or(|f| {
+                                matches!(f.mode, CallMode::P2p | CallMode::Mesh)
+                                    && f.session_focus.is_none()
+                            }) && roster.iter().any(|p| {
+                                p.actor_id == delivery.invitation.inviter_actor_id
+                                    && delivery
+                                        .request
+                                        .envelope
+                                        .sender_device_id
+                                        .as_ref()
+                                        .is_some_and(|d| d.as_str() == p.device_id)
+                            }) =>
+                        {
+                            true
                         }
                         result => {
-                            last_error.revise(|v| *v = result.err().map_or_else(|| "accepted Call focus does not match the selected media service".to_owned(), |e| e.to_string()));
+                            last_error.revise(|v| {
+                                *v = result.err().map_or_else(
+                                    || {
+                                        "Call roster or focus does not match the invitation"
+                                            .to_owned()
+                                    },
+                                    |e| e.to_string(),
+                                )
+                            });
                             stage.revise(|v| *v = CallStage::Ended);
                             return;
                         }
@@ -1168,7 +1254,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                     let join_context = arkret_sdk::CallMediaJoinContext::Invitation(
                         arkret_sdk::CallInvitationJoinContext {
                             kind: arkret_sdk::CallInvitationJoinKind::Invitation,
-                            invitation: delivery.invitation,
+                            invitation: delivery.invitation.clone(),
                             envelope: delivery.request.envelope,
                         },
                     );
@@ -1191,6 +1277,74 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                         governance_evidence,
                         media_service_decryption_requested,
                     };
+                    if direct {
+                        let mut accepted_join = None;
+                        let result: std::result::Result<(), String> = async {
+                            let proof = arkret_sdk::CallAnswerInvitation::from_invitation(
+                                &delivery.invitation,
+                            )
+                            .map_err(|e| e.to_string())?;
+                            accepted_join = Some(super::media::submit_peer_leg(&base, &api_token, &join, Some(proof)).await?);
+                            let shared =
+                                super::media::peer_transport(&base, &api_token, &join).await?;
+                            shared
+                                .borrow_mut()
+                                .start_local_capture()
+                                .map_err(media_error_label)?;
+                            shared
+                                .borrow_mut()
+                                .accept_offer(&offer.sdp)
+                                .map_err(media_error_label)?;
+                            let selection = arkret_sdk::CallMediaSelection {
+                                audio: true,
+                                video: want_video,
+                                screen: Some(false),
+                            };
+                            transport_handle.revise(|v| *v = Some(shared.clone()));
+                            relay_local_signals(
+                                &shared,
+                                &base,
+                                &api_token,
+                                &realm_id,
+                                &call,
+                                &actor,
+                                &device,
+                                call_seq,
+                                None,
+                                Some(selection),
+                                &signal_store,
+                            )
+                            .await?;
+                            super::media::wait_for_media(&shared)
+                                .await
+                                .map_err(media_error_label)?;
+                            super::media::finish_peer_answer(&base, &api_token, &join, None).await
+                        }
+                        .await;
+                        if stage.get() != CallStage::Ended {
+                            match result {
+                                Ok(()) => {
+                                    stage.revise(|v| *v = CallStage::Active);
+                                    status.revise(|v| *v = "connected".to_owned());
+                                }
+                                Err(err) => {
+                                    if let Some(t) = transport_handle.get() {
+                                        t.borrow_mut().close();
+                                    }
+                                    last_error.revise(|v| *v = err);
+                                    stage.revise(|v| *v = CallStage::Ended);
+                                    if let Some(join_revision) = accepted_join
+                                        && let Err(reason) = super::media::finish_peer_answer(
+                                            &base, &api_token, &join, Some(join_revision),
+                                        ).await
+                                    {
+                                        tracing::warn!(%reason, "failed to withdraw a disconnected call leg");
+                                    }
+                                }
+                            }
+                        }
+                        return;
+                    }
                     match join_and_build_transport(
                         &base,
                         &api_token,
@@ -1202,7 +1356,10 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                     .await
                     {
                         Ok((session, shared, per_sender_keys)) => {
-                            if let Err(err) = shared.borrow_mut().install_frame_key(&session.participant_id, &session.frame_key) {
+                            if let Err(err) = shared
+                                .borrow_mut()
+                                .install_frame_key(&session.participant_id, &session.frame_key)
+                            {
                                 {
                                     let next_value = media_error_label(err);
                                     last_error.revise(|value| *value = next_value);
@@ -1269,15 +1426,25 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                             match connect_result {
                                 Ok(()) => {
                                     transport_handle.revise(|v| *v = Some(shared.clone()));
-                                    if let Err(reason) = super::media::wait_for_media(&shared).await {
+                                    if let Err(reason) = super::media::wait_for_media(&shared).await
+                                    {
                                         shared.borrow_mut().close();
                                         last_error.revise(|v| *v = media_error_label(reason));
                                         stage.revise(|v| *v = CallStage::Ended);
                                         return;
                                     }
                                     if let Err(reason) = submit_call_state_participant(
-                                        &base, &api_token, &realm_id, &call, &actor, &device, FocusChange::Activate, &session,
-                                    ).await {
+                                        &base,
+                                        &api_token,
+                                        &realm_id,
+                                        &call,
+                                        &actor,
+                                        &device,
+                                        FocusChange::Activate,
+                                        &session,
+                                    )
+                                    .await
+                                    {
                                         last_error.revise(|v| *v = reason);
                                         stage.revise(|v| *v = CallStage::Ended);
                                         shared.borrow_mut().close();
