@@ -276,14 +276,12 @@ async fn accepted_card_updates_keep_the_open_card_composer_and_save_button() {
     columns.revise(|value| value[0].state = SpaceContainerLifecycleState::Archived);
     pump(&app, &executor);
     assert!(nodes(&app, "new-card-title-input").is_empty());
-    assert_eq!(nodes(&app, "kanban-archived-lists").len(), 1);
-    assert!(nodes(&app, "list-restore-button").is_empty());
-    app.dispatch(
-        child_control(&app, "kanban-archived-lists", "sapid-collapsible-trigger"),
-        glory::render::Event::Activate,
-    )
-    .unwrap();
+    assert!(nodes(&app, "kanban-archived-lists").is_empty());
+    controller
+        .board_popover
+        .revise(|value| *value = BoardToolbarPopover::ArchivedItems);
     pump(&app, &executor);
+    assert_eq!(nodes(&app, "kanban-archived-lists").len(), 1);
     assert_eq!(nodes(&app, "list-restore-button").len(), 1);
     assert!(nodes(&app, "kanban-archived-cards").is_empty());
     columns.revise(|value| {
@@ -293,13 +291,6 @@ async fn accepted_card_updates_keep_the_open_card_composer_and_save_button() {
     pump(&app, &executor);
     assert!(nodes(&app, "kanban-archived-lists").is_empty());
     assert_eq!(nodes(&app, "kanban-archived-cards").len(), 1);
-    assert!(nodes(&app, "card-restore-button").is_empty());
-    app.dispatch(
-        child_control(&app, "kanban-archived-cards", "sapid-collapsible-trigger"),
-        glory::render::Event::Activate,
-    )
-    .unwrap();
-    pump(&app, &executor);
     assert_eq!(nodes(&app, "card-restore-button").len(), 1);
     columns.revise(|value| value[0].cards[0].lifecycle = StrandLifecycleState::Active);
     pump(&app, &executor);

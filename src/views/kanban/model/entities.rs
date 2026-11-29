@@ -304,9 +304,9 @@ impl PendingBoardCreate {
 pub(crate) enum BoardToolbarPopover {
     #[default]
     None,
-    SelectBoard,
     AddList,
     CreateBoard,
+    ArchivedItems,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

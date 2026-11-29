@@ -2131,21 +2131,33 @@ export async function mockArkretApi(
           projectionEvents.push(event);
         }
       }
-      if (body.kind === "ak.space.create") {
-        const object = body.payload?.object ?? {};
-        const spaceId = object.id ?? body.payload?.space_id ?? body.target_ref;
-        if (
-          typeof spaceId === "string" &&
-          !boardSpaceContainers.some((row) => row.space_id === spaceId)
-        ) {
+      for (const event of submittedEvents) {
+        if (event.kind !== "ak.space.create") continue;
+        const spaceId = `ak:space:${event.event_id.slice("ak:event:".length)}`;
+        const current = accepted.fixture.snapshot.current_state_entries.find(
+          (row: Record<string, any>) => row.selector.kind === "space"
+            && row.selector.space_id === spaceId,
+        );
+        const object = current?.value;
+        if (!object || object.id !== spaceId || current.source_stream_ref.realm_id !== realmId) {
+          throw new Error("Space display projection requires its accepted current object");
+        }
+        const parent = accepted.fixture.snapshot.current_state_entries.find(
+          (row: Record<string, any>) => row.selector.kind === "space_parent"
+            && row.selector.space_id === spaceId,
+        );
+        if (!parent || parent.source_stream_ref.realm_id !== realmId) {
+          throw new Error("Space display projection requires its current parent selector");
+        }
+        if (!boardSpaceContainers.some((row) => row.space_id === spaceId)) {
           boardSpaceContainers.push({
             space_id: spaceId,
-            realm_id: object.realm_id ?? body.realm_id ?? DEMO_REALM,
-            kind: object.kind ?? "list",
+            realm_id: object.realm_id,
+            kind: object.kind,
             title: object.title ?? spaceId,
-            state: "active",
+            state: object.state,
             rank: object.rank,
-            parent_space_id: object.parent_space_id,
+            parent_space_id: parent.value.parent_space_id,
           });
         }
       }

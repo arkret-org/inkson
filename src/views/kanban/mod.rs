@@ -178,6 +178,14 @@ struct Board {
     page: Cage<usize>,
     receipts: controller::CardReceiptFeedback,
 }
+pub(crate) fn pending_board_title(store: &LocalStateStore, realm: &str) -> Option<String> {
+    store.with_unoverlaid_account_fields(|state| {
+        pending_board_creates_from_ops(&state.raw_operations, realm)
+            .last()
+            .map(|item| item.title.clone())
+    })
+}
+
 pub fn page(scope: &Scope, app: Rc<InksonContext>, route: Route) -> View {
     let Some(account) = app.active_account.get_untracked() else {
         return empty();
@@ -493,7 +501,8 @@ pub fn page(scope: &Scope, app: Rc<InksonContext>, route: Route) -> View {
         app.realm_live_epoch,
     );
     if managing_boards {
-        return surface::board_management(scope, board);
+        let complete = scope.bond(move || inventory.get().is_ok_and(|value| value.is_some()));
+        return surface::board_management(scope, board, complete);
     }
     let demand = {
         let selected = controller.selected_card;

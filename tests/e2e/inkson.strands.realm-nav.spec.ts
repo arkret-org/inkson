@@ -62,7 +62,7 @@ test("Realm row menu lists the available Realm actions", async ({ page }) => {
   }
   const items = panel.locator(".sidebar-row-menu-item");
   await expect(items).toHaveText([
-    "Pin Realm", "New Board", "New Chat", "Add Member", "Settings", "Leave",
+    "Pin Realm", "New Board", "New Chat", "Members", "Settings", "Leave",
   ]);
   for (const item of await items.all()) await expect(item.locator(".ui-icon")).toHaveCount(1);
 

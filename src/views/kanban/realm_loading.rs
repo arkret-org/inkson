@@ -27,27 +27,6 @@ pub(super) fn surface(scope: &Scope, app: Rc<InksonContext>, empty_realm: bool) 
 }
 
 fn unselected_frame(scope: &Scope, app: Rc<InksonContext>) -> View {
-    let popover = scope.cage(BoardToolbarPopover::None);
-    let title = scope.cage("Board".to_owned());
-    let create_panel = super::surface::create_dialog(app.clone(), popover, title, false, || {});
-    let header = super::surface::selector_in_header(
-        &app,
-        super::card_detail_surface::inline_label(
-            "board-select-label",
-            app.translated(scope, "kanban.board_header"),
-        ),
-        Box::new(
-            glory::ui::view().class("board-select").fill(
-                sapid::select(format!("board-selector-{}", scope.id().slot()))
-                    .unstyled()
-                    .class("select")
-                    .name(app.translated(scope, "kanban.ui.switch_board"))
-                    .placeholder(app.tr("kanban.ui.select_board"))
-                    .enabled(false),
-            ),
-        ),
-        super::surface::board_actions(scope, app.clone(), popover, false, || {}),
-    );
     let grid = stack(
         "board-grid kanban-board-grid",
         vec![stack(
@@ -64,15 +43,12 @@ fn unselected_frame(scope: &Scope, app: Rc<InksonContext>) -> View {
             )],
         )],
     );
-    stack(
-        "timeline kanban-panel kanban-unselected-realm",
-        vec![header, create_panel, grid],
-    )
+    stack("timeline kanban-panel kanban-unselected-realm", vec![grid])
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
-    use glory::render::{Event, NodeId, Props};
+    use glory::render::NodeId;
 
     use super::*;
 
@@ -96,24 +72,6 @@ mod tests {
         found
     }
 
-    fn toolbar_trigger(app: &glory::App, host: &str) -> NodeId {
-        let mut pending = classes(app, host);
-        while let Some(id) = pending.pop() {
-            let tree = app.tree();
-            let node = tree.node(id).unwrap();
-            if node
-                .descriptor
-                .view()
-                .classes
-                .iter()
-                .any(|class| class == "sapid-select" || class == "sapid-menu-trigger")
-            {
-                return id;
-            }
-            pending.extend(node.children.iter().copied());
-        }
-        panic!("toolbar trigger");
-    }
     #[test]
     fn production_empty_realm_keeps_loading_owner_then_renders_the_unselected_frame_without_writes()
     {
@@ -179,66 +137,9 @@ mod tests {
         assert!(classes(&app, "board-column").is_empty());
         assert!(classes(&app, "kanban-card").is_empty());
         assert!(context.selected_realm_id.get_untracked().is_empty());
-        let selector = toolbar_trigger(&app, "board-select");
-        assert!(
-            matches!(app.tree().node(selector).unwrap().descriptor.view().props, Props::Button(value) if !value.enabled)
-        );
-        let archive = classes(&app, "archive-board-button")[0];
-        assert!(
-            matches!(app.tree().node(archive).unwrap().descriptor.view().props, Props::Button(value) if !value.enabled)
-        );
-        app.dispatch(archive, Event::Activate).unwrap();
-        app.dispatch(classes(&app, "board-new-item")[0], Event::Activate)
-            .unwrap();
-        app.flush().unwrap();
-        let field = classes(&app, "new-board-title-input")[0];
-        let mut pending = vec![field];
-        let input = loop {
-            let id = pending.pop().unwrap();
-            let tree = app.tree();
-            let node = tree.node(id).unwrap();
-            if matches!(node.descriptor.view().props, Props::Input(_)) {
-                break id;
-            }
-            pending.extend(node.children.iter().copied());
-        };
-        let revision = match app.tree().node(input).unwrap().descriptor.view().props {
-            Props::Input(value) => value.revision,
-            _ => unreachable!(),
-        };
-        app.dispatch(
-            input,
-            Event::ValueChanged {
-                value: "Board 条目".into(),
-                composing: false,
-                revision,
-            },
-        )
-        .unwrap();
-        app.flush().unwrap();
-        assert!(
-            matches!(app.tree().node(input).unwrap().descriptor.view().props, Props::Input(value) if value.value == "Board 条目")
-        );
-        let create = classes(&app, "create-board-space-button")[0];
-        assert!(
-            matches!(app.tree().node(create).unwrap().descriptor.view().props, Props::Button(value) if !value.enabled)
-        );
-        app.dispatch(create, Event::Activate).unwrap();
-        app.flush().unwrap();
-        assert!(
-            context
-                .state_store
-                .read(|store| store.load().raw_operations.is_empty())
-        );
-        assert!(context.selected_realm_id.get_untracked().is_empty());
-        app.dispatch(classes(&app, "sapid-layer-close")[0], Event::Activate)
-            .unwrap();
-        app.flush().unwrap();
-        assert!(
-            classes(&app, "sapid-select-listbox")
-                .into_iter()
-                .all(|id| app.tree().node(id).unwrap().descriptor.view().hidden())
-        );
+        assert!(classes(&app, "board-select").is_empty());
+        assert!(classes(&app, "board-new-item").is_empty());
+        assert!(classes(&app, "archive-board-button").is_empty());
         assert!(
             context
                 .state_store

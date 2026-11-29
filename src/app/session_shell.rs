@@ -520,7 +520,7 @@ fn topbar(scope: &Scope, context: Rc<InksonContext>, board_header: bool) -> View
         {
             let context = context.clone();
             move |scope, realm| {
-                let Some((id, label, icon)) = realm else {
+                let Some((id, _label, _icon)) = realm else {
                     return empty();
                 };
                 Box::new(glory::ui::group().fill(vec![
@@ -542,13 +542,6 @@ fn topbar(scope: &Scope, context: Rc<InksonContext>, board_header: bool) -> View
                                     .into(),
                                 token: context.token,
                             },
-                        ),
-                        block(
-                            "topbar-current-surface",
-                            vec![
-                                crate::components::ui_icon(icon),
-                                paragraph("topbar-current-surface-label", label),
-                            ],
                         ),
                     ]))
             }
@@ -640,14 +633,6 @@ fn topbar(scope: &Scope, context: Rc<InksonContext>, board_header: bool) -> View
                     title,
                 ],
             ),
-            if board_header {
-                Box::new(sapid::portal_target(
-                    &context.workspace_navigation.header_portals,
-                    "board-selector",
-                ))
-            } else {
-                empty()
-            },
             realm_navigation,
             connection_status_region(scope, context),
         ],

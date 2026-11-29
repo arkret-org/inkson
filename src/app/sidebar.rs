@@ -1,7 +1,7 @@
 //! Sidebar projections and bounded commands over the real account runtime.
-mod realm_contents;
 #[cfg(test)]
 mod button_admission_tests;
+mod realm_contents;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -731,7 +731,8 @@ pub(super) fn workspace_list_kind(route: &Route) -> Option<bool> {
         }
         Route::RealmsManage
         | Route::Realm { .. }
-        | Route::ChatThread { .. } | Route::Chat { .. }
+        | Route::ChatThread { .. }
+        | Route::Chat { .. }
         | Route::Kanban
         | Route::KanbanRealm { .. }
         | Route::KanbanBoard { .. }
@@ -1126,7 +1127,9 @@ fn realm_link_with_description(
 }
 
 fn open_sidebar_realm(context: &InksonContext, realm_id: String) {
-    context.selected_realm_id.revise(|value| *value = realm_id.clone());
+    context
+        .selected_realm_id
+        .revise(|value| *value = realm_id.clone());
     context.navigate(Route::Realm { realm_id });
 }
 
@@ -1404,21 +1407,12 @@ fn realm_rows(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> 
                     move || perms.with(|cache| cache.get(&target).copied().unwrap_or_default())
                 });
                 let realm = target.clone();
-                let permission_link = menu_link.clone();
-                actions.push(reactive_distinct(permission, move |scope, permission| {
-                    let mut links = Vec::new();
-                    if permission.can_add_member {
-                        links.push(permission_link(
-                            scope,
-                            Route::RealmMembers {
-                                realm_id: realm.clone(),
-                            },
-                            "realm.add_member",
-                            "user-plus",
-                        ));
-                    }
-                    Box::new(glory::ui::group().fill(links))
-                }));
+                actions.push(menu_link(
+                    scope,
+                    Route::RealmMembers { realm_id: realm },
+                    "realm_admin.members",
+                    "users",
+                ));
                 let realm = target.clone();
                 let settings_link = menu_link.clone();
                 actions.push(reactive_distinct(permission, move |scope, permission| {
@@ -1476,7 +1470,11 @@ fn realm_rows(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> 
                 vec![main, block("realm-row-actions", vec![Box::new(popover)])],
             )];
             if node.kind == crate::models::RealmTreeNodeKind::Realm {
-                realm_rows.push(realm_contents::contents(scope, context.clone(), node.id.clone()));
+                realm_rows.push(realm_contents::contents(
+                    scope,
+                    context.clone(),
+                    node.id.clone(),
+                ));
             }
             rows.push(block("sidebar-realm-group", realm_rows));
         }

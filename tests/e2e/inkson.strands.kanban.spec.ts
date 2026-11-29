@@ -1,6 +1,6 @@
 import { inputByClass } from "./uiControl";
 import { byClass } from "./strandsHarness";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import {
   CURRENT_ASSISTANT_ACCOUNT_ID,
   CURRENT_ASSISTANT_CORE_ID,
@@ -21,45 +21,78 @@ import {
   submittedEvent,
 } from "./strandsHarness";
 
+async function openRealmActions(page: Page) {
+  const title = (await page.locator(".realm-header:visible .topbar-context-title").innerText()).trim();
+  const row = page.locator(".shell.app").last().locator(".sidebar-row").filter({ hasText: title }).first();
+  await row.hover();
+  await row.getByRole("button", { name: "Realm actions", exact: true }).click();
+  return page.locator(".realm-row-actions-panel:visible");
+}
+
+async function openNewBoard(page: Page) {
+  const menu = await openRealmActions(page);
+  await menu.getByRole("button", { name: "New Board", exact: true }).click();
+}
+
+async function openBoardManagement(page: Page) {
+  const realm = (await page.locator(".selected-realm-id").last().textContent())!.trim();
+  await gotoAndDismissRecovery(page, "/realms/" + realm + "/settings/boards");
+  await expect(page.locator(".board-management-panel")).toBeVisible();
+}
+
 registerStrandsBeforeEach();
 
-test("board selector lists only boards with create and archive icons to its right", async ({ page }, testInfo) => {
+test("Realm header switches Boards and Chats with icons and no action buttons", async ({ page }, testInfo) => {
   await openKanban(page);
   const header = page.locator(".realm-header:visible");
-  const selector = header.getByRole("combobox", { name: "Switch board" });
-  const create = header.getByRole("button", { name: "New Board", exact: true });
-  const archive = header.getByRole("button", { name: "Archive board", exact: true });
-  const panel = page.locator(".board-select .sapid-select-listbox");
-  for (const width of [1440, 390, 320]) {
+  const selector = header.getByRole("button", { name: "Switch board or chat", exact: true });
+  await expect(selector).toBeEnabled({ timeout: 120_000 });
+  await expect(header.locator(".board-select-label, .board-selector-actions, .topbar-current-surface, .realm-nav-inline, .realm-view-select-host")).toHaveCount(0);
+  await expect(header.getByRole("link", { name: /^(Boards|Members|Settings)$/ })).toHaveCount(0);
+  await expect(header.getByRole("button", { name: /^(New Board|Archive board)$/ })).toHaveCount(0);
+  const group = page.locator(".sidebar-realm-group").filter({ hasText: "Arkret Demo Realm" });
+  const expected = await group.locator(".sidebar-realm-content").allTextContents();
+  const board = (await group.locator(".sidebar-board-link").first().innerText()).trim();
+  const chat = (await group.locator(".sidebar-chat-link").first().innerText()).trim();
+  const panel = page.locator(".realm-content-menu:visible");
+  for (const width of [1280, 900, 390]) {
     await page.setViewportSize({ width, height: 800 });
-    let right = 0;
-    for (const control of [selector, create, archive, header.locator(".realm-context-bar")]) {
-      const box = (await control.boundingBox())!;
-      expect(box.x).toBeGreaterThanOrEqual(right - 1);
-      right = box.x + box.width;
-    }
-    expect(right).toBeLessThanOrEqual(width);
-    await expect(create).toHaveText("");
-    await expect(archive).toBeEnabled();
     await selector.click();
-    await expect(panel.getByRole("option").first()).toBeVisible();
-    await expect(panel.getByRole("option", { name: /^(Select board|New Board|Archive board)$/i })).toHaveCount(0);
-    const menu = (await panel.boundingBox())!;
-    expect(menu.width).toBeGreaterThanOrEqual(180);
-    expect(menu.x).toBeGreaterThanOrEqual(0);
-    expect(menu.x + menu.width).toBeLessThanOrEqual(width);
-    await expect(panel.getByRole("option")).not.toHaveCount(0);
-    await page.screenshot({ path: testInfo.outputPath(`board-select-${width}.png`), animations: "disabled" });
+    await expect(panel).toBeVisible();
+    await expect(panel.getByRole("menuitem")).toHaveText(expected);
+    for (const item of await panel.getByRole("menuitem").all()) {
+      const icon = (await item.locator("svg").first().boundingBox())!;
+      const label = (await item.locator(".sapid-menu-item-label").boundingBox())!;
+      expect(icon.x).toBeLessThan(label.x);
+    }
+    const trigger = (await selector.boundingBox())!;
+    const popup = (await panel.boundingBox())!;
+    if (width >= 900) expect(trigger.width).toBeGreaterThanOrEqual(250);
+    expect(Math.abs(trigger.width - popup.width)).toBeLessThanOrEqual(2);
+    expect(await panel.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    expect(popup.x).toBeGreaterThanOrEqual(0);
+    expect(popup.x + popup.width).toBeLessThanOrEqual(width);
+    await page.screenshot({ path: testInfo.outputPath("realm-switcher-" + width + ".png") });
     await page.keyboard.press("Escape");
-    await expect(panel).toBeHidden();
+    await expect(panel).not.toBeVisible();
   }
-  await create.click();
-  await expect(inputByClass(page, "new-board-title-input")).toBeVisible();
-  await page.keyboard.press("Escape");
-  await archive.click();
-  await expect(page.locator(".archive-board-confirm-modal")).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(page.locator(".archive-board-confirm-modal")).toBeHidden();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await selector.click();
+  await panel.getByRole("menuitem", { name: chat, exact: true }).click();
+  await expect(page).toHaveURL(/\/chat\/[^/]+\/ak(?:%3A|:)strand/);
+  await expect(selector).toContainText(chat);
+  await expect(selector.locator("svg")).toHaveCount(2);
+  await selector.click();
+  await panel.getByRole("menuitem", { name: board, exact: true }).click();
+  await expect(page).toHaveURL(/\/kanban\/[^/]+\/board\//);
+  await expect(selector).toContainText(board);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await dismissBlockingRecoveryModal(page);
+  await expect(selector).toContainText(board);
+  const realmMenu = await openRealmActions(page);
+  await expect(realmMenu.getByRole("link", { name: "Members", exact: true })).toBeVisible();
+  await expect(realmMenu.getByRole("link", { name: "Settings", exact: true })).toBeVisible();
+  expect((await page.pageErrors()).map(error => error.message)).toEqual([]);
 });
 
 test("a board without archives keeps its toolbar and columns in place when adding a list", async ({ page }) => {
@@ -399,9 +432,8 @@ test("kanban hides list creation until a board exists", async ({ page }) => {
     "BOARD",
   );
 
-  await expect(page.getByRole("combobox", { name: "Switch board" })).toBeDisabled();
-  await expect(page.getByRole("button", { name: "Archive board" })).toBeDisabled();
-  await page.getByRole("button", { name: "New Board" }).click();
+  await expect(page.locator(".realm-header:visible .board-selector-actions")).toHaveCount(0);
+  await openNewBoard(page);
   await expect(inputByClass(page, "new-board-title-input")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(inputByClass(page, "new-board-title-input")).toHaveCount(0);
@@ -425,11 +457,11 @@ test("kanban hides list creation until a board exists", async ({ page }) => {
     await route.fallback();
   });
 
-  await page.getByRole("button", { name: "New Board" }).click();
+  await openNewBoard(page);
   await inputByClass(page, "new-board-title-input").fill("Design board");
   await byClass(page, "create-board-space-button").click();
   await expect(page.locator(".board-toolbar-add-list")).toHaveCount(0);
-  await expect(page.getByRole("combobox", { name: "Switch board" })).toContainText("Design board");
+  await expect(page.getByRole("button", { name: "Switch board or chat" })).toContainText("Design board");
   await expect(page.locator(".pending-board-title")).toHaveText("Design board");
   expect(await page.locator(".kanban-board-grid").evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   await expect(page.getByRole("button", { name: "Retry creation" })).toHaveCount(0);
@@ -499,7 +531,7 @@ test("an unsigned list disappears after reload and can be created once", async (
 
 test("an interrupted Board draft can be retried once after reload", async ({ page }) => {
   await openKanban(page);
-  await page.getByRole("button", { name: "New Board" }).click();
+  await openNewBoard(page);
   const title = "Interrupted board";
   await inputByClass(page, "new-board-title-input").fill(title);
   const submitted: string[] = [];
@@ -525,7 +557,7 @@ test("an interrupted Board draft can be retried once after reload", async ({ pag
   await expect(retry).toBeEnabled();
   await retry.click();
   await expect(page).toHaveURL(/\/board\/ak:space:[^/]+$/);
-  await expect(page.getByRole("button", { name: "Switch board" })).toHaveText(title);
+  await expect(page.getByRole("button", { name: "Switch board or chat" })).toHaveText(title);
   expect(submitted).toHaveLength(1);
   expect(decodeURIComponent(new URL(page.url()).pathname).split("/board/").pop())
     .toBe(submitted[0].replace("ak:event:", "ak:space:"));
@@ -731,7 +763,7 @@ test("card create receipt survives opening the optimistic card", async ({
   const optimisticCard = byClass(page, "kanban-card")
     .filter({ hasText: "Route-safe card" });
   await expect(optimisticCard).toHaveClass(/\bis-draft\b/);
-  await expect(byClass(optimisticCard, "kanban-card-draft-badge")).toBeVisible();
+  await expect(optimisticCard.locator(".kanban-card-draft-badge, .board-card-labels, .kanban-card-assignee")).toHaveCount(0);
   await optimisticCard.click();
   const detail = byClass(page, "card-detail-modal");
   await expect(detail).toBeVisible();
@@ -754,6 +786,51 @@ test("card create receipt survives opening the optimistic card", async ({
   await expect(byClass(detail, "chat-panel")).toBeVisible();
 });
 
+test("List actions and archived items stay out of the board canvas", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await openKanban(page);
+  const column = byClass(page, "kanban-column").first();
+  await expect(column.locator(":scope > .list-archive-button")).toHaveCount(0);
+  await column.getByRole("button", { name: "List actions", exact: true }).click();
+  await expect(page.locator(".list-drag-source")).toHaveCount(0);
+  await page.screenshot({ path: test.info().outputPath("list-actions.png") });
+  await page.getByRole("menuitem", { name: "Archive", exact: true }).click();
+  const confirmation = byClass(page, "list-archive-confirm-modal");
+  await expect(confirmation).toBeVisible();
+  await byClass(confirmation, "list-archive-cancel-button").click();
+  await expect(confirmation).toHaveCount(0);
+  await openBoardManagement(page);
+  const archive = page.locator(".board-order-row").first().getByRole("button", { name: "Board actions", exact: true });
+  await archive.click();
+  await expect(page.getByRole("menuitem", { name: "Archive board", exact: true })).toBeVisible();
+  await page.getByRole("menuitem", { name: "Archived items", exact: true }).click();
+  const drawer = page.getByRole("dialog", { name: "Archived items", exact: true });
+  await expect(drawer).toBeVisible();
+  await expect(drawer).toContainText("No archived cards or lists in this board.");
+  await expect(page.locator(".kanban-panel > .kanban-maintenance")).toHaveCount(0);
+  await page.screenshot({ path: test.info().outputPath("archive-drawer-desktop.png") });
+  await page.keyboard.press("Escape");
+  await expect(drawer).not.toBeVisible();
+  await expect(archive).toBeFocused();
+  await archive.click();
+  await page.getByRole("menuitem", { name: "Archive board", exact: true }).click();
+  const boardConfirmation = byClass(page, "archive-board-confirm-modal");
+  await expect(boardConfirmation).toBeVisible();
+  await byClass(boardConfirmation, "archive-board-cancel-button").click();
+  await archive.click();
+  await page.getByRole("menuitem", { name: "Archived items", exact: true }).click();
+  await expect(drawer).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const bounds = (await drawer.boundingBox())!;
+  expect(bounds.x).toBeGreaterThanOrEqual(0);
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
+  await expect(drawer.getByRole("button", { name: "Close", exact: true })).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("archive-drawer-mobile.png") });
+  await drawer.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(drawer).not.toBeVisible();
+  expect((await page.pageErrors()).map(error => error.message)).toEqual([]);
+});
+
 test("kanban board selector swaps projected board columns", async ({
   page,
 }) => {
@@ -763,8 +840,8 @@ test("kanban board selector swaps projected board columns", async ({
     "Legal review for public beta",
   );
 
-  await page.locator(".board-select .sapid-select").click();
-  await page.getByRole("listbox").getByRole("option", { name: "Secondary planning board", exact:true }).click();
+  await page.getByRole("button", { name: "Switch board or chat", exact: true }).click();
+  await page.getByRole("menu").getByRole("menuitem", { name: "Secondary planning board", exact:true }).click();
 
   await expect(byClass(page, "kanban-column")).toHaveCount(1);
   await expect(byClass(page, "kanban-board-grid")).toContainText(
@@ -775,42 +852,54 @@ test("kanban board selector swaps projected board columns", async ({
   );
 });
 
-test("board Select supports keyboard selection, Escape and restored selection", async ({ page }) => {
+test("Realm content menu supports keyboard selection, Escape and restored selection", async ({ page }) => {
   await openKanban(page);
-  const selector = page.getByRole("combobox", { name: "Switch board", exact: true });
+  const selector = page.getByRole("button", { name: "Switch board or chat", exact: true });
+  await expect(selector).toBeEnabled({ timeout: 120_000 });
   await selector.focus();
   await page.keyboard.press("ArrowDown");
-  await expect(page.getByRole("listbox")).toBeVisible();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await expect(page.getByRole("menuitem").first()).toBeFocused();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("listbox")).toBeHidden();
+  await expect(page.getByRole("menu")).not.toBeVisible();
   await expect(selector).toBeFocused();
   await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("End");
+  await expect(page.getByRole("menuitem").first()).toBeFocused();
+  await page.keyboard.press("Home");
+  await expect(page.getByRole("menuitem").first()).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("menuitem").nth(1)).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("listbox")).toBeHidden();
-  await expect(selector).toHaveText(/Secondary planning board/);
+  await expect(page.getByRole("menu")).not.toBeVisible();
+  await expect(selector).toContainText("Secondary planning board");
   await expect(byClass(page, "kanban-board-grid")).toContainText("Secondary board card");
   await page.reload();
   await dismissBlockingRecoveryModal(page);
-  await expect(selector).toHaveText(/Secondary planning board/);
+  await expect(selector).toContainText("Secondary planning board");
 });
 
 test("a new Board follows the existing Boards regardless of title", async ({ page }) => {
   await openKanban(page);
-  await page.getByRole("button", { name: "New Board" }).click();
+  await openNewBoard(page);
   await inputByClass(page, "new-board-title-input").fill("Aardvark");
   const create = page.waitForRequest(request => {
     if (request.method() !== "POST" || new URL(request.url()).pathname !== "/_arkret/self/events") return false;
     const event = submittedEvent(request.postDataJSON());
     return event?.kind === "ak.space.create" && event.payload.object.kind === "board";
   });
+  const accepted = page.waitForResponse(response => {
+    const request = response.request();
+    if (request.method() !== "POST" || new URL(request.url()).pathname !== "/_arkret/self/events") return false;
+    return submittedEvent(request.postDataJSON())?.kind === "ak.space.create";
+  });
   await byClass(page, "create-board-space-button").click();
   const event = submittedEvent((await create).postDataJSON());
   expect(event.payload.object.rank > "V").toBe(true);
-  await page.locator(".board-select .sapid-select").click();
-  const rows = page.locator(".board-select .sapid-select-listbox").getByRole("option");
-  await expect(rows).toHaveCount(3);
-  await expect(rows.last()).toHaveAccessibleName("Aardvark");
+  expect((await accepted).ok()).toBe(true);
+  await expect(page.locator(".sidebar-board-link").filter({ hasText: "Aardvark" })).toBeVisible({ timeout: 120_000 });
+  await page.getByRole("button", { name: "Switch board or chat", exact: true }).click();
+  const rows = page.locator(".realm-content-menu:visible").getByRole("menuitem");
+  await expect(rows.nth(2)).toHaveAccessibleName("Aardvark");
 });
 
 test("dragging a Board in management persists its new rank", async ({ page }) => {

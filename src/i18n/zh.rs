@@ -1138,6 +1138,15 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("kanban.archive_list_confirm_cancel", "取消");
     dict.set("kanban.restore_action", "恢复");
     dict.set("kanban.archived_lists_header", "已归档列表");
+    dict.set("kanban.list_actions", "列表操作");
+    dict.set("kanban.board_actions", "看板操作");
+    dict.set("realm.navigation.switch_content", "切换看板或聊天");
+    dict.set("realm.navigation.choose_content", "选择看板或聊天");
+    dict.set("realm.navigation.previous_page", "上一页");
+    dict.set("realm.navigation.next_page", "下一页");
+    dict.set("kanban.archive.menu", "归档");
+    dict.set("kanban.archive.open", "已归档内容");
+    dict.set("kanban.archive.empty", "此看板还没有已归档的卡片或列表。");
     dict.set("kanban.archived_lists_empty", "暂无已归档列表。");
     dict.set("kanban.archived_cards_header", "已归档卡片");
     dict.set("kanban.archived_cards_empty", "暂无已归档卡片。");

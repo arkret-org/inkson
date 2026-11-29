@@ -1155,6 +1155,15 @@ pub fn english_translations() -> TranslationDict {
     dict.set("kanban.archived_lists_empty", "No archived lists.");
     dict.set("kanban.archived_cards_header", "Archived cards");
     dict.set("kanban.archived_cards_empty", "No archived cards.");
+    dict.set("kanban.list_actions", "List actions");
+    dict.set("kanban.board_actions", "Board actions");
+    dict.set("realm.navigation.switch_content", "Switch board or chat");
+    dict.set("realm.navigation.choose_content", "Choose a board or chat");
+    dict.set("realm.navigation.previous_page", "Previous page");
+    dict.set("realm.navigation.next_page", "Next page");
+    dict.set("kanban.archive.menu", "Archive");
+    dict.set("kanban.archive.open", "Archived items");
+    dict.set("kanban.archive.empty", "No archived cards or lists in this board.");
     // Directory view (tabs share the existing `directory.tab.*` keys).
 
     // Recovery view (top-level section headers)

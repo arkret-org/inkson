@@ -170,25 +170,43 @@ fn root_realm_selection_survives_history_routes_filters_control_and_respects_acc
 }
 
 #[test]
-fn actual_context_links_render_one_visible_label_with_their_icon() {
+fn context_header_does_not_render_removed_navigation_links() {
     let app = glory::App::memory();
     let directory = tempfile::tempdir().unwrap();
+    let account =
+        crate::test_support::AccountFixture::new("ak:did_core:web:header.example").build();
     let context = InksonContext::new(
         app.scope(),
         BootState {
             config_store: LocalConfigStore::with_path(directory.path().join("config.json")),
-            config: crate::config::ClientConfig::default(),
+            config: crate::config::ClientConfig::authenticated(account, "fixture-session".into()),
             state_store: SharedStateStore::new(LocalStateStore::with_path(
                 directory.path().join("state.json"),
             )),
-            initial_credential: String::new(),
-            realm_tree_nodes: vec![],
+            initial_credential: "fixture-session".into(),
+            realm_tree_nodes: vec![node(&realm(0x24), "Demo Realm")],
         },
         Route::KanbanRealm {
             realm_id: realm(0x24),
         },
         |_| Box::pin(std::future::pending()),
     );
+    let inventory = context
+        .realm_navigation
+        .contents(context.clone(), realm(0x24))
+        .unwrap();
+    inventory.data.revise(|data| {
+        *data = Some(Ok(crate::presentation::realm_navigation::RealmContents {
+            boards: vec![crate::presentation::realm_navigation::NavigationEntry {
+                id: "ak:space:board".into(),
+                title: "Demo Board".into(),
+            }],
+            chats: vec![crate::presentation::realm_navigation::NavigationEntry {
+                id: "ak:strand:chat".into(),
+                title: "Demo Chat".into(),
+            }],
+        }));
+    });
     app.mount(crate::app::context_bar::context_bar(
         app.scope(),
         context,
@@ -200,12 +218,15 @@ fn actual_context_links_render_one_visible_label_with_their_icon() {
         app.scope().cage(false),
     ))
     .unwrap();
+    app.flush().unwrap();
     let tree = app.tree();
     let mut pending = tree.roots().to_vec();
     let mut names = Vec::new();
+    let mut content_switcher = false;
     while let Some(id) = pending.pop() {
         let node = tree.node(id).unwrap();
         let descriptor = node.descriptor.view();
+        content_switcher |= descriptor.name.as_deref() == Some("Switch board or chat");
         if let glory::render::Props::Link(link) = descriptor.props {
             assert!(
                 link.label.is_empty(),
@@ -226,6 +247,9 @@ fn actual_context_links_render_one_visible_label_with_their_icon() {
         }
         pending.extend(node.children.iter().copied());
     }
-    assert!(names.iter().any(|name| name == "Boards"));
-    assert!(names.iter().any(|name| name == "Members"));
+    assert!(content_switcher, "a populated content switcher must render");
+    assert!(
+        names.is_empty(),
+        "the content switcher replaces the old Realm navigation links"
+    );
 }
