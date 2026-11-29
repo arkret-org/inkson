@@ -1294,6 +1294,7 @@ pub(super) fn page(
                 section: "moderation".into(),
             },
         ),
+        RealmAdminSection::Chats => super::chats::page(scope, context.clone(), realm.clone()),
         RealmAdminSection::Boards => {
             crate::views::kanban::page(scope, context.clone(), section.route(realm.clone()))
         }

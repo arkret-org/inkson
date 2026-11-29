@@ -1,4 +1,5 @@
 //! Sidebar projections and bounded commands over the real account runtime.
+mod realm_contents;
 #[cfg(test)]
 mod button_admission_tests;
 
@@ -730,7 +731,7 @@ pub(super) fn workspace_list_kind(route: &Route) -> Option<bool> {
         }
         Route::RealmsManage
         | Route::Realm { .. }
-        | Route::Chat { .. }
+        | Route::ChatThread { .. } | Route::Chat { .. }
         | Route::Kanban
         | Route::KanbanRealm { .. }
         | Route::KanbanBoard { .. }
@@ -1470,10 +1471,14 @@ fn realm_rows(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> 
                     let build_menu = build_menu.clone();
                     glory::ui::widget(move |scope| build_menu(scope).show_in(scope))
                 });
-            rows.push(block(
+            let mut realm_rows = vec![block(
                 "sidebar-row realm-action-row",
                 vec![main, block("realm-row-actions", vec![Box::new(popover)])],
-            ));
+            )];
+            if node.kind == crate::models::RealmTreeNodeKind::Realm {
+                realm_rows.push(realm_contents::contents(scope, context.clone(), node.id.clone()));
+            }
+            rows.push(block("sidebar-realm-group", realm_rows));
         }
         if rows.is_empty() {
             rows.push(block(

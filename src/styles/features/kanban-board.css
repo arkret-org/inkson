@@ -151,7 +151,7 @@
   background: var(--surface);
 }
 .board-management-name { min-width: 0; overflow-wrap: anywhere; }
-.board-order-row {
+.board-order-row, .realm-order-row {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -161,15 +161,15 @@
   border-radius: 6px;
   background: var(--surface-solid, var(--surface));
 }
-.board-order-row.dragging {
+.board-order-row.dragging, .realm-order-row.dragging {
   z-index: 1;
   border-color: var(--accent);
   box-shadow: var(--shadow-lg);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .board-order-row:not(.dragging) { transition: top 120ms ease-out; }
+  .board-order-row:not(.dragging), .realm-order-row:not(.dragging) { transition: top 120ms ease-out; }
 }
-.board-order-grip {
+.board-order-grip, .realm-order-grip {
   display: grid;
   place-items: center;
   width: 32px;
@@ -180,8 +180,8 @@
   touch-action: none;
   user-select: none;
 }
-.board-order-grip:hover { background: var(--hover); color: var(--text); }
-.board-order-row.dragging .board-order-grip { cursor: grabbing; }
+.board-order-grip:hover, .realm-order-grip:hover { background: var(--hover); color: var(--text); }
+.board-order-row.dragging .board-order-grip, .realm-order-row.dragging .realm-order-grip { cursor: grabbing; }
 
 .board-grid {
   display: flex;
@@ -598,3 +598,7 @@
 .board-card .board-card-title::after { content: ""; position: absolute; inset: 0; z-index: 1; }
 .board-card .board-card-footer { position: relative; z-index: 2; pointer-events: none; }
 .board-card .board-card-footer button, .board-card .board-card-drag-handle { pointer-events: auto; }
+
+.realm-order-list { display: grid; gap: 6px; }
+.realm-chat-management { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.realm-order-name { min-width: 0; overflow-wrap: anywhere; }

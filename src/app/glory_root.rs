@@ -217,7 +217,7 @@ fn install_realm_selection(scope: &Scope, context: Rc<InksonContext>) {
                     Route::RealmMembers { .. } => "realm_members",
                     Route::RealmAdmin { .. } | Route::RealmAdminSection { .. } => "realm_admin",
                     Route::Realm { .. } => "realm",
-                    Route::Chat { .. } | Route::DirectConversation { .. } => "chat",
+                    Route::ChatThread { .. } | Route::Chat { .. } | Route::DirectConversation { .. } => "chat",
                     Route::Kanban
                     | Route::KanbanRealm { .. }
                     | Route::KanbanBoard { .. }

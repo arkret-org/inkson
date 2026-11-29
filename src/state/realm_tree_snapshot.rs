@@ -119,7 +119,7 @@ impl LocalStateStore {
         &mut self,
         account: &arkret_sdk::AccountId,
         generation: u64,
-        states: BTreeMap<String, Option<bool>>,
+        mut states: BTreeMap<String, Option<bool>>,
     ) -> anyhow::Result<()> {
         self.ensure_cached_loaded();
         anyhow::ensure!(
@@ -130,6 +130,15 @@ impl LocalStateStore {
             self.current_generation() == generation,
             "Realm security generation changed"
         );
+        // Realm Genesis irreversibly activates MLS (encryption-and-audit.md
+        // section 7). Incomplete replacement coverage cannot undo that verified
+        // fact. A complete new cut still supplies its own positive/negative state.
+        let previous = self.realm_security_states();
+        for (realm, state) in &mut states {
+            if state.is_none() && previous.get(realm) == Some(&Some(true)) {
+                *state = Some(true);
+            }
+        }
         let account_key = self.effective_account_key();
         *self
             .realm_security_view
@@ -144,15 +153,36 @@ impl LocalStateStore {
 
     pub(crate) fn realm_security_states(&self) -> BTreeMap<String, Option<bool>> {
         let key = self.effective_account_key();
-        if self.cached_account_key.as_deref() != Some(key.as_str()) {
+        if self.current_reset_required() || self.cached_account_key.as_deref() != Some(key.as_str())
+        {
             return BTreeMap::new();
         }
         self.realm_security_view
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .as_ref()
-            .filter(|view| view.account_key == key && view.generation == self.current_generation())
-            .map(|view| view.states.clone())
+            .filter(|view| view.account_key == key && view.generation <= self.current_generation())
+            .map(|view| {
+                view.states
+                    .iter()
+                    .map(|(realm, state)| {
+                        // A message advances the account cut while the replacement
+                        // view is read asynchronously. Positive activation evidence
+                        // remains true across forward cuts. Absence needs fresh
+                        // coverage. This display fact never grants sending access.
+                        let state = if self.account_scope_read_denied(realm) {
+                            None
+                        } else if view.generation == self.current_generation()
+                            || *state == Some(true)
+                        {
+                            *state
+                        } else {
+                            None
+                        };
+                        (realm.clone(), state)
+                    })
+                    .collect()
+            })
             .unwrap_or_default()
     }
 

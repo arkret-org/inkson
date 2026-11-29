@@ -5,6 +5,7 @@ pub(crate) enum RealmAdminSection {
     Overview,
     Profile,
     Boards,
+    Chats,
     Access,
     Security,
     Federation,
@@ -15,6 +16,7 @@ pub(crate) enum RealmAdminSection {
 impl RealmAdminSection {
     pub(crate) fn from_slug(slug: Option<&str>) -> Self {
         match slug.unwrap_or_default() {
+            "chats" => Self::Chats,
             "boards" => Self::Boards,
             "profile" => Self::Profile,
             "access" => Self::Access,
@@ -30,6 +32,7 @@ impl RealmAdminSection {
         match self {
             Self::Overview => None,
             Self::Boards => Some("boards"),
+            Self::Chats => Some("chats"),
             Self::Profile => Some("profile"),
             Self::Access => Some("access"),
             Self::Security => Some("security"),
@@ -43,6 +46,7 @@ impl RealmAdminSection {
         match self {
             Self::Overview => "Overview",
             Self::Boards => "Boards",
+            Self::Chats => "Chats",
             Self::Profile => "Profile",
             Self::Access => "Access",
             Self::Security => "Security & MLS",
@@ -68,6 +72,7 @@ pub(super) const REALM_ADMIN_NAV_GROUPS: &[&[RealmAdminSection]] = &[
         RealmAdminSection::Overview,
         RealmAdminSection::Profile,
         RealmAdminSection::Boards,
+        RealmAdminSection::Chats,
     ],
     &[
         RealmAdminSection::Access,

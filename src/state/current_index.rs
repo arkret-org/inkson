@@ -4712,9 +4712,17 @@ mod tests {
             .unwrap();
         store.commit_current_stage_for_test(stage).unwrap();
         store.set_current_generation(2);
-        assert!(
-            store.realm_security_states().is_empty(),
-            "old generation cannot answer a new cut"
+        assert_eq!(
+            store.realm_security_states()[REALM],
+            Some(true),
+            "verified irreversible activation survives an unrelated committed cut"
+        );
+        let missing = realms.iter().map(|realm| (realm.clone(), None)).collect();
+        store.install_realm_security_view(&alice, 2, missing).unwrap();
+        assert_eq!(
+            store.realm_security_states()[REALM],
+            Some(true),
+            "incomplete replacement coverage cannot undo a verified activation"
         );
         assert!(
             store
@@ -4740,6 +4748,20 @@ mod tests {
             .install_realm_security_view(&alice, generation, states.clone())
             .unwrap();
         assert_eq!(store.realm_security_states(), states);
+        store.set_current_generation(3);
+        assert_eq!(store.realm_security_states()[REALM], Some(true));
+        assert_eq!(
+            store.realm_security_states()[OTHER_REALM], None,
+            "absence of activation requires the exact current generation"
+        );
+        store.set_current_generation(1);
+        assert!(store.realm_security_states().is_empty(), "a rolled-back cut cannot use future evidence");
+        store.set_current_generation(2);
+        store.set_current_reset_required(true);
+        assert!(store.realm_security_states().is_empty(), "reset retires activation evidence");
+        store.set_current_reset_required(false);
+        assert!(store.realm_security_states().is_empty(), "reset evidence cannot reappear");
+        store.install_realm_security_view(&alice, generation, states.clone()).unwrap();
         store.flush().unwrap();
 
         let other_station = AccountId::new(

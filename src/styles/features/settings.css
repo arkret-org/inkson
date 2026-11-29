@@ -729,3 +729,12 @@ label.avatar-upload-button .ui-icon {
 }
 .settings-about-row + .settings-about-row { border-block-start: 1px solid var(--border); }
 .settings-about-row > .muted { margin: 0; }
+
+.settings-section-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.settings-section-heading > :is(h2, h3) { margin: 0; }
+.settings-section-heading > .help-tip { flex: none; }

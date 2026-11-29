@@ -257,6 +257,28 @@ pub(crate) fn card(
             .fill(children),
     )
 }
+pub(crate) fn card_with_help(
+    scope: &Scope,
+    context: Rc<InksonContext>,
+    title_key: &str,
+    help: &str,
+    mut children: Vec<View>,
+) -> View {
+    children.insert(0, crate::presentation::widgets::heading_with_help(
+        scope,
+        context.clone(),
+        2,
+        "sapid-card-title",
+        context.translated(scope, title_key),
+        help,
+    ));
+    Box::new(
+        sapid::card()
+            .unstyled()
+            .class("event content-card")
+            .fill(children),
+    )
+}
 pub(crate) fn status(value: impl Into<Vary<String>>) -> View {
     let value = value.into();
     Box::new(widget(move |scope| {

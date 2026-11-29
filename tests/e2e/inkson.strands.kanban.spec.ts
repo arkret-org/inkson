@@ -847,6 +847,74 @@ test("dragging a Board in management persists its new rank", async ({ page }) =>
   await expect(rows.first().locator(".board-management-name")).toHaveText(moved);
 });
 
+test("Realm navigation lists boards before chats and preserves personal chat order", async ({ page }, testInfo) => {
+  await openKanban(page);
+  const realm = new URL(page.url()).pathname.split("/")[2];
+  const group = page.locator(".sidebar-realm-group").filter({
+    has: page.locator(".realm-tree-item").filter({ hasText: "Arkret Demo Realm" }),
+  });
+  const boardLinks = group.locator(".sidebar-board-link");
+  const chatLinks = group.locator(".sidebar-chat-link");
+  await expect(boardLinks).toHaveCount(2);
+  await expect.poll(() => chatLinks.count()).toBeGreaterThanOrEqual(3);
+  expect(await group.locator(".sidebar-realm-content").evaluateAll(nodes =>
+    nodes.map(node => node.classList.contains("sidebar-board-link") ? "board" : "chat"),
+  )).toEqual(["board", "board", ...Array(await chatLinks.count()).fill("chat")]);
+  const selected = await chatLinks.last().innerText();
+  const href = await chatLinks.last().getAttribute("href");
+  await chatLinks.last().click();
+  await expect(page).toHaveURL(href!);
+  await expect(page.locator(".discussion-chat-head h1")).toHaveText(selected);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await dismissHistoryRecoveryModal(page);
+  await dismissBlockingRecoveryModal(page);
+  await expect(page.locator(".discussion-chat-head h1")).toHaveText(selected);
+  await expect(group.locator(".sidebar-chat-link.is-active")).toHaveText(selected);
+
+  const inventoryReads: string[] = [];
+  const observeReads = (request: import("@playwright/test").Request) => {
+    const path = new URL(request.url()).pathname;
+    if (request.method() === "GET" && path.includes(realm) && /\/(spaces|strands)$/.test(path)) {
+      inventoryReads.push(path);
+    }
+  };
+  page.on("request", observeReads);
+  await inputByClass(page, "chat-input").fill("Navigation stays in place while sending");
+  const receipt = page.waitForResponse(response => response.request().method() === "POST"
+    && new URL(response.url()).pathname === "/_arkret/self/events"
+    && submittedEvent(response.request().postDataJSON())?.kind === "ak.message.create");
+  await byClass(page, "send-chat-button").click();
+  expect((await receipt).status()).toBe(200);
+  await expect(page.locator(".discussion-main-panel")).toContainText("Navigation stays in place while sending");
+  await expect(group.locator(".sidebar-chat-link.is-active")).toHaveText(selected);
+  expect(inventoryReads).toEqual([]);
+  page.off("request", observeReads);
+  await gotoAndDismissRecovery(page, `/realms/${realm}/settings`);
+  await byClass(page, "realm-admin-nav-item-chats").click();
+  const rows = page.locator(".realm-chat-management .realm-order-row");
+  await expect.poll(() => rows.count()).toBeGreaterThanOrEqual(3);
+  const original = await rows.locator(".realm-order-name").allTextContents();
+  const expected = [original.at(-1)!, ...original.slice(0, -1)];
+  const start = (await rows.last().locator(".realm-order-grip").boundingBox())!;
+  const first = (await rows.first().boundingBox())!;
+  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(start.x + start.width / 2, first.y + first.height / 4, { steps: 12 });
+  await expect(rows.last()).toHaveClass(/dragging/);
+  await page.mouse.up();
+  await expect(rows.locator(".realm-order-name")).toHaveText(expected);
+  await expect(chatLinks).toHaveText(expected);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await dismissHistoryRecoveryModal(page);
+  await dismissBlockingRecoveryModal(page);
+  await expect(rows.locator(".realm-order-name")).toHaveText(expected);
+  await expect(chatLinks).toHaveText(expected);
+  await page.screenshot({ path: testInfo.outputPath("realm-personal-chat-order.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await group.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  expect((await page.pageErrors()).map(error => error.message)).toEqual([]);
+});
+
 test("List drag follows the pointer and preserves each drop across receipts", async ({ page }) => {
   test.setTimeout(300_000);
   await page.setViewportSize({ width: 1700, height: 850 });

@@ -3,7 +3,7 @@ use std::rc::Rc;
 use glory::prelude::*;
 use zeroize::Zeroize;
 
-use crate::presentation::widgets::{empty, heading, input_field, paragraph, reactive, stack};
+use crate::presentation::widgets::{empty, heading_with_help, input_field, paragraph, reactive, stack};
 use crate::presentation::{InksonContext, View};
 use crate::transport::realm_invite_link::{PendingRealmInviteLink, parse_realm_invite_link};
 
@@ -108,19 +108,21 @@ pub(crate) fn page(
                 "Sign in and choose an account first; then reopen the invitation.".into()
             })
     });
-    let title = if realm_id.is_some() {
+    let sharing = realm_id.is_some();
+    let title = if sharing {
         "Share a Realm invitation"
     } else {
         "Join from an invitation link"
     };
-    let mut children = vec![
-        heading(3, "", title),
-        paragraph("", account_label),
-        paragraph(
-            "muted",
-            "Choose a different account with the account switcher before confirming. Opening or previewing a link does not join.",
-        ),
-    ];
+    let help = if sharing {
+        "Default: 7 days and one account. Lost link secrets cannot be recovered; revoke and create a new link."
+    } else {
+        "Choose a different account with the account switcher before confirming. Opening or previewing a link does not join."
+    };
+    let mut children = vec![heading_with_help(scope, context.clone(), 3, "", title, help)];
+    if !sharing {
+        children.push(paragraph("", account_label));
+    }
 
     if let Some(realm) = realm_id {
         children.push(input_field(
@@ -144,11 +146,6 @@ pub(crate) fn page(
             landing,
             Purpose::Url,
         ));
-        children.push(paragraph(
-            "muted",
-            "Default: 7 days and one account. Lost link secrets cannot be recovered; revoke and create a new link.",
-        ));
-
         let prepare_context = context.clone();
         let prepare_enabled_context = prepare_context.clone();
         let prepare_realm = realm.clone();

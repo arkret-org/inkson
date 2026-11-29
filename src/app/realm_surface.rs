@@ -112,7 +112,7 @@ pub(crate) fn resolve_realm_surface(
             account_key,
             realm_id,
         )),
-        Route::Chat { .. } | Route::DirectConversation { .. } => None,
+        Route::ChatThread { .. } | Route::Chat { .. } | Route::DirectConversation { .. } => None,
         Route::Kanban
         | Route::KanbanRealm { .. }
         | Route::KanbanBoard { .. }
@@ -129,7 +129,7 @@ pub(crate) fn route_uses_realm_context(route: &Route) -> bool {
     matches!(
         route,
         Route::Realm { .. }
-            | Route::Chat { .. }
+            | Route::ChatThread { .. } | Route::Chat { .. }
             | Route::DirectConversation { .. }
             | Route::Kanban
             | Route::KanbanRealm { .. }

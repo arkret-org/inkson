@@ -284,6 +284,27 @@ pub fn paragraph(class: impl Into<String>, value: impl Into<Vary<String>>) -> Vi
     )
 }
 
+pub(crate) fn heading_with_help(
+    scope: &Scope,
+    context: Rc<InksonContext>,
+    level: u8,
+    class: &str,
+    title: impl Into<Vary<String>>,
+    help: impl Into<String>,
+) -> View {
+    line(
+        "settings-section-heading",
+        vec![
+            heading(level, class, title),
+            crate::components::help_tip(
+                scope,
+                context,
+                crate::components::HelpTipProps { text: help.into() },
+            ),
+        ],
+    )
+}
+
 pub fn heading(level: u8, class: impl Into<String>, value: impl Into<Vary<String>>) -> View {
     Box::new(
         text()

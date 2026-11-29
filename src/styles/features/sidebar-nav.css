@@ -1322,3 +1322,38 @@
 }
 
 .workspace-navigation-heading > .realm-list-actions { grid-row: 1; }
+
+.sidebar-realm-contents {
+  display: grid;
+  gap: 2px;
+  padding: 4px 8px 8px 24px;
+}
+.sidebar-realm-content {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  min-width: 0;
+  padding: 5px 10px;
+  border-radius: 6px;
+  color: var(--text-2);
+  text-decoration: none;
+  font-size: 13px;
+}
+.sidebar-realm-content .ui-icon { flex: none; }
+.sidebar-realm-content-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidebar-realm-content:hover { background: var(--hover); color: var(--text); }
+.sidebar-realm-content.is-active { background: var(--accent-soft); color: var(--accent-ink); }
+.sidebar-realm-retry {
+  margin-inline-start: 24px;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  cursor: pointer;
+}

@@ -48,6 +48,7 @@ pub struct InksonContext {
     pub hosted_sidecar: Cage<Option<crate::sidecar::HostedSidecarState>>,
     pub chat_state: crate::views::chat::ChatStatePool,
     pub(crate) creator_retry_state: crate::components::mls_creator_retry::CreatorRetryState,
+    pub(crate) realm_navigation: super::realm_navigation::RealmNavigation,
     pub kanban_state: crate::views::kanban::KanbanStatePool,
     pub route: Cage<Route>,
     pub(crate) focus_search_on_navigation: Cage<bool>,
@@ -212,6 +213,7 @@ impl InksonContext {
             creator_retry_state: crate::components::mls_creator_retry::CreatorRetryState::new(
                 scope,
             ),
+            realm_navigation: super::realm_navigation::RealmNavigation::new(scope),
             kanban_state: crate::views::kanban::KanbanStatePool::new(scope),
             workspace_navigation: super::workspace_navigation::WorkspaceNavigation::new(
                 scope, &route,
@@ -355,6 +357,7 @@ impl InksonContext {
         self.chat_state.retire_session();
         self.creator_retry_state.retire_session();
         self.kanban_state.retire_session();
+        self.realm_navigation.retire_session();
         self.call_signal_hub.reset();
         self.message_stream_hub.reset();
         self.read_receipt_hub.reset();

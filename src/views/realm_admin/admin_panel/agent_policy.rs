@@ -1156,15 +1156,12 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, realm: String) -> 
         }
         stack("agent-policy-rules", fields)
     });
-    card(
+    card_with_help(
         scope,
         context.clone(),
         "Agent management Policy",
+        "Management limits are separate from Realm joining, member consent and Agent capability grants. A controller selector applies to that complete Account's current and future Agents.\n\nRealm policies support allow, deny and quarantine. Join and Publish can also require review.",
         vec![
-            paragraph(
-                "",
-                "Management limits are separate from Realm joining, member consent and Agent capability grants. A controller selector applies to that complete Account's current and future Agents.",
-            ),
             draft_field(
                 scope,
                 context.clone(),
@@ -1246,10 +1243,6 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, realm: String) -> 
                     form.revise(|draft| draft.rules.push(RuleDraft::default()));
                     structure.revise(|value| *value += 1);
                 },
-            ),
-            paragraph(
-                "muted",
-                "Realm policies support allow, deny and quarantine. Join and Publish can also require review.",
             ),
             action(
                 scope,

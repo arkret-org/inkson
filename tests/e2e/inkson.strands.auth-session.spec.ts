@@ -9,6 +9,9 @@ import {
   CURRENT_ACCOUNT_RESOLUTION,
 
   refreshServer,
+  gotoAndDismissRecovery,
+  openKanban,
+  submittedEvent,
   writeLocalConfigAndReload,
   reloadWithUnacceptedDevice,
   readLocalConfig,
@@ -299,16 +302,47 @@ test("a browser without Web Locks fails closed before mounting writers", async (
 test("selected Realm security badge matches its encrypted sidebar marker", async ({
   page,
 }) => {
-  await refreshServer(page);
+  await openKanban(page);
 
   const realmButton = byClass(page, "realm-tree-item")
     .filter({ hasText: "Arkret Demo Realm" });
-  await selectRealmAtDurableCut(page, realmButton);
   await expect(byClass(page, "kanban-panel")).toBeVisible();
   await expectRealmSecurity(page, realmButton, true);
   await expect(page.locator(".topbar-context .security-state-badge-label")).toHaveText(
     "Encrypted",
   );
+  const realm = new URL(page.url()).pathname.split("/")[2];
+  await gotoAndDismissRecovery(page, `/chat/${realm}`);
+  await byClass(page, "channel-item").first().click();
+  const badge = page.locator(".topbar-context .security-state-badge-label");
+  await expect(badge).toHaveText("Encrypted");
+  await expect(byClass(page, "watch-level-toggle")).toBeEnabled();
+  await page.evaluate(() => {
+    const states: string[] = [];
+    const sample = () => {
+      const text = document.querySelector(".topbar-context .security-state-badge-label")?.textContent ?? "missing";
+      if (states.at(-1) !== text) states.push(text);
+    };
+    Object.assign(window, { securityTrace: states });
+    new MutationObserver(sample).observe(document.body, { childList: true, subtree: true, characterData: true });
+    const frame = () => { sample(); requestAnimationFrame(frame); };
+    requestAnimationFrame(frame);
+  });
+  for (const level of ["Muted", "All activity"]) {
+    await byClass(page, "watch-level-toggle").click();
+    const [receipt] = await Promise.all([
+      page.waitForResponse(response => response.request().method() === "POST"
+        && new URL(response.url()).pathname === "/_arkret/self/events"
+        && submittedEvent(response.request().postDataJSON())?.kind === "ak.strand.watch.set"),
+      byClass(page, "watch-level-menu").getByRole("menuitem", { name: level, exact: true }).click(),
+    ]);
+    expect(receipt.status()).toBe(200);
+    expect((await receipt.json()).status).toBe("committed");
+    await expect(byClass(page, "watch-level-toggle")).toBeEnabled();
+    await expect(byClass(page, "watch-level-toggle")).toContainText(level);
+  }
+  expect(await page.evaluate(() => (window as Window & { securityTrace: string[] }).securityTrace)).toEqual(["Encrypted"]);
+
 });
 
 test("authenticated login session refresh returns to the realm", async ({ page }) => {

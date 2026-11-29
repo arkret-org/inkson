@@ -52,7 +52,7 @@ fn route_feature(route: &Route) -> Option<StationFeature> {
         | Route::KanbanBoard { .. }
         | Route::KanbanBoardTask { .. }
         | Route::KanbanTask { .. } => Some(StationFeature::Board),
-        Route::Chat { .. } | Route::DirectConversation { .. } => Some(StationFeature::Discussion),
+        Route::ChatThread { .. } | Route::Chat { .. } | Route::DirectConversation { .. } => Some(StationFeature::Discussion),
         Route::Setup | Route::SetupSection { .. } => setup_feature(route),
         _ => None,
     }
@@ -191,7 +191,7 @@ pub(super) fn surface(
         | Route::KanbanTask { .. } => {
             crate::views::kanban::page(scope, context.clone(), route.clone())
         }
-        Route::Chat { .. } | Route::DirectConversation { .. } => {
+        Route::ChatThread { .. } | Route::Chat { .. } | Route::DirectConversation { .. } => {
             crate::views::chat::page(scope, context.clone(), route.clone())
         }
         Route::Notifications => {

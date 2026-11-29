@@ -14,6 +14,47 @@ use crate::transport::management_review::{
 use crate::views::settings::widgets::*;
 mod model;
 
+#[derive(Clone, Default)]
+enum ReviewNotice {
+    #[default]
+    Empty,
+    Message(&'static str),
+    Submitted {
+        event: String,
+        commit: String,
+    },
+    Outcome(ManagementReviewStatus),
+}
+
+impl ReviewNotice {
+    fn localized(&self, context: &InksonContext) -> String {
+        match self {
+            Self::Empty => String::new(),
+            Self::Message(key) => context.tr(key),
+            Self::Submitted { event, commit } => crate::i18n::substitute_args(
+                context.tr("realm.review.submitted"),
+                &[("event", event.clone()), ("commit", commit.clone())],
+            ),
+            Self::Outcome(status) => crate::i18n::substitute_args(
+                context.tr("realm.review.outcome"),
+                &[("status", review_status(context, status))],
+            ),
+        }
+    }
+}
+
+fn review_status(context: &InksonContext, status: &ManagementReviewStatus) -> String {
+    context.tr(match status {
+        ManagementReviewStatus::Pending => "realm.review.pending",
+        ManagementReviewStatus::Approved => "realm.review.approved",
+        ManagementReviewStatus::Rejected => "realm.review.rejected",
+        ManagementReviewStatus::Cancelled => "realm.review.cancelled",
+        ManagementReviewStatus::Expired => "realm.review.expired",
+        ManagementReviewStatus::Consumed => "realm.review.consumed",
+        ManagementReviewStatus::Superseded => "realm.review.superseded",
+    })
+}
+
 fn retry_decision_action(
     context: Rc<InksonContext>,
     retained: glory::Bond<bool>,
@@ -30,7 +71,7 @@ fn retry_decision_action(
             scope,
             context.clone(),
             "management-review-retry-decision",
-            "核对并重试原决定（保留原签署内容）",
+            "realm.review.retry",
             "secondary",
             enabled,
             move || (retry.borrow_mut())(),
@@ -59,7 +100,7 @@ fn fresh_decision_controls(
                     sapid::field("management-review-recovery-key")
                         .unstyled()
                         .class("field")
-                        .label("身份控制 Recovery Key（仅本次签署，不保存）")
+                        .label(context.translated(scope, "realm.review.recovery_key"))
                         .control(move |field| {
                             sapid::password_input()
                                 .unstyled()
@@ -76,7 +117,7 @@ fn fresh_decision_controls(
                     scope,
                     context.clone(),
                     "management-review-root-generation",
-                    "当前身份控制 Root generation",
+                    "realm.review.root_generation",
                     state.root_generation,
                     true,
                 ),
@@ -84,7 +125,7 @@ fn fresh_decision_controls(
                     scope,
                     context.clone(),
                     "management-review-approve",
-                    "用原生身份控制签名批准该候选",
+                    "realm.review.approve",
                     "primary",
                     enabled,
                     move || approve.approve(),
@@ -93,7 +134,7 @@ fn fresh_decision_controls(
                     scope,
                     context,
                     "management-review-reject",
-                    "拒绝原候选",
+                    "realm.review.reject",
                     "destructive",
                     enabled,
                     move || reject.reject(),
@@ -108,7 +149,7 @@ fn drive<F, Fut>(
     context: Rc<InksonContext>,
     token: String,
     busy: Cage<bool>,
-    status: Cage<String>,
+    status: Cage<ReviewNotice>,
     loaded: Cage<Option<FrozenReview>>,
     task: F,
 ) where
@@ -121,7 +162,7 @@ fn drive<F, Fut>(
     let generation = context.session_generation.get();
     let Some(account) = context.active_account.get().map(|v| v.authority) else {
         status.revise(|value| {
-            *value = "请先登录当前 Account".into();
+            *value = ReviewNotice::Message("realm.review.sign_in");
         });
         return;
     };
@@ -129,7 +170,7 @@ fn drive<F, Fut>(
         *value = true;
     });
     status.revise(|value| {
-        *value = "正在核验原请求和当前状态…".into();
+        *value = ReviewNotice::Message("realm.review.checking");
     });
     if let Some(scope) = owner.upgrade() {
         spawn(&scope, async move {
@@ -144,15 +185,12 @@ fn drive<F, Fut>(
                 Ok(review) => {
                     status.revise(|value| {
                         *value = if let Some(commit) = &review.accepted_commit {
-                            format!(
-                                "原候选业务已提交：{} / {}",
-                                commit.event_ref, commit.commit_id
-                            )
+                            ReviewNotice::Submitted {
+                                event: commit.event_ref.to_string(),
+                                commit: commit.commit_id.to_string(),
+                            }
                         } else {
-                            format!(
-                                "审批状态：{:?}；业务提交须由原 accepted Commit 确认",
-                                review.outcome.status
-                            )
+                            ReviewNotice::Outcome(review.outcome.status)
                         };
                     });
                     loaded.revise(|value| {
@@ -160,7 +198,7 @@ fn drive<F, Fut>(
                     });
                 }
                 Err(_) => status.revise(|value| {
-                    *value = "操作被拒绝或当前证据不可用；保留原请求，刷新后再确认。".into();
+                    *value = ReviewNotice::Message("realm.review.unavailable");
                 }),
             }
             busy.revise(|value| {
@@ -185,7 +223,7 @@ struct ReviewPage {
     recovery: Cage<Zeroizing<String>>,
     root_generation: Cage<String>,
     confirmed: Cage<bool>,
-    status: Cage<String>,
+    status: Cage<ReviewNotice>,
     busy: Cage<bool>,
 }
 impl ReviewPage {
@@ -214,7 +252,7 @@ impl ReviewPage {
                 });
                 let Some((realm, agent)) = parsed else {
                     status.revise(|value| {
-                        *value = "请输入完整有效的 Agent Account。".into();
+                        *value = ReviewNotice::Message("realm.review.invalid_account");
                     });
                     return;
                 };
@@ -282,7 +320,7 @@ impl ReviewPage {
                 });
                 let Some((realm, request)) = parsed else {
                     status.revise(|value| {
-                        *value = "请粘贴当前 Realm 的完整审批请求。".into();
+                        *value = ReviewNotice::Message("realm.review.invalid_request");
                     });
                     return;
                 };
@@ -397,7 +435,7 @@ impl ReviewPage {
             let key = key.unwrap_or_default();
             let Ok(generation) = root_generation.get().parse::<u64>() else {
                 status.revise(|value| {
-                    *value = "Root generation 必须是非负整数。".into();
+                    *value = ReviewNotice::Message("realm.review.invalid_generation");
                 });
                 return;
             };
@@ -595,7 +633,7 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, realm: String) -> 
         recovery: scope.cage(Zeroizing::new(String::new())),
         root_generation: scope.cage("0".into()),
         confirmed: scope.cage(false),
-        status: scope.cage("生成原候选或粘贴审批请求。Pending 不改变成员、公开模式或 MLS。".into()),
+        status: scope.cage(ReviewNotice::Empty),
         busy: scope.cage(false),
     };
     let reset = state.clone();
@@ -658,34 +696,34 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, realm: String) -> 
                     card(
                         scope,
                         context.clone(),
-                        "实际候选 Event",
+                        "realm.review.proposal",
                         vec![plain(event.event_id.to_string())],
                     ),
                     card(
                         scope,
                         context.clone(),
-                        "原 requester / 实际 producer",
+                        "realm.review.producer",
                         vec![plain(event.actor_id.to_string())],
                     ),
                     card(
                         scope,
                         context.clone(),
-                        "Agent beneficiary（完整 Account）",
+                        "realm.review.agent_account",
                         vec![plain(beneficiary.to_string())],
                     ),
                     card(
                         scope,
                         context.clone(),
-                        "服务端 target_digest",
+                        "realm.review.target_digest",
                         vec![plain(review.outcome.target_digest.to_string())],
                     ),
                     card(
                         scope,
                         context.clone(),
-                        "当前状态 / 到期时间",
+                        "realm.review.status_expiry",
                         vec![plain(format!(
-                            "{:?} / {}",
-                            review.outcome.status,
+                            "{} / {}",
+                            review_status(&context, &review.outcome.status),
                             review.outcome.expires_at.to_rfc3339()
                         ))],
                     ),
@@ -697,7 +735,7 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, realm: String) -> 
             sapid::field("management-review-share-json")
                 .unstyled()
                 .class("field")
-                .label("分享原审批请求（复制给管理员或原请求者）")
+                .label(context.translated(scope, "realm.review.share_request"))
                 .control(move |field| {
                     sapid::text_field()
                         .unstyled()
@@ -707,13 +745,24 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, realm: String) -> 
                         .value(shareable.clone())
                 }),
         ));
-        children.push(toggle(scope,context.clone(),"management-review-confirm","我已核对当前 Realm、完整 producer、Agent beneficiary 和该 exact Event；批准只针对这些冻结字节。",
-   confirmed,scope.bond(move||!busy.get()),move|next|confirmed.revise(|value|{*value=next;})));
+        children.push(toggle(
+            scope,
+            context.clone(),
+            "management-review-confirm",
+            "realm.review.confirm",
+            confirmed,
+            scope.bond(move || !busy.get()),
+            move |next| {
+                confirmed.revise(|value| {
+                    *value = next;
+                })
+            },
+        ));
         children.push(action(
             scope,
             context.clone(),
             "management-review-refresh",
-            "刷新原请求状态",
+            "realm.review.refresh",
             "secondary",
             scope.bond(move || !busy.get()),
             move || refresh.refresh(),
@@ -736,7 +785,7 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, realm: String) -> 
                 scope,
                 context.clone(),
                 "management-review-cancel",
-                "撤销原请求（不提交业务）",
+                "realm.review.cancel",
                 "secondary",
                 enabled,
                 move || cancel.cancel(),
@@ -747,7 +796,7 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, realm: String) -> 
                 scope,
                 context.clone(),
                 "management-review-submit",
-                "提交已批准的原候选（结果未知时重试原提交）",
+                "realm.review.submit",
                 "primary",
                 enabled,
                 move || submit.submit(),
@@ -755,20 +804,20 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, realm: String) -> 
         }
         stack("management-review-selected", children)
     });
-    card(
+    let notice = state.status;
+    let notice_context = context.clone();
+    let notice = scope.bond(move || notice.get().localized(&notice_context));
+    card_with_help(
         scope,
         context.clone(),
-        "Agent 管理审批",
+        "realm.review.title",
+        &context.tr("realm.review.help"),
         vec![
-            paragraph(
-                "",
-                "先冻结真实 controller 签署的候选，请求审批后仍不提交业务。管理员核对原候选，使用身份控制 Recovery Key 批准；最终由原请求者提交同一 Event。",
-            ),
             field(
                 scope,
                 context.clone(),
                 "management-review-principal",
-                "Agent Account: principal_id",
+                "realm.review.principal",
                 principal,
                 editable,
                 false,
@@ -788,7 +837,7 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, realm: String) -> 
                 scope,
                 context.clone(),
                 "management-review-station",
-                "Agent Account: station_id",
+                "realm.review.station",
                 station,
                 editable,
                 false,
@@ -808,14 +857,11 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, realm: String) -> 
                 scope,
                 context.clone(),
                 "management-review-operation",
-                "原管理意图",
+                "realm.review.operation",
                 operation,
                 vec![
-                    ("join".into(), "加入当前 Realm".into()),
-                    (
-                        "publish".into(),
-                        "公开当前 Realm 的 Agent interaction".into(),
-                    ),
+                    ("join".into(), context.tr("realm.review.join")),
+                    ("publish".into(), context.tr("realm.review.publish")),
                 ],
                 editable,
                 move |next| {
@@ -834,7 +880,7 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, realm: String) -> 
                 scope,
                 context.clone(),
                 "management-review-request",
-                "冻结候选并请求审批（不提交业务）",
+                "realm.review.request",
                 "primary",
                 scope.bond(move || !busy.get() && decision.get().is_none()),
                 move || request.request(),
@@ -843,7 +889,7 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, realm: String) -> 
                 scope,
                 context.clone(),
                 "management-review-request-json",
-                "粘贴原审批请求分享内容",
+                "realm.review.request_json",
                 shared,
                 editable,
                 true,
@@ -863,13 +909,13 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, realm: String) -> 
                 scope,
                 context.clone(),
                 "management-review-load",
-                "读取真实审批状态并核对摘要",
+                "realm.review.load",
                 "secondary",
                 editable,
                 move || load.load(),
             ),
             details,
-            status(state.status),
+            status(notice),
         ],
     )
 }
@@ -974,7 +1020,7 @@ mod tests {
             recovery: scope.cage(Zeroizing::new(String::new())),
             root_generation: scope.cage("0".into()),
             confirmed,
-            status: scope.cage(String::new()),
+            status: scope.cage(ReviewNotice::Empty),
             busy,
         };
         app.mount(stack(

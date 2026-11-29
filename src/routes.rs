@@ -15,6 +15,10 @@ pub enum Route {
     /// scrolls it into view and flashes it on arrival. Empty (the common
     /// case) keeps the plain per-realm behavior. See design/route-view-ia.md
     /// §3.2.
+    ChatThread {
+        realm_id: String,
+        strand_id: String,
+    },
     Chat {
         realm_id: String,
         message: String,
@@ -183,6 +187,10 @@ impl std::fmt::Display for Route {
             Self::PrincipalControl => ("/realms/principal-control".to_owned(), vec![]),
             Self::Realm { realm_id } => (
                 format!("/realms/{realm_id}", realm_id = encode_segment(realm_id)),
+                vec![],
+            ),
+            Self::ChatThread { realm_id, strand_id } => (
+                format!("/chat/{}/{}", encode_segment(realm_id), encode_segment(strand_id)),
                 vec![],
             ),
             Self::Chat { realm_id, message } => (
@@ -380,6 +388,10 @@ impl std::str::FromStr for Route {
             ["realms", realm_id] => Ok(Self::Realm {
                 realm_id: decode_segment(realm_id)?,
             }),
+            ["chat", realm_id, strand_id] => Ok(Self::ChatThread {
+                realm_id: decode_segment(realm_id)?,
+                strand_id: decode_segment(strand_id)?,
+            }),
             ["chat", realm_id] => Ok(Self::Chat {
                 realm_id: decode_segment(realm_id)?,
                 message: query.get("message").cloned().unwrap_or_default(),
@@ -435,7 +447,7 @@ impl Route {
             Route::Realm { .. } => AppView::Kanban,
             Route::PrivateChats
             | Route::NewPrivateChat
-            | Route::Chat { .. }
+            | Route::ChatThread { .. } | Route::Chat { .. }
             | Route::DirectConversation { .. } => AppView::Chat,
             Route::Contacts | Route::ContactsManage => AppView::Contacts,
             Route::Directory => AppView::Directory,
@@ -471,6 +483,7 @@ impl Route {
     pub fn realm_id(&self) -> Option<&str> {
         match self {
             Route::Realm { realm_id }
+            | Route::ChatThread { realm_id, .. }
             | Route::Chat { realm_id, .. }
             | Route::DirectConversation { realm_id, .. }
             | Route::KanbanRealm { realm_id }
