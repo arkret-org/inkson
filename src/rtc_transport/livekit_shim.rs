@@ -50,6 +50,13 @@ extern "C" {
     #[wasm_bindgen(js_name = arkretLivekitOnParticipant, catch)]
     pub fn on_participant(handle: &str, cb: &JsValue) -> Result<(), JsValue>;
 
+    #[wasm_bindgen(js_name = arkretLivekitAdmit, catch)]
+    pub fn admit(handle: &str, identity: &str) -> Result<(), JsValue>;
+
+    #[wasm_bindgen(js_name = arkretLivekitReconcile, catch)]
+    pub fn reconcile(handle: &str, identities: &js_sys::Array, cb: &JsValue)
+    -> Result<(), JsValue>;
+
     /// `room.disconnect()`.
     #[wasm_bindgen(js_name = arkretLivekitLeave, catch)]
     pub fn leave(handle: &str) -> Result<js_sys::Promise, JsValue>;

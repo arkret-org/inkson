@@ -126,6 +126,10 @@ pub trait MediaTransport {
     /// SFU participant events.
     fn set_expected_participants(&mut self, _expected: &BTreeSet<String>) {}
 
+    fn update_roster(&mut self, devices: BTreeMap<String, String>) {
+        self.set_expected_participants(&devices.into_keys().collect());
+    }
+
     /// Connect to the SFU room described by the joined session (group
     /// calls). Drives state to [`TransportState::Connecting`].
     fn connect_sfu(&mut self, session: &JoinedMediaSession) -> Result<(), RtcClientError>;
@@ -176,10 +180,16 @@ pub trait MediaTransport {
         sdp_m_line_index: Option<u32>,
     ) -> Result<(), RtcClientError>;
 
+    fn take_candidates(&mut self) -> Option<tokio::sync::mpsc::UnboundedReceiver<LocalSignal>> {
+        None
+    }
+
     /// Drain locally-produced signaling (SDP offer/answer + gathered ICE
     /// candidates) that the controller must relay to the peer over
     /// `ak.call.signal`. Returns an empty vec when nothing is pending.
-    fn drain_local_signals(&mut self) -> Vec<LocalSignal>;
+    fn drain_local_signals(
+        &mut self,
+    ) -> futures_util::future::LocalBoxFuture<'static, Result<Vec<LocalSignal>, RtcClientError>>;
 }
 
 /// Construct the platform transport. Web build returns the `web-sys`

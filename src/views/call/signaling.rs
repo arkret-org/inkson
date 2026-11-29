@@ -22,7 +22,8 @@ pub(super) async fn relay_local_signals(
     )>,
     state_store: &crate::runtime::input::StateStoreHandle,
 ) -> std::result::Result<(), String> {
-    let signals = transport.borrow_mut().drain_local_signals();
+    let pending = transport.borrow_mut().drain_local_signals();
+    let signals = pending.await.map_err(media_error_label)?;
     for signal in signals {
         if !call_seq.is_alive() {
             break;
@@ -93,6 +94,52 @@ pub(super) async fn relay_local_signals(
         .await;
         result?;
     }
+    // The product Invite and ordinary ICE rail are delivered independently.
+    // Keep the caller's candidates on the transport until the accepted peer's
+    // Answer arrives. A later sequence must not overtake the ringing Invite.
+    if initial_invite.is_some() {
+        return Ok(());
+    }
+    if let Some(mut candidates) = transport.borrow_mut().take_candidates() {
+        let (base, api_token, realm, call, actor, device) = (
+            base.to_owned(),
+            api_token.to_owned(),
+            realm_id.to_owned(),
+            call_id.to_owned(),
+            actor.to_owned(),
+            device.to_owned(),
+        );
+        let store = state_store.clone();
+        dispatch_signal_work(async move {
+            while let Some(LocalSignal::Candidate {
+                candidate,
+                sdp_mid,
+                sdp_m_line_index,
+            }) = candidates.recv().await
+            {
+                if !call_seq.is_alive() {
+                    break;
+                }
+                let next = call_seq.get() + 1;
+                call_seq.revise(|seq| *seq = next);
+                let data =
+                    arkret_sdk::CallSignalData::Candidate(arkret_sdk::CallCandidateSignalData {
+                        candidates: vec![arkret_sdk::IceCandidate {
+                            candidate,
+                            sdp_mid,
+                            sdp_m_line_index,
+                        }],
+                    });
+                if let Err(reason) = emit_signal(
+                    &base, &api_token, &realm, &call, &actor, &device, next, data, &store,
+                )
+                .await
+                {
+                    tracing::warn!(%reason, "call ICE candidate delivery failed");
+                }
+            }
+        });
+    }
     Ok(())
 }
 
@@ -140,6 +187,7 @@ pub(super) fn apply_inbox_items(
                 if let Some(t) = transport.get() {
                     match t.borrow_mut().accept_answer(&data.answer.sdp) {
                         Ok(()) => {
+                            relay_after = true;
                             {
                                 let next_value = CallStage::Active;
                                 stage.revise(|value| *value = next_value);

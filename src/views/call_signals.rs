@@ -256,8 +256,6 @@ pub enum RouteDecision {
     Drop,
     /// Raise an incoming ring.
     Ring(IncomingCallInfo),
-    /// Clear the pending ring (answered elsewhere / caller hung up).
-    ClearRing,
     /// Queue a non-invite signal into the per-call inbox.
     Enqueue(CallSignalInboxItem),
 }
@@ -296,25 +294,8 @@ pub fn decide_route(
         });
     }
 
-    // Multi-device stop-ring: if THIS device is still ringing for the call
-    // but has NOT answered, an inbound `answer` / `reject{call_already_answered}`
-    // / `hangup` means another device (or the caller) resolved the ring.
-    let still_ringing_here = state.ringing_call.as_deref() == Some(decoded.call_id.as_str())
-        && !state.ringing_answered_here;
-    if still_ringing_here {
-        let call_already_answered = matches!(
-            &decoded.signal,
-            arkret_sdk::CallSignalData::Answer(_) | arkret_sdk::CallSignalData::Hangup(_)
-        ) || matches!(
-            &decoded.signal,
-            arkret_sdk::CallSignalData::Reject(data)
-                if data.reason.as_str() == "call_already_answered"
-        );
-        if call_already_answered {
-            return RouteDecision::ClearRing;
-        }
-    }
-
+    // An Answer or call_already_answered signal cannot establish the winning
+    // device. The panel observes the accepted roster to resolve sibling rings.
     RouteDecision::Enqueue(CallSignalInboxItem {
         realm_id: decoded.realm_id.clone(),
         call_id: decoded.call_id.clone(),
@@ -410,7 +391,6 @@ pub fn route_decoded_signal(
     ) {
         RouteDecision::Drop => {}
         RouteDecision::Ring(info) => hub.incoming_call.revise(|value| *value = Some(info)),
-        RouteDecision::ClearRing => hub.incoming_call.revise(|value| *value = None),
         RouteDecision::Enqueue(item) => {
             let call_id = item.call_id.clone();
             hub.inbox
@@ -672,16 +652,16 @@ mod tests {
             ringing_call: Some(d.call_id.clone()),
             ringing_answered_here: false,
         };
-        assert_eq!(
+        assert!(matches!(
             decide_route(&d, &local, "dev-a", false, &state),
-            RouteDecision::ClearRing
-        );
+            RouteDecision::Enqueue(_)
+        ));
         d.sender_device = "dev-a".into();
         d.sender_actor = actor("ak:did_core:web:station-b.example");
-        assert_eq!(
+        assert!(matches!(
             decide_route(&d, &local, "dev-a", false, &state),
-            RouteDecision::ClearRing
-        );
+            RouteDecision::Enqueue(_)
+        ));
         d.sender_actor = local.clone();
         assert_eq!(
             decide_route(&d, &local, "dev-a", false, &state),
@@ -703,16 +683,16 @@ mod tests {
     }
 
     #[test]
-    fn answer_while_ringing_clears_ring() {
+    fn candidate_answer_while_ringing_preserves_ring() {
         let d = decoded(answer(), 5);
         let state = RouteState {
             ringing_call: Some("ak:call:1".into()),
             ringing_answered_here: false,
         };
-        assert_eq!(
+        assert!(matches!(
             decide_route(&d, "did:web:alice", "dev-a", false, &state),
-            RouteDecision::ClearRing
-        );
+            RouteDecision::Enqueue(_)
+        ));
     }
 
     #[test]

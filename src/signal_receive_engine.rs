@@ -444,7 +444,7 @@ impl InksonSignalSink {
         }
         match signal.kind() {
             arkret_sdk::SignalPlaintextKind::CallSignal => {
-                if !self.call_exists_at_verified_cut(&signal).await? {
+                if !self.call_ready_for_dispatch(&signal).await? {
                     return Ok(());
                 }
                 self.dispatch_call_product(&signal).await?;
@@ -845,6 +845,61 @@ impl InksonSignalSink {
                 "live_applied": live_applied, "visible_count": visible_count
             }),
         );
+    }
+
+    async fn call_ready_for_dispatch(&self, signal: &AdmittedSignal) -> garth::Result<bool> {
+        let local = self.call_exists_at_verified_cut(signal).await;
+        let (Some(delivery), Some(account)) = (&signal.call_invitation, &self.call_account) else {
+            return local;
+        };
+        let arkret_sdk::SignalPlaintext::CallSignal(call) = &signal.payload else {
+            return Ok(false);
+        };
+        let valid_until = signal.expires_at.min(delivery.decision.expires_at);
+        let epoch = crate::identity::device_directory::session_cache_epoch();
+        let current_session = || {
+            crate::clock::now_utc() < valid_until
+                && crate::identity::device_directory::session_cache_epoch() == epoch
+                && self.state_store.read(|s| {
+                    !s.current_reset_required()
+                        && s.active_authority().as_ref() == Some(&account.authority)
+                })
+        };
+        if !matches!(&call.signal, arkret_sdk::CallSignalData::Invite(_))
+            || delivery.invitation.holder_account_id != account.authority
+            || delivery.request.subject_device_id != account.device_id
+            || delivery.invitation.call_id != call.call_id
+            || delivery.invitation.scope_ref != *signal.scope_ref()
+            || !current_session()
+        {
+            return Ok(false);
+        }
+        if matches!(local, Ok(true)) {
+            return Ok(true);
+        }
+        // A live invitation can arrive before the local Realm follower installs
+        // CallCreate. Install a verified own-Station cut, then re-read the exact
+        // Call. An invitation never substitutes for the accepted Call current.
+        let http = match &self.call_http {
+            Some(http) => http.clone(),
+            None => crate::identity::session_refresh::provide_authenticated_sdk_client(
+                account.server_url.as_str(),
+            )
+            .await
+            .map_err(|e| garth::Error::Http(e.to_string()))?,
+        };
+        if !current_session() {
+            return Ok(false);
+        }
+        crate::realm_events_engine::refresh_joined_realm(
+            &http,
+            &account.authority,
+            signal.scope_ref().realm_id(),
+            self.state_store.clone(),
+        )
+        .await?;
+        let ready = self.call_exists_at_verified_cut(signal).await?;
+        Ok(ready && current_session())
     }
 
     async fn call_exists_at_verified_cut(&self, signal: &AdmittedSignal) -> garth::Result<bool> {

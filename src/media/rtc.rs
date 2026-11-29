@@ -646,6 +646,66 @@ impl PerSenderFrameKeys {
     }
 }
 
+/// Select the client for the accepted credential issuer. A home Station grant
+/// is bound to its audience even when it verifies a different issuer's route.
+async fn credential_issuer_client(
+    api: &TransportClient,
+    request: &MediaJoinRequest,
+) -> Result<arkret_sdk::http_client::Client, RtcClientError> {
+    let uncovered = RtcClientError::MediaServiceBindingUncovered;
+    let evidence = request.governance_evidence.as_ref().ok_or(uncovered)?;
+    let descriptor: arkret_models_collaboration::events_payloads::RealmMediaServiceValue =
+        serde_json::from_value(evidence.media_service_payload.clone()).map_err(|_| uncovered)?;
+    let focus = descriptor
+        .foci
+        .iter()
+        .find(|focus| focus.focus_id.as_str() == request.focus_id)
+        .ok_or(RtcClientError::FocusUnavailableForClient)?;
+    let binding = request
+        .verified_media_bindings
+        .iter()
+        .find(|binding| binding.request().1 == descriptor.service_id)
+        .ok_or(uncovered)?;
+    let route = &binding.value().map_err(|_| uncovered)?.route;
+    let issuer = url::Url::parse(&route.base_url).map_err(|_| uncovered)?;
+    let client = if descriptor.service_id == request.account_id.station_id
+        && api.base_url().origin() == issuer.origin()
+    {
+        api.sdk_http_client()
+            .map_err(|_| RtcClientError::TokenIssuerUnauthorised)?
+    } else {
+        let session =
+            crate::identity::session_refresh::provide_authenticated_session(issuer.as_str())
+                .await
+                .map_err(|_| RtcClientError::TokenIssuerUnauthorised)?;
+        if session.grant.account_id != request.account_id
+            || session.grant.device_id.as_str() != request.device_id
+            || session.grant.audience_id != descriptor.service_id
+        {
+            return Err(RtcClientError::TokenIssuerUnauthorised);
+        }
+        session.client
+    };
+    let matches_endpoint = |declared: &str, operation: &str| {
+        issuer
+            .join(declared)
+            .ok()
+            .zip(client.base_url().join(operation).ok())
+            .is_some_and(|(declared, target)| {
+                declared == target && target.origin() == issuer.origin()
+            })
+    };
+    if !matches_endpoint(&focus.token_endpoint, "_arkret/self/rtc/token")
+        || descriptor
+            .ice_configuration_url
+            .as_ref()
+            .is_some_and(|url| !matches_endpoint(url, "_arkret/self/rtc/ice-config"))
+    {
+        return Err(uncovered);
+    }
+    Ok(client)
+}
+
 /// Run the full media-plane join: token exchange → verify → ICE config →
 /// verify → MLS-exporter SFrame key. `mls_exporter` MUST be the live
 /// realm MLS group; passing a non-MLS source is impossible by the
@@ -661,6 +721,7 @@ pub async fn join_call_media(
     let authorization = authorize_media_join(request)?;
     let ids = &authorization.ids;
     let anchors = request.anchors()?;
+    let issuer = credential_issuer_client(api, request).await?;
 
     // CALL-1 — token exchange + anchored verification.
     let mut token_request: CallMediaTokenExchangeRequestBody = call_media_token_exchange(
@@ -674,7 +735,7 @@ pub async fn join_call_media(
     token_request.desired_media = Some(request.desired_media.into_wire());
 
     let outcome: CallMediaTokenExchangeResponseBody = async {
-        crate::transport::EndpointClients::from_http(api.sdk_http_client()?)
+        crate::transport::EndpointClients::from_http(issuer.clone())
             .media()
             .token_exchange(&token_request)
             .await
@@ -714,7 +775,7 @@ pub async fn join_call_media(
         mode: MediaIceMode::Sfu,
     };
     let ice_outcome = async {
-        crate::transport::EndpointClients::from_http(api.sdk_http_client()?)
+        crate::transport::EndpointClients::from_http(issuer)
             .media()
             .ice_config(&ice_request)
             .await

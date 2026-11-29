@@ -97,17 +97,28 @@ async fn join_via_api(
     Ok((session, per_sender_keys))
 }
 
+/// Wait for the platform adapter to finish key installation and media publication.
+pub(super) async fn wait_for_media(transport: &SharedTransport) -> Result<(), RtcClientError> {
+    use crate::rtc_transport::TransportState;
+    for _ in 0..480 {
+        match transport.borrow().state() {
+            TransportState::Connected => return Ok(()),
+            TransportState::Failed | TransportState::Closed => {
+                return Err(RtcClientError::FocusUnavailableForClient);
+            }
+            _ => {}
+        }
+        crate::runtime_helpers::sleep_for(std::time::Duration::from_millis(250)).await;
+    }
+    Err(RtcClientError::FocusUnavailableForClient)
+}
+
 /// Install the SFrame key and start local capture on a freshly built
 /// transport.
 ///
 /// Returns the transport's error when the keyprovider seed cannot be
-/// installed (MEDIA-1: only the MLS-exporter-derived 32-byte key is accepted),
-/// which the caller turns into a fail-closed end state rather than driving the
-/// FSM to a fake `Active`/`Connecting`. On both web and desktop the SFU path
-/// accepts the verified key here (desktop injects it into the webview LiveKit
-/// E2EE provider during `connect_sfu`). Local capture is best-effort (a denied
-/// camera/mic permission should not abort the call setup), so its failure is
-/// not propagated.
+/// installed or capture cannot start. The browser waits for the captured tracks
+/// before creating the invitation SDP.
 pub(super) fn install_and_capture(
     transport: &SharedTransport,
     session: &JoinedMediaSession,
@@ -115,8 +126,36 @@ pub(super) fn install_and_capture(
     let mut t = transport.borrow_mut();
     // §8.1: the local key is sender-bound, installed under our own identity.
     t.install_frame_key(&session.participant_id, &session.frame_key)?;
-    let _ = t.start_local_capture();
+    t.start_local_capture()?;
     Ok(())
+}
+
+/// Read the receiver's own Station after Accept. A ringing panel may still
+/// hold the snapshot from before the caller committed its SFU focus.
+pub(super) async fn incoming_call_focus(
+    base: &str,
+    realm: &str,
+    call: &str,
+) -> anyhow::Result<Option<arkret_sdk::CallFocus>> {
+    let http = crate::identity::session_refresh::provide_authenticated_sdk_client(base).await?;
+    let own = crate::transport::own_station_results::client_for_http(&http).await?;
+    let realm = arkret_sdk::RealmId::new(realm.to_owned())?;
+    let call = arkret_sdk::CallId::new(call.to_owned())?;
+    let response = own.snapshot_head(&realm).await?;
+    garth::own_station_results::consume_bound_snapshot(&response, &realm)?;
+    let view = crate::current_projection::RealmCurrentView::new(
+        realm.as_str(),
+        response.value()?.current_state_entries.clone(),
+        true,
+    )?;
+    view.call_focus(&call)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FocusChange {
+    Start,
+    Join,
+    Activate,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -127,7 +166,7 @@ pub(super) async fn submit_call_state_participant(
     call_id: &str,
     actor: &str,
     device: &str,
-    target_state: arkret_sdk::CallLifecycleState,
+    change: FocusChange,
     session: &JoinedMediaSession,
 ) -> Result<(), String> {
     let call_id = arkret_sdk::CallId::new(call_id.to_owned()).map_err(|err| err.to_string())?;
@@ -140,16 +179,18 @@ pub(super) async fn submit_call_state_participant(
     {
         return Err("call participant session differs from the authenticated leg".to_owned());
     }
-    let state_transition = arkret_sdk::CallStateTransition {
-        from: match target_state {
-            arkret_sdk::CallLifecycleState::Connecting => arkret_sdk::CallLifecycleState::Ringing,
-            arkret_sdk::CallLifecycleState::Active => arkret_sdk::CallLifecycleState::Connecting,
-            _ => return Err("call participant submission requires connecting or active".to_owned()),
-        },
-        to: target_state,
+    use arkret_sdk::CallLifecycleState::{Active, Connecting, Ringing};
+    let state_transition = match change {
+        FocusChange::Start => Some((Ringing, Connecting)),
+        FocusChange::Activate => Some((Connecting, Active)),
+        FocusChange::Join => None,
+    }
+    .map(|(from, to)| arkret_sdk::CallStateTransition {
+        from,
+        to,
         failure_reason_code: None,
-    };
-    let (focus, roster_delta) = if target_state == arkret_sdk::CallLifecycleState::Connecting {
+    });
+    let (focus, roster_delta) = if change != FocusChange::Activate {
         let binding = &session.participant_binding;
         let participant_binding = binding.clone();
         let participant = arkret_sdk::CallParticipant {
@@ -167,7 +208,7 @@ pub(super) async fn submit_call_state_participant(
             }),
         };
         (
-            Some(arkret_sdk::CallFocus {
+            (change == FocusChange::Start).then_some(arkret_sdk::CallFocus {
                 mode: arkret_models_collaboration::events_payloads::call::CallMode::Sfu,
                 session_focus: Some(
                     arkret_sdk::NonEmptyString::new(session.focus_id.clone())
@@ -181,7 +222,7 @@ pub(super) async fn submit_call_state_participant(
     };
     let payload = arkret_sdk::CallStatePayload {
         call_id: call_id.clone(),
-        state_transition: Some(state_transition),
+        state_transition,
         focus,
         recording_transition: None,
         transcript_transition: None,

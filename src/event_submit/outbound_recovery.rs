@@ -86,7 +86,19 @@ pub(super) async fn recover_disclosed_event_item(
         Err(_) => return Ok(None),
     };
     check()?;
-    let commit = response.value()?.commit();
+    let view = response.value()?;
+    if let arkret_wire::CommittedEventView::Withheld(withheld) = view {
+        anyhow::ensure!(
+            response.session() == client.session()?
+                && response.request() == item.event_id()
+                && &withheld.commit.event_ref == item.event_id(),
+            "outbound disclosure belongs to a different request or session"
+        );
+        // A withheld original cannot settle this item. Leave it pending while
+        // the queue processes independent writes, including membership joins.
+        return Ok(None);
+    }
+    let commit = view.commit();
     let reference = arkret_wire::CommittedEventRef {
         event_id: item.event_id().clone(),
         commit_id: commit.commit_id.clone(),
@@ -234,9 +246,16 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[tokio::test]
     async fn unavailable_disclosure_keeps_unknown_bytes_and_outcome_after_restart() {
-        let (original, _) = fixture();
+        let (original, accepted) = fixture();
         let account = crate::test_support::authority("ak:did_core:web:alice.example");
-        for status in [403, 404, 503, 200] {
+        let withheld = serde_json::json!({"commit": accepted.commit, "event_disclosure": {"status": "withheld"}});
+        for (status, body) in [
+            (403, serde_json::Value::Null),
+            (404, serde_json::Value::Null),
+            (503, serde_json::Value::Null),
+            (200, serde_json::Value::Null),
+            (200, withheld),
+        ] {
             let directory = tempfile::tempdir().unwrap();
             let path = directory.path().join("standard.json");
             let engine = OutboundEngine::new(
@@ -259,7 +278,7 @@ mod tests {
             let (client, server) =
                 crate::transport::own_station_results::test_http::client_with_status(
                     &account,
-                    vec![(status, serde_json::Value::Null)],
+                    vec![(status, body)],
                 );
             assert!(
                 recover_disclosed_application_item(&engine, &account, &client, &before.items[0],)

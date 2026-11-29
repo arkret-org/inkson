@@ -301,6 +301,12 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
                     && last.get_untracked().as_deref() != Some(info.call_id.as_str()) =>
             {
                 last.revise(|value| *value = Some(info.call_id.clone()));
+                if context
+                    .state_store
+                    .read(crate::notification_sound::notification_sound_enabled)
+                {
+                    crate::notification_sound::play_notification_sound();
+                }
                 context.navigate(Route::Call {
                     call_id: info.call_id,
                     peer: info.peer_actor,

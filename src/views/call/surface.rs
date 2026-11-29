@@ -630,7 +630,15 @@ pub(super) fn surface(
         "timeline call-panel",
         vec![block(
             "event",
-            vec![header, call_target, phase, status, error, identity],
+            vec![
+                header,
+                call_target,
+                phase,
+                block("call-remote-media", vec![]),
+                status,
+                error,
+                identity,
+            ],
         )],
     )
 }

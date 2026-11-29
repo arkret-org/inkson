@@ -315,12 +315,11 @@ impl MediaTransport for NativeRtcTransport {
         Err(RtcClientError::DesktopMediaUnavailable)
     }
 
-    fn drain_local_signals(&mut self) -> Vec<LocalSignal> {
-        // The SFU path runs entirely inside the webview driver (LiveKit owns
-        // its own signaling); no SDP/ICE is relayed by the controller. The
-        // 1:1 P2P path is not driven on desktop, so no synthetic signaling is
-        // ever produced.
-        Vec::new()
+    fn drain_local_signals(
+        &mut self,
+    ) -> futures_util::future::LocalBoxFuture<'static, Result<Vec<LocalSignal>, RtcClientError>>
+    {
+        Box::pin(async { Ok(Vec::new()) })
     }
 }
 
@@ -430,7 +429,12 @@ mod tests {
             RtcClientError::DesktopMediaUnavailable
         );
         // No synthetic signaling is ever emitted.
-        assert!(t.drain_local_signals().is_empty());
+        assert!(
+            futures_util::FutureExt::now_or_never(t.drain_local_signals())
+                .unwrap()
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

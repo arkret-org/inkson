@@ -227,6 +227,47 @@ impl RealmCurrentView {
         read_receipt_policy_from_current(scope, &self.entries, self.complete_cut)
     }
 
+    pub(crate) fn call_focus(
+        &self,
+        call: &arkret_sdk::CallId,
+    ) -> anyhow::Result<Option<arkret_sdk::CallFocus>> {
+        anyhow::ensure!(self.complete_cut, "accepted Call current is not ready");
+        let state = entry_for(
+            &self.entries,
+            &CurrentSelector::CallState {
+                call_id: call.clone(),
+            },
+        )
+        .ok_or_else(|| anyhow::anyhow!("accepted Call lifecycle is unavailable"))?;
+        let CurrentState::Value {
+            source_stream_ref: call_stream,
+            ..
+        } = state;
+        anyhow::ensure!(
+            call_stream.realm_id().as_str() == self.realm_id,
+            "Call current belongs to another Realm"
+        );
+        entry_for(
+            &self.entries,
+            &CurrentSelector::CallFocus {
+                call_id: call.clone(),
+            },
+        )
+        .map(|focus| {
+            let CurrentState::Value {
+                source_stream_ref,
+                value,
+                ..
+            } = focus;
+            anyhow::ensure!(
+                source_stream_ref == call_stream,
+                "Call focus belongs to another stream"
+            );
+            Ok(serde_json::from_value(value.clone())?)
+        })
+        .transpose()
+    }
+
     /// Consume complete effective entries and the exact last source from the
     /// accepted Snapshot. Raw Event history cannot establish this current.
     pub(crate) fn call_roster(

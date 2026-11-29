@@ -45,7 +45,7 @@ use crate::media::rtc::{
     JoinedMediaSession, PerSenderFrameKeys, RtcClientError, cross_check_participant_id,
 };
 
-type SignalQueue = Rc<RefCell<Vec<LocalSignal>>>;
+type CandidateReceiver = tokio::sync::mpsc::UnboundedReceiver<LocalSignal>;
 
 type ParticipantCallback = Rc<RefCell<Option<Closure<dyn FnMut(JsValue)>>>>;
 
@@ -85,7 +85,10 @@ pub struct WebRtcTransport {
     identity_to_device: Rc<RefCell<BTreeMap<String, String>>>,
     /// Live LiveKit room handle (SFU path) once `room.connect` resolves.
     room: RoomHandle,
-    outbound: SignalQueue,
+    candidates: Option<CandidateReceiver>,
+    capture_ready: Option<js_sys::Promise>,
+    local_description:
+        Option<futures_util::future::LocalBoxFuture<'static, Result<LocalSignal, RtcClientError>>>,
     local_stream: Rc<RefCell<Option<MediaStream>>>,
     // Retained so the JS callbacks are not dropped while the connection
     // is alive.
@@ -116,7 +119,9 @@ impl WebRtcTransport {
             remote_keys: Rc::new(RefCell::new(None)),
             identity_to_device: Rc::new(RefCell::new(BTreeMap::new())),
             room: Rc::new(RefCell::new(None)),
-            outbound: Rc::new(RefCell::new(Vec::new())),
+            local_description: None,
+            capture_ready: None,
+            candidates: None,
             local_stream: Rc::new(RefCell::new(None)),
             _ice_cb: None,
             participant_cb: Rc::new(RefCell::new(None)),
@@ -136,10 +141,11 @@ impl WebRtcTransport {
         let pc = RtcPeerConnection::new_with_configuration(&config)
             .map_err(|_| RtcClientError::FocusUnavailableForClient)?;
 
-        let queue = self.outbound.clone();
+        let (sender, candidates) = tokio::sync::mpsc::unbounded_channel();
+        self.candidates = Some(candidates);
         let ice_cb = Closure::wrap(Box::new(move |event: RtcPeerConnectionIceEvent| {
             if let Some(candidate) = event.candidate() {
-                queue.borrow_mut().push(LocalSignal::Candidate {
+                let _ = sender.send(LocalSignal::Candidate {
                     candidate: candidate.candidate(),
                     sdp_mid: candidate.sdp_mid(),
                     sdp_m_line_index: candidate.sdp_m_line_index().map(u32::from),
@@ -158,6 +164,39 @@ impl WebRtcTransport {
         } else {
             Err(RtcClientError::E2eeKeySourceUnauthorised)
         }
+    }
+
+    fn prepare_description(
+        &mut self,
+        pc: RtcPeerConnection,
+        offer: Option<String>,
+    ) -> Result<(), RtcClientError> {
+        let capture = self
+            .capture_ready
+            .clone()
+            .ok_or(RtcClientError::FocusUnavailableForClient)?;
+        *self.state.borrow_mut() = TransportState::Connecting;
+        let state = self.state.clone();
+        self.local_description = Some(Box::pin(async move {
+            let result = async {
+                JsFuture::from(capture).await?;
+                let sdp = JsFuture::from(local_description(&pc, offer.as_deref())?).await?;
+                let sdp = sdp.as_string().ok_or(JsValue::UNDEFINED)?;
+                Ok::<_, JsValue>(if offer.is_some() {
+                    LocalSignal::Answer { sdp }
+                } else {
+                    LocalSignal::Offer { sdp }
+                })
+            }
+            .await;
+            result.map_err(|_| {
+                if *state.borrow() != TransportState::Closed {
+                    *state.borrow_mut() = TransportState::Failed;
+                }
+                RtcClientError::FocusUnavailableForClient
+            })
+        }));
+        Ok(())
     }
 
     /// If a LiveKit SFU room is live, drive its real publish toggle
@@ -196,23 +235,20 @@ impl MediaTransport for WebRtcTransport {
 
         let state = self.state.clone();
         let stream_slot = self.local_stream.clone();
-        spawn_local(async move {
-            match JsFuture::from(promise).await {
-                Ok(stream_value) => {
-                    if let Ok(stream) = stream_value.dyn_into::<MediaStream>() {
-                        for track in stream.get_tracks().iter() {
-                            if let Ok(track) = track.dyn_into::<web_sys::MediaStreamTrack>() {
-                                let _ = pc.add_track_0(&track, &stream);
-                            }
-                        }
-                        *stream_slot.borrow_mut() = Some(stream);
-                    }
+        self.capture_ready = Some(wasm_bindgen_futures::future_to_promise(async move {
+            let stream = JsFuture::from(promise).await?.dyn_into::<MediaStream>()?;
+            if *state.borrow() == TransportState::Closed {
+                for track in stream.get_tracks().iter() {
+                    track.dyn_into::<web_sys::MediaStreamTrack>()?.stop();
                 }
-                Err(_) => {
-                    *state.borrow_mut() = TransportState::Failed;
-                }
+                return Err(JsValue::from_str("capture cancelled"));
             }
-        });
+            for track in stream.get_tracks().iter() {
+                pc.add_track_0(&track.dyn_into::<web_sys::MediaStreamTrack>()?, &stream);
+            }
+            *stream_slot.borrow_mut() = Some(stream);
+            Ok(JsValue::UNDEFINED)
+        }));
 
         self.local.audio_captured = self.desired_audio;
         self.local.video_captured = self.desired_video;
@@ -296,6 +332,23 @@ impl MediaTransport for WebRtcTransport {
         *self.expected_participants.borrow_mut() = expected.clone();
     }
 
+    fn update_roster(&mut self, devices: BTreeMap<String, String>) {
+        let expected: BTreeSet<_> = devices.keys().cloned().collect();
+        if *self.identity_to_device.borrow() == devices
+            && *self.expected_participants.borrow() == expected
+        {
+            return;
+        }
+        *self.identity_to_device.borrow_mut() = devices;
+        self.set_expected_participants(&expected);
+        if let Some(handle) = self.room.borrow().as_ref()
+            && let Some(callback) = self.participant_cb.borrow().as_ref()
+        {
+            let ids = expected.iter().map(|id| JsValue::from_str(id)).collect();
+            let _ = livekit_shim::reconcile(handle, &ids, callback.as_ref());
+        }
+    }
+
     fn connect_sfu(&mut self, session: &JoinedMediaSession) -> Result<(), RtcClientError> {
         self.ensure_frame_key()?;
         if session.connect_url.trim().is_empty() || session.backend_token.trim().is_empty() {
@@ -348,6 +401,12 @@ impl MediaTransport for WebRtcTransport {
                 *state.borrow_mut() = TransportState::Failed;
                 return;
             }
+            if *state.borrow() == TransportState::Closed {
+                if let Ok(promise) = livekit_shim::leave(&handle) {
+                    let _ = JsFuture::from(promise).await;
+                }
+                return;
+            }
             *room_slot.borrow_mut() = Some(handle.clone());
 
             // Inject the local sender's MLS-exporter-derived frame key into
@@ -382,8 +441,16 @@ impl MediaTransport for WebRtcTransport {
                 &JsValue::from_str("video"),
                 &JsValue::from_bool(desired_video),
             );
-            if let Ok(pub_promise) = livekit_shim::publish(&handle, &media) {
-                let _ = JsFuture::from(pub_promise).await;
+            let published = match livekit_shim::publish(&handle, &media) {
+                Ok(promise) => JsFuture::from(promise).await.is_ok(),
+                Err(_) => false,
+            };
+            if !published {
+                if let Ok(promise) = livekit_shim::leave(&handle) {
+                    let _ = JsFuture::from(promise).await;
+                }
+                *state.borrow_mut() = TransportState::Failed;
+                return;
             }
 
             // Wire the real RoomEvent.ParticipantConnected listener. The
@@ -407,27 +474,38 @@ impl MediaTransport for WebRtcTransport {
                 // Fail-closed: if the device_id is unknown or derivation fails,
                 // skip this one remote (its frames stay undecryptable) without
                 // affecting any other remote or local media.
-                if let Some(keys) = remote_keys_cb.borrow().clone() {
-                    let device_id = identity_to_device_cb.borrow().get(&identity).cloned();
-                    if let Some(device_id) = device_id
-                        && let Ok(remote_key) = keys.derive_remote_key(&identity, &device_id)
-                        && let Ok(promise) =
-                            livekit_shim::set_e2ee_key(&key_room, &identity, &remote_key, 0)
+                let Some(keys) = remote_keys_cb.borrow().clone() else {
+                    return;
+                };
+                let Some(device) = identity_to_device_cb.borrow().get(&identity).cloned() else {
+                    return;
+                };
+                let Ok(key) = keys.derive_remote_key(&identity, &device) else {
+                    return;
+                };
+                let Ok(promise) = livekit_shim::set_e2ee_key(&key_room, &identity, &key, 0) else {
+                    return;
+                };
+                let devices = identity_to_device_cb.clone();
+                let handle = key_room.clone();
+                let remotes = remotes_cb.clone();
+                spawn_local(async move {
+                    if JsFuture::from(promise).await.is_err()
+                        || devices.borrow().get(&identity) != Some(&device)
+                        || livekit_shim::admit(&handle, &identity).is_err()
                     {
-                        spawn_local(async move {
-                            let _ = JsFuture::from(promise).await;
+                        return;
+                    }
+                    let mut roster = remotes.borrow_mut();
+                    if !roster.iter().any(|r| r.identity == identity) {
+                        roster.push(RemoteParticipant {
+                            identity,
+                            audio_active: true,
+                            video_active: false,
+                            screen_active: false,
                         });
                     }
-                }
-                let mut roster = remotes_cb.borrow_mut();
-                if !roster.iter().any(|r| r.identity == identity) {
-                    roster.push(RemoteParticipant {
-                        identity,
-                        audio_active: true,
-                        video_active: false,
-                        screen_active: false,
-                    });
-                }
+                });
             }) as Box<dyn FnMut(JsValue)>);
             let _ = livekit_shim::on_participant(&handle, cb.as_ref().unchecked_ref());
             // Park the closure on the transport-owned shared slot so it
@@ -479,6 +557,7 @@ impl MediaTransport for WebRtcTransport {
         }
         *self.participant_cb.borrow_mut() = None;
         if let Some(pc) = self.pc.take() {
+            pc.set_onicecandidate(None);
             pc.close();
         }
         self._ice_cb = None;
@@ -491,7 +570,7 @@ impl MediaTransport for WebRtcTransport {
         }
         *self.local_stream.borrow_mut() = None;
         self.remotes.borrow_mut().clear();
-        self.outbound.borrow_mut().clear();
+        self.candidates.take();
         self.local = LocalMediaState::default();
         *self.state.borrow_mut() = TransportState::Closed;
     }
@@ -499,27 +578,7 @@ impl MediaTransport for WebRtcTransport {
     fn begin_offer(&mut self) -> Result<(), RtcClientError> {
         self.ensure_frame_key()?;
         let pc = self.ensure_pc()?;
-        let queue = self.outbound.clone();
-        let state = self.state.clone();
-        *self.state.borrow_mut() = TransportState::Connecting;
-        spawn_local(async move {
-            if let Ok(offer) = JsFuture::from(pc.create_offer()).await {
-                let sdp = sdp_from_description(&offer);
-                let init = RtcSessionDescriptionInit::new(RtcSdpType::Offer);
-                init.set_sdp(&sdp);
-                if JsFuture::from(pc.set_local_description(&init))
-                    .await
-                    .is_ok()
-                {
-                    queue.borrow_mut().push(LocalSignal::Offer { sdp });
-                } else {
-                    *state.borrow_mut() = TransportState::Failed;
-                }
-            } else {
-                *state.borrow_mut() = TransportState::Failed;
-            }
-        });
-        Ok(())
+        self.prepare_description(pc, None)
     }
 
     fn accept_offer(&mut self, sdp: &str) -> Result<(), RtcClientError> {
@@ -528,37 +587,7 @@ impl MediaTransport for WebRtcTransport {
             return Err(RtcClientError::ParticipantBindingInvalid);
         }
         let pc = self.ensure_pc()?;
-        let queue = self.outbound.clone();
-        let state = self.state.clone();
-        let remote_sdp = sdp.to_owned();
-        *self.state.borrow_mut() = TransportState::Connecting;
-        spawn_local(async move {
-            let remote = RtcSessionDescriptionInit::new(RtcSdpType::Offer);
-            remote.set_sdp(&remote_sdp);
-            if JsFuture::from(pc.set_remote_description(&remote))
-                .await
-                .is_err()
-            {
-                *state.borrow_mut() = TransportState::Failed;
-                return;
-            }
-            if let Ok(answer) = JsFuture::from(pc.create_answer()).await {
-                let sdp = sdp_from_description(&answer);
-                let init = RtcSessionDescriptionInit::new(RtcSdpType::Answer);
-                init.set_sdp(&sdp);
-                if JsFuture::from(pc.set_local_description(&init))
-                    .await
-                    .is_ok()
-                {
-                    queue.borrow_mut().push(LocalSignal::Answer { sdp });
-                } else {
-                    *state.borrow_mut() = TransportState::Failed;
-                }
-            } else {
-                *state.borrow_mut() = TransportState::Failed;
-            }
-        });
-        Ok(())
+        self.prepare_description(pc, Some(sdp.to_owned()))
     }
 
     fn accept_answer(&mut self, sdp: &str) -> Result<(), RtcClientError> {
@@ -604,8 +633,29 @@ impl MediaTransport for WebRtcTransport {
         Ok(())
     }
 
-    fn drain_local_signals(&mut self) -> Vec<LocalSignal> {
-        std::mem::take(&mut self.outbound.borrow_mut())
+    fn take_candidates(&mut self) -> Option<CandidateReceiver> {
+        self.candidates.take()
+    }
+
+    fn drain_local_signals(
+        &mut self,
+    ) -> futures_util::future::LocalBoxFuture<'static, Result<Vec<LocalSignal>, RtcClientError>>
+    {
+        let description = self.local_description.take();
+        Box::pin(async move {
+            match description {
+                Some(description) => Ok(vec![description.await?]),
+                None => Ok(Vec::new()),
+            }
+        })
+    }
+}
+
+impl Drop for WebRtcTransport {
+    fn drop(&mut self) {
+        if *self.state.borrow() != TransportState::Closed {
+            self.close();
+        }
     }
 }
 
@@ -630,11 +680,11 @@ fn ice_servers_to_json(session: &JoinedMediaSession) -> String {
     serde_json::Value::Array(entries).to_string()
 }
 
-/// Pull the `sdp` string out of a resolved `createOffer` / `createAnswer`
-/// description value.
-fn sdp_from_description(value: &JsValue) -> String {
-    js_sys::Reflect::get(value, &JsValue::from_str("sdp"))
-        .ok()
-        .and_then(|v| v.as_string())
-        .unwrap_or_default()
+#[wasm_bindgen(module = "/assets/rtc_peer.js")]
+extern "C" {
+    #[wasm_bindgen(js_name = localDescription, catch)]
+    fn local_description(
+        pc: &RtcPeerConnection,
+        remote_offer: Option<&str>,
+    ) -> Result<js_sys::Promise, JsValue>;
 }

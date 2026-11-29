@@ -40,35 +40,53 @@ async function ensureLivekit() {
 export async function arkretLivekitJoin(connectUrl, token, opts) {
   const LK = await ensureLivekit();
 
-  // Real LiveKit E2EE key provider. `ExternalE2EEKeyProvider` lets the
-  // application supply raw key bytes (our MLS-exporter-derived frame key)
-  // instead of a passphrase-derived key.
-  const keyProvider = new LK.ExternalE2EEKeyProvider();
-
-  const roomOptions = {
-    adaptiveStream: true,
-    dynacast: true,
-    e2ee: {
-      keyProvider,
-      // LiveKit runs frame crypto in a dedicated worker. The UMD ships the
-      // worker; instantiate it from the SDK's bundled worker entry.
-      worker:
-        typeof Worker !== "undefined" && LK.E2EEWorker
-          ? new LK.E2EEWorker()
-          : undefined,
-    },
-  };
-
+  class SenderKeyProvider extends LK.BaseKeyProvider {
+    async setSenderKey(identity, bytes, index) {
+      const key = await crypto.subtle.importKey("raw", bytes, "HKDF", false, ["deriveBits", "deriveKey"]);
+      this.onSetEncryptionKey(key, identity, index);
+    }
+  }
+  const keyProvider = new SenderKeyProvider({ sharedKey: false, ratchetWindowSize: 0 });
+  const worker = new Worker("/assets/vendor/livekit-client.e2ee.worker.js");
+  const roomOptions = { adaptiveStream: true, dynacast: true, e2ee: { keyProvider, worker } };
   const room = new LK.Room(roomOptions);
 
   // Real connect to the SFU. Throws (rejects) on failure — Rust maps that to
   // a fail-closed transport error rather than a fake Connected state.
-  await room.connect(connectUrl, token, {
-    autoSubscribe: !!(opts && opts.autoSubscribe !== false),
-  });
-
+  try {
+    await room.connect(connectUrl, token, { autoSubscribe: false });
+  } catch (error) {
+    worker.terminate();
+    throw error;
+  }
   const handle = String(nextHandle++);
-  rooms.set(handle, { room, keyProvider, LK });
+  const entry = { room, keyProvider, LK, worker, admitted: new Set(), elements: new Map() };
+  const detach = (track) => {
+    const element = entry.elements.get(track);
+    if (element) {
+      track.detach(element);
+      element.remove();
+      entry.elements.delete(track);
+    }
+  };
+  room.on(LK.RoomEvent.TrackSubscribed, (track, publication, participant) => {
+    if (!entry.admitted.has(participant.identity) || !publication.isEncrypted) {
+      publication.setSubscribed(false);
+      return;
+    }
+    const container = document.querySelector(".call-remote-media");
+    if (!container || entry.elements.has(track)) return;
+    const element = track.attach();
+    element.autoplay = true;
+    if (track.kind === "video") element.playsInline = true;
+    container.append(element);
+    entry.elements.set(track, element);
+  });
+  room.on(LK.RoomEvent.TrackUnsubscribed, detach);
+  room.on(LK.RoomEvent.TrackPublished, (publication, participant) => {
+    if (entry.admitted.has(participant.identity) && publication.isEncrypted) publication.setSubscribed(true);
+  });
+  rooms.set(handle, entry);
   return handle;
 }
 
@@ -144,9 +162,9 @@ export async function arkretLivekitSetE2EEKey(
   const owned = new Uint8Array(keyBytes.length);
   owned.set(keyBytes);
   // ExternalE2EEKeyProvider.setKey(key, participantIdentity, keyIndex).
-  await keyProvider.setKey(owned, participantIdentity, keyIndex >>> 0);
+  await keyProvider.setSenderKey(participantIdentity, owned, keyIndex >>> 0);
   // Turn on frame encryption/decryption for this room.
-  await room.setE2EEEnabled(true);
+  if (room.localParticipant.identity === participantIdentity) await room.setE2EEEnabled(true);
 }
 
 // arkretLivekitOnParticipant(handle, cb) -> void
@@ -174,6 +192,28 @@ export function arkretLivekitOnParticipant(handle, cb) {
   }
 }
 
+// Only participants admitted by the current Arkret roster can be subscribed.
+export function arkretLivekitAdmit(handle, identity) {
+  const entry = lookup(handle);
+  entry.admitted.add(identity);
+  for (const publication of entry.room.remoteParticipants.get(identity)?.trackPublications.values() ?? []) {
+    if (publication.isEncrypted) publication.setSubscribed(true);
+  }
+}
+
+export function arkretLivekitReconcile(handle, identities, cb) {
+  const entry = lookup(handle);
+  const expected = new Set(identities);
+  for (const identity of entry.admitted) {
+    if (expected.has(identity)) continue;
+    entry.admitted.delete(identity);
+    for (const pub of entry.room.remoteParticipants.get(identity)?.trackPublications.values() ?? []) pub.setSubscribed(false);
+  }
+  for (const identity of expected) {
+    if (entry.room.remoteParticipants.has(identity) && !entry.admitted.has(identity)) cb(identity);
+  }
+}
+
 // arkretLivekitLeave(handle) -> Promise<void>
 //
 // Real room.disconnect() and registry cleanup.
@@ -183,5 +223,13 @@ export async function arkretLivekitLeave(handle) {
     return;
   }
   rooms.delete(String(handle));
-  await entry.room.disconnect();
+  try {
+    await entry.room.disconnect();
+  } finally {
+    for (const [track, element] of entry.elements) {
+      track.detach(element);
+      element.remove();
+    }
+    entry.worker.terminate();
+  }
 }

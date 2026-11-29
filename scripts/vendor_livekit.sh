@@ -36,6 +36,11 @@ if [[ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]]; then
 fi
 mv "$TMP_PATH" "$UMD_PATH"
 
+worker=livekit-client.e2ee.worker.js
+curl -fsSL "https://cdn.jsdelivr.net/npm/livekit-client@${VERSION}/dist/$worker" -o "$TMP_PATH"
+echo "${3:-f9e5289f11fe0a8f47245f041202fe85af8d2bf76a2e12b4bb3e19449464ba09}  $TMP_PATH" | sha256sum -c -
+mv "$TMP_PATH" "$VENDOR_DIR/$worker"
+
 if ! grep -q "LivekitClient" "$UMD_PATH"; then
   echo "ERROR: downloaded UMD does not expose the LivekitClient global" >&2
   exit 1
