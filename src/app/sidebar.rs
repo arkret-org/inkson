@@ -799,9 +799,6 @@ pub(super) fn sidebar(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
             .fill((
                 arkret_logo("rail-logo"),
                 text().class("rail-label rail-brand-tooltip").content(label),
-                text()
-                    .class("rail-brand-mobile-label")
-                    .content(context.translated(scope, "nav.dashboard")),
             ))
             .on(EventKind::Activate, move |_| {
                 home_context.navigate(Route::Dashboard)

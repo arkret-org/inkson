@@ -73,11 +73,13 @@ for (const viewport of [{ width: 1440, height: 960 }, { width: 390, height: 844 
     await expect(byClass(page, "sidebar-collapse-toggle")).toHaveCount(0);
     await expect(page.locator(".topbar .rail-account")).toHaveCount(0);
     const logo = byClass(page, "rail-logo");
-    await expect(logo).toBeVisible();
-    await expect.poll(() => logo.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
     if (mobile) {
-      await expect(rail.locator("a.rail-link:visible")).toHaveCount(6);
+      await expect(byClass(rail, "rail-brand")).toBeHidden();
+      await expect(rail.locator("a.rail-link:visible")).toHaveCount(5);
       await expect(byClass(page, "rail-settings")).toBeHidden();
+    } else {
+      await expect(logo).toBeVisible();
+      await expect.poll(() => logo.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
     }
     await page.screenshot({ animations: "disabled", path: test.info().outputPath(`settings-${viewport.width}.png`) });
     const settings = byClass(page, "rail-settings");
@@ -93,7 +95,7 @@ for (const viewport of [{ width: 1440, height: 960 }, { width: 390, height: 844 
       expect(workspaceBox.width).toBe(viewport.width);
       expect(workspaceBox.y + workspaceBox.height).toBeLessThanOrEqual(railBox.y);
       let previousRight = 0;
-      for (const target of [byClass(page, "rail-brand"), byClass(page, "rail-realms"), byClass(page, "rail-private-chats"), byClass(page, "rail-contacts"), byClass(page, "rail-agents"), avatar]) {
+      for (const target of [byClass(page, "rail-realms"), byClass(page, "rail-private-chats"), byClass(page, "rail-contacts"), byClass(page, "rail-agents"), avatar]) {
         const box = (await target.boundingBox())!;
         expect(box.x).toBeGreaterThanOrEqual(previousRight);
         expect(box.y).toBe(avatarBox.y);
@@ -192,8 +194,8 @@ for (const viewport of [{ width: 1440, height: 960 }, { width: 390, height: 844 
     await page.screenshot({ animations: "disabled", path: test.info().outputPath(`realms-${viewport.width}.png`) });
     if (mobile) await expectInstantList(activeList);
     const firstRealm = page.locator(".workspace-list .realm-tree-item").first();
-    const realmIcon = firstRealm.locator(".sidebar-nav-icon");
-    const realmName = firstRealm.locator(".grow.truncate");
+    const realmIcon = firstRealm.locator(".realm-encryption-indicator");
+    const realmName = firstRealm.locator(".realm-sidebar-name");
     await expect(realmName).toBeVisible();
     const iconBox = (await realmIcon.boundingBox())!;
     const nameBox = (await realmName.boundingBox())!;
@@ -230,7 +232,7 @@ for (const viewport of [{ width: 1440, height: 960 }, { width: 390, height: 844 
       await expect(logo).toBeVisible();
       await expect(settings).toBeVisible();
       await page.setViewportSize(viewport);
-      await expect(logo).toBeVisible();
+      await expect(logo).toBeHidden();
       await expect(settings).toBeHidden();
       await gotoAndDismissRecovery(page, "/settings");
       await expectInstantList(activeList);
@@ -239,7 +241,8 @@ for (const viewport of [{ width: 1440, height: 960 }, { width: 390, height: 844 
       await expect(page).toHaveURL(/\/account$/);
     }
     await expect(byClass(page, "command-palette")).toHaveCount(1);
-    await page.locator(".navigation-rail .command-palette-trigger").click();
+    if (mobile) await page.keyboard.press("Control+k");
+    else await page.locator(".navigation-rail .command-palette-trigger").click();
     const command = page.getByRole("dialog", { name: "Command palette", exact: true });
     await expect(command).toBeVisible();
     await command.getByRole("combobox").fill("Contacts");

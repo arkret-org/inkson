@@ -90,15 +90,15 @@ test('one theme selector follows system appearance and translates in place on na
   const shortcuts = page.locator('.rail-shortcuts');
   const search = page.locator('.navigation-rail .command-palette-trigger');
   const notifications = page.locator('.rail-notifications');
-  await expect(shortcuts).toBeInViewport();
-  await expect(search).toBeInViewport();
-  await expect(notifications).toBeInViewport();
+  await expect(shortcuts).toBeHidden();
+  await expect(search).toBeHidden();
+  await expect(notifications).toBeHidden();
   await expect(page.locator('.topbar .theme-switcher, .theme-toggle-button')).toHaveCount(0);
   await expect(page.locator('.topbar-context-title')).toBeVisible();
   await expect.poll(async () => (await page.locator('.topbar-context-title').boundingBox())?.width ?? 0).toBeGreaterThan(40);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath('theme-navigation-320-zh.png') });
-  await notifications.press('Control+/');
+  await byClass(page, 'rail-contacts').press('Control+/');
   await expect(page.locator('.shortcut-help-card')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.locator('.shortcut-help-card')).toBeHidden();
@@ -106,9 +106,9 @@ test('one theme selector follows system appearance and translates in place on na
   await expect(search).toBeVisible();
   await expect(shortcuts).toBeVisible();
   await page.setViewportSize({ width: 860, height: 720 });
-  await expect(search).toBeInViewport();
-  await expect(shortcuts).toBeInViewport();
-  await expect(notifications).toBeInViewport();
+  await expect(search).toBeHidden();
+  await expect(shortcuts).toBeHidden();
+  await expect(notifications).toBeHidden();
 });
 
 test('agent loading, failure and first-use states expose only the appropriate next action', async ({ page }, info) => {
@@ -204,7 +204,8 @@ test('shortcut help and command search close from their top row', async ({ page 
   await gotoAndDismissRecovery(page, '/settings/notifications');
   for (const width of [1280, 320]) {
     await page.setViewportSize({ width, height: 720 });
-    await page.locator('.rail-shortcuts').click();
+    if (width === 320) await page.keyboard.press('Control+/');
+    else await page.locator('.rail-shortcuts').click();
     const help = page.locator('.shortcut-help-card');
     const dismiss = help.getByRole('button', { name: 'Close', exact: true });
     await expect(dismiss.locator('.ui-icon')).toBeVisible();
@@ -212,7 +213,8 @@ test('shortcut help and command search close from their top row', async ({ page 
     await dismiss.click();
     await expect(help).toBeHidden();
 
-    await page.locator('.command-palette-trigger').click();
+    if (width === 320) await page.keyboard.press('Control+k');
+    else await page.locator('.command-palette-trigger').click();
     const palette = page.getByRole('dialog', { name: 'Command palette' });
     const input = palette.getByRole('combobox');
     await expect(input).toBeFocused();

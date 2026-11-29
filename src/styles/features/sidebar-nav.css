@@ -1047,7 +1047,6 @@
   .navigation-rail .rail-link:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
 }
 .navigation-rail .rail-brand { margin-bottom: 12px; }
-.rail-brand-mobile-label { display: none; }
 .navigation-rail .rail-logo { display: block; width: 38px; height: 38px; object-fit: contain; }
 .navigation-rail .rail-icon { width: 22px; height: 22px; }
 .navigation-rail .rail-primary { display: contents; }
@@ -1341,10 +1340,7 @@
     gap: 3px;
     padding: 4px;
   }
-  .navigation-rail .rail-brand { margin: 0; }
-  .navigation-rail .rail-brand .rail-logo { width: 28px; height: 28px; }
-  .navigation-rail .rail-brand .rail-brand-tooltip { display: none; }
-  .rail-brand-mobile-label { display: block; font-size: var(--text-caption); line-height: var(--leading-tight); }
+  .navigation-rail .rail-brand { display: none; }
   .navigation-rail .rail-icon { flex: 0 0 28px; height: 28px; }
   .navigation-rail .rail-account-avatar { width: 28px; height: 28px; }
   .navigation-rail .rail-label { display: block; max-width: 100%; font-size: var(--text-caption); line-height: var(--leading-tight); font-weight: var(--weight-medium); overflow-wrap: anywhere; text-align: center; }
