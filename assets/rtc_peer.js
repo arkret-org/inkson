@@ -1,10 +1,33 @@
-// Relay the description first; the controller sends subsequent trickle ICE candidates.
-export async function localDescription(pc, remoteOffer) {
-  if (remoteOffer != null) {
-    await pc.setRemoteDescription({ type: "offer", sdp: remoteOffer });
+// Each leg refreshes on its own Station's schedule. Serialize SDP changes so
+// overlapping restarts resolve to the caller's offer on both devices.
+const negotiations = new WeakMap();
+
+function serializeDescription(pc, operation) {
+  const negotiation = negotiations.get(pc);
+  const result = negotiation.pending.then(operation);
+  negotiation.pending = result.catch(() => {});
+  return result;
+}
+
+export function localDescription(pc, remoteOffer) {
+  if (!negotiations.has(pc)) {
+    negotiations.set(pc, { polite: remoteOffer != null, pending: Promise.resolve() });
   }
-  await pc.setLocalDescription(remoteOffer == null ? await pc.createOffer() : await pc.createAnswer());
-  return pc.localDescription.sdp;
+  return serializeDescription(pc, async () => {
+    if (remoteOffer != null) {
+      if (pc.signalingState !== "stable" && !negotiations.get(pc).polite) return null;
+      // The answering leg implicitly rolls back its simultaneous local offer.
+      await pc.setRemoteDescription({ type: "offer", sdp: remoteOffer });
+    } else if (pc.signalingState !== "stable") {
+      return null;
+    }
+    await pc.setLocalDescription();
+    return pc.localDescription.sdp;
+  });
+}
+
+export function applyRemoteAnswer(pc, sdp) {
+  return serializeDescription(pc, () => pc.setRemoteDescription({ type: "answer", sdp }));
 }
 
 export function attachPeerMedia(pc) {
@@ -38,4 +61,12 @@ export function attachPeerMedia(pc) {
 
 export function detachPeerMedia(pc) {
   pc.dispatchEvent(new Event("inkson-call-close"));
+}
+
+export function updateIceServers(pc, servers, relay) {
+  const configuration = pc.getConfiguration();
+  configuration.iceServers = JSON.parse(servers);
+  configuration.iceTransportPolicy = relay ? "relay" : "all";
+  pc.setConfiguration(configuration);
+  pc.restartIce();
 }

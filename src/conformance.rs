@@ -827,7 +827,7 @@ pub async fn join_native_call_media(
         .ok_or_else(|| anyhow::anyhow!("media selection missing"))?;
     let join = crate::media::rtc::MediaJoinRequest {
         account_id: account.clone(),
-        join_context: request.join_context.clone(),
+        join_context: Some(request.join_context.clone()),
         realm_id: request.realm_id.to_string(),
         call_id: request.call_id.to_string(),
         actor_id: account.principal_id.to_string(),

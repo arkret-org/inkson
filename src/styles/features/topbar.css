@@ -99,14 +99,14 @@
   font-weight: var(--weight-semibold);
 }
 
-@container realm-header (max-width: 600px) {
-  .topbar-context .realm-encryption-indicator {
+@media (max-width: 600px) {
+  .realm-header .realm-encryption-indicator {
     width: 22px;
     padding: 0;
     border: 0;
     background: transparent;
   }
-  .topbar-context .realm-encryption-indicator .security-state-badge-label {
+  .realm-header .realm-encryption-indicator .security-state-badge-label {
     display: none;
   }
 }

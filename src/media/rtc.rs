@@ -228,7 +228,7 @@ impl DesiredMedia {
 #[derive(Clone, Debug)]
 pub struct MediaJoinRequest {
     pub account_id: arkret_sdk::AccountId,
-    pub join_context: arkret_sdk::CallMediaJoinContext,
+    pub join_context: Option<arkret_sdk::CallMediaJoinContext>,
     pub realm_id: String,
     pub call_id: String,
     pub actor_id: String,
@@ -237,7 +237,7 @@ pub struct MediaJoinRequest {
     pub epoch_id: u64,
     pub desired_media: DesiredMedia,
     /// Stable media-service identities anchored by the realm's current
-    /// `ak.realm.media_service.service_id`. Token + ICE issuers MUST
+    /// `ak.realm.media_service.service_id`. The SFU token issuer must
     /// resolve to one of these; an empty set fails closed.
     pub media_service_ids: Vec<String>,
     /// Evaluator-produced route material for every accepted stable service
@@ -245,7 +245,7 @@ pub struct MediaJoinRequest {
     /// resolution is intentionally not accepted at this boundary.
     pub verified_media_bindings: Vec<VerifiedMediaBinding>,
     /// Local evidence that the selected `ak.realm.media_service` event is
-    /// covered by the current MLS governance binding. Token/ICE issuer anchors
+    /// covered by the current MLS governance binding. SFU issuer anchors
     /// are not trusted until this verifies.
     pub governance_evidence: Option<MediaGovernanceEvidence>,
     /// Whether the selected media role asks the service to receive plaintext
@@ -646,116 +646,84 @@ impl PerSenderFrameKeys {
     }
 }
 
-/// Select the client for the accepted credential issuer. A home Station grant
-/// is bound to its audience even when it verifies a different issuer's route.
-async fn credential_issuer_client(
+/// Fetch credentials from the exact Station of the authenticated device.
+/// The returned configuration is verified against the Station's current
+/// assertion method, independently of the Realm's selected SFU.
+pub async fn home_ice_config(
     api: &TransportClient,
     request: &MediaJoinRequest,
-) -> Result<arkret_sdk::http_client::Client, RtcClientError> {
-    let uncovered = RtcClientError::MediaServiceBindingUncovered;
-    let evidence = request.governance_evidence.as_ref().ok_or(uncovered)?;
-    let descriptor: arkret_models_collaboration::events_payloads::RealmMediaServiceValue =
-        serde_json::from_value(evidence.media_service_payload.clone()).map_err(|_| uncovered)?;
-    let focus = descriptor
-        .foci
-        .iter()
-        .find(|focus| focus.focus_id.as_str() == request.focus_id)
-        .ok_or(RtcClientError::FocusUnavailableForClient)?;
-    let binding = request
-        .verified_media_bindings
-        .iter()
-        .find(|binding| binding.request().1 == descriptor.service_id)
-        .ok_or(uncovered)?;
-    let route = &binding.value().map_err(|_| uncovered)?.route;
-    let issuer = url::Url::parse(&route.base_url).map_err(|_| uncovered)?;
-    let client = if descriptor.service_id == request.account_id.station_id
-        && api.base_url().origin() == issuer.origin()
-    {
-        api.sdk_http_client()
-            .map_err(|_| RtcClientError::TokenIssuerUnauthorised)?
-    } else {
-        let session =
-            crate::identity::session_refresh::provide_authenticated_session(issuer.as_str())
-                .await
-                .map_err(|_| RtcClientError::TokenIssuerUnauthorised)?;
-        if session.grant.account_id != request.account_id
-            || session.grant.device_id.as_str() != request.device_id
-            || session.grant.audience_id != descriptor.service_id
-        {
-            return Err(RtcClientError::TokenIssuerUnauthorised);
-        }
-        session.client
-    };
-    let matches_endpoint = |declared: &str, operation: &str| {
-        issuer
-            .join(declared)
-            .ok()
-            .zip(client.base_url().join(operation).ok())
-            .is_some_and(|(declared, target)| {
-                declared == target && target.origin() == issuer.origin()
-            })
-    };
-    if !matches_endpoint(&focus.token_endpoint, "_arkret/self/rtc/token")
-        || descriptor
-            .ice_configuration_url
-            .as_ref()
-            .is_some_and(|url| !matches_endpoint(url, "_arkret/self/rtc/ice-config"))
-    {
-        return Err(uncovered);
-    }
-    Ok(client)
-}
-
-pub async fn peer_ice_config(
-    api: &TransportClient,
-    request: &MediaJoinRequest,
+    mode: MediaIceMode,
 ) -> Result<IceConfig, RtcClientError> {
     let ids = request.typed_ids()?;
-    let anchors = request.anchors()?;
-    let issuer = credential_issuer_client(api, request).await?;
+    let station = &request.account_id.station_id;
+    let http = api.http();
     let query = MediaIceConfigurationRequestBody {
         realm_id: ids.realm_id,
         call_id: request.call_id.clone(),
         actor_id: arkret_sdk::ActorId::account(request.account_id.clone()),
         device_id: ids.device_id,
-        mode: MediaIceMode::P2p,
+        mode,
     };
-    let response = crate::transport::EndpointClients::from_http(issuer)
+    let response = crate::transport::EndpointClients::from_http(http.clone())
         .media()
         .ice_config(&query)
         .await
         .map_err(|e| RtcClientError::from_api_error(&e))?;
-    if response.actor_id != query.actor_id
-        || response.device_id != query.device_id
-        || response.realm_id != query.realm_id
-        || response.call_id != query.call_id
+    if response.actor_id != query.actor_id || response.device_id != query.device_id
+        || response.realm_id != query.realm_id || response.call_id != query.call_id
         || response.issued_at > chrono::Utc::now()
-        || response
-            .expires_at()
-            .map_err(|_| RtcClientError::ParticipantBindingInvalid)?
-            <= chrono::Utc::now()
+        || response.expires_at().map_err(|_| RtcClientError::ParticipantBindingInvalid)? <= chrono::Utc::now()
+        || (mode == MediaIceMode::Turn && !response.turn_required)
     {
         return Err(RtcClientError::ParticipantBindingInvalid);
     }
+    let kid = arkret_sdk::DidUrl::new(response.signature.kid.clone()).map_err(ice_issuer_error)?;
+    let did = arkret_identity::verification_method_did(kid.as_str()).map_err(ice_issuer_error)?;
+    if arkret_sdk::project_did_to_core_id(&did).map_err(ice_issuer_error)? != *station {
+        return Err(RtcClientError::TokenIssuerUnauthorised);
+    }
+    let current = http
+        .resolve_service_from_did(&did, arkret_sdk::ServiceKind::Station)
+        .await
+        .map_err(ice_issuer_error)?;
+    current
+        .validate_shape(station, chrono::Utc::now())
+        .map_err(ice_issuer_error)?;
+    let doc = current.normalized_did_document;
+    arkret_identity::validate_verification_method_relationship(
+        &doc,
+        &kid,
+        &did,
+        arkret_identity::DidVerificationRelationship::AssertionMethod,
+    )
+    .map_err(ice_issuer_error)?;
+    let key = arkret_identity::public_key_material_from_document(&doc, &kid)
+        .map_err(ice_issuer_error)?
+        .ed25519_bytes()
+        .map_err(ice_issuer_error)?;
+    let mut anchors =
+        MediaServiceAnchors::new([(station.clone(), did)]).map_err(ice_issuer_error)?;
+    anchors
+        .insert_key(
+            kid.as_str(),
+            VerifyingKey::from_bytes(&key).map_err(ice_issuer_error)?,
+        )
+        .map_err(ice_issuer_error)?;
     verify_ice_config_outcome(&response, &anchors).map_err(|e| classify_protocol_error(&e))
 }
 
-/// Run the full media-plane join: token exchange → verify → ICE config →
-/// verify → MLS-exporter SFrame key. `mls_exporter` MUST be the live
-/// realm MLS group; passing a non-MLS source is impossible by the
-/// [`MlsExporterSource`] bound, which is what enforces MEDIA-1.
-pub async fn join_call_media(
+fn ice_issuer_error(error: impl std::fmt::Display) -> RtcClientError {
+    tracing::warn!(%error, "could not authenticate the home Station ICE signing key");
+    RtcClientError::TokenIssuerUnauthorised
+}
+
+pub(crate) async fn exchange_focus_credentials(
     api: &TransportClient,
     request: &MediaJoinRequest,
-    mls_exporter: &impl MlsExporterSource,
-) -> Result<JoinedMediaSession, RtcClientError> {
-    // Mint the opaque authorization before any external request. In
-    // particular, an unauthorized decrypting role cannot obtain a backend
-    // token and cannot reach the exporter-backed key publication boundary.
-    let authorization = authorize_media_join(request)?;
-    let ids = &authorization.ids;
+) -> Result<(CallMediaTokenExchangeResponseBody, String), RtcClientError> {
+    let ids = request.typed_ids()?;
     let anchors = request.anchors()?;
-    let issuer = credential_issuer_client(api, request).await?;
+    let issuer = api.http().clone();
 
     // CALL-1 — token exchange + anchored verification.
     let mut token_request: CallMediaTokenExchangeRequestBody = call_media_token_exchange(
@@ -764,7 +732,7 @@ pub async fn join_call_media(
         arkret_sdk::ActorId::account(request.account_id.clone()),
         ids.device_id.clone(),
         request.focus_id.clone(),
-        request.join_context.clone(),
+        request.join_context.clone().ok_or(RtcClientError::FocusMismatch)?,
     );
     token_request.desired_media = Some(request.desired_media.into_wire());
 
@@ -778,7 +746,7 @@ pub async fn join_call_media(
     .map_err(|err| RtcClientError::from_api_error(&err))?;
 
     let now = chrono::Utc::now();
-    let verification = verify_call_media_token_outcome(&token_request, &outcome, &anchors, now)
+    verify_call_media_token_outcome(&token_request, &outcome, &anchors, now)
         .map_err(|err| classify_protocol_error(&err))?;
 
     // Inkson's current RTC transports are LiveKit drivers. Consume the closed
@@ -799,32 +767,31 @@ pub async fn join_call_media(
         }
     };
 
-    // ICE config — verified against the same anchors. A focus-bound call
-    // always relays through the SFU media plane.
-    let ice_request = MediaIceConfigurationRequestBody {
-        realm_id: ids.realm_id.clone(),
-        call_id: request.call_id.clone(),
-        actor_id: arkret_sdk::ActorId::account(request.account_id.clone()),
-        device_id: ids.device_id.clone(),
-        mode: MediaIceMode::Sfu,
-    };
-    let ice_outcome = async {
-        crate::transport::EndpointClients::from_http(issuer)
-            .media()
-            .ice_config(&ice_request)
-            .await
-    }
-    .await
-    .map_err(|err| RtcClientError::from_api_error(&err))?;
-    let ice_config = verify_ice_config_outcome(&ice_outcome, &anchors)
-        .map_err(|err| classify_protocol_error(&err))?;
+    Ok((outcome, backend_token))
+}
+
+/// Run the full media-plane join: token exchange → verify → ICE config →
+/// verify → MLS-exporter SFrame key. `mls_exporter` MUST be the live
+/// realm MLS group; passing a non-MLS source is impossible by the
+/// [`MlsExporterSource`] bound, which is what enforces MEDIA-1.
+pub async fn join_call_media(
+    api: &TransportClient,
+    request: &MediaJoinRequest,
+    mls_exporter: &impl MlsExporterSource,
+) -> Result<JoinedMediaSession, RtcClientError> {
+    // Mint the opaque authorization before any external request. In
+    // particular, an unauthorized decrypting role cannot obtain a backend
+    // token and cannot reach the exporter-backed key publication boundary.
+    let authorization = authorize_media_join(request)?;
+    let (outcome, backend_token) = exchange_focus_credentials(api, request).await?;
+    let ice_config = home_ice_config(api, request, MediaIceMode::Sfu).await?;
 
     // MEDIA-1 — SFrame frame key from the live MLS exporter. The
     // participant_id is the verified SFU-local handle from the
     // token binding, so the key is sender-bound per §8.1.
     let frame_key = authorization.publish_frame_key(
         mls_exporter,
-        &verification.participant_id,
+        &outcome.participant_id,
         &outcome.device_id,
     )?;
 
@@ -835,7 +802,7 @@ pub async fn join_call_media(
         connect_url: outcome.connect_url,
         backend_token,
         participant_binding: outcome.participant_binding,
-        participant_id: verification.participant_id,
+        participant_id: outcome.participant_id,
         ice_config,
         frame_key,
         desired_media: request.desired_media,
@@ -1160,11 +1127,11 @@ mod tests {
         let request = MediaJoinRequest {
 
             account_id:arkret_wire::AccountId::new(arkret_wire::DidCoreId::new("ak:did_core:web:alice.example").unwrap(),arkret_wire::DidCoreId::new("ak:did_core:web:station.example").unwrap()),
-            join_context:arkret_models_collaboration::call_invitation::CallMediaJoinContext::Voluntary(arkret_models_collaboration::call_invitation::CallVoluntaryJoinContext {
+            join_context:Some(arkret_models_collaboration::call_invitation::CallMediaJoinContext::Voluntary(arkret_models_collaboration::call_invitation::CallVoluntaryJoinContext {
                 kind:arkret_models_collaboration::call_invitation::CallVoluntaryJoinKind::Voluntary,
                 created_at:arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now()),expires_at:arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now()+chrono::Duration::seconds(30)),
                 nonce:arkret_sdk::canonical::base64url_encode([71u8;32]),proof:arkret_models_collaboration::call_invitation::CallVoluntaryJoinProof{verification_method:"did:web:alice.example#device".to_owned(),jws:"unused_by_plaintext_policy_gate".to_owned()},
-            }),
+            })),
             realm_id: "ak:realm:AVxu7KCm9qmiOqakDKBXUia9rbZ3NBurP875XbqG1rbs".to_owned(),
             call_id: "ak:call:AYf05kF8z4cSo8r6qmqXgu4KPuv2YtKBlsE00FOmblaz".to_owned(),
             actor_id: "ak:did_core:web:alice.example".to_owned(),
@@ -1317,11 +1284,11 @@ mod tests {
         MediaJoinRequest {
 
             account_id:arkret_wire::AccountId::new(arkret_wire::DidCoreId::new("ak:did_core:web:alice.example").unwrap(),arkret_wire::DidCoreId::new("ak:did_core:web:station.example").unwrap()),
-            join_context:arkret_models_collaboration::call_invitation::CallMediaJoinContext::Voluntary(arkret_models_collaboration::call_invitation::CallVoluntaryJoinContext {
+            join_context:Some(arkret_models_collaboration::call_invitation::CallMediaJoinContext::Voluntary(arkret_models_collaboration::call_invitation::CallVoluntaryJoinContext {
                 kind:arkret_models_collaboration::call_invitation::CallVoluntaryJoinKind::Voluntary,
                 created_at:arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now()),expires_at:arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now()+chrono::Duration::seconds(30)),
                 nonce:arkret_sdk::canonical::base64url_encode([71u8;32]),proof:arkret_models_collaboration::call_invitation::CallVoluntaryJoinProof{verification_method:"did:web:alice.example#device".to_owned(),jws:"unused_by_plaintext_policy_gate".to_owned()},
-            }),
+            })),
             realm_id: "ak:realm:AVxu7KCm9qmiOqakDKBXUia9rbZ3NBurP875XbqG1rbs".to_owned(),
             call_id: "ak:call:AYf05kF8z4cSo8r6qmqXgu4KPuv2YtKBlsE00FOmblaz".to_owned(),
             actor_id: "ak:did_core:web:alice.example".to_owned(),

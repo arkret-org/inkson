@@ -689,13 +689,12 @@
   box-shadow: none;
 }
 
-/* The original test marker also names a legacy full-screen media stage. */
+/* Keep the call phase readable in both themes. */
 .call-panel .call-stage {
   display: inline-flex;
-  grid-template-rows: none;
-  height: 16px;
-  background: var(--accent);
-  color: white;
+  height: auto;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
 }
 .call-dialer > .sapid-field {
   display: grid;

@@ -2,23 +2,36 @@
  */
 /* ===== 16. CALL =================================================== */
 
-.call-stage {
+.call-panel { min-inline-size: 0; }
+.call-panel > .event { box-sizing: border-box; width: min(100%, 64rem); margin-inline: auto; min-inline-size: 0; }
+.call-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.call-panel .actions, .call-tile-badges { display: flex; flex-wrap: wrap; gap: 8px; }
+.call-panel .call-remote-media {
   display: grid;
-  grid-template-rows: 1fr auto;
-  height: 100vh;
-  background: #0e0f17;
-  color: #f4f4f8;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: 8px;
 }
-.call-controls {
-  background: #15161e;
-  padding: 14px;
-  display: flex; justify-content: center; gap: 10px;
-  border-top: 1px solid #2a2c40;
+.call-remote-media:has(video) { margin-block: 12px; }
+.call-remote-media video {
+  display: block;
+  width: 100%;
+  max-height: min(50dvh, 32rem);
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  background: #121517;
+  border-radius: var(--radius-sm);
 }
-
+.call-remote-media audio { display: none; }
+.call-panel .mono, .call-panel .call-error, .call-target-choice { overflow-wrap: anywhere; }
+.call-target-choice { min-block-size: 36px; }
 .call-target { padding: 12px 0; font-size: 18px; font-weight: 700; overflow-wrap: anywhere; }
 .call-technical-details, .call-manual-targets { margin-top: 16px; }
-.call-technical-details > .sapid-collapsible-trigger, .call-manual-targets > .sapid-collapsible-trigger, .call-member-picker > .sapid-collapsible-trigger { padding: 8px 0; border: 0; background: none; color: var(--text-2); font: inherit; cursor: pointer; }
+.call-technical-details > .sapid-collapsible-trigger, .call-manual-targets > .sapid-collapsible-trigger, .call-member-picker > .sapid-collapsible-trigger, .call-moderation > .sapid-collapsible-trigger { padding: 8px 0; border: 0; background: none; color: var(--text-2); font: inherit; cursor: pointer; }
 .call-target-choices { display: grid; gap: 8px; max-height: 220px; overflow: auto; }
 .call-target-choice { display: flex; align-items: center; gap: 8px; }
 .call-target-hint { max-width: 65ch; }
+
+@media (max-width: 600px) {
+  .call-panel .actions.call-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .call-panel .call-controls > button { min-width: 0; }
+}

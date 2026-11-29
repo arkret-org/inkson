@@ -413,7 +413,9 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                 // and run it through the durable-floor / fail-closed route
                 // evaluator. Any failure ends the call attempt visibly — the
                 // token exchange never runs with unverified or empty routes.
-                let verified_media_bindings =
+                let verified_media_bindings = if mode == CallStartMode::P2p {
+                    Vec::new()
+                } else {
                     match crate::media::service_route::evaluate_media_routes(
                         &base,
                         &realm_id,
@@ -434,8 +436,8 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                             };
                             return;
                         }
-                    };
-
+                    }
+                };
                 // Join the media plane (token + ICE + SFrame key). P2P emits
                 // its invite only after the transport produces the real SDP
                 // offer; the closed signal model intentionally forbids a
@@ -448,7 +450,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                 } else {
                     DesiredMedia::audio_only()
                 };
-                let restored = if fresh_call {
+                let restored = if fresh_call || mode == CallStartMode::P2p {
                     Ok(None)
                 } else {
                     state_store.read(|store| {
@@ -462,20 +464,35 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                         )
                     })
                 };
-                let join_context = match restored {
-                    Ok(Some(context)) => context,
-                    Ok(None) => match crate::media::rtc::voluntary_join_context(
-                        &realm_id,
-                        &call,
-                        &account.authority,
-                        &account.device_id,
-                        &focus_id,
-                        desired,
-                    ) {
-                        Ok(context) => context,
+                let join_context = if mode == CallStartMode::P2p {
+                    None
+                } else {
+                    Some(match restored {
+                        Ok(Some(context)) => context,
+                        Ok(None) => match crate::media::rtc::voluntary_join_context(
+                            &realm_id,
+                            &call,
+                            &account.authority,
+                            &account.device_id,
+                            &focus_id,
+                            desired,
+                        ) {
+                            Ok(context) => context,
+                            Err(error) => {
+                                {
+                                    let next_value = media_error_label(error).to_owned();
+                                    last_error.revise(|value| *value = next_value);
+                                };
+                                {
+                                    let next_value = CallStage::Ended;
+                                    stage.revise(|value| *value = next_value);
+                                };
+                                return;
+                            }
+                        },
                         Err(error) => {
                             {
-                                let next_value = media_error_label(error).to_owned();
+                                let next_value = format!("media refresh recovery failed: {error:#}");
                                 last_error.revise(|value| *value = next_value);
                             };
                             {
@@ -484,18 +501,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                             };
                             return;
                         }
-                    },
-                    Err(error) => {
-                        {
-                            let next_value = format!("media refresh recovery failed: {error:#}");
-                            last_error.revise(|value| *value = next_value);
-                        };
-                        {
-                            let next_value = CallStage::Ended;
-                            stage.revise(|value| *value = next_value);
-                        };
-                        return;
-                    }
+                    })
                 };
                 let join = MediaJoinRequest {
                     account_id: account.authority.clone(),
@@ -518,7 +524,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                 };
                 if mode == CallStartMode::P2p {
                     let result: std::result::Result<(), String> = async {
-                        let shared = super::media::peer_transport(&base, &api_token, &join).await?;
+                        let (shared, ice) = super::media::peer_transport(&base, &api_token, &join).await?;
                         super::media::submit_peer_leg(&base, &api_token, &join, None).await?;
                         shared
                             .borrow_mut()
@@ -553,15 +559,14 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                         super::media::wait_for_media(&shared)
                             .await
                             .map_err(media_error_label)?;
-                        Ok(())
+                        stage.revise(|v| *v = CallStage::Active);
+                        status.revise(|v| *v = "connected".to_owned());
+                        super::media::renew_peer_ice(&shared, ice, &base, &api_token, &join, call_seq, &signal_store).await
                     }
                     .await;
-                    if stage.get() != CallStage::Ended {
+                    if active_call_id.get() == call && stage.get() != CallStage::Ended {
                         match result {
-                            Ok(()) => {
-                                stage.revise(|v| *v = CallStage::Active);
-                                status.revise(|v| *v = "connected".to_owned());
-                            }
+                            Ok(()) => {}
                             Err(err) => {
                                 if let Some(t) = transport_handle.get() {
                                     t.borrow_mut().close();
@@ -742,6 +747,13 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                 {
                                     status.revise(|v| *v = "connected".to_owned());
                                     stage.revise(|v| *v = CallStage::Active);
+                                    if let Err(error) = super::media::renew_sfu_credentials(&shared, session, &base, &api_token, &join).await {
+                                        shared.borrow_mut().close();
+                                        if active_call_id.get() == call && stage.get() != CallStage::Ended {
+                                            last_error.revise(|v| *v = error);
+                                            stage.revise(|v| *v = CallStage::Ended);
+                                        }
+                                    }
                                     return;
                                 }
                                 crate::runtime_helpers::sleep_for(
@@ -1168,28 +1180,6 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                 call_task(context.clone(), Some(task_scope.clone()), async move {
                     // Evaluator-produced route material — same
                     // fail-closed gate as the outgoing path.
-                    let verified_media_bindings =
-                        match crate::media::service_route::evaluate_media_routes(
-                            &base,
-                            &realm_id,
-                            &media_service_ids,
-                        )
-                        .await
-                        {
-                            Ok(routes) => routes,
-                            Err(error) => {
-                                {
-                                    let next_value =
-                                        format!("media route evaluation failed: {error:#}");
-                                    last_error.revise(|value| *value = next_value);
-                                };
-                                {
-                                    let next_value = CallStage::Ended;
-                                    stage.revise(|value| *value = next_value);
-                                };
-                                return;
-                            }
-                        };
                     let media_service_decryption_requested = governance_evidence
                         .as_ref()
                         .is_some_and(|evidence| evidence.media_service_decrypts_enabled());
@@ -1251,13 +1241,38 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                             return;
                         }
                     };
-                    let join_context = arkret_sdk::CallMediaJoinContext::Invitation(
+                    let verified_media_bindings = if direct {
+                        Vec::new()
+                    } else {
+                        match crate::media::service_route::evaluate_media_routes(
+                            &base,
+                            &realm_id,
+                            &media_service_ids,
+                        )
+                        .await
+                        {
+                            Ok(routes) => routes,
+                            Err(error) => {
+                                {
+                                    let next_value =
+                                        format!("media route evaluation failed: {error:#}");
+                                    last_error.revise(|value| *value = next_value);
+                                };
+                                {
+                                    let next_value = CallStage::Ended;
+                                    stage.revise(|value| *value = next_value);
+                                };
+                                return;
+                            }
+                        }
+                    };
+                    let join_context = (!direct).then(|| arkret_sdk::CallMediaJoinContext::Invitation(
                         arkret_sdk::CallInvitationJoinContext {
                             kind: arkret_sdk::CallInvitationJoinKind::Invitation,
                             invitation: delivery.invitation.clone(),
                             envelope: delivery.request.envelope,
                         },
-                    );
+                    ));
                     let join = MediaJoinRequest {
                         account_id: account.authority.clone(),
                         join_context,
@@ -1285,7 +1300,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                             )
                             .map_err(|e| e.to_string())?;
                             accepted_join = Some(super::media::submit_peer_leg(&base, &api_token, &join, Some(proof)).await?);
-                            let shared =
+                            let (shared, ice) =
                                 super::media::peer_transport(&base, &api_token, &join).await?;
                             shared
                                 .borrow_mut()
@@ -1318,15 +1333,15 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                             super::media::wait_for_media(&shared)
                                 .await
                                 .map_err(media_error_label)?;
-                            super::media::finish_peer_answer(&base, &api_token, &join, None).await
+                            super::media::finish_peer_answer(&base, &api_token, &join, None).await?;
+                            stage.revise(|v| *v = CallStage::Active);
+                            status.revise(|v| *v = "connected".to_owned());
+                            super::media::renew_peer_ice(&shared, ice, &base, &api_token, &join, call_seq, &signal_store).await
                         }
                         .await;
-                        if stage.get() != CallStage::Ended {
+                        if active_call_id.get() == call && stage.get() != CallStage::Ended {
                             match result {
-                                Ok(()) => {
-                                    stage.revise(|v| *v = CallStage::Active);
-                                    status.revise(|v| *v = "connected".to_owned());
-                                }
+                                Ok(()) => {}
                                 Err(err) => {
                                     if let Some(t) = transport_handle.get() {
                                         t.borrow_mut().close();
@@ -1458,6 +1473,13 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                         let next_value = "connected".to_owned();
                                         status.revise(|value| *value = next_value);
                                     };
+                                    if let Err(error) = super::media::renew_sfu_credentials(&shared, session, &base, &api_token, &join).await {
+                                        shared.borrow_mut().close();
+                                        if active_call_id.get() == call && stage.get() != CallStage::Ended {
+                                            last_error.revise(|v| *v = error);
+                                            stage.revise(|v| *v = CallStage::Ended);
+                                        }
+                                    }
                                 }
                                 Err(err) => {
                                     // Honestly not-ready (desktop) — do not

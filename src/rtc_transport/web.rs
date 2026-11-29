@@ -34,7 +34,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{
     MediaStream, MediaStreamConstraints, RtcConfiguration, RtcIceCandidate, RtcIceCandidateInit,
-    RtcPeerConnection, RtcPeerConnectionIceEvent, RtcSdpType, RtcSessionDescriptionInit,
+    RtcPeerConnection, RtcPeerConnectionIceEvent,
 };
 
 use super::{
@@ -89,8 +89,9 @@ pub struct WebRtcTransport {
     room: RoomHandle,
     candidates: Option<CandidateReceiver>,
     capture_ready: Option<js_sys::Promise>,
-    local_description:
-        Option<futures_util::future::LocalBoxFuture<'static, Result<LocalSignal, RtcClientError>>>,
+    local_description: Option<
+        futures_util::future::LocalBoxFuture<'static, Result<Option<LocalSignal>, RtcClientError>>,
+    >,
     local_stream: Rc<RefCell<Option<MediaStream>>>,
     // Retained so the JS callbacks are not dropped while the connection
     // is alive.
@@ -193,23 +194,29 @@ impl WebRtcTransport {
         &mut self,
         pc: RtcPeerConnection,
         offer: Option<String>,
+        ice_restart: bool,
     ) -> Result<(), RtcClientError> {
         let capture = self
             .capture_ready
             .clone()
             .ok_or(RtcClientError::FocusUnavailableForClient)?;
-        *self.state.borrow_mut() = TransportState::Connecting;
+        if !ice_restart {
+            *self.state.borrow_mut() = TransportState::Connecting;
+        }
         let state = self.state.clone();
         self.local_description = Some(Box::pin(async move {
             let result = async {
                 JsFuture::from(capture).await?;
                 let sdp = JsFuture::from(local_description(&pc, offer.as_deref())?).await?;
+                if sdp.is_null() {
+                    return Ok(None);
+                }
                 let sdp = sdp.as_string().ok_or(JsValue::UNDEFINED)?;
-                Ok::<_, JsValue>(if offer.is_some() {
-                    LocalSignal::Answer { sdp }
+                Ok::<_, JsValue>(Some(if offer.is_some() {
+                    LocalSignal::Answer { sdp, ice_restart }
                 } else {
-                    LocalSignal::Offer { sdp }
-                })
+                    LocalSignal::Offer { sdp, ice_restart }
+                }))
             }
             .await;
             result.map_err(|_| {
@@ -399,8 +406,13 @@ impl MediaTransport for WebRtcTransport {
         let remote_keys = self.remote_keys.clone();
         let identity_to_device = self.identity_to_device.clone();
 
+        let servers = js_sys::JSON::parse(&self.ice_servers_json)
+            .map_err(|_| RtcClientError::FocusUnavailableForClient)?;
+        let relay_only = self.relay_only;
         spawn_local(async move {
             let opts = js_sys::Object::new();
+            let _ = js_sys::Reflect::set(&opts, &"iceServers".into(), &servers);
+            let _ = js_sys::Reflect::set(&opts, &"iceTransportPolicy".into(), &JsValue::from_str(if relay_only {"relay"} else {"all"}));
             let _ = js_sys::Reflect::set(
                 &opts,
                 &JsValue::from_str("autoSubscribe"),
@@ -615,12 +627,49 @@ impl MediaTransport for WebRtcTransport {
         *self.state.borrow_mut() = TransportState::Closed;
     }
 
+    fn update_sfu_credentials(
+        &mut self,
+        session: &JoinedMediaSession,
+    ) -> futures_util::future::LocalBoxFuture<'static, Result<(), RtcClientError>> {
+        let promise = self.room.borrow().as_deref().and_then(|handle| {
+            livekit_shim::refresh_credentials(
+                handle,
+                &session.backend_token,
+                &ice_servers_to_json(&session.ice_config),
+                session.ice_config.turn_required,
+            )
+            .ok()
+        });
+        Box::pin(async move {
+            let promise = promise.ok_or(RtcClientError::FocusUnavailableForClient)?;
+            JsFuture::from(promise)
+                .await
+                .map(|_| ())
+                .map_err(|_| RtcClientError::FocusUnavailableForClient)
+        })
+    }
+
+    fn update_peer_ice(
+        &mut self,
+        ice: &arkret_signatures::media::IceConfig,
+    ) -> Result<(), RtcClientError> {
+        let pc = self.ensure_pc()?;
+        update_ice_servers(&pc, &ice_servers_to_json(ice), ice.turn_required)
+            .map_err(|_| RtcClientError::FocusUnavailableForClient)?;
+        self.prepare_description(pc, None, true)
+    }
+
+    fn answer_ice_restart(&mut self, sdp: &str) -> Result<(), RtcClientError> {
+        let pc = self.ensure_pc()?;
+        self.prepare_description(pc, Some(sdp.to_owned()), true)
+    }
+
     fn begin_offer(&mut self) -> Result<(), RtcClientError> {
         if !self.direct {
             self.ensure_frame_key()?;
         }
         let pc = self.ensure_pc()?;
-        self.prepare_description(pc, None)
+        self.prepare_description(pc, None, false)
     }
 
     fn accept_offer(&mut self, sdp: &str) -> Result<(), RtcClientError> {
@@ -631,7 +680,7 @@ impl MediaTransport for WebRtcTransport {
             return Err(RtcClientError::ParticipantBindingInvalid);
         }
         let pc = self.ensure_pc()?;
-        self.prepare_description(pc, Some(sdp.to_owned()))
+        self.prepare_description(pc, Some(sdp.to_owned()), false)
     }
 
     fn accept_answer(&mut self, sdp: &str) -> Result<(), RtcClientError> {
@@ -642,9 +691,7 @@ impl MediaTransport for WebRtcTransport {
         let state = self.state.clone();
         let remote_sdp = sdp.to_owned();
         spawn_local(async move {
-            let remote = RtcSessionDescriptionInit::new(RtcSdpType::Answer);
-            remote.set_sdp(&remote_sdp);
-            if JsFuture::from(pc.set_remote_description(&remote))
+            if JsFuture::from(apply_remote_answer(&pc, &remote_sdp))
                 .await
                 .is_ok()
             {
@@ -688,7 +735,7 @@ impl MediaTransport for WebRtcTransport {
         let description = self.local_description.take();
         Box::pin(async move {
             match description {
-                Some(description) => Ok(vec![description.await?]),
+                Some(description) => Ok(description.await?.into_iter().collect()),
                 None => Ok(Vec::new()),
             }
         })
@@ -729,6 +776,14 @@ extern "C" {
     fn attach_peer_media(pc: &RtcPeerConnection);
     #[wasm_bindgen(js_name = detachPeerMedia)]
     fn detach_peer_media(pc: &RtcPeerConnection);
+    #[wasm_bindgen(catch, js_name = updateIceServers)]
+    fn update_ice_servers(
+        pc: &RtcPeerConnection,
+        servers: &str,
+        relay: bool,
+    ) -> Result<(), JsValue>;
+    #[wasm_bindgen(js_name = applyRemoteAnswer)]
+    fn apply_remote_answer(pc: &RtcPeerConnection, sdp: &str) -> js_sys::Promise;
     #[wasm_bindgen(js_name = localDescription, catch)]
     fn local_description(
         pc: &RtcPeerConnection,

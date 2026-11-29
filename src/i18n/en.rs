@@ -4870,12 +4870,27 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("notifications.priority.mention", "Mentions");
     dict.set("notifications.priority.other", "Other notifications");
 
+    dict.set("common.loading", "Loading…");
+    dict.set("call.heading", "Call");
+    dict.set("call.phase.prepare", "Select participants");
+    dict.set("call.phase.outgoing", "Calling");
+    dict.set("call.phase.incoming", "Incoming call");
+    dict.set("call.phase.connecting", "Connecting");
+    dict.set("call.phase.active", "In call");
+    dict.set("call.phase.ended", "Call ended");
+    dict.set("call.start_direct", "Start direct call");
+    dict.set("call.start_group", "Start group call");
+    dict.set("call.recording_pending", "Recording requested");
+    dict.set("call.recording_active", "Recording");
+    dict.set("call.transcription_pending", "Transcription requested");
+    dict.set("call.transcription_active", "Transcribing");
+    dict.set("call.moderation", "Call moderation");
     dict.set("call.choose_target", "Choose a call target");
     dict.set("call.technical_details", "Call technical information");
     dict.set("call.manual_targets", "Advanced: enter call targets");
     dict.set(
         "call.choose_members",
-        "Choose group participants from this Realm",
+        "Choose participants",
     );
     dict.set("call.context_hint", "No member context available. Open the relevant conversation or enter a known target in advanced settings.");
 

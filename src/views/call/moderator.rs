@@ -119,13 +119,6 @@ pub(super) fn moderator_controls(
     widgets::stack(
         "event call-moderator-controls",
         vec![
-            widgets::line(
-                "event-head",
-                vec![
-                    widgets::plain("Moderator"),
-                    widgets::paragraph("muted", "kick / ban / end"),
-                ],
-            ),
             Box::new(end),
             rows,
         ],

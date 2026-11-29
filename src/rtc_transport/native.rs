@@ -362,6 +362,7 @@ mod tests {
 
     fn ice_config() -> arkret_sdk::IceConfig {
         arkret_sdk::IceConfig {
+            issued_at: chrono::Utc::now(),
             realm_id: arkret_sdk::RealmId::new(
                 "ak:realm:AVxu7KCm9qmiOqakDKBXUia9rbZ3NBurP875XbqG1rbs",
             )

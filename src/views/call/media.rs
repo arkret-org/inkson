@@ -290,16 +290,144 @@ pub(super) async fn peer_transport(
     base: &str,
     token: &str,
     join: &MediaJoinRequest,
-) -> Result<SharedTransport, String> {
+) -> Result<(SharedTransport, arkret_signatures::media::IceConfig), String> {
+    let ice = read_peer_ice(base, token, join).await?;
+    let transport = crate::rtc_transport::new_peer_transport(&ice, join.desired_media)
+        .map_err(media_error_label)?;
+    Ok((Rc::new(RefCell::new(transport)), ice))
+}
+
+async fn read_peer_ice(
+    base: &str,
+    token: &str,
+    join: &MediaJoinRequest,
+) -> Result<arkret_signatures::media::IceConfig, String> {
     let api = crate::transport::auth::authed_api_ready(base, token.to_owned())
         .await
         .map_err(|e| e.to_string())?;
-    let ice = crate::media::rtc::peer_ice_config(&api, join)
+    crate::media::rtc::home_ice_config(&api, join, arkret_sdk::MediaIceMode::P2p)
         .await
-        .map_err(media_error_label)?;
-    crate::rtc_transport::new_peer_transport(&ice, join.desired_media)
-        .map(|transport| Rc::new(RefCell::new(transport)))
         .map_err(media_error_label)
+}
+
+pub(super) async fn renew_sfu_credentials(
+    transport: &SharedTransport,
+    mut session: JoinedMediaSession,
+    base: &str,
+    token: &str,
+    join: &MediaJoinRequest,
+) -> Result<(), String> {
+    let mut request = join.clone();
+    request.join_context = Some(arkret_sdk::CallMediaJoinContext::Refresh(
+        arkret_sdk::CallRefreshJoinContext {
+            kind: arkret_sdk::CallRefreshJoinKind::Refresh,
+            participant_id: session.participant_id.clone(),
+        },
+    ));
+    loop {
+        let remaining = (session.participant_binding.expires_at - chrono::Utc::now())
+            .num_seconds()
+            .max(1) as u64;
+        let ice = &session.ice_config;
+        let delay = ice_delay(ice, ice.refresh_lead_seconds.max(ice.ttl_seconds / 4))
+            .min(remaining * 3 / 4)
+            .max(1);
+        crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(delay)).await;
+        if transport.borrow().state() == crate::rtc_transport::TransportState::Closed {
+            return Ok(());
+        }
+        let api = crate::transport::auth::authed_api_ready(base, token.to_owned())
+            .await
+            .map_err(|e| e.to_string())?;
+        request.verified_media_bindings = crate::media::service_route::evaluate_media_routes(
+            base,
+            &request.realm_id,
+            &request.media_service_ids,
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        let (outcome, backend_token) =
+            crate::media::rtc::exchange_focus_credentials(&api, &request)
+                .await
+                .map_err(media_error_label)?;
+        if outcome.participant_id != session.participant_id
+            || outcome.connect_url != session.connect_url
+        {
+            return Err(
+                "renewed credentials differ from the established participant or focus".into(),
+            );
+        }
+        session.ice_config =
+            crate::media::rtc::home_ice_config(&api, &request, arkret_sdk::MediaIceMode::Sfu)
+                .await
+                .map_err(media_error_label)?;
+        if transport.borrow().state() == crate::rtc_transport::TransportState::Closed {
+            return Ok(());
+        }
+        session.participant_binding = outcome.participant_binding;
+        session.backend_token = backend_token;
+        submit_call_state_participant(
+            base,
+            token,
+            &request.realm_id,
+            &request.call_id,
+            &request.actor_id,
+            &request.device_id,
+            FocusChange::Join,
+            &session,
+        )
+        .await?;
+        let refresh = transport.borrow_mut().update_sfu_credentials(&session);
+        refresh.await.map_err(media_error_label)?;
+    }
+}
+
+fn ice_delay(ice: &arkret_signatures::media::IceConfig, lead: u32) -> u64 {
+    let refresh_at =
+        ice.issued_at + chrono::Duration::seconds(i64::from(ice.ttl_seconds.saturating_sub(lead)));
+    (refresh_at - chrono::Utc::now()).num_seconds().max(0) as u64
+}
+
+pub(super) async fn renew_peer_ice(
+    transport: &SharedTransport,
+    mut ice: arkret_signatures::media::IceConfig,
+    base: &str,
+    token: &str,
+    join: &MediaJoinRequest,
+    seq: glory::prelude::Cage<u64>,
+    store: &crate::runtime::input::StateStoreHandle,
+) -> Result<(), String> {
+    loop {
+        let lead = ice.refresh_lead_seconds.max(ice.ttl_seconds / 4);
+
+        let delay = ice_delay(&ice, lead);
+        crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(delay.max(1))).await;
+        if transport.borrow().state() == crate::rtc_transport::TransportState::Closed {
+            return Ok(());
+        }
+        ice = read_peer_ice(base, token, join).await?;
+        if transport.borrow().state() == crate::rtc_transport::TransportState::Closed {
+            return Ok(());
+        }
+        transport
+            .borrow_mut()
+            .update_peer_ice(&ice)
+            .map_err(media_error_label)?;
+        super::signaling::relay_local_signals(
+            transport,
+            base,
+            token,
+            &join.realm_id,
+            &join.call_id,
+            &join.actor_id,
+            &join.device_id,
+            seq,
+            None,
+            None,
+            store,
+        )
+        .await?;
+    }
 }
 
 /// A completed handshake activates the Call. When setup fails after admission,

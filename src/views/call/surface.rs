@@ -213,34 +213,25 @@ pub(super) fn surface(
         }
     });
     let device_label = crate::views::helpers::short_protocol_id(&device);
-    let signal_context = context.clone();
-    let signal_count = label(
-        "mono call-signal-count",
-        scope.bond(move || {
-            signal_context
-                .snapshot()
-                .raw_operations
-                .iter()
-                .filter(|record| {
-                    record
-                        .payload
-                        .get("kind")
-                        .and_then(serde_json::Value::as_str)
-                        .is_some_and(|kind| kind.starts_with("ak.call."))
-                })
-                .count()
-                .to_string()
-        }),
-    );
+    let phase_label = scope.bond({
+        let context = context.clone();
+        move || {
+            context.locale.get();
+            crate::i18n::tr(match state.stage.get() {
+                CallStage::Idle => "call.phase.prepare",
+                CallStage::OutgoingRinging => "call.phase.outgoing",
+                CallStage::IncomingRinging => "call.phase.incoming",
+                CallStage::Connecting => "call.phase.connecting",
+                CallStage::Active => "call.phase.active",
+                CallStage::Ended => "call.phase.ended",
+            })
+        }
+    });
     let header = block(
-        "event-head",
+        "event-head call-heading",
         vec![
-            widgets::plain("Calls"),
-            label(
-                "badge call-stage",
-                scope.bond(move || state.stage.get().as_str().to_owned()),
-            ),
-            signal_count,
+            label("call-heading-label", context.translated(scope, "call.heading")),
+            label("badge call-stage", phase_label),
         ],
     );
     let identity = block(
@@ -343,13 +334,13 @@ pub(super) fn surface(
                                 ),
                                 callbacks.button(
                                     "call-start-voice-button",
-                                    "Start 1:1 call",
+                                    context.translated(scope, "call.start_direct"),
                                     can_voice,
                                     false,
                                 ),
                                 callbacks.button(
                                     "call-start-group-button",
-                                    "Start group call",
+                                    context.translated(scope, "call.start_group"),
                                     can_group,
                                     false,
                                 ),
@@ -362,7 +353,6 @@ pub(super) fn surface(
                 "event call-outgoing-banner",
                 vec![
                     label("event-head", "Calling"),
-                    label("mono", state.peer_input),
                     callbacks.button("call-cancel-button", "Cancel", true, true),
                 ],
             ),
@@ -370,7 +360,6 @@ pub(super) fn surface(
                 "event call-incoming-banner",
                 vec![
                     label("event-head", "Incoming call"),
-                    label("mono", state.peer_input),
                     media_consent(scope, state, decryption),
                     block(
                         "actions",
@@ -392,7 +381,6 @@ pub(super) fn surface(
                 "event call-connecting-panel",
                 vec![
                     label("event-head", "Connecting"),
-                    label("badge badge-info", "SDP / ICE"),
                 ],
             ),
             CallStage::Active => {
@@ -465,50 +453,35 @@ pub(super) fn surface(
                         widgets::empty()
                     }
                 });
+                let mut moderation = Some(super::moderator::moderator_controls(
+                    scope, context.clone(), state.active_realm, state.active_call_id,
+                    state.participants, state.call_seq,
+                ));
+                let moderator: View = Box::new(
+                    sapid::collapsible(format!("call-moderation-{}", scope.id().slot()))
+                        .unstyled()
+                        .class("call-moderation")
+                        .label(context.translated(scope, "call.moderation"))
+                        .default_open(false)
+                        .content(move || moderation.take().unwrap_or_else(widgets::empty)),
+                );
                 block(
                     "event call-active-panel",
                     vec![
-                        block(
-                            "event-head",
-                            vec![
-                                label("", "In call"),
-                                label("badge green", "active"),
-                                label(
-                                    "badge call-mic-status",
-                                    scope.bond(move || {
-                                        if state.mic_muted.get() {
-                                            "mic muted"
-                                        } else {
-                                            "mic live"
-                                        }
-                                        .to_owned()
-                                    }),
-                                ),
-                                label(
-                                    "badge call-screen-status",
-                                    scope.bond(move || {
-                                        if state.screen_sharing.get() {
-                                            "screen sharing"
-                                        } else {
-                                            "screen off"
-                                        }
-                                        .to_owned()
-                                    }),
-                                ),
-                                label(
-                                    "badge call-recording-status",
-                                    scope.bond(move || {
-                                        format!("rec: {}", state.recording.get().as_data_state())
-                                    }),
-                                ),
-                                label(
-                                    "badge call-transcription-status",
-                                    scope.bond(move || {
-                                        format!("tx: {}", state.transcription.get().as_data_state())
-                                    }),
-                                ),
-                            ],
-                        ),
+                        widgets::reactive_distinct(state.recording, |_, recording| {
+                            match recording {
+                                RecordingState::Off => widgets::empty(),
+                                RecordingState::Pending => label("badge call-recording-status", crate::i18n::tr("call.recording_pending")),
+                                RecordingState::Recording => label("badge call-recording-status", crate::i18n::tr("call.recording_active")),
+                            }
+                        }),
+                        widgets::reactive_distinct(state.transcription, |_, transcription| {
+                            match transcription {
+                                TranscriptionState::Off => widgets::empty(),
+                                TranscriptionState::Pending => label("badge call-transcription-status", crate::i18n::tr("call.transcription_pending")),
+                                TranscriptionState::Transcribing => label("badge call-transcription-status", crate::i18n::tr("call.transcription_active")),
+                            }
+                        }),
                         grid,
                         block(
                             "actions call-controls",
@@ -582,14 +555,7 @@ pub(super) fn surface(
                             ],
                         ),
                         capture,
-                        super::moderator::moderator_controls(
-                            scope,
-                            context,
-                            state.active_realm,
-                            state.active_call_id,
-                            state.participants,
-                            state.call_seq,
-                        ),
+                        moderator,
                     ],
                 )
             }
@@ -603,7 +569,7 @@ pub(super) fn surface(
         }
     });
     let status = widgets::reactive(state.status, |_, value| {
-        if value.is_empty() {
+        if value.is_empty() || value == "connected" {
             widgets::empty()
         } else {
             Box::new(
@@ -633,8 +599,8 @@ pub(super) fn surface(
             vec![
                 header,
                 call_target,
-                phase,
                 block("call-remote-media", vec![]),
+                phase,
                 status,
                 error,
                 identity,

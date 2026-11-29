@@ -35,7 +35,7 @@ pub(super) async fn relay_local_signals(
             call_seq.revise(|value| *value = next_value);
         };
         let signal = match signal {
-            LocalSignal::Offer { sdp } => {
+            LocalSignal::Offer { sdp, ice_restart } => {
                 let offer = arkret_sdk::SessionDescription {
                     sdp_type: arkret_sdk::SessionDescriptionType::Offer,
                     sdp,
@@ -48,15 +48,19 @@ pub(super) async fn relay_local_signals(
                     })
                 } else {
                     arkret_sdk::CallSignalData::Renegotiate(arkret_sdk::CallRenegotiateSignalData {
-                        reason: arkret_sdk::RenegotiationReason::AddTrack,
-                        ice_restart: false,
+                        reason: if ice_restart {
+                            arkret_sdk::RenegotiationReason::IceRestart
+                        } else {
+                            arkret_sdk::RenegotiationReason::AddTrack
+                        },
+                        ice_restart,
                         offer: Some(offer),
                         answer: None,
                         media: None,
                     })
                 }
             }
-            LocalSignal::Answer { sdp } => {
+            LocalSignal::Answer { sdp, ice_restart } => {
                 let answer = arkret_sdk::SessionDescription {
                     sdp_type: arkret_sdk::SessionDescriptionType::Answer,
                     sdp,
@@ -70,8 +74,12 @@ pub(super) async fn relay_local_signals(
                     }
                     None => arkret_sdk::CallSignalData::Renegotiate(
                         arkret_sdk::CallRenegotiateSignalData {
-                            reason: arkret_sdk::RenegotiationReason::AddTrack,
-                            ice_restart: false,
+                            reason: if ice_restart {
+                                arkret_sdk::RenegotiationReason::IceRestart
+                            } else {
+                                arkret_sdk::RenegotiationReason::AddTrack
+                            },
+                            ice_restart,
                             offer: None,
                             answer: Some(answer),
                             media: None,
@@ -212,17 +220,18 @@ pub(super) fn apply_inbox_items(
             arkret_sdk::CallSignalData::Renegotiate(data) => {
                 if let Some(offer) = &data.offer {
                     if let Some(t) = transport.get() {
-                        match t.borrow_mut().accept_offer(&offer.sdp) {
+                        let answer = if data.ice_restart {
+                            t.borrow_mut().answer_ice_restart(&offer.sdp)
+                        } else {
+                            t.borrow_mut().accept_offer(&offer.sdp)
+                        };
+                        match answer {
                             Ok(()) => {
                                 relay_after = true;
-                                {
-                                    let next_value = CallStage::Connecting;
-                                    stage.revise(|value| *value = next_value);
-                                };
-                                {
-                                    let next_value = "applying remote offer".to_owned();
-                                    status.revise(|value| *value = next_value);
-                                };
+                                if stage.get() != CallStage::Active {
+                                    stage.revise(|value| *value = CallStage::Connecting);
+                                    status.revise(|value| *value = "applying remote offer".to_owned());
+                                }
                             }
                             Err(err) => {
                                 let next_value = media_error_label(err);

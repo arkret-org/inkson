@@ -4164,10 +4164,25 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("notifications.priority.mention", "提及我");
     dict.set("notifications.priority.other", "其他通知");
 
+    dict.set("common.loading", "加载中…");
+    dict.set("call.heading", "通话");
+    dict.set("call.phase.prepare", "选择参与者");
+    dict.set("call.phase.outgoing", "正在呼叫");
+    dict.set("call.phase.incoming", "来电");
+    dict.set("call.phase.connecting", "正在连接");
+    dict.set("call.phase.active", "通话中");
+    dict.set("call.phase.ended", "通话已结束");
+    dict.set("call.start_direct", "发起一对一通话");
+    dict.set("call.start_group", "发起群组通话");
+    dict.set("call.recording_pending", "等待录制确认");
+    dict.set("call.recording_active", "录制中");
+    dict.set("call.transcription_pending", "等待转写确认");
+    dict.set("call.transcription_active", "转写中");
+    dict.set("call.moderation", "通话管理");
     dict.set("call.choose_target", "选择通话对象");
     dict.set("call.technical_details", "通话技术信息");
     dict.set("call.manual_targets", "高级：手动指定通话对象");
-    dict.set("call.choose_members", "从当前 Realm 选择群组参与者");
+    dict.set("call.choose_members", "选择参与者");
     dict.set(
         "call.context_hint",
         "尚无可用成员上下文。可先打开对应讨论，或在高级设置中填写已知对象。",

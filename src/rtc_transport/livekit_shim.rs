@@ -57,6 +57,14 @@ extern "C" {
     pub fn reconcile(handle: &str, identities: &js_sys::Array, cb: &JsValue)
     -> Result<(), JsValue>;
 
+    #[wasm_bindgen(js_name = arkretLivekitRefreshCredentials, catch)]
+    pub fn refresh_credentials(
+        handle: &str,
+        token: &str,
+        servers: &str,
+        relay: bool,
+    ) -> Result<js_sys::Promise, JsValue>;
+
     /// `room.disconnect()`.
     #[wasm_bindgen(js_name = arkretLivekitLeave, catch)]
     pub fn leave(handle: &str) -> Result<js_sys::Promise, JsValue>;

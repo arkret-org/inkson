@@ -54,7 +54,10 @@ export async function arkretLivekitJoin(connectUrl, token, opts) {
   // Real connect to the SFU. Throws (rejects) on failure — Rust maps that to
   // a fail-closed transport error rather than a fake Connected state.
   try {
-    await room.connect(connectUrl, token, { autoSubscribe: false });
+    await room.connect(connectUrl, token, {
+      autoSubscribe: false,
+      rtcConfig: { iceServers: opts.iceServers, iceTransportPolicy: opts.iceTransportPolicy },
+    });
   } catch (error) {
     worker.terminate();
     throw error;
@@ -232,4 +235,16 @@ export async function arkretLivekitLeave(handle) {
     }
     entry.worker.terminate();
   }
+}
+
+export async function arkretLivekitRefreshCredentials(handle, token, servers, relay) {
+  const entry = rooms.get(String(handle));
+  if (!entry?.room.engine?.pcManager) throw new Error("RTC session is closed");
+  const engine = entry.room.engine;
+  const config = { ...engine.rtcConfig, iceServers: JSON.parse(servers), iceTransportPolicy: relay ? "relay" : "all" };
+  engine.rtcConfig = config;
+  engine.client.onTokenRefresh(token);
+  // Preserve LiveKit's insertable-streams and transport options on the live PCs.
+  engine.pcManager.updateConfiguration(engine.makeRTCConfiguration(engine.latestJoinResponse), false);
+  await engine.pcManager.triggerIceRestart();
 }

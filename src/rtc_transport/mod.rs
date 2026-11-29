@@ -38,9 +38,11 @@ pub struct RemoteParticipant {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LocalSignal {
     Offer {
+        ice_restart: bool,
         sdp: String,
     },
     Answer {
+        ice_restart: bool,
         sdp: String,
     },
     Candidate {
@@ -161,8 +163,26 @@ pub trait MediaTransport {
     // alongside gathered ICE candidates. Both backends use the same model
     // so the call controller's relay loop is platform-agnostic.
 
-    /// Begin creating the SDP offer for a 1:1 call. The offer (and any
-    /// gathered candidates) surface via [`Self::drain_local_signals`].
+    /// Install the refreshed issuer token and renegotiate with fresh home TURN credentials.
+    fn update_sfu_credentials(
+        &mut self,
+        _session: &JoinedMediaSession,
+    ) -> futures_util::future::LocalBoxFuture<'static, Result<(), RtcClientError>> {
+        Box::pin(async { Err(RtcClientError::FocusUnavailableForClient) })
+    }
+
+    fn update_peer_ice(
+        &mut self,
+        _ice: &arkret_signatures::media::IceConfig,
+    ) -> Result<(), RtcClientError> {
+        Err(RtcClientError::FocusUnavailableForClient)
+    }
+
+    fn answer_ice_restart(&mut self, sdp: &str) -> Result<(), RtcClientError> {
+        self.accept_offer(sdp)
+    }
+
+    /// Generate the initial SDP offer and expose it through the local signal queue.
     fn begin_offer(&mut self) -> Result<(), RtcClientError>;
 
     /// Apply the peer's SDP offer and begin producing the answer. The
