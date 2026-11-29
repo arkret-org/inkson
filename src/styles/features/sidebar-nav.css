@@ -958,7 +958,7 @@
 .shell.app.workspace-shell,
 .shell.app.workspace-shell.sidebar-collapsed {
   position: relative;
-  --sidebar-w: 64px;
+  --sidebar-w: 56px;
   grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   height: 100dvh;
@@ -975,10 +975,10 @@
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  width: 64px;
+  width: var(--sidebar-w);
   min-width: 0;
   height: 100%;
-  padding: 12px 8px;
+  padding: 12px 4px;
   overflow: visible;
   border-inline-end: 1px solid var(--border);
   background: var(--nav-bg);
