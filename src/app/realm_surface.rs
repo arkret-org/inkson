@@ -126,7 +126,7 @@ pub(crate) fn resolve_realm_surface(
 }
 
 pub(crate) fn route_uses_realm_context(route: &Route) -> bool {
-    matches!(
+    matches!(route, Route::Call { realm_id, .. } if !realm_id.is_empty()) || matches!(
         route,
         Route::Realm { .. }
             | Route::ChatThread { .. } | Route::Chat { .. }

@@ -482,6 +482,7 @@ impl Route {
     /// Extract realm_id from routes that carry a Realm context.
     pub fn realm_id(&self) -> Option<&str> {
         match self {
+            Route::Call { realm_id, .. } if !realm_id.is_empty() => Some(realm_id),
             Route::Realm { realm_id }
             | Route::ChatThread { realm_id, .. }
             | Route::Chat { realm_id, .. }

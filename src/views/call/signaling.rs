@@ -16,9 +16,12 @@ pub(super) async fn relay_local_signals(
     actor: &str,
     device: &str,
     call_seq: Cage<u64>,
-    initial_invite_media: Option<arkret_sdk::CallMediaSelection>,
+    initial_invite: Option<(
+        arkret_sdk::CallMediaSelection,
+        &std::collections::BTreeSet<arkret_sdk::AccountId>,
+    )>,
     state_store: &crate::runtime::input::StateStoreHandle,
-) {
+) -> std::result::Result<(), String> {
     let signals = transport.borrow_mut().drain_local_signals();
     for signal in signals {
         if !call_seq.is_alive() {
@@ -35,7 +38,7 @@ pub(super) async fn relay_local_signals(
                     sdp_type: arkret_sdk::SessionDescriptionType::Offer,
                     sdp,
                 };
-                if let Some(media) = initial_invite_media.clone() {
+                if let Some(media) = initial_invite.as_ref().map(|(media, _)| media.clone()) {
                     arkret_sdk::CallSignalData::Invite(arkret_sdk::CallInviteSignalData {
                         lifetime_ms: 60_000,
                         offer,
@@ -75,7 +78,7 @@ pub(super) async fn relay_local_signals(
                 }],
             }),
         };
-        let _ = emit_signal(
+        let result = emit_targeted_signal(
             base,
             api_token,
             realm_id,
@@ -84,10 +87,13 @@ pub(super) async fn relay_local_signals(
             device,
             sequence,
             signal,
+            initial_invite.as_ref().map(|(_, recipients)| *recipients),
             state_store,
         )
         .await;
+        result?;
     }
+    Ok(())
 }
 
 /// Apply a batch of inbound `ak.call.signal` items (the receive side) to the
@@ -287,7 +293,7 @@ pub(super) fn apply_inbox_items(
 
     if relay_after && let Some(t) = transport.get() {
         dispatch_signal_work(async move {
-            relay_local_signals(
+            if let Err(error) = relay_local_signals(
                 &t,
                 &base,
                 &token.get(),
@@ -299,7 +305,10 @@ pub(super) fn apply_inbox_items(
                 None,
                 &relay_store,
             )
-            .await;
+            .await
+            {
+                last_error.revise(|value| *value = error);
+            }
         });
     } else {
         // Keep `call_seq` mutable-captured even when no relay fires, so the
@@ -416,6 +425,34 @@ pub(super) async fn emit_signal(
     signal: arkret_sdk::CallSignalData,
     state_store: &crate::runtime::input::StateStoreHandle,
 ) -> std::result::Result<(), String> {
+    emit_targeted_signal(
+        base,
+        api_token,
+        realm_id,
+        call_id,
+        actor,
+        device,
+        sequence,
+        signal,
+        None,
+        state_store,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn emit_targeted_signal(
+    base: &str,
+    api_token: &str,
+    realm_id: &str,
+    call_id: &str,
+    actor: &str,
+    device: &str,
+    sequence: u64,
+    signal: arkret_sdk::CallSignalData,
+    recipients: Option<&std::collections::BTreeSet<arkret_sdk::AccountId>>,
+    state_store: &crate::runtime::input::StateStoreHandle,
+) -> std::result::Result<(), String> {
     let account = crate::presentation::require_current_context()
         .map_err(|error| error.to_string())?
         .active_account
@@ -454,6 +491,9 @@ pub(super) async fn emit_signal(
         ) {
             sub.send_call_invitation(
                 scope_ref,
+                recipients.ok_or_else(|| {
+                    anyhow::anyhow!("call invitation requires selected recipients")
+                })?,
                 &authority,
                 &device,
                 &material,

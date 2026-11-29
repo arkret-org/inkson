@@ -121,7 +121,7 @@ fn field(
     if key == "peer" {
         field = field.description(scope.bond(move || {
             if value.get().is_empty() {
-                "ak:did_core:web:bob.example".to_owned()
+                "Enter the complete account identity, including its Station.".to_owned()
             } else {
                 String::new()
             }
@@ -199,7 +199,11 @@ pub(super) fn surface(
                     .filter(|title| !title.trim().is_empty())
                     .unwrap_or_else(|| crate::views::helpers::short_protocol_id(&realm))
             } else {
-                crate::views::helpers::actor_display_label(store, &peer)
+                crate::mls_api_helpers::account_id_from_selector(&peer)
+                    .map(|account| {
+                        crate::views::member_display::account_display_label(store, &account)
+                    })
+                    .unwrap_or_else(|| crate::views::helpers::short_protocol_id(&peer))
             }
         });
         if title.is_empty() {
@@ -277,7 +281,11 @@ pub(super) fn surface(
             CallStage::Idle => {
                 let can_voice = scope.bond(move || {
                     !state.active_realm.get().trim().is_empty()
-                        && !state.peer_input.get().trim().is_empty()
+                        && super::projection::one_to_one_target(
+                            &state.peer_input.get(),
+                            &state.group_input.get(),
+                        )
+                        .is_some()
                         && (!decryption.get() || state.media_plaintext_confirmed.get())
                 });
                 let can_group = scope.bond(move || {
@@ -630,35 +638,19 @@ pub(super) fn surface(
 fn call_targets(scope: &Scope, context: Rc<InksonContext>, state: CallSurface) -> View {
     let source_context = context.clone();
     let source = scope.bond(move || {
-        (
-            state.active_realm.get(),
-            source_context.state_revision.get(),
-        )
+        let _ = source_context.state_revision.get();
+        let realm = state.active_realm.get();
+        let own = source_context
+            .active_account
+            .get()
+            .map(|account| account.authority);
+        source_context
+            .state_store
+            .read(|store| super::projection::call_member_choices(store, &realm, own.as_ref()))
     });
-    widgets::reactive_distinct(source, move |scope, (realm, _)| {
-        let rows = context.state_store.read(|store| {
-            let snapshot = store.load();
-            crate::views::member_display::realm_member_roster(
-                snapshot.realm_tree_projections.get(&realm),
-            )
-        });
-        let own = context
-            .principal_id
-            .get_untracked()
-            .map(|id| id.to_string())
-            .unwrap_or_default();
+    widgets::reactive_distinct(source, move |scope, choices_for_realm| {
         let mut choices = Vec::new();
-        for row in rows
-            .into_iter()
-            .filter(|row| row.membership == Some(arkret_sdk::sync::MemberRosterMembership::Join))
-        {
-            let peer = row.actor_id.signing_principal_id().to_string();
-            if peer == own {
-                continue;
-            }
-            let name = context.state_store.read(|store| {
-                crate::views::member_display::resolve_member_display(store, &realm, &row).label
-            });
+        for (peer, name) in choices_for_realm {
             let selected = peer.clone();
             choices.push(Box::new(
                 sapid::checkbox()

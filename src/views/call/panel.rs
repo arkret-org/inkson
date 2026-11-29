@@ -200,13 +200,25 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
             };
 
             let peers: Vec<String> = match mode {
-                CallStartMode::P2p => vec![peer_input.get().trim().to_owned()]
-                    .into_iter()
-                    .filter(|p| !p.is_empty())
-                    .collect(),
+                CallStartMode::P2p => {
+                    super::projection::one_to_one_target(&peer_input.get(), &group_input.get())
+                        .into_iter()
+                        .collect()
+                }
                 CallStartMode::Sfu => participant_list_from_input(&group_input.get()),
             };
 
+            let local = arkret_sdk::ActorId::account(account.authority.clone()).to_string();
+            let holders: Option<std::collections::BTreeSet<_>> = peers
+                .iter()
+                .map(|peer| crate::mls_api_helpers::account_id_from_selector(peer))
+                .collect();
+            let Some(holders) =
+                holders.filter(|ids| !ids.is_empty() && !ids.contains(&account.authority))
+            else {
+                last_error.revise(|value| *value = "Select a different participant with a complete account identity including its Station".to_owned());
+                return;
+            };
             let existing_call = active_call_id.get();
             let call_create_operation = if existing_call.is_empty() {
                 let payload = arkret_sdk::CallCreatePayload {
@@ -236,6 +248,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                 // genesis must be ACCEPTED before anything — participant state,
                 // the media plane, signaling — can name this Call. Its id comes
                 // from the receipt, never from a draft.
+                let fresh_call = call_create_operation.is_some();
                 let call = match call_create_operation {
                     Some(operation) => {
                         let accepted = with_event_submitter(
@@ -306,7 +319,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                     let next_value = 0;
                     call_seq.revise(|value| *value = next_value);
                 };
-                let roster = match build_roster(&actor, &peers, &known_actor_devices) {
+                let roster = match build_roster(&local, &peers, &known_actor_devices) {
                     Ok(roster) => roster,
                     Err(error) => {
                         {
@@ -373,16 +386,20 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                 } else {
                     DesiredMedia::audio_only()
                 };
-                let restored = state_store.read(|store| {
-                    super::projection::accepted_refresh_context(
-                        store,
-                        &account.authority,
-                        &account.device_id,
-                        &realm_id,
-                        &call,
-                        &focus_id,
-                    )
-                });
+                let restored = if fresh_call {
+                    Ok(None)
+                } else {
+                    state_store.read(|store| {
+                        super::projection::accepted_refresh_context(
+                            store,
+                            &account.authority,
+                            &account.device_id,
+                            &realm_id,
+                            &call,
+                            &focus_id,
+                        )
+                    })
+                };
                 let join_context = match restored {
                     Ok(Some(context)) => context,
                     Ok(None) => match crate::media::rtc::voluntary_join_context(
@@ -569,7 +586,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                     };
                                     return;
                                 }
-                                relay_local_signals(
+                                if let Err(error) = relay_local_signals(
                                     &shared,
                                     &base,
                                     &api_token,
@@ -578,14 +595,22 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                     &actor,
                                     &device,
                                     call_seq,
-                                    Some(arkret_sdk::CallMediaSelection {
-                                        audio: true,
-                                        video: want_video,
-                                        screen: Some(false),
-                                    }),
+                                    Some((
+                                        arkret_sdk::CallMediaSelection {
+                                            audio: true,
+                                            video: want_video,
+                                            screen: Some(false),
+                                        },
+                                        &holders,
+                                    )),
                                     &signal_store,
                                 )
-                                .await;
+                                .await
+                                {
+                                    last_error.revise(|value| *value = error);
+                                    stage.revise(|value| *value = CallStage::Ended);
+                                    return;
+                                }
                                 {
                                     let next_value = CallStage::Connecting;
                                     stage.revise(|value| *value = next_value);

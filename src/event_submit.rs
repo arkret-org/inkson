@@ -4335,10 +4335,11 @@ impl EventSubmitter {
         guard()
     }
 
-    /// Submit an independent exact invitation to each current known holder.
+    /// Submit only to the explicitly selected current holder accounts.
     pub async fn send_call_invitation(
         &self,
         scope_ref: arkret_sdk::ScopeRef,
+        recipients: &std::collections::BTreeSet<arkret_sdk::AccountId>,
         authority: &arkret_sdk::AccountId,
         device: &arkret_sdk::DeviceId,
         material: &crate::signal::SignalKeyMaterial,
@@ -4350,13 +4351,13 @@ impl EventSubmitter {
                 store.complete_joined_member_hint_for_realm(scope_ref.realm_id().as_str())
             })?
             .ok_or_else(|| anyhow::anyhow!("complete holder membership is unavailable"))?;
-        for actor in holders {
-            let Some(holder) = actor.as_account_id() else {
-                continue;
-            };
-            if holder == authority {
-                continue;
-            }
+        anyhow::ensure!(
+            !recipients.is_empty() && recipients.iter().all(|holder| {
+                holder != authority && holders.contains(&arkret_sdk::ActorId::account(holder.clone()))
+            }),
+            "Select current Realm members other than the calling account"
+        );
+        for holder in recipients {
             let request = self
                 .prepare_call_invitation(
                     scope_ref.clone(),

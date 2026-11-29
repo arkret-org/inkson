@@ -536,9 +536,7 @@ fn shell(
                             peer: context.state_store.read(|store| {
                                 store
                                     .direct_conversation_peer(&realm)
-                                    .map(|peer| {
-                                        peer.contact_actor_id().signing_principal_id().to_string()
-                                    })
+                                    .map(|peer| peer.contact_actor_id().to_string())
                                     .unwrap_or_default()
                             }),
                             realm_id: realm.clone(),

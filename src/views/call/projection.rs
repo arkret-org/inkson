@@ -111,6 +111,54 @@ pub(super) fn media_service_decrypts_enabled(
         .unwrap_or(false)
 }
 
+pub(super) fn call_member_choices(
+    store: &crate::state::LocalStateStore,
+    realm: &str,
+    own: Option<&arkret_sdk::AccountId>,
+) -> Vec<(String, String)> {
+    let snapshot = store.load();
+    let rows = crate::views::member_display::realm_member_roster(
+        snapshot.realm_tree_projections.get(realm),
+    );
+    let joined = store
+        .complete_joined_member_hint_for_realm(realm)
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| {
+            crate::state::realm_membership::admission_joined_members_for_realm(store, realm)
+                .iter()
+                .filter_map(|id| serde_json::from_str(id).ok())
+                .collect()
+        });
+    let rows: BTreeMap<_, _> = rows.iter().map(|row| (&row.actor_id, row)).collect();
+    joined
+        .into_iter()
+        .filter_map(|actor| {
+            let account = actor.as_account_id()?;
+            if own == Some(account) {
+                return None;
+            }
+            let label = rows
+                .get(&actor)
+                .map(|row| {
+                    crate::views::member_display::resolve_member_display(store, realm, row).label
+                })
+                .unwrap_or_else(|| {
+                    crate::views::member_display::account_display_label(store, account)
+                });
+            Some((actor.to_string(), label))
+        })
+        .collect()
+}
+
+pub(super) fn one_to_one_target(peer: &str, group: &str) -> Option<String> {
+    match participant_list_from_input(group).as_slice() {
+        [] if !peer.trim().is_empty() => Some(peer.trim().to_owned()),
+        [selected] => Some(selected.clone()),
+        _ => None,
+    }
+}
+
 pub(super) fn participant_list_from_input(input: &str) -> Vec<String> {
     if let Ok(actors) = serde_json::from_str::<Vec<arkret_sdk::ActorId>>(input) {
         return actors
@@ -391,6 +439,40 @@ mod tests {
                 &BTreeMap::new()
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn dialer_selects_exact_accounts_from_current_without_display_rows() {
+        let realm = "ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19";
+        let local = crate::test_support::authority("ak:did_core:web:alice.example");
+        let remote = arkret_sdk::AccountId::new(
+            local.principal_id.clone(),
+            "ak:did_core:web:remote.example".parse().unwrap(),
+        );
+        let remote_actor = arkret_sdk::ActorId::account(remote);
+        let mut store = crate::state::isolated_store_for_tests("dialer-member-current");
+        crate::test_support::install_complete_joined_members(
+            &mut store,
+            realm,
+            vec![
+                arkret_sdk::ActorId::account(local.clone()),
+                remote_actor.clone(),
+            ],
+        );
+        let choices = call_member_choices(&store, realm, Some(&local));
+        assert_eq!(choices.len(), 1);
+        assert_eq!(choices[0].0, remote_actor.to_string());
+        assert_eq!(
+            one_to_one_target("", &choices[0].0),
+            Some(remote_actor.to_string())
+        );
+        assert!(
+            one_to_one_target(
+                "",
+                &format!("{}\n{}", choices[0].0, arkret_sdk::ActorId::account(local))
+            )
+            .is_none()
         );
     }
 
