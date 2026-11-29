@@ -204,12 +204,30 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("realm.review.submit", "提交已批准的候选");
     dict.set("realm.review.sign_in", "请先登录，再查看审批请求。");
     dict.set("realm.review.checking", "正在核对候选变更和审批状态…");
-    dict.set("realm.review.submitted", "候选变更已提交：{event}／{commit}");
-    dict.set("realm.review.outcome", "审批状态：{status}。变更仅在提交被接纳后生效。");
-    dict.set("realm.review.unavailable", "请求被拒绝或无法核验。请保留原请求并刷新状态。");
-    dict.set("realm.review.invalid_account", "请输入有效的智能体账号和 Station。");
-    dict.set("realm.review.invalid_request", "请粘贴当前 Realm 的完整审批请求。");
-    dict.set("realm.review.invalid_generation", "根密钥代数必须是非负整数。");
+    dict.set(
+        "realm.review.submitted",
+        "候选变更已提交：{event}／{commit}",
+    );
+    dict.set(
+        "realm.review.outcome",
+        "审批状态：{status}。变更仅在提交被接纳后生效。",
+    );
+    dict.set(
+        "realm.review.unavailable",
+        "请求被拒绝或无法核验。请保留原请求并刷新状态。",
+    );
+    dict.set(
+        "realm.review.invalid_account",
+        "请输入有效的智能体账号和 Station。",
+    );
+    dict.set(
+        "realm.review.invalid_request",
+        "请粘贴当前 Realm 的完整审批请求。",
+    );
+    dict.set(
+        "realm.review.invalid_generation",
+        "根密钥代数必须是非负整数。",
+    );
     dict.set("realm.review.pending", "等待审批");
     dict.set("realm.review.approved", "已批准");
     dict.set("realm.review.rejected", "已拒绝");
@@ -313,13 +331,43 @@ pub fn chinese_translations() -> TranslationDict {
         "无法读取空间状态，请刷新重试。",
     );
     dict.set("kanban.ui.card_pages", "卡片分页");
-    dict.set("kanban.ui.card_title", "卡片标题");
-    dict.set("kanban.editor.choose_markdown", "编辑 Markdown");
-    dict.set("kanban.editor.choose_rich", "富文本");
+    dict.set("kanban.editor.formatting", "Markdown 格式");
+    dict.set("kanban.editor.bold", "加粗");
+    dict.set("kanban.editor.italic", "斜体");
+    dict.set("kanban.editor.strikethrough", "删除线");
+    dict.set("kanban.editor.inline_code", "行内代码");
+    dict.set("kanban.editor.undo", "撤销");
+    dict.set("kanban.editor.redo", "重做");
+    dict.set("kanban.editor.insert_markdown", "插入 Markdown");
+    dict.set("kanban.editor.insert", "插入");
+    dict.set("kanban.editor.heading_1", "一级标题");
+    dict.set("kanban.editor.heading_2", "二级标题");
+    dict.set("kanban.editor.heading_3", "三级标题");
+    dict.set("kanban.editor.paragraph", "正文");
+    dict.set("kanban.editor.quote", "引用");
+    dict.set("kanban.editor.bullet_list", "无序列表");
+    dict.set("kanban.editor.numbered_list", "有序列表");
+    dict.set("kanban.editor.task_list", "任务列表");
+    dict.set("kanban.editor.table", "表格");
+    dict.set("kanban.editor.code_block", "代码块");
+    dict.set("kanban.editor.horizontal_rule", "分隔线");
+    dict.set("kanban.editor.link", "链接");
+    dict.set("kanban.editor.image", "图片");
+    dict.set("kanban.editor.indent", "增加缩进");
+    dict.set("kanban.editor.outdent", "减少缩进");
+    dict.set("kanban.editor.insert_link", "插入链接");
+    dict.set("kanban.editor.insert_image", "插入图片");
+    dict.set("kanban.editor.url", "网址");
     dict.set(
-        "kanban.editor.native_rich_unavailable",
-        "当前桌面版暂不支持富文本编辑，可选择 Markdown 编辑。",
+        "kanban.editor.source_changed",
+        "内容已更改，请重新打开插入窗口。",
     );
+    dict.set("kanban.editor.source", "源码");
+    dict.set("kanban.editor.live", "实时预览");
+    dict.set("kanban.editor.preview", "预览");
+    dict.set("kanban.editor.placeholder", "使用 Markdown 编写…");
+    dict.set("kanban.editor.upload_image", "上传图片");
+    dict.set("kanban.ui.card_title", "卡片标题");
     dict.set(
         "kanban.ui.choose_a_date_for_this_card",
         "为此卡片选择日期。",
@@ -592,7 +640,10 @@ pub fn chinese_translations() -> TranslationDict {
     // F-CHAT-DEAD-UI-1: discussion settings panel copy synced with the en dict.
     dict.set("chat.settings.mute_notifications", "静音通知");
     dict.set("chat.settings.read_receipts", "已读回执");
-    dict.set("chat.settings.show_others_read_receipts", "显示他人的已读回执");
+    dict.set(
+        "chat.settings.show_others_read_receipts",
+        "显示他人的已读回执",
+    );
     dict.set("realm_admin.no_members_loaded", "还没有成员。");
     dict.set(
         "realm_admin.members_empty_hint",
@@ -1575,7 +1626,10 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("chat.move", "移动聊天");
     dict.set("chat.chats", "聊天");
     dict.set("chat.no_chats", "暂无聊天");
-    dict.set("chat.personal_order", "拖动排列你的侧栏聊天。顺序保存在当前设备。");
+    dict.set(
+        "chat.personal_order",
+        "拖动排列你的侧栏聊天。顺序保存在当前设备。",
+    );
     dict.set("chat.new_chat", "新建聊天");
     dict.set("chat.label.title", "标题");
     dict.set("chat.label.summary", "概述");
@@ -4101,8 +4155,14 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("agent_runtime.approve", "批准");
     dict.set("manage.realms_title", "管理 Realm");
     dict.set("manage.realms_start_title", "新建或加入 Realm");
-    dict.set("manage.realms_start_hint", "创建自己的共享工作空间，或通过邀请加入已有的空间。");
-    dict.set("manage.realms_create_hint", "在同一个空间中协作管理看板、聊天和成员。");
+    dict.set(
+        "manage.realms_start_hint",
+        "创建自己的共享工作空间，或通过邀请加入已有的空间。",
+    );
+    dict.set(
+        "manage.realms_create_hint",
+        "在同一个空间中协作管理看板、聊天和成员。",
+    );
     dict.set("manage.realms_collection", "我的 Realm");
     dict.set("manage.principal_control_button", "PCR");
     dict.set(

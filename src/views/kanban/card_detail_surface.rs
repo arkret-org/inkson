@@ -1006,7 +1006,9 @@ fn detail_contents(scope: &Scope, detail: Detail, card: KanbanCard) -> View {
             scope.bond(move || {
                 let editing = c.editing_card_detail.get();
                 let kind = c.card_edit_scope.get();
-                let card = if editing && matches!(kind, CardEditScope::Summary | CardEditScope::Metadata) {
+                let card = if editing
+                    && matches!(kind, CardEditScope::Summary | CardEditScope::Metadata)
+                {
                     None
                 } else {
                     displayed.get()
@@ -1022,10 +1024,24 @@ fn detail_contents(scope: &Scope, detail: Detail, card: KanbanCard) -> View {
                         return stack(
                             "workflow-form card-detail-summary-editor",
                             vec![
-                                field(scope, detail.app.clone(), "card-detail-summary-input", "kanban.ui.summary",
-                                    c.card_edit_description, true, true, move |next| c.card_edit_description.revise(|v| *v = next)),
-                                edit_actions(scope, detail.app.clone(), c.card_detail_edit_status, detail.save_ready(scope),
-                                    move || save.save(), move || cancel.cancel()),
+                                field(
+                                    scope,
+                                    detail.app.clone(),
+                                    "card-detail-summary-input",
+                                    "kanban.ui.summary",
+                                    c.card_edit_description,
+                                    true,
+                                    true,
+                                    move |next| c.card_edit_description.revise(|v| *v = next),
+                                ),
+                                edit_actions(
+                                    scope,
+                                    detail.app.clone(),
+                                    c.card_detail_edit_status,
+                                    detail.save_ready(scope),
+                                    move || save.save(),
+                                    move || cancel.cancel(),
+                                ),
                             ],
                         );
                     }
@@ -1390,11 +1406,11 @@ fn track_editor(scope: &Scope, detail: Detail, synthesis: bool) -> View {
                 } else {
                     "card-detail-description-input"
                 },
-                &crate::i18n::tr(if synthesis {
+                if synthesis {
                     "kanban.ui.synthesis"
                 } else {
                     "kanban.ui.description"
-                }),
+                },
                 value,
                 detail.context.selected_realm_id.clone(),
                 allow_image,

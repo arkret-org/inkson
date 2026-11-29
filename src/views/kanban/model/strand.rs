@@ -1,3 +1,5 @@
+use serde::Deserialize;
+
 use super::*;
 
 /// Read a placement slot (`board_space_id` / `list_space_id` / `rank`) off a
@@ -110,6 +112,11 @@ pub(crate) fn strand_body_display_text(value: Option<&Value>) -> String {
     let Some(value) = value else {
         return String::new();
     };
+    if let Ok(block) = arkret_sdk::ContentBlock::deserialize(value)
+        && block.kind == arkret_sdk::ContentBlockKind::Text
+    {
+        return block.body;
+    }
     let mut lines = Vec::new();
     collect_content_text(value, &mut lines);
     lines

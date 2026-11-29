@@ -95,7 +95,7 @@ pub(crate) enum StrandPositionEffect {
 #[cfg(test)]
 pub(crate) use crate::state::projection::kanban_ops::kanban_operations_from_events;
 
-async fn toast_editor_upload_via_api(
+async fn markdown_editor_upload_via_api(
     base_url: &str,
     token: String,
     realm_id: &str,

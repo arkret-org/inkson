@@ -100,13 +100,9 @@ use a supported native Dialog; web controls retain their tooltip semantics.
 External content links preserve the URL sanitizer and request real operating
 system activation instead of mounting native NewContext descriptors.
 
-The pinned native adapter still rejects RichEditor. The native default rich
-mode therefore renders an explicit unsupported preview, keeps the draft, and
-offers a user-selected manual Markdown editor. The browser retains its real
-RichEditor. The manual path is not native WYSIWYG support; that requires a
-capable native backend. Headless Memory/Blitz checks do not establish physical
-window acceptance, and no further desktop interaction ran after the user
-stopped computer use.
+Card editing uses the shared Markdown input and safe preview on both hosts.
+Headless Memory/Blitz checks do not establish physical window acceptance or
+operating-system IME behavior.
 
 The desktop shell keeps a fixed navigation rail across routes. The Arkret mark
 opens Home. Realms, Contacts and My Agents appear above Settings and Account.
@@ -121,5 +117,22 @@ Message action resolves the human or agent recipient with the existing account
 and generation fences. Narrow layouts show either the list or its detail.
 Back returns to the list, and each pane scrolls independently.
 
-Glory 0.9.1 and Sapid 0.9.1 resolve from crates.io. Build provenance and Sapid CSS
-come from the locked Cargo graph; no local sibling checkout supplies UI assets.
+Glory 0.9.1 and Sapid 0.9.1 resolve from their official GitHub repositories at
+full revisions declared in `Cargo.toml` and locked by Cargo. Build provenance and
+Sapid CSS come from that graph; no local sibling checkout supplies UI assets.
+
+Card descriptions and syntheses use Sapid MarkdownEditor. The accepted Markdown
+source is authoritative, bounded to 8192 bytes, and never reconstructed from the
+preview. Source, Live preview and Preview retain the same input and history.
+Translated labels react to locale changes without remounting it. The application
+preview uses its existing safe renderer and authenticated blob image pipeline;
+remote Markdown images remain inert. Uploaded images use the shared controller
+selection, with scope and account-generation checks before completion.
+
+The editor provides source commands, not direct WYSIWYG block/table editing.
+Unknown Markdown extensions and untouched whitespace survive mode changes and
+saving. No browser storage or protocol version changes accompany this UI work.
+Description and synthesis patches, projections and local revision bodies retain
+source whitespace. A thematic break alone cannot identify a synthesis entry;
+without entry history the projection remains one Markdown document. Clearing a
+synthesis must not restore its previous revision as active content.

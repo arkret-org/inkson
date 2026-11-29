@@ -1,6 +1,110 @@
 use super::*;
 
 #[test]
+fn markdown_drafts_and_typed_patches_preserve_source_whitespace_and_unicode() {
+    let source = "    code\n\nUnicode e\u{301} 🙂  \n\n";
+    let mut current = test_card(DEMO_STRAND_LEGAL_REVIEW_ID, "U");
+    current.description_body = source.trim().to_owned();
+    current.synthesis = source.trim().to_owned();
+    for (scope, path) in [
+        (CardEditScope::Description, KANBAN_CONTENT_PATH),
+        (CardEditScope::Synthesis, KANBAN_SYNTHESIS_CONTENT_PATH),
+    ] {
+        let (draft, revision) = card_detail_draft_for_edit_scope(
+            &current,
+            scope,
+            &[],
+            None,
+            "",
+            "",
+            source,
+            source,
+            "",
+            "",
+            "",
+        );
+        let patch = card_detail_update_patch(&current, &draft).unwrap();
+        assert_eq!(patch[path]["value"]["body"], source);
+        if scope == CardEditScope::Synthesis {
+            assert_eq!(revision.as_deref(), Some(source));
+        }
+    }
+}
+
+#[test]
+fn synthesis_entry_boundaries_preserve_code_blocks_headings_and_edge_whitespace() {
+    let first = "    indented code\n\nTitle\n---\n\n```markdown\n\n---\n\n```\n\nTail  \n";
+    let second = "\n# Next\n\n- [ ] task  \n\n";
+    let bodies = vec![first.to_owned(), second.to_owned()];
+    let joined = join_synthesis_entry_bodies(bodies.clone());
+    assert_eq!(
+        split_synthesis_entry_bodies_preserving(&joined, &bodies),
+        bodies
+    );
+    assert_eq!(split_synthesis_entry_bodies(&joined), vec![joined.clone()]);
+    assert_eq!(split_synthesis_entry_bodies(first), vec![first]);
+    assert_eq!(join_synthesis_entry_bodies(vec!["  \n".into()]), "  \n");
+}
+
+#[test]
+fn known_synthesis_entry_keeps_its_own_thematic_breaks_in_mixed_history() {
+    let source = "    code\n\n# Markdown synthesis\n\n---\n\nTail  \n\n";
+    let bodies = vec!["Previously projected entry".to_owned(), source.to_owned()];
+    let joined = join_synthesis_entry_bodies(bodies.clone());
+    assert_eq!(
+        split_synthesis_entry_bodies_preserving(&joined, &[source.to_owned()]),
+        bodies,
+    );
+}
+
+#[test]
+fn synthesis_history_preserves_explicit_source_and_does_not_restore_cleared_content() {
+    let source = "    code\n\n# Markdown\n\n---\n\nTail  \n\n";
+    let mut card = test_card(DEMO_STRAND_LEGAL_REVIEW_ID, "U");
+    card.synthesis = source.to_owned();
+    let record = |id: &str, body: &str, created_at: &str| RawOperationRecord {
+        operation_id: id.to_owned(),
+        realm_id: Some(TEST_REALM_ID.to_owned()),
+        received_at: chrono::DateTime::parse_from_rfc3339(created_at)
+            .unwrap()
+            .with_timezone(&chrono::Utc),
+        payload: json!({
+            "kind": "ak.strand.update", "operation_id": id,
+            "created_at": created_at, "write_state": "queued",
+            "synthesis_entry_id": "entry", "synthesis_revision_body": body,
+            "body": {"strand_id": card.id, "patch": {
+                "tracks.synthesis.content": content_patch_value(body)
+            }}
+        }),
+    };
+    let first = record("first", source, "2026-05-22T10:00:00.000Z");
+    let cleared = record("cleared", "", "2026-05-22T11:00:00.000Z");
+    let entries = card_synthesis_track_entries(
+        &card,
+        std::slice::from_ref(&first),
+        &LocalStateStore::default(),
+    );
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].body, source);
+    assert_eq!(entries[0].revisions[0].body, source);
+    card.synthesis.clear();
+    // Pending nonempty writes still take precedence over a stale empty Current.
+    assert_eq!(
+        card_synthesis_track_entries(
+            &card,
+            std::slice::from_ref(&first),
+            &LocalStateStore::default()
+        )[0]
+        .body,
+        source
+    );
+    assert!(
+        card_synthesis_track_entries(&card, &[first, cleared], &LocalStateStore::default())
+            .is_empty()
+    );
+}
+
+#[test]
 fn saved_card_content_never_rolls_back_between_receipt_backfill_and_current() {
     let id = DEMO_STRAND_LEGAL_REVIEW_ID;
     let stream = arkret_wire::CommitStreamRef::Realm {
@@ -127,7 +231,7 @@ fn content_patch_value(body: &str) -> serde_json::Value {
 #[cfg(not(target_arch = "wasm32"))]
 #[tokio::test]
 async fn sidecar_private_editor_rejects_realm_scoped_image_uploads() {
-    let error = toast_editor_upload_via_api(
+    let error = markdown_editor_upload_via_api(
         "http://127.0.0.1:1",
         "unused".to_owned(),
         TEST_REALM_ID,
@@ -564,11 +668,11 @@ fn local_event_sourced_ops_recover_authors_without_per_tab_backfill() {
     assert_eq!(entries[1].body, "bob synthesis");
     assert_eq!(entries[1].author_label, "ak:did_core:web:...sers:bob");
 
-    // Sanity: with no local ops at all, the multi-author projection fallback
-    // cannot attribute either entry — exactly the "Unknown author" symptom the
-    // event-sourced local log exists to fix.
+    // Without event history the projection is one Markdown document: a thematic
+    // break cannot establish entry identity or author attribution.
     let fallback = card_synthesis_track_entries(&card, &[], &LocalStateStore::default());
-    assert_eq!(fallback.len(), 2);
+    assert_eq!(fallback.len(), 1);
+    assert_eq!(fallback[0].body, card.synthesis);
     assert!(
         fallback
             .iter()
@@ -835,7 +939,7 @@ fn synthesis_author_uses_the_same_persisted_self_handle_as_member_surfaces() {
 }
 
 #[test]
-fn synthesis_new_entry_appends_without_replacing_existing_entries() {
+fn synthesis_new_entry_keeps_projected_markdown_intact_without_entry_history() {
     let mut card = test_card(
         "ak:strand:AbQHDTvS4ZELwYOPkH_Rdpweaio8GKWhHTHvvDJIAgzZ",
         "U",
@@ -846,19 +950,13 @@ fn synthesis_new_entry_appends_without_replacing_existing_entries() {
     ]);
 
     let entries = card_synthesis_track_entries(&card, &[], &LocalStateStore::default());
-    assert_eq!(entries.len(), 2);
-    assert_eq!(entries[0].body, "first active synthesis");
-    assert_eq!(entries[1].body, "second active synthesis");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].body, card.synthesis);
 
     let updated = synthesis_body_after_entry_edit(&entries, None, "third active synthesis");
-    let bodies = split_synthesis_entry_bodies(&updated);
     assert_eq!(
-        bodies,
-        vec![
-            "first active synthesis".to_owned(),
-            "second active synthesis".to_owned(),
-            "third active synthesis".to_owned(),
-        ]
+        updated,
+        "first active synthesis\n\n---\n\nsecond active synthesis\n\n---\n\nthird active synthesis"
     );
 }
 
@@ -1182,9 +1280,23 @@ fn clearing_card_summary_emits_unset() {
 
 #[test]
 fn summary_edits_only_the_current_cards_summary() {
-    let current = test_card("ak:strand:ACO0mgcDtIZrNCmU08vIqkIuP8CD6VrARiuEFskkdlWs", "U");
-    let (draft, _) = card_detail_draft_for_edit_scope(&current, CardEditScope::Summary, &[], None,
-        "stale title", "New summary", "stale body", "stale synthesis", "stale labels", "", "stale due");
+    let current = test_card(
+        "ak:strand:ACO0mgcDtIZrNCmU08vIqkIuP8CD6VrARiuEFskkdlWs",
+        "U",
+    );
+    let (draft, _) = card_detail_draft_for_edit_scope(
+        &current,
+        CardEditScope::Summary,
+        &[],
+        None,
+        "stale title",
+        "New summary",
+        "stale body",
+        "stale synthesis",
+        "stale labels",
+        "",
+        "stale due",
+    );
     assert_eq!(draft.title, current.title);
     assert_eq!(draft.description, "New summary");
     assert_eq!(draft.labels, current.labels);
