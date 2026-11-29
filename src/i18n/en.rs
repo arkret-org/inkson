@@ -4871,6 +4871,19 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("notifications.priority.other", "Other notifications");
 
     dict.set("common.loading", "Loading…");
+    dict.set("call.control.mute", "Mute");
+    dict.set("call.control.unmute", "Unmute");
+    dict.set("call.control.camera_on", "Turn camera on");
+    dict.set("call.control.camera_off", "Turn camera off");
+    dict.set("call.control.share_screen", "Share screen");
+    dict.set("call.control.stop_sharing", "Stop sharing");
+    dict.set("call.control.record", "Record");
+    dict.set("call.control.stop_recording", "Stop recording");
+    dict.set("call.control.transcribe", "Transcribe");
+    dict.set("call.control.stop_transcribing", "Stop transcribing");
+    dict.set("call.control.leave", "Leave call");
+    dict.set("call.control.you", "You");
+    dict.set("call.control.participant", "Call participant");
     dict.set("call.heading", "Call");
     dict.set("call.phase.prepare", "Select participants");
     dict.set("call.phase.outgoing", "Calling");

@@ -48,9 +48,42 @@ impl Callbacks {
                 }),
         )
     }
-    fn toggle(
+    fn icon_control(
         &self,
         scope: &Scope,
+        context: &Rc<InksonContext>,
+        key: &'static str,
+        appearance: Bond<(&'static str, &'static str, Option<bool>)>,
+    ) -> View {
+        let context = context.clone();
+        let name = scope.bond(move || {
+            context.locale.get();
+            crate::i18n::tr(appearance.get().1)
+        });
+        let semantics = scope.bond(move || {
+            Some(Box::new(glory::render::Semantics {
+                pressed: appearance.get().2,
+                ..Default::default()
+            }))
+        });
+        let callback = self.0.get(key).cloned();
+        Box::new(
+            glory::ui::button()
+                .class(format!("btn icon call-icon {key}"))
+                .name(name)
+                .semantics(semantics)
+                .fill(widgets::reactive_distinct(appearance, |_, (icon, ..)| {
+                    crate::components::icons::ui_icon_with_class(icon, "ui-icon call-control-icon")
+                }))
+                .on(glory::render::EventKind::Activate, move |_| {
+                    if let Some(callback) = &callback {
+                        (callback.borrow_mut())();
+                    }
+                }),
+        )
+    }
+    fn toggle(
+        &self,
         key: &'static str,
         label: impl Into<Vary<String>>,
         pressed: Cage<bool>,
@@ -59,15 +92,7 @@ impl Callbacks {
         Box::new(
             sapid::toggle()
                 .unstyled()
-                .class(scope.bond(move || {
-                    let primary = (key == "call-mute-button" && pressed.get())
-                        || (key == "call-camera-button" && !pressed.get());
-                    if primary {
-                        format!("primary {key}")
-                    } else {
-                        format!("btn secondary btn-secondary {key}")
-                    }
-                }))
+                .class(format!("btn secondary btn-secondary {key}"))
                 .label(label)
                 .pressed(pressed)
                 .on_pressed_change(move |_| {
@@ -180,37 +205,44 @@ pub(super) fn surface(
             .state_store
             .read(|store| crate::views::helpers::actor_display_label(store, &actor))
     });
+    let peer_account = scope.bond(move || {
+        super::projection::one_to_one_target(&state.peer_input.get(), &state.group_input.get())
+            .and_then(|peer| crate::mls_api_helpers::account_id_from_selector(&peer))
+    });
+    let profile_context = context.clone();
+    let profile = widgets::resource(scope, move || {
+        let realm = arkret_sdk::RealmId::new(state.active_realm.get()).ok();
+        let actor = peer_account.get().map(arkret_sdk::ActorId::account);
+        let base = profile_context.base_url.get();
+        let token = profile_context.token.get();
+        async move {
+            if let (Some(realm), Some(actor)) = (realm, actor) {
+                crate::identity::contact_profile::refresh(&base, token, realm, vec![actor])
+                    .await
+                    .map_err(|err| err.to_string())?;
+            }
+            Ok(())
+        }
+    });
     let target_context = context.clone();
     let target = scope.bond(move || {
-        let _ = target_context.state_revision.get();
-        let _ = target_context.locale.get();
+        target_context.state_revision.get();
+        target_context.locale.get();
+        profile.data.get();
         let realm = state.active_realm.get();
-        let peer = state.peer_input.get();
-        let title = target_context.state_store.read(|store| {
-            if peer.is_empty() {
-                target_context
-                    .realm_tree_nodes
-                    .get()
-                    .iter()
-                    .find(|node| {
-                        node.id == realm && node.kind == crate::models::RealmTreeNodeKind::Realm
-                    })
-                    .map(|node| node.title.clone())
-                    .filter(|title| !title.trim().is_empty())
-                    .unwrap_or_else(|| crate::views::helpers::short_protocol_id(&realm))
-            } else {
-                crate::mls_api_helpers::account_id_from_selector(&peer)
-                    .map(|account| {
-                        crate::views::member_display::account_display_label(store, &account)
-                    })
-                    .unwrap_or_else(|| crate::views::helpers::short_protocol_id(&peer))
-            }
-        });
-        if title.is_empty() {
-            crate::i18n::tr("call.choose_target")
-        } else {
-            title
+        if let Some(account) = peer_account.get() {
+            let name = target_context.state_store.read(|store| {
+                super::projection::call_account_name(store, &realm, &account)
+            });
+            if let Some(name) = name { return name; }
         }
+        target_context.realm_tree_nodes.get().iter()
+            .find(|node| node.id == realm && node.kind == crate::models::RealmTreeNodeKind::Realm)
+            .map(|node| node.title.clone())
+            .filter(|title| !title.trim().is_empty() && title != &realm && !title.starts_with("ak:"))
+            .unwrap_or_else(|| crate::i18n::tr(if state.peer_input.get().is_empty() && state.group_input.get().is_empty() {
+                "call.choose_target"
+            } else { "call.control.participant" }))
     });
     let device_label = crate::views::helpers::short_protocol_id(&device);
     let phase_label = scope.bond({
@@ -320,7 +352,6 @@ pub(super) fn surface(
                             "actions",
                             vec![
                                 callbacks.toggle(
-                                    scope,
                                     "call-want-video-toggle",
                                     scope.bond(move || {
                                         if state.want_video_signal.get() {
@@ -466,7 +497,7 @@ pub(super) fn surface(
                         .content(move || moderation.take().unwrap_or_else(widgets::empty)),
                 );
                 block(
-                    "event call-active-panel",
+                    "call-active-panel",
                     vec![
                         widgets::reactive_distinct(state.recording, |_, recording| {
                             match recording {
@@ -486,72 +517,27 @@ pub(super) fn surface(
                         block(
                             "actions call-controls",
                             vec![
-                                callbacks.toggle(
-                                    scope,
-                                    "call-mute-button",
-                                    scope.bond(move || {
-                                        if state.mic_muted.get() {
-                                            "Unmute"
-                                        } else {
-                                            "Mute"
-                                        }
-                                        .to_owned()
-                                    }),
-                                    state.mic_muted,
-                                ),
-                                callbacks.toggle(
-                                    scope,
-                                    "call-camera-button",
-                                    scope.bond(move || {
-                                        if state.camera_on.get() {
-                                            "Camera off"
-                                        } else {
-                                            "Camera on"
-                                        }
-                                        .to_owned()
-                                    }),
-                                    state.camera_on,
-                                ),
-                                callbacks.toggle(
-                                    scope,
-                                    "call-screen-share-button",
-                                    scope.bond(move || {
-                                        if state.screen_sharing.get() {
-                                            "Stop sharing"
-                                        } else {
-                                            "Share screen"
-                                        }
-                                        .to_owned()
-                                    }),
-                                    state.screen_sharing,
-                                ),
-                                callbacks.button(
-                                    "call-record-button",
-                                    scope.bond(move || {
-                                        if state.recording.get() != RecordingState::Off {
-                                            "Stop recording"
-                                        } else {
-                                            "Record"
-                                        }
-                                        .to_owned()
-                                    }),
-                                    true,
-                                    false,
-                                ),
-                                callbacks.button(
-                                    "call-transcribe-button",
-                                    scope.bond(move || {
-                                        if state.transcription.get() != TranscriptionState::Off {
-                                            "Stop transcribing"
-                                        } else {
-                                            "Transcribe"
-                                        }
-                                        .to_owned()
-                                    }),
-                                    true,
-                                    false,
-                                ),
-                                callbacks.button("call-leave-button", "Leave", true, true),
+                                callbacks.icon_control(scope, &context, "call-mute-button", scope.bond(move || {
+                                    if state.mic_muted.get() { ("mic-off", "call.control.unmute", Some(true)) }
+                                    else { ("mic", "call.control.mute", Some(false)) }
+                                })),
+                                callbacks.icon_control(scope, &context, "call-camera-button", scope.bond(move || {
+                                    if state.camera_on.get() { ("video", "call.control.camera_off", Some(true)) }
+                                    else { ("video-off", "call.control.camera_on", Some(false)) }
+                                })),
+                                callbacks.icon_control(scope, &context, "call-screen-share-button", scope.bond(move || {
+                                    if state.screen_sharing.get() { ("screen-share", "call.control.stop_sharing", Some(true)) }
+                                    else { ("screen-share", "call.control.share_screen", Some(false)) }
+                                })),
+                                callbacks.icon_control(scope, &context, "call-record-button", scope.bond(move || {
+                                    if state.recording.get() != RecordingState::Off { ("record", "call.control.stop_recording", Some(true)) }
+                                    else { ("record", "call.control.record", Some(false)) }
+                                })),
+                                callbacks.icon_control(scope, &context, "call-transcribe-button", scope.bond(move || {
+                                    if state.transcription.get() != TranscriptionState::Off { ("captions", "call.control.stop_transcribing", Some(true)) }
+                                    else { ("captions", "call.control.transcribe", Some(false)) }
+                                })),
+                                callbacks.icon_control(scope, &context, "call-leave-button", scope.bond(|| ("phone-down", "call.control.leave", None))),
                             ],
                         ),
                         capture,

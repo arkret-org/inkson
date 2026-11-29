@@ -117,7 +117,7 @@ pub(super) fn moderator_controls(
         )
     });
     widgets::stack(
-        "event call-moderator-controls",
+        "call-moderator-controls",
         vec![
             Box::new(end),
             rows,

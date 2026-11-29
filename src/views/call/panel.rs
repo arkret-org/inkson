@@ -381,7 +381,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                     let next_value = 0;
                     call_seq.revise(|value| *value = next_value);
                 };
-                let roster = match build_roster(&local, &peers, &known_actor_devices) {
+                let mut roster = match build_roster(&local, &peers, &known_actor_devices) {
                     Ok(roster) => roster,
                     Err(error) => {
                         {
@@ -391,6 +391,18 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                         return;
                     }
                 };
+                state_store.read(|store| {
+                    for participant in &mut roster {
+                        if let Some(member) = crate::mls_api_helpers::account_id_from_selector(&participant.actor_id) {
+                            participant.display_name = if member == account.authority {
+                                crate::i18n::tr("call.control.you")
+                            } else {
+                                super::projection::call_account_name(store, &realm_id, &member)
+                                    .unwrap_or_else(|| crate::i18n::tr("call.control.participant"))
+                            };
+                        }
+                    }
+                });
                 {
                     let next_value = roster;
                     participants.revise(|value| *value = next_value);

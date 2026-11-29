@@ -111,6 +111,39 @@ pub(super) fn media_service_decrypts_enabled(
         .unwrap_or(false)
 }
 
+pub(super) fn call_account_name(
+    store: &crate::state::LocalStateStore,
+    realm: &str,
+    account: &arkret_sdk::AccountId,
+) -> Option<String> {
+    let actor = arkret_sdk::ActorId::account(account.clone());
+    let snapshot = store.load();
+    let rows = crate::views::member_display::realm_member_roster(
+        snapshot.realm_tree_projections.get(realm),
+    );
+    if let Some(row) = rows.iter().find(|row| row.actor_id == actor) {
+        let display = crate::views::member_display::resolve_member_display(store, realm, row);
+        if display.tier != crate::views::member_display::MemberDisplayTier::Unresolved
+            || display.label != display.public_label
+        {
+            return Some(display.label);
+        }
+    } else if let Some(handle) = store
+        .cached_member_handle_lookup(account, Some(realm), None)
+        .and_then(|entry| entry.primary_handle)
+        .and_then(|raw| crate::identity::handle::parse_user_handle(&raw))
+    {
+        return Some(handle.display);
+    }
+    let local = crate::views::member_display::account_display_label(store, account);
+    if local != short_protocol_id(account.principal_id.as_str()) {
+        return Some(local);
+    }
+    let realm = arkret_sdk::RealmId::new(realm.to_owned()).ok()?;
+    crate::identity::contact_profile::current_display_name(&realm, &actor)
+        .filter(|name| !name.trim().is_empty())
+}
+
 pub(super) fn call_member_choices(
     store: &crate::state::LocalStateStore,
     realm: &str,
@@ -474,6 +507,31 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn call_name_uses_the_handle_for_the_exact_account_in_the_room() {
+        let realm = "ak:realm:A_UALC69_WeDbu3WQ3suidUfmxa1MAW5tIIxjRS1C9yE";
+        let account = crate::test_support::authority("ak:did_core:web:alice.example");
+        let other = arkret_sdk::AccountId::new(
+            account.principal_id.clone(),
+            "ak:did_core:web:another-station.example".parse().unwrap(),
+        );
+        let mut store = crate::state::isolated_store_for_tests("call-name");
+        store.save_member_handle_lookup(
+            &account,
+            Some(realm.to_owned()),
+            None,
+            Some("alice:local.host".to_owned()),
+            1,
+            None,
+            None,
+        );
+        assert_eq!(
+            call_account_name(&store, realm, &account).as_deref(),
+            Some("alice:local.host")
+        );
+        assert_eq!(call_account_name(&store, realm, &other), None);
     }
 
     #[test]

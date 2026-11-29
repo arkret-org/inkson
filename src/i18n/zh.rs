@@ -4165,6 +4165,19 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("notifications.priority.other", "其他通知");
 
     dict.set("common.loading", "加载中…");
+    dict.set("call.control.mute", "静音");
+    dict.set("call.control.unmute", "取消静音");
+    dict.set("call.control.camera_on", "打开摄像头");
+    dict.set("call.control.camera_off", "关闭摄像头");
+    dict.set("call.control.share_screen", "共享屏幕");
+    dict.set("call.control.stop_sharing", "停止共享");
+    dict.set("call.control.record", "录制");
+    dict.set("call.control.stop_recording", "停止录制");
+    dict.set("call.control.transcribe", "转写");
+    dict.set("call.control.stop_transcribing", "停止转写");
+    dict.set("call.control.leave", "挂断通话");
+    dict.set("call.control.you", "你");
+    dict.set("call.control.participant", "通话参与者");
     dict.set("call.heading", "通话");
     dict.set("call.phase.prepare", "选择参与者");
     dict.set("call.phase.outgoing", "正在呼叫");

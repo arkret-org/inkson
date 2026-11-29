@@ -1357,13 +1357,7 @@
 }
 
 @media (max-width: 860px) {
-  .navigation-rail .rail-tools { flex-direction: row; align-items: center; gap: 0; margin: 0; }
-  .navigation-rail .rail-tools .rail-link { flex: 0 0 44px; width: 44px; height: 44px; min-height: 44px; justify-content: center; }
-  .navigation-rail .rail-tools .rail-label { display: none; }
-}
-@media (max-width: 520px) {
-  .shell.app.workspace-shell > .navigation-rail { flex-wrap: wrap; gap: 0; padding-block-start: 0; }
-  .navigation-rail .rail-tools { order: -1; flex: 0 0 100%; justify-content: space-evenly; }
+  .navigation-rail .rail-tools { display: none; }
 }
 
 .workspace-navigation-heading > .realm-list-actions { grid-row: 1; }
