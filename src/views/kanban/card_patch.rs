@@ -67,16 +67,16 @@ pub(super) fn card_detail_update_patch(
         patch.insert("metadata.summary".to_owned(), op);
     }
 
-    let description_body = draft.description_body.trim();
-    if current.description_body.trim() != description_body {
+    let description_body = draft.description_body.as_str();
+    if current.description_body != description_body {
         patch.insert(
             KANBAN_CONTENT_PATH.to_owned(),
             strand_content_patch_value(description_body)?,
         );
     }
 
-    let synthesis = draft.synthesis.trim();
-    if current.synthesis.trim() != synthesis {
+    let synthesis = draft.synthesis.as_str();
+    if current.synthesis != synthesis {
         patch.insert(
             KANBAN_SYNTHESIS_CONTENT_PATH.to_owned(),
             strand_content_patch_value(synthesis)?,
@@ -113,8 +113,8 @@ pub(super) fn card_detail_update_patch(
 pub(super) fn apply_card_detail_draft(card: &mut KanbanCard, draft: &CardDetailDraft) {
     card.title = draft.title.trim().to_owned();
     card.description = draft.description.trim().to_owned();
-    card.description_body = draft.description_body.trim().to_owned();
-    card.synthesis = draft.synthesis.trim().to_owned();
+    card.description_body = draft.description_body.clone();
+    card.synthesis = draft.synthesis.clone();
     card.labels = draft.labels.clone();
     card.assignee = display_optional_card_field(&draft.assignee);
     card.due = draft.due.trim().to_owned();

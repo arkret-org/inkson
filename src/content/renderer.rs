@@ -160,8 +160,7 @@ pub fn parse_message_body(body: &str) -> Vec<ContentBlock> {
 }
 
 fn parse_rich_message_body(body: &str, declared_markdown: bool) -> Vec<ContentBlock> {
-    let trimmed = body.trim();
-    if trimmed.is_empty() {
+    if body.trim().is_empty() {
         return Vec::new();
     }
 
@@ -179,15 +178,32 @@ fn parse_rich_message_body(body: &str, declared_markdown: bool) -> Vec<ContentBl
         push_text_chunk(&chunk, out, declared_markdown);
     };
 
-    for line in trimmed.split('\n') {
-        if let Some(block) =
-            parse_attachment_line(line).or_else(|| parse_markdown_blob_image_line(line))
+    let mut code = MdParser::new(body)
+        .into_offset_iter()
+        .filter_map(|(event, range)| {
+            matches!(event, Event::Start(Tag::CodeBlock(_) | Tag::HtmlBlock)).then_some(range)
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
+        .peekable();
+    let mut offset = 0;
+    for line in body.split('\n') {
+        while code.peek().is_some_and(|range| range.end <= offset) {
+            code.next();
+        }
+        let literal = code
+            .peek()
+            .is_some_and(|range| range.start < offset + line.len() + 1 && range.end > offset);
+        if let Some(block) = (!literal)
+            .then(|| parse_attachment_line(line).or_else(|| parse_markdown_blob_image_line(line)))
+            .flatten()
         {
             flush_text(&mut text_buf, &mut blocks);
             blocks.push(block);
         } else {
             text_buf.push(line.to_owned());
         }
+        offset += line.len() + 1;
     }
     flush_text(&mut text_buf, &mut blocks);
 
@@ -205,7 +221,7 @@ fn push_text_chunk(chunk: &str, out: &mut Vec<ContentBlock>, declared_markdown: 
     }
 
     let urls = extract_bare_urls(chunk);
-    let prose = chunk.trim().to_owned();
+    let prose = chunk.to_owned();
 
     if !prose.is_empty() {
         if declared_markdown || looks_like_markdown(&prose) {
@@ -383,22 +399,11 @@ pub(crate) fn blob_ref_media_type_hint(blob_ref: &str) -> Option<String> {
 /// that simple "hi there" messages don't get wrapped in `<p>` markup
 /// they didn't ask for.
 fn looks_like_markdown(prose: &str) -> bool {
-    prose.contains("**")
-        || prose.contains("__")
-        || prose.contains('`')
-        || prose.contains("\n#")
-        || prose.starts_with('#')
-        || prose.contains("\n- ")
-        || prose.starts_with("- ")
-        || prose.contains("\n* ")
-        || prose.starts_with("* ")
-        || prose.contains("\n1. ")
-        || prose.starts_with("1. ")
-        || prose.contains("\n> ")
-        || prose.starts_with("> ")
-        || prose.contains("](")
-        || prose.contains("\n```")
-        || prose.starts_with("```")
+    MdParser::new_ext(prose, markdown_options()).any(|event| match event {
+        Event::Start(tag) => !matches!(tag, Tag::Paragraph),
+        Event::Code(_) | Event::Rule | Event::HardBreak | Event::TaskListMarker(_) => true,
+        _ => false,
+    })
 }
 
 /// Render markdown to HTML with pulldown-cmark, escaping any raw HTML
@@ -463,14 +468,17 @@ fn is_safe_link_url(url: &str) -> bool {
     }
 }
 
-pub(crate) fn markdown_to_safe_html(src: &str) -> String {
+fn markdown_options() -> Options {
     let mut opts = Options::empty();
     opts.insert(Options::ENABLE_STRIKETHROUGH);
     opts.insert(Options::ENABLE_TABLES);
     opts.insert(Options::ENABLE_TASKLISTS);
     opts.insert(Options::ENABLE_FOOTNOTES);
+    opts
+}
 
-    let parser = MdParser::new_ext(src, opts).map(|event| match event {
+pub(crate) fn markdown_to_safe_html(src: &str) -> String {
+    let parser = MdParser::new_ext(src, markdown_options()).map(|event| match event {
         // Convert raw HTML to plain text. `push_html` already escapes
         // text events through `escape_html_body_text`, so we hand it
         // the raw source and let it do the encoding once. This keeps
@@ -1078,7 +1086,47 @@ mod tests {
         assert!(looks_like_markdown("**bold**"));
         assert!(looks_like_markdown("- item"));
         assert!(looks_like_markdown("[link](https://example.com)"));
+        assert!(looks_like_markdown("~~removed~~"));
+        assert!(looks_like_markdown("| a | b |\n| --- | --- |\n| 1 | 2 |"));
+        assert!(looks_like_markdown("    indented code\n"));
         assert!(!looks_like_markdown("just plain prose"));
+    }
+
+    #[test]
+    fn markdown_preview_preserves_indentation_and_hard_break_spaces() {
+        let source = "    indented code\n\nfirst  \nsecond\n";
+        for blocks in [
+            parse_local_preview_body(source),
+            parse_message_body_with_format(source, Some(arkret_sdk::TextFormat::Markdown)),
+        ] {
+            let ContentBlock::Markdown(html) = &blocks[0] else {
+                panic!("Markdown expected");
+            };
+            assert!(
+                html.contains("<pre><code>indented code\n</code></pre>"),
+                "{html}"
+            );
+            assert!(html.contains("first<br />\nsecond"), "{html}");
+        }
+    }
+
+    #[test]
+    fn blob_images_in_literal_blocks_never_become_authenticated_image_requests() {
+        let image = format!("![image](ak:blob:sha256:{}#image/png)", "0".repeat(64));
+        for source in [
+            format!("```markdown\n{image}\n```"),
+            format!("    {image}\n"),
+            format!("<!--\n{image}\n-->"),
+        ] {
+            let blocks =
+                parse_message_body_with_format(&source, Some(arkret_sdk::TextFormat::Markdown));
+            assert_eq!(blocks.len(), 1);
+            let ContentBlock::Markdown(html) = &blocks[0] else {
+                panic!("literal block must remain Markdown: {source:?}; {blocks:?}");
+            };
+            assert!(html.contains("![image]"));
+            assert!(!html.contains("<img"));
+        }
     }
 
     #[test]

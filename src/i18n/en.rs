@@ -17,12 +17,18 @@ pub fn english_translations() -> TranslationDict {
     dict.set("realm.review.station", "Agent account Station ID");
     dict.set("realm.review.operation", "Requested change");
     dict.set("realm.review.join", "Join this Realm");
-    dict.set("realm.review.publish", "Publish Agent interaction for this Realm");
+    dict.set(
+        "realm.review.publish",
+        "Publish Agent interaction for this Realm",
+    );
     dict.set("realm.review.request", "Request review");
     dict.set("realm.review.request_json", "Review request");
     dict.set("realm.review.load", "Load review");
     dict.set("realm.review.retry", "Retry original decision");
-    dict.set("realm.review.recovery_key", "Recovery key (used only for this signature)");
+    dict.set(
+        "realm.review.recovery_key",
+        "Recovery key (used only for this signature)",
+    );
     dict.set("realm.review.root_generation", "Identity root generation");
     dict.set("realm.review.approve", "Approve proposal");
     dict.set("realm.review.reject", "Reject proposal");
@@ -36,14 +42,35 @@ pub fn english_translations() -> TranslationDict {
     dict.set("realm.review.refresh", "Refresh review status");
     dict.set("realm.review.cancel", "Cancel review");
     dict.set("realm.review.submit", "Submit approved proposal");
-    dict.set("realm.review.sign_in", "Sign in before reviewing this request.");
-    dict.set("realm.review.checking", "Checking the proposal and review status…");
-    dict.set("realm.review.submitted", "Proposal submitted: {event} / {commit}");
-    dict.set("realm.review.outcome", "Review status: {status}. The change takes effect only after its commit is accepted.");
+    dict.set(
+        "realm.review.sign_in",
+        "Sign in before reviewing this request.",
+    );
+    dict.set(
+        "realm.review.checking",
+        "Checking the proposal and review status…",
+    );
+    dict.set(
+        "realm.review.submitted",
+        "Proposal submitted: {event} / {commit}",
+    );
+    dict.set(
+        "realm.review.outcome",
+        "Review status: {status}. The change takes effect only after its commit is accepted.",
+    );
     dict.set("realm.review.unavailable", "The request was denied or could not be verified. Keep the original request and refresh its status.");
-    dict.set("realm.review.invalid_account", "Enter a valid Agent account and Station.");
-    dict.set("realm.review.invalid_request", "Paste the complete review request for this Realm.");
-    dict.set("realm.review.invalid_generation", "Root generation must be a nonnegative integer.");
+    dict.set(
+        "realm.review.invalid_account",
+        "Enter a valid Agent account and Station.",
+    );
+    dict.set(
+        "realm.review.invalid_request",
+        "Paste the complete review request for this Realm.",
+    );
+    dict.set(
+        "realm.review.invalid_generation",
+        "Root generation must be a nonnegative integer.",
+    );
     dict.set("realm.review.pending", "Pending");
     dict.set("realm.review.approved", "Approved");
     dict.set("realm.review.rejected", "Rejected");
@@ -188,13 +215,43 @@ pub fn english_translations() -> TranslationDict {
         "Canonical Space state is unavailable; refresh to retry.",
     );
     dict.set("kanban.ui.card_pages", "Card pages");
-    dict.set("kanban.ui.card_title", "Card title");
-    dict.set("kanban.editor.choose_markdown", "Edit Markdown");
-    dict.set("kanban.editor.choose_rich", "Rich text");
+    dict.set("kanban.editor.formatting", "Markdown formatting");
+    dict.set("kanban.editor.bold", "Bold");
+    dict.set("kanban.editor.italic", "Italic");
+    dict.set("kanban.editor.strikethrough", "Strikethrough");
+    dict.set("kanban.editor.inline_code", "Inline code");
+    dict.set("kanban.editor.undo", "Undo");
+    dict.set("kanban.editor.redo", "Redo");
+    dict.set("kanban.editor.insert_markdown", "Insert Markdown");
+    dict.set("kanban.editor.insert", "Insert");
+    dict.set("kanban.editor.heading_1", "Heading 1");
+    dict.set("kanban.editor.heading_2", "Heading 2");
+    dict.set("kanban.editor.heading_3", "Heading 3");
+    dict.set("kanban.editor.paragraph", "Paragraph");
+    dict.set("kanban.editor.quote", "Quote");
+    dict.set("kanban.editor.bullet_list", "Bullet list");
+    dict.set("kanban.editor.numbered_list", "Numbered list");
+    dict.set("kanban.editor.task_list", "Task list");
+    dict.set("kanban.editor.table", "Table");
+    dict.set("kanban.editor.code_block", "Code block");
+    dict.set("kanban.editor.horizontal_rule", "Horizontal rule");
+    dict.set("kanban.editor.link", "Link");
+    dict.set("kanban.editor.image", "Image");
+    dict.set("kanban.editor.indent", "Indent");
+    dict.set("kanban.editor.outdent", "Outdent");
+    dict.set("kanban.editor.insert_link", "Insert link");
+    dict.set("kanban.editor.insert_image", "Insert image");
+    dict.set("kanban.editor.url", "URL");
     dict.set(
-        "kanban.editor.native_rich_unavailable",
-        "Rich text editing is unavailable in this desktop version. Choose Markdown to edit.",
+        "kanban.editor.source_changed",
+        "Document changed. Reopen insert.",
     );
+    dict.set("kanban.editor.source", "Source");
+    dict.set("kanban.editor.live", "Live preview");
+    dict.set("kanban.editor.preview", "Preview");
+    dict.set("kanban.editor.placeholder", "Write in Markdown…");
+    dict.set("kanban.editor.upload_image", "Upload image");
+    dict.set("kanban.ui.card_title", "Card title");
     dict.set(
         "kanban.ui.choose_a_date_for_this_card",
         "Choose a date for this card.",
@@ -996,7 +1053,10 @@ pub fn english_translations() -> TranslationDict {
     // F-CHAT-DEAD-UI-1: discussion settings panel.
     dict.set("chat.settings.mute_notifications", "Mute notifications");
     dict.set("chat.settings.read_receipts", "Read receipts");
-    dict.set("chat.settings.show_others_read_receipts", "Show others' read receipts");
+    dict.set(
+        "chat.settings.show_others_read_receipts",
+        "Show others' read receipts",
+    );
     dict.set("realm_admin.no_members_loaded", "No members yet.");
     dict.set(
         "realm_admin.members_empty_hint",
@@ -1159,7 +1219,10 @@ pub fn english_translations() -> TranslationDict {
     dict.set("realm.navigation.next_page", "Next page");
     dict.set("kanban.archive.menu", "Archive");
     dict.set("kanban.archive.open", "Archived items");
-    dict.set("kanban.archive.empty", "No archived cards or lists in this board.");
+    dict.set(
+        "kanban.archive.empty",
+        "No archived cards or lists in this board.",
+    );
     // Directory view (tabs share the existing `directory.tab.*` keys).
 
     // Recovery view (top-level section headers)
@@ -1656,7 +1719,10 @@ pub fn english_translations() -> TranslationDict {
     dict.set("chat.move", "Move Chat");
     dict.set("chat.chats", "Chats");
     dict.set("chat.no_chats", "No chats yet");
-    dict.set("chat.personal_order", "Drag to arrange your sidebar chats. This order is saved on this device.");
+    dict.set(
+        "chat.personal_order",
+        "Drag to arrange your sidebar chats. This order is saved on this device.",
+    );
     dict.set("chat.new_chat", "New Chat");
     dict.set("chat.label.title", "Title");
     dict.set("chat.label.summary", "Summary");
@@ -4798,8 +4864,14 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("agent_runtime.approve", "Approve");
     dict.set("manage.realms_title", "Manage Realms");
     dict.set("manage.realms_start_title", "Create or join a Realm");
-    dict.set("manage.realms_start_hint", "Start your own shared workspace, or join one with an invitation.");
-    dict.set("manage.realms_create_hint", "Bring your boards, chats, and members together in one place.");
+    dict.set(
+        "manage.realms_start_hint",
+        "Start your own shared workspace, or join one with an invitation.",
+    );
+    dict.set(
+        "manage.realms_create_hint",
+        "Bring your boards, chats, and members together in one place.",
+    );
     dict.set("manage.realms_collection", "Your Realms");
     dict.set("manage.principal_control_button", "PCR");
     dict.set(
@@ -4901,10 +4973,7 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("call.choose_target", "Choose a call target");
     dict.set("call.technical_details", "Call technical information");
     dict.set("call.manual_targets", "Advanced: enter call targets");
-    dict.set(
-        "call.choose_members",
-        "Choose participants",
-    );
+    dict.set("call.choose_members", "Choose participants");
     dict.set("call.context_hint", "No member context available. Open the relevant conversation or enter a known target in advanced settings.");
 
     dict.set("permissions.exact", "View exact permission ceiling");

@@ -191,31 +191,68 @@ pub(super) fn compact_timestamp_label(value: &str) -> String {
 
 pub(super) const SYNTHESIS_ENTRY_SEPARATOR: &str = "\n\n---\n\n";
 
+#[cfg(test)]
 pub(super) fn split_synthesis_entry_bodies(value: &str) -> Vec<String> {
-    let mut entries = Vec::<String>::new();
-    let mut current = Vec::<String>::new();
-    for line in value.lines() {
-        if line.trim() == "---" {
-            let body = current.join("\n").trim().to_owned();
-            if !body.is_empty() {
-                entries.push(body);
+    split_synthesis_entry_bodies_preserving(value, &[])
+}
+
+pub(super) fn split_synthesis_entry_bodies_preserving(
+    value: &str,
+    known: &[String],
+) -> Vec<String> {
+    if value.is_empty() {
+        return Vec::new();
+    }
+    // Only actual thematic breaks may separate entries. Fenced code and setext
+    // headings can contain the same spelling and must remain literal source.
+    let mut rules = pulldown_cmark::Parser::new(value)
+        .into_offset_iter()
+        .filter_map(|(event, range)| {
+            matches!(event, pulldown_cmark::Event::Rule).then_some(range.start)
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut boundaries = std::collections::BTreeSet::new();
+    // A recorded entry can itself contain thematic breaks. Its exact source,
+    // when aligned with entry boundaries, takes precedence over the fallback
+    // separator convention used for projections without local history.
+    for body in known.iter().filter(|body| !body.is_empty()) {
+        for (start, _) in value.match_indices(body.as_str()) {
+            let end = start + body.len();
+            if (start == 0 || value[..start].ends_with(SYNTHESIS_ENTRY_SEPARATOR))
+                && (end == value.len() || value[end..].starts_with(SYNTHESIS_ENTRY_SEPARATOR))
+            {
+                if start > 0 {
+                    boundaries.insert(start - SYNTHESIS_ENTRY_SEPARATOR.len() + 2);
+                }
+                if end < value.len() {
+                    boundaries.insert(end + 2);
+                }
+                let internal = rules.range(start..end).copied().collect::<Vec<_>>();
+                for position in internal {
+                    rules.remove(&position);
+                }
             }
-            current.clear();
-        } else {
-            current.push(line.to_owned());
         }
     }
-    let body = current.join("\n").trim().to_owned();
-    if !body.is_empty() {
-        entries.push(body);
+    let mut entries = Vec::new();
+    let mut start = 0;
+    for (index, _) in value.match_indices(SYNTHESIS_ENTRY_SEPARATOR) {
+        if rules.contains(&(index + 2)) && boundaries.contains(&(index + 2)) {
+            entries.push(value[start..index].to_owned());
+            start = index + SYNTHESIS_ENTRY_SEPARATOR.len();
+        }
     }
-    entries
+    entries.push(value[start..].to_owned());
+    if entries.iter().any(String::is_empty) {
+        vec![value.to_owned()]
+    } else {
+        entries
+    }
 }
 
 pub(super) fn join_synthesis_entry_bodies(entries: Vec<String>) -> String {
     entries
         .into_iter()
-        .map(|entry| entry.trim().to_owned())
         .filter(|entry| !entry.is_empty())
         .collect::<Vec<_>>()
         .join(SYNTHESIS_ENTRY_SEPARATOR)
@@ -226,7 +263,7 @@ pub(super) fn synthesis_body_after_entry_edit(
     target_entry_id: Option<&str>,
     replacement_body: &str,
 ) -> String {
-    let replacement = replacement_body.trim();
+    let replacement = replacement_body;
     let mut found_target = false;
     let mut bodies = entries
         .iter()
@@ -235,7 +272,7 @@ pub(super) fn synthesis_body_after_entry_edit(
                 found_target = true;
                 (!replacement.is_empty()).then(|| replacement.to_owned())
             } else {
-                let body = entry.body.trim();
+                let body = entry.body.as_str();
                 (!body.is_empty()).then(|| body.to_owned())
             }
         })
@@ -729,11 +766,11 @@ pub(super) fn card_detail_draft_for_edit_scope(
             (draft, None)
         }
         CardEditScope::Description => {
-            draft.description_body = description_body.trim().to_owned();
+            draft.description_body = description_body.to_owned();
             (draft, None)
         }
         CardEditScope::Synthesis => {
-            let revision_body = synthesis.trim().to_owned();
+            let revision_body = synthesis.to_owned();
             draft.synthesis = synthesis_body_after_entry_edit(
                 synthesis_entries,
                 synthesis_target_id,
@@ -1182,7 +1219,12 @@ fn apply_synthesis_full_value_to_history(
     author_context: Option<CardAuthorDisplayContext<'_>>,
     add_revisions: bool,
 ) {
-    let next_bodies = split_synthesis_entry_bodies(next_value);
+    let known = grouped
+        .values()
+        .filter_map(|revisions| revisions.last().map(|revision| revision.body.clone()))
+        .chain(replay_bodies.iter().cloned())
+        .collect::<Vec<_>>();
+    let next_bodies = split_synthesis_entry_bodies_preserving(next_value, &known);
     if next_bodies.is_empty() {
         replay_bodies.clear();
         replay_entry_ids.clear();
@@ -1295,9 +1337,20 @@ pub(super) fn card_synthesis_track_entries_with_author_context_and_decrypt(
 
     let mut replay_bodies = Vec::<String>::new();
     let mut replay_entry_ids = Vec::<String>::new();
+    let mut latest_synthesis_cleared = false;
     for (record, update) in ordered {
-        let explicit_body = json_path_string(Some(&record.payload), &["synthesis_revision_body"])
-            .map(|body| body.trim().to_owned())
+        if let Some(value) = &update.synthesis {
+            match value {
+                PrivateFieldOverlay::Set(body) => latest_synthesis_cleared = body.is_empty(),
+                PrivateFieldOverlay::Unset => latest_synthesis_cleared = true,
+                PrivateFieldOverlay::Locked => {}
+            }
+        }
+        let explicit_body = record
+            .payload
+            .get("synthesis_revision_body")
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned)
             .filter(|body| !body.is_empty());
         let explicit_entry_id = json_path_string(Some(&record.payload), &["synthesis_entry_id"]);
         if let Some(body) = explicit_body {
@@ -1361,28 +1414,39 @@ pub(super) fn card_synthesis_track_entries_with_author_context_and_decrypt(
             .then(left.id.cmp(&right.id))
     });
 
-    let current_bodies = split_synthesis_entry_bodies(&card.synthesis);
+    let raw_bodies = raw_entries
+        .iter()
+        .map(|entry| entry.body.clone())
+        .collect::<Vec<_>>();
+    let current_bodies = if join_synthesis_entry_bodies(raw_bodies.clone()) == card.synthesis {
+        raw_bodies
+    } else {
+        split_synthesis_entry_bodies_preserving(&card.synthesis, &raw_bodies)
+    };
     if current_bodies.is_empty() {
-        return raw_entries;
+        return if latest_synthesis_cleared {
+            Vec::new()
+        } else {
+            raw_entries
+        };
     }
 
     let mut raw_used = vec![false; raw_entries.len()];
     let mut entries = Vec::<CardSynthesisTrackEntry>::new();
     let single_entry_history = current_bodies.len() == 1 && raw_entries.len() == 1;
     for (index, current_body) in current_bodies.into_iter().enumerate() {
-        let current_trimmed = current_body.trim().to_owned();
         let matched_index = raw_entries
             .iter()
             .enumerate()
             .find_map(|(raw_index, entry)| {
-                (!raw_used[raw_index] && entry.body.trim() == current_trimmed).then_some(raw_index)
+                (!raw_used[raw_index] && entry.body == current_body).then_some(raw_index)
             })
             .or_else(|| single_entry_history.then_some(0));
 
         if let Some(raw_index) = matched_index {
             raw_used[raw_index] = true;
             let mut entry = raw_entries[raw_index].clone();
-            if entry.body.trim() != current_trimmed {
+            if entry.body != current_body {
                 entry.revisions.push(projection_synthesis_revision(
                     card,
                     index,

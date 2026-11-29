@@ -1,246 +1,92 @@
-/* Card Markdown and rich text editing surfaces. */
-.card-rich-editor {
-  display: grid;
-  --editor-bg: color-mix(in srgb, var(--surface, var(--ak-surface, #fff)) 92%, var(--bg, var(--ak-bg, #eef3ed)) 8%);
-  --editor-bg-soft: color-mix(in srgb, var(--surface-2, var(--ak-bg-soft, #f7faf7)) 84%, var(--surface, var(--ak-surface, #fff)) 16%);
-  --editor-bg-raised: color-mix(in srgb, var(--surface-3, var(--ak-surface, #fff)) 78%, var(--accent, var(--ak-brand, #2b6b4f)) 10%);
-  --editor-line: var(--border, var(--ak-line, #d6e1d7));
-  --editor-line-strong: var(--border-strong, var(--ak-line-strong, #c0cec2));
-  --editor-ink: var(--text, var(--ak-ink, #142018));
-  --editor-muted: var(--text-2, var(--ak-muted, #627065));
-  --editor-accent: var(--accent, var(--ak-teal, #3a8a67));
-  --editor-code-bg: color-mix(in srgb, var(--surface-inv) 8%, var(--surface-2, var(--ak-bg-soft, #f7faf7)) 92%);
-  --editor-code-ink: var(--accent-ink, var(--editor-accent));
-  min-width: 0;
-  gap: 8px;
+/* Markdown source and authenticated preview share one editing surface. */
+.card-rich-editor { display: grid; gap: 8px; min-width: 0; }
+.card-rich-editor .sapid-markdown-editor {
+  min-width: 0; border: 1px solid var(--border-strong); border-radius: 8px;
+  background: var(--surface); color: var(--text);
 }
-.card-rich-editor-toolbar,
-.card-rich-editor .sapid-rich-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
+.card-rich-editor .sapid-markdown-toolbar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px;
+  padding: 6px; border-bottom: 1px solid var(--border);
+  background: var(--surface-2); border-radius: 7px 7px 0 0;
 }
-.card-rich-editor-toolbar .btn {
-  min-height: 30px;
-  padding: 4px 8px;
+.card-rich-editor .sapid-markdown-formatting { gap: 2px; }
+.card-rich-editor .sapid-markdown-toolbar :is(button, [role="button"]) {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 28px; min-height: 30px; padding: 4px 7px;
+  border: 0; border-radius: 4px; background: transparent; color: var(--text-2);
+  font: inherit; font-size: 12px; line-height: 1.4; cursor: pointer;
 }
-.card-rich-editor .sapid-rich-editor-shell {
-  min-width: 0;
-  border: 1px solid var(--editor-line-strong);
-  border-radius: 8px;
-  background: var(--editor-bg);
-  color: var(--editor-ink);
+.card-rich-editor .sapid-markdown-toolbar :is(button, [role="button"]):enabled:hover {
+  background: var(--hover-strong); color: var(--text);
 }
-.card-rich-editor .sapid-rich-toolbar {
-  padding: 5px;
-  border-bottom: 1px solid var(--editor-line);
+.card-rich-editor .sapid-markdown-toolbar button[aria-pressed="true"] {
+  background: var(--accent-soft); color: var(--accent-ink);
 }
-.card-rich-editor .sapid-rich-toolbar button {
-  display: inline-grid;
-  place-items: center;
-  min-inline-size: 28px;
-  min-block-size: 28px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--editor-ink);
-  font: inherit;
-  cursor: pointer;
+.card-rich-editor .sapid-markdown-toolbar :disabled { opacity: .4; cursor: default; }
+.card-rich-editor .sapid-markdown-action-bold { font-weight: 700; }
+.card-rich-editor .sapid-markdown-action-italic { font-style: italic; }
+.card-rich-editor .sapid-markdown-modes { margin-inline-start: auto; gap: 2px; }
+.card-rich-editor .sapid-markdown-body { min-width: 0; }
+.card-rich-editor .sapid-markdown-body-live { height: 320px; max-height: 60vh; }
+.card-rich-editor .sapid-markdown-source-pane { min-width: 0; }
+.card-rich-editor .sapid-markdown-body-live > .sapid-markdown-source-pane { overflow: hidden; }
+.card-rich-editor .sapid-markdown-body-live .sapid-markdown-source { height: 100%; resize: none; }
+.card-rich-editor .sapid-markdown-source {
+  box-sizing: border-box; display: block; width: 100%; min-height: 240px;
+  padding: 16px; border: 0; border-radius: 0 0 7px 7px;
+  background: var(--surface); color: var(--text); caret-color: var(--text);
+  font: 13px/1.7 var(--font-mono, monospace); resize: vertical;
+  box-shadow: none; overflow-wrap: anywhere;
 }
-.card-rich-editor .sapid-rich-toolbar button:enabled:hover {
-  background: var(--hover-strong);
+.card-rich-editor .sapid-markdown-source::placeholder { color: var(--text-3); opacity: 1; }
+.card-rich-editor .sapid-markdown-preview-pane {
+  min-width: 0; padding: 16px; overflow: auto; border-inline-start: 1px solid var(--border);
+  color: var(--text); background: var(--surface); border-radius: 0 0 7px 0;
 }
-.card-rich-editor .sapid-rich-toolbar button[aria-pressed="true"] {
-  background: var(--accent-soft);
-  color: var(--accent-ink);
+.card-rich-editor .sapid-markdown-body-preview .sapid-markdown-preview-pane { border: 0; }
+.card-rich-editor .sapid-markdown-body-preview .sapid-markdown-preview-pane { max-height: 480px; }
+.card-rich-editor-preview { min-width: 0; overflow-wrap: anywhere; font-size: 14px; line-height: 1.7; }
+.card-rich-editor-preview .content-blocks { gap: 10px; }
+.card-rich-editor-preview .content-blocks > :first-child { margin-top: 0; }
+.card-rich-editor-preview :is(h1, h2, h3) { margin: .6em 0 .4em; line-height: 1.35; }
+.card-rich-editor-preview :is(pre, table) { max-width: 100%; overflow-x: auto; }
+.card-rich-editor-preview :is(pre, .content-html-pre) {
+  display: block; margin: 10px 0; padding: 10px 12px; border: 1px solid var(--border);
+  border-radius: 6px; background: var(--surface-2); color: var(--text);
+  font: 12px/1.65 var(--font-mono, monospace); white-space: pre-wrap;
 }
-.card-rich-editor .sapid-rich-toolbar button:disabled {
-  color: var(--editor-muted);
-  opacity: .5;
-  cursor: default;
-}
-.card-rich-editor :is(.sapid-rich-text-editor, .card-rich-editor-fallback) {
-  box-sizing: border-box;
-  width: 100%;
-  padding: 12px;
-  border-radius: 0 0 7px 7px;
-  background: var(--bg);
-  color: var(--editor-ink);
-  caret-color: var(--editor-ink);
-  font: inherit;
-  line-height: 1.55;
-  overflow-wrap: anywhere;
-}
-.card-rich-editor .card-rich-editor-fallback {
-  min-height: 180px;
-  border: 1px solid var(--editor-line-strong);
-  border-radius: 8px;
-  resize: vertical;
-}
-.card-rich-editor :is(.sapid-rich-text-editor, .card-rich-editor-fallback, .sapid-rich-toolbar button):focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
-}
-.card-rich-editor ::selection {
-  color: var(--selection-ink);
-  background: var(--selection-bg);
-}
-.card-rich-editor-preview {
-  padding: 10px;
-  border: 1px solid var(--editor-line);
-  border-radius: 8px;
-  overflow-wrap: anywhere;
-}
+.card-rich-editor-preview table { width: 100%; margin: 10px 0; border-collapse: collapse; font-size: 13px; }
+.card-rich-editor-preview :is(th, td) { padding: 6px 9px; border: 1px solid var(--border); text-align: start; }
+.card-rich-editor-preview th { background: var(--surface-2); font-weight: 600; }
+.card-rich-editor-preview li:has(input[type="checkbox"]) { list-style: none; }
 .card-rich-editor-preview:has(.content-blocks:empty),
-.card-rich-editor-status:empty {
-  display: none;
+.card-rich-editor .sapid-markdown-preview-pane:has(.content-blocks:empty),
+.card-rich-editor-status:empty { display: none; }
+.card-rich-editor ::selection { color: var(--selection-ink); background: var(--selection-bg); }
+.card-rich-editor :is(.sapid-markdown-source, button):focus-visible {
+  outline: 2px solid var(--focus-ring, var(--focus)); outline-offset: -2px;
 }
-
-.card-rich-editor-fallback.toast-fallback-hidden {
-  display: none;
+/* Sapid portals are mounted outside the card dialog. */
+.sapid-menu.sapid-unstyled[id*="_markdown-"] {
+  padding: 5px; border: 1px solid var(--border-strong); border-radius: 8px;
+  background: var(--surface-solid, var(--surface)); color: var(--text); box-shadow: var(--shadow-lg);
 }
-.card-rich-editor .toastui-editor-defaultUI {
-  overflow: hidden;
-  border-color: var(--editor-line);
-  border-radius: 8px;
-  background: var(--editor-bg);
-  color: var(--editor-ink);
-  font-family: inherit;
+.sapid-menu.sapid-unstyled[id*="_markdown-"] .sapid-menu-item {
+  display: flex; align-items: center; min-height: 32px; width: 100%; padding: 6px 10px;
+  border: 0; border-radius: 4px; background: transparent; color: var(--text); text-align: start; font: inherit;
 }
-.card-rich-editor .toastui-editor-defaultUI-toolbar,
-.card-rich-editor .toastui-editor-dropdown-toolbar {
-  border-color: var(--editor-line);
-  background: var(--editor-bg-soft);
+.sapid-menu.sapid-unstyled[id*="_markdown-"] .sapid-menu-item:is(:hover, :focus-visible) { background: var(--hover-strong); }
+.sapid-markdown-url-dialog.sapid-unstyled {
+  color: var(--text); background: var(--surface-solid, var(--surface));
+  border: 1px solid var(--border); border-radius: 10px; padding: 18px; box-shadow: var(--shadow-lg);
 }
-.card-rich-editor .toastui-editor-defaultUI-toolbar {
-  padding-inline: 12px;
-}
-.card-rich-editor .toastui-editor-toolbar-divider {
-  background: var(--editor-line-strong);
-}
-.card-rich-editor .toastui-editor-defaultUI-toolbar button {
-  border-color: transparent;
-  background-color: transparent;
-}
-.card-rich-editor .toastui-editor-defaultUI-toolbar button:not(:disabled):hover,
-.card-rich-editor .toastui-editor-defaultUI-toolbar button:not(:disabled):focus-visible,
-.card-rich-editor .toastui-editor-defaultUI-toolbar button.active {
-  border-color: var(--editor-line-strong);
-  background-color: var(--editor-bg-raised);
-}
-.card-rich-editor .toastui-editor-toolbar-icons {
-  filter: var(--editor-icon-filter, none);
-}
-[data-theme="dark"] .card-rich-editor {
-  --editor-icon-filter: invert(1) brightness(1.7) saturate(0.35);
-}
-.card-rich-editor .toastui-editor-main,
-.card-rich-editor .toastui-editor-main-container,
-.card-rich-editor .toastui-editor-md-container,
-.card-rich-editor .toastui-editor-ww-container,
-.card-rich-editor .toastui-editor-md-preview {
-  border-color: var(--editor-line);
-  background: var(--editor-bg);
-  color: var(--editor-ink);
-}
-.card-rich-editor .toastui-editor-md-splitter {
-  background: var(--editor-line);
-}
-.card-rich-editor .toastui-editor-contents,
-.card-rich-editor .toastui-editor-contents p,
-.card-rich-editor .toastui-editor-contents ol,
-.card-rich-editor .toastui-editor-contents ul,
-.card-rich-editor .ProseMirror {
-  background: var(--editor-bg);
-  color: var(--editor-ink);
-}
-.card-rich-editor .toastui-editor-contents h1,
-.card-rich-editor .toastui-editor-contents h2 {
-  border-color: var(--editor-line-strong);
-  color: var(--editor-ink);
-}
-.card-rich-editor .toastui-editor-contents a {
-  color: var(--editor-accent);
-}
-.card-rich-editor .toastui-editor-contents del,
-.card-rich-editor .toastui-editor-contents blockquote,
-.card-rich-editor .toastui-editor-contents blockquote p,
-.card-rich-editor .toastui-editor-contents blockquote ol,
-.card-rich-editor .toastui-editor-contents blockquote ul {
-  color: var(--editor-muted);
-}
-.card-rich-editor .toastui-editor-contents blockquote {
-  border-left-color: var(--editor-line-strong);
-}
-.card-rich-editor .toastui-editor-contents code,
-.card-rich-editor .toastui-editor-contents pre {
-  background: var(--editor-code-bg);
-  color: var(--editor-code-ink);
-}
-.card-rich-editor .toastui-editor-contents table,
-.card-rich-editor .toastui-editor-contents table td,
-.card-rich-editor .toastui-editor-contents table th {
-  border-color: var(--editor-line-strong);
-  color: var(--editor-ink);
-}
-.card-rich-editor .toastui-editor-contents table th {
-  background: var(--editor-bg-raised);
-}
-.card-rich-editor .toastui-editor-contents table th p {
-  color: var(--editor-ink);
-}
-.card-rich-editor .toastui-editor-contents td.toastui-editor-cell-selected,
-.card-rich-editor .toastui-editor-contents th.toastui-editor-cell-selected {
-  background: color-mix(in srgb, var(--editor-accent) 22%, var(--editor-bg));
-}
-.card-rich-editor .toastui-editor-mode-switch,
-.card-rich-editor .toastui-editor-md-tab-container {
-  border-color: var(--editor-line);
-  background: var(--editor-bg-soft);
-}
-.card-rich-editor .toastui-editor-mode-switch .tab-item,
-.card-rich-editor .toastui-editor-md-tab-container .tab-item {
-  border-color: var(--editor-line);
-  background: var(--editor-bg-soft);
-  color: var(--editor-muted);
-}
-.card-rich-editor .toastui-editor-mode-switch .tab-item.active,
-.card-rich-editor .toastui-editor-md-tab-container .tab-item.active {
-  border-color: var(--editor-line);
-  border-top-color: var(--editor-bg);
-  background: var(--editor-bg);
-  color: var(--editor-ink);
-}
-.card-rich-editor .toastui-editor-popup {
-  border-color: var(--editor-line-strong);
-  background: var(--editor-bg-raised);
-  color: var(--editor-ink);
-  box-shadow: var(--shadow-md, 0 12px 28px rgba(0, 0, 0, 0.28));
-}
-.card-rich-editor .toastui-editor-popup-body label,
-.card-rich-editor .toastui-editor-tabs .tab-item,
-.card-rich-editor .toastui-editor-popup-add-image .toastui-editor-file-name.has-file {
-  color: var(--editor-ink);
-}
-.card-rich-editor .toastui-editor-popup-body input[type="text"] {
-  border-color: var(--editor-line-strong);
-  background: var(--editor-bg);
-  color: var(--editor-ink);
-}
-.card-rich-editor .toastui-editor-defaultUI .toastui-editor-ok-button {
-  background: var(--editor-accent);
-  color: var(--accent-ink);
-}
-.card-rich-editor .toastui-editor-defaultUI .toastui-editor-close-button,
-.card-rich-editor .toastui-editor-popup-add-image .toastui-editor-file-select-button {
-  border-color: var(--editor-line-strong);
-  background: var(--editor-bg-soft);
-  color: var(--editor-ink);
-}
-.card-rich-editor .toastui-editor-tooltip,
-.card-rich-editor .toastui-editor-tooltip .arrow {
-  background: var(--surface-inv);
-  color: var(--text-inv);
+.sapid-markdown-url-dialog .sapid-text-field { width: 100%; }
+@media (max-width: 640px) {
+  .card-rich-editor .sapid-markdown-toolbar { gap: 3px; }
+  .card-rich-editor .sapid-markdown-modes { width: 100%; margin-inline-start: 0; border-top: 1px solid var(--border); padding-top: 4px; }
+  .card-rich-editor .sapid-markdown-source { min-height: 180px; padding: 12px; }
+  .card-rich-editor .sapid-markdown-body-live { height: auto; max-height: none; }
+  .card-rich-editor .sapid-markdown-body-live .sapid-markdown-source { height: 200px; }
+  .card-rich-editor .sapid-markdown-body-live .sapid-markdown-preview-pane { max-height: 280px; }
+  .card-rich-editor .sapid-markdown-preview-pane { border-inline-start: 0; border-top: 1px solid var(--border); padding: 12px; }
 }

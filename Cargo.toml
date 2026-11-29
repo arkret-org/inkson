@@ -32,8 +32,8 @@ base64 = "0.23"
 chacha20poly1305 = { version = "0.11", default-features = false }
 chime = { version = "0.3.0", path = "../chime" }
 chrono = "0.4.45"
-glory = { version = "=0.9.1", default-features = false, features = ["css"] }
-sapid = { version = "=0.9.1", default-features = false, features = ["code", "editor", "files", "json", "dates"] }
+glory = { version = "=0.9.1", git = "https://github.com/glory-rs/glory", rev = "95dcc7c8819af66b726d9bf7e809e4aec457153f", default-features = false, features = ["css", "markdown"] }
+sapid = { version = "=0.9.1", git = "https://github.com/taidge/sapid", rev = "bd8153ddb638a713b1e72d198e08b7669211564c", default-features = false, features = ["code", "editor", "files", "json", "dates"] }
 ed25519-dalek = "3.0.0"
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 getrandom = "0.4.3"

@@ -1,6 +1,16 @@
 use super::*;
 
 #[test]
+fn typed_text_content_keeps_markdown_source_in_projection_and_private_cache() {
+    let source = "    code\n\nUnicode e\u{301} 🙂  \n\n";
+    for format in ["plain", "markdown"] {
+        let body = json!({"kind": "ak.content.text", "format": format, "body": source});
+        assert_eq!(strand_body_display_text(Some(&body)), source);
+        assert_eq!(private_plaintext_display_text(&body.to_string()), source);
+    }
+}
+
+#[test]
 fn strand_body_display_text_reads_content_block_body() {
     let body = json!({
         "kind": "ak.content.text",

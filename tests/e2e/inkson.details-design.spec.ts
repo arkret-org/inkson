@@ -12,7 +12,7 @@ test('card editor themes formatting, selection and empty previews', async ({ pag
   await byClass(detail, 'card-detail-edit-description-button').click();
   const editor = detail.getByRole('textbox', { name: 'Description', exact: true });
   const area = detail.locator('.card-rich-editor');
-  const toolbar = area.getByRole('toolbar', { name: 'Rich text formatting' });
+  const toolbar = area.getByRole('toolbar', { name: 'Markdown formatting' });
   await editor.fill('');
   await expect(area.locator('.card-rich-editor-preview')).toBeHidden();
   for (const [theme, width] of [['light', 1280], ['dark', 390]] as const) {
@@ -23,15 +23,18 @@ test('card editor themes formatting, selection and empty previews', async ({ pag
     await expect(toolbar.getByRole('button').first()).toHaveCSS('border-radius', '4px');
     await editor.fill('Selected text');
     await editor.press('Control+a');
-    expect(await editor.evaluate(el => el.ownerDocument.getSelection()?.toString())).toBe('Selected text');
+    expect(await editor.evaluate(el => {
+      const input = el as HTMLTextAreaElement;
+      return input.value.slice(input.selectionStart, input.selectionEnd);
+    })).toBe('Selected text');
     expect(await editor.evaluate(el => getComputedStyle(el, '::selection').backgroundColor)).toEqual(
       theme === 'dark' ? 'rgb(51, 89, 117)' : 'rgb(200, 219, 238)');
     await expect(area.locator('.card-rich-editor-preview')).toBeVisible();
     expect(await area.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     await area.screenshot({ path: info.outputPath(`card-editor-${theme}.png`) });
-    await area.locator('.editor-mode-toggle').click();
+    await area.getByRole('button', { name: 'Source', exact: true }).click();
     await expect(area.locator('textarea')).toHaveValue('Selected text');
-    await area.locator('.editor-mode-toggle').click();
+    await area.getByRole('button', { name: 'Live preview', exact: true }).click();
   }
 });
 

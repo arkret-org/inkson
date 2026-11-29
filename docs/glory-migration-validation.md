@@ -44,7 +44,7 @@ Glory、Sapid 使用官方 GitHub main，并由 Cargo.lock 分别锁定 `b9d0654
 
 ## 原生范围与产物
 
-Web保持真实RichEditor。当前原生host不支持RichEditor，保留草稿、明确提示并提供用户选择的手动Markdown编辑；音视频附件使用下载/外部播放，GIF仅首帧，原生右键菜单手势也有差异。Native SFU保留真实LiveKit Wry子进程；P2P仍为原有不可用状态。详细边界见 [host与owner说明](glory-host-ownership.md)。用户停止computer use后没有继续物理窗口操作；Memory/Blitz及headless结果不等同于物理桌面或连通媒体验收。
+本报告记录的迁移版本在 Web 使用 RichEditor，原生 host 不支持 RichEditor，保留草稿、明确提示并提供手动 Markdown 编辑。后续 Markdown 编辑器更新已将两端统一为 Sapid MarkdownEditor；当前依赖与能力边界见 [host 与 owner 说明](glory-host-ownership.md)，不能用本报告的历史全量结果替代新版本验收。音视频附件使用下载／外部播放，GIF 仅首帧，原生右键菜单手势也有差异。Native SFU 保留真实 LiveKit Wry 子进程；P2P 仍为原有不可用状态。用户停止 computer use 后没有继续物理窗口操作；Memory/Blitz 及 headless 结果不等同于物理桌面或连通媒体验收。
 
 本地Web发布验证包由 `.ci/package-release.py` 生成并附SHA256；原生包是明确标注dev的Windows验证包。Windows原生构建仍保留Cargo的inkson.pdb文件名冲突提示，实际编译/链接成功。未运行Docker、真实OAuth/数据库部署或远端CI验收。
 

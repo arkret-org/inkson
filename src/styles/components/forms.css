@@ -63,8 +63,7 @@
 .input::placeholder, .textarea::placeholder { color: var(--text-3); opacity: 1; }
 
 /* Unstyled Sapid editors use Inkson's palette with Sapid's inward focus stroke. */
-.sapid-unstyled:is(.sapid-text-field, .sapid-combobox, .sapid-tags-input, .sapid-pills-input):focus,
-.card-rich-editor .toastui-editor-popup-body input[type=text]:focus {
+.sapid-unstyled:is(.sapid-text-field, .sapid-combobox, .sapid-tags-input, .sapid-pills-input):focus {
   --field-focus: var(--focus);
   border-color: var(--field-focus);
   outline: none;
@@ -72,8 +71,7 @@
 }
 .sapid-unstyled:is([data-gly-invalid], [aria-invalid="true"], .danger):focus { --field-focus: var(--danger); }
 @media (forced-colors: active) {
-  .sapid-unstyled:is(.sapid-text-field, .sapid-combobox, .sapid-tags-input, .sapid-pills-input):focus,
-  .card-rich-editor .toastui-editor-popup-body input[type=text]:focus {
+  .sapid-unstyled:is(.sapid-text-field, .sapid-combobox, .sapid-tags-input, .sapid-pills-input):focus {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
