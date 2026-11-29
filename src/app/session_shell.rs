@@ -156,6 +156,7 @@ fn route_boundary(
 
 pub(super) fn shell(scope: &Scope, context: Rc<InksonContext>) -> View {
     let ui = ShellState::new(scope, &context);
+    let realm_members_open = ui.realm_members_open;
     super::shell_effects::install(scope, context.clone(), ui.clone());
     #[cfg(target_arch = "wasm32")]
     super::global_shortcuts::install(scope, context.clone(), ui.clone());
@@ -165,7 +166,7 @@ pub(super) fn shell(scope: &Scope, context: Rc<InksonContext>) -> View {
         move |scope, route| {
             let header_context = context.clone();
             let header: WorkspaceHeader =
-                Rc::new(move |scope| topbar(scope, header_context.clone(), false));
+                Rc::new(move |scope| topbar(scope, header_context.clone(), false, realm_members_open));
             super::route_surface::surface(scope, context.clone(), route, ui.clone(), header)
         }
     });
@@ -180,7 +181,7 @@ pub(super) fn shell(scope: &Scope, context: Rc<InksonContext>) -> View {
                 if page_columns {
                     empty()
                 } else {
-                    topbar(scope, context.clone(), true)
+                    topbar(scope, context.clone(), true, realm_members_open)
                 }
             }
         },
@@ -289,6 +290,8 @@ pub(super) fn shell(scope: &Scope, context: Rc<InksonContext>) -> View {
                 ui.notifications_open,
             ),
             crate::components::shortcut_help_overlay(scope, context.clone(), ui.shortcut_open),
+            crate::views::realm_admin::invite_dialog(scope, context.clone(), ui.invite_realm),
+            super::realm_members_drawer::drawer(scope, context.clone(), ui.realm_members_open),
             super::manage_pages::confirmations(scope, context.clone(), ui.clone()),
         ]);
     Box::new(frame)
@@ -423,7 +426,7 @@ fn connection_status_region(scope: &Scope, context: Rc<InksonContext>) -> View {
             ]),
     )
 }
-fn topbar(scope: &Scope, context: Rc<InksonContext>, board_header: bool) -> View {
+fn topbar(scope: &Scope, context: Rc<InksonContext>, board_header: bool, realm_members_open: Cage<bool>) -> View {
     let source = scope.bond({
         let context = context.clone();
         move || {
@@ -497,16 +500,7 @@ fn topbar(scope: &Scope, context: Rc<InksonContext>, board_header: bool) -> View
                 let Some(encrypted) = security else {
                     return empty();
                 };
-                crate::components::security_state_badge(
-                    scope,
-                    context.clone(),
-                    crate::components::SecurityStateBadgeProps {
-                        encrypted: encrypted == Some(true),
-                        unknown: encrypted.is_none(),
-                        compact: false,
-                        test_id: None,
-                    },
-                )
+                crate::components::realm_security_indicator(scope, context.clone(), encrypted, false, "realm-header")
             }
         },
     );
@@ -550,12 +544,12 @@ fn topbar(scope: &Scope, context: Rc<InksonContext>, board_header: bool) -> View
     let title = block(
         "topbar-context",
         vec![
-            security,
             Box::new(
                 text()
                     .class(scope.bond(move || title_model.get().1.to_owned()))
                     .content(scope.bond(move || title_model.get().0)),
             ),
+            security,
             if board_header {
                 Box::new(sapid::portal_target(
                     &context.workspace_navigation.header_portals,
@@ -633,7 +627,10 @@ fn topbar(scope: &Scope, context: Rc<InksonContext>, board_header: bool) -> View
                     title,
                 ],
             ),
-            realm_navigation,
+            block("topbar-realm-actions", vec![
+                realm_navigation,
+                super::realm_members_drawer::header_button(scope, context.clone(), realm_members_open),
+            ]),
             connection_status_region(scope, context),
         ],
     )
@@ -1724,7 +1721,7 @@ mod tests {
         context
             .selected_realm_id
             .revise(|value| *value = first.clone());
-        app.mount(topbar(app.scope(), context.clone(), false))
+        app.mount(topbar(app.scope(), context.clone(), false, app.scope().cage(false)))
             .unwrap();
         app.flush().unwrap();
         let triggers = nodes(&app, "sapid-select")

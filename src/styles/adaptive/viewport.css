@@ -7,16 +7,10 @@
  * feature's file.
  *
  * Breakpoint convention for this codebase:
- *   - mobile  : max-width 768px  — single-column, mobile chrome
- *   - tablet  : max-width 1200px — density tweaks only (see note below)
- *   - anything else should prefer @container queries over new
- *     viewport breakpoints.
- *
- * Existing feature-specific breakpoints elsewhere (640/720/760/820/
- * 860/880/900/940/980/981/1000/1100) are left as-is: they encode
- * per-feature intent. The 860px block below switches the app shell to
- * mobile chrome and the e2e viewport contract depends on that — do not
- * "round" it to 768px.
+ *   - mobile  : up to 860px — single-pane navigation and stacked form actions
+ *   - desktop : from 861px — list/detail navigation and compact action rows
+ * Content grids may reflow using their available container width. That does
+ * not change the navigation mode or turn desktop actions into full-width rows.
  *
  * NOTE on tablet sidebar: an earlier draft of this round auto-collapsed
  * the sidebar to the 72px icon rail between 769px and 1200px. That was
@@ -40,12 +34,10 @@
  * against the current component. */
 
 /* Responsive: mobile */
-@media (max-width: 768px) {
+@media (max-width: 860px) {
   .panel { display: none; }
   .main { min-height: 100vh; padding: 16px; }
   .title { font-size: 22px; }
-  .actions { flex-direction: column; }
-  .actions button { width: 100%; }
   .tabs { flex-wrap: wrap; }
 }
 
@@ -231,8 +223,10 @@
   .workflow-form .actions,
   .settings .actions,
   .composer .actions,
-  .event .actions {
+  .event .actions,
+  .form-actions {
     grid-template-columns: 1fr;
+    flex-direction: column;
     align-items: stretch;
     width: 100%;
   }
@@ -256,6 +250,20 @@
   .settings .actions > button:not(.icon),
   .event .actions > button:not(.icon) {
     width: 100%;
+  }
+
+  :where(.event, .workflow-form, .settings, .settings-content-stack, .setup-column,
+         .setup-step-panel, .realm-invite-link-pending, .content-card > .sapid-card-body)
+    > :where(.btn, .primary, .secondary, .destructive):not(:where(.full, .icon, .icon-button)),
+  .form-actions > :where(.btn, .primary, .secondary, .destructive) {
+    justify-self: stretch;
+    width: 100%;
+    min-height: var(--control-lg);
+  }
+  .settings-content-column .actions > .field {
+    flex: 1 1 auto;
+    width: 100%;
+    max-inline-size: 100%;
   }
 
   .sapid-command-dialog {
@@ -294,22 +302,14 @@
 
   .board-toolbar-add-list .sapid-popover-trigger { min-height: 44px; }
 
-  .discussion-shell,
-  .discussion-shell.left-collapsed,
-  .discussion-shell.right-collapsed,
-  .discussion-shell.left-collapsed.right-collapsed {
+  .discussion-shell:not(.embedded),
+  .discussion-shell.right-collapsed:not(.embedded) {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(260px, 52dvh) auto auto auto;
+    grid-template-rows: minmax(260px, 52dvh) auto auto;
     height: auto;
     min-height: 0;
     overflow: visible;
     padding: 0;
-  }
-
-  .discussion-sidebar-panel {
-    max-height: 190px;
-    grid-column: 1;
-    grid-row: 3;
   }
 
   .discussion-main-panel {
@@ -323,7 +323,7 @@
     grid-row: 2;
     grid-column: 1;
   }
-  .discussion-details-panel { grid-row: 4; }
+  .discussion-details-panel { grid-row: 3; }
 
   .discussion-composer {
     position: sticky;

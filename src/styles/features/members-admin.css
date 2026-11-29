@@ -361,15 +361,16 @@
   gap: 8px;
 }
 
-/* Self-contained circular icon button for the list header. Deliberately
-   does NOT extend .primary/.secondary — their inline-block + 10px padding
-   stretched the square into an ellipse. */
-/* Visual-only override. Size/layout (inline-flex, centring, 32×32 square,
-   padding) come from the dx Button `size: IconSm`; this class must NOT
-   set width/height/padding or it re-creates the dual-sizing conflict that
-   left the button 30w×36h (the `data-size=default` height + `:has(svg)`
-   .75rem padding won the cascade and squashed the icon). */
+/* Own the complete icon-button box on both hosts; generic action padding
+   must not stretch the circle or shrink its SVG. */
 .member-head-icon-btn {
+  box-sizing: border-box;
+  flex: 0 0 32px;
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
   border: 1px solid var(--border);
   border-radius: 50%;
   background: var(--surface-2);
@@ -384,6 +385,7 @@
 }
 
 .member-head-icon-btn .ui-icon {
+  flex: none;
   width: 16px;
   height: 16px;
 }
@@ -422,6 +424,68 @@
 .invite-modal {
   width: min(440px, calc(100vw - 32px));
 }
+
+/* Shared Realm roster, outside the selected Board/Chat page. */
+.realm-members-drawer {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  width: min(360px, 100vw);
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-inline-start: 1px solid var(--border);
+  border-radius: 0;
+  background: var(--surface-solid);
+  color: var(--text);
+  box-shadow: var(--shadow-lg);
+  animation: realm-members-enter 180ms ease-out;
+}
+.realm-members-drawer[hidden] { display: none !important; }
+.realm-members-drawer > .sapid-layer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  min-height: var(--topbar-h, 52px);
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+}
+.realm-members-drawer .sapid-layer-title { margin: 0; font-size: var(--text-title); font-weight: 600; }
+.realm-members-drawer .sapid-layer-close {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+.realm-members-drawer .sapid-layer-close .ui-icon { width: 16px; height: 16px; }
+.realm-members-content { display: flex; flex-direction: column; gap: 14px; flex: 1; min-height: 0; overflow: auto; padding: 14px; }
+.realm-members-list { display: grid; gap: 6px; }
+.realm-member-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; min-width: 0; }
+.realm-member-avatar { width: 36px; height: 36px; flex: none; border-radius: 50%; overflow: hidden; }
+.realm-member-info { display: grid; gap: 4px; min-width: 0; flex: 1; }
+.realm-member-name { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; }
+.realm-member-name .member-identity-title { min-width: 0; flex-wrap: wrap; }
+.realm-member-name .member-row-primary { overflow-wrap: anywhere; }
+.realm-member-name .presence-dot { flex: none; width: 8px; height: 8px; }
+.realm-member-name .presence-dot-online { background: var(--success); }
+.realm-member-name .presence-dot-idle { background: var(--warning); }
+.realm-member-name .presence-dot-dnd { background: var(--danger); }
+.realm-member-role, .realm-members-empty { margin: 0; }
+@keyframes realm-members-enter { from { transform: translateX(100%); } to { transform: translateX(0); } }
+@media (prefers-reduced-motion: reduce) { .realm-members-drawer { animation: none; } }
 
 .invite-modal .modal-head h3 {
   font-size: 15px;

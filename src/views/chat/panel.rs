@@ -257,7 +257,7 @@ pub(super) fn target(
                 crate::account_data::blocked_message_actor_ids(&store.client_blocklist())
             }),
             selected_channel_security_encrypted: snapshot.selected_channel_security_encrypted,
-            visible_channels_empty: snapshot.visible_channels.is_empty(),
+            channels_empty: snapshot.channels_empty,
             visible_message_count: visible.get().len(),
             loading: snapshot.discussion_feed_loading,
             token: timeline_context.token,
@@ -354,11 +354,9 @@ fn shell(
     let shell_props = props.clone();
     let class = scope.bond(move || {
         let sidecar = composer.get().active_sidecar_session.is_some();
-        let left =
-            !shell_props.embedded && !shell_props.direct_mode && controller.left_panel_open.get();
         let right = !shell_props.embedded && right_panel.get().is_some();
         format!(
-            "discussion-shell chat-panel{}{}{}{}{}{}",
+            "discussion-shell chat-panel{}{}{}{}{}",
             if shell_props.embedded {
                 " embedded"
             } else {
@@ -370,146 +368,12 @@ fn shell(
                 ""
             },
             if sidecar { " sidecar-mode" } else { "" },
-            if left { "" } else { " left-collapsed" },
             if right { "" } else { " right-collapsed" },
             if snapshot.get().shared_sync_finished {
                 " initial-sync-complete"
             } else {
                 " initial-sync-pending"
             }
-        )
-    });
-    let left_props = props.clone();
-    let left_context = context.clone();
-    let left = reactive_distinct(controller.left_panel_open, move |scope, open| {
-        if left_props.embedded || left_props.direct_mode {
-            return empty();
-        };
-        if !open {
-            return block(
-                "discussion-rail discussion-left-rail discussion-list-rail",
-                vec![icon_button(
-                    "panel-left-open",
-                    "Show discussion list",
-                    "secondary icon-button expand-discussion-list",
-                    true,
-                    move || controller.left_panel_open.revise(|value| *value = true),
-                )],
-            );
-        }
-        let track_context = left_context.clone();
-        let track_realm = left_props.selected_realm_id.clone();
-        let rows = reactive_distinct(
-            scope.bond(move || snapshot.get().visible_channels),
-            move |scope, channels| {
-                if channels.is_empty() {
-                    return paragraph("discussion-empty empty-discussion-list", "No discussions");
-                }
-                block(
-                    "discussion-list channel-list",
-                    channels
-                        .into_iter()
-                        .map(|channel| {
-                            let id = channel.strand_id.clone();
-                            let class = scope.bond(move || {
-                                if controller.selected_channel.get() == id {
-                                    "secondary discussion-track-row channel-item active".to_owned()
-                                } else {
-                                    "secondary discussion-track-row channel-item".to_owned()
-                                }
-                            });
-                            let id = channel.strand_id.clone();
-                            let label = format!(
-                                "{}{}",
-                                channel.name,
-                                channel
-                                    .topic
-                                    .as_ref()
-                                    .map(|topic| format!(" — {topic}"))
-                                    .unwrap_or_default()
-                            );
-                            let encrypted = channel.effective_scope(&track_realm).and_then(|scope| {
-                                track_context.state_store.read(|store| match store.installed_scope_mls_current(&scope) {
-                                    crate::current_projection::ScopeMlsCurrent::Activated(_) => Some(true),
-                                    crate::current_projection::ScopeMlsCurrent::NotActivated => Some(false),
-                                    crate::current_projection::ScopeMlsCurrent::Unknown => None,
-                                })
-                            }).unwrap_or(true);
-                            let mut children = vec![
-                                crate::components::ui_icon(if encrypted { "shield-check" } else { "alert" }),
-                                Box::new(text().class("discussion-track-name").content(channel.name)) as View,
-                                Box::new(text().class("discussion-track-topic").content(channel.topic.unwrap_or_else(|| "No topic".into()))) as View,
-                                Box::new(text().class("badge discussion-track-category").content(channel.category)) as View,
-                            ];
-                            if channel.unread > 0 {
-                                children.push(Box::new(text().class("badge accent discussion-track-unread").content(channel.unread.to_string())));
-                            }
-                            Box::new(sapid::button().unstyled().class(class).name(label).fill(children)
-                                .on_press(move || controller.select_channel(id.clone()))
-                            ) as View
-                        })
-                        .collect(),
-                )
-            },
-        );
-        let filter = sapid::segmented_control(format!("discussion-filter-{}", scope.id().slot()))
-            .theme(left_context.theme_tokens())
-            .size(sapid::Size::Small)
-            .name(left_context.translated(scope, "chat.discussions_header"))
-            .full_width(true)
-            .value(controller.track_filter)
-            .on_value_change(move |next| controller.track_filter.revise(|value| *value = next))
-            .segment(sapid::segment("discussion_only").label("Default + discussion"))
-            .segment(sapid::segment("with_discussion_track").label("All Strand tracks"));
-        block(
-            "discussion-panel discussion-sidebar-panel discussion-list-panel",
-            vec![
-                line(
-                    "discussion-panel-head",
-                    vec![
-                        line(
-                            "discussion-title-row",
-                            vec![
-                                crate::presentation::widgets::heading(
-                                    2,
-                                    "",
-                                    left_context.translated(scope, "chat.discussions_header"),
-                                ),
-                                crate::components::help_tip(
-                                    scope,
-                                    left_context.clone(),
-                                    crate::components::HelpTipProps {
-                                        text: "Discussion is the selected Strand's track. The default Strand is always available for this Realm; the alternate filter includes every Strand with a discussion track.".into(),
-                                    },
-                                ),
-                            ],
-                        ),
-                        line(
-                            "discussion-panel-head-actions",
-                            vec![
-                                icon_button(
-                                    "plus",
-                                    left_context.translated(scope, "chat.new_chat"),
-                                    "primary icon-button open-channel-dialog",
-                                    true,
-                                    move || controller.open_create_dialog(),
-                                ),
-                                icon_button(
-                                    "panel-left-close",
-                                    left_context.translated(scope, "chat.hide_list"),
-                                    "secondary icon-button collapse-discussion-list",
-                                    true,
-                                    move || {
-                                        controller.left_panel_open.revise(|value| *value = false)
-                                    },
-                                ),
-                            ],
-                        ),
-                    ],
-                ),
-                line("discussion-filter", vec![Box::new(filter)]),
-                rows,
-            ],
         )
     });
     let mut actions = Vec::new();
@@ -569,6 +433,7 @@ fn shell(
                 })
             },
         ));
+        if props.direct_mode {
         actions.push(icon_button(
             "users",
             "Members",
@@ -584,6 +449,7 @@ fn shell(
                 })
             },
         ));
+        }
     }
     let title_context = context.clone();
     let title = reactive_distinct(
@@ -849,7 +715,6 @@ fn shell(
     let create = create_dialog(scope, context.clone(), props.clone(), controller);
     let composer = composer::chat_composer(scope, context.clone(), controller, composer, available);
     Box::new(view().class(class).fill(vec![
-        left,
         block("discussion-panel discussion-main-panel", main),
         side,
         create,

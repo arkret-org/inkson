@@ -1,3 +1,4 @@
+import { selectRealmChat } from "./strandsHarness";
 import { expect, test, type Locator } from '@playwright/test';
 import { inputByClass } from './uiControl';
 import { byClass, openKanban, gotoAndDismissRecovery, dismissBlockingRecoveryModal, dismissHistoryRecoveryModal, registerStrandsBeforeEach } from './strandsHarness';
@@ -24,7 +25,7 @@ test('card editor themes formatting, selection and empty previews', async ({ pag
     await editor.press('Control+a');
     expect(await editor.evaluate(el => el.ownerDocument.getSelection()?.toString())).toBe('Selected text');
     expect(await editor.evaluate(el => getComputedStyle(el, '::selection').backgroundColor)).toEqual(
-      theme === 'dark' ? 'rgb(231, 166, 123)' : 'rgb(160, 74, 32)');
+      theme === 'dark' ? 'rgb(51, 89, 117)' : 'rgb(200, 219, 238)');
     await expect(area.locator('.card-rich-editor-preview')).toBeVisible();
     expect(await area.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     await area.screenshot({ path: info.outputPath(`card-editor-${theme}.png`) });
@@ -34,19 +35,35 @@ test('card editor themes formatting, selection and empty previews', async ({ pag
   }
 });
 
-test('Realm discussion sidebar and New Chat use the available width', async ({ page }, info) => {
+test('Realm discussion has no inner list and New Chat opens from the Realm sidebar', async ({ page }, info) => {
   await openKanban(page);
   const realm = new URL(page.url()).pathname.split('/')[2];
   await gotoAndDismissRecovery(page, `/chat/${realm}`);
-  const rail = page.locator('.discussion-list-panel');
+  await selectRealmChat(page, 'Legal review for public beta');
+  const chat = page.locator('.discussion-shell:not(.embedded)');
   for (const width of [1380, 1000, 390]) {
     await page.setViewportSize({ width, height: 880 });
-    const header = rail.locator('.discussion-title-row h2');
-    await expect(header).toBeVisible();
-    expect((await header.boundingBox())!.height).toBeLessThan(32);
-    expect(await rail.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
-    await rail.locator('.open-channel-dialog').click();
+    await selectRealmChat(page, 'Legal review for public beta');
+    await expect(chat.locator('.discussion-composer')).toBeVisible();
+    await expect(chat.locator('.discussion-sidebar-panel, .discussion-left-rail, .discussion-filter, .channel-list')).toHaveCount(0);
+    await expect(chat).not.toHaveClass(/left-collapsed/);
+    const inset = await chat.locator('.discussion-main-panel').evaluate(element =>
+      element.getBoundingClientRect().left - element.closest('.discussion-shell')!.getBoundingClientRect().left);
+    expect(inset).toBeLessThanOrEqual(13);
+    expect(await chat.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await expect(chat.locator('.discussion-users-toggle')).toHaveCount(0);
+    await page.locator('.realm-header:visible .realm-members-toggle').click();
+    await expect(page.locator('.realm-members-drawer:visible')).toBeVisible();
+    await chat.screenshot({ path: info.outputPath(`chat-without-inner-list-${width}.png`) });
+    await page.locator('.realm-members-drawer:visible').getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(chat.locator('.discussion-details-panel')).toHaveCount(0);
+    const row = page.locator('.shell.app').last().locator('.sidebar-row').filter({ hasText: 'Arkret Demo Realm' }).first();
+    if (!await row.isVisible()) await page.locator('.realm-header:visible .workspace-navigation-button').click();
+    await row.hover();
+    await row.getByRole('button', { name: 'Realm actions', exact: true }).click();
+    await page.locator('.realm-row-actions-panel:visible').getByRole('button', { name: 'New Chat', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'New Chat' });
+    await expect(dialog).toBeVisible();
     const title = dialog.getByRole('textbox', { name: 'Title' });
     const summary = dialog.getByRole('textbox', { name: 'Summary' });
     const titleBox = (await title.boundingBox())!;
@@ -257,7 +274,7 @@ test('call entry keeps the discussion Realm and requires explicit group particip
 test('discussion composer keeps the input and actions without protocol details', async ({ page }, info) => {
   await openKanban(page);const realm = decodeURIComponent(new URL(page.url()).pathname.split('/')[2]);
   await page.goto(`/chat/${encodeURIComponent(realm)}`);await dismissHistoryRecoveryModal(page);await dismissBlockingRecoveryModal(page);
-  const shell=page.locator('.discussion-shell:not(.embedded)');await shell.locator('.channel-item').filter({ hasText:'Legal review for public beta' }).click();
+  const shell=page.locator('.discussion-shell:not(.embedded)');await selectRealmChat(page, "Legal review for public beta");
   await expect(shell.locator('.composer-send-scope, .composer-scope-details')).toHaveCount(0);
   await expectComposerLayout(shell.locator('.discussion-composer'));
   await expect(shell.locator('.chat-input-hint')).toHaveText('Write a message…');
@@ -271,7 +288,7 @@ test('ordinary discussion send reaches the Station and becomes canonical', async
   await dismissHistoryRecoveryModal(page);
   await dismissBlockingRecoveryModal(page);
   const shell = page.locator('.discussion-shell:not(.embedded)');
-  await shell.locator('.channel-item').filter({ hasText: 'Legal review for public beta' }).click();
+  await selectRealmChat(page, "Legal review for public beta");
   const composer = shell.locator('.discussion-composer');
   const message = 'Discussion send timing probe';
   await composer.locator('textarea').fill(message);

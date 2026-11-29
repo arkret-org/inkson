@@ -32,6 +32,12 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
     let weak_identity = scope.downgrade();
     let identity_context = context.clone();
     let revision = context.state_revision;
+    let invite_realm = ui.invite_realm;
+    scope.effect(move || {
+        let _ = session_generation.get();
+        let _ = active_account.get();
+        invite_realm.revise(|value| *value = None);
+    });
     // Recheck failed bootstrap probes independently of session refresh. A
     // successful probe clears the banner without logging out or reloading.
     resource(scope, move || {

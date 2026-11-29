@@ -2,7 +2,6 @@ use std::rc::Rc;
 
 use glory::prelude::*;
 
-use crate::presentation::widgets::{line, paragraph};
 use crate::presentation::{InksonContext, View};
 pub mod icons;
 pub mod platform_io;
@@ -59,8 +58,8 @@ pub use dismissible_popup::{DismissiblePopupProps, dismissible_popup};
 pub use empty_state::{EmptyStateKind, EmptyStateProps, empty_state};
 pub use feedback::{
     AppBannerKind, FeedbackSeverity, Toast, app_banner, is_policy_deny_code,
-    push_policy_deny_toast, push_toast, toast_error, toast_host,
-    toast_info, toast_success, toast_warning,
+    push_policy_deny_toast, push_toast, toast_error, toast_host, toast_info, toast_success,
+    toast_warning,
 };
 pub use generated_avatar::{
     GeneratedAvatarProps, IdentityAvatarProps, generated_avatar, identity_avatar,
@@ -91,58 +90,10 @@ pub use visibility_pill::{
 };
 pub use write_state::{WriteState, WriteStateBadgeProps, write_state_badge, write_state_icon};
 
-#[derive(Clone, Default)]
-pub struct SecurityStateBadgeProps {
-    pub encrypted: bool,
-    pub compact: bool,
-    pub test_id: Option<String>,
-    pub unknown: bool,
-}
-pub fn security_state_badge(
-    scope: &Scope,
-    context: Rc<InksonContext>,
-    props: SecurityStateBadgeProps,
-) -> View {
-    let state = if props.unknown {
-        "unknown"
-    } else if props.encrypted {
-        "encrypted"
-    } else {
-        "plaintext"
-    };
-    let icon = if props.unknown {
-        "help-circle"
-    } else if props.encrypted {
-        "shield-check"
-    } else {
-        "alert"
-    };
-    let mut children = vec![ui_icon(icon)];
-    if !props.compact {
-        let label = if props.unknown {
-            context.translated(scope, "realm.security_unknown").into()
-        } else {
-            Vary::from(if props.encrypted {
-                "Encrypted".to_owned()
-            } else {
-                "Unencrypted".to_owned()
-            })
-        };
-        children.push(paragraph("security-state-badge-label", label));
-    }
-    line(
-        format!(
-            "security-state-badge security-state-badge--{state}{} {}",
-            if props.compact {
-                " security-state-badge--compact"
-            } else {
-                ""
-            },
-            props.test_id.unwrap_or_default()
-        ),
-        children,
-    )
-}
+mod security_state;
+pub use security_state::{
+    EncryptionState, SecurityStateBadgeProps, realm_security_indicator, security_state_badge,
+};
 #[derive(Clone)]
 pub struct HelpTipProps {
     pub text: String,

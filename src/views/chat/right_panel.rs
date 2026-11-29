@@ -18,7 +18,11 @@ fn tabs(
     active: DiscussionSidePanel,
     snapshot: Bond<snapshot::ChatSnapshot>,
     right_panel: Cage<Option<DiscussionSidePanel>>,
+    include_members: bool,
 ) -> View {
+    if !include_members {
+        return empty();
+    }
     let members = scope.bond({
         let context = context.clone();
         move || {
@@ -37,8 +41,8 @@ fn tabs(
         }
     });
     Box::new(
-        view().class("discussion-right-tabs").fill((
-            sapid::button()
+        view().class("discussion-right-tabs").fill(vec![
+            Box::new(sapid::button()
                 .unstyled()
                 .variant(sapid::ButtonVariant::Secondary)
                 .class(if active == DiscussionSidePanel::Users {
@@ -49,8 +53,8 @@ fn tabs(
                 .label(members)
                 .on_press(move || {
                     right_panel.revise(|value| *value = Some(DiscussionSidePanel::Users))
-                }),
-            sapid::button()
+                })) as View,
+            Box::new(sapid::button()
                 .unstyled()
                 .variant(sapid::ButtonVariant::Secondary)
                 .class(if active == DiscussionSidePanel::Settings {
@@ -61,8 +65,8 @@ fn tabs(
                 .label(settings)
                 .on_press(move || {
                     right_panel.revise(|value| *value = Some(DiscussionSidePanel::Settings))
-                }),
-        )),
+                })) as View,
+        ]),
     )
 }
 
@@ -499,6 +503,7 @@ pub(super) fn users_panel(
                     DiscussionSidePanel::Users,
                     snapshot,
                     right_panel,
+                    true,
                 ),
                 access,
                 view()
@@ -641,7 +646,6 @@ pub(super) fn settings_panel(
         let mute_account = account.clone();
         let send_account = account.clone();
         sections.push(Box::new(view().class("discussion-detail-section").fill((
-            subhead("Settings"),
             settings_switch("discussion-settings-mute", crate::i18n::tr_for_locale(model.locale,"chat.settings.mute_notifications"), muted, Rc::new(move |value| {if mute_context.session_matches(generation,&mute_account) {
                     mute_context.state_store.write(|store|store.set_realm_muted(realm.clone(),value));
                     let revision=mute_context.state_store.revision();mute_context.state_revision.revise(|value|*value=revision);
@@ -650,14 +654,10 @@ pub(super) fn settings_panel(
                     send_context.state_store.write(|store|store.set_read_receipt_strand_override(send_strand.clone(),Some(value)));
                     let revision=send_context.state_store.revision();send_context.state_revision.revise(|value|*value=revision);
                 }})),
-            settings_switch("discussion-settings-read-receipts-display", "Show others' read receipts", displaying, Rc::new(move |value| {if display_context.session_matches(generation,&account) {
+            settings_switch("discussion-settings-read-receipts-display", crate::i18n::tr_for_locale(model.locale,"chat.settings.show_others_read_receipts"), displaying, Rc::new(move |value| {if display_context.session_matches(generation,&account) {
                     display_context.state_store.write(|store|store.set_read_receipt_strand_display_override(display_strand.clone(),Some(value)));
                     let revision=display_context.state_store.revision();display_context.state_revision.revise(|value|*value=revision);
                 }})),
-            view().class("settings-row settings-row-readonly discussion-settings-shared-history-note").fill((
-                text().content(crate::i18n::tr_for_locale(model.locale,"chat.settings.shared_history")),
-                text().class("muted").content(crate::i18n::tr_for_locale(model.locale,"chat.settings.shared_history_hint")),
-            )),
         ))));
         sections.push(Box::new(view().class("discussion-detail-section").fill((
             subhead("Selected"),
@@ -679,6 +679,7 @@ pub(super) fn settings_panel(
                     DiscussionSidePanel::Settings,
                     snapshot,
                     right_panel,
+                    props.direct_mode,
                 ),
                 body,
             )),
@@ -694,6 +695,7 @@ fn settings_switch(
     Box::new(
         sapid::switch()
             .unstyled()
+            .size(sapid::Size::Small)
             .class(format!("settings-switch {key}"))
             .label_position(sapid::SwitchLabelPosition::Before)
             .label(label)

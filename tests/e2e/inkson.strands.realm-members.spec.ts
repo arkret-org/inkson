@@ -1,0 +1,83 @@
+import { expect, test } from '@playwright/test';
+import { inputByClass } from './uiControl';
+import { openKanban, registerStrandsBeforeEach, selectRealmChat } from './strandsHarness';
+
+registerStrandsBeforeEach();
+
+test('Realm header opens one shared member drawer across Boards and Chats', async ({ page }, info) => {
+  await openKanban(page);
+  const header = page.locator('.realm-header:visible');
+  const trigger = header.locator('.realm-members-toggle');
+  const selector = header.getByRole('button', { name: 'Switch board or chat', exact: true });
+  const drawer = page.locator('.realm-members-drawer:visible');
+  await expect(trigger).toHaveAccessibleName('Members');
+  await expect(trigger).toHaveCount(1);
+  const switchBox = (await selector.boundingBox())!;
+  const buttonBox = (await trigger.boundingBox())!;
+  expect(buttonBox.x).toBeGreaterThan(switchBox.x + switchBox.width);
+  expect(Math.abs(buttonBox.y + buttonBox.height / 2 - switchBox.y - switchBox.height / 2)).toBeLessThan(1);
+  const boardURL = page.url();
+  await trigger.click();
+  await expect(drawer).toBeVisible();
+  await expect(drawer.locator('.realm-member-row')).toHaveCount(2);
+  const realmMembers = (await drawer.locator('.member-actor-identity').allTextContents()).sort();
+  expect(new Set(realmMembers).size).toBe(2);
+  await expect(page).toHaveURL(boardURL);
+  await expect.poll(async () => {
+    const box = (await drawer.boundingBox())!;
+    return Math.abs(box.x + box.width - page.viewportSize()!.width);
+  }).toBeLessThan(1);
+  expect((await drawer.boundingBox())!.y).toBe(0);
+  await page.screenshot({ path: info.outputPath('board-realm-members.png') });
+  const firstName = await drawer.locator('.member-row-primary').first().textContent();
+  await inputByClass(drawer, 'realm-members-search').fill(firstName!);
+  await expect(drawer.locator('.realm-member-row')).toHaveCount(1);
+  await inputByClass(drawer, 'realm-members-search').fill('no-such-realm-member');
+  await expect(drawer.locator('.realm-member-row')).toHaveCount(0);
+  await expect(drawer.locator('.realm-members-empty')).toBeVisible();
+  await inputByClass(drawer, 'realm-members-search').fill('');
+  await expect(drawer.locator('.realm-member-row')).toHaveCount(2);
+  await page.keyboard.press('Escape');
+  await expect(drawer).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+
+  await selectRealmChat(page, 'Legal review for public beta');
+  const chat = page.locator('.discussion-shell:not(.embedded)');
+  await expect(chat.locator('.discussion-users-toggle')).toHaveCount(0);
+  const composer = inputByClass(chat, 'chat-input');
+  await composer.fill('Preserve this draft while viewing Realm members');
+  const chatURL = page.url();
+  await chat.locator('.discussion-settings-toggle').click();
+  const settings = chat.locator('.discussion-settings-panel');
+  await expect(settings).toBeVisible();
+  await expect(settings.locator('.discussion-right-tabs')).toHaveCount(0);
+  await expect(settings.getByRole('switch')).toHaveCount(3);
+  await trigger.click();
+  await expect(drawer.locator('.realm-member-row')).toHaveCount(2);
+  expect((await drawer.locator('.member-actor-identity').allTextContents()).sort()).toEqual(realmMembers);
+  await page.mouse.click(12, 400);
+  await expect(drawer).toHaveCount(0);
+  await expect(page).toHaveURL(chatURL);
+  await expect(settings).toBeVisible();
+  await expect(composer).toHaveValue('Preserve this draft while viewing Realm members');
+  await chat.locator('.discussion-settings-toggle').click();
+
+  await page.setViewportSize({ width: 390, height: 850 });
+  await expect(trigger).toBeVisible();
+  const narrowButton = (await trigger.boundingBox())!;
+  const narrowSelector = (await selector.boundingBox())!;
+  expect(narrowButton.x + narrowButton.width).toBeLessThanOrEqual(390);
+  expect(narrowButton.x).toBeGreaterThanOrEqual(narrowSelector.x + narrowSelector.width);
+  await trigger.click();
+  await expect(drawer.locator('.realm-member-row')).toHaveCount(2);
+  await expect.poll(async () => {
+    const box = (await drawer.boundingBox())!;
+    return Math.abs(box.x + box.width - 390);
+  }).toBeLessThan(1);
+  await page.screenshot({ path: info.outputPath('mobile-realm-members.png') });
+  await drawer.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(drawer).toHaveCount(0);
+  await expect(trigger).toHaveAttribute('aria-pressed', 'false');
+  await expect(composer).toHaveValue('Preserve this draft while viewing Realm members');
+  expect((await page.pageErrors()).map(error => error.message)).toEqual([]);
+});

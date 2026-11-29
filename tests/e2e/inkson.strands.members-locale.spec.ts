@@ -6,6 +6,44 @@ import { gotoAndDismissRecovery, openSettings, refreshServer, registerStrandsBef
 
 registerStrandsBeforeEach();
 
+test("Members header icon buttons stay square and centered on wide and narrow screens", async ({ page }, info) => {
+  await gotoAndDismissRecovery(page, `/realms/${DEMO_REALM}/members`);
+  const panel = byClass(page, "realm-members-panel");
+  await expect(byClass(panel, "open-invite-modal-button")).toBeVisible();
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 850 });
+    await panel.getByRole("navigation").getByRole("button", { name: "Pending invites", exact: true }).click();
+    const dimensions = await panel.locator(".member-head-icon-btn").evaluateAll(buttons => buttons.map(button => {
+      const box = button.getBoundingClientRect();
+      const icon = button.querySelector(".ui-icon")!.getBoundingClientRect();
+      return { width: box.width, height: box.height, iconWidth: icon.width, iconHeight: icon.height,
+        offsetX: icon.x + icon.width / 2 - box.x - box.width / 2,
+        offsetY: icon.y + icon.height / 2 - box.y - box.height / 2 };
+    }));
+    expect(dimensions).toHaveLength(2);
+    for (const box of dimensions) {
+      expect(box.width).toBe(32);
+      expect(box.height).toBe(32);
+      expect(box.iconWidth).toBe(16);
+      expect(box.iconHeight).toBe(16);
+      expect(Math.abs(box.offsetX)).toBeLessThan(1);
+      expect(Math.abs(box.offsetY)).toBeLessThan(1);
+    }
+    await page.screenshot({ path: info.outputPath(`members-icons-${width}.png`) });
+  }
+  await byClass(panel, "open-invite-modal-button").click();
+  const dialog = page.getByRole("dialog", { name: "Invite member", exact: true });
+  await expect(dialog).toBeVisible();
+  const dialogBox = await dialog.boundingBox();
+  expect(dialogBox!.x).toBeGreaterThanOrEqual(0);
+  expect(dialogBox!.x + dialogBox!.width).toBeLessThanOrEqual(390);
+  await expect(byClass(dialog, "invite-modal-close").locator(".ui-icon")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("invite-mobile.png") });
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect((await page.pageErrors()).map(error => error.message)).toEqual([]);
+});
+
 test("Member sections and local invite drafts follow the active language without membership authoring", async ({ page }) => {
   const writes: string[] = [];
   page.on("request", (request) => {
@@ -73,7 +111,7 @@ test("Member sections and local invite drafts follow the active language without
     await expect(byClass(dialog, "invite-modal-close")).toHaveAttribute("aria-label", zh ? "关闭" : "Close");
     const target = inputByClass(dialog, "invite-target-input");
     await expect(dialog.getByRole("textbox", { name: zh ? "邀请地址" : "Invitation address", exact: true })).toBeVisible();
-    await expect(byClass(dialog, "invite-target-input").locator(".input-empty-prompt")).toHaveText(zh ? "粘贴个人邀请链接" : "Paste a personal invitation link");
+    await expect(target).toHaveAttribute("placeholder", zh ? "粘贴个人邀请链接" : "Paste a personal invitation link");
     await expect(byClass(dialog, "send-invite-button")).toHaveText(zh ? "发送邀请" : "Send Invite");
     const contact = byClass(dialog, "invite-contact-list").getByRole("checkbox").first();
     await expect(contact).toBeEnabled();

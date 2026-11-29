@@ -53,6 +53,17 @@ pub(super) fn mount(
             });
         }
     });
+    invitation(scope, context, controller, realm);
+}
+
+// The shell can invite into a Realm without hydrating its roster or agents and
+// without mounting a Members route behind the dialog.
+pub(super) fn invitation(
+    scope: &Scope,
+    context: Rc<InksonContext>,
+    controller: RealmMembersController,
+    realm: String,
+) {
     let check_context = context.clone();
     let check_realm = realm.clone();
     let checks = crate::presentation::widgets::resource(scope, move || {

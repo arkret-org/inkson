@@ -2,6 +2,7 @@
  */
 /* Account-first onboarding: one user decision per screen. */
 .onboarding-flow {
+  position: relative;
   width: min(820px, 100%);
   margin: 0 auto;
   padding: 0 0 20px;
@@ -174,3 +175,69 @@
 .onboarding-guidance > .sapid-collapsible-trigger { min-height: 44px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); color: var(--text); font: inherit; text-align: start; }
 .onboarding-guidance > .sapid-collapsible-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .onboarding-guidance .sapid-collapsible-panel { padding: 12px; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+
+.onboarding-help {
+  position: absolute;
+  inset-block-start: 8px;
+  inset-inline-end: 8px;
+  z-index: 1;
+}
+.onboarding-help .sapid-popover-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  box-sizing: border-box;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.onboarding-help .sapid-popover-trigger:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.onboarding-centered > h2 { max-width: calc(100% - 56px); }
+.onboarding-material-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(360px, calc(100vw - 24px));
+  box-sizing: border-box;
+  max-width: calc(100vw - 24px);
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-solid);
+  color: var(--text);
+  box-shadow: var(--shadow-lg);
+}
+.onboarding-material-guide .sapid-layer-title {
+  font-size: var(--text-label);
+  font-weight: var(--weight-semibold);
+  line-height: 1.4;
+}
+.onboarding-material-guide .sapid-layer-close {
+  color: var(--text-2);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.onboarding-material-guide .sapid-layer-close:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+.onboarding-material-guide .sapid-layer-close svg path { stroke: currentColor; }
+.onboarding-material-content {
+  display: grid;
+  gap: 12px;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.onboarding-material-content p { margin: 0; }

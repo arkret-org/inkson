@@ -50,6 +50,9 @@ pub(super) fn realms_page(scope: &Scope, context: Rc<InksonContext>, ui: Rc<Shel
             let data =
                 super::sidebar::navigation_model(&context, &context.route.get_untracked(), "")
                     .manage_realm_rows;
+            if data.is_empty() {
+                return empty();
+            }
             for row in data.iter().filter(|row| {
                 sidebar_text_matches_query(&query, &[&row.realm_id, &row.title, &row.display_name])
             }) {
@@ -64,30 +67,32 @@ pub(super) fn realms_page(scope: &Scope, context: Rc<InksonContext>, ui: Rc<Shel
                     vec![
                         block(
                             "realm-manage-row-main",
-                            vec![plain(label.clone()), paragraph("muted mono", id.clone())],
+                            vec![
+                                line(
+                                    "realm-manage-row-title",
+                                    vec![
+                                        plain(label.clone()),
+                                        crate::components::realm_security_indicator(
+                                            scope,
+                                            context.clone(),
+                                            encrypted,
+                                            false,
+                                            &format!("manage:{id}"),
+                                        ),
+                                    ],
+                                ),
+                                paragraph("muted mono", id.clone()),
+                            ],
                         ),
                         block(
                             "realm-manage-row-meta",
-                            vec![
-                                paragraph(
-                                    "pill muted xs",
-                                    context.translated(
-                                        scope,
-                                        match encrypted {
-                                            Some(true) => "manage.row_encrypted",
-                                            Some(false) => "manage.row_unencrypted",
-                                            None => "realm.security_unknown",
-                                        },
-                                    ),
+                            vec![paragraph(
+                                "pill muted xs",
+                                crate::i18n::tr_args(
+                                    "manage.row_spaces",
+                                    &[("count", row.space_count.to_string())],
                                 ),
-                                paragraph(
-                                    "pill muted xs",
-                                    crate::i18n::tr_args(
-                                        "manage.row_spaces",
-                                        &[("count", row.space_count.to_string())],
-                                    ),
-                                ),
-                            ],
+                            )],
                         ),
                         block(
                             "realm-manage-row-actions",
@@ -151,33 +156,80 @@ pub(super) fn realms_page(scope: &Scope, context: Rc<InksonContext>, ui: Rc<Shel
                     ],
                 ));
             }
-            block("realm-manage-list", rows)
+            block(
+                "event realm-manage-list-card",
+                vec![
+                    heading(3, "", context.translated(scope, "manage.realms_collection")),
+                    block("realm-manage-list", rows),
+                ],
+            )
         }
     });
     block(
         "settings realm-manage-page",
         vec![
-            crate::views::realm_admin::invite_links::page(scope, context.clone(), None, None),
             block(
-                "settings-shell realm-manage-shell",
-                vec![block(
-                    "settings-content-stack realm-manage-main",
-                    vec![block(
-                        "event realm-manage-list-card",
+                "realm-manage-intro",
+                vec![
+                    heading(
+                        2,
+                        "",
+                        context.translated(scope, "manage.realms_start_title"),
+                    ),
+                    paragraph(
+                        "muted",
+                        context.translated(scope, "manage.realms_start_hint"),
+                    ),
+                ],
+            ),
+            block(
+                "realm-entry-grid",
+                vec![
+                    block(
+                        "event realm-entry-create",
                         vec![
-                            block(
-                                "realm-manage-list-tools",
+                            line(
+                                "realm-entry-heading",
+                                vec![
+                                    crate::components::ui_icon("plus"),
+                                    heading(3, "", context.translated(scope, "setup.new_realm")),
+                                ],
+                            ),
+                            paragraph(
+                                "muted",
+                                context.translated(scope, "manage.realms_create_hint"),
+                            ),
+                            line(
+                                "actions form-actions",
                                 vec![nav(
                                     context.clone(),
-                                    Route::PrincipalControl,
-                                    "btn sm secondary realm-manage-pcr-link",
-                                    context.translated(scope, "manage.principal_control_button"),
-                                    "key",
+                                    Route::SetupSection {
+                                        section: "realms".into(),
+                                    },
+                                    "btn primary realm-manage-create",
+                                    context.translated(scope, "setup.action.create_realm"),
+                                    "plus",
                                 )],
                             ),
-                            rows,
                         ],
-                    )],
+                    ),
+                    crate::views::realm_admin::invite_links::page(
+                        scope,
+                        context.clone(),
+                        None,
+                        None,
+                    ),
+                ],
+            ),
+            rows,
+            block(
+                "realm-manage-footer",
+                vec![nav(
+                    context.clone(),
+                    Route::PrincipalControl,
+                    "btn sm ghost realm-manage-pcr-link",
+                    context.translated(scope, "manage.principal_control_button"),
+                    "key",
                 )],
             ),
         ],

@@ -328,6 +328,17 @@ export async function dismissRecoveryMissingModal(
   }
 }
 
+export async function selectRealmChat(page: Page, title: string) {
+  const selector = page.locator(".realm-header:visible").getByRole("button", { name: "Switch board or chat", exact: true });
+  await expect(selector).toBeEnabled({ timeout: 120_000 });
+  await selector.click();
+  await page.locator(".realm-content-menu:visible").getByRole("menuitem", { name: title, exact: true }).click();
+  await expect(page).toHaveURL(/\/chat\/[^/]+\/ak(?:%3A|:)strand/);
+  await expect(selector).toContainText(title);
+  await expect(page.locator(".discussion-shell:not(.embedded):visible")
+    .locator(".discussion-title-row h1")).toHaveText(title);
+}
+
 export async function openSettings(page: import("@playwright/test").Page) {
   await dismissBlockingRecoveryModal(page);
   await latestByClass(page, "rail-settings").click();

@@ -3,7 +3,9 @@ use std::rc::Rc;
 use glory::prelude::*;
 use zeroize::Zeroize;
 
-use crate::presentation::widgets::{empty, heading_with_help, input_field, paragraph, reactive, stack};
+use crate::presentation::widgets::{
+    empty, heading_with_help, input_field, line, paragraph, reactive, stack,
+};
 use crate::presentation::{InksonContext, View};
 use crate::transport::realm_invite_link::{PendingRealmInviteLink, parse_realm_invite_link};
 
@@ -119,9 +121,16 @@ pub(crate) fn page(
     } else {
         "Choose a different account with the account switcher before confirming. Opening or previewing a link does not join."
     };
-    let mut children = vec![heading_with_help(scope, context.clone(), 3, "", title, help)];
+    let mut children = vec![heading_with_help(
+        scope,
+        context.clone(),
+        3,
+        "",
+        title,
+        help,
+    )];
     if !sharing {
-        children.push(paragraph("", account_label));
+        children.push(paragraph("muted realm-invite-link-account", account_label));
     }
 
     if let Some(realm) = realm_id {
@@ -435,12 +444,14 @@ pub(crate) fn page(
             input,
             Purpose::Password,
         ));
+        let mut actions = Vec::new();
         for (label, accept) in [
             ("Preview without joining", false),
             ("Confirm: join with this account", true),
         ] {
             let action_context = context.clone();
-            children.push(Box::new(
+            let enabled_context = context.clone();
+            actions.push(Box::new(
                 sapid::button()
                     .unstyled()
                     .class(if accept {
@@ -449,6 +460,10 @@ pub(crate) fn page(
                         "btn btn-secondary realm-invite-link-preview"
                     })
                     .label(label)
+                    .enabled(scope.bond(move || !busy.get()
+                        && enabled_context.active_account.get().is_some()
+                        && (!input.get().trim().is_empty()
+                            || (accept && (accepted_join.get().is_some() || pending_join.get().is_some())))))
                     .on_press(move || {
                         let Some(account) = action_context.active_account.get() else {
                             return;
@@ -548,6 +563,10 @@ pub(crate) fn page(
                     }),
             ) as View);
         }
+        children.push(line(
+            "actions form-actions realm-invite-link-actions",
+            actions,
+        ));
     }
     children.push(paragraph("realm-invite-link-message", message));
     stack("event realm-invite-links", children)

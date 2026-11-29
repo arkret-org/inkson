@@ -99,6 +99,18 @@
   font-weight: var(--weight-semibold);
 }
 
+@container realm-header (max-width: 600px) {
+  .topbar-context .realm-encryption-indicator {
+    width: 22px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+  .topbar-context .realm-encryption-indicator .security-state-badge-label {
+    display: none;
+  }
+}
+
 .topbar-current-surface {
   display: none;
   flex: none;
@@ -131,6 +143,14 @@
 }
 
 .realm-header > .topbar-left { min-width: 0; flex: 1 1 0; }
+.topbar-realm-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; flex: 0 1 auto; margin-inline-start: auto; }
+.topbar-realm-actions .realm-context-bar { margin-inline-start: 0; min-width: 0; }
+.realm-members-toggle { flex: none; }
+.realm-members-toggle .ui-icon { flex: none; }
+@container realm-header (max-width: 600px) {
+  .topbar-realm-actions { gap: 6px; max-width: 58cqw; }
+  .topbar-realm-actions .realm-context-bar { flex: 1 1 150px; width: clamp(112px, 34cqw, 180px); max-width: none; }
+}
 .realm-content-switcher .sapid-menu-trigger,
 .realm-content-switcher .realm-content-placeholder {
   display: flex;

@@ -107,6 +107,7 @@ fn fixture(scope: &Scope, path: &std::path::Path) -> Rc<crate::presentation::Ink
 fn props(suspended: Cage<bool>) -> ChatPanelProps {
     let event = arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [21; 32]);
     ChatPanelProps {
+        route_pinned: true,
         selected_realm_id: arkret_sdk::RealmId::from_event_id(&event).to_string(),
         initial_strand_id: arkret_sdk::StrandId::from_event_id(&arkret_sdk::EventId::from_digest(
             arkret_sdk::DigestSuite::Sha256,

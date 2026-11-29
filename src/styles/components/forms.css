@@ -1,7 +1,29 @@
 /* Only text-like inputs share field geometry. Checkboxes, switches, files
  * and range sliders retain their own native hit areas and affordances. */
 .search { position: relative; display: grid; gap: 8px; }
-.workflow-form { display: grid; gap: 10px; align-content: start; }
+.workflow-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; align-content: start; }
+
+/* Form fields fill their column; standalone actions keep their natural width.
+   Grid stretching must not turn every desktop action into a mobile button. */
+:where(.event, .workflow-form, .settings, .settings-content-stack, .setup-column,
+       .setup-step-panel, .realm-invite-link-pending, .content-card > .sapid-card-body)
+  > :where(.btn, .primary, .secondary, .destructive):not(:where(.full, .icon, .icon-button)) {
+  justify-self: start;
+  width: fit-content;
+  max-width: 100%;
+}
+.form-actions {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.form-actions > :where(.btn, .primary, .secondary, .destructive) {
+  flex: 0 1 auto;
+  width: auto;
+}
 
 .input, .select, .textarea,
 :where(input.sapid-text-field.sapid-unstyled, textarea.sapid-text-field.sapid-unstyled, button.sapid-select.sapid-unstyled),
@@ -20,6 +42,7 @@
   border-radius: var(--radius-sm);
   background: var(--surface-solid);
   color: var(--text);
+  caret-color: var(--text);
   font: inherit;
   line-height: var(--leading-body);
   transition: border-color 120ms ease;
@@ -64,6 +87,25 @@
   background: var(--surface-2);
   color: var(--text-3);
   cursor: not-allowed;
+}
+
+/* Browser autofill owns an important background paint. Cover that paint with
+   the actual field surface instead of delaying it with an animation. */
+@media (forced-colors: none) {
+  :where(input, textarea):is(:autofill, :-webkit-autofill) {
+    --autofill-surface: var(--surface-solid);
+    -webkit-text-fill-color: var(--text);
+    caret-color: var(--text);
+    box-shadow: inset 0 0 0 1000px var(--autofill-surface) !important;
+  }
+  :where(input, textarea):is(:autofill, :-webkit-autofill):focus {
+    box-shadow: inset 0 0 0 1px var(--field-focus, var(--focus)),
+                inset 0 0 0 1000px var(--autofill-surface) !important;
+  }
+  :where(input, textarea):is(:autofill, :-webkit-autofill):disabled {
+    --autofill-surface: var(--surface-2);
+    -webkit-text-fill-color: var(--text-3);
+  }
 }
 
 .composer label, .settings label, .workflow-form label, .field > label {

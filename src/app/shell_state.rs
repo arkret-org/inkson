@@ -16,7 +16,10 @@ pub(super) struct ShellState {
     pub agents_loaded: Cage<bool>,
     pub own_agents_expanded: Cage<bool>,
     pub expanded_contacts: Cage<BTreeSet<String>>,
+    pub expanded_realms: Cage<BTreeSet<String>>,
     pub row_menu: Cage<Option<String>>,
+    pub invite_realm: Cage<Option<String>>,
+    pub realm_members_open: Cage<bool>,
     pub row_perms: Cage<BTreeMap<String, super::sidebar::SidebarRowRealmPerms>>,
     pub opening: Cage<Option<String>>,
     pub display_name: Cage<String>,
@@ -27,7 +30,7 @@ pub(super) struct ShellState {
     pub pending_delete: Cage<Option<(String, String)>>,
 }
 impl ShellState {
-    pub fn new(scope: &Scope, _context: &crate::presentation::InksonContext) -> Rc<Self> {
+    pub fn new(scope: &Scope, context: &crate::presentation::InksonContext) -> Rc<Self> {
         Rc::new(Self {
             notifications_open: scope.cage(false),
             shortcut_open: scope.cage(false),
@@ -40,7 +43,14 @@ impl ShellState {
             agents_loaded: scope.cage(false),
             own_agents_expanded: scope.cage(true),
             expanded_contacts: scope.cage(BTreeSet::new()),
+            expanded_realms: scope.cage(
+                context
+                    .state_store
+                    .read(super::sidebar::realm_expansion::load),
+            ),
             row_menu: scope.cage(None),
+            invite_realm: scope.cage(None),
+            realm_members_open: scope.cage(false),
             row_perms: scope.cage(BTreeMap::new()),
             opening: scope.cage(None),
             display_name: scope.cage(String::new()),

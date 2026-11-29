@@ -16,7 +16,7 @@
   width: 100%;
   min-width: 0;
 }
-@media (min-width: 901px) {
+@media (min-width: 861px) {
   .realm-body > .settings-page,
   .realm-body > .realm-settings {
     height: 100%;
@@ -414,7 +414,7 @@ label.avatar-upload-button .ui-icon {
   opacity: 1;
 }
 
-@media (max-width: 900px) {
+@media (max-width: 860px) {
   .settings-avatar-card {
     grid-template-columns: 1fr;
   }
@@ -649,10 +649,13 @@ label.avatar-upload-button .ui-icon {
   align-items: stretch;
   text-align: start;
 }
-.settings-page .settings-content-column .actions {
-  flex-direction: row;
-  flex-wrap: wrap;
-  align-items: end;
+@media (min-width: 861px) {
+  .settings-page .settings-content-column .actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: end;
+  }
+  .settings-page .settings-content-column .actions > button:not(.icon) { width: auto; }
 }
 .settings-content-column .actions > .field {
   flex: 1 1 13rem;
@@ -663,7 +666,6 @@ label.avatar-upload-button .ui-icon {
   max-inline-size: 100%;
   white-space: normal;
 }
-.settings-page .settings-content-column .actions > button:not(.icon) { width: auto; }
 .settings-content-column .content-card > .sapid-card-body { gap: 12px; }
 .settings-content-column :is(.settings-toggle, .settings-switch) { min-height: var(--control-md); gap: 8px; }
 @media (pointer: coarse) {

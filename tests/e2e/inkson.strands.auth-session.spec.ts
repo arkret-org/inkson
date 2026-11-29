@@ -1,3 +1,4 @@
+import { selectRealmChat } from "./strandsHarness";
 import { byClass } from "./strandsHarness";
 import { chromium, expect, test, type Locator, type Page } from "@playwright/test";
 import {
@@ -58,7 +59,11 @@ async function expectIdentityTooltip(page: Page, action: string, expected: strin
 async function expectRealmSecurity(page: Page, row: Locator, encrypted: boolean) {
   const description = encrypted ? "Encrypted Realm" : "Unencrypted Realm";
   await expect(row).toHaveAccessibleDescription(description);
-  await row.locator(".sidebar-nav-icon").hover();
+  const marker = row.locator(".realm-encryption-indicator");
+  await expect(marker).toHaveClass(new RegExp(`security-state-badge--${encrypted ? 'encrypted' : 'plaintext'}`));
+  await marker.hover();
+  await expect(page.getByRole("tooltip", { name: description })).toBeVisible();
+  await page.mouse.move(700, 600);
   await expect(page.getByRole("tooltip", { name: description })).toHaveCount(0);
   await row.focus();
   await expect(page.getByRole("tooltip", { name: description })).toHaveCount(0);
@@ -313,7 +318,7 @@ test("selected Realm security badge matches its encrypted sidebar marker", async
   );
   const realm = new URL(page.url()).pathname.split("/")[2];
   await gotoAndDismissRecovery(page, `/chat/${realm}`);
-  await byClass(page, "channel-item").first().click();
+  await selectRealmChat(page, "Legal review for public beta");
   const badge = page.locator(".topbar-context .security-state-badge-label");
   await expect(badge).toHaveText("Encrypted");
   await expect(byClass(page, "watch-level-toggle")).toBeEnabled();

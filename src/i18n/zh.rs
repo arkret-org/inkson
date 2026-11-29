@@ -592,11 +592,7 @@ pub fn chinese_translations() -> TranslationDict {
     // F-CHAT-DEAD-UI-1: discussion settings panel copy synced with the en dict.
     dict.set("chat.settings.mute_notifications", "静音通知");
     dict.set("chat.settings.read_receipts", "已读回执");
-    dict.set("chat.settings.shared_history", "共享历史");
-    dict.set(
-        "chat.settings.shared_history_hint",
-        "Realm 级策略——在 Realm 设置中管理。",
-    );
+    dict.set("chat.settings.show_others_read_receipts", "显示他人的已读回执");
     dict.set("realm_admin.no_members_loaded", "还没有成员。");
     dict.set(
         "realm_admin.members_empty_hint",
@@ -1572,7 +1568,6 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("realm_admin.access", "访问控制");
 
     // Chat / Discussion view
-    dict.set("chat.discussions_header", "Strand 讨论");
     dict.set("chat.users_header", "用户");
     dict.set("chat.settings_header", "设置");
     dict.set("chat.create_matching_card", "创建关联卡片");
@@ -1582,7 +1577,6 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("chat.no_chats", "暂无聊天");
     dict.set("chat.personal_order", "拖动排列你的侧栏聊天。顺序保存在当前设备。");
     dict.set("chat.new_chat", "新建聊天");
-    dict.set("chat.hide_list", "隐藏讨论列表");
     dict.set("chat.label.title", "标题");
     dict.set("chat.label.summary", "概述");
     dict.set("chat.call.voice", "发起语音通话");
@@ -1751,6 +1745,9 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("realm.add_member", "添加成员");
     dict.set("realm.settings", "设置");
     dict.set("realm.security_encrypted_title", "已加密的 Realm");
+    dict.set("realm.security_encrypted", "已加密");
+    dict.set("realm.security_unencrypted", "未加密");
+    dict.set("realm.security_unknown_short", "未知");
     dict.set("realm.security_plaintext_title", "未加密的 Realm");
     dict.set("realm.security_unknown", "加密状态未知");
     dict.set(
@@ -3943,6 +3940,8 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("app.sidebar.resize", "调整侧栏宽度");
     dict.set("app.sidebar.join_realm", "加入已有 Realm");
     dict.set("app.sidebar.realm_actions", "Realm 操作");
+    dict.set("app.sidebar.expand_realm", "展开 Realm");
+    dict.set("app.sidebar.collapse_realm", "收起 Realm");
     dict.set("app.sidebar.close_row_actions", "关闭这一行的操作");
     dict.set("app.sidebar.delete_contact", "删除联系人");
     dict.set("app.topbar.current_view", "当前视图：{surface}");
@@ -4101,6 +4100,10 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("agent_runtime.approving_button", "正在批准…");
     dict.set("agent_runtime.approve", "批准");
     dict.set("manage.realms_title", "管理 Realm");
+    dict.set("manage.realms_start_title", "新建或加入 Realm");
+    dict.set("manage.realms_start_hint", "创建自己的共享工作空间，或通过邀请加入已有的空间。");
+    dict.set("manage.realms_create_hint", "在同一个空间中协作管理看板、聊天和成员。");
+    dict.set("manage.realms_collection", "我的 Realm");
     dict.set("manage.principal_control_button", "PCR");
     dict.set(
         "manage.principal_control_subtitle",

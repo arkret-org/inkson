@@ -39,6 +39,14 @@
 .sapid-switch:has(input:disabled) { opacity: .65; }
 .sapid-switch-control:has(input:disabled), .sapid-switch-control input:disabled { cursor: not-allowed; }
 
+:where(button[data-gly-kind="button"]) {
+  font: inherit;
+  color: var(--text);
+  background: var(--surface-solid);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
 .btn, .primary, .btn-primary, .secondary, .btn-secondary, .destructive, .tab {
   appearance: none;
   display: inline-flex;
@@ -63,6 +71,11 @@
   cursor: pointer;
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
+:where(button[data-gly-kind="button"]):hover:not(:disabled) { background: var(--surface-2); }
+/* Built-in overlay/input glyphs follow the live theme, including after a
+   theme switch; their initial drawing color may come from Sapid's defaults. */
+:where(.sapid-layer-close, .sapid-input-right-section button) { color: var(--text-2); }
+:where(.sapid-layer-close, .sapid-input-right-section button) svg path { stroke: currentColor; }
 
 .btn:hover, .secondary:hover, .btn-secondary:hover, .tab:hover { background: var(--surface-2); }
 .primary, .btn-primary, .btn.primary, .btn.btn-primary {
@@ -196,6 +209,11 @@ button[data-style="link"]:disabled {
   place-items: center;
   width: 24px;
   height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  flex: none;
+  padding: 0;
+  background: transparent;
   border: 1px solid var(--border-strong);
   border-radius: 50%;
   color: var(--text-2);

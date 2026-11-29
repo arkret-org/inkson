@@ -4,6 +4,19 @@
   width: min(100%, 1080px);
   margin: 0 auto;
 }
+.realm-manage-intro { display: grid; gap: 6px; margin-block-end: 6px; }
+.realm-manage-intro > :is(h2, p), .realm-entry-create p { margin: 0; }
+.realm-entry-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
+.realm-entry-grid > .event { padding: 20px; gap: 12px; align-content: start; }
+.realm-entry-create { display: flex; flex-direction: column; align-items: flex-start; }
+.realm-entry-create > .form-actions { margin-block-start: auto; padding-block-start: 8px; }
+.realm-entry-heading { display: flex; align-items: center; gap: 8px; }
+.realm-entry-heading > h3 { margin: 0; }
+.realm-entry-heading > .ui-icon { color: var(--accent); flex: none; }
+.realm-invite-link-account { font-size: var(--text-caption); overflow-wrap: anywhere; margin: 0; }
+.realm-invite-link-message:empty { display: none; }
+.realm-invite-link-message { margin: 0; overflow-wrap: anywhere; }
+.realm-manage-footer { display: flex; justify-content: flex-end; }
 
 .realm-manage-shell {
   grid-template-columns: minmax(0, 1fr);
@@ -187,7 +200,10 @@
   gap: 10px;
 }
 
-@media (max-width: 760px) {
+@media (max-width: 860px) {
+  .realm-entry-grid { grid-template-columns: minmax(0, 1fr); }
+  .realm-entry-grid > .event { padding: 16px; }
+  .realm-entry-create { align-items: stretch; }
   .realm-manage-list-tools {
     grid-template-columns: minmax(0, 1fr);
   }

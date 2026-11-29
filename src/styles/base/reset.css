@@ -34,6 +34,10 @@ a.link { color: var(--accent); text-underline-offset: 0.16em; }
 a.link:hover { text-decoration: underline; }
 
 button, input, textarea, select { font: inherit; }
+::selection { color: var(--selection-ink); background: var(--selection-bg); }
+@media (forced-colors: active) {
+  ::selection { color: HighlightText; background: Highlight; }
+}
 button { cursor: pointer; }
 input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color: var(--accent); }
 small { font-size: var(--text-caption); color: var(--text-2); }

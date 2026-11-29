@@ -3,7 +3,7 @@ use super::*;
 pub(super) struct ChatSnapshot {
     pub(super) sidecar_session: Option<crate::sidecar::HostedSidecarState>,
     pub(super) visible_message_count: usize,
-    pub(super) visible_channels: Vec<ChannelEntity>,
+    pub(super) channels_empty: bool,
     pub(super) selected_channel_info: Option<ChannelEntity>,
     pub(super) selected_channel_name: String,
     pub(super) selected_channel_category: String,
@@ -74,7 +74,7 @@ pub(super) fn snapshot(
     } = props.clone();
     let all_channels = controller.channels.get();
     let selected_channel_value = controller.selected_channel.get();
-    let _visible_channels_empty = all_channels.is_empty();
+    let channels_empty = all_channels.is_empty();
     let principal_core_id = account.principal_id().clone();
     let principal_id = principal_core_id.as_str().to_owned();
     let authority = account.authority.clone();
@@ -83,7 +83,6 @@ pub(super) fn snapshot(
     let token = app.token;
     let sync_cursor = app.sync_cursor;
     let realm_live_epoch = app.realm_live_epoch;
-    let track_filter = controller.track_filter;
     let account_display_name = controller.account_display_name;
     let owned_agent_slugs = controller.owned_agent_slugs;
     let initial_sync_finished = controller.initial_sync_finished;
@@ -99,10 +98,10 @@ pub(super) fn snapshot(
     let _scope_send_gate = probe.gate.clone();
 
     app.state_store.read(|store| {
-    let filter_value = track_filter.get();
-    let (visible_channels, selected_channel_info) =
-        discussion_channels_for_surface(&all_channels, &selected_channel_value, &filter_value);
-    let visible_channels_empty = visible_channels.is_empty();
+    let selected_channel_info = all_channels
+        .iter()
+        .find(|channel| channel.strand_id == selected_channel_value)
+        .cloned();
     let selected_channel_name = if embedded {
         "Discussion".to_owned()
     } else {
@@ -478,7 +477,7 @@ pub(super) fn snapshot(
         selected_realm_id,
         participant_ids_for_presence.join(",")
     );
-    let discussion_feed_loading = !visible_channels_empty
+    let discussion_feed_loading = !channels_empty
         && visible_message_count == 0
         && !token.get().trim().is_empty()
         && !initial_sync_finished.get();
@@ -527,6 +526,6 @@ pub(super) fn snapshot(
         })
         .flatten();
 
-ChatSnapshot {sidecar_session,visible_message_count,visible_channels,selected_channel_info,selected_channel_name,selected_channel_category,selected_channel_unread,selected_channel_security_encrypted,send_scope,selected_realm_pending_mls_binding_reason,selected_realm_pending_mls_binding,send_readiness_checking,sidecar_security_label:sidecar_security_label.map(str::to_owned),sidecar_send_block_reason,participants,participants_for_messages,composer_participants,presence_participants,sidecar_owned_agents,public_agent_ids,public_agent_accounts,interaction_modes_snapshot,readable_participation_agent_ids,agent_participation_sync_key,participant_ids_for_presence,has_remote_presence,presence_sync_key,self_presence_actor,discussion_feed_loading,sidecar_delivery_diagnostics,direct_mls_epoch,shared_sync_finished,account_display_label,mode_key}
+ChatSnapshot {sidecar_session,visible_message_count,channels_empty,selected_channel_info,selected_channel_name,selected_channel_category,selected_channel_unread,selected_channel_security_encrypted,send_scope,selected_realm_pending_mls_binding_reason,selected_realm_pending_mls_binding,send_readiness_checking,sidecar_security_label:sidecar_security_label.map(str::to_owned),sidecar_send_block_reason,participants,participants_for_messages,composer_participants,presence_participants,sidecar_owned_agents,public_agent_ids,public_agent_accounts,interaction_modes_snapshot,readable_participation_agent_ids,agent_participation_sync_key,participant_ids_for_presence,has_remote_presence,presence_sync_key,self_presence_actor,discussion_feed_loading,sidecar_delivery_diagnostics,direct_mls_epoch,shared_sync_finished,account_display_label,mode_key}
 })
 }

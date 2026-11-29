@@ -362,7 +362,7 @@
 .recovery-key-empty > .recovery-strong-label { font-size: 14px; font-weight: 600; color: var(--text-2); }
 .recovery-panel .callout .body > .recovery-strong-label { font-weight: 600; }
 .recovery-fold-card { position: relative; }
-.recovery-fold { display: grid; gap: 6px; }
+.recovery-fold { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; }
 .recovery-fold > .sapid-collapsible-trigger {
   display: flex;
   justify-content: space-between;
@@ -377,6 +377,9 @@
   line-height: inherit;
   text-align: start;
   width: 100%;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 .recovery-fold-card.has-help .sapid-collapsible-trigger { padding-right: 24px; }

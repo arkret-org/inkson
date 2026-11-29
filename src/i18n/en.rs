@@ -996,11 +996,7 @@ pub fn english_translations() -> TranslationDict {
     // F-CHAT-DEAD-UI-1: discussion settings panel.
     dict.set("chat.settings.mute_notifications", "Mute notifications");
     dict.set("chat.settings.read_receipts", "Read receipts");
-    dict.set("chat.settings.shared_history", "Shared history");
-    dict.set(
-        "chat.settings.shared_history_hint",
-        "Realm-scoped policy - managed under Realm settings.",
-    );
+    dict.set("chat.settings.show_others_read_receipts", "Show others' read receipts");
     dict.set("realm_admin.no_members_loaded", "No members yet.");
     dict.set(
         "realm_admin.members_empty_hint",
@@ -1653,7 +1649,6 @@ pub fn english_translations() -> TranslationDict {
 
     // Chat / Discussion view (panel headers + key buttons; reuse common.* for
     // generic verbs like Save/Cancel/Retry/Edit/Confirm).
-    dict.set("chat.discussions_header", "Strand discussions");
     dict.set("chat.users_header", "Users");
     dict.set("chat.settings_header", "Settings");
     dict.set("chat.create_matching_card", "Create matching Card");
@@ -1663,7 +1658,6 @@ pub fn english_translations() -> TranslationDict {
     dict.set("chat.no_chats", "No chats yet");
     dict.set("chat.personal_order", "Drag to arrange your sidebar chats. This order is saved on this device.");
     dict.set("chat.new_chat", "New Chat");
-    dict.set("chat.hide_list", "Hide discussion list");
     dict.set("chat.label.title", "Title");
     dict.set("chat.label.summary", "Summary");
     dict.set("chat.call.voice", "Start voice call");
@@ -1855,6 +1849,9 @@ pub fn english_translations() -> TranslationDict {
     dict.set("realm.add_member", "Add Member");
     dict.set("realm.settings", "Settings");
     dict.set("realm.security_encrypted_title", "Encrypted Realm");
+    dict.set("realm.security_encrypted", "Encrypted");
+    dict.set("realm.security_unencrypted", "Unencrypted");
+    dict.set("realm.security_unknown_short", "Unknown");
     dict.set("realm.security_plaintext_title", "Unencrypted Realm");
     dict.set("realm.security_unknown", "Encryption status unknown");
     dict.set(
@@ -4607,6 +4604,8 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("app.sidebar.resize", "Resize sidebar");
     dict.set("app.sidebar.join_realm", "Join an existing Realm");
     dict.set("app.sidebar.realm_actions", "Realm actions");
+    dict.set("app.sidebar.expand_realm", "Expand Realm");
+    dict.set("app.sidebar.collapse_realm", "Collapse Realm");
     dict.set("app.sidebar.close_row_actions", "Close row actions");
     dict.set("app.sidebar.delete_contact", "Delete Contact");
     dict.set("app.topbar.current_view", "Current view: {surface}");
@@ -4798,6 +4797,10 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("agent_runtime.approving_button", "Approving…");
     dict.set("agent_runtime.approve", "Approve");
     dict.set("manage.realms_title", "Manage Realms");
+    dict.set("manage.realms_start_title", "Create or join a Realm");
+    dict.set("manage.realms_start_hint", "Start your own shared workspace, or join one with an invitation.");
+    dict.set("manage.realms_create_hint", "Bring your boards, chats, and members together in one place.");
+    dict.set("manage.realms_collection", "Your Realms");
     dict.set("manage.principal_control_button", "PCR");
     dict.set(
         "manage.principal_control_subtitle",

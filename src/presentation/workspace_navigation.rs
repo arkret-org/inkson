@@ -61,7 +61,6 @@ fn route_opens_detail(route: &Route) -> bool {
         Route::PrivateChats
             | Route::NewPrivateChat
             | Route::Contacts
-            | Route::RealmsManage
             | Route::Settings
     ) && !matches!(route, Route::SettingsSection { section, .. } if section == "agents")
 }
@@ -97,7 +96,6 @@ mod tests {
             Route::PrivateChats,
             Route::NewPrivateChat,
             Route::Contacts,
-            Route::RealmsManage,
             Route::Settings,
             Route::SettingsSection {
                 section: "agents".into(),
@@ -107,6 +105,7 @@ mod tests {
             assert!(!route_opens_detail(&route));
         }
         for route in [
+            Route::RealmsManage,
             Route::SettingsDevices,
             Route::SettingsSection {
                 section: "theme".into(),

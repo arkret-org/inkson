@@ -84,8 +84,8 @@
   outline-offset: -2px;
 }
 .card-rich-editor ::selection {
-  color: var(--text-on-accent);
-  background: var(--accent);
+  color: var(--selection-ink);
+  background: var(--selection-bg);
 }
 .card-rich-editor-preview {
   padding: 10px;

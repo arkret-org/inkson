@@ -1213,6 +1213,7 @@ fn detail_contents(scope: &Scope, detail: Detail, card: KanbanCard) -> View {
                     scope,
                     detail.app.clone(),
                     crate::views::chat::ChatPanelProps {
+                        route_pinned: true,
                         selected_realm_id: detail.context.selected_realm_id.clone(),
                         initial_strand_id,
                         embedded: true,

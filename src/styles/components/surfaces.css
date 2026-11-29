@@ -19,8 +19,8 @@
   background: var(--surface-solid);
   color: var(--text);
 }
-.event { display: grid; gap: 6px; padding: 14px 16px; }
-.content-card > .sapid-card-body { display: grid; gap: 6px; min-width: 0; }
+.event { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 14px 16px; }
+.content-card > .sapid-card-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; }
 .content-card > .sapid-card-footer:empty { display: none; }
 .content-card .sapid-card-title {
   margin: 0;

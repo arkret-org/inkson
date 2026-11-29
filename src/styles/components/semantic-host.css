@@ -22,6 +22,7 @@ html, body, #app { min-width: 0; min-height: 100%; }
 .qr-share-image { position: relative; aspect-ratio: 1; background: white; }
 .qr-share-geometry { position: absolute; inset: 0; width: 100%; height: 100%; }
 .ui-icon path { stroke: currentColor; }
+.btn .sidebar-nav-icon { color: inherit; }
 
 /* Reactive ownership must not introduce a grid or flex item. */
 .inkson-region.inkson-region { display: contents; }
@@ -58,12 +59,6 @@ html, body, #app { min-width: 0; min-height: 100%; }
 .content-html-sup{display:inline;font-size:smaller;vertical-align:super}
 .content-html-sub{display:inline;font-size:smaller;vertical-align:sub}
 .discussion-composer .attachment-menu-hidden{display:none!important}
-.discussion-track-row.channel-item{row-gap:4px;column-gap:10px}
-.discussion-track-row.channel-item>.ui-icon{grid-column:1;grid-row:1;align-self:center}
-.discussion-track-row.channel-item>.discussion-track-name{grid-column:1;grid-row:1;padding-left:22px}
-.discussion-track-row.channel-item>.discussion-track-topic{grid-column:1;grid-row:2}
-.discussion-track-row.channel-item>.discussion-track-category{grid-column:2;grid-row:1/span 2}
-.discussion-track-row.channel-item>.discussion-track-unread{grid-column:3;grid-row:1/span 2}
 .discussion-composer .send-chat-button.send-readiness-checking:disabled,.discussion-composer .send-chat-button.send-readiness-checking:disabled:hover{background:var(--primary)!important;color:var(--primary-foreground)!important;cursor:progress!important}
 
 /* Settings and remaining page migration: notification and dashboard geometry. */
@@ -336,18 +331,14 @@ html, body, #app { min-width: 0; min-height: 100%; }
 .participant-agent-group > .sapid-collapsible-trigger:focus-visible { outline: 2px solid var(--focus-ring,var(--accent)); outline-offset: 2px; }
 
 /* Quiet secondary actions in the discussion toolbar and panels. */
-.chat-panel :is(.collapse-discussion-list,.chat-call-voice-button,.chat-call-video-button,.discussion-settings-toggle,.discussion-users-toggle,.mention-trigger-button,.attachment-menu-button,.open-poll-composer-button,.open-scheduled-send-panel-button,.attachment-menu-poll,.send-e2ee-move-button):not(:disabled):not(.active):not(.primary) {
+.chat-panel :is(.chat-call-voice-button,.chat-call-video-button,.discussion-settings-toggle,.discussion-users-toggle,.mention-trigger-button,.attachment-menu-button,.open-poll-composer-button,.open-scheduled-send-panel-button,.attachment-menu-poll,.send-e2ee-move-button):not(:disabled):not(.active):not(.primary) {
   background: var(--surface-2);
   color: var(--text);
   border-color: transparent;
   box-shadow: none;
 }
-.chat-panel :is(.collapse-discussion-list,.chat-call-voice-button,.chat-call-video-button,.discussion-settings-toggle,.discussion-users-toggle,.mention-trigger-button,.attachment-menu-button,.open-poll-composer-button,.open-scheduled-send-panel-button,.attachment-menu-poll,.send-e2ee-move-button):not(:disabled):not(.active):not(.primary):hover {
+.chat-panel :is(.chat-call-voice-button,.chat-call-video-button,.discussion-settings-toggle,.discussion-users-toggle,.mention-trigger-button,.attachment-menu-button,.open-poll-composer-button,.open-scheduled-send-panel-button,.attachment-menu-poll,.send-e2ee-move-button):not(:disabled):not(.active):not(.primary):hover {
   background: var(--surface-3);
-}
-.chat-panel .discussion-track-row.channel-item:not(.active):not(:disabled) {
-  background: var(--surface-2);
-  color: var(--text);
 }
 .chat-panel .discussion-right-tab:not(:disabled) {
   background: var(--surface-2);

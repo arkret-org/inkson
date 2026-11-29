@@ -80,6 +80,8 @@
   --accent-ink: #823a18;
   --accent-2: #884760;
   --focus: #30689b;
+  --selection-bg: #c8dbee;
+  --selection-ink: #24292c;
 
   --success: #186851;
   --success-soft: #e2f1e9;
@@ -142,6 +144,8 @@
   --accent-ink: #f2c5a9;
   --accent-2: #d59aaf;
   --focus: #8ebee4;
+  --selection-bg: #335975;
+  --selection-ink: #eff1f1;
 
   --success: #7cc5a4;
   --success-soft: #253a32;

@@ -2,6 +2,7 @@
 #[cfg(test)]
 mod button_admission_tests;
 mod realm_contents;
+pub(super) mod realm_expansion;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -490,7 +491,6 @@ pub(super) fn leave_sidebar_realm(
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct SidebarRowRealmPerms {
     pub(super) can_add_member: bool,
-    pub(super) can_settings: bool,
 }
 
 fn refresh_sidebar_row_perms(
@@ -529,11 +529,7 @@ fn refresh_sidebar_row_perms(
                     .is_ok_and(crate::transport::realm_read::authz_allowed)
             }
         };
-        let (can_add_member, can_settings) = futures_util::future::join(
-            allowed(CapabilityActionId::INVITE_CREATE),
-            allowed(CapabilityActionId::REALM_PROFILE),
-        )
-        .await;
+        let can_add_member = allowed(CapabilityActionId::INVITE_CREATE).await;
         if owner.upgrade().is_some()
             && request.get_untracked() == serial
             && context.session_matches(generation, &account)
@@ -543,7 +539,6 @@ fn refresh_sidebar_row_perms(
                     realm_id,
                     SidebarRowRealmPerms {
                         can_add_member,
-                        can_settings,
                     },
                 )
             });
@@ -1144,7 +1139,8 @@ fn realm_rows(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> 
             // Sync revisions can arrive between pointer-down and activation.
             // Compare the rendered tree so unrelated updates retain its controls.
             context.state_revision.get();
-            let model = navigation_model(&context, &context.route.get(), &ui.realm_query.get());
+            let route = context.route.get();
+            let model = navigation_model(&context, &route, &ui.realm_query.get());
             let items = context.state_store.read(|store| {
                 let remarks = store.realm_remarks();
                 let security = store.realm_security_states();
@@ -1166,11 +1162,42 @@ fn realm_rows(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> 
                 model.collaboration_nodes.is_empty(),
                 items,
                 context.locale.get(),
+                super::route_uses_realm_context(&route),
             )
         }
     });
+    let viewed_realm = scope.bond(move || {
+        let projection = source.get();
+        if projection.4 {
+            projection.0
+        } else {
+            String::new()
+        }
+    });
+    let expanded_realms = ui.expanded_realms;
+    scope.effect({
+        let context = context.clone();
+        let previous_navigation = std::cell::RefCell::new(None);
+        move || {
+            let realm = viewed_realm.get();
+            let navigation = (context.route.get(), realm.clone());
+            if previous_navigation.borrow().as_ref() == Some(&navigation) {
+                return;
+            }
+            *previous_navigation.borrow_mut() = Some(navigation);
+            // Open the destination on navigation, while allowing manual folds
+            // to survive ordinary sync/permission updates on the same page.
+            if realm.is_empty() || expanded_realms.get_untracked().contains(&realm) {
+                return;
+            }
+            expanded_realms.revise(|expanded| {
+                expanded.insert(realm);
+            });
+            realm_expansion::save(&context, &expanded_realms.get_untracked());
+        }
+    });
     reactive_distinct(source, move |scope, projection| {
-        let (active_realm_id, tree_empty, items, _) = projection;
+        let (active_realm_id, tree_empty, items, _, _) = projection;
         let mut rows = Vec::new();
         for (item, remark, encrypted) in items {
             let node = item.node;
@@ -1180,15 +1207,6 @@ fn realm_rows(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> 
                 .as_ref()
                 .map(|remark| remark.display_name(&node.title).to_owned())
                 .unwrap_or_else(|| node.title.clone());
-            let icon = if node.kind == crate::models::RealmTreeNodeKind::Space {
-                "folder"
-            } else {
-                match encrypted {
-                    Some(true) => "lock",
-                    Some(false) => "unlock",
-                    None => "help-circle",
-                }
-            };
             let class =
                 if node.kind == crate::models::RealmTreeNodeKind::Realm && active_realm_id == id {
                     "sidebar-nav-item realm-tree-item is-active sidebar-row-main"
@@ -1216,39 +1234,24 @@ fn realm_rows(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> 
                     "pill muted xs",
                     item.descendant_count.to_string(),
                 ));
-            } else {
+            } else if node.kind != crate::models::RealmTreeNodeKind::Realm {
                 badges.push(paragraph(
                     "pill muted xs",
-                    context.translated(
-                        scope,
-                        if node.kind == crate::models::RealmTreeNodeKind::Realm {
-                            "friendly.realm"
-                        } else {
-                            "friendly.space"
-                        },
-                    ),
+                    context.translated(scope, "friendly.space"),
                 ));
             }
-            let icon_class = if node.kind == crate::models::RealmTreeNodeKind::Realm {
-                match encrypted {
-                    Some(true) => "sidebar-nav-icon realm-security-secure",
-                    Some(false) => "sidebar-nav-icon realm-security-unsafe",
-                    None => "sidebar-nav-icon",
-                }
+            let mut content = if node.kind == crate::models::RealmTreeNodeKind::Realm {
+                vec![block("realm-sidebar-title", vec![
+                    paragraph("truncate realm-sidebar-name", label.clone()),
+                    crate::components::realm_security_indicator(scope, context.clone(), encrypted, true, &id),
+                ])]
             } else {
-                "sidebar-nav-icon"
+                vec![block("sidebar-nav-icon", vec![crate::components::ui_icon("folder")]),
+                    paragraph("grow truncate", label.clone())]
             };
-            let mut content = vec![
-                block(icon_class, vec![crate::components::ui_icon(icon)]),
-                paragraph("grow truncate", label.clone()),
-            ];
             content.extend(badges);
             let description = if node.kind == crate::models::RealmTreeNodeKind::Realm {
-                match encrypted {
-                    Some(true) => context.tr("realm.security_encrypted_title"),
-                    Some(false) => context.tr("realm.security_plaintext_title"),
-                    None => context.tr("realm.security_unknown_title"),
-                }
+                context.tr(crate::components::EncryptionState::from_verified(encrypted).title_key())
             } else {
                 context.tr("friendly.space")
             };
@@ -1275,6 +1278,12 @@ fn realm_rows(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> 
                         let context = context.clone();
                         let realm = target.clone();
                         move |_| {
+                            if !expanded_realms.get_untracked().contains(&realm) {
+                                expanded_realms.revise(|expanded| {
+                                    expanded.insert(realm.clone());
+                                });
+                                realm_expansion::save(&context, &expanded_realms.get_untracked());
+                            }
                             open_sidebar_realm(&context, realm.clone());
                         }
                     }),
@@ -1310,8 +1319,10 @@ fn realm_rows(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> 
             };
             let menu_context = context.clone();
             let pending_leave = ui.pending_leave;
+            let invite_realm = ui.invite_realm;
             let perms = ui.row_perms;
             let realm_node = node.clone();
+            let folder_label = label.clone();
             let build_menu = move |scope: &Scope| {
                 let mut actions = Vec::new();
                 let link_context = menu_context.clone();
@@ -1416,21 +1427,27 @@ fn realm_rows(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> 
                     "users",
                 ));
                 let realm = target.clone();
-                let settings_link = menu_link.clone();
+                let invite_context = menu_context.clone();
                 actions.push(reactive_distinct(permission, move |scope, permission| {
-                    if permission.can_settings {
-                        settings_link(
-                            scope,
-                            Route::RealmAdmin {
-                                realm_id: realm.clone(),
-                            },
-                            "realm.settings",
-                            "settings",
-                        )
-                    } else {
-                        empty()
+                    if !permission.can_add_member {
+                        return empty();
                     }
+                    let realm = realm.clone();
+                    realm_menu_button(
+                        "sidebar-row-menu-item",
+                        invite_context.translated(scope, "realm_admin.roster.invite_member"),
+                        "user-plus",
+                        move || {
+                            selected.revise(|value| *value = None);
+                            invite_realm.revise(|value| *value = Some(realm.clone()));
+                        },
+                    )
                 }));
+                let realm = target.clone();
+                // Navigation is available to Realm members independently of
+                // the capability to author a Realm profile update.
+                actions.push(menu_link(scope, Route::RealmAdmin { realm_id: realm },
+                    "realm.settings", "settings"));
                 if realm_node.kind == crate::models::RealmTreeNodeKind::Realm {
                     let pending = pending_leave;
                     let id = target.clone();
@@ -1467,16 +1484,88 @@ fn realm_rows(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> 
                     let build_menu = build_menu.clone();
                     glory::ui::widget(move |scope| build_menu(scope).show_in(scope))
                 });
-            let mut realm_rows = vec![block(
-                "sidebar-row realm-action-row",
-                vec![main, block("realm-row-actions", vec![Box::new(popover)])],
-            )];
+            let realm_id = node.id.clone();
+            let expanded = scope.bond(move || expanded_realms.get().contains(&realm_id));
+            let mut row_controls = Vec::new();
             if node.kind == crate::models::RealmTreeNodeKind::Realm {
-                realm_rows.push(realm_contents::contents(
-                    scope,
-                    context.clone(),
-                    node.id.clone(),
-                ));
+                let realm = node.id.clone();
+                let folder_name = scope.bond({
+                    let context = context.clone();
+                    let label = folder_label.clone();
+                    move || {
+                        context.locale.get();
+                        format!(
+                            "{}: {label}",
+                            context.tr(if expanded.get() {
+                                "app.sidebar.collapse_realm"
+                            } else {
+                                "app.sidebar.expand_realm"
+                            })
+                        )
+                    }
+                });
+                let generation = context.session_generation.get_untracked();
+                let account = context.active_account.get_untracked();
+                let toggle = context.clone();
+                row_controls.push(Box::new(
+                    glory::ui::button()
+                        .class("realm-folder-toggle")
+                        .name(folder_name)
+                        .semantics(scope.bond(move || {
+                            Some(Box::new(glory::render::Semantics {
+                                expanded: Some(expanded.get()),
+                                ..Default::default()
+                            }))
+                        }))
+                        .fill(vec![
+                            crate::components::icons::ui_icon_with_class(
+                                "chevron-right",
+                                "ui-icon realm-folder-chevron",
+                            ),
+                            reactive_distinct(expanded, move |_, open| {
+                                crate::components::icons::ui_icon_with_class(
+                                    if open { "folder-open" } else { "folder" },
+                                    "ui-icon realm-folder-icon",
+                                )
+                            }),
+                        ])
+                        .on(EventKind::Activate, move |_| {
+                            if !toggle.session_matches(generation, &account) {
+                                return;
+                            }
+                            expanded_realms.revise(|expanded| {
+                                if !expanded.remove(&realm) {
+                                    expanded.insert(realm.clone());
+                                }
+                            });
+                            realm_expansion::save(&toggle, &expanded_realms.get_untracked());
+                        }),
+                ) as View);
+            }
+            row_controls.push(main);
+            row_controls.push(block("realm-row-actions", vec![Box::new(popover)]));
+            let mut realm_rows = vec![Box::new(
+                glory::ui::view()
+                    .class(format!(
+                        "sidebar-row realm-action-row realm-folder-depth-{}{}",
+                        item.depth.min(6),
+                        if node.kind == crate::models::RealmTreeNodeKind::Realm {
+                            " realm-has-folder"
+                        } else {
+                            ""
+                        }
+                    ))
+                    .fill(row_controls),
+            ) as View];
+            if node.kind == crate::models::RealmTreeNodeKind::Realm {
+                let context = context.clone();
+                realm_rows.push(reactive_distinct(expanded, move |scope, open| {
+                    if open {
+                        realm_contents::contents(scope, context.clone(), node.id.clone())
+                    } else {
+                        empty()
+                    }
+                }));
             }
             rows.push(block("sidebar-realm-group", realm_rows));
         }

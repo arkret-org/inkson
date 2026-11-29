@@ -114,14 +114,31 @@
   vertical-align: middle;
 }
 .security-state-badge .ui-icon {
-  width: 13px;
-  height: 13px;
+  width: 16px;
+  height: 16px;
   flex: 0 0 auto;
 }
 .security-state-badge-label {
+  margin: 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.security-state-badge--encrypted { color: var(--success-ink); background: var(--success-soft); }
+.security-state-badge--plaintext { color: var(--warning-ink); background: var(--warning-soft); }
+.security-state-badge--unknown { color: var(--text-2); background: var(--neutral-soft); }
+.realm-encryption-indicator.security-state-badge--compact { border: 0; background: transparent; }
+.security-state-tooltip {
+  max-width: 260px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--surface-inv);
+  color: var(--text-inv);
+  font-size: var(--text-caption);
+  line-height: var(--leading-body);
+  box-shadow: var(--shadow-md);
+  pointer-events: none;
 }
 .security-state-badge--compact {
   width: 20px;
@@ -137,8 +154,7 @@
   overflow: visible;
   text-overflow: clip;
 }
-.strand-title-with-security,
-.discussion-track-name-row {
+.strand-title-with-security {
   display: inline-flex;
   align-items: flex-start;
   gap: 6px;
@@ -148,12 +164,6 @@
 .strand-title-with-security .strand-title-text {
   min-width: 0;
   overflow-wrap: anywhere;
-}
-.discussion-track-name-row {
-  align-items: center;
-}
-.discussion-track-name-row .discussion-track-name {
-  min-width: 0;
 }
 .card-detail-title-row > .security-state-badge--compact,
 .discussion-title-row > .security-state-badge--compact {

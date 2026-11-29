@@ -23,7 +23,7 @@ pub(super) struct ChatTimelineContext {
     pub focus_message_id: String,
     pub blocked_actor_ids: std::collections::BTreeSet<String>,
     pub selected_channel_security_encrypted: bool,
-    pub visible_channels_empty: bool,
+    pub channels_empty: bool,
     pub visible_message_count: usize,
     pub loading: bool,
     pub token: Cage<String>,
@@ -311,7 +311,7 @@ pub(super) fn chat_timeline(
             scope.bond(move || {
                 let value = context.get();
                 (
-                    value.visible_channels_empty,
+                    value.channels_empty,
                     value.visible_message_count == 0,
                     value.loading,
                     value.embedded,

@@ -4,6 +4,8 @@ use super::*;
 pub struct ChatPanelProps {
     pub selected_realm_id: String,
     pub initial_strand_id: String,
+    /// An explicit Chat route must retain the controller for that Strand.
+    pub route_pinned: bool,
     pub embedded: bool,
     pub source_suspended: Vary<bool>,
     pub direct_mode: bool,
@@ -66,6 +68,7 @@ pub fn page(scope: &Scope, context: Rc<crate::presentation::InksonContext>, rout
     context
         .selected_realm_id
         .revise(|selected| *selected = realm.clone());
+    let route_pinned = strand.is_some();
     if !direct && strand.is_none() {
         probe_default_strand(scope, context.clone(), realm.clone());
     }
@@ -119,6 +122,7 @@ pub fn page(scope: &Scope, context: Rc<crate::presentation::InksonContext>, rout
                 ChatPanelProps {
                     selected_realm_id: realm.clone(),
                     initial_strand_id: strand,
+                    route_pinned,
                     embedded: false,
                     source_suspended: false.into(),
                     direct_mode: direct,
@@ -150,7 +154,7 @@ pub fn chat_panel(
             &props.initial_strand_id,
             &account.authority,
             &account.device_id,
-            props.embedded || props.direct_mode,
+            props.route_pinned || props.embedded || props.direct_mode,
         ) {
             Ok(controller) => controller,
             Err(error) => {
@@ -158,7 +162,11 @@ pub fn chat_panel(
                 return crate::presentation::widgets::empty();
             }
         };
-        if !props.embedded && !props.direct_mode && props.focus_message_id.is_empty() {
+        if !props.route_pinned
+            && !props.embedded
+            && !props.direct_mode
+            && props.focus_message_id.is_empty()
+        {
             let route = Route::Chat {
                 realm_id: props.selected_realm_id.clone(),
                 message: String::new(),

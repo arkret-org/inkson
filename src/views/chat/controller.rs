@@ -462,8 +462,6 @@ pub(super) struct ChatController {
     pub latest_read_cursor: Cage<String>,
     pub blocked_show_anyway: Cage<std::collections::BTreeSet<String>>,
     pub account_display_name: Cage<String>,
-    pub track_filter: Cage<String>,
-    pub left_panel_open: Cage<bool>,
     pub sidecar_send_pending: Cage<bool>,
     pub(crate) sidecar_enrollment: Cage<Option<crate::sidecar::PersonalSidecarEnrollment>>,
     /// Member handle lookups already in flight, so a re-render does not issue
@@ -599,8 +597,6 @@ impl ChatController {
         set!(initial_sync_requested, false);
         set!(initial_sync_finished, false);
         set!(typing_next_expires_at_ms, None);
-        set!(track_filter, "discussion_only".to_owned());
-        set!(left_panel_open, true);
         set!(sidecar_send_pending, false);
         set!(sidecar_enrollment, None);
         let _ = self
@@ -3055,8 +3051,6 @@ pub(super) fn chat_controller_for_initial_target(
         latest_read_cursor: composer.latest_read_cursor,
         blocked_show_anyway: scope.cage((std::collections::BTreeSet::<String>::new)()),
         account_display_name: scope.cage((String::new)()),
-        track_filter: scope.cage("discussion_only".to_owned()),
-        left_panel_open: scope.cage(true),
         sidecar_send_pending: scope.cage(false),
         sidecar_enrollment: scope.cage(None),
         member_handle_fetching: scope.cage((std::collections::BTreeSet::new)()),

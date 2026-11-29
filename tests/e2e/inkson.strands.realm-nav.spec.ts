@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
+import { inputByClass } from "./uiControl";
 import { expect, test } from "@playwright/test";
 import {
   CURRENT_STATION_ID, CURRENT_ACCOUNT_ID, CURRENT_ACCOUNT_ACTOR_ID,
   CURRENT_ASSISTANT_ACCOUNT_ID, BOB_ACCOUNT_ID, BOB_HELPER_ACCOUNT_ID,
   DIRECT_BOB_HELPER_REALM, DIRECT_BOB_HELPER_STRAND, DEMO_REALM, INVITED_REALM,
-  DEMO_PARENT_MEMBERSHIP_REVISION, validateMockSchema,
+  DEMO_PARENT_MEMBERSHIP_REVISION, validateMockSchema, buildMockProblem,
 } from "./mockArkretApi";
 import {
   registerStrandsBeforeEach,
@@ -17,9 +18,111 @@ import {
   writeLocalConfig,
   submittedEvent,
   assertRealmTreeSeeded,
+  openKanban,
+  selectRealmChat,
 } from "./strandsHarness";
 
 registerStrandsBeforeEach();
+
+test("Realm folders show their state, allow manual toggles, persist locally, and expand on navigation", async ({ page }, info) => {
+  test.setTimeout(300_000);
+  await openKanban(page);
+  const group = page.locator(".sidebar-realm-group").filter({
+    has: page.locator(".realm-tree-item").filter({ hasText: "Arkret Demo Realm" }),
+  });
+  const row = group.locator(".realm-action-row");
+  const folder = row.locator(".realm-folder-toggle");
+  const actions = row.locator(".realm-row-actions");
+  const menuButton = row.getByRole("button", { name: "Realm actions", exact: true });
+  const links = group.locator(".sidebar-realm-content");
+  await expect(folder).toHaveAttribute("aria-expanded", "true");
+  await expect(folder).toBeEnabled();
+  await expect(folder).toHaveAccessibleName("Collapse Realm: Arkret Demo Realm");
+  const openDrawing = await svgDrawingMarkup(folder.locator(".realm-folder-icon"));
+  await expect(group.locator(".sidebar-board-link")).toHaveCount(2);
+  await expect(row.locator(".pill").getByText("Realm", { exact: true })).toHaveCount(0);
+  const headerControl = page.locator(".realm-header:visible").getByRole("button", { name: "Switch board or chat", exact: true });
+  await headerControl.focus();
+  await page.mouse.move(700, 600);
+  await expect(actions).toHaveCSS("opacity", "0");
+
+  const boardURL = page.url();
+  await folder.click();
+  await expect(folder).toHaveAttribute("aria-expanded", "false");
+  await expect(folder).toHaveAccessibleName("Expand Realm: Arkret Demo Realm");
+  await expect(links).toHaveCount(0);
+  await expect.poll(() => svgDrawingMarkup(folder.locator(".realm-folder-icon"))).not.toBe(openDrawing);
+  const closedDrawing = await svgDrawingMarkup(folder.locator(".realm-folder-icon"));
+  await expect(page).toHaveURL(boardURL);
+  // A permission refresh updates the sidebar projection without navigating.
+  await row.hover();
+  await menuButton.click();
+  await expect(page.locator(".realm-row-actions-panel:visible").getByRole("button", { name: "Invite member", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(folder).toHaveAttribute("aria-expanded", "false");
+  await expect(links).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath("realm-folder-closed.png") });
+  await folder.focus();
+  await folder.press("Enter");
+  await expect(folder).toHaveAttribute("aria-expanded", "true");
+  await expect.poll(() => svgDrawingMarkup(folder.locator(".realm-folder-icon"))).toBe(openDrawing);
+  await expect(group.locator(".sidebar-board-link")).toHaveCount(2);
+  await folder.press("Space");
+  await expect(folder).toHaveAttribute("aria-expanded", "false");
+  await row.locator(".realm-tree-item").click();
+  await expect(folder).toHaveAttribute("aria-expanded", "true");
+  await expect.poll(() => svgDrawingMarkup(folder.locator(".realm-folder-icon"))).toBe(openDrawing);
+  // Selecting an already-current Realm opens it too, even without a route change.
+  const realmURL = page.url();
+  await folder.click();
+  await expect(folder).toHaveAttribute("aria-expanded", "false");
+  await row.locator(".realm-tree-item").click();
+  await expect(page).toHaveURL(realmURL);
+  await expect(folder).toHaveAttribute("aria-expanded", "true");
+  await row.hover();
+  await expect(actions).toHaveCSS("opacity", "1");
+  await page.screenshot({ path: info.outputPath("realm-folder-hover.png") });
+  await menuButton.click();
+  await page.mouse.move(700, 600);
+  await expect(page.locator(".realm-row-actions-panel:visible")).toBeVisible();
+  await expect(actions).toHaveCSS("opacity", "1");
+  await page.keyboard.press("Escape");
+  await expect(menuButton).toBeFocused();
+  await headerControl.focus();
+  await expect(actions).toHaveCSS("opacity", "0");
+
+  const manage = async () => {
+    await page.locator(".realm-list-actions").getByRole("button", { name: "Realm actions", exact: true }).click();
+    await page.locator(".realm-list-actions-menu:visible").getByRole("menuitem", { name: "Join an existing Realm", exact: true }).click();
+    await expect(page).toHaveURL(/\/realms\/manage$/);
+  };
+  await manage();
+  await expect(folder).toBeEnabled();
+  await folder.click();
+  await expect(folder).toHaveAttribute("aria-expanded", "false");
+  await expect(links).toHaveCount(0);
+  await expect(page).toHaveURL(/\/realms\/manage$/);
+  await refreshServer(page);
+  await expect(folder).toHaveAttribute("aria-expanded", "false");
+  await expect.poll(() => svgDrawingMarkup(folder.locator(".realm-folder-icon"))).toBe(closedDrawing);
+  await folder.focus();
+  await folder.press("Enter");
+  await expect(folder).toHaveAttribute("aria-expanded", "true");
+  await expect(group.locator(".sidebar-board-link")).toHaveCount(2);
+  await folder.press("Space");
+  await expect(folder).toHaveAttribute("aria-expanded", "false");
+  await row.locator(".realm-tree-item").click();
+  await expect(folder).toHaveAttribute("aria-expanded", "true");
+  await expect(folder).toBeEnabled();
+  await expect(group.locator(".sidebar-board-link")).toHaveCount(2);
+  await manage();
+  await expect(folder).toBeEnabled();
+  await refreshServer(page);
+  await expect(folder).toHaveAttribute("aria-expanded", "true");
+  await expect(group.locator(".sidebar-board-link")).toHaveCount(2);
+  await page.screenshot({ path: info.outputPath("realm-folder-restored.png") });
+  expect((await page.pageErrors()).map(error => error.message)).toEqual([]);
+});
 
 test("Realm row menu lists the available Realm actions", async ({ page }) => {
   // Navigation needs the bounded list, not a forged signed detail snapshot.
@@ -62,13 +165,85 @@ test("Realm row menu lists the available Realm actions", async ({ page }) => {
   }
   const items = panel.locator(".sidebar-row-menu-item");
   await expect(items).toHaveText([
-    "Pin Realm", "New Board", "New Chat", "Members", "Settings", "Leave",
+    "Pin Realm", "New Board", "New Chat", "Members", "Invite member", "Settings", "Leave",
   ]);
   for (const item of await items.all()) await expect(item.locator(".ui-icon")).toHaveCount(1);
 
   await page.keyboard.press("Escape");
   await expect(panel).toBeHidden();
   await expect(trigger).toBeFocused();
+});
+
+test("Realm menu invites directly over the current Board or Chat without losing the draft", async ({ page }, info) => {
+  await openKanban(page);
+  const row = page.locator(".shell.app").last().locator(".realm-action-row").filter({ hasText: "Arkret Demo Realm" }).first();
+  const openInvite = async () => {
+    await row.hover();
+    await row.getByRole("button", { name: "Realm actions", exact: true }).click();
+    await page.locator(".realm-row-actions-panel:visible").getByRole("button", { name: "Invite member", exact: true }).click();
+    await expect(page.locator(".realm-row-actions-panel:visible")).toHaveCount(0);
+    await expect(page.getByRole("dialog", { name: "Invite member", exact: true })).toBeVisible();
+    await expect(page.locator(".realm-members-panel")).toHaveCount(0);
+  };
+  const boardURL = page.url();
+  await openInvite();
+  await expect(page).toHaveURL(boardURL);
+  await expect(page.locator(".kanban-board-grid:visible")).toBeVisible();
+  await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Invite member", exact: true })).toHaveCount(0);
+  await expect(page).toHaveURL(boardURL);
+
+  // Cached menu access cannot authorize a write if the fresh check fails.
+  await row.hover();
+  await row.getByRole("button", { name: "Realm actions", exact: true }).click();
+  const inviteAction = page.locator(".realm-row-actions-panel:visible").getByRole("button", { name: "Invite member", exact: true });
+  await expect(inviteAction).toBeVisible();
+  const permissionURL = "**/_arkret/self/authz/check";
+  await page.route(permissionURL, route => route.fulfill({ status: 503, contentType: "application/problem+json",
+    body: JSON.stringify(buildMockProblem("service_unavailable", "permission probe unavailable")),
+  }));
+  await inviteAction.click();
+  const unavailableDialog = page.getByRole("dialog", { name: "Invite member", exact: true });
+  await expect(unavailableDialog.getByText(/member action permission check failed/)).toBeVisible();
+  await inputByClass(unavailableDialog, "invite-target-input").fill("permission probe must not allow this write");
+  await expect(unavailableDialog.locator(".send-invite-button")).toBeDisabled();
+  await unavailableDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.unroute(permissionURL);
+  await expect(page).toHaveURL(boardURL);
+
+  await selectRealmChat(page, "Legal review for public beta");
+  const chatURL = page.url();
+  const composer = inputByClass(page, "chat-input");
+  await composer.fill("Keep this unsent draft while inviting a member");
+  await openInvite();
+  await expect(page).toHaveURL(chatURL);
+  const dialog = page.getByRole("dialog", { name: "Invite member", exact: true });
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(composer).toHaveValue("Keep this unsent draft while inviting a member");
+
+  await openInvite();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await openInvite();
+  await page.screenshot({ path: info.outputPath("realm-direct-invitation.png") });
+  await inputByClass(dialog, "invite-target-input").fill(
+    "http://127.0.0.1:8787/_arkret/open/invite-locators/resolve#token=e2e-invite-locator-token-00000001",
+  );
+  const request = page.waitForRequest(request => request.method() === "POST"
+    && new URL(request.url()).pathname === "/_arkret/self/events"
+    && (request.postData() ?? "").includes("ak.invite.create"));
+  await dialog.locator(".send-invite-button").click();
+  const invite = submittedEvent((await request).postDataJSON());
+  expect(invite.kind).toBe("ak.invite.create");
+  expect(invite.payload.invitee_account_id).toEqual({
+    principal_id: "ak:did_core:web:carol.example", station_id: CURRENT_STATION_ID,
+  });
+  expect(invite.payload.introduction_evidence_digest).toMatch(/^sha256:/);
+  await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL(chatURL);
+  await expect(composer).toHaveValue("Keep this unsent draft while inviting a member");
+  expect((await page.pageErrors()).map(error => error.message)).toEqual([]);
 });
 
 test("Contacts list selects human and agent details before opening their direct conversations", async ({ page }) => {
@@ -208,6 +383,7 @@ for (const kind of ["Board", "Chat"] as const) {
     const realmPath = await row.locator(".realm-tree-item").getAttribute("href");
     const realm = realmPath!.split("/").pop()!;
     const open = async () => {
+      await row.hover();
       await row.getByRole("button", { name: "Realm actions", exact: true }).click();
       const menu = page.locator(".realm-row-actions-panel:visible");
       await expect(menu.getByRole("button", { name: "New Space", exact: true })).toHaveCount(0);

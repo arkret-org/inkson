@@ -1,3 +1,4 @@
+import { selectRealmChat } from "./strandsHarness";
 import { expect, test } from "@playwright/test";
 import { writeFileSync } from "node:fs";
 import { registerStrandsBeforeEach, openKanban, dismissBlockingRecoveryModal, dismissHistoryRecoveryModal } from "./strandsHarness";
@@ -68,15 +69,16 @@ for (const width of [1280, 390]) {
     await dismissBlockingRecoveryModal(page);
     const shell = page.locator(".discussion-shell:not(.embedded)");
     await expect(shell).toHaveClass(/right-collapsed/);
-    await shell.locator(".channel-item").filter({ hasText: "Legal review for public beta" }).click();
+    await selectRealmChat(page, "Legal review for public beta");
     const input = shell.locator("textarea");
     await expect(input).toBeVisible();
     await expect(shell.locator(".retry-attachment-upload")).toHaveCount(0);
     await expect(shell.locator(".compose-upload-progress")).toBeHidden();
     await input.fill("A draft that must survive opening conversation details");
-    await shell.locator(".discussion-users-toggle").click();
-    await expect(shell.locator(".discussion-details-panel")).toBeVisible();
-    await shell.locator(".discussion-users-toggle").click();
+    await expect(shell.locator(".discussion-users-toggle")).toHaveCount(0);
+    await page.locator(".realm-header:visible .realm-members-toggle").click();
+    await expect(page.locator(".realm-members-drawer:visible")).toBeVisible();
+    await page.locator(".realm-members-drawer:visible").getByRole("button", { name: "Close", exact: true }).click();
     await expect(shell.locator(".discussion-details-panel")).toBeHidden();
     await expect(shell).toHaveClass(/right-collapsed/);
     await expect(input).toHaveValue("A draft that must survive opening conversation details");
@@ -108,7 +110,7 @@ test("attachment failures expose retry while preserving the message draft", asyn
   await dismissHistoryRecoveryModal(page);
   await dismissBlockingRecoveryModal(page);
   const shell = page.locator(".discussion-shell:not(.embedded)");
-  await shell.locator(".channel-item").filter({ hasText: "Legal review for public beta" }).click();
+  await selectRealmChat(page, "Legal review for public beta");
   const input = shell.locator("textarea");
   await input.fill("Keep this draft when the attachment service is unavailable");
   const retry = shell.locator(".retry-attachment-upload");

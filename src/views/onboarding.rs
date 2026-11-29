@@ -191,7 +191,7 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, _route: Route) -> View {
         },
     );
     let mut guide = Some(stack(
-        "onboarding-material-guide",
+        "onboarding-material-content",
         vec![
             paragraph("", context.translated(scope, "onboarding.material.sign_in")),
             paragraph(
@@ -202,17 +202,27 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, _route: Route) -> View {
         ],
     ));
     let guide: View = Box::new(
-        sapid::collapsible("onboarding-material-guide")
+        sapid::popover("onboarding-material-guide")
             .unstyled()
-            .class("onboarding-guidance")
+            .class("onboarding-material-guide")
             .label(context.translated(scope, "onboarding.material.title"))
-            .default_open(false)
+            .title(context.translated(scope, "onboarding.material.title"))
+            .close_label(context.translated(scope, "common.close"))
+            .width(sapid::PopoverWidth::Px(360.0))
+            .placement(
+                glory::render::AnchorPlacement::new(
+                    glory::render::AnchorSide::Bottom,
+                    glory::render::AnchorAlign::End,
+                )
+                .gap(8.0),
+            )
+            .trigger_content(|| crate::components::ui_icon("help-circle"))
             .content_policy(sapid::ContentPolicy::KeepMounted)
             .content(move || guide.take().unwrap_or_else(empty)),
     );
     stack(
         "timeline onboarding-flow onboarding-panel",
-        vec![ready, guide],
+        vec![ready, stack("onboarding-help", vec![guide])],
     )
 }
 fn setup_details(scope: &Scope, context: Rc<InksonContext>, error: String) -> View {

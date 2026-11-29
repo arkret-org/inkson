@@ -10,7 +10,6 @@ for (const width of [1600, 1280, 1024, 390]) {
       <aside class="workspace-pane workspace-pane-list ${width <= 860 ? "is-hidden" : "is-visible"}"><div class="workspace-list">Realms</div></aside>
       <main class="main realm workspace-pane workspace-pane-detail is-visible"><header class="topbar realm-header">Realm discussion</header>
       <div class="realm-body"><div class="discussion-shell chat-panel">
-        <section class="discussion-panel discussion-sidebar-panel">Strand discussions</section>
         <section class="discussion-panel discussion-main-panel">
           <header class="discussion-chat-head">Poll Strand</header>
           <div class="discussion-chat-feed message-list" data-testid="feed">
@@ -33,7 +32,10 @@ for (const width of [1600, 1280, 1024, 390]) {
     const body = await page.locator(".realm-body").boundingBox();
     expect(main!.width).toBeGreaterThanOrEqual(Math.min(360, body!.width - 32));
     await page.getByTestId("vote").click({ timeout: 2_000 });
-    await expect(page.locator(".discussion-sidebar-panel")).not.toHaveCSS("display", "none");
+    await expect(page.locator(".discussion-sidebar-panel, .discussion-left-rail")).toHaveCount(0);
+    const inset = await page.locator(".discussion-main-panel").evaluate(element =>
+      element.getBoundingClientRect().left - element.closest(".discussion-shell")!.getBoundingClientRect().left);
+    expect(inset).toBeLessThanOrEqual(13);
     await expect(page.locator(".discussion-details-panel")).not.toHaveCSS("display", "none");
     await page.screenshot({ path: testInfo.outputPath(`chat-poll-${width}.png`) });
   });
