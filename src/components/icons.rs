@@ -56,6 +56,9 @@ pub fn path_commands(path: &str) -> Vec<Cmd> {
 pub fn ui_icon(name: &str) -> View {
     icon(name, "ui-icon", true)
 }
+pub fn rail_icon(name: &str) -> View {
+    ui_icon_with_class(name, "ui-icon rail-icon")
+}
 pub fn ui_icon_with_class(name: &str, class: &str) -> View {
     icon(name, class, false)
 }

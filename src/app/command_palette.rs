@@ -95,7 +95,7 @@ pub(super) fn search_trigger(
             .class("rail-link command-palette-trigger")
             .name(label)
             .fill((
-                crate::components::ui_icon("search"),
+                crate::components::icons::rail_icon("search"),
                 glory::ui::text().class("rail-label").content(label),
             ))
             .on_press(move || {

@@ -1018,7 +1018,6 @@
 .navigation-rail .rail-icon { width: 22px; height: 22px; }
 .navigation-rail .rail-tools { display: flex; flex-direction: column; gap: inherit; margin-block-start: auto; }
 .rail-tools .rail-link { position: relative; padding: 0; border: 0; background: transparent; cursor: pointer; }
-.rail-tools .ui-icon { width: 22px; height: 22px; }
 .workspace-shell:has(> .notifications-drawer-layer) .rail-notifications { background: var(--accent-soft); color: var(--accent-ink); }
 .rail-notifications-badge {
   position: absolute; inset-block-start: 6px; inset-inline-end: 6px;

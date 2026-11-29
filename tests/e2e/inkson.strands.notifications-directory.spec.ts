@@ -247,6 +247,12 @@ test("notifications drawer opens beside the rail and keeps realm navigation avai
   await expect(toolButtons.nth(0)).toHaveClass(/command-palette-trigger/);
   await expect(toolButtons.nth(1)).toHaveClass(/rail-shortcuts/);
   await expect(toolButtons.nth(2)).toHaveClass(/rail-notifications/);
+  const settingsIcon = (await rail.locator(".rail-settings .ui-icon").boundingBox())!;
+  for (const button of await toolButtons.all()) {
+    const icon = button.locator(".ui-icon");
+    await expect(icon).toHaveCSS("width", `${settingsIcon.width}px`);
+    await expect(icon).toHaveCSS("height", `${settingsIcon.height}px`);
+  }
   const settings = (await rail.locator(".rail-settings").boundingBox())!;
   const railBox = (await rail.boundingBox())!;
   const toolsBox = (await tools.boundingBox())!;

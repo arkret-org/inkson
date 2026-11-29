@@ -780,7 +780,7 @@ fn notifications_button(scope: &Scope, context: Rc<InksonContext>, open: Cage<bo
             .class("rail-link rail-notifications")
             .name(label)
             .fill((
-                crate::components::ui_icon("bell"),
+                crate::components::icons::rail_icon("bell"),
                 text().class("rail-label").content(label),
                 reactive_distinct(unread, |_, unread| {
                     if unread {
@@ -846,7 +846,7 @@ pub(super) fn sidebar(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
                             .class("rail-link rail-shortcuts")
                             .name(label)
                             .fill((
-                                crate::components::ui_icon("keyboard"),
+                                crate::components::icons::rail_icon("keyboard"),
                                 text().class("rail-label").content(label),
                             ))
                             .on_press(move || shortcuts.revise(|value| *value = !*value)),
@@ -907,7 +907,7 @@ pub(super) fn sidebar(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
                     }))
                 }))
                 .fill(glory::ui::group().fill((
-                    crate::components::icons::ui_icon_with_class(icon, "ui-icon rail-icon"),
+                    crate::components::icons::rail_icon(icon),
                     text().class("rail-label").content(name),
                 )))
                 .on(EventKind::Activate, move |_| {
