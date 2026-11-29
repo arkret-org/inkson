@@ -46,7 +46,7 @@ fn unselected_frame(scope: &Scope, app: Rc<InksonContext>) -> View {
                     .enabled(false),
             ),
         ),
-        super::surface::board_actions(scope, app.clone(), popover, false, false, || {}),
+        super::surface::board_actions(scope, app.clone(), popover, false, || {}),
     );
     let grid = stack(
         "board-grid kanban-board-grid",

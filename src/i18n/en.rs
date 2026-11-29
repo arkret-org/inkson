@@ -1607,6 +1607,8 @@ pub fn english_translations() -> TranslationDict {
     dict.set("chat.discussions_header", "Strand discussions");
     dict.set("chat.users_header", "Users");
     dict.set("chat.settings_header", "Settings");
+    dict.set("chat.create_matching_card", "Create matching Card");
+    dict.set("kanban.ui.no_boards", "No boards yet");
     dict.set("chat.new_chat", "New Chat");
     dict.set("chat.hide_list", "Hide discussion list");
     dict.set("chat.label.title", "Title");

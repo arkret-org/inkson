@@ -43,6 +43,7 @@ pub(super) struct BoardDrag {
     targets: RefCell<Vec<std::rc::Weak<Target>>>,
     rects: RefCell<Vec<(Landing, Rect)>>,
     subject: RefCell<Option<(DragSubject, Option<arkret_sdk::SpaceId>)>>,
+    pub(super) board_motion: Cage<Option<(arkret_sdk::SpaceId, f64)>>,
     pub(super) board_target: Cage<Option<(arkret_sdk::SpaceId, bool)>>,
     origin: Cell<(f64, f64)>,
     pointer: Cell<(f64, f64)>,
@@ -61,6 +62,7 @@ impl BoardDrag {
             targets: RefCell::new(vec![]),
             rects: RefCell::new(vec![]),
             subject: RefCell::new(None),
+            board_motion: scope.cage(None),
             board_target: scope.cage(None),
             origin: Cell::new((0., 0.)),
             pointer: Cell::new((0., 0.)),
@@ -138,6 +140,28 @@ impl BoardDrag {
     }
     fn hit(&self, x: f64, y: f64) -> Option<Landing> {
         let rects = self.rects.borrow();
+        // The space between neighboring settings rows is a valid insertion point.
+        if rects
+            .first()
+            .is_some_and(|(landing, _)| matches!(landing, Landing::Board { .. }))
+        {
+            let rows = || rects.iter().filter(|(_, r)| x >= r.x && x <= r.x + r.width);
+            let top = rows().map(|(_, r)| r.y).min_by(f64::total_cmp)?;
+            let bottom = rows().map(|(_, r)| r.y + r.height).max_by(f64::total_cmp)?;
+            if y < top || y > bottom {
+                return None;
+            }
+            let (landing, r) = rows().min_by(|(_, a), (_, b)| {
+                let distance = |r: &Rect| (r.y - y).max(y - r.y - r.height).max(0.);
+                distance(a).total_cmp(&distance(b))
+            })?;
+            if let Landing::Board { id, .. } = landing {
+                return Some(Landing::Board {
+                    id: id.clone(),
+                    after: y >= r.y + r.height / 2.,
+                });
+            }
+        }
         rects
             .iter()
             .filter(|(_, rect)| {
@@ -199,6 +223,66 @@ impl BoardDrag {
         })
     }
 
+    pub(super) fn board_row_style(&self, id: &arkret_sdk::SpaceId) -> glory::style::Style {
+        use glory::style::{Length, Position, Style};
+        let Some((source, pointer_offset)) = self.board_motion.get() else {
+            return Style::new();
+        };
+        let offset = if source == *id {
+            pointer_offset
+        } else {
+            let Some((target, after)) = self.board_target.get() else {
+                return Style::new();
+            };
+            let rects = self.rects.borrow();
+            let bounds = |key: &arkret_sdk::SpaceId| {
+                rects.iter().find_map(|(landing, r)| {
+                    matches!(landing, Landing::Board { id, .. } if id == key).then_some(*r)
+                })
+            };
+            let (Some(from), Some(to), Some(row)) = (bounds(&source), bounds(&target), bounds(id))
+            else {
+                return Style::new();
+            };
+            let cut = if after { to.y + to.height } else { to.y };
+            let gap = rects
+                .iter()
+                .filter_map(|(_, r)| {
+                    if r.y > from.y {
+                        Some(r.y - from.y - from.height)
+                    } else if r.y < from.y {
+                        Some(from.y - r.y - r.height)
+                    } else {
+                        None
+                    }
+                })
+                .min_by(f64::total_cmp)
+                .unwrap_or(0.0);
+            if row.y < from.y && row.y >= cut {
+                from.height + gap
+            } else if row.y > from.y && row.y < cut {
+                -(from.height + gap)
+            } else {
+                0.0
+            }
+        };
+        Style::new()
+            .position(Position::Relative)
+            .top(Length::Px(offset))
+    }
+    fn show_board(&self, id: arkret_sdk::SpaceId) {
+        let (x, y) = self.pointer.get();
+        self.board_motion
+            .revise(|v| *v = Some((id, y - self.origin.get().1)));
+        let target = self.hit(x, y).and_then(|landing| match landing {
+            Landing::Board { id, after } => Some((id, after)),
+            _ => None,
+        });
+        if target != self.board_target.get_untracked() {
+            self.board_target.revise(|v| *v = target);
+        }
+    }
+
     fn show_card(&self) {
         let Some((DragSubject::Card(card), _)) = self.subject.borrow().clone() else {
             return;
@@ -254,6 +338,9 @@ impl BoardDrag {
         }
         if self.slot.get_untracked().is_some() {
             self.slot.revise(|v| *v = None);
+        }
+        if self.board_motion.is_alive() && self.board_motion.get_untracked().is_some() {
+            self.board_motion.revise(|v| *v = None);
         }
         if self.board_target.is_alive() && self.board_target.get_untracked().is_some() {
             self.board_target.revise(|target| *target = None);
@@ -439,17 +526,10 @@ impl BoardDrag {
                 ) {
                     return;
                 }
-                let landing = self.hit(x, y);
                 if matches!(subject, DragSubject::Board(_)) {
-                    let target = landing.and_then(|landing| match landing {
-                        Landing::Board { id, after } => Some((id, after)),
-                        _ => None,
-                    });
-                    if target != self.board_target.get_untracked() {
-                        self.board_target.revise(|value| *value = target);
-                    }
                     return;
                 }
+                let landing = self.hit(x, y);
                 let column = landing.and_then(|target| match target {
                     Landing::Board { .. } => None,
                     Landing::Card { column, .. } | Landing::Column { column, .. } => Some(column),

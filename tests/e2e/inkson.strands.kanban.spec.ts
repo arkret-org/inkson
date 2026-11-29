@@ -399,7 +399,7 @@ test("kanban hides list creation until a board exists", async ({ page }) => {
     "BOARD",
   );
 
-  await expect(page.getByRole("button", { name: "Switch board" })).toBeDisabled();
+  await expect(page.getByRole("combobox", { name: "Switch board" })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Archive board" })).toBeDisabled();
   await page.getByRole("button", { name: "New Board" }).click();
   await expect(inputByClass(page, "new-board-title-input")).toBeVisible();
@@ -428,19 +428,14 @@ test("kanban hides list creation until a board exists", async ({ page }) => {
   await page.getByRole("button", { name: "New Board" }).click();
   await inputByClass(page, "new-board-title-input").fill("Design board");
   await byClass(page, "create-board-space-button").click();
-  await page.locator(".board-toolbar-add-list .sapid-popover-trigger").click();
-  await expect(byClass(page, "add-column-button")).toBeVisible();
-  await expect(byClass(page, "add-column-button")).toBeDisabled();
-  await expect(byClass(page, "board-space-selector")).toContainText(
-    "Design board",
-  );
-  await expect(byClass(page, "board-space-selector")).toContainText("awaiting confirmation");
-  await expect(page.locator(".kanban-board-grid")).toContainText("once the server confirms");
+  await expect(page.locator(".board-toolbar-add-list")).toHaveCount(0);
+  await expect(page.getByRole("combobox", { name: "Switch board" })).toContainText("Design board");
+  await expect(page.locator(".pending-board-title")).toHaveText("Design board");
+  expect(await page.locator(".kanban-board-grid").evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   await expect(page.getByRole("button", { name: "Retry creation" })).toHaveCount(0);
   expect(new URL(page.url()).pathname).not.toContain("/board/");
 
   acceptBoardCreate?.();
-  await expect(byClass(page, "add-column-button")).toBeEnabled();
   await expect(page).toHaveURL(/\/board\/ak:space:[^/]+$/);
   await expect(byClass(page, "board-space-selector")).toContainText("Design board");
   const addList = page.locator(".board-toolbar-add-list .sapid-popover-trigger");
@@ -778,7 +773,12 @@ test("a new Board follows the existing Boards regardless of title", async ({ pag
 
 test("dragging a Board in management persists its new rank", async ({ page }) => {
   await openKanban(page);
-  await page.getByRole("button", { name: "Manage boards", exact: true }).click();
+  await expect(page.locator(".board-manage")).toHaveCount(0);
+  const realm = new URL(page.url()).pathname.split("/")[2];
+  await gotoAndDismissRecovery(page, `/realms/${realm}/settings`);
+  await byClass(page, "realm-admin-nav-item-boards").click();
+  await expect(page).toHaveURL(/\/settings\/boards$/);
+  await expect(page.locator(".board-management-dialog")).toHaveCount(0);
   const rows = page.locator(".board-management-panel .board-order-row");
   await expect(rows).toHaveCount(2);
   const moved = await rows.nth(1).locator(".board-management-name").innerText();
@@ -788,13 +788,20 @@ test("dragging a Board in management persists its new rank", async ({ page }) =>
     if (request.method() !== "POST" || new URL(request.url()).pathname !== "/_arkret/self/events") return false;
     return submittedEvent(request.postDataJSON())?.kind === "ak.space.update";
   });
-  await grip.dragTo(rows.first(), { targetPosition: { x: 12, y: Math.floor(first!.height / 4) } });
+  const handle = (await grip.boundingBox())!;
+  const x = handle.x + handle.width / 2;
+  await page.mouse.move(x, handle.y + handle.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x, first!.y + first!.height / 4, { steps: 12 });
+  await expect(rows.nth(1)).toHaveClass(/dragging/);
+  await expect.poll(async () => (await rows.first().boundingBox())!.y).toBeGreaterThan(first!.y + 10);
+  await page.mouse.up();
   const event = submittedEvent((await update).postDataJSON());
   expect(event.payload.patch).toEqual({ rank: { $op: "set", value: expect.stringMatching(/^[A-Za-z0-9]{1,128}$/) } });
   await expect(rows.first().locator(".board-management-name")).toHaveText(moved);
   await page.reload();
   await dismissBlockingRecoveryModal(page);
-  await page.getByRole("button", { name: "Manage boards", exact: true }).click();
+
   await expect(rows.first().locator(".board-management-name")).toHaveText(moved);
 });
 

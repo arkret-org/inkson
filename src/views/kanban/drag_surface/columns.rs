@@ -120,6 +120,10 @@ impl BoardDrag {
     }
 
     pub(super) fn show_preview(&self) {
+        if let Some((DragSubject::Board(id), _)) = self.subject.borrow().clone() {
+            self.show_board(id);
+            return;
+        }
         let Some((DragSubject::Column(column), _)) = self.subject.borrow().clone() else {
             self.show_card();
             return;

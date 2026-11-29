@@ -125,6 +125,7 @@ pub(super) fn route_label_key(route: &Route) -> &'static str {
             "access" => "route.realm_admin.access",
             "security" => "route.realm_admin.security",
             "federation" => "route.realm_admin.federation",
+            "boards" => "kanban.ui.manage_boards",
             "repair" => "route.realm_admin.repair",
             _ => "route.realm_admin",
         },

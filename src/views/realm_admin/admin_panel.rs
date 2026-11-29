@@ -1294,6 +1294,9 @@ pub(super) fn page(
                 section: "moderation".into(),
             },
         ),
+        RealmAdminSection::Boards => {
+            crate::views::kanban::page(scope, context.clone(), section.route(realm.clone()))
+        }
         RealmAdminSection::Repair => repair_view(scope, &state),
     };
     let members = context.clone();

@@ -1526,6 +1526,8 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("chat.discussions_header", "Strand 讨论");
     dict.set("chat.users_header", "用户");
     dict.set("chat.settings_header", "设置");
+    dict.set("chat.create_matching_card", "创建关联卡片");
+    dict.set("kanban.ui.no_boards", "暂无看板");
     dict.set("chat.new_chat", "新建聊天");
     dict.set("chat.hide_list", "隐藏讨论列表");
     dict.set("chat.label.title", "标题");

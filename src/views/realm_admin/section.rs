@@ -4,6 +4,7 @@ use crate::routes::Route;
 pub(crate) enum RealmAdminSection {
     Overview,
     Profile,
+    Boards,
     Access,
     Security,
     Federation,
@@ -14,6 +15,7 @@ pub(crate) enum RealmAdminSection {
 impl RealmAdminSection {
     pub(crate) fn from_slug(slug: Option<&str>) -> Self {
         match slug.unwrap_or_default() {
+            "boards" => Self::Boards,
             "profile" => Self::Profile,
             "access" => Self::Access,
             "security" => Self::Security,
@@ -27,6 +29,7 @@ impl RealmAdminSection {
     pub(crate) fn slug(self) -> Option<&'static str> {
         match self {
             Self::Overview => None,
+            Self::Boards => Some("boards"),
             Self::Profile => Some("profile"),
             Self::Access => Some("access"),
             Self::Security => Some("security"),
@@ -39,6 +42,7 @@ impl RealmAdminSection {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Overview => "Overview",
+            Self::Boards => "Boards",
             Self::Profile => "Profile",
             Self::Access => "Access",
             Self::Security => "Security & MLS",
@@ -60,7 +64,11 @@ impl RealmAdminSection {
 }
 
 pub(super) const REALM_ADMIN_NAV_GROUPS: &[&[RealmAdminSection]] = &[
-    &[RealmAdminSection::Overview, RealmAdminSection::Profile],
+    &[
+        RealmAdminSection::Overview,
+        RealmAdminSection::Profile,
+        RealmAdminSection::Boards,
+    ],
     &[
         RealmAdminSection::Access,
         RealmAdminSection::Security,

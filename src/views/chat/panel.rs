@@ -873,7 +873,7 @@ fn create_dialog(
     controller: ChatController,
 ) -> View {
     use super::native::{block, button, field};
-    use crate::presentation::widgets::{empty, heading, line, reactive_distinct};
+    use crate::presentation::widgets::{empty, heading, line, paragraph, reactive_distinct};
     reactive_distinct(controller.create_dialog_open, move |scope, open| {
         if !open || props.embedded || props.direct_mode {
             return empty();
@@ -900,7 +900,7 @@ fn create_dialog(
                     let create = button(
                         context.translated(scope, "chat.button.create"),
                         "primary create-channel-button",
-                        true,
+                        scope.bond(move || !controller.new_channel_name.get().trim().is_empty()),
                         move || {
                             let title = controller
                                 .new_channel_name
@@ -968,25 +968,45 @@ fn create_dialog(
                             block(
                                 "discussion-modal-fields",
                                 vec![
-                                    field(
-                                        context.translated(scope, "chat.label.title"),
-                                        "new-channel-name",
-                                        controller.new_channel_name,
-                                        false,
-                                        move |value| {
-                                            controller.new_channel_name.revise(|name| *name = value)
-                                        },
+                                    block(
+                                        "discussion-modal-field",
+                                        vec![
+                                            paragraph(
+                                                "discussion-field-label",
+                                                context.translated(scope, "chat.label.title"),
+                                            ),
+                                            field(
+                                                context.translated(scope, "chat.label.title"),
+                                                "new-channel-name",
+                                                controller.new_channel_name,
+                                                false,
+                                                move |value| {
+                                                    controller
+                                                        .new_channel_name
+                                                        .revise(|name| *name = value)
+                                                },
+                                            ),
+                                        ],
                                     ),
-                                    field(
-                                        context.translated(scope, "chat.label.summary"),
-                                        "new-channel-topic",
-                                        controller.new_channel_topic,
-                                        true,
-                                        move |value| {
-                                            controller
-                                                .new_channel_topic
-                                                .revise(|topic| *topic = value)
-                                        },
+                                    block(
+                                        "discussion-modal-field",
+                                        vec![
+                                            paragraph(
+                                                "discussion-field-label",
+                                                context.translated(scope, "chat.label.summary"),
+                                            ),
+                                            field(
+                                                context.translated(scope, "chat.label.summary"),
+                                                "new-channel-topic",
+                                                controller.new_channel_topic,
+                                                true,
+                                                move |value| {
+                                                    controller
+                                                        .new_channel_topic
+                                                        .revise(|topic| *topic = value)
+                                                },
+                                            ),
+                                        ],
                                     ),
                                     Box::new(
                                         sapid::checkbox()
@@ -994,7 +1014,10 @@ fn create_dialog(
                                             .class(
                                                 "discussion-checkbox-row new-channel-create-card",
                                             )
-                                            .label("Create matching Card")
+                                            .label(
+                                                context
+                                                    .translated(scope, "chat.create_matching_card"),
+                                            )
                                             .checked(controller.new_channel_create_card)
                                             .on_checked_change(move |value| {
                                                 controller

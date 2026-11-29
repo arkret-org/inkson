@@ -3,6 +3,66 @@ import { inputByClass } from './uiControl';
 import { byClass, openKanban, gotoAndDismissRecovery, dismissBlockingRecoveryModal, dismissHistoryRecoveryModal, registerStrandsBeforeEach } from './strandsHarness';
 registerStrandsBeforeEach({ personalAgentPairingExpiresAt: '2000-01-01T00:00:00.000Z' });
 
+test('card editor themes formatting, selection and empty previews', async ({ page }, info) => {
+  await openKanban(page);
+  await byClass(page, 'kanban-card').first().click();
+  const detail = byClass(page, 'card-detail-modal');
+  await byClass(detail, 'card-detail-tab-description').click();
+  await byClass(detail, 'card-detail-edit-description-button').click();
+  const editor = detail.getByRole('textbox', { name: 'Description', exact: true });
+  const area = detail.locator('.card-rich-editor');
+  const toolbar = area.getByRole('toolbar', { name: 'Rich text formatting' });
+  await editor.fill('');
+  await expect(area.locator('.card-rich-editor-preview')).toBeHidden();
+  for (const [theme, width] of [['light', 1280], ['dark', 390]] as const) {
+    await page.setViewportSize({ width, height: 850 });
+    await page.emulateMedia({ colorScheme: theme });
+    await expect(page.locator('.inkson-root')).toHaveClass(new RegExp('inkson-theme-' + theme));
+    await expect(toolbar.getByRole('button').first()).toHaveCSS('border-top-width', '0px');
+    await expect(toolbar.getByRole('button').first()).toHaveCSS('border-radius', '4px');
+    await editor.fill('Selected text');
+    await editor.press('Control+a');
+    expect(await editor.evaluate(el => el.ownerDocument.getSelection()?.toString())).toBe('Selected text');
+    expect(await editor.evaluate(el => getComputedStyle(el, '::selection').backgroundColor)).toEqual(
+      theme === 'dark' ? 'rgb(231, 166, 123)' : 'rgb(160, 74, 32)');
+    await expect(area.locator('.card-rich-editor-preview')).toBeVisible();
+    expect(await area.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await area.screenshot({ path: info.outputPath(`card-editor-${theme}.png`) });
+    await area.locator('.editor-mode-toggle').click();
+    await expect(area.locator('textarea')).toHaveValue('Selected text');
+    await area.locator('.editor-mode-toggle').click();
+  }
+});
+
+test('Realm discussion sidebar and New Chat use the available width', async ({ page }, info) => {
+  await openKanban(page);
+  const realm = new URL(page.url()).pathname.split('/')[2];
+  await gotoAndDismissRecovery(page, `/chat/${realm}`);
+  const rail = page.locator('.discussion-list-panel');
+  for (const width of [1380, 1000, 390]) {
+    await page.setViewportSize({ width, height: 880 });
+    const header = rail.locator('.discussion-title-row h2');
+    await expect(header).toBeVisible();
+    expect((await header.boundingBox())!.height).toBeLessThan(32);
+    expect(await rail.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await rail.locator('.open-channel-dialog').click();
+    const dialog = page.getByRole('dialog', { name: 'New Chat' });
+    const title = dialog.getByRole('textbox', { name: 'Title' });
+    const summary = dialog.getByRole('textbox', { name: 'Summary' });
+    const titleBox = (await title.boundingBox())!;
+    const summaryBox = (await summary.boundingBox())!;
+    expect(summaryBox.y).toBeGreaterThan(titleBox.y + titleBox.height);
+    expect(Math.abs(titleBox.width - summaryBox.width)).toBeLessThan(2);
+    expect(summaryBox.x + summaryBox.width).toBeLessThanOrEqual(width);
+    await expect(dialog.getByRole('button', { name: 'Create', exact: true })).toBeDisabled();
+    await title.fill('Design discussion');
+    await expect(dialog.getByRole('button', { name: 'Create', exact: true })).toBeEnabled();
+    await dialog.screenshot({ path: info.outputPath(`new-chat-${width}.png`) });
+    await title.fill('');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+  }
+});
+
 async function expectComposerLayout(composer: Locator) {
   const input = composer.locator('textarea');
   const send = composer.locator('.send-chat-button');

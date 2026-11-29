@@ -305,7 +305,6 @@ pub(crate) enum BoardToolbarPopover {
     #[default]
     None,
     SelectBoard,
-    ManageBoards,
     AddList,
     CreateBoard,
 }

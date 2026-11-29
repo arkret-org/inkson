@@ -44,7 +44,6 @@ pub(super) fn board_actions(
     scope: &Scope,
     app: Rc<InksonContext>,
     state: Cage<BoardToolbarPopover>,
-    can_manage: impl Into<glory::Vary<bool>>,
     can_archive: impl Into<glory::Vary<bool>>,
     mut archive: impl FnMut() + 'static,
 ) -> View {
@@ -59,17 +58,6 @@ pub(super) fn board_actions(
                     .fill(crate::components::ui_icon("plus"))
                     .on_press(move || {
                         state.revise(|value| *value = BoardToolbarPopover::CreateBoard)
-                    }),
-            ),
-            Box::new(
-                sapid::button()
-                    .unstyled()
-                    .class("board-header-action board-manage")
-                    .name(app.translated(scope, "kanban.ui.manage_boards"))
-                    .enabled(can_manage)
-                    .fill(crate::components::ui_icon("menu"))
-                    .on_press(move || {
-                        state.revise(|value| *value = BoardToolbarPopover::ManageBoards)
                     }),
             ),
             Box::new(
@@ -173,10 +161,8 @@ fn add_list_popover(
     )
 }
 
-fn board_allowed(scope: &Scope, board: Board) -> View {
-    let app = board.app.clone();
-    let c = board.controller;
-    let pending_boards = scope.bond({
+fn pending_boards(scope: &Scope, board: &Board) -> glory::Bond<Vec<PendingBoardCreate>> {
+    scope.bond({
         let board = board.clone();
         move || {
             board.app.state_revision.get();
@@ -186,11 +172,122 @@ fn board_allowed(scope: &Scope, board: Board) -> View {
                 })
             })
         }
+    })
+}
+
+pub(super) fn board_management(scope: &Scope, board: Board) -> View {
+    let c = board.controller;
+    let pending_boards = pending_boards(scope, &board);
+    let ready = board.ready;
+    let source = scope.bond(move || {
+        (
+            c.board_space_options.get(),
+            pending_boards.get(),
+            ready.get(),
+        )
     });
+    let board = board.clone();
+    reactive_distinct(source, move |scope, (options, pending, writable)| {
+        let reorderable = writable && options.len() > 1;
+        let mut rows = Vec::new();
+        let drag = drag_surface::BoardDrag::new(scope, board.clone());
+        rows.extend(options.into_iter().map(|option| {
+            let label = kanban_title_label(
+                &option.title,
+                option.id.as_str(),
+                &crate::i18n::tr("kanban.title_pending"),
+            );
+            let id = option.id.clone();
+            let row_id = id.clone();
+            let node = scope.cage(None);
+            drag.board_row(scope, node, id.clone());
+            let motion = drag.board_motion;
+            let layout = drag.clone();
+            let layout_id = row_id.clone();
+            let mut controls: Vec<View> = Vec::new();
+            if option.state == SpaceContainerLifecycleState::Active && reorderable {
+                let drag = drag.clone();
+                controls.push(Box::new(
+                    glory::prelude::view()
+                        .class("board-order-grip")
+                        .name(format!(
+                            "{} {}",
+                            crate::i18n::tr("kanban.ui.move_board"),
+                            label
+                        ))
+                        .semantics(Some(Box::new(glory::render::Semantics {
+                            drag_capture: Some(glory::render::DragCapture::Threshold),
+                            ..Default::default()
+                        })))
+                        .fill(crate::components::ui_icon("grip-vertical"))
+                        .on(glory::render::EventKind::Drag, move |event| {
+                            drag.event(event, drag_surface::DragSubject::Board(id.clone()));
+                        }),
+                ));
+            }
+            controls.push(super::card_detail_surface::inline_label(
+                "board-management-name",
+                label,
+            ));
+            Box::new(
+                glory::ui::view()
+                    .node_ref(node)
+                    .style(scope.bond(move || layout.board_row_style(&layout_id)))
+                    .class(scope.bond(move || {
+                        if motion.get().is_some_and(|(source, _)| source == row_id) {
+                            "board-order-row dragging".to_owned()
+                        } else {
+                            "board-order-row".to_owned()
+                        }
+                    }))
+                    .fill(controls),
+            ) as View
+        }));
+        for pending in pending {
+            let retry = board.clone();
+            let ready = board.ready;
+            let retryable = pending.is_retryable();
+            let operation_id = pending.operation_id.clone();
+            let mut label = format!("{} ({})", pending.title, pending.status_hint());
+            if retryable {
+                label.push_str(&format!(" · {}", crate::i18n::tr("kanban.create.retry")));
+            }
+            rows.push(Box::new(
+                sapid::button()
+                    .unstyled()
+                    .class("secondary board-create-pending")
+                    .enabled(scope.bond(move || retryable && ready.get()))
+                    .name(label.clone())
+                    .fill(vec![crate::components::ui_icon("board"), plain(label)])
+                    .on_press(move || retry.retry_board(operation_id.clone())),
+            ));
+        }
+        if rows.is_empty() {
+            rows.push(paragraph(
+                "muted",
+                board.app.translated(scope, "kanban.ui.no_boards"),
+            ));
+        }
+        stack("board-management-panel", rows)
+    })
+}
+
+fn board_allowed(scope: &Scope, board: Board) -> View {
+    let app = board.app.clone();
+    let c = board.controller;
+    let pending_boards = pending_boards(scope, &board);
     let selector = {
         let board = board.clone();
-        let options = scope.bond(move || c.board_space_options.get());
-        reactive_distinct(options, move |scope, options| {
+        let options = scope.bond(move || {
+            let pending = c
+                .selected_board
+                .get()
+                .is_none()
+                .then(|| pending_boards.get().pop())
+                .flatten();
+            (c.board_space_options.get(), pending)
+        });
+        reactive_distinct(options, move |scope, (options, pending)| {
             let keys = options
                 .iter()
                 .map(|option| option.id.clone())
@@ -208,7 +305,11 @@ fn board_allowed(scope: &Scope, board: Board) -> View {
                         .unstyled()
                         .class("select")
                         .name(board.app.translated(scope, "kanban.ui.switch_board"))
-                        .placeholder(board.app.tr("kanban.ui.select_board"))
+                        .placeholder(
+                            pending
+                                .map(|item| item.title)
+                                .unwrap_or_else(|| board.app.tr("kanban.ui.select_board")),
+                        )
                         .popup_placement(
                             sapid::AnchorPlacement::new(
                                 sapid::AnchorSide::Bottom,
@@ -255,126 +356,9 @@ fn board_allowed(scope: &Scope, board: Board) -> View {
             ) as View
         })
     };
-    let management = {
-        let board = board.clone();
-        reactive_distinct(c.board_popover, move |scope, state| {
-            if state != BoardToolbarPopover::ManageBoards {
-                return empty();
-            }
-            let app = board.app.clone();
-            let content = {
-                let ready = board.ready;
-                let source = scope.bond(move || {
-                    (
-                        c.board_space_options.get(),
-                        pending_boards.get(),
-                        ready.get(),
-                    )
-                });
-                let board = board.clone();
-                reactive_distinct(source, move |scope, (options, pending, writable)| {
-                    let reorderable = writable && options.len() > 1;
-                    let mut rows = Vec::new();
-                    let drag = drag_surface::BoardDrag::new(scope, board.clone());
-                    rows.extend(options.into_iter().map(|option| {
-                        let label = kanban_title_label(
-                            &option.title,
-                            option.id.as_str(),
-                            &crate::i18n::tr("kanban.title_pending"),
-                        );
-                        let id = option.id.clone();
-                        let row_id = id.clone();
-                        let node = scope.cage(None);
-                        drag.board_row(scope, node, id.clone());
-                        let target = drag.board_target;
-                        let mut controls: Vec<View> = Vec::new();
-                        if option.state == SpaceContainerLifecycleState::Active && reorderable {
-                            let drag = drag.clone();
-                            controls.push(Box::new(
-                                glory::prelude::view()
-                                    .class("board-order-grip")
-                                    .name(format!(
-                                        "{} {}",
-                                        crate::i18n::tr("kanban.ui.move_board"),
-                                        label
-                                    ))
-                                    .semantics(Some(Box::new(glory::render::Semantics {
-                                        drag_capture: Some(glory::render::DragCapture::Press),
-                                        ..Default::default()
-                                    })))
-                                    .fill(crate::components::ui_icon("menu"))
-                                    .on(glory::render::EventKind::Drag, move |event| {
-                                        drag.event(
-                                            event,
-                                            drag_surface::DragSubject::Board(id.clone()),
-                                        );
-                                    }),
-                            ));
-                        }
-                        controls.push(super::card_detail_surface::inline_label(
-                            "board-management-name",
-                            label,
-                        ));
-                        Box::new(
-                            glory::ui::view()
-                                .node_ref(node)
-                                .class(scope.bond(move || {
-                                    match target.get() {
-                                        Some((id, true)) if id == row_id => {
-                                            "board-order-row drop-after"
-                                        }
-                                        Some((id, false)) if id == row_id => {
-                                            "board-order-row drop-before"
-                                        }
-                                        _ => "board-order-row",
-                                    }
-                                    .to_owned()
-                                }))
-                                .fill(controls),
-                        ) as View
-                    }));
-                    for pending in pending {
-                        let retry = board.clone();
-                        let ready = board.ready;
-                        let retryable = pending.is_retryable();
-                        let operation_id = pending.operation_id.clone();
-                        let mut label = format!("{} ({})", pending.title, pending.status_hint());
-                        if retryable {
-                            label.push_str(&format!(
-                                " · {}",
-                                crate::i18n::tr("kanban.create.retry")
-                            ));
-                        }
-                        rows.push(Box::new(
-                            sapid::button()
-                                .unstyled()
-                                .class("secondary board-create-pending")
-                                .enabled(scope.bond(move || retryable && ready.get()))
-                                .name(label.clone())
-                                .fill(vec![crate::components::ui_icon("board"), plain(label)])
-                                .on_press(move || retry.retry_board(operation_id.clone())),
-                        ));
-                    }
-                    stack("board-management-panel", rows)
-                })
-            };
-            confirmation(
-                scope,
-                app.clone(),
-                "board-management-dialog",
-                app.translated(scope, "kanban.ui.manage_boards"),
-                content,
-                move || {
-                    c.board_popover
-                        .revise(|value| *value = BoardToolbarPopover::None)
-                },
-            )
-        })
-    };
     let add_list = {
         let board = board.clone();
-        let active = scope
-            .bond(move || c.selected_board.get().is_some() || !pending_boards.get().is_empty());
+        let active = scope.bond(move || c.selected_board.get().is_some());
         reactive_distinct(active, move |scope, selected| {
             if selected {
                 let board = board.clone();
@@ -438,9 +422,6 @@ fn board_allowed(scope: &Scope, board: Board) -> View {
             scope,
             app.clone(),
             c.board_popover,
-            scope.bond(move || {
-                !c.board_space_options.get().is_empty() || !pending_boards.get().is_empty()
-            }),
             scope.bond(move || ready.get() && c.selected_board.get().is_some()),
             move || c.archive_board_confirm_open.revise(|value| *value = true),
         ),
@@ -531,7 +512,6 @@ fn board_allowed(scope: &Scope, board: Board) -> View {
         vec![
             header,
             create_panel,
-            management,
             status,
             grid,
             maintenance,
@@ -678,7 +658,7 @@ fn board_grid(scope: &Scope, board: Board, add_list: View) -> View {
     let phase = scope.bond({
         let board = board.clone();
         move || {
-            if !active.get().is_empty() {
+            if board.controller.selected_board.get().is_some() && !active.get().is_empty() {
                 return None;
             }
             let _ = board.app.state_revision.get();
@@ -711,12 +691,16 @@ fn board_grid(scope: &Scope, board: Board, add_list: View) -> View {
                     PendingBoardStatus::Unconfirmed => "kanban.create.unconfirmed_hint",
                     PendingBoardStatus::Failed { .. } => "kanban.create.failed",
                 };
-                let mut content = vec![plain(
-                    pending
-                        .error
-                        .clone()
-                        .unwrap_or_else(|| board.app.tr(message)),
-                )];
+                let mut content = vec![
+                    heading(3, "pending-board-title", pending.title.clone()),
+                    paragraph(
+                        "muted",
+                        pending
+                            .error
+                            .clone()
+                            .unwrap_or_else(|| board.app.tr(message)),
+                    ),
+                ];
                 if pending.is_retryable() {
                     let board = board.clone();
                     content.push(action(

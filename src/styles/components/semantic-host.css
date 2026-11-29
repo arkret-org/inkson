@@ -244,7 +244,6 @@ html, body, #app { min-width: 0; min-height: 100%; }
 .due-date-calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;}
 .due-date-day{min-height:30px;border:0;border-radius:6px;background:transparent;color:var(--text);}
 .due-date-day.outside-month{opacity:.45;}.due-date-day.today{outline:1px solid var(--accent);}.due-date-day.selected{background:var(--accent);color:var(--text-on-accent);}
-.card-rich-editor{display:grid;gap:8px;min-width:0;}.card-rich-editor-toolbar{display:flex;gap:5px;flex-wrap:wrap;}.card-rich-editor-host,.card-rich-editor-fallback{min-height:220px;}.card-rich-editor-preview{border:1px solid var(--border);padding:10px;overflow-wrap:anywhere;}
 .card-member-row{display:flex;align-items:center;gap:8px;min-width:0;}.card-member-mention{margin-left:auto;}.card-detail-actor-list{display:grid;gap:8px;}
 .board-card-redacted{opacity:.65;display:flex;align-items:center;gap:8px;}
 @media(max-width:700px){.card-detail-popup{height:calc(100dvh - 20px);max-height:calc(100dvh - 20px);}.card-detail-main{padding:14px;gap:14px;}.card-detail-icon-button{width:30px;height:30px;}.card-detail-head{padding:10px;gap:6px;}.card-detail-head-actions{gap:3px;}}

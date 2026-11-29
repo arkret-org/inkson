@@ -1,10 +1,4 @@
-/* The bundled Toast UI editor themed onto this app's tokens.
- */
-/* Rich-text editor surface for card descriptions and synthesis.
-   This is where the bundled Toast UI editor is themed onto the app's
-   tokens; it lived inside the card-assignee stylesheet, which made a
-   vendor-override block invisible to anyone looking for it. */
-
+/* Card Markdown and rich text editing surfaces. */
 .card-rich-editor {
   display: grid;
   --editor-bg: color-mix(in srgb, var(--surface, var(--ak-surface, #fff)) 92%, var(--bg, var(--ak-bg, #eef3ed)) 8%);
@@ -17,15 +11,93 @@
   --editor-accent: var(--accent, var(--ak-teal, #3a8a67));
   --editor-code-bg: color-mix(in srgb, var(--surface-inv) 8%, var(--surface-2, var(--ak-bg-soft, #f7faf7)) 92%);
   --editor-code-ink: var(--accent-ink, var(--editor-accent));
-  gap: 0;
+  min-width: 0;
+  gap: 8px;
 }
-.card-rich-editor-host {
-  min-height: 240px;
+.card-rich-editor-toolbar,
+.card-rich-editor .sapid-rich-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
 }
-.card-rich-editor-fallback {
+.card-rich-editor-toolbar .btn {
+  min-height: 30px;
+  padding: 4px 8px;
+}
+.card-rich-editor .sapid-rich-editor-shell {
+  min-width: 0;
+  border: 1px solid var(--editor-line-strong);
+  border-radius: 8px;
+  background: var(--editor-bg);
+  color: var(--editor-ink);
+}
+.card-rich-editor .sapid-rich-toolbar {
+  padding: 5px;
+  border-bottom: 1px solid var(--editor-line);
+}
+.card-rich-editor .sapid-rich-toolbar button {
+  display: inline-grid;
+  place-items: center;
+  min-inline-size: 28px;
+  min-block-size: 28px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--editor-ink);
+  font: inherit;
+  cursor: pointer;
+}
+.card-rich-editor .sapid-rich-toolbar button:enabled:hover {
+  background: var(--hover-strong);
+}
+.card-rich-editor .sapid-rich-toolbar button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.card-rich-editor .sapid-rich-toolbar button:disabled {
+  color: var(--editor-muted);
+  opacity: .5;
+  cursor: default;
+}
+.card-rich-editor :is(.sapid-rich-text-editor, .card-rich-editor-fallback) {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 12px;
+  border-radius: 0 0 7px 7px;
+  background: var(--bg);
+  color: var(--editor-ink);
+  caret-color: var(--editor-ink);
+  font: inherit;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.card-rich-editor .card-rich-editor-fallback {
   min-height: 180px;
+  border: 1px solid var(--editor-line-strong);
+  border-radius: 8px;
   resize: vertical;
 }
+.card-rich-editor :is(.sapid-rich-text-editor, .card-rich-editor-fallback, .sapid-rich-toolbar button):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.card-rich-editor ::selection {
+  color: var(--text-on-accent);
+  background: var(--accent);
+}
+.card-rich-editor-preview {
+  padding: 10px;
+  border: 1px solid var(--editor-line);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.card-rich-editor-preview:has(.content-blocks:empty),
+.card-rich-editor-status:empty {
+  display: none;
+}
+
 .card-rich-editor-fallback.toast-fallback-hidden {
   display: none;
 }

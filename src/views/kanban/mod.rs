@@ -183,7 +183,8 @@ pub fn page(scope: &Scope, app: Rc<InksonContext>, route: Route) -> View {
         return empty();
     };
     let realm = match &route {
-        Route::KanbanRealm { realm_id }
+        Route::RealmAdminSection { realm_id, .. }
+        | Route::KanbanRealm { realm_id }
         | Route::KanbanBoard { realm_id, .. }
         | Route::KanbanTask { realm_id, .. }
         | Route::KanbanBoardTask { realm_id, .. } => realm_id.clone(),
@@ -474,6 +475,8 @@ pub fn page(scope: &Scope, app: Rc<InksonContext>, route: Route) -> View {
         page: scope.cage(0),
         receipts: controller::CardReceiptFeedback::new(scope, app.clone()),
     };
+    let managing_boards =
+        matches!(&route, Route::RealmAdminSection { section, .. } if section == "boards");
     effects::mount_effects(
         scope,
         app.clone(),
@@ -489,6 +492,9 @@ pub fn page(scope: &Scope, app: Rc<InksonContext>, route: Route) -> View {
         app.sync_cursor,
         app.realm_live_epoch,
     );
+    if managing_boards {
+        return surface::board_management(scope, board);
+    }
     let demand = {
         let selected = controller.selected_card;
         let page = board.page;
