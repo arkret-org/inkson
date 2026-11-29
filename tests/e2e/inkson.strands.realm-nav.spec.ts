@@ -275,11 +275,11 @@ test("Contacts list selects human and agent details before opening their direct 
 });
 
 for (const width of [1280, 390]) {
-  test(`Private chats opens the existing conversation workspace at ${width}px`, async ({ page }) => {
+  test(`Direct Chats opens the existing conversation workspace at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await dismissBlockingRecoveryModal(page);
     const rail = page.locator(".navigation-rail");
-    const entry = rail.getByRole("link", { name: "Private chats", exact: true });
+    const entry = rail.getByRole("link", { name: "Direct Chats", exact: true });
     await expect(rail.locator(".rail-realms + .rail-private-chats")).toHaveCount(1);
     await entry.click();
     await expect(entry).toHaveAttribute("aria-current", "page");
@@ -294,14 +294,14 @@ for (const width of [1280, 390]) {
     await expect(page.locator(".direct-structure")).toBeVisible();
     if (width > 860) {
       await expect(rows.locator(".is-active")).toContainText("Bob Helper");
-      await page.getByRole("link", { name: "New private chat", exact: true }).click();
+      await page.getByRole("link", { name: "New direct chat", exact: true }).click();
       await expect(page).toHaveURL(/\/direct\/new$/);
       await expect(page.locator(".contact-sidebar-self-row")).toBeVisible();
     }
   });
 }
 
-test("Private chats keeps an empty inbox on the list until a recipient is chosen", async ({ page }) => {
+test("Direct Chats keeps an empty inbox on the list until a recipient is chosen", async ({ page }) => {
   await dismissBlockingRecoveryModal(page);
   await page.route("**/_arkret/self/contacts", route => route.fulfill({
     json: { contacts: [], has_more: false },
@@ -315,9 +315,9 @@ test("Private chats keeps an empty inbox on the list until a recipient is chosen
   await page.locator(".rail-private-chats").click();
   await lookup;
   const list = page.locator(".private-chat-list");
-  await expect(list).toHaveText("No private chats yet.");
+  await expect(list).toHaveText("No direct chats yet.");
   await expect(page).toHaveURL(/\/direct$/);
-  await page.getByRole("link", { name: "New private chat", exact: true }).click();
+  await page.getByRole("link", { name: "New direct chat", exact: true }).click();
   await expect(page.locator(".contact-sidebar-self-row")).toBeVisible();
 });
 

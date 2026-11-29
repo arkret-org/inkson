@@ -392,15 +392,15 @@ pub fn english_translations() -> TranslationDict {
     dict.set("nav.notifications", "Notifications");
     dict.set("nav.settings", "Settings");
     dict.set("nav.collaboration", "Collaboration");
-    dict.set("nav.private_chats", "Private chats");
-    dict.set("direct.new_chat", "New private chat");
-    dict.set("direct.search_chats", "Search private chats");
+    dict.set("nav.private_chats", "Direct Chats");
+    dict.set("direct.new_chat", "New direct chat");
+    dict.set("direct.search_chats", "Search direct chats");
     dict.set("direct.choose_chat", "Select a chat to view its messages.");
     dict.set(
         "direct.choose_recipient",
-        "Choose a person or agent to start a private chat.",
+        "Choose a person or agent to start a direct chat.",
     );
-    dict.set("direct.empty_chats", "No private chats yet.");
+    dict.set("direct.empty_chats", "No direct chats yet.");
     dict.set("direct.no_matches", "No matching chats.");
     dict.set("nav.contacts", "Contacts");
     dict.set("direct.unavailable", "Direct conversation unavailable");
@@ -2709,7 +2709,7 @@ pub fn english_translations() -> TranslationDict {
     dict.set("chat.direct_structure.reply_hint", "Reply preference applies only to the selected Chat. Other permissions and encryption readiness are checked separately.");
     dict.set(
         "chat.sidecar.enable_private_reply",
-        "Allow {agents} to join this private chat and reply",
+        "Allow {agents} to join this private Sidecar and reply",
     );
     dict.set(
         "chat.direct_structure.allow_agent_reply",

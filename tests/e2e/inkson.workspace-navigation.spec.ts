@@ -101,6 +101,15 @@ for (const viewport of [{ width: 1440, height: 960 }, { width: 390, height: 844 
         expect(box.y).toBe(avatarBox.y);
         expect(box.width).toBeGreaterThanOrEqual(44);
         expect(box.height).toBeGreaterThanOrEqual(44);
+        const labelRect = await target.locator(".rail-label").evaluate(label => {
+          const range = document.createRange();
+          range.selectNodeContents(label);
+          const rects = range.getClientRects();
+          return { lines: rects.length, left: rects[0].left, right: rects[0].right };
+        });
+        expect(labelRect.lines).toBe(1);
+        expect(labelRect.left).toBeGreaterThanOrEqual(box.x);
+        expect(labelRect.right).toBeLessThanOrEqual(box.x + box.width);
         previousRight = box.x + box.width;
       }
     } else {
