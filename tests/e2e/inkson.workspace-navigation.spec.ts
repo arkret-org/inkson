@@ -33,6 +33,29 @@ test("Home logo links to the dashboard and the account avatar shows online statu
   await expect(byClass(page, "dashboard-panel")).toBeVisible();
 });
 
+test("short desktop windows keep the rail tools and account fully visible", async ({ page }) => {
+  await gotoAndDismissRecovery(page, "/settings/theme");
+  const rail = byClass(page, "navigation-rail");
+  for (const height of [720, 460, 400, 320]) {
+    await page.setViewportSize({ width: 1100, height });
+    for (const control of ["command-palette-trigger", "rail-shortcuts", "rail-notifications", "rail-settings", "rail-account"]) {
+      const target = byClass(rail, control);
+      await expect(target).toBeInViewport({ ratio: 1 });
+      const box = (await target.boundingBox())!;
+      expect(box.height).toBe(44);
+      expect(box.y + box.height).toBeLessThanOrEqual(height - 12);
+    }
+  }
+  const account = byClass(rail, "rail-account");
+  const before = await account.boundingBox();
+  await byClass(rail, "rail-agents").scrollIntoViewIfNeeded();
+  await expect(byClass(rail, "rail-agents")).toBeInViewport({ ratio: 1 });
+  expect(await account.boundingBox()).toEqual(before);
+  await expect(account.locator(".dot-online")).toBeInViewport({ ratio: 1 });
+  await account.click({ position: { x: 40, y: 40 } });
+  await expect(page).toHaveURL(/\/account$/);
+});
+
 for (const viewport of [{ width: 1440, height: 960 }, { width: 390, height: 844 }, { width: 320, height: 568 }, { width: 844, height: 390 }]) {
   test(`icon rail and list/detail navigation at ${viewport.width}px`, async ({ page }) => {
     const frameErrors: string[] = [];

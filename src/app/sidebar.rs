@@ -834,6 +834,8 @@ pub(super) fn sidebar(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
         (Route::Settings, "nav.settings", "settings", "settings"),
     ] {
         if section == "settings" {
+            let primary = std::mem::take(&mut links);
+            links.push(block("rail-primary", primary));
             let shortcuts = ui.shortcut_open;
             let label = context.translated(scope, "shortcuts.title");
             links.push(block(
