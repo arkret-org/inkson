@@ -130,6 +130,7 @@ async fn submit_mls_admission_for_invitee(
             target_device_id,
             &group_id,
             target_agent.as_ref(),
+            membership_source.as_ref().map(|revision| &revision.commit_id),
         )
         .await?;
     claim_outcome

@@ -242,6 +242,7 @@ pub(crate) fn build_mls_keypackage_claim_request(
     target_device_id: Option<&str>,
     mls_group_id: &str,
     target_agent: Option<&arkret_sdk::MlsEndpointIdentity>,
+    target_membership_commit_id: Option<&arkret_sdk::RealmCommitId>,
 ) -> anyhow::Result<arkret_sdk::KeyPackagesClaimRequestBody> {
     let requester_core_id = principal_core_id(requester)?;
     let signer = crate::event_signer::active_signer()
@@ -268,6 +269,7 @@ pub(crate) fn build_mls_keypackage_claim_request(
         target_device_id,
         mls_group_id,
         target_agent,
+        target_membership_commit_id,
     )
 }
 
@@ -292,6 +294,7 @@ fn build_mls_keypackage_claim_request_with_requester(
     target_device_id: Option<&str>,
     mls_group_id: &str,
     target_agent: Option<&arkret_sdk::MlsEndpointIdentity>,
+    target_membership_commit_id: Option<&arkret_sdk::RealmCommitId>,
 ) -> anyhow::Result<arkret_sdk::KeyPackagesClaimRequestBody> {
     let target_device_ids = target_device_id
         .map(str::trim)
@@ -332,6 +335,7 @@ fn build_mls_keypackage_claim_request_with_requester(
     ));
     let signed_at = crate::clock::now_utc();
     let unsigned = arkret_sdk::PeerKeyPackagesClaimFields {
+        target_membership_commit_id: target_membership_commit_id.cloned(),
         target_actor_id: None,
         requester_actor_id: None,
         claim_request_id: arkret_sdk::Base64UrlString::new(claim_request_id.trim().to_owned())
@@ -402,6 +406,7 @@ fn build_mls_keypackage_claim_request_with_requester(
         }
     }
     let body = arkret_sdk::KeyPackagesClaimRequestBody {
+        target_membership_commit_id: unsigned.target_membership_commit_id,
         target_actor_id: unsigned.target_actor_id,
         requester_actor_id: unsigned.requester_actor_id,
         claim_request_id: unsigned.claim_request_id,

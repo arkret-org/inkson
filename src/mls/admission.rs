@@ -586,6 +586,7 @@ mod tests {
         let mls_group_id = garth::mls::mls_group_id_for_realm(&intended_realm_id)
             .expect("test Realm scope must derive a canonical MLS group id");
         let request = arkret_sdk::PeerKeyPackagesClaimFields {
+            target_membership_commit_id: None,
             target_actor_id: None,
             requester_actor_id: None,
             claim_request_id: arkret_sdk::Base64UrlString::new(claim_request_id.to_owned())

@@ -319,6 +319,7 @@ impl MlsEndpoints<'_> {
         target_device_id: Option<&str>,
         mls_group_id: &str,
         target_agent: Option<&arkret_sdk::MlsEndpointIdentity>,
+        target_membership_commit_id: Option<&arkret_sdk::RealmCommitId>,
     ) -> anyhow::Result<arkret_sdk::KeyPackagesClaimResponseBody> {
         let destination_id = destination_id
             .map(str::trim)
@@ -348,6 +349,7 @@ impl MlsEndpoints<'_> {
             target_device_id,
             mls_group_id,
             target_agent,
+            target_membership_commit_id,
         )?;
         let expected_request = body.unsigned_request();
         let expected_service_binding = body.service_binding.clone();

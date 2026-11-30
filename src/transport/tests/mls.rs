@@ -80,10 +80,15 @@ fn keypackage_claim_request_carries_required_capabilities() {
         Some("ak:device:0196419b-0000-7000-8000-000000000001"),
         group_id.as_str(),
         None,
+        Some(&arkret_sdk::RealmCommitId::from_digest([7; 32])),
     )
     .expect("claim request builds");
 
     let expected = mls_api_helpers::mls_keypackage_claim_required_capabilities().unwrap();
+    assert_eq!(
+        body.target_membership_commit_id,
+        Some(arkret_sdk::RealmCommitId::from_digest([7; 32]))
+    );
     assert_eq!(body.effective_scope, scope);
     assert_eq!(body.unsigned_request().effective_scope, scope);
     assert_eq!(body.required_capabilities, expected);
@@ -143,6 +148,7 @@ fn keypackage_claim_request_carries_required_capabilities() {
         None,
         group_id.as_str(),
         Some(&endpoint),
+        None,
     )
     .unwrap();
     assert!(agent_body.target_account_id.is_none());
@@ -195,6 +201,7 @@ fn keypackage_claim_request_rejects_cross_principal_signer() {
         Some("ak:device:0196419b-0000-7000-8000-000000000001"),
         "mls-group-1",
         None,
+        None,
     )
     .expect_err("a signer for another principal must be rejected");
 
@@ -246,6 +253,7 @@ fn keypackage_claim_preserves_subscope_and_rejects_mismatched_group() {
             "AAAAAAAAAAAAAAAAAAAAAA",
             Some("ak:device:0196419b-0000-7000-8000-000000000001"),
             group,
+            None,
             None,
         )
     };
