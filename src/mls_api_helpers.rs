@@ -335,6 +335,7 @@ fn build_mls_keypackage_claim_request_with_requester(
     ));
     let signed_at = crate::clock::now_utc();
     let unsigned = arkret_sdk::PeerKeyPackagesClaimFields {
+        first_join_evidence_digest: None,
         target_membership_commit_id: target_membership_commit_id.cloned(),
         target_actor_id: None,
         requester_actor_id: None,
@@ -406,6 +407,8 @@ fn build_mls_keypackage_claim_request_with_requester(
         }
     }
     let body = arkret_sdk::KeyPackagesClaimRequestBody {
+        first_join_evidence: None,
+        first_join_evidence_digest: unsigned.first_join_evidence_digest,
         target_membership_commit_id: unsigned.target_membership_commit_id,
         target_actor_id: unsigned.target_actor_id,
         requester_actor_id: unsigned.requester_actor_id,

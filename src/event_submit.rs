@@ -1781,6 +1781,7 @@ impl EventSubmitter {
         for event in events {
             validate_signed_sdk_event_for_submit(event.event(), event.digest_suite())?;
             submissions.push(arkret_wire::EventAdmissionSubmission {
+                mls_join_admission_receipt: None,
                 event: event.event().clone(),
                 approval_signatures: None,
             });
@@ -1807,6 +1808,7 @@ impl EventSubmitter {
         );
         validate_signed_sdk_event_for_submit(event.event(), event.digest_suite())?;
         Ok(arkret_wire::EventAdmissionSubmission {
+            mls_join_admission_receipt: None,
             event: event.event().clone(),
             approval_signatures: None,
         })
@@ -2027,6 +2029,7 @@ impl EventSubmitter {
         // Unknown delivery retries this queue item; it never reauthors intent.
         let submission = QueuedSubmission::new(arkret_wire::AuthoritySubmitRequestBody::Event(
             arkret_wire::EventAdmissionSubmission {
+                mls_join_admission_receipt: None,
                 event: event.clone(),
                 approval_signatures: Some(approvals),
             },
@@ -2396,6 +2399,7 @@ impl EventSubmitter {
         let submission = QueuedSubmission::new(arkret_wire::AuthoritySubmitRequestBody::MlsCommit(
             arkret_wire::MlsCommitSubmission {
                 commit_event: commit.event().clone(),
+                approval_signatures: None,
                 recovery_source: None,
                 welcomes,
                 idempotency_key: arkret_wire::UuidV7::new(arkret_sdk::identifiers::uuid_v7_at(

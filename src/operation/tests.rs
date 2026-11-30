@@ -960,6 +960,7 @@ fn invite_helpers_emit_canonical_kinds() {
         invite_id,
         invitee_account_id.clone(),
         arkret_sdk::InvitePreviousState::Pending,
+        None,
     )
     .expect("builds")
     .build("node");

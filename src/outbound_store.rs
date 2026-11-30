@@ -4550,6 +4550,7 @@ mod tests {
         let event = event.into_event();
         garth::QueuedSubmission::new(arkret_wire::AuthoritySubmitRequestBody::Event(
             arkret_wire::EventAdmissionSubmission {
+                mls_join_admission_receipt: None,
                 event,
                 approval_signatures: None,
             },
@@ -4608,6 +4609,7 @@ mod tests {
         let submission = garth::QueuedSubmission::new(
             arkret_wire::AuthoritySubmitRequestBody::MlsCommit(arkret_wire::MlsCommitSubmission {
                 commit_event: authored.into_event(),
+                approval_signatures: None,
                 recovery_source: None,
                 welcomes: Vec::new(),
                 idempotency_key: arkret_wire::UuidV7::new(arkret_sdk::identifiers::uuid_v7_at(

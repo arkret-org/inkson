@@ -717,6 +717,7 @@ fn snapshot_of(
         let submission = if event.event().kind == arkret_sdk::EventKind::MlsCommit {
             QueuedSubmission::new(arkret_wire::AuthoritySubmitRequestBody::MlsCommit(arkret_wire::MlsCommitSubmission {
                 commit_event: event.event().clone(),
+                approval_signatures: None,
                 recovery_source: None,
                 welcomes: vec![],
                 idempotency_key: arkret_wire::UuidV7::new(arkret_sdk::identifiers::uuid_v7_at(1_760_000_000_000)).unwrap(),
@@ -1885,6 +1886,7 @@ async fn one_mls_commit_and_its_welcomes_are_a_single_atomic_submission() {
     let submission = QueuedSubmission::new(arkret_wire::AuthoritySubmitRequestBody::MlsCommit(
         arkret_wire::MlsCommitSubmission {
             commit_event: commit_event.event().clone(),
+            approval_signatures: None,
             recovery_source: None,
             welcomes: sorted.clone(),
             idempotency_key: arkret_wire::UuidV7::new(arkret_sdk::identifiers::uuid_v7_at(
@@ -1943,6 +1945,7 @@ fn unsorted_welcome_deliveries_are_refused_before_anything_is_queued() {
     let error = QueuedSubmission::new(arkret_wire::AuthoritySubmitRequestBody::MlsCommit(
         arkret_wire::MlsCommitSubmission {
             commit_event: commit_event.event().clone(),
+            approval_signatures: None,
             recovery_source: None,
             welcomes,
             idempotency_key: arkret_wire::UuidV7::new(arkret_sdk::identifiers::uuid_v7_at(

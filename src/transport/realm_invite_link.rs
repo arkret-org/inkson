@@ -184,6 +184,7 @@ impl super::TransportClient {
         &self,
         credential: &RealmInviteLinkToken,
         account: &AccountId,
+        gate_proofs: Option<Vec<arkret_models_collaboration::governance::membership_invite::JoinGateProof>>,
     ) -> anyhow::Result<crate::models::EventSubmissionProgress> {
         credential.validate()?;
         let request_id = arkret_sdk::RequestId::new_v7_at(crate::clock::now_unix_ms());
@@ -223,6 +224,7 @@ impl super::TransportClient {
             subject_account_id: account.clone(),
             request_id,
             link_proof: proof,
+            gate_proofs,
         };
         let operation = crate::operation::TypedOperationBuilder::new_for_actor::<
             arkret_sdk::event_spec::RealmInviteLinkAccept,

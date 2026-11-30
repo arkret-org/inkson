@@ -302,7 +302,7 @@ impl MlsEndpoints<'_> {
             .open_service_resolution(&receipt.destination_id)
             .await
             .map_err(anyhow::Error::from)?;
-        arkret_sdk::verify_peer_keypackage_claim_receipt_signature(receipt, &resolution).map_err(
+        arkret_sdk::verify_keypackage_claim_outcome(&outcome, &resolution).map_err(
             |error| anyhow::anyhow!("KeyPackage claim receipt signature is invalid: {error}"),
         )?;
         Ok((outcome, station))
@@ -406,8 +406,8 @@ impl MlsEndpoints<'_> {
             .await?
             .resolution
         };
-        arkret_sdk::verify_peer_keypackage_claim_receipt_signature(
-            receipt,
+        arkret_sdk::verify_keypackage_claim_outcome(
+            &outcome,
             &destination_resolution,
         )
         .map_err(|error| {

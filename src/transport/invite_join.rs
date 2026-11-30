@@ -47,6 +47,18 @@ impl crate::transport::TransportClient {
         credential: Option<&crate::state::StoredInviteCredential>,
         invitee_account_id: arkret_sdk::AccountId,
     ) -> anyhow::Result<(EventSubmissionProgress, Option<String>)> {
+        self.accept_realm_invite_with_proofs(realm_id, actor_id, invite_id, credential, invitee_account_id, None).await
+    }
+
+    pub async fn accept_realm_invite_with_proofs(
+        &self,
+        realm_id: &str,
+        actor_id: &str,
+        invite_id: &str,
+        credential: Option<&crate::state::StoredInviteCredential>,
+        invitee_account_id: arkret_sdk::AccountId,
+        gate_proofs: Option<Vec<arkret_sdk::JoinGateProof>>,
+    ) -> anyhow::Result<(EventSubmissionProgress, Option<String>)> {
         let account_id = invitee_account_id;
         let credential = credential.ok_or_else(|| anyhow::anyhow!("missing invite credential"))?;
         if account_id.principal_id.as_str() != actor_id {
@@ -83,6 +95,7 @@ impl crate::transport::TransportClient {
             invite_id,
             account_id,
             arkret_sdk::InvitePreviousState::Pending,
+            gate_proofs,
         )?
         .build_sdk_event("inkson")?;
         let submit = self.event_submitter()?.submit_sdk_event(&operation).await?;

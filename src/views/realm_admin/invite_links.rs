@@ -61,6 +61,7 @@ pub(crate) fn page(
     let input = initial_input.unwrap_or_else(|| scope.cage(String::new()));
     let message = scope.cage(String::new());
     let busy = scope.cage(false);
+    let gate_input = scope.cage(String::new());
     let pending = scope.cage(None::<PendingRealmInviteLink>);
     let accepted_join = scope.cage(None::<arkret_sdk::RealmId>);
     let pending_join = scope.cage(None::<arkret_sdk::RealmId>);
@@ -74,6 +75,7 @@ pub(crate) fn page(
     let cleanup_share = share;
     if let Err(error) = scope.on_cleanup(move || {
         let _ = cleanup_input.try_revise(|value| value.zeroize());
+        let _ = gate_input.try_revise(|value| value.zeroize());
         let _ = cleanup_share.try_revise(|value| value.zeroize());
     }) {
         scope.report_error(error);
@@ -86,6 +88,7 @@ pub(crate) fn page(
         }
         previous_generation.revise(|value| *value = generation);
         input.revise(|value| value.zeroize());
+        gate_input.revise(|value| value.zeroize());
         pending.revise(|value| *value = None);
         accepted_join.revise(|value| *value = None);
         pending_join.revise(|value| *value = None);
@@ -444,6 +447,14 @@ pub(crate) fn page(
             input,
             Purpose::Password,
         ));
+        children.push(input_field(
+            context.clone(),
+            "realm-invite-link-gate-proofs",
+            "Signed join proofs (JSON array, if required by this Realm)",
+            gate_input,
+            Purpose::Password,
+        ));
+        children.push(paragraph("", "Confirming signs these proofs into your acceptance. Your Station, the reserving Station and recipients authorized to read the membership Event can see them."));
         let mut actions = Vec::new();
         for (label, accept) in [
             ("Preview without joining", false),
@@ -481,7 +492,19 @@ pub(crate) fn page(
                                 return;
                             }
                         };
+                        let gate_proofs = if accept && matches!(&attempt, LinkJoinAttempt::Accept(_)) && !gate_input.get_untracked().trim().is_empty() {
+                            match serde_json::from_str(&gate_input.get_untracked()) {
+                                Ok(proofs) => Some(proofs),
+                                Err(_) => {
+                                    message.revise(|value| *value = "Enter signed join proofs as a JSON array.".into());
+                                    return;
+                                }
+                            }
+                        } else {
+                            None
+                        };
                         if accept && matches!(&attempt, LinkJoinAttempt::Accept(_)) {
+                            gate_input.revise(|value| value.zeroize());
                             accepted_join.revise(|value| *value = None);
                             pending_join.revise(|value| *value = None);
                         }
@@ -515,7 +538,7 @@ pub(crate) fn page(
                                             joined_link_message(&api.sdk_http_client()?, &authority, &realm, submission_store).await
                                         }
                                         LinkJoinAttempt::Accept(credential) if accept => {
-                                            let progress = api.accept_realm_invite_link(&credential, &authority).await?;
+                                            let progress = api.accept_realm_invite_link(&credential, &authority, gate_proofs).await?;
                                             anyhow::ensure!(acceptance_context.session_matches(generation, &acceptance_account), "join account session changed");
                                             if progress.is_committed() {
                                                 accepted_join.revise(|value| *value = Some(credential.realm_id.clone()));

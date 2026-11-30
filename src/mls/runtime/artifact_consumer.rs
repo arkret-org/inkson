@@ -1130,7 +1130,7 @@ async fn verified_welcome_claim(
     let record = garth::mls::verify_welcome_claim(
         delivery,
         endpoint,
-        &accepted_commit.event,
+        accepted_commit,
         &outcome,
         &station,
         &authorization,
