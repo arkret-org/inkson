@@ -1,8 +1,185 @@
 //! Fresh HPKE root blocks use the existing native policy and active series.
 
+use anyhow::Context as _;
 use arkret_models_crypto::{ContentRootBackupEntry, RecoveryMethod};
 use arkret_sdk::{AccountId, BackupId, MlsWelcomeRecipientEndpoint};
 use garth::mls::content_roots::ContentRootVault;
+
+mod cleanup;
+mod historical;
+mod progress;
+pub(crate) use progress::{PersonalHistoryProgress, personal_history_progress};
+
+pub(crate) struct RecoveredPcr {
+    pub originals: u64,
+    pub cleanup: anyhow::Result<()>,
+    roots: std::collections::BTreeSet<arkret_sdk::Hash>,
+}
+
+/// A recovery authorization uses its own signed inventory and per-object
+/// challenge even when the ordinary account-secret series is empty.
+pub(crate) async fn restore_replacement_pcr(
+    api: &crate::transport::TransportClient,
+    secure: &dyn crate::secure_key_store::SecureKeyStore,
+    state: &crate::runtime::input::StateStoreHandle,
+    account: &AccountId,
+    device: &arkret_sdk::DeviceId,
+    private: &[u8],
+) -> anyhow::Result<Option<RecoveredPcr>> {
+    let http = api.sdk_http_client()?;
+    let source = crate::transport::own_station_results::client_for_http(&http).await?;
+    let trust = super::rotation_transaction::current_controller_backup_trust_anchor(
+        &http,
+        account,
+        device.as_str(),
+    )
+    .await?;
+    let principal = source
+        .current_principal(&arkret_sdk::CurrentPrincipalRequestBody {
+            request_id: arkret_sdk::RequestId::new_v7_at(crate::clock::now_unix_ms()),
+            account_id: account.clone(),
+        })
+        .await?;
+    let pcr =
+        garth::own_station_results::read_own_station_human_pcr_genesis(&source, principal).await?;
+    let Some(coverage) = pcr
+        .replacement_coverage(device, &trust.authorize_event_id)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let policy = crate::recovery_flow::fetch_active_recovery_policy(api)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("replacement history has no active recovery policy"))?;
+    let public = arkret_crypto::hpke::x25519_public_key(private)?;
+    let (recipient, ..) = super::upload::active_recovery_backup_recipient(
+        &policy,
+        account,
+        account.principal_id.as_str(),
+        &public,
+    )?;
+    let actor = arkret_sdk::ActorId::account(account.clone());
+    let endpoint = MlsWelcomeRecipientEndpoint::Device {
+        device_id: device.clone(),
+    };
+    let vault = ContentRootVault::new(secure, &actor, &endpoint);
+    let pending = arkret_models_crypto::ContentRecoveryCheckpoint {
+        state: arkret_models_crypto::ContentRecoveryState::Pending,
+        pcr_cut: coverage.inventory.pcr_cut.clone(),
+        coverage_head_digest: coverage
+            .pages
+            .last()
+            .ok_or_else(|| anyhow::anyhow!("missing signed PCR coverage"))?
+            .page_digest
+            .clone(),
+        restored_event_count: 0,
+        cleanup_inventory_digest: None,
+        cleanup_completed: false,
+        inventory_blob_ref: coverage.inventory_blob_ref.clone(),
+        cleanup_blob_ref: None,
+        replacement: coverage.inventory.replacement.clone(),
+    };
+    let publish =
+        async |checkpoint: arkret_models_crypto::ContentRecoveryCheckpoint| -> anyhow::Result<()> {
+            let operation = crate::operation::TypedOperationBuilder::new_for_actor::<
+                arkret_sdk::event_spec::MlsHistoryRecovery,
+            >(
+                arkret_sdk::ScopeRef::realm(pcr.realm()?.clone()),
+                actor.clone(),
+                checkpoint,
+            )
+            .build_sdk_event("inkson")?;
+            let authored = crate::event_submit::EventSubmitter::new(http.clone())
+                .with_state_store(state.clone())
+                .with_authority(account.clone())
+                .author_for_direct_submission(&operation)
+                .await?;
+            let frozen = vault.freeze_recovery_checkpoint(authored.event()).await?;
+            crate::mls::history_exchange::publish(&source, state, &frozen).await?;
+            let original = pcr.read_original(&frozen.event_id).await?;
+            let accepted = original.full()?;
+            anyhow::ensure!(
+                accepted.event == frozen,
+                "accepted recovery checkpoint differs from frozen original"
+            );
+            use arkret_event_draft::EventPayloadExt as _;
+            if frozen.as_mls_history_recovery()?.cleanup_completed {
+                vault.retain_ready_checkpoint(accepted).await?;
+            }
+            Ok(())
+        };
+    publish(pending.clone()).await?;
+    let roots = historical::restore(
+        api,
+        secure,
+        &pcr,
+        &coverage,
+        device,
+        &recipient,
+        private.try_into()?,
+    )
+    .await?;
+    let mut originals = 0;
+    let mut blobs = std::collections::BTreeSet::new();
+    for entry in coverage.pages.iter().flat_map(|page| &page.entries) {
+        let original = pcr
+            .read_original(&entry.source.event_id)
+            .await
+            .with_context(|| format!("missing recovery original {}", entry.source.event_id))?;
+        anyhow::ensure!(
+            original.reference()? == entry.source,
+            "historical original differs from the confirmed cut"
+        );
+        for reference in &entry.blob_refs {
+            if blobs.insert(reference.clone()) && vault.recovered_blob(reference).await?.is_none() {
+                let bytes = http.blob_download(reference, None).await.with_context(|| {
+                    format!(
+                        "missing Blob {reference} for recovery original {}",
+                        entry.source.event_id
+                    )
+                })?;
+                source.check_session()?;
+                vault.retain_recovery_blob(reference, &bytes).await?;
+            }
+        }
+        let full = original.full()?;
+        crate::mls::history_exchange::verify_recovered_original(&source, state, full)
+            .await
+            .with_context(|| {
+                format!("could not open recovery original {}", entry.source.event_id)
+            })?;
+        source.check_session()?;
+        vault.retain_recovery_original(full).await?;
+        originals += 1;
+    }
+    anyhow::ensure!(
+        trust
+            == super::rotation_transaction::current_controller_backup_trust_anchor(
+                &http,
+                account,
+                device.as_str()
+            )
+            .await?,
+        "replacement authority changed during history recovery"
+    );
+    source.check_session()?;
+    let cleanup = async {
+        let (reference, digest) = cleanup::verify(&source, state, &pcr, &coverage, &vault).await?;
+        let mut ready = pending;
+        ready.state = arkret_models_crypto::ContentRecoveryState::Ready;
+        ready.cleanup_blob_ref = Some(reference);
+        ready.cleanup_inventory_digest = Some(digest);
+        ready.cleanup_completed = true;
+        ready.restored_event_count = originals;
+        publish(ready).await
+    }
+    .await;
+    Ok(Some(RecoveredPcr {
+        originals,
+        roots,
+        cleanup,
+    }))
+}
 
 /// Import history keys from this holder's complete current backup series.
 /// Membership, authorized original reads and fresh MLS state remain separate.
@@ -14,6 +191,7 @@ pub(crate) async fn restore_content_root_backups(
     material: &serde_json::Value,
     recovery_private_key: &[u8],
     policy: &arkret_sdk::RecoveryPolicySummary,
+    replacement: Option<&RecoveredPcr>,
 ) -> anyhow::Result<usize> {
     super::restore::validate_backup_account(material, account, account.principal_id.as_str())?;
     super::restore::verify_active_backup_series(material, "secret_storage")?;
@@ -22,6 +200,13 @@ pub(crate) async fn restore_content_root_backups(
         "root recovery policy belongs to another Account"
     );
     policy.validate_shape()?;
+    let public = arkret_crypto::hpke::x25519_public_key(recovery_private_key)?;
+    let (recipient, ..) = super::upload::active_recovery_backup_recipient(
+        policy,
+        account,
+        account.principal_id.as_str(),
+        &public,
+    )?;
     let policy = policy.policy.as_ref().ok_or_else(|| {
         anyhow::anyhow!("root recovery policy omitted its recipient configuration")
     })?;
@@ -47,7 +232,8 @@ pub(crate) async fn restore_content_root_backups(
         policy_version: policy.version,
     };
     let mut required = std::collections::BTreeSet::new();
-    let mut restored = std::collections::BTreeSet::new();
+    let mut restored = replacement.map(|pcr| pcr.roots.clone()).unwrap_or_default();
+    basis.check()?;
     for body in crate::mls::runtime::all_secret_storage_backups(material) {
         let backup: arkret_sdk::KeyBackup = serde_json::from_value(body)?;
         backup.validate()?;
@@ -62,6 +248,7 @@ pub(crate) async fn restore_content_root_backups(
         required.extend(roots);
         if backup.encryption.recipient_method
             != arkret_sdk::KeyBackupRecipientMethod::RecoveryPublicKey
+            || backup.encryption.recipient_key_ref.as_deref() != Some(recipient.as_str())
             || backup.recovery_policy_ref.as_ref() != Some(&policy_ref)
         {
             continue;

@@ -181,18 +181,13 @@ impl SettingsController {
                     let authority_evidence =
                         state_store.read(|store| store.recovery_material_evidence());
                     let result = async {
-                        let authority_evidence = authority_evidence.ok_or_else(|| {
-                            anyhow::anyhow!(
-                                "profile update requires durable accepted PCR authority evidence"
-                            )
-                        })?;
                         crate::transport::auth::with_event_submitter(
                             &base,
                             api_token,
                             move |submitter| async move {
                                 crate::transport::account::update_profile(
                                     &submitter,
-                                    &authority_evidence,
+                                    authority_evidence.as_ref(),
                                     &first_profile_display_name,
                                     Some(&display_name),
                                     Some(&biography),
@@ -453,11 +448,6 @@ impl SettingsController {
                             // local mirror so a failed profile update does not
                             // display an avatar that never became active.
                             let profile_result = async {
-                                let authority_evidence = authority_evidence.ok_or_else(|| {
-                            anyhow::anyhow!(
-                                "profile update requires durable accepted PCR authority evidence"
-                            )
-                        })?;
                                 let profile_blob_ref = blob_ref.clone();
                                 crate::transport::auth::with_event_submitter(
                                     &base,
@@ -465,7 +455,7 @@ impl SettingsController {
                                     move |submitter| async move {
                                         crate::transport::account::update_profile(
                                             &submitter,
-                                            &authority_evidence,
+                                            authority_evidence.as_ref(),
                                             &first_profile_display_name,
                                             None,
                                             None,
@@ -589,18 +579,13 @@ impl SettingsController {
                     let authority_evidence =
                         state_store.read(|store| store.recovery_material_evidence());
                     let result = async {
-                        let authority_evidence = authority_evidence.ok_or_else(|| {
-                            anyhow::anyhow!(
-                                "profile update requires durable accepted PCR authority evidence"
-                            )
-                        })?;
                         crate::transport::auth::with_event_submitter(
                             &base,
                             api_token.clone(),
                             move |submitter| async move {
                                 crate::transport::account::update_profile(
                                     &submitter,
-                                    &authority_evidence,
+                                    authority_evidence.as_ref(),
                                     &first_profile_display_name,
                                     None,
                                     None,

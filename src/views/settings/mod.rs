@@ -14,6 +14,7 @@ pub mod devices;
 /// U4 - "who can invite me" invite_receive_policy editor.
 pub mod invite_policy;
 pub mod mls_recovery;
+mod personal_history;
 pub mod storage;
 
 pub(crate) mod account_data;
@@ -655,6 +656,7 @@ pub(crate) fn page_with_header(
             "settings-content-stack",
             vec![
                 mls_recovery::page(scope, context.clone()),
+                personal_history::page(scope, context.clone()),
                 key_backup_guidance(scope, context.clone()),
             ],
         ),

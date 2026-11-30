@@ -119,11 +119,11 @@ pub async fn resolve_active_account_context(
 /// Author and sign the authenticated principal's profile Event, then hand its
 /// exact publication wrapper to `ak.self.account.command.update_profile.v1`.
 /// Existing profiles use the accepted create-derived id and PCR returned by
-/// account viewer. First creation additionally requires the durable accepted
-/// PCR bootstrap evidence retained by the local account state.
+/// account viewer. Bind the target to the accepted PCR genesis retained during
+/// registration or read from the current holder's authenticated Station.
 pub async fn update_profile(
     submitter: &EventSubmitter,
-    authority_evidence: &crate::state::RecoveryMaterialEvidence,
+    authority_evidence: Option<&crate::state::RecoveryMaterialEvidence>,
     first_profile_display_name: &str,
     display_name: Option<&str>,
     biography: Option<&str>,
@@ -138,14 +138,6 @@ pub async fn update_profile(
             patch.insert("display_name", display_name)?;
         }
     }
-    if let Some(biography) = biography {
-        let biography = biography.trim();
-        if biography.is_empty() {
-            patch.insert_op("profile_fields.biography", arkret_sdk::PatchOp::unset())?;
-        } else {
-            patch.insert("profile_fields.biography", biography)?;
-        }
-    }
     if let Some(avatar_blob_ref) = avatar_blob_ref {
         let avatar_blob_ref = avatar_blob_ref.trim();
         if avatar_blob_ref.is_empty() {
@@ -157,41 +149,79 @@ pub async fn update_profile(
             patch.insert("avatar_blob_ref", avatar_blob_ref)?;
         }
     }
-    patch
-        .validate()
-        .map_err(|err| anyhow::anyhow!("invalid profile patch: {err}"))?;
-
     let viewer = account_viewer(submitter.http()).await?;
     let principal_id = viewer.principal_id.clone();
-    let evidence_principal_id = authority_evidence.account_id.principal_id.clone();
-    authority_evidence
-        .pcr_genesis_unit
-        .validate_ordered_envelopes()?;
-    let expected_pcr_stream = arkret_wire::CommitStreamRef::Realm {
-        realm_id: authority_evidence.principal_control_realm_id.clone(),
-    };
-    if evidence_principal_id != principal_id
-        || authority_evidence.pcr_genesis_unit.create().actor_id
-            != arkret_sdk::ActorId::account(authority_evidence.account_id.clone())
-        || authority_evidence.pcr_genesis_unit.create().realm_id
-            != authority_evidence.principal_control_realm_id
-        || authority_evidence
+    let (account, registered_pcr) = if let Some(authority_evidence) = authority_evidence {
+        let evidence_principal_id = authority_evidence.account_id.principal_id.clone();
+        authority_evidence
             .pcr_genesis_unit
-            .founding_authorize()
-            .realm_id
-            != authority_evidence.principal_control_realm_id
-        || authority_evidence
-            .pcr_genesis_commits
-            .iter()
-            .any(|commit| commit.stream_ref != expected_pcr_stream)
-    {
-        anyhow::bail!(
-            "durable profile-authoring evidence does not bind the authenticated principal's exact PCR"
+            .validate_ordered_envelopes()?;
+        let expected_pcr_stream = arkret_wire::CommitStreamRef::Realm {
+            realm_id: authority_evidence.principal_control_realm_id.clone(),
+        };
+        if evidence_principal_id != principal_id
+            || authority_evidence.pcr_genesis_unit.create().actor_id
+                != arkret_sdk::ActorId::account(authority_evidence.account_id.clone())
+            || authority_evidence.pcr_genesis_unit.create().realm_id
+                != authority_evidence.principal_control_realm_id
+            || authority_evidence
+                .pcr_genesis_unit
+                .founding_authorize()
+                .realm_id
+                != authority_evidence.principal_control_realm_id
+            || authority_evidence
+                .pcr_genesis_commits
+                .iter()
+                .any(|commit| commit.stream_ref != expected_pcr_stream)
+        {
+            anyhow::bail!(
+                "durable profile-authoring evidence does not bind the authenticated principal's exact PCR"
+            );
+        }
+        (
+            authority_evidence.account_id.clone(),
+            authority_evidence.principal_control_realm_id.clone(),
+        )
+    } else {
+        let source = super::own_station_results::client_for_http(submitter.http()).await?;
+        let account = source.session()?.account_id().clone();
+        anyhow::ensure!(
+            account.principal_id == principal_id,
+            "profile viewer and current session identify different principals"
         );
-    }
+        let principal = source
+            .current_principal(&arkret_sdk::CurrentPrincipalRequestBody {
+                request_id: arkret_sdk::RequestId::new_v7_at(crate::clock::now_unix_ms()),
+                account_id: account.clone(),
+            })
+            .await?;
+        let pcr =
+            garth::own_station_results::read_own_station_human_pcr_genesis(&source, principal)
+                .await?;
+        anyhow::ensure!(
+            pcr.account()? == &account,
+            "registered PCR belongs to another account"
+        );
+        (account, pcr.realm()?.clone())
+    };
 
     let event = if let Some(profile) = viewer.profile {
         let profile = profile.into_inner();
+        if let Some(biography) = biography.map(str::trim) {
+            if biography.is_empty() {
+                if profile.profile_fields.contains_key("biography") {
+                    patch.insert_op("profile_fields.biography", arkret_sdk::PatchOp::unset())?;
+                }
+            } else if profile.profile_fields.is_empty() {
+                patch.insert(
+                    "profile_fields",
+                    serde_json::json!({ "biography": biography }),
+                )?;
+            } else {
+                patch.insert("profile_fields.biography", biography)?;
+            }
+        }
+        patch.validate()?;
         if patch.is_empty() {
             anyhow::bail!("profile update patch is empty");
         }
@@ -204,14 +234,14 @@ pub async fn update_profile(
         let principal_control_realm_id = profile
             .realm_id
             .ok_or_else(|| anyhow::anyhow!("accepted account profile omits its exact PCR realm"))?;
-        if principal_control_realm_id != authority_evidence.principal_control_realm_id {
+        if principal_control_realm_id != registered_pcr {
             anyhow::bail!(
                 "accepted account profile and durable authoring evidence select different principal-control realms"
             );
         }
         crate::operation::ak_ops::account_profile_update(
             &principal_control_realm_id,
-            &authority_evidence.account_id,
+            &account,
             profile_id,
             patch,
         )?
@@ -233,7 +263,7 @@ pub async fn update_profile(
             .filter(|value| !value.is_empty())
             .map(|value| arkret_sdk::BlobRef::new(value.to_owned()))
             .transpose()?;
-        let principal_control_realm_id = authority_evidence.principal_control_realm_id.clone();
+        let principal_control_realm_id = registered_pcr.clone();
         let profile = arkret_models_identity::ActorProfileDefinition {
             principal_id: Some(principal_id.clone()),
             actor_id: None,
@@ -248,7 +278,7 @@ pub async fn update_profile(
         };
         crate::operation::ak_ops::account_profile_create(
             &principal_control_realm_id,
-            &authority_evidence.account_id,
+            &account,
             profile,
         )?
     };

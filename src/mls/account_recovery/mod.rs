@@ -8,7 +8,9 @@
 mod backup_body;
 mod content_roots;
 mod current_basis;
-pub(crate) use content_roots::{ensure_content_root_backup, restore_content_root_backups};
+pub(crate) use content_roots::{
+    PersonalHistoryProgress, ensure_content_root_backup, personal_history_progress, restore_content_root_backups, restore_replacement_pcr,
+};
 mod recovery_transaction;
 mod restore;
 mod rotation_transaction;

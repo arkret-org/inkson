@@ -12,7 +12,7 @@ use arkret_sdk::{
 };
 use garth::mls::content_history::{HistoryExchangeVault, PendingHistoryRequest};
 pub(crate) use idle::IdleReconciliations;
-pub(crate) use selected::read_attachment_key;
+pub(crate) use selected::{read_attachment_key, verify_recovered_original};
 
 use crate::runtime::input::StateStoreHandle;
 
@@ -107,7 +107,7 @@ pub(crate) async fn context_for(
     .await
 }
 
-async fn publish(
+pub(super) async fn publish(
     source: &OwnStationStateClient,
     state: &StateStoreHandle,
     event: &Event,

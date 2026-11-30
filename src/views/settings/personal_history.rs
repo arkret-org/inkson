@@ -1,0 +1,190 @@
+//! Recovery stays reachable when the daily MLS backup series is empty.
+use std::rc::Rc;
+
+use glory::prelude::*;
+use zeroize::Zeroizing;
+
+use super::widgets::*;
+use crate::mls::account_recovery::{
+    PersonalHistoryProgress, personal_history_progress, restore_replacement_pcr,
+};
+use crate::presentation::{InksonContext, View};
+use crate::transport::auth::with_authed_api;
+
+#[derive(Clone)]
+struct HistoryPanel {
+    context: Rc<InksonContext>,
+    owner: glory::ui::WeakScope,
+    words: Cage<String>,
+    visible: Cage<bool>,
+    busy: Cage<bool>,
+    status: Cage<String>,
+}
+
+impl HistoryPanel {
+    fn refresh(&self, restore: bool) {
+        let Some(owner) = self.owner.upgrade() else {
+            return;
+        };
+        let Some(account) = self.context.active_account.get() else {
+            return;
+        };
+        if self.busy.get() {
+            return;
+        }
+        let words = if restore {
+            let Some(secret) =
+                crate::recovery_crypto::normalize_recovery_key_input(&self.words.get())
+            else {
+                self.status
+                    .revise(|v| *v = self.context.tr("mls_unlock.status.invalid_recovery_key"));
+                return;
+            };
+            self.words.revise(|v| v.clear());
+            Some(Zeroizing::new(secret))
+        } else {
+            None
+        };
+        self.busy.revise(|v| *v = true);
+        let panel = self.clone();
+        let generation = self.context.session_generation.get();
+        let base = account.server_url.to_string();
+        let token = self.context.token.get();
+        let authority = account.authority.clone();
+        let device = account.device_id.clone();
+        let state = self.context.state_store.handle();
+        spawn(&owner, async move {
+            let result = with_authed_api(&base, token, |api| async move {
+                let secure = crate::secure_key_store::default_secure_key_store("inkson");
+                let cleanup = if let Some(words) = words {
+                    let keys = arkret_sdk::identity_root::derive_identity_recovery_key_material_from_bip39(&words, "", 0)?;
+                    restore_replacement_pcr(&api, secure.as_ref(), &state, &authority, &device, &keys.backup_hpke_serialized_private_key).await?.map(|p| p.cleanup)
+                } else { None };
+                Ok((personal_history_progress(&api, secure.as_ref(), &authority, &device).await?, cleanup))
+            }).await;
+            if panel.owner.upgrade().is_none()
+                || !panel.context.session_matches(generation, &Some(account))
+            {
+                return;
+            }
+            let (result, cleanup) = match result {
+                Ok((progress, cleanup)) => (Ok(progress), cleanup),
+                Err(error) => (Err(error), None),
+            };
+            let message = match result {
+                Ok(None) => None,
+                Ok(Some(PersonalHistoryProgress::Preparing)) => {
+                    Some(panel.context.tr("settings.personal_history.preparing"))
+                }
+                Ok(Some(PersonalHistoryProgress::Prepared {
+                    restored,
+                    total,
+                    groups,
+                    cleanup_verified,
+                })) => Some(format!(
+                    "{} {}",
+                    crate::i18n::tr_args(
+                        "settings.personal_history.progress",
+                        &[
+                            ("restored", restored.to_string()),
+                            ("total", total.to_string()),
+                            ("groups", groups.to_string()),
+                        ],
+                    ),
+                    if cleanup_verified {
+                        panel.context.tr("settings.personal_history.cleanup_done")
+                    } else {
+                        String::new()
+                    }
+                )),
+                Err(error) => Some(format!(
+                    "{} {}",
+                    panel.context.tr("mls_unlock.history.pending"),
+                    error.display()
+                )),
+            };
+            let message = message.map(|mut message| {
+                if let Some(Err(error)) = cleanup {
+                    message.push_str(&format!(
+                        " {} {error:#}",
+                        panel
+                            .context
+                            .tr("settings.personal_history.cleanup_pending")
+                    ));
+                }
+                message
+            });
+            panel.visible.revise(|v| *v = message.is_some());
+            panel.status.revise(|v| *v = message.unwrap_or_default());
+            panel.busy.revise(|v| *v = false);
+        });
+    }
+}
+
+pub(super) fn page(scope: &Scope, context: Rc<InksonContext>) -> View {
+    let panel = HistoryPanel {
+        context: context.clone(),
+        owner: scope.downgrade(),
+        words: scope.cage(String::new()),
+        visible: scope.cage(false),
+        busy: scope.cage(false),
+        status: scope.cage(String::new()),
+    };
+    panel.refresh(false);
+    reactive(panel.visible, move |scope, visible| {
+        if !visible {
+            return empty();
+        }
+        let words = panel.words;
+        let busy = panel.busy;
+        let button = panel.clone();
+        let refresh = panel.clone();
+        stack(
+            "event settings-personal-history",
+            vec![
+                heading(
+                    3,
+                    "",
+                    context.translated(scope, "settings.personal_history.title"),
+                ),
+                status(panel.status),
+                Box::new(
+                    sapid::field("personal-history-words")
+                        .unstyled()
+                        .label(context.translated(scope, "mls_unlock.placeholder"))
+                        .control(move |field| {
+                            sapid::password_input()
+                                .unstyled()
+                                .class("input")
+                                .field(field)
+                                .value(words)
+                                .on_value_change(move |value| words.revise(|v| *v = value))
+                        }),
+                ),
+                line(
+                    "actions",
+                    vec![
+                        action(
+                            scope,
+                            context.clone(),
+                            "restore-personal-history",
+                            "settings.personal_history.restore",
+                            "primary",
+                            scope.bond(move || !busy.get() && !words.get().trim().is_empty()),
+                            move || button.refresh(true),
+                        ),
+                        action(
+                            scope,
+                            context.clone(),
+                            "refresh-personal-history",
+                            "settings.personal_history.refresh",
+                            "secondary",
+                            scope.bond(move || !busy.get()),
+                            move || refresh.refresh(false),
+                        ),
+                    ],
+                ),
+            ],
+        )
+    })
+}

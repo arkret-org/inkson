@@ -276,7 +276,10 @@ pub(super) async fn held(
     full: &CommittedEventFullView,
     path: &str,
 ) -> anyhow::Result<RetainedHistoryContentKey> {
-    select(source, state, vault, account, device, full, path, None).await
+    select(
+        source, state, vault, account, device, full, path, None, false,
+    )
+    .await
 }
 
 pub(super) async fn verify(
@@ -298,6 +301,7 @@ pub(super) async fn verify(
         full,
         path,
         Some(received),
+        true,
     )
     .await
 }
@@ -311,6 +315,7 @@ async fn select(
     full: &CommittedEventFullView,
     path: &str,
     received: Option<&[u8]>,
+    verify_blob: bool,
 ) -> anyhow::Result<RetainedHistoryContentKey> {
     if full
         .event
@@ -413,18 +418,33 @@ async fn select(
         descriptor.key_commitment().clone(),
         &key,
     )?;
-    if received.is_some() {
+    if verify_blob {
         let arkret_models_crypto::EncryptedAttachment::Stream(stream) = &descriptor else {
             anyhow::bail!("unsupported_attachment_scheme");
         };
         anyhow::ensure!(
-            stream.size_bytes <= 64 * 1024 * 1024,
+            stream.size_bytes <= crate::attachments::MAX_OBJECT_BYTES,
             "attachment exceeds client limit"
         );
-        let ciphertext = source
-            .http_client()?
-            .blob_download(descriptor.blob_ref(), None)
-            .await?;
+        let actor = ActorId::account(account.clone());
+        let endpoint = arkret_sdk::MlsWelcomeRecipientEndpoint::Device {
+            device_id: device.clone(),
+        };
+        let secure = crate::secure_key_store::default_secure_key_store("inkson");
+        let roots = ContentRootVault::new(secure.as_ref(), &actor, &endpoint);
+        let ciphertext = match roots.recovered_blob(descriptor.blob_ref()).await? {
+            Some(bytes) => bytes,
+            None => {
+                source
+                    .http_client()?
+                    .blob_download(descriptor.blob_ref(), None)
+                    .await?
+            }
+        };
+        anyhow::ensure!(
+            arkret_wire::BlobRef::from_bytes(&ciphertext) == *descriptor.blob_ref(),
+            "attachment bytes differ from the signed original"
+        );
         let key32: &[u8; 32] = key.as_slice().try_into()?;
         let resolver = |reference: &arkret_models_crypto::EncryptedAttachmentGroupStateRef| {
             (reference.event_id().ok().as_ref() == Some(&context.group_state_ref)).then(|| {
@@ -435,18 +455,58 @@ async fn select(
                 }
             })
         };
-        match &descriptor {
-            arkret_models_crypto::EncryptedAttachment::Stream(_) => {
-                let _ = arkret_crypto::blob_aead::decrypt_stream(
-                    &ciphertext,
-                    &descriptor,
-                    key32,
-                    &resolver,
-                )?;
-            }
-            _ => anyhow::bail!("unsupported_attachment_scheme"),
-        }
+        arkret_crypto::blob_aead::decrypt_stream(&ciphertext, &descriptor, key32, &resolver)?;
+        require_reader(source, state)?;
+        roots
+            .retain_recovery_blob(descriptor.blob_ref(), &ciphertext)
+            .await?;
     }
     require_reader(source, state)?;
     Ok(retained)
+}
+
+/// All registered slots, including metadata and attachments in decrypted bodies.
+pub(crate) async fn verify_recovered_original(
+    source: &OwnStationStateClient,
+    state: &StateStoreHandle,
+    full: &CommittedEventFullView,
+) -> anyhow::Result<()> {
+    let active = require_reader(source, state)?;
+    let account = &active.authority;
+    let device = &active.device_id;
+    let actor = ActorId::account(account.clone());
+    let endpoint = arkret_sdk::MlsWelcomeRecipientEndpoint::Device {
+        device_id: device.clone(),
+    };
+    let secure = crate::secure_key_store::default_secure_key_store("inkson");
+    let vault = HistoryExchangeVault::new(secure.as_ref(), &actor, &endpoint);
+    let mut blocks = arkret_event_draft::event_plain_content_blocks(&full.event)?;
+    for slot in full.event.event_content_envelopes()? {
+        let (_, plain) = body(
+            source,
+            state,
+            &vault,
+            account,
+            device,
+            full,
+            &slot.content_path,
+            None,
+        )
+        .await?;
+        if slot.envelope.content_type
+            == <arkret_sdk::ContentBlock as arkret_models_crypto::MlsPayloadType>::MLS_CONTENT_TYPE
+        {
+            blocks.push((slot.content_path, serde_json::from_slice(&plain)?));
+        }
+    }
+    for (parent, block) in blocks {
+        for (path, _) in arkret_event_draft::history_attachment_slots(&block, &parent)? {
+            select(
+                source, state, &vault, account, device, full, &path, None, true,
+            )
+            .await?;
+        }
+    }
+    require_reader(source, state)?;
+    Ok(())
 }

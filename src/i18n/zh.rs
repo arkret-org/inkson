@@ -1506,6 +1506,15 @@ pub fn chinese_translations() -> TranslationDict {
         "请完整输入创建备份时显示的 24 个恢复词。",
     );
     dict.set("mls_unlock.status.fetching", "正在查找加密历史备份…");
+    dict.set("mls_unlock.history.verified", "个人历史已核验，已恢复原件数");
+    dict.set("mls_unlock.history.pending", "个人历史仍待恢复。");
+    dict.set("settings.personal_history.title", "换设备后的个人历史");
+    dict.set("settings.personal_history.preparing", "替换设备已获授权。归属站正在核对恢复清单。");
+    dict.set("settings.personal_history.progress", "替换设备已获授权。本机已解密并保存 {restored}/{total} 条个人原件。安全收尾需逐项核对清单中的 {groups} 个群。");
+    dict.set("settings.personal_history.restore", "用恢复词取回历史");
+    dict.set("settings.personal_history.refresh", "重新核对进度");
+    dict.set("settings.personal_history.cleanup_done", "已核对所有群并提交安全收尾检查点。");
+    dict.set("settings.personal_history.cleanup_pending", "逐群安全收尾待完成。");
     dict.set("mls_unlock.status.restoring_prefix", "正在恢复");
     dict.set(
         "mls_unlock.status.restoring_suffix",

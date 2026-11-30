@@ -62,6 +62,7 @@ struct UnlockController {
     owner: glory::ui::WeakScope,
     passphrase: Cage<String>,
     status: Cage<String>,
+    history_status: Cage<String>,
     busy: Cage<bool>,
     dismissed: Cage<bool>,
     recovery_key_open: Cage<bool>,
@@ -111,6 +112,7 @@ impl UnlockController {
         let authority = active_account.authority.clone();
         let state_store = context.state_store.handle();
         let status = self.status;
+        let history_status = self.history_status;
         let busy = self.busy;
         let restore_payload_cache = context.restore_payload_cache;
         let passphrase = self.passphrase;
@@ -118,6 +120,42 @@ impl UnlockController {
         try_set_state(busy, true);
         try_set_state(status, context.tr("mls_unlock.status.fetching"));
         match scope.owner().spawn(async move {
+            let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
+            let (recovery_private_key, _) = match crate::hpke_backup::derive_recovery_keypair_from_recovery_key(&pass) {
+                Ok(keys) => keys,
+                Err(error) => {
+                    try_set_state(status, error.to_string());
+                    try_set_state(busy, false);
+                    return;
+                }
+            };
+            let history = {
+                let secure = secure_store.as_ref();
+                let state = &state_store;
+                let authority = &authority;
+                let device = &device;
+                let key = &recovery_private_key;
+                with_authed_api(&base, session.clone(), |api| async move {
+                    crate::mls::account_recovery::restore_replacement_pcr(
+                        &api, secure, state, authority, &arkret_sdk::DeviceId::new(device.clone())?, key,
+                    ).await
+                }).await
+            };
+            if owner.upgrade().is_none()||!context.session_matches(generation,&active){return}
+            let history_pending = history.is_err();
+            let history_message = match &history {
+                Ok(Some(verified)) => {
+                    let cleanup = match &verified.cleanup {
+                        Ok(()) => crate::i18n::tr("settings.personal_history.cleanup_done"),
+                        Err(error) => format!("{} {error:#}", crate::i18n::tr("settings.personal_history.cleanup_pending")),
+                    };
+                    format!("{} {}. {cleanup}", crate::i18n::tr("mls_unlock.history.verified"), verified.originals)
+                },
+                Ok(None) => String::new(),
+                Err(error) => format!("{} {}", crate::i18n::tr("mls_unlock.history.pending"), error.display()),
+            };
+            try_set_state(history_status, history_message);
+            let verified_history = history.ok().flatten();
             tracing::warn!(
                 target: "mls_unlock",
                 %actor,
@@ -169,7 +207,6 @@ impl UnlockController {
                         ),
                     );
                     crate::runtime_helpers::sleep_for(std::time::Duration::from_millis(16)).await;
-                    let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
                     // Do not apply results after this prompt's session has changed.
                     if owner.upgrade().is_none()||!context.session_matches(generation,&active) {
                         Err(ApiCallError::Failed(anyhow::anyhow!(
@@ -183,10 +220,7 @@ impl UnlockController {
                             backup_count,
                             "MLS unlock: starting local restore"
                         );
-                        let mut restore_result = match crate::hpke_backup::derive_recovery_keypair_from_recovery_key(&pass)
-                            .map_err(|err| anyhow::anyhow!("derive recovery key: {err}"))
-                        {
-                            Ok((recovery_private_key, _)) => match active_policy.as_ref() {
+                        let mut restore_result = match active_policy.as_ref() {
                                 Some(policy) => {
                                     let secure = secure_store.as_ref();
                                     let authority = &authority;
@@ -194,11 +228,12 @@ impl UnlockController {
                                     let payload = &payload;
                                     let device = &device;
                                     let recovery_private_key = &recovery_private_key;
+                                    let verified_history = verified_history.as_ref();
                                     with_authed_api(&base, session.clone(), |api| async move {
                                     let device_id = arkret_sdk::DeviceId::new(device.clone())?;
                                     crate::mls::account_recovery::restore_content_root_backups(
                                         &api, secure, authority, &device_id,
-                                        payload, recovery_private_key, policy,
+                                        payload, recovery_private_key, policy, verified_history,
                                     ).await?;
                                     crate::mls::account_recovery::restore_mls_account_secret_with_recovery_key_from_payload(
                                         payload,
@@ -213,8 +248,6 @@ impl UnlockController {
                                 None => Err(ApiCallError::Failed(anyhow::anyhow!(
                                     "active recovery policy is required"
                                 ))),
-                            },
-                            Err(error) => Err(ApiCallError::Failed(error)),
                         };
                         if owner.upgrade().is_none()||!context.session_matches(generation,&active){return}
                         if restore_result.is_ok() {
@@ -272,7 +305,7 @@ impl UnlockController {
                     try_set_state(passphrase, String::new());
                     try_set_state(status, crate::i18n::tr("mls_unlock.status.checkpoint_unlocked"));
                     crate::runtime_helpers::sleep_for(std::time::Duration::from_millis(750)).await;
-                    if owner.upgrade().is_some() && context.session_matches(generation, &active) {
+                    if !history_pending && owner.upgrade().is_some() && context.session_matches(generation, &active) {
                         try_set_state(needs_mls_unlock, false);
                     }
                 }
@@ -291,6 +324,7 @@ pub fn mls_unlock_prompt(scope: &Scope, context: Rc<InksonContext>) -> View {
         owner: scope.downgrade(),
         passphrase: scope.cage(String::new()),
         status: scope.cage(String::new()),
+        history_status: scope.cage(String::new()),
         busy: scope.cage(false),
         dismissed: scope.cage(false),
         recovery_key_open: scope.cage(false),
@@ -390,6 +424,7 @@ pub fn mls_unlock_prompt(scope: &Scope, context: Rc<InksonContext>) -> View {
                 }),
             ));
             body.push(paragraph("muted", controller.status));
+            body.push(paragraph("muted", controller.history_status));
             if recovery_open {
                 let state = controller.clone();
                 let enabled = scope.bond(move || !busy.get());

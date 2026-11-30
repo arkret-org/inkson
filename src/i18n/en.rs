@@ -1567,6 +1567,15 @@ pub fn english_translations() -> TranslationDict {
         "encrypted backup(s). This can take a few seconds.",
     );
     dict.set("mls_unlock.status.checkpoint_unlocked", "Account encryption key unlocked. History recovery and MLS membership are verified separately.");
+    dict.set("mls_unlock.history.verified", "Personal history verified. Originals recovered:");
+    dict.set("mls_unlock.history.pending", "Personal history recovery is pending.");
+    dict.set("settings.personal_history.title", "Personal history on this replacement device");
+    dict.set("settings.personal_history.preparing", "This device is authorized. Your home station is preparing the recovery inventory.");
+    dict.set("settings.personal_history.progress", "This device is authorized. It has opened and saved {restored}/{total} personal originals. Security cleanup requires checking each of the {groups} groups in the inventory.");
+    dict.set("settings.personal_history.restore", "Restore history with recovery words");
+    dict.set("settings.personal_history.refresh", "Check progress again");
+    dict.set("settings.personal_history.cleanup_done", "All groups were verified and the security checkpoint was submitted.");
+    dict.set("settings.personal_history.cleanup_pending", "Group security cleanup is pending.");
     dict.set(
         "mls_recovery_missing.aria_label",
         "This device does not have the encryption key yet",
