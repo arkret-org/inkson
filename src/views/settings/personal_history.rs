@@ -6,7 +6,7 @@ use zeroize::Zeroizing;
 
 use super::widgets::*;
 use crate::mls::account_recovery::{
-    PersonalHistoryProgress, personal_history_progress, restore_replacement_pcr,
+    PersonalHistoryProgress, UnavailableHistoryOriginal, personal_history_progress, restore_replacement_pcr,
 };
 use crate::presentation::{InksonContext, View};
 use crate::transport::auth::with_authed_api;
@@ -97,11 +97,20 @@ impl HistoryPanel {
                         String::new()
                     }
                 )),
-                Err(error) => Some(format!(
-                    "{} {}",
-                    panel.context.tr("mls_unlock.history.pending"),
-                    error.display()
-                )),
+                Err(error) => {
+                    let pending = panel.context.tr("mls_unlock.history.pending");
+                    let detail = error.display();
+                    let item = error.inner().downcast_ref::<UnavailableHistoryOriginal>();
+                    Some(if let Some(original) = item {
+                        let missing = crate::i18n::tr_args(
+                            "settings.personal_history.unavailable_original",
+                            &[("event", original.0.to_string())],
+                        );
+                        format!("{pending} {missing} {detail}")
+                    } else {
+                        format!("{pending} {detail}")
+                    })
+                }
             };
             let message = message.map(|mut message| {
                 if let Some(Err(error)) = cleanup {

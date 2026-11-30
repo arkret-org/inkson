@@ -10,6 +10,10 @@ mod historical;
 mod progress;
 pub(crate) use progress::{PersonalHistoryProgress, personal_history_progress};
 
+#[derive(Debug, thiserror::Error)]
+#[error("could not read personal recovery original {0}")]
+pub(crate) struct UnavailableHistoryOriginal(pub arkret_sdk::EventId);
+
 pub(crate) struct RecoveredPcr {
     pub originals: u64,
     pub cleanup: anyhow::Result<()>,
@@ -125,7 +129,7 @@ pub(crate) async fn restore_replacement_pcr(
         let original = pcr
             .read_original(&entry.source.event_id)
             .await
-            .with_context(|| format!("missing recovery original {}", entry.source.event_id))?;
+            .with_context(|| UnavailableHistoryOriginal(entry.source.event_id.clone()))?;
         anyhow::ensure!(
             original.reference()? == entry.source,
             "historical original differs from the confirmed cut"

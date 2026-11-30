@@ -1570,6 +1570,7 @@ pub fn english_translations() -> TranslationDict {
     dict.set("mls_unlock.history.verified", "Personal history verified. Originals recovered:");
     dict.set("mls_unlock.history.pending", "Personal history recovery is pending.");
     dict.set("settings.personal_history.title", "Personal history on this replacement device");
+    dict.set("settings.personal_history.unavailable_original", "Could not read personal original {event}.");
     dict.set("settings.personal_history.preparing", "This device is authorized. Your home station is preparing the recovery inventory.");
     dict.set("settings.personal_history.progress", "This device is authorized. It has opened and saved {restored}/{total} personal originals. Security cleanup requires checking each of the {groups} groups in the inventory.");
     dict.set("settings.personal_history.restore", "Restore history with recovery words");
