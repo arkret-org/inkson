@@ -4441,7 +4441,7 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     );
     dict.set(
         "app.boot.account_restore_retry",
-        "Your saved data has been retained. Reload the page to try again.",
+        "Your local account data has been retained. Reload to retry or sign in to another account.",
     );
     dict.set(
         "app.boot.loading_keys",

@@ -155,6 +155,20 @@ impl AccountSessionRoot {
         self.view_retired.revise(|current| *current = false);
     }
 
+    async fn flush_departing_account(&self) -> anyhow::Result<()> {
+        let barrier = self.store.read(|store| {
+            if store.active_account_quarantined()? {
+                Ok(None)
+            } else {
+                store.begin_durable_flush().map(Some)
+            }
+        })?;
+        if let Some(barrier) = barrier {
+            barrier.wait().await?;
+        }
+        Ok(())
+    }
+
     /// Select a saved, pinned account. No logout, grant issuance or revocation.
     pub async fn select_profile(mut self, profile_id: String) -> anyhow::Result<()> {
         anyhow::ensure!(
@@ -202,8 +216,7 @@ impl AccountSessionRoot {
         self.retire();
         let switching_generation = self.generation.get_untracked();
         let result = async {
-            let barrier = self.store.read(|store| store.begin_durable_flush())?;
-            barrier.wait().await?;
+            self.flush_departing_account().await?;
             anyhow::ensure!(
                 self.generation.get_untracked() == switching_generation,
                 "session changed during account persistence"
@@ -259,8 +272,7 @@ impl AccountSessionRoot {
         self.retire();
         let switching_generation = self.generation.get_untracked();
         let result = async {
-            let barrier = self.store.read(|store| store.begin_durable_flush())?;
-            barrier.wait().await?;
+            self.flush_departing_account().await?;
             anyhow::ensure!(
                 self.generation.get_untracked() == switching_generation,
                 "session changed during account persistence"

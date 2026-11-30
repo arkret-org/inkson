@@ -3796,7 +3796,7 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("app.boot.account_restore_failed", "无法恢复本地账户数据");
     dict.set(
         "app.boot.account_restore_retry",
-        "已保留本地数据。请刷新页面重试。",
+        "已保留此账户的本地数据。可以重新加载以重试，也可以登录其他账户。",
     );
     dict.set("app.boot.loading_keys", "正在加载账户与设备的加密密钥…");
     dict.set("app.recovery.incomplete_title", "恢复设置尚未完成");

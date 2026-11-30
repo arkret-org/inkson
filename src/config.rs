@@ -224,8 +224,39 @@ pub struct MultiProfileConfig {
     #[serde(default)]
     pub active_profile_id: Option<String>,
     /// All known profiles. Length 0 = first launch.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "read_local_profile_rows")]
     pub profiles: Vec<AccountProfile>,
+}
+
+/// An unusable saved profile must not hide other independently pinned
+/// accounts. The active id still has to resolve to a fully decoded row.
+pub(crate) fn read_local_profile_rows<'de, D, T>(input: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Row<T> {
+        Current(T),
+        Incompatible(serde::de::IgnoredAny),
+    }
+    let rows = Vec::<Row<T>>::deserialize(input)?;
+    let count = rows.len();
+    let current: Vec<_> = rows
+        .into_iter()
+        .filter_map(|row| match row {
+            Row::Current(value) => Some(value),
+            Row::Incompatible(_) => None,
+        })
+        .collect();
+    if current.len() < count {
+        tracing::warn!(
+            skipped = count - current.len(),
+            "ignored incompatible local profile rows"
+        );
+    }
+    Ok(current)
 }
 
 impl MultiProfileConfig {
@@ -1345,6 +1376,32 @@ mod tests {
             session_credential_secret_key(&first).unwrap(),
             session_credential_secret_key(&second).unwrap()
         );
+    }
+
+    #[test]
+    fn incompatible_profile_rows_leave_other_accounts_selectable() {
+        let account = alice("ak:did_core:webvh:zServerA", "https://principal-a.example/");
+        let id = &account.profile_id;
+        let row = AccountProfile::new(account.clone(), String::new());
+        let config: MultiProfileConfig = serde_json::from_value(serde_json::json!({
+            "active_profile_id": id, "profiles": [{"legacy":true}, row]
+        }))
+        .unwrap();
+        assert_eq!(
+            config.active().unwrap().account.authority,
+            account.authority
+        );
+
+        let mut root: crate::state::RootIndex = serde_json::from_value(serde_json::json!({
+            "active_profile_id": "retired",
+            "device_prefs": {"values":{"theme":"dark","old_format":{"locale":"en"}}},
+            "known_profiles": [{"profile_id":"retired"}, {"profile_id":id,"authority":account.authority}]
+        })).unwrap();
+        assert!(root.active_entry().is_none());
+        assert_eq!(root.device_prefs.values.len(), 1);
+        assert_eq!(root.device_prefs.values["theme"], "dark");
+        root.active_profile_id = Some(id.clone());
+        assert_eq!(root.active_entry().unwrap().authority, account.authority);
     }
 
     #[test]

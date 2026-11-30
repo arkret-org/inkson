@@ -24,6 +24,7 @@ pub(crate) async fn run_browser_account_record_corruption_contract() -> anyhow::
 }
 
 mod committed_read;
+mod history;
 mod record_tree;
 pub(crate) use committed_read::CommittedAccountRead;
 
@@ -70,6 +71,9 @@ pub(super) struct Checkpoint {
     records: imbl::OrdMap<Vec<String>, Arc<Record>>,
     physical: imbl::OrdMap<String, Arc<Record>>,
     tree: record_tree::Tree,
+    // Physical edits needed to bring authenticated older history into the
+    // same shape as the logical state (including compacted sequence indices).
+    history_repairs: Arc<[super::account_items::Change]>,
 }
 
 #[derive(Clone, Debug)]
@@ -159,7 +163,18 @@ fn record_hash(record: &Record) -> anyhow::Result<[u8; 32]> {
 
 pub(super) fn plan(scope: &str, old: &Checkpoint, state: ClientLocalState) -> anyhow::Result<Plan> {
     let state = super::e2ee_safe_persist_state_owned(state);
-    let changes = state.durable_changes(&old.state)?;
+    let mut changes = state.durable_changes(&old.state)?;
+    if !old.history_repairs.is_empty() {
+        let live_paths: std::collections::BTreeSet<_> =
+            changes.0.iter().map(|change| &change.path).collect();
+        let remaining: Vec<_> = old
+            .history_repairs
+            .iter()
+            .filter(|repair| !live_paths.contains(&repair.path))
+            .cloned()
+            .collect();
+        changes.0.extend(remaining);
+    }
     if changes.0.is_empty() && old.root.is_some() {
         return Ok(Plan {
             check: (root_key(scope), old.root.clone()),
@@ -180,6 +195,7 @@ pub(super) fn plan(scope: &str, old: &Checkpoint, state: ClientLocalState) -> an
                 .ok_or_else(|| anyhow::anyhow!("account checkpoint exhausted"))
         })?;
     let mut checkpoint = old.clone();
+    checkpoint.history_repairs = Default::default();
     if checkpoint.incarnation.is_empty() {
         checkpoint.incarnation = crate::operation::uuid_v7();
     }
@@ -320,6 +336,7 @@ fn decode_records(
     let mut entries = imbl::OrdMap::new();
     let mut physical = imbl::OrdMap::new();
     let mut tree = record_tree::Tree::default();
+    let mut repaired_fields = std::collections::BTreeSet::new();
     for (key, record, bytes) in records {
         anyhow::ensure!(
             key == record_key(scope, &record.path)?,
@@ -333,40 +350,42 @@ fn decode_records(
         tree.set(record_path_hash(&record.path)?, Some(record_hash(&record)?));
         let record = Arc::new(record);
         physical.insert(key.clone(), record.clone());
-        install_json(&mut value, &record.path, serde_json::from_slice(&bytes)?)?;
+        history::install(&mut value, &record.path, &bytes, &mut repaired_fields)?;
         anyhow::ensure!(
             entries.insert(record.path.clone(), record).is_none(),
             "duplicate account record"
         );
     }
-    let state: ClientLocalState = serde_json::from_value(value)?;
-    if let Some(root) = &root {
-        let root: Root = serde_json::from_slice(root)?;
+    let committed = root
+        .as_ref()
+        .map(|root| serde_json::from_slice::<Root>(root))
+        .transpose()?;
+    if let Some(root) = &committed {
         anyhow::ensure!(
             root.record_count == entries.len() as u64 && root.record_digest == tree.digest(),
             "account record set is incomplete or replayed"
         );
+    } else {
+        anyhow::ensure!(entries.is_empty(), "account records have no committed root");
+    }
+    let state = history::decode(value, &mut repaired_fields)?;
+    if let Some(root) = &committed {
         anyhow::ensure!(
             root.current_generation == state.current_generation
                 && root.sync_cursor_digest
                     == arkret_sdk::canonical::canonical_sha256(&state.sync_cursor)?,
             "account cursor and publication root differ"
         );
-    } else {
-        anyhow::ensure!(entries.is_empty(), "account records have no committed root");
     }
-    let incarnation = root
-        .as_ref()
-        .map(|root| serde_json::from_slice::<Root>(root).map(|root| root.incarnation))
-        .transpose()?
-        .unwrap_or_default();
+    let history_repairs = history::repairs(&state, &entries, &repaired_fields)?;
     Ok(Checkpoint {
-        incarnation,
+        incarnation: committed.map(|root| root.incarnation).unwrap_or_default(),
         root,
         state,
         records: entries,
         physical,
         tree,
+        history_repairs,
     })
 }
 

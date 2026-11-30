@@ -212,6 +212,18 @@ impl LocalStateStore {
         Ok(())
     }
 
+    /// Only an explicit account transition may leave a quarantined source.
+    /// Its unreadable checkpoint stays untouched. All other outgoing accounts
+    /// must still commit their live writes before the owner changes.
+    pub(crate) fn active_account_quarantined(&self) -> anyhow::Result<bool> {
+        let scope = self.effective_account_key();
+        Ok(self
+            .corrupt_account_scopes
+            .lock()
+            .map_err(|_| anyhow::anyhow!("account quarantine lock poisoned"))?
+            .contains(&scope))
+    }
+
     fn activate_account_scope(
         &mut self,
         account: &crate::config::ActiveAccountContext,
@@ -243,9 +255,22 @@ impl LocalStateStore {
         }
 
         self.invalidate_e2ee_cache_clear_rollback();
+        let leaving_quarantine = self.active_account_quarantined()?;
+        if leaving_quarantine {
+            anyhow::ensure!(
+                incoming.is_some(),
+                "destination account records are unavailable"
+            );
+            anyhow::ensure!(
+                !promote_pending_login || root.pending_login.is_none(),
+                "cannot promote an unreadable pending login"
+            );
+        }
         let pending =
             (promote_pending_login && root.pending_login.is_some()).then(|| self.cached.clone());
-        self.flush()?;
+        if !leaving_quarantine {
+            self.flush()?;
+        }
         *self.lock_mls_receive_overlay() = MlsReceiveOverlay::default();
         root.pending_login = None;
         root.active_profile_id = Some(account.profile_id.clone());
@@ -380,18 +405,19 @@ impl LocalStateStore {
         // Persist the outgoing account before changing the root owner. On a
         // fresh login its checkpoint remains account-scoped; on a verified
         // resume the two fields were intentionally removed for re-homing.
+        let leaving_quarantine = !preserve_onboarding && self.active_account_quarantined()?;
+        if leaving_quarantine && self.effective_account_key() != ANONYMOUS_ACCOUNT_NAMESPACE {
+            // Inspect the destination before starting a fresh login. It may
+            // need its own, independently quarantined scratch incarnation.
+            let _ = self.read_account_state(ANONYMOUS_ACCOUNT_NAMESPACE);
+        }
         let anonymous_was_quarantined = !preserve_onboarding
             && self
                 .corrupt_account_scopes
                 .lock()
                 .map_err(|_| anyhow::anyhow!("account quarantine lock poisoned"))?
                 .contains(ANONYMOUS_ACCOUNT_NAMESPACE);
-        // A quarantined anonymous incarnation is deliberately preserved by
-        // the reset below. It cannot be flushed; every ordinary outgoing
-        // account must still pass the normal persistence barrier.
-        if !(anonymous_was_quarantined
-            && self.effective_account_key() == ANONYMOUS_ACCOUNT_NAMESPACE)
-        {
+        if !leaving_quarantine {
             self.flush()?;
         }
 

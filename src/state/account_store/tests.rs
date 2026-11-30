@@ -39,6 +39,132 @@ fn state(cursor: &str) -> ClientLocalState {
     state
 }
 
+// Model a writer that committed an authentic record using a previous schema.
+// Simply changing chunk bytes would exercise the integrity gate instead.
+fn replace_committed_value(
+    backend: &Backend,
+    checkpoint: &mut Checkpoint,
+    path: &[String],
+    bytes: &[u8],
+) {
+    let scope = item_scope("account", &checkpoint.incarnation).unwrap();
+    let mut record = checkpoint.records[path].as_ref().clone();
+    assert_eq!(record.chunks, 1);
+    record.bytes = bytes.len();
+    record.digest = arkret_sdk::canonical::sha256_digest(bytes);
+    checkpoint.tree.set(
+        record_path_hash(path).unwrap(),
+        Some(record_hash(&record).unwrap()),
+    );
+    let mut root: Root = serde_json::from_slice(checkpoint.root.as_ref().unwrap()).unwrap();
+    root.record_digest = checkpoint.tree.digest();
+    let raw = serde_json::to_vec(&root).unwrap();
+    backend
+        .apply_checked_sync(
+            Some((root_key("account"), checkpoint.root.replace(raw.clone()))),
+            vec![],
+            vec![
+                (
+                    chunk_key(&scope, &record.blob, 0),
+                    hex::encode(bytes).into_bytes(),
+                ),
+                (
+                    record_key(&scope, path).unwrap(),
+                    serde_json::to_vec(&record).unwrap(),
+                ),
+                (root_key("account"), raw),
+            ],
+        )
+        .unwrap();
+}
+
+#[tokio::test]
+async fn incompatible_history_keeps_neighbors_and_survives_an_incremental_write_and_reopen() {
+    let backend = Backend::open_test(path("history")).await.unwrap();
+    let mut initial = state("committed");
+    let operation = |id: usize| crate::state::RawOperationRecord {
+        operation_id: id.to_string(),
+        realm_id: None,
+        received_at: chrono::Utc::now(),
+        payload: serde_json::json!({}),
+    };
+    initial.raw_operations = (0..4).map(operation).collect();
+    initial.primary_handle = "old label".into();
+    let display: crate::state::MemberHandleCacheEntry = serde_json::from_value(serde_json::json!({
+        "subject_account_id": crate::test_support::authority_at_station(
+            "did:web:alice.example", "ak:did_core:web:station.example"),
+        "fetched_at": "2026-01-01T00:00:00Z",
+        "cache_expires_at": "2026-01-02T00:00:00Z"
+    }))
+    .unwrap();
+    initial
+        .member_handle_cache
+        .insert("valid".into(), display.clone());
+    initial
+        .member_handle_cache
+        .insert("obsolete".into(), display.clone());
+    let mut checkpoint = put(&backend, "account", initial);
+    for (index, bytes) in [(1, b"{".as_slice()), (2, br#"{"retired":true}"#.as_slice())] {
+        replace_committed_value(
+            &backend,
+            &mut checkpoint,
+            &["raw_operations".into(), format!("{index:020}")],
+            bytes,
+        );
+    }
+    replace_committed_value(
+        &backend,
+        &mut checkpoint,
+        &["primary_handle".into()],
+        b"123",
+    );
+    replace_committed_value(
+        &backend,
+        &mut checkpoint,
+        &["member_handle_cache".into(), "obsolete".into()],
+        b"{}",
+    );
+    let recovered = load(&backend, "account").unwrap();
+    let mut next = recovered.state.clone();
+    assert_eq!(
+        next.raw_operations
+            .iter()
+            .map(|op| op.operation_id.as_str())
+            .collect::<Vec<_>>(),
+        ["0", "3"]
+    );
+    assert!(next.primary_handle.is_empty());
+    assert_eq!(next.member_handle_cache.len(), 1);
+    assert_eq!(next.member_handle_cache["valid"], display);
+    assert_eq!(next.sync_cursor, checkpoint.state.sync_cursor);
+    assert_eq!(
+        next.mls_pending_keypackage_consumes,
+        checkpoint.state.mls_pending_keypackage_consumes
+    );
+    next.raw_operations.push(operation(4));
+    next.primary_handle = "current".into();
+    let update = plan("account", &recovered, next.clone()).unwrap();
+    backend
+        .apply_checked_sync(Some(update.check), update.deletes, update.writes)
+        .unwrap();
+    let reopened = load(&backend, "account").unwrap();
+    assert_eq!(reopened.state, next);
+    assert!(reopened.history_repairs.is_empty());
+    assert!(plan("account", &reopened, next).unwrap().writes.is_empty());
+}
+
+#[tokio::test]
+async fn incompatible_sync_cursor_remains_quarantined() {
+    let backend = Backend::open_test(path("strict-history")).await.unwrap();
+    let mut checkpoint = put(&backend, "account", state("protected"));
+    replace_committed_value(&backend, &mut checkpoint, &["sync_cursor".into()], b"{}");
+    assert!(load(&backend, "account").is_err());
+    assert_eq!(
+        backend.get_sync(&root_key("account")).unwrap(),
+        checkpoint.root
+    );
+}
+
 #[tokio::test]
 async fn physical_transaction_abort_preserves_cursor_current_and_mls_tuple() {
     let path = path("abort");

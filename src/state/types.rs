@@ -1327,6 +1327,21 @@ pub struct DevicePrefs {
     pub values: BTreeMap<String, String>,
 }
 
+impl DevicePrefs {
+    fn read_local<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        let mut prefs = Self::default();
+        let mut raw = Value::deserialize(input)?;
+        if let Some(Value::Object(values)) = raw.get_mut("values").map(Value::take) {
+            for (name, value) in values {
+                if let Value::String(text) = value {
+                    prefs.values.insert(name, text);
+                }
+            }
+        }
+        Ok(prefs)
+    }
+}
+
 /// The pre-DID device material minted at login kickoff, before the principal
 /// DID is known (the authorize request needs a `device_id`). Adopted into the
 /// resolved account's entry — or discarded in favour of a returning account's
@@ -1359,14 +1374,14 @@ pub struct RootIndex {
     #[serde(default)]
     pub active_profile_id: Option<String>,
     /// Cross-account UI device preferences (the only shared part).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "DevicePrefs::read_local")]
     pub device_prefs: DevicePrefs,
     /// Pre-DID device material minted at login kickoff; `None` outside an
     /// in-flight interactive sign-in.
     #[serde(default)]
     pub pending_login: Option<PendingLogin>,
     /// Every local profile with a persisted authority-scoped account entry.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::config::read_local_profile_rows")]
     pub known_profiles: Vec<AccountIndexEntry>,
 }
 

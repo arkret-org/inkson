@@ -674,6 +674,35 @@ fn corrupt_account_records_are_retained_without_being_replaced_by_defaults() {
 }
 
 #[test]
+fn incompatible_active_account_can_be_left_without_overwriting_its_checkpoint() {
+    let _scope = crate::secure_key_store::DeviceSeedScopeTestGuard::replace(None);
+    let path = temp_state_path("leave-quarantine");
+    let mut writer = LocalStateStore::with_path(&path);
+    writer.switch_test_account("did:web:bob.example");
+    writer.save_sync_cursor("bob");
+    writer.switch_test_account("did:web:alice.example");
+    let root = account_store::root_key(&writer.effective_account_key());
+    let backend = writer.account_record_backend().unwrap();
+    backend
+        .apply_checked_sync(None, vec![], vec![(root.clone(), b"{}".to_vec())])
+        .unwrap();
+    let original = backend.get_raw_sync(&root).unwrap();
+
+    let mut store = LocalStateStore::with_path(&path);
+    store.load();
+    assert!(store.active_account_quarantined().unwrap());
+    assert!(store.begin_durable_flush().is_err());
+    store.begin_test_pending_login("ak:device:019f0000-0000-7000-8000-000000000001", None);
+    assert!(store.persist_error().is_none());
+    assert!(store.pending_login().is_some());
+    let bob =
+        test_account_context(&arkret_sdk::Did::new("did:web:bob.example".to_owned()).unwrap());
+    store.switch_saved_account(&bob).unwrap();
+    assert_eq!(store.load().sync_cursor.as_deref(), Some("bob"));
+    assert_eq!(backend.get_raw_sync(&root).unwrap(), original);
+}
+
+#[test]
 fn fresh_pending_login_preserves_a_quarantined_anonymous_incarnation() {
     let _scope = crate::secure_key_store::DeviceSeedScopeTestGuard::replace(None);
     let path = temp_state_path("fresh-login-quarantine");

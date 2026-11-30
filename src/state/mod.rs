@@ -1350,15 +1350,17 @@ impl LocalStateStore {
         scopes.extend(account_store::browser::persisted_scopes().await?);
         scopes.sort();
         scopes.dedup();
+        let mut active_result = Ok(());
         for scope in scopes {
             if let Err(error) = account_store::browser::hydrate(&scope).await {
                 if scope == active {
-                    return Err(error);
+                    active_result = Err(error);
+                } else {
+                    tracing::warn!(%error,"inactive account records remain quarantined");
                 }
-                tracing::warn!(%error,"inactive account records remain quarantined");
             }
         }
-        Ok(())
+        active_result
     }
     pub(crate) fn account_records_boot_failed(&self, error: &anyhow::Error) {
         match self.corrupt_account_scopes.lock() {

@@ -19,7 +19,20 @@ pub(super) fn install(
     context: std::rc::Rc<crate::presentation::InksonContext>,
 ) {
     #[cfg(not(target_arch = "wasm32"))]
-    let _ = (scope, context);
+    {
+        let _ = scope;
+        let quarantined = context
+            .state_store
+            .read(|store| store.active_account_quarantined());
+        let status = if matches!(quarantined, Ok(false)) {
+            super::SecureStoreBootstrap::Ready
+        } else {
+            super::SecureStoreBootstrap::AccountRestoreFailed
+        };
+        context
+            .secure_store_bootstrap
+            .revise(|state| *state = status);
+    }
     #[cfg(target_arch = "wasm32")]
     let (
         config_store,
