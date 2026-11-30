@@ -233,9 +233,6 @@ pub(super) fn shell(scope: &Scope, context: Rc<InksonContext>) -> View {
                 KeyboardCommand::Help => keyboard_ui.shortcut_open.revise(|value| *value = !*value),
                 KeyboardCommand::Dismiss => {
                     keyboard_ui.search_open.revise(|value| *value = false);
-                    keyboard_ui
-                        .notifications_open
-                        .revise(|value| *value = false);
                 }
                 _ => {}
             }
@@ -283,11 +280,6 @@ pub(super) fn shell(scope: &Scope, context: Rc<InksonContext>) -> View {
                             }
                         })).semantics(scope.bond({let context=context.clone();move || Some(Box::new(glory::render::Semantics { hidden: super::sidebar::workspace_list_kind(&context.route.get()).is_some() && !context.workspace_navigation.pane_visible(true), ..Default::default() }))})).fill(vec![outer_header,content])),
                     ]),
-            ),
-            super::notifications_drawer::notifications_drawer(
-                scope,
-                context.clone(),
-                ui.notifications_open,
             ),
             crate::components::shortcut_help_overlay(scope, context.clone(), ui.shortcut_open),
             crate::views::realm_admin::invite_dialog(scope, context.clone(), ui.invite_realm),
@@ -1139,55 +1131,6 @@ mod tests {
                 assert_eq!(class_nodes("rail-shortcuts").len(), 1, "{route:?}");
                 assert!(class_nodes("theme-toggle-button").is_empty(), "{route:?}");
             }
-        }
-    }
-
-    #[test]
-    fn rail_notification_badge_follows_the_unread_projection() {
-        let (app, context, _directory) = crate::views::settings::restored_surface_tests::harness();
-        let ui = ShellState::new(app.scope(), &context);
-        app.mount(super::super::sidebar::sidebar(
-            app.scope(),
-            context.clone(),
-            ui,
-        ))
-        .unwrap();
-        let badge_count = || {
-            let tree = app.tree();
-            let mut pending = tree.roots().to_vec();
-            let mut count = 0;
-            while let Some(id) = pending.pop() {
-                let node = tree.node(id).unwrap();
-                count += usize::from(
-                    node.descriptor
-                        .view()
-                        .classes
-                        .iter()
-                        .any(|class| class == "rail-notifications-badge"),
-                );
-                pending.extend(node.children.iter().copied());
-            }
-            count
-        };
-        assert_eq!(badge_count(), 0);
-        let notification = crate::state::projection::notifications::test_event_notification(
-            1,
-            arkret_sdk::NotificationKind::Message,
-            "ak:realm:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-",
-            None,
-            serde_json::json!({}),
-        );
-        for expected in [1, 0, 1, 0] {
-            context.state_store.write(|store| {
-                store.save_notification_projection(if expected == 1 {
-                    vec![notification.clone()]
-                } else {
-                    Vec::new()
-                });
-            });
-            context.state_revision.revise(|revision| *revision += 1);
-            app.flush().unwrap();
-            assert_eq!(badge_count(), expected);
         }
     }
 

@@ -5,7 +5,6 @@ use std::rc::Rc;
 use glory::prelude::*;
 
 pub(super) struct ShellState {
-    pub notifications_open: Cage<bool>,
     pub shortcut_open: Cage<bool>,
     pub search_open: Cage<bool>,
     pub search_query: Cage<String>,
@@ -32,7 +31,6 @@ pub(super) struct ShellState {
 impl ShellState {
     pub fn new(scope: &Scope, context: &crate::presentation::InksonContext) -> Rc<Self> {
         Rc::new(Self {
-            notifications_open: scope.cage(false),
             shortcut_open: scope.cage(false),
             search_open: scope.cage(false),
             search_query: scope.cage(String::new()),

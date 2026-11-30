@@ -21,31 +21,6 @@ pub(super) fn pinned_realm_ids_from_store(store: &LocalStateStore) -> BTreeSet<S
         .collect()
 }
 
-pub(super) fn unread_notification_count(snapshot: &ClientLocalState) -> usize {
-    snapshot
-        .notification_projection
-        .iter()
-        .enumerate()
-        .filter(|(index, value)| {
-            if crate::views::notifications::notification_blocklist_suppressed(value, snapshot) {
-                return false;
-            }
-            let id = value.notification_id();
-            let client_state = snapshot.notification_client_state.get(&id);
-            let (projection_read, projection_archived) =
-                crate::views::notifications::notification_wire_state(value);
-            let archived =
-                projection_archived || client_state.map(|state| state.archived).unwrap_or(false);
-            let read = projection_read
-                || client_state.map(|state| state.read).unwrap_or(false)
-                || crate::views::notifications::notification_value_read_by_cursor(
-                    *index, value, snapshot,
-                );
-            !archived && !read
-        })
-        .count()
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct RealmManageRow {
     pub(super) realm_id: String,
@@ -758,36 +733,6 @@ pub(super) fn has_page_columns(route: &Route) -> bool {
     )
 }
 
-fn notifications_button(scope: &Scope, context: Rc<InksonContext>, open: Cage<bool>) -> View {
-    let unread = scope.bond({
-        let context = context.clone();
-        move || {
-            let _ = context.state_revision.get();
-            context
-                .state_store
-                .read(|store| unread_notification_count(&store.load()) > 0)
-        }
-    });
-    let label = context.translated(scope, "nav.notifications");
-    Box::new(
-        sapid::button()
-            .unstyled()
-            .class("rail-link rail-notifications")
-            .name(label)
-            .fill((
-                crate::components::icons::rail_icon("bell"),
-                text().class("rail-label").content(label),
-                reactive_distinct(unread, |_, unread| {
-                    if unread {
-                        Box::new(text().class("rail-notifications-badge").content(""))
-                    } else {
-                        empty()
-                    }
-                }),
-            ))
-            .on_press(move || open.revise(|value| *value = !*value)),
-    )
-}
 pub(super) fn sidebar(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> View {
     let home_context = context.clone();
     let label = context.translated(scope, "app.brand.home");
@@ -845,7 +790,6 @@ pub(super) fn sidebar(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
                             ))
                             .on_press(move || shortcuts.revise(|value| *value = !*value)),
                     ),
-                    notifications_button(scope, context.clone(), ui.notifications_open),
                 ],
             ));
         }

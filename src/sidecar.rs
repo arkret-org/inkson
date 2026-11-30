@@ -471,6 +471,7 @@ pub(crate) enum SidecarDisclosureSurface {
     Unread,
     #[cfg(test)]
     Watch,
+    #[cfg(test)]
     Notification,
     #[cfg(test)]
     PublicExport,

@@ -1,3 +1,5 @@
+mod notification_summary;
+
 use std::rc::Rc;
 
 use arkret_sdk::contact_operations::ContactScope;
@@ -205,33 +207,6 @@ fn frontier_card(scope: &Scope, context: &InksonContext) -> View {
     )
 }
 
-fn notifications_open(scope: &Scope, context: Rc<InksonContext>) -> View {
-    let label = context.translated(scope, "dashboard.notifications_open");
-    let make_link = move || {
-        let context = context.clone();
-        crate::presentation::widgets::internal_link()
-            .class("btn icon sm ghost ml-auto pinned-notifications-open")
-            .target(Route::Notifications.to_string())
-            .name(label)
-            .fill(crate::components::ui_icon("inbox"))
-            .on(glory::render::EventKind::Activate, move |_| {
-                context.navigate(Route::Notifications)
-            })
-    };
-    #[cfg(target_arch = "wasm32")]
-    {
-        Box::new(
-            sapid::tooltip("dashboard-notifications-hint")
-                .label(label)
-                .text(label)
-                .target(move |target| target.link(make_link())),
-        )
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        Box::new(make_link())
-    }
-}
 fn dashboard_health(
     scope: &Scope,
     context: Rc<InksonContext>,
@@ -598,20 +573,11 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, _route: Route) -> View {
             nav_view(
                 ctx.clone(),
                 route,
-                &format!(
-                    "metric {}",
-                    if class == "dashboard-unread-notifications" {
-                        ""
-                    } else {
-                        class
-                    }
-                ),
+                &format!("metric {class}"),
                 vec![
                     paragraph("lbl", label),
                     paragraph(
-                        if class == "dashboard-unread-notifications" {
-                            "val dashboard-unread-notifications"
-                        } else if class == "dashboard-contacts-card" {
+                        if class == "dashboard-contacts-card" {
                             "val dashboard-contacts-count"
                         } else {
                             "val"
@@ -623,16 +589,20 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, _route: Route) -> View {
             )
         };
         let mut metrics = vec![
-            metric(
-                Route::Notifications,
-                tr("dashboard.notifications_label"),
-                unread.to_string(),
-                tr(if session {
-                    "dashboard.notifications_delta_unread"
-                } else {
-                    "dashboard.notifications_delta_signin"
-                }),
-                "dashboard-unread-notifications",
+            stack(
+                "metric",
+                vec![
+                    paragraph("lbl", tr("dashboard.notifications_label")),
+                    paragraph("val dashboard-unread-notifications", unread.to_string()),
+                    paragraph(
+                        "delta",
+                        tr(if session {
+                            "dashboard.notifications_delta_unread"
+                        } else {
+                            "dashboard.notifications_delta_signin"
+                        }),
+                    ),
+                ],
             ),
             metric(
                 Route::Directory,
@@ -809,11 +779,9 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, _route: Route) -> View {
                 let Some(identity) = notification_source_id(scope, &notice.id) else {
                     return empty();
                 };
-                let navigate = ctx.clone();
                 Box::new(
-                    crate::presentation::widgets::internal_link()
+                    glory::ui::view()
                         .class("m-list-item dashboard-notification-card")
-                        .target(Route::Notifications.to_string())
                         .semantics(Some(Box::new(glory::render::Semantics {
                             described_by: Some(identity.clone()),
                             ..Default::default()
@@ -854,10 +822,7 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, _route: Route) -> View {
                                 "pill muted xs dashboard-notification-kind",
                                 tr(notice.kind_label_key),
                             ),
-                        ])
-                        .on(glory::render::EventKind::Activate, move |_| {
-                            navigate.navigate(Route::Notifications)
-                        }),
+                        ]),
                 )
             })
             .collect::<Vec<_>>();
@@ -871,10 +836,7 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, _route: Route) -> View {
                 vec![
                     line(
                         "row surface-head",
-                        vec![
-                            surface_title(tr("nav.notifications")),
-                            notifications_open(scope, ctx.clone()),
-                        ],
+                        vec![surface_title(tr("nav.notifications"))],
                     ),
                     stack("stack-sm dashboard-notification-list", notice_rows),
                 ],
@@ -982,9 +944,8 @@ fn contact_summary_delta(summary: &DashboardContactsSummary) -> String {
     )
 }
 
-// Shared with the notifications model; this dashboard does not hydrate or
-// apply the feed's separate delivery filters.
-use crate::views::notifications::{
+// Dashboard summaries display the durable projection without a separate feed.
+use notification_summary::{
     notification_body, notification_body_translation, notification_title, notification_title_is_key,
 };
 

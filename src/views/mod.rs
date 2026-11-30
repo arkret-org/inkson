@@ -12,7 +12,6 @@
 // | kanban             | desktop/board.html, mobile/board  | overview/current-model §4, models/views §6             | ak.strand.move, ak.strand.reorder, ak.space.update (board/list container)|
 // | chat               | desktop/discussion.html           | models/object-model-standard §5, current-model §3      | ak.strand.tracks.update (unified), ak.message.*                      |
 // | directory          | desktop/directory.html            | discovery/discovery-directory                          | (read-only); writes via ak.realm.discovery state event              |
-// | notifications      | desktop/inbox.html, mobile/inbox  | discovery/push-notifications, discovery/read-receipts §6 | (projection only — derived from ak.read_cursor.advance / ak.receipt.read / @-mention) |
 // | realm_admin        | desktop/realm-admin.html          | authz/capabilities, governance/content-moderation, sync/federation | ak.policy.{rule,action,set}, ak.capability.{grant,revoke}, ak.realm.owner.transfer, ak.realm.authority.reset |
 // | settings           | desktop/settings.html             | identity/account-lifecycle, authz/capabilities §10.4                                   | ak.profile.update, ak.account.status, ak.capability.relinquish (subject-only, settings/capabilities) |
 // | setup              | (Realm bootstrap helper page)     | overview/architecture                                  | (Realm bootstrap)                                                  |
@@ -58,7 +57,6 @@ pub mod message_streams;
 pub(crate) mod metadata;
 /// Admin-scope moderation decision/lift workbench.
 pub mod moderation;
-pub mod notifications;
 pub mod onboarding;
 /// Actor-private holder-quarantine review surface, split by `surface_kind`.
 pub mod quarantine;
@@ -100,14 +98,6 @@ pub enum AppView {
     /// Applets host (`/applets`). Own view variant for the same 1:1 reason;
     /// gated behind the `experimental-applets` feature at render time.
     Applets,
-    /// Notifications. Per `models/overview.md` (object table: `ak:notification:`
-    /// is an inbox projection), `notification` is a *derived* projection — NOT a
-    /// canonical wire object.
-    /// The only canonical events feeding this view are `ak.read_cursor.advance`,
-    /// `ak.receipt.read`, `@-mention` extractions, plus capability/grant
-    /// approval requests. Writes here MUST land on those canonical kinds, not
-    /// on a synthetic `ak.notification.*` event.
-    Notifications,
     /// Recovery — Recovery Key (24 words) + restore-from-backup, with Social
     /// Recovery behind an Advanced fold (claude-design `desktop/recovery.html`,
     /// crypto-media/device-lifecycle.md §10-§13 — secret storage / key backup / recovery)

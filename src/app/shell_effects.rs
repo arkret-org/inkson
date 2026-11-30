@@ -260,7 +260,7 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
         let _ = revision.get();
         let store = sound_store.read(|store| {
             (
-                unread_notification_count(&store.load()),
+                crate::notification_sound::unread_notification_count(&store.load()),
                 crate::notification_sound::notification_sound_enabled(store),
             )
         });

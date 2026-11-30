@@ -137,7 +137,6 @@ pub(super) fn route_label_key(route: &Route) -> &'static str {
         | Route::KanbanBoard { .. }
         | Route::KanbanBoardTask { .. }
         | Route::KanbanTask { .. } => "route.board",
-        Route::Notifications => "route.notifications",
         Route::Call { .. } => "route.call",
         Route::Recovery => "route.recovery",
         Route::SettingsDevices => "settings.section.devices",

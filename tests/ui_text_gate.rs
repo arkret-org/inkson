@@ -481,7 +481,6 @@ fn native_route_entrypoints_remain_covered() {
         "chat",
         "call",
         "applets",
-        "notifications",
         "onboarding",
         "quarantine",
         "global_search",

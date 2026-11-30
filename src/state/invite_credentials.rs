@@ -45,7 +45,8 @@ fn stored_invite_credential(entry: &InviteDeliveryEntry) -> StoredInviteCredenti
 /// The complete cell must decode and validate as the canonical SDK wire type.
 /// Malformed cells carry no credential anyone could rely on, so they fail
 /// closed instead of being partially trusted.
-pub(crate) fn invite_delivery_entries_from_cell(
+#[cfg(test)]
+fn invite_delivery_entries_from_cell(
     content: &Value,
 ) -> Vec<(String, StoredInviteCredential)> {
     let Some(delivery) = validated_invite_delivery(content) else {

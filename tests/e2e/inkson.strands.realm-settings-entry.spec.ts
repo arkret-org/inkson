@@ -22,7 +22,7 @@ test('Realm Settings navigation stays available without a successful write permi
   expect((await page.pageErrors()).map(error => error.message)).toEqual([]);
 });
 
-test('Logo hints clear workspace headers and notifications in tall and short windows', async ({ page }, info) => {
+test('Logo hints clear workspace headers in tall and short windows', async ({ page }, info) => {
   await openKanban(page);
   await page.locator('.rail-brand').click();
   await page.emulateMedia({ colorScheme: 'dark' });
@@ -56,10 +56,5 @@ test('Logo hints clear workspace headers and notifications in tall and short win
     await checkHint();
     await page.screenshot({ path: info.outputPath(`logo-hint-${height}.png`) });
   }
-  await page.locator('.rail-notifications').click();
-  await expect(page.locator('.notifications-drawer-panel')).toBeVisible();
-  await checkHint();
-  await page.screenshot({ path: info.outputPath('logo-hint-over-notifications.png') });
-  await page.locator('.notifications-drawer-panel').getByRole('button', { name: 'Close', exact: true }).click();
   expect((await page.pageErrors()).map(error => error.message)).toEqual([]);
 });

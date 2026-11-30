@@ -471,7 +471,8 @@ impl LocalStateStore {
         self.install_notification_inbox_event(authority, event, false)
     }
 
-    pub(crate) fn apply_confirmed_notification_inbox_delete(
+    #[cfg(test)]
+    fn apply_confirmed_notification_inbox_delete(
         &mut self,
         authority: &arkret_sdk::AccountId,
         event: &Event,

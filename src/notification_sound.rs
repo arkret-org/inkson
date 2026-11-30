@@ -1,3 +1,6 @@
+mod projection;
+pub(crate) use projection::unread_notification_count;
+
 use crate::state::LocalStateStore;
 
 pub const NOTIFICATION_SOUND_ENABLED_KEY: &str = "notification.sound.enabled.v1";

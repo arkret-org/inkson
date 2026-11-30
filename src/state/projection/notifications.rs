@@ -15,6 +15,7 @@ use arkret_sdk::sync::{
 };
 use arkret_sdk::{MembershipState, Notification, NotificationKind, RealmId};
 use serde::Deserialize;
+#[cfg(test)]
 use serde_json::Value;
 
 use crate::state::{StoredInviteNotification, StoredNotification};
@@ -44,9 +45,8 @@ struct MemberRosterView {
 /// about" — it includes discoverable previews and Realms this actor was only
 /// invited or knocked into. Treating that set as membership is what once
 /// deleted a pending invite notification before it could be folded. So the
-/// distinction is carried by a type: the only ways to obtain this value are the
-/// two constructors below, both of which read a typed `MemberRosterEntry`, and
-/// neither of which will infer authorization from a projection merely existing.
+/// distinction is carried by a type constructed from a typed member roster,
+/// without inferring authorization from a projection merely existing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct JoinedRealmIds(BTreeSet<String>);
 
@@ -68,52 +68,6 @@ impl JoinedRealmIds {
                 .map(|(realm_id, _)| realm_id.as_str().to_owned())
                 .collect(),
         )
-    }
-
-    /// From locally stored Realm projections.
-    ///
-    /// Each roster member is deserialized into the SDK's `MemberRosterEntry`
-    /// before it is judged; an entry that fails to parse leaves the Realm out of
-    /// the joined set, so an unreadable roster keeps an invite visible rather
-    /// than silently claiming an authorization it cannot prove.
-    pub(crate) fn from_local_projections(
-        projections: &impl crate::state::account_items::ReadMap<Value>,
-        actor: Option<&arkret_sdk::ActorId>,
-    ) -> Self {
-        let Some(actor) = actor else {
-            return Self::default();
-        };
-        Self(
-            projections
-                .iter()
-                .filter(|(_, projection)| {
-                    projection
-                        .get("member_roster_entries")
-                        .and_then(Value::as_array)
-                        .is_some_and(|members| {
-                            members.iter().any(|member| {
-                                serde_json::from_value::<MemberRosterEntry>(member.clone())
-                                    .is_ok_and(|member| {
-                                        member.actor_id == *actor
-                                            && member.membership == MembershipState::Join
-                                    })
-                            })
-                        })
-                })
-                .map(|(realm_id, _)| realm_id.clone())
-                .collect(),
-        )
-    }
-
-    /// Record a Realm this actor has just joined.
-    ///
-    /// The accepted join transition is itself membership evidence, so an invite
-    /// for that Realm must disappear immediately rather than waiting for the
-    /// next roster snapshot to catch up.
-    #[cfg(test)]
-    pub(crate) fn joined_now(mut self, realm_id: String) -> Self {
-        self.0.insert(realm_id);
-        self
     }
 
     pub(crate) fn contains(&self, realm_id: &str) -> bool {
@@ -314,12 +268,6 @@ pub(crate) fn raw_notifications_from_sources(
         &JoinedRealmIds::default(),
     );
     projection
-}
-
-pub(crate) fn invite_notification_target_for_dedupe(value: &StoredNotification) -> Option<String> {
-    value
-        .invite()
-        .map(|invite| invite.realm_id.as_str().to_owned())
 }
 
 /// i18n key for the default notification title.

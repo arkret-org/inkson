@@ -662,8 +662,6 @@ pub fn chinese_translations() -> TranslationDict {
     );
 
     // F-NOTIF-VLIST-1: pagination button copy synced with the en dict.
-    dict.set("notifications.showing", "已显示");
-    dict.set("notifications.load_more", "加载更多");
     dict.set("directory.load_more_realms", "加载更多 Realm");
 
     dict.set("command_palette.title", "命令面板");
@@ -1829,104 +1827,7 @@ pub fn chinese_translations() -> TranslationDict {
     );
     dict.set("chat.empty.create_button", "创建 Strand");
 
-    // Notifications panel
-    dict.set("notifications.no_account", "当前账号信息不可用。");
-    dict.set("notifications.panel_label", "通知");
-    dict.set("notifications.grouping_label", "通知分组");
-    dict.set("notifications.open_chat", "打开聊天");
-    dict.set("notifications.tooltip.mark_read", "标为已读");
-    dict.set("notifications.tooltip.mark_unread", "标为未读");
-    dict.set("notifications.tooltip.archive", "归档");
-    dict.set("notifications.tooltip.restore", "撤销归档");
-    dict.set("notifications.feedback.restoring", "正在恢复通知…");
-    dict.set("notifications.feedback.restored", "已恢复通知");
-    dict.set(
-        "notifications.feedback.restore_failed",
-        "恢复通知失败，可重试：{error}",
-    );
-    dict.set("notifications.tooltip.mute_realm", "静音此 Realm");
-    dict.set(
-        "notifications.feedback.refresh_failed",
-        "刷新通知失败：{error}",
-    );
-    dict.set(
-        "notifications.feedback.all_cursor_failed",
-        "已在本机将所有已加载通知标为已读，但创建阅读游标失败：{error}",
-    );
-    dict.set(
-        "notifications.feedback.all_read_local",
-        "已在本机将所有已加载通知标为已读。",
-    );
-    dict.set(
-        "notifications.feedback.all_read_syncing",
-        "已将所有已加载通知标为已读，正在同步 {count} 个阅读游标……",
-    );
-    dict.set(
-        "notifications.feedback.all_read_synced",
-        "已将所有已加载通知标为已读，并同步 {count} 个阅读游标。",
-    );
-    dict.set(
-        "notifications.feedback.all_projection_failed",
-        "阅读游标已同步，但更新本机视图失败：{error}",
-    );
-    dict.set(
-        "notifications.feedback.all_sync_failed",
-        "已在本机将所有已加载通知标为已读，但同步阅读游标失败：{error}",
-    );
-    dict.set(
-        "notifications.feedback.cursor_failed",
-        "已在本机将通知标为已读，但创建阅读游标失败：{error}",
-    );
-    dict.set(
-        "notifications.feedback.unread_local",
-        "已在本机将通知标为未读。",
-    );
-    dict.set(
-        "notifications.feedback.read_local",
-        "已在本机将通知标为已读。",
-    );
-    dict.set(
-        "notifications.feedback.read_syncing",
-        "已将通知标为已读，正在同步阅读游标……",
-    );
-    dict.set(
-        "notifications.feedback.read_synced",
-        "通知已标为已读并已同步。",
-    );
-    dict.set(
-        "notifications.feedback.projection_failed",
-        "阅读游标已同步，但更新本机视图失败：{error}",
-    );
-    dict.set(
-        "notifications.feedback.sync_failed",
-        "已在本机将通知标为已读，但同步阅读游标失败：{error}",
-    );
-    dict.set(
-        "notifications.feedback.archive_unavailable",
-        "通知已在本机归档，但暂时无法跨设备同步：{error}",
-    );
-    dict.set(
-        "notifications.feedback.archived",
-        "通知已在你的所有设备上归档。",
-    );
-    dict.set(
-        "notifications.feedback.archive_failed",
-        "通知已在本机归档，但跨设备同步失败：{error}",
-    );
-    dict.set(
-        "notifications.feedback.accepting",
-        "正在接受 {realm} 的 Realm 邀请……",
-    );
-    dict.set("notifications.feedback.joined", "已加入 Realm {realm}。");
-    dict.set(
-        "notifications.feedback.accept_failed",
-        "接受邀请失败：{error}",
-    );
-    dict.set("notifications.feedback.muted", "已静音 {realm} 的通知。");
-    dict.set(
-        "notifications.feedback.queued",
-        "已将“{title}”的操作加入队列。",
-    );
+    // Notification preview text
     dict.set("contacts.state.expired", "已过期");
     dict.set("notifications.runtime_approval.title", "Agent 运行授权审批");
     dict.set(
@@ -1935,64 +1836,6 @@ pub fn chinese_translations() -> TranslationDict {
     );
     dict.set("notifications.default_body", "通知");
     dict.set("notifications.invite_body", "你收到了加入 {realm} 的邀请。");
-    dict.set("notifications.scope.realm", "Realm");
-    dict.set("notifications.scope.space", "空间");
-    dict.set("notifications.feed_title", "通知流");
-    dict.set(
-        "notifications.invite_preview.loading",
-        "正在加载 Realm 预览…",
-    );
-    dict.set(
-        "notifications.invite_preview.restricted",
-        "该 Realm 未向你开放预览。你仍可以接受或忽略此邀请。",
-    );
-    dict.set(
-        "notifications.invite_preview.awaiting_delivery",
-        "邀请详情仍在同步到此设备。",
-    );
-    dict.set(
-        "notifications.invite_preview.unavailable",
-        "暂时无法获取 Realm 预览。",
-    );
-    dict.set("notifications.invite_preview.retry", "重试预览");
-    dict.set(
-        "notifications.invite_preview.join_rule.public",
-        "任何人可加入",
-    );
-    dict.set("notifications.invite_preview.join_rule.invite", "仅限邀请");
-    dict.set("notifications.invite_preview.join_rule.knock", "申请加入");
-    dict.set(
-        "notifications.invite_preview.join_rule.restricted",
-        "受限成员",
-    );
-    dict.set(
-        "notifications.invite_preview.join_rule.knock_restricted",
-        "受限或申请加入",
-    );
-    dict.set(
-        "notifications.invite_preview.join_rule.closed",
-        "不接受新成员",
-    );
-    dict.set(
-        "notifications.invite_preview.history.since_join",
-        "新成员从加入时起可见历史",
-    );
-    dict.set(
-        "notifications.invite_preview.history.all_history",
-        "成员可见全部历史",
-    );
-    dict.set("notifications.view.latest", "最新");
-    dict.set("notifications.view.realm", "Realm");
-    dict.set("notifications.view.type", "类型");
-    dict.set("notifications.tooltip.settings", "通知设置");
-    dict.set("notifications.tooltip.mark_all_read", "全部标为已读");
-    dict.set("notifications.tooltip.show_archived", "显示已归档");
-    dict.set("notifications.tooltip.hide_archived", "隐藏已归档");
-    dict.set("notifications.tooltip.refresh", "刷新通知");
-    dict.set(
-        "notifications.filtered_body",
-        "已加载的通知全部被归档、类型或 Realm 静音规则过滤掉了。",
-    );
     // Default titles / actions per notification kind (keys resolved via tr()).
     dict.set("notifications.default_title.invite", "Realm 邀请");
     dict.set("notifications.default_title.reaction", "新表情回应");
@@ -2000,21 +1843,7 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("notifications.default_title.assignment", "分配给你的任务");
     dict.set("notifications.default_title.schedule", "日程已更新");
     dict.set("notifications.default_title.message", "新消息");
-    dict.set("notifications.default_action.accept", "接受");
-    dict.set("notifications.default_action.view", "查看");
     // Watch-level suppression hints (T4.4).
-    dict.set(
-        "notifications.watch_hint.not_mentioned",
-        "你不会收到这个讨论的通知 — 可修改关注级别",
-    );
-    dict.set(
-        "notifications.watch_hint.not_participating",
-        "你只会收到已参与话题的通知 — 可修改关注级别",
-    );
-    dict.set(
-        "notifications.watch_hint.limited",
-        "这个讨论的通知受关注级别限制",
-    );
     // Dashboard projection collection labels (keys resolved via tr()).
     dict.set("dashboard.node_kind.realm", "Realm");
     dict.set("dashboard.node_kind.space", "Space");
@@ -2851,7 +2680,6 @@ fn add_contacts_keys_zh(dict: &mut TranslationDict) {
         "contacts.lineage_unavailable",
         "验证联系人关系后才能执行此操作。",
     );
-    dict.set("dashboard.notifications_open", "打开通知");
     // ── ContactsPanel ─────────────────────────────────────────────────
     dict.set("contacts.title", "联系人");
     dict.set("contacts.add_button", "添加联系人");
@@ -2903,7 +2731,6 @@ fn add_contacts_keys_zh(dict: &mut TranslationDict) {
 
     // ── ContactRow ────────────────────────────────────────────────────
     dict.set("contacts.state.pending_incoming", "等待你处理");
-    dict.set("notifications.contact_request.title", "新的联系人请求");
     dict.set("contacts.state.pending_outgoing", "等待对方接受");
     dict.set("contacts.state.accepted", "已是联系人");
     dict.set("contacts.state.rejected", "已拒绝");
@@ -4224,9 +4051,6 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("search.time_unknown", "时间未提供");
     dict.set("search.empty_body", "正文为空");
     dict.set("search.metadata_only", "仅有元数据，当前没有可显示的正文");
-    dict.set("notifications.priority.action", "需要我处理");
-    dict.set("notifications.priority.mention", "提及我");
-    dict.set("notifications.priority.other", "其他通知");
 
     dict.set("common.loading", "加载中…");
     dict.set("call.control.mute", "静音");

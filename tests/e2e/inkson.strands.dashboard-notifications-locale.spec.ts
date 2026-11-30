@@ -47,31 +47,6 @@ test("invite preview dashboard notification defaults follow the active language"
   const writes = notificationWrites(page);
   await refreshServer(page);
   await dismissBlockingRecoveryModal(page);
-  // Recover the actual holder-private delivery through the drawer's normal
-  // authenticated GET before inspecting the same durable projection on Home.
-  await page.locator(".navigation-rail .rail-notifications").click();
-  const drawer = byClass(page, "notifications-drawer-layer");
-  await expect(drawer).toBeVisible();
-  const group = drawer.getByRole("radiogroup", { name: "Notification grouping" });
-  const latest = group.getByRole("radio", { name: "Latest" });
-  const byRealm = group.getByRole("radio", { name: "Realm" });
-  const byType = group.getByRole("radio", { name: "Type" });
-  await expect(latest).toBeChecked();
-  await latest.focus();
-  await latest.press("ArrowRight");
-  await expect(byRealm).toBeChecked();
-  await expect(byRealm).toBeFocused();
-  await byRealm.press("ArrowRight");
-  await expect(byType).toBeChecked();
-  await byType.press("ArrowRight");
-  await expect(latest).toBeChecked();
-  const recoveredInvite = byClass(page, "notification-item").filter({
-    has: byClass(page, "invite-preview"),
-  });
-  await expect(recoveredInvite).toBeVisible();
-  await expect(byClass(recoveredInvite, "invite-preview-disclosed")).toBeVisible();
-  await page.locator(".notifications-drawer-actions").getByRole("button", { name: "Close", exact: true }).click();
-  await expect(byClass(page, "notifications-drawer-layer")).toBeHidden();
   await openHome(page);
   const invitation = byClass(page, "dashboard-notification-card").filter({ has: byClass(page, "dashboard-notification-source-kind").filter({ hasText: /^invite$/ }) });
   await expect(invitation).toHaveCount(1);
@@ -95,12 +70,7 @@ test("invite preview dashboard notification defaults follow the active language"
       language === "zh" ? `你收到了加入 ${realmLabel} 的邀请。` : originalBody,
     );
     await expect(byClass(page, "dashboard-unread-notifications")).toHaveText(originalUnreadCount);
-    const open = byClass(page, "pinned-notifications-open");
-    const expectedOpen = language === "zh" ? "打开通知" : "Open notifications";
-    await expect(open).toHaveAttribute("aria-label", expectedOpen);
-    await open.hover();
-    await expect(page.getByRole("tooltip").filter({ hasText: expectedOpen })).toBeVisible();
-    await page.mouse.move(0, 0);
+    await expect(page.locator(".pinned-notifications-open, a[href='/notifications']")).toHaveCount(0);
     await expect(byClass(page, "pinned-notifications").locator(".surface-head > .dashboard-section-title")).toHaveText(
       language === "zh" ? "通知" : "Notifications",
     );
@@ -131,6 +101,7 @@ test("dashboard notification previews stay literal across language changes", asy
       "Alice sent a message in Demo Realm",
     );
     await expect(byClass(page, "dashboard-unread-notifications")).toHaveText(originalUnreadCount);
+    await expect(page.locator(".pinned-notifications-open, a[href='/notifications']")).toHaveCount(0);
   }
   expect(writes).toEqual([]);
 });

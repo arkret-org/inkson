@@ -38,7 +38,8 @@ test("short desktop windows keep the rail tools and account fully visible", asyn
   const rail = byClass(page, "navigation-rail");
   for (const height of [720, 460, 400, 320]) {
     await page.setViewportSize({ width: 1100, height });
-    for (const control of ["command-palette-trigger", "rail-shortcuts", "rail-notifications", "rail-settings", "rail-account"]) {
+    await expect(page.locator(".rail-notifications, .notifications-drawer-layer, a[href='/notifications']")).toHaveCount(0);
+    for (const control of ["command-palette-trigger", "rail-shortcuts", "rail-settings", "rail-account"]) {
       const target = byClass(rail, control);
       await expect(target).toBeInViewport({ ratio: 1 });
       const box = (await target.boundingBox())!;

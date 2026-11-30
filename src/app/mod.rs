@@ -53,7 +53,6 @@ pub(crate) use handles::*;
 mod manage_pages;
 mod mls_recovery_effects;
 mod mls_runtime_effects;
-mod notifications_drawer;
 mod realm_members_drawer;
 mod projection_adapter;
 mod recovery_effects;

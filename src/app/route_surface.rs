@@ -194,9 +194,6 @@ pub(super) fn surface(
         Route::ChatThread { .. } | Route::Chat { .. } | Route::DirectConversation { .. } => {
             crate::views::chat::page(scope, context.clone(), route.clone())
         }
-        Route::Notifications => {
-            crate::views::notifications::page(scope, context.clone(), route.clone())
-        }
         Route::Call { .. } => crate::views::call::page(scope, context.clone(), route.clone()),
         Route::Quarantine => crate::views::quarantine::page(scope, context.clone(), route.clone()),
         Route::Applets => {

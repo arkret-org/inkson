@@ -92,7 +92,7 @@ test('one theme selector follows system appearance and translates in place on na
   const notifications = page.locator('.rail-notifications');
   await expect(shortcuts).toBeHidden();
   await expect(search).toBeHidden();
-  await expect(notifications).toBeHidden();
+  await expect(notifications).toHaveCount(0);
   await expect(page.locator('.topbar .theme-switcher, .theme-toggle-button')).toHaveCount(0);
   await expect(page.locator('.topbar-context-title')).toBeVisible();
   await expect.poll(async () => (await page.locator('.topbar-context-title').boundingBox())?.width ?? 0).toBeGreaterThan(40);
@@ -108,7 +108,7 @@ test('one theme selector follows system appearance and translates in place on na
   await page.setViewportSize({ width: 860, height: 720 });
   await expect(search).toBeHidden();
   await expect(shortcuts).toBeHidden();
-  await expect(notifications).toBeHidden();
+  await expect(notifications).toHaveCount(0);
 });
 
 test('agent loading, failure and first-use states expose only the appropriate next action', async ({ page }, info) => {

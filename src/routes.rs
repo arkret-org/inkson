@@ -106,7 +106,6 @@ pub enum Route {
         task_id: String,
         tab: String,
     },
-    Notifications,
     NotificationsSettings,
 
     /// Live call surface. Optional query parameters deep-link an in-progress
@@ -293,7 +292,6 @@ impl std::fmt::Display for Route {
                 ),
                 vec![("tab", tab.as_str())],
             ),
-            Self::Notifications => ("/notifications".to_owned(), vec![]),
             Self::NotificationsSettings => ("/notifications/settings".to_owned(), vec![]),
             Self::Call {
                 call_id,
@@ -417,7 +415,6 @@ impl std::str::FromStr for Route {
             ["audit"] => Ok(Self::Audit),
             ["developer"] => Ok(Self::Developer),
             ["kanban"] => Ok(Self::Kanban),
-            ["notifications"] => Ok(Self::Notifications),
             ["call"] => Ok(Self::Call {
                 call_id: query.get("call_id").cloned().unwrap_or_default(),
                 peer: query.get("peer").cloned().unwrap_or_default(),
@@ -472,7 +469,6 @@ impl Route {
             | Route::KanbanBoard { .. }
             | Route::KanbanBoardTask { .. }
             | Route::KanbanTask { .. } => AppView::Kanban,
-            Route::Notifications => AppView::Notifications,
             Route::Onboarding => AppView::Onboarding,
             Route::Quarantine => AppView::Quarantine,
             Route::Search => AppView::Search,
@@ -556,7 +552,6 @@ impl From<AppView> for Route {
                 incoming: String::new(),
             },
             AppView::Applets => Route::Applets,
-            AppView::Notifications => Route::Notifications,
             AppView::Recovery => Route::Recovery,
             AppView::Onboarding => Route::Onboarding,
             AppView::Quarantine => Route::Quarantine,
@@ -654,7 +649,6 @@ mod tests {
             },
             Route::Applets,
             Route::Kanban,
-            Route::Notifications,
             Route::Recovery,
             Route::Onboarding,
             Route::Quarantine,

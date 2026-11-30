@@ -1053,12 +1053,6 @@
 .navigation-rail .rail-primary { display: contents; }
 .navigation-rail .rail-tools { display: flex; flex-direction: column; gap: inherit; margin-block-start: auto; }
 .rail-tools .rail-link { position: relative; padding: 0; border: 0; background: transparent; cursor: pointer; }
-.workspace-shell:has(> .notifications-drawer-layer) .rail-notifications { background: var(--accent-soft); color: var(--accent-ink); }
-.rail-notifications-badge {
-  position: absolute; inset-block-start: 6px; inset-inline-end: 6px;
-  width: 8px; height: 8px; border-radius: 50%; background: var(--info);
-  box-shadow: 0 0 0 2px var(--nav-bg); pointer-events: none;
-}
 @media (min-width: 861px) and (max-height: 580px) {
   .workspace-shell > .navigation-rail { overflow-y: auto; scrollbar-width: thin; gap: 2px; }
   .navigation-rail .rail-primary {

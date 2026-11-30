@@ -1077,9 +1077,6 @@ pub fn english_translations() -> TranslationDict {
         "Use the recipient's personal invitation link or a complete invitation address (JSON).",
     );
 
-    // F-NOTIF-VLIST-1: client-side paging UI.
-    dict.set("notifications.showing", "Showing");
-    dict.set("notifications.load_more", "Load more");
     dict.set("directory.load_more_realms", "Load More Realms");
 
     dict.set("command_palette.title", "Command palette");
@@ -1939,113 +1936,7 @@ pub fn english_translations() -> TranslationDict {
     );
     dict.set("chat.empty.create_button", "Create Strand");
 
-    // Notifications panel (group tabs + toolbar tooltips)
-    dict.set(
-        "notifications.no_account",
-        "Active account context is unavailable.",
-    );
-    dict.set("notifications.panel_label", "Notifications");
-    dict.set("notifications.grouping_label", "Notification grouping");
-    dict.set("notifications.open_chat", "Open chat");
-    dict.set("notifications.tooltip.mark_read", "Mark read");
-    dict.set("notifications.tooltip.mark_unread", "Mark unread");
-    dict.set("notifications.tooltip.archive", "Archive");
-    dict.set("notifications.tooltip.restore", "Unarchive");
-    dict.set(
-        "notifications.feedback.restoring",
-        "Restoring notification…",
-    );
-    dict.set("notifications.feedback.restored", "Notification restored");
-    dict.set(
-        "notifications.feedback.restore_failed",
-        "Could not restore notification. Retry: {error}",
-    );
-    dict.set("notifications.tooltip.mute_realm", "Mute this realm");
-    dict.set(
-        "notifications.feedback.refresh_failed",
-        "Notification refresh: {error}",
-    );
-    dict.set(
-        "notifications.feedback.all_cursor_failed",
-        "All loaded notifications marked read locally; read cursor creation failed: {error}",
-    );
-    dict.set(
-        "notifications.feedback.all_read_local",
-        "All loaded notifications marked read locally.",
-    );
-    dict.set(
-        "notifications.feedback.all_read_syncing",
-        "All loaded notifications marked read; syncing {count} read cursor(s)...",
-    );
-    dict.set(
-        "notifications.feedback.all_read_synced",
-        "All loaded notifications marked read; synced {count} read cursor(s).",
-    );
-    dict.set(
-        "notifications.feedback.all_projection_failed",
-        "Read cursors synced but local projection update failed: {error}",
-    );
-    dict.set(
-        "notifications.feedback.all_sync_failed",
-        "All loaded notifications marked read locally; read cursor sync failed: {error}",
-    );
-    dict.set(
-        "notifications.feedback.cursor_failed",
-        "Notification marked read locally; read cursor creation failed: {error}",
-    );
-    dict.set(
-        "notifications.feedback.unread_local",
-        "Notification marked unread locally.",
-    );
-    dict.set(
-        "notifications.feedback.read_local",
-        "Notification marked read locally.",
-    );
-    dict.set(
-        "notifications.feedback.read_syncing",
-        "Notification marked read; syncing read cursor...",
-    );
-    dict.set(
-        "notifications.feedback.read_synced",
-        "Notification marked read and synced.",
-    );
-    dict.set(
-        "notifications.feedback.projection_failed",
-        "Read cursor synced but local projection update failed: {error}",
-    );
-    dict.set(
-        "notifications.feedback.sync_failed",
-        "Notification marked read locally; read cursor sync failed: {error}",
-    );
-    dict.set(
-        "notifications.feedback.archive_unavailable",
-        "Notification archived locally; cross-device sync unavailable: {error}",
-    );
-    dict.set(
-        "notifications.feedback.archived",
-        "Notification archived on all your devices.",
-    );
-    dict.set(
-        "notifications.feedback.archive_failed",
-        "Notification archived locally; cross-device sync failed: {error}",
-    );
-    dict.set(
-        "notifications.feedback.accepting",
-        "Accepting Realm invite for {realm}...",
-    );
-    dict.set("notifications.feedback.joined", "Joined Realm {realm}.");
-    dict.set(
-        "notifications.feedback.accept_failed",
-        "Accept invite failed: {error}",
-    );
-    dict.set(
-        "notifications.feedback.muted",
-        "Muted notifications for {realm}.",
-    );
-    dict.set(
-        "notifications.feedback.queued",
-        "Action queued for {title}.",
-    );
+    // Notification preview text
     dict.set("contacts.state.expired", "Expired");
     dict.set(
         "notifications.runtime_approval.title",
@@ -2060,70 +1951,6 @@ pub fn english_translations() -> TranslationDict {
         "notifications.invite_body",
         "You were invited to join {realm}.",
     );
-    dict.set("notifications.scope.realm", "Realm");
-    dict.set("notifications.scope.space", "Space");
-    dict.set("notifications.feed_title", "Notification feed");
-    dict.set(
-        "notifications.invite_preview.loading",
-        "Loading Realm preview…",
-    );
-    dict.set(
-        "notifications.invite_preview.restricted",
-        "This Realm shares no preview with you. You can still accept or ignore the invite.",
-    );
-    dict.set(
-        "notifications.invite_preview.awaiting_delivery",
-        "Invite details are still syncing to this device.",
-    );
-    dict.set(
-        "notifications.invite_preview.unavailable",
-        "Realm preview is unavailable right now.",
-    );
-    dict.set("notifications.invite_preview.retry", "Retry preview");
-    dict.set(
-        "notifications.invite_preview.join_rule.public",
-        "Anyone can join",
-    );
-    dict.set(
-        "notifications.invite_preview.join_rule.invite",
-        "Invite only",
-    );
-    dict.set(
-        "notifications.invite_preview.join_rule.knock",
-        "Join by request",
-    );
-    dict.set(
-        "notifications.invite_preview.join_rule.restricted",
-        "Restricted membership",
-    );
-    dict.set(
-        "notifications.invite_preview.join_rule.knock_restricted",
-        "Restricted, or join by request",
-    );
-    dict.set(
-        "notifications.invite_preview.join_rule.closed",
-        "Closed to new members",
-    );
-    dict.set(
-        "notifications.invite_preview.history.since_join",
-        "New members see history from when they join",
-    );
-    dict.set(
-        "notifications.invite_preview.history.all_history",
-        "Members see the full history",
-    );
-    dict.set("notifications.view.latest", "Latest");
-    dict.set("notifications.view.realm", "Realm");
-    dict.set("notifications.view.type", "Type");
-    dict.set("notifications.tooltip.settings", "Notification settings");
-    dict.set("notifications.tooltip.mark_all_read", "Mark all read");
-    dict.set("notifications.tooltip.show_archived", "Show archived");
-    dict.set("notifications.tooltip.hide_archived", "Hide archived");
-    dict.set("notifications.tooltip.refresh", "Refresh notifications");
-    dict.set(
-        "notifications.filtered_body",
-        "All loaded notifications are currently hidden by archive, type, or per-Realm mute rules.",
-    );
     // Default titles / actions per notification kind (the model stores these
     // keys; render translates via tr()).
     dict.set("notifications.default_title.invite", "Realm invite");
@@ -2135,21 +1962,7 @@ pub fn english_translations() -> TranslationDict {
     );
     dict.set("notifications.default_title.schedule", "Schedule updated");
     dict.set("notifications.default_title.message", "New message");
-    dict.set("notifications.default_action.accept", "Accept");
-    dict.set("notifications.default_action.view", "View");
     // Watch-level suppression hints (T4.4).
-    dict.set(
-        "notifications.watch_hint.not_mentioned",
-        "You're not getting notifications for this discussion — change watch level",
-    );
-    dict.set(
-        "notifications.watch_hint.not_participating",
-        "You're only being notified about threads you've joined — change watch level",
-    );
-    dict.set(
-        "notifications.watch_hint.limited",
-        "Notifications for this discussion are limited by your watch level",
-    );
     // Dashboard projection collection labels (helpers return these keys;
     // render translates via tr()).
     dict.set("dashboard.node_kind.realm", "Realm");
@@ -3163,7 +2976,6 @@ fn add_contacts_keys(dict: &mut TranslationDict) {
         "contacts.lineage_unavailable",
         "This action is unavailable until the contact relationship can be verified.",
     );
-    dict.set("dashboard.notifications_open", "Open notifications");
     // ── ContactsPanel ─────────────────────────────────────────────────
     dict.set("contacts.title", "Contacts");
     dict.set("contacts.add_button", "Add contact");
@@ -3227,7 +3039,6 @@ fn add_contacts_keys(dict: &mut TranslationDict) {
 
     // ── ContactRow ────────────────────────────────────────────────────
     dict.set("contacts.state.pending_incoming", "Waiting on you");
-    dict.set("notifications.contact_request.title", "New contact request");
     dict.set("contacts.state.pending_outgoing", "Waiting for them");
     dict.set("contacts.state.accepted", "Contact");
     dict.set("contacts.state.rejected", "Declined");
@@ -4936,9 +4747,6 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
         "search.metadata_only",
         "Metadata only; no readable body available",
     );
-    dict.set("notifications.priority.action", "Needs action");
-    dict.set("notifications.priority.mention", "Mentions");
-    dict.set("notifications.priority.other", "Other notifications");
 
     dict.set("common.loading", "Loading…");
     dict.set("call.control.mute", "Mute");

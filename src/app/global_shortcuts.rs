@@ -7,14 +7,9 @@ enum ShortcutAction {
     Palette,
     Help,
     DismissHelp,
-    DismissNotifications,
 }
 
-fn action_for(
-    input: KeyboardInput<'_>,
-    help_open: bool,
-    notifications_open: bool,
-) -> Option<ShortcutAction> {
+fn action_for(input: KeyboardInput<'_>, help_open: bool) -> Option<ShortcutAction> {
     if input.editable {
         return None;
     }
@@ -23,9 +18,6 @@ fn action_for(
         KeyboardCommand::Palette => Some(ShortcutAction::Palette),
         KeyboardCommand::Help => Some(ShortcutAction::Help),
         KeyboardCommand::Dismiss if help_open => Some(ShortcutAction::DismissHelp),
-        KeyboardCommand::Dismiss if notifications_open => {
-            Some(ShortcutAction::DismissNotifications)
-        }
         _ => None,
     }
 }
@@ -87,11 +79,7 @@ pub(super) fn install(
             composing: event.is_composing(),
             editable,
         };
-        let Some(action) = action_for(
-            input,
-            ui.shortcut_open.get_untracked(),
-            ui.notifications_open.get_untracked(),
-        ) else {
+        let Some(action) = action_for(input, ui.shortcut_open.get_untracked()) else {
             return;
         };
         if matches!(
@@ -115,9 +103,6 @@ pub(super) fn install(
                 ShortcutAction::Palette => ui.search_open.revise(|value| *value = true),
                 ShortcutAction::Help => ui.shortcut_open.revise(|value| *value = true),
                 ShortcutAction::DismissHelp => ui.shortcut_open.revise(|value| *value = false),
-                ShortcutAction::DismissNotifications => {
-                    ui.notifications_open.revise(|value| *value = false)
-                }
             }
         }) {
             Ok(_) => {
@@ -154,18 +139,9 @@ mod tests {
                 ..Default::default()
             }
         }
-        assert_eq!(
-            action_for(chord("F"), false, false),
-            Some(ShortcutAction::Search)
-        );
-        assert_eq!(
-            action_for(chord("k"), false, false),
-            Some(ShortcutAction::Palette)
-        );
-        assert_eq!(
-            action_for(chord("/"), false, false),
-            Some(ShortcutAction::Help)
-        );
+        assert_eq!(action_for(chord("F"), false), Some(ShortcutAction::Search));
+        assert_eq!(action_for(chord("k"), false), Some(ShortcutAction::Palette));
+        assert_eq!(action_for(chord("/"), false), Some(ShortcutAction::Help));
         for key in ["F", "k", "/", "Escape", "Enter"] {
             assert_eq!(
                 action_for(
@@ -173,7 +149,6 @@ mod tests {
                         editable: true,
                         ..chord(key)
                     },
-                    true,
                     true
                 ),
                 None
@@ -197,24 +172,17 @@ mod tests {
                 ..Default::default()
             },
         ] {
-            assert_eq!(action_for(input, true, true), None);
+            assert_eq!(action_for(input, true), None);
         }
     }
 
     #[test]
-    fn escape_claims_only_the_original_help_or_notification_dismissal() {
+    fn escape_claims_only_help_dismissal() {
         let escape = KeyboardInput {
             key: "Escape",
             ..Default::default()
         };
-        assert_eq!(action_for(escape, false, false), None);
-        assert_eq!(
-            action_for(escape, true, true),
-            Some(ShortcutAction::DismissHelp)
-        );
-        assert_eq!(
-            action_for(escape, false, true),
-            Some(ShortcutAction::DismissNotifications)
-        );
+        assert_eq!(action_for(escape, false), None);
+        assert_eq!(action_for(escape, true), Some(ShortcutAction::DismissHelp));
     }
 }

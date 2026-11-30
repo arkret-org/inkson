@@ -39,12 +39,6 @@ pub(super) fn palette_destinations() -> Vec<(&'static str, &'static str, &'stati
         ),
         (
             "destinations",
-            "route.notifications",
-            "notifications inbox mentions approvals",
-            Route::Notifications,
-        ),
-        (
-            "destinations",
             "search.title",
             "search messages across realms",
             Route::Search,
