@@ -1782,6 +1782,7 @@ impl EventSubmitter {
             validate_signed_sdk_event_for_submit(event.event(), event.digest_suite())?;
             submissions.push(arkret_wire::EventAdmissionSubmission {
                 mls_join_admission_receipt: None,
+                membership_compensation_delegation: None,
                 event: event.event().clone(),
                 approval_signatures: None,
             });
@@ -1809,6 +1810,7 @@ impl EventSubmitter {
         validate_signed_sdk_event_for_submit(event.event(), event.digest_suite())?;
         Ok(arkret_wire::EventAdmissionSubmission {
             mls_join_admission_receipt: None,
+            membership_compensation_delegation: None,
             event: event.event().clone(),
             approval_signatures: None,
         })
@@ -2030,6 +2032,7 @@ impl EventSubmitter {
         let submission = QueuedSubmission::new(arkret_wire::AuthoritySubmitRequestBody::Event(
             arkret_wire::EventAdmissionSubmission {
                 mls_join_admission_receipt: None,
+                membership_compensation_delegation: None,
                 event: event.clone(),
                 approval_signatures: Some(approvals),
             },

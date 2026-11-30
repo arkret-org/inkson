@@ -56,30 +56,74 @@ impl LocalStateStore {
         envelope: garth::mls::checkpoint::MlsLocalCheckpointEnvelope,
         accepted_event_id: &arkret_sdk::EventId,
         consume: &arkret_sdk::KeyPackagesConsumeRequestBody,
+        single_use: bool,
     ) -> Result<LocalStatePersistBarrier, String> {
         self.ensure_cached_loaded();
         let claim_id = consume.claim_id.as_str().to_owned();
         let signed = arkret_sdk::canonical::canonical_json_string(consume)
             .map_err(|error| format!("KeyPackage consume command encoding: {error}"))?;
-        let previous = self
-            .cached
-            .mls_pending_keypackage_consumes
-            .insert(claim_id.clone(), signed);
-        self.stage_accepted_mls_transition(effective_scope, envelope, accepted_event_id)
-            .inspect_err(|_| {
-                match previous {
-                    Some(previous) => self
-                        .cached
-                        .mls_pending_keypackage_consumes
-                        .insert(claim_id.clone(), previous),
-                    None => self
-                        .cached
-                        .mls_pending_keypackage_consumes
-                        .remove(&claim_id),
-                };
-            })?;
+        let digest = consume.recipient_durable_receipt.welcome_digest.to_string();
+        if let Some(installed) = self.cached.mls_installed_welcomes.get(&claim_id) {
+            if installed.digest != digest {
+                return Err("claim already installed a different Welcome".into());
+            }
+            return self.begin_durable_flush().map_err(|error| error.to_string());
+        }
+        if self.cached.mls_pending_keypackage_consumes.get(&claim_id)
+            .is_some_and(|pending| pending != &signed) {
+            return Err("claim already has a different signed consume intent".into());
+        }
+        self.absorb_mls_receive_overlay();
+        let scope_key = mls_scope_checkpoint_key_for_group(effective_scope, &envelope.group_id)?;
+        if self.cached.mls_local_checkpoints.get(&scope_key)
+            .is_some_and(|current| current.epoch > envelope.epoch) {
+            let key = historical_mls_state_key(&scope_key, &envelope.group_id, envelope.epoch);
+            if self.cached.mls_historical_group_state_refs.get(&key)
+                .is_some_and(|record| record.event_id != *accepted_event_id) {
+                return Err("late Welcome conflicts with the accepted historical epoch".into());
+            }
+            let mut historical = envelope;
+            historical.group_state_event_id = Some(accepted_event_id.clone());
+            let record = MlsGroupStateRefRecord {
+                group_id: historical.group_id.clone(),
+                epoch: historical.epoch,
+                event_id: accepted_event_id.clone(),
+            };
+            self.cached.mls_historical_group_state_refs.insert(key.clone(), record);
+            // Preserve any existing receive ratchet at this accepted epoch.
+            if !self.cached.mls_historical_checkpoints.contains_key(&key) {
+                self.cached.mls_historical_checkpoints.insert(key, historical);
+            }
+        } else {
+            self.stage_accepted_mls_transition(effective_scope, envelope, accepted_event_id)?;
+        }
+        self.cached.mls_installed_welcomes.insert(claim_id.clone(), MlsInstalledWelcome { digest, single_use });
+        self.cached.mls_pending_keypackage_consumes.insert(claim_id, signed);
         self.begin_durable_flush()
             .map_err(|error| error.to_string())
+    }
+
+    pub(crate) fn installed_welcome_matches(&self, delivery: &arkret_wire::MlsWelcomeDelivery) -> Result<bool, String> {
+        let state = self.load();
+        let claim = delivery.keypackage_claim_ref.as_str();
+        let digest = delivery.durable_receipt_digest().map_err(|error| error.to_string())?;
+        let observed = if let Some(value) = state.mls_installed_welcomes.get(claim) {
+            value.digest.clone()
+        } else if let Some(value) = state.mls_pending_keypackage_consumes.get(claim) {
+            let original: arkret_sdk::KeyPackagesConsumeRequestBody =
+                serde_json::from_str(value).map_err(|error| error.to_string())?;
+            original.recipient_durable_receipt.welcome_digest.to_string()
+        } else {
+            return Ok(false);
+        };
+        if observed != digest.as_str() {
+            return Err("claim replay differs from the installed Welcome".into());
+        }
+        Ok(true)
+    }
+
+    pub(crate) fn installed_single_use_claim(&self, claim_id: &str) -> bool {
+        self.load().mls_installed_welcomes.get(claim_id).is_some_and(|proof| proof.single_use)
     }
 
     pub(crate) fn has_staged_keypackage_consumes(&self) -> bool {

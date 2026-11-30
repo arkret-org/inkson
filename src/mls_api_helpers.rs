@@ -335,7 +335,8 @@ fn build_mls_keypackage_claim_request_with_requester(
     ));
     let signed_at = crate::clock::now_utc();
     let unsigned = arkret_sdk::PeerKeyPackagesClaimFields {
-        first_join_evidence_digest: None,
+        leaf_allocation_digest: None,
+        join_admission_receipt_digest: None,
         target_membership_commit_id: target_membership_commit_id.cloned(),
         target_actor_id: None,
         requester_actor_id: None,
@@ -407,8 +408,10 @@ fn build_mls_keypackage_claim_request_with_requester(
         }
     }
     let body = arkret_sdk::KeyPackagesClaimRequestBody {
-        first_join_evidence: None,
-        first_join_evidence_digest: unsigned.first_join_evidence_digest,
+        leaf_allocation_digest: None,
+        leaf_allocation: None,
+        mls_join_admission_receipt: None,
+        join_admission_receipt_digest: unsigned.join_admission_receipt_digest,
         target_membership_commit_id: unsigned.target_membership_commit_id,
         target_actor_id: unsigned.target_actor_id,
         requester_actor_id: unsigned.requester_actor_id,
@@ -469,7 +472,9 @@ mod tests {
                 panic!("test fixture requires a human-device record")
             }
         };
+        let expires_at = crate::clock::now_utc() + chrono::Duration::minutes(5);
         arkret_sdk::KeyPackageClaimRecord {
+            claim_attestation: crate::test_support::device_claim_attestation(record, "ak:keypackage_claim:01964137-0000-7000-8000-000000000003", "ak:event:AR4gvLBB1qlq1zRAQHvDYQrKit2SLLNUPBG8C1idlQAc", expires_at),
             claim_id: "ak:keypackage_claim:01964137-0000-7000-8000-000000000003".to_owned(),
             keypackage_ref: record.keypackage_ref.as_str().to_owned(),
             actor_id: record.actor_id.clone(),
@@ -484,7 +489,7 @@ mod tests {
                     .unwrap(),
             ),
             agent_key_authorize_event_id: None,
-            expires_at: crate::clock::now_utc() + chrono::Duration::minutes(5),
+            expires_at,
             revocation_status: None,
             last_resort: None,
         }

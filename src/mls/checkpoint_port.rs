@@ -8,6 +8,7 @@ use crate::state::{LocalStatePersistBarrier, LocalStateStore};
 pub(super) struct CheckpointPort<'a, F> {
     pub state: &'a StateStoreHandle,
     pub guard: F,
+    pub single_use_welcome: bool,
 }
 
 pub(super) struct StagedCheckpoint<'a> {
@@ -42,6 +43,7 @@ where
                         install.checkpoint,
                         &install.accepted_event_id,
                         consume,
+                        self.single_use_welcome,
                     ),
                     None => store.install_accepted_mls_transition(
                         &install.scope,
@@ -194,6 +196,7 @@ pub mod wasm_harness {
         ) -> Result<(), String> {
             garth::mls::checkpoint_port::install_checkpoint(
                 CheckpointPort {
+                    single_use_welcome: false,
                     state: &self.state,
                     guard: |_: &LocalStateStore| Ok(()),
                 },

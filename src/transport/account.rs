@@ -286,6 +286,7 @@ pub async fn update_profile(
     let body = arkret_models_collaboration::account_operations::AccountUpdateProfileRequestBody {
         profile_event: arkret_wire::EventAdmissionSubmission {
             mls_join_admission_receipt: None,
+            membership_compensation_delegation: None,
             event: signed.into_event(),
             approval_signatures: None,
         },

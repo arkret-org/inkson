@@ -297,34 +297,10 @@ pub(crate) async fn install_accepted_welcome(
         super::load_device_checkpoint_secret(secure_store.as_ref(), authority, device_id)
             .map_err(describe)?;
     let endpoint = welcome_endpoint_identity(delivery, authority, device_id)?;
-    if let Some(installed) = state.read(|store| {
-        store.mls_checkpoint_for_scope_and_group(
-            &transition.effective_scope,
-            transition.mls_group_id.as_str(),
-        )
-    }) {
-        if installed.epoch > transition.next_epoch {
-            return Ok(MlsInstallOutcome::AlreadyCurrent);
-        }
-        if installed.epoch == transition.next_epoch {
-            if installed.group_state_event_id.as_ref() != Some(&accepted_commit.event.event_id) {
-                return Err("Welcome conflicts with the installed accepted MLS Event".to_owned());
-            }
-            let group = crate::mls::persistence::restore_envelope(
-                &installed,
-                &snapshot_secret,
-                installed.epoch,
-            )
-            .map_err(describe)?;
-            // A replacement Commit first evicts this endpoint's old leaf. Its
-            // epoch alone does not prove the new leaf's Welcome was joined.
-            if group.is_active()
-                && group.identity().actor_id == delivery.recipient_actor_id
-                && group.local_endpoint_identity() == endpoint
-            {
-                return Ok(MlsInstallOutcome::AlreadyCurrent);
-            }
-        }
+    if state.read(|store| store.installed_welcome_matches(delivery))? {
+        // A cancelled installer may still have its write staged.
+        state.read(|store| store.begin_durable_flush()).map_err(describe)?.wait().await.map_err(describe)?;
+        return Ok(MlsInstallOutcome::AlreadyCurrent);
     }
 
     let private_state = super::load_mls_key_package_identity_state(
@@ -373,17 +349,23 @@ pub(crate) async fn install_accepted_welcome(
         &claim.station,
         transition.next_epoch,
     )?;
-    persist_joined_welcome(
+    let installed = persist_joined_welcome(
         state,
         &transition,
         &group,
         &snapshot_secret,
         transition.event().event_id.clone(),
         &consume,
+        claim.record.last_resort != Some(true),
         accepted_source,
         authority,
     )
-    .await
+    .await?;
+    if claim.record.last_resort != Some(true) {
+        super::retire_installed_key_package(secure_store.as_ref(), authority, device_id,
+            &claim.record.keypackage_ref).await.map_err(describe)?;
+    }
+    Ok(installed)
 }
 
 /// The claim a Welcome names, as read from and verified against this
@@ -455,6 +437,19 @@ pub(crate) async fn deliver_owed_keypackage_consumes(
                     "session replaced".into(),
                 );
             }
+            // Recovery after the group was committed but the keystore deletion was interrupted.
+            if state.read(|store| store.installed_single_use_claim(request.claim_id.as_str())) {
+                let durable = &request.recipient_durable_receipt;
+                if let arkret_sdk::RecipientMlsDurableSigner::Device {
+                    recipient_account_id, recipient_device_id, ..
+                } = &durable.recipient {
+                    let secrets = crate::secure_key_store::default_secure_key_store("inkson");
+                    if let Err(error) = super::retire_installed_key_package(secrets.as_ref(),
+                        recipient_account_id, recipient_device_id, durable.keypackage_ref.as_str()).await {
+                        return crate::mls::welcome_consume::ConsumeAttempt::Retry(error.to_string());
+                    }
+                }
+            }
             crate::mls::welcome_consume::classify_consume_response(
                 &clients.mls().consume_key_package(&request).await,
             )
@@ -490,29 +485,6 @@ pub(crate) async fn deliver_owed_keypackage_consumes(
     }
 }
 
-fn scope_needs_welcome(
-    store: &crate::state::LocalStateStore,
-    authority: &arkret_sdk::AccountId,
-    device_id: &arkret_sdk::DeviceId,
-    scope: &arkret_sdk::ScopeRef,
-) -> Result<bool, String> {
-    let Some(checkpoint) = store.mls_checkpoint_for_scope(scope) else {
-        return Ok(true);
-    };
-    let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
-    let secret = super::load_device_checkpoint_secret(secure_store.as_ref(), authority, device_id)
-        .map_err(describe)?;
-    let group = crate::mls::persistence::restore_envelope(&checkpoint, &secret, checkpoint.epoch)
-        .map_err(describe)?;
-    Ok(!group.is_active()
-        || group.identity().actor_id != arkret_sdk::ActorId::account(authority.clone())
-        || group.local_endpoint_identity()
-            != arkret_sdk::MlsEndpointIdentity::human_device(
-                authority.principal_id.clone(),
-                device_id.clone(),
-            ))
-}
-
 /// Whether this endpoint retains a Welcome that still needs installation.
 pub(crate) fn has_pending_mls_welcome_for_endpoint(
     store: &crate::state::LocalStateStore,
@@ -528,8 +500,7 @@ pub(crate) fn has_pending_mls_welcome_for_endpoint(
                 device_id.clone(),
             );
             garth::mls::welcome_matches_endpoint(delivery, &endpoint)
-                && scope_needs_welcome(store, authority, device_id, &delivery.effective_scope)
-                    .unwrap_or(true)
+                && !store.installed_welcome_matches(delivery).unwrap_or(false)
         })
 }
 
@@ -543,9 +514,8 @@ pub(crate) fn has_pending_mls_welcome_for_endpoint(
 /// resolve each one's accepted Commit on the scope's own independent stream,
 /// and install it.
 ///
-/// Scopes this device already holds an active leaf for are skipped: later epochs
-/// arrive as accepted transitions on that scope's stream
-/// ([`install_accepted_transition`]), never by replaying the join Welcome.
+/// Each original delivery is installed at most once. An active newer leaf may
+/// coexist with an unprocessed older Welcome for this endpoint.
 ///
 /// One delivery that cannot be installed never fails the pass. It stays in the
 /// inbox and is retried on the next pass, because a Welcome whose Commit has
@@ -573,9 +543,7 @@ pub(crate) async fn converge_accepted_mls_artifacts(
         if !garth::mls::welcome_matches_endpoint(&delivery, &endpoint) {
             continue;
         }
-        if !state.read(|store| {
-            scope_needs_welcome(store, authority, device_id, &delivery.effective_scope)
-        })? {
+        if state.read(|store| store.installed_welcome_matches(&delivery)).unwrap_or(false) {
             continue;
         }
         let accepted_commit = match accepted_commit_for_welcome(api, &delivery).await {
@@ -1308,6 +1276,7 @@ async fn persist_installed_group(
     let envelope = sealed_checkpoint(transition, group, snapshot_secret)?;
     garth::mls::checkpoint_port::install_checkpoint(
         crate::mls::checkpoint_port::CheckpointPort {
+            single_use_welcome: false,
             state,
             guard: |_: &crate::state::LocalStateStore| Ok(()),
         },
@@ -1333,6 +1302,7 @@ async fn persist_joined_welcome(
     snapshot_secret: &str,
     accepted_event_id: arkret_sdk::EventId,
     consume: &arkret_sdk::KeyPackagesConsumeRequestBody,
+    single_use: bool,
     accepted_source: &AcceptedWelcomeCommit,
     authority: &arkret_sdk::AccountId,
 ) -> Result<MlsInstallOutcome, String> {
@@ -1343,6 +1313,7 @@ async fn persist_joined_welcome(
         envelope,
         &accepted_event_id,
         consume,
+        single_use,
         |store| accepted_source.check_install(store, authority),
     )
     .await?;
@@ -1361,7 +1332,7 @@ async fn record_joined_welcome(
     accepted_event_id: &arkret_sdk::EventId,
     consume: &arkret_sdk::KeyPackagesConsumeRequestBody,
 ) -> Result<(), String> {
-    record_joined_welcome_guarded(state, scope, envelope, accepted_event_id, consume, |_| {
+    record_joined_welcome_guarded(state, scope, envelope, accepted_event_id, consume, false, |_| {
         Ok(())
     })
     .await
@@ -1373,10 +1344,11 @@ async fn record_joined_welcome_guarded(
     envelope: garth::mls::checkpoint::MlsLocalCheckpointEnvelope,
     accepted_event_id: &arkret_sdk::EventId,
     consume: &arkret_sdk::KeyPackagesConsumeRequestBody,
+    single_use_welcome: bool,
     guard: impl FnOnce(&crate::state::LocalStateStore) -> Result<(), String> + garth::MaybeSend,
 ) -> Result<(), String> {
     garth::mls::checkpoint_port::install_checkpoint(
-        crate::mls::checkpoint_port::CheckpointPort { state, guard },
+        crate::mls::checkpoint_port::CheckpointPort { state, guard, single_use_welcome },
         garth::mls::checkpoint_port::MlsCheckpointInstall {
             scope: scope.clone(),
             checkpoint: envelope,
@@ -1658,6 +1630,7 @@ mod tests {
         let path = temp_path("cancelled-adapter").with_extension("json");
         let (state, shared) = handle(crate::state::LocalStateStore::with_path(&path));
         let stage = crate::mls::checkpoint_port::CheckpointPort {
+            single_use_welcome: false,
             state: &state,
             guard: |_: &crate::state::LocalStateStore| Ok(()),
         }
@@ -1687,6 +1660,7 @@ mod tests {
         let path = temp_path("replaced-adapter").with_extension("json");
         let (state, _) = handle(crate::state::LocalStateStore::with_path(&path));
         let mut stage = crate::mls::checkpoint_port::CheckpointPort {
+            single_use_welcome: false,
             state: &state,
             guard: |_: &crate::state::LocalStateStore| Ok(()),
         }
@@ -2455,6 +2429,7 @@ mod tests {
             staged_checkpoint,
             &item.event.event_id,
             &consume_command(),
+            false,
             |store| accepted.check_install(store, &authority()),
         )
         .await

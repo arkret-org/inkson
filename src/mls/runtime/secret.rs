@@ -384,14 +384,26 @@ pub fn load_mls_key_package_identity_state(
         })
 }
 
-pub fn delete_mls_key_package_identity_state(
+pub async fn retire_installed_key_package(
     store: &dyn SecureKeyStore,
     authority: &AccountId,
     device_id: &DeviceId,
-    key_package_id: &str,
+    keypackage_ref: &str,
 ) -> Result<(), SecureKeyStoreError> {
-    let key = mls_key_package_identity_state_key(authority, device_id, key_package_id)?;
-    store.delete_secret(&key)
+    // Older inventories stored the same single-use private state under the upload ID as well.
+    let inventory = load_mls_key_package_inventory(store, authority, device_id)?;
+    for id in inventory.entries.values()
+        .filter(|entry| entry.keypackage_ref.as_str() == keypackage_ref && entry.keypackage_id != keypackage_ref)
+        .map(|entry| entry.keypackage_id.as_str())
+        .chain(std::iter::once(keypackage_ref))
+    {
+        let key = mls_key_package_identity_state_key(authority, device_id, id)?;
+        match store.delete_secret_durable(&key).await {
+            Ok(()) | Err(SecureKeyStoreError::NotFound) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
 }
 
 fn secure_key_component(value: &str, label: &str) -> Result<String, SecureKeyStoreError> {

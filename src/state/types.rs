@@ -762,6 +762,13 @@ impl PendingPrincipalRegistration {
     }
 }
 
+/// Local deduplication and single-use disposal facts for one verified Welcome.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MlsInstalledWelcome {
+    pub digest: String,
+    pub single_use: bool,
+}
+
 /// Canonical accepted Event that defines one locally persisted MLS epoch.
 ///
 /// Encrypted content must cite this Event in `key_ref.group_state_ref`; a
@@ -1109,6 +1116,9 @@ pub struct ClientLocalState {
     /// its Station settles it (device-lifecycle.md §9, decision 0121).
     #[serde(default)]
     pub mls_pending_keypackage_consumes: imbl::OrdMap<String, String>,
+    /// Digest of each verified and installed Welcome, keyed by the original claim.
+    #[serde(default)]
+    pub mls_installed_welcomes: imbl::OrdMap<String, MlsInstalledWelcome>,
     /// Bounded accepted historical epoch references, keyed by exact
     /// `(epoch, effective scope, group)` coordinates.
     #[serde(default)]
@@ -1555,6 +1565,7 @@ impl Default for ClientLocalState {
             mls_genesis_emitted: imbl::OrdSet::new(),
             mls_group_state_refs: imbl::OrdMap::new(),
             mls_pending_keypackage_consumes: imbl::OrdMap::new(),
+            mls_installed_welcomes: imbl::OrdMap::new(),
             mls_historical_group_state_refs: imbl::OrdMap::new(),
             mls_historical_checkpoints: imbl::OrdMap::new(),
             historical_agent_event_candidates: imbl::OrdMap::new(),

@@ -4551,6 +4551,7 @@ mod tests {
         garth::QueuedSubmission::new(arkret_wire::AuthoritySubmitRequestBody::Event(
             arkret_wire::EventAdmissionSubmission {
                 mls_join_admission_receipt: None,
+                membership_compensation_delegation: None,
                 event,
                 approval_signatures: None,
             },

@@ -335,6 +335,7 @@ impl super::ClientLocalState {
             mls_genesis_emitted: _,
             mls_group_state_refs: _,
             mls_pending_keypackage_consumes: _,
+            mls_installed_welcomes: _,
             mls_historical_group_state_refs: _,
             mls_historical_checkpoints: _,
             historical_agent_event_candidates: _,
@@ -822,6 +823,15 @@ impl super::ClientLocalState {
             vec!["mls_pending_keypackage_consumes".into()],
             Some(&old.mls_pending_keypackage_consumes),
             Some(&self.mls_pending_keypackage_consumes),
+            |changes, p, a, b| {
+                changes.scalar(p, a, b)?;
+                Ok(())
+            },
+        )?;
+        changes.map(
+            vec!["mls_installed_welcomes".into()],
+            Some(&old.mls_installed_welcomes),
+            Some(&self.mls_installed_welcomes),
             |changes, p, a, b| {
                 changes.scalar(p, a, b)?;
                 Ok(())

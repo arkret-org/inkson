@@ -178,11 +178,11 @@ impl MlsEndpoints<'_> {
         }
     }
 
-    pub async fn publish_key_packages(
+    pub(crate) async fn publish_key_packages(
         &self,
         device_id: &str,
         records: &[arkret_sdk::MlsKeyPackageRecord],
-    ) -> anyhow::Result<arkret_sdk::KeyPackagesUploadResponseBody> {
+    ) -> anyhow::Result<(arkret_sdk::KeyPackagesUploadResponseBody, arkret_wire::MlsJoinSigner)> {
         let signer = crate::event_signer::active_signer().ok_or_else(|| {
             anyhow::anyhow!(
                 "keypackages/upload endpoint_signature requires an active event-signer (fail-closed)"
@@ -214,6 +214,15 @@ impl MlsEndpoints<'_> {
             .iter()
             .map(crate::mls_api_helpers::mls_key_package_record_upload_entry)
             .collect::<anyhow::Result<Vec<_>>>()?;
+        let authorization_event_ref = crate::mls::admission::current_requester_device_authorize_event_id(
+            self.transport.http(), device_id.as_str(),
+        ).await.map_err(anyhow::Error::msg)?;
+        let owner = arkret_wire::MlsJoinSigner {
+            actor_id: first.actor_id.clone(),
+            endpoint: arkret_wire::MlsWelcomeRecipientEndpoint::Device { device_id: device_id.clone() },
+            authorization_event_ref,
+            verification_method: arkret_wire::DidUrl::new(signer.verification_method()).map_err(anyhow::Error::msg)?,
+        };
         let unsigned = arkret_sdk::KeyPackagesUploadFields {
             actor_id: first.actor_id.clone(),
             principal_id,
@@ -232,7 +241,26 @@ impl MlsEndpoints<'_> {
             .http()
             .keypackages_upload(&body)
             .await
+            .map(|outcome| (outcome, owner))
             .map_err(anyhow::Error::from)
+    }
+
+    pub(crate) async fn verified_keypackage_disposal(
+        &self,
+        owner: &arkret_wire::MlsJoinSigner,
+        home: &arkret_sdk::DidCoreId,
+        reference: &arkret_sdk::Hash,
+    ) -> anyhow::Result<bool> {
+        let request = arkret_wire::KeyPackageDisposalRequestBody {
+            keypackage_ref: arkret_wire::NonEmptyString::new(reference.as_str()).map_err(anyhow::Error::msg)?,
+        };
+        let response = self.transport.http().self_keypackage_disposal(&request).await?;
+        let arkret_wire::KeyPackageDisposalResponseBody::Proof { proof } = response else {
+            return Ok(false);
+        };
+        let history = self.transport.http().open_service_resolution(home).await?;
+        arkret_sdk::verify_keypackage_disposal(&proof, home, owner, &request.keypackage_ref, &history)?;
+        Ok(true)
     }
 
     pub async fn revoke_key_packages(

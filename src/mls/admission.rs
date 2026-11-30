@@ -556,7 +556,9 @@ mod tests {
             } => (principal_id.clone(), device_id.clone()),
             _ => panic!("test fixture requires a human-device record"),
         };
+        let expires_at = crate::clock::now_utc() + chrono::Duration::hours(1);
         arkret_sdk::KeyPackageClaimRecord {
+            claim_attestation: crate::test_support::device_claim_attestation(record, "ak:keypackage_claim:01904100-0000-7000-8000-00000000000a", device_authorize_event_id, expires_at),
             claim_id: "ak:keypackage_claim:01904100-0000-7000-8000-00000000000a".to_owned(),
             keypackage_ref: record.keypackage_ref.as_str().to_owned(),
             actor_id: record.actor_id.clone(),
@@ -570,7 +572,7 @@ mod tests {
                 arkret_sdk::EventId::new(device_authorize_event_id.to_owned()).unwrap(),
             ),
             agent_key_authorize_event_id: None,
-            expires_at: crate::clock::now_utc() + chrono::Duration::hours(1),
+            expires_at,
             revocation_status: None,
             last_resort: None,
         }
@@ -586,7 +588,8 @@ mod tests {
         let mls_group_id = garth::mls::mls_group_id_for_realm(&intended_realm_id)
             .expect("test Realm scope must derive a canonical MLS group id");
         let request = arkret_sdk::PeerKeyPackagesClaimFields {
-            first_join_evidence_digest: None,
+            leaf_allocation_digest: None,
+            join_admission_receipt_digest: None,
             target_membership_commit_id: None,
             target_actor_id: None,
             requester_actor_id: None,
