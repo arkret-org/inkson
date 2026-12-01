@@ -31,10 +31,10 @@
   --control-md: 36px;
   --field-padding-inline: 10px;
   --control-lg: 44px;
-  --radius-sm: 6px;
-  --radius: 8px;
-  --radius-lg: 12px;
-  --radius-xl: 16px;
+  --radius-sm: 5px;
+  --radius: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 10px;
 
   --layer-sticky: 10;
   --layer-local-scrim: 30;
@@ -53,35 +53,35 @@
 [data-theme="light"],
 .inkson-theme-light {
   color-scheme: light;
-  --bg: #f6f7f7;
-  --bg-elev: #ebeef0;
-  --surface: #fefefd;
-  --surface-solid: #fefefd;
-  --surface-2: #f3f5f5;
-  --surface-3: #eaedee;
+  --bg: #f5f4f1;
+  --bg-elev: #ebe9e5;
+  --surface: #fcfbf8;
+  --surface-solid: #fcfbf8;
+  --surface-2: #f1f0ec;
+  --surface-3: #eae7e2;
   --surface-inv: #282e32;
   --hover: rgba(35, 43, 48, 0.05);
   --hover-strong: rgba(35, 43, 48, 0.09);
 
-  --border: #dce1e2;
-  --border-strong: #c3cacc;
-  --border-faint: #e8ebec;
+  --border: #dedad4;
+  --border-strong: #c9c2ba;
+  --border-faint: #e8e5df;
   --field-border: #7c878e;
 
-  --text: #24292c;
-  --text-2: #4e575c;
-  --text-3: #5f676e;
+  --text: #302d2a;
+  --text-2: #55504b;
+  --text-3: #67605a;
   --text-on-accent: #ffffff;
   --text-inv: #f5f7f8;
 
-  --accent: #a04a20;
-  --accent-strong: #823a18;
-  --accent-soft: #faeade;
-  --accent-ink: #823a18;
-  --accent-2: #884760;
-  --focus: #30689b;
-  --selection-bg: #c8dbee;
-  --selection-ink: #24292c;
+  --accent: #945538;
+  --accent-strong: #77432d;
+  --accent-soft: #f3e7df;
+  --accent-ink: #77432d;
+  --accent-2: #885c66;
+  --focus: #416784;
+  --selection-bg: #e8d3c3;
+  --selection-ink: #302d2a;
 
   --success: #186851;
   --success-soft: #e2f1e9;
@@ -96,56 +96,56 @@
   --info-soft: #e8f0f8;
   --info-ink: #305480;
 
-  --proto-bg: #202529;
+  --proto-bg: #272625;
   --proto-fg: #edf0f1;
   --proto-meta: #b9c2c6;
-  --proto-accent: #efb68c;
+  --proto-accent: #dbad8d;
 
   --shadow-xs: 0 1px 1px rgba(26, 34, 39, 0.04);
   --shadow-sm: 0 1px 3px rgba(26, 34, 39, 0.08);
   --shadow-md: 0 4px 14px rgba(26, 34, 39, 0.10);
   --shadow-lg: 0 12px 36px rgba(26, 34, 39, 0.16);
-  --page-glow-a: rgba(160, 74, 32, 0.03);
+  --page-glow-a: rgba(148, 85, 56, 0.03);
   --page-glow-b: rgba(86, 100, 110, 0.03);
   --page-glow-c: rgba(86, 100, 110, 0.02);
 
-  --nav-bg: #fefefd;
-  --nav-bg-2: #f1f3f3;
-  --nav-soft: #f4f6f6;
+  --nav-bg: #fcfbf8;
+  --nav-bg-2: #eeece8;
+  --nav-soft: #f4f2ee;
 }
 
 [data-theme="dark"],
 .inkson-theme-dark {
   color-scheme: dark;
-  --bg: #171b1e;
-  --bg-elev: #292f33;
-  --surface: #202529;
-  --surface-solid: #202529;
-  --surface-2: #252c30;
-  --surface-3: #30373c;
+  --bg: #1e1e1d;
+  --bg-elev: #302e2c;
+  --surface: #272625;
+  --surface-solid: #272625;
+  --surface-2: #2d2c2a;
+  --surface-3: #363432;
   --surface-inv: #e9edee;
   --hover: rgba(233, 238, 241, 0.06);
   --hover-strong: rgba(233, 238, 241, 0.10);
 
-  --border: #384146;
-  --border-strong: #4b565c;
-  --border-faint: #2e363b;
+  --border: #423f3c;
+  --border-strong: #58534e;
+  --border-faint: #34312f;
   --field-border: #7e8a92;
 
-  --text: #eff1f1;
-  --text-2: #c7ced2;
-  --text-3: #a6b0b6;
-  --text-on-accent: #241c17;
-  --text-inv: #202529;
+  --text: #e8e5df;
+  --text-2: #cbc6bf;
+  --text-3: #b0a9a2;
+  --text-on-accent: #2b201b;
+  --text-inv: #272625;
 
-  --accent: #e7a67b;
-  --accent-strong: #f1bb96;
-  --accent-soft: #3f3028;
-  --accent-ink: #f2c5a9;
-  --accent-2: #d59aaf;
+  --accent: #d9a582;
+  --accent-strong: #e8b797;
+  --accent-soft: #40332d;
+  --accent-ink: #e9bfa2;
+  --accent-2: #c59ba4;
   --focus: #8ebee4;
-  --selection-bg: #335975;
-  --selection-ink: #eff1f1;
+  --selection-bg: #604737;
+  --selection-ink: #e8e5df;
 
   --success: #7cc5a4;
   --success-soft: #253a32;
@@ -163,19 +163,19 @@
   --proto-bg: #161a1e;
   --proto-fg: #eef0f1;
   --proto-meta: #b2bdc3;
-  --proto-accent: #efb68c;
+  --proto-accent: #dbad8d;
 
   --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.18);
   --shadow-sm: 0 2px 5px rgba(0, 0, 0, 0.20);
   --shadow-md: 0 6px 18px rgba(0, 0, 0, 0.25);
   --shadow-lg: 0 14px 40px rgba(0, 0, 0, 0.34);
-  --page-glow-a: rgba(223, 162, 123, 0.03);
+  --page-glow-a: rgba(217, 165, 130, 0.03);
   --page-glow-b: rgba(146, 167, 180, 0.03);
   --page-glow-c: rgba(146, 167, 180, 0.02);
 
-  --nav-bg: #202529;
-  --nav-bg-2: #1c2124;
-  --nav-soft: #282f33;
+  --nav-bg: #272625;
+  --nav-bg-2: #232221;
+  --nav-soft: #302e2b;
 }
 
 /* Resolve aliases at each theme boundary, including nested native shells. */

@@ -315,6 +315,9 @@ pub(super) fn returning_device_id(
     else {
         return Ok(None);
     };
+    if stored_device_id != account.device_id {
+        return Err("Returning account secure-store device does not match its profile.".to_owned());
+    }
     if user_store
         .load_signing_seed(secure_store)
         .map_err(|error| format!("Load the returning account device identity: {error}"))?
@@ -322,10 +325,52 @@ pub(super) fn returning_device_id(
     {
         return Ok(None);
     }
-    if stored_device_id != account.device_id {
-        return Err("Returning account secure-store device does not match its profile.".to_owned());
-    }
     Ok(Some(stored_device_id.to_string()))
+}
+
+pub(super) fn saved_device_route(
+    profiles: &crate::config::MultiProfileConfig,
+    authority: &arkret_sdk::AccountId,
+    secure_store: &dyn crate::secure_key_store::SecureKeyStore,
+) -> Result<Option<AuthenticatedAccountRoute>, String> {
+    let Some(profile) = profiles
+        .profiles
+        .iter()
+        .find(|profile| &profile.account.authority == authority)
+    else {
+        return Ok(None);
+    };
+    let candidate = returning_device_id(secure_store, &profile.account)
+        .map_err(|error| format!("{} ({error})", crate::i18n::tr("login.device_store_retry")))?;
+    Ok(Some(if candidate.is_some() {
+        AuthenticatedAccountRoute::ReturningSession(profile.account.device_id.clone())
+    } else {
+        AuthenticatedAccountRoute::DeviceSetupRequired
+    }))
+}
+
+pub(crate) fn saved_device_key_missing(context: &InksonContext) -> bool {
+    let Some(handoff) = context
+        .state_store
+        .read(LocalStateStore::pending_account_handoff)
+    else {
+        return false;
+    };
+    let Some(principal) = handoff.bound_principal_id else {
+        return false;
+    };
+    let Ok(profiles) = context
+        .config_store
+        .with(LocalConfigStore::load_profile_metadata)
+    else {
+        return false;
+    };
+    let authority = arkret_sdk::AccountId::new(principal, handoff.audience_id);
+    let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
+    matches!(
+        saved_device_route(&profiles, &authority, secure_store.as_ref()),
+        Ok(Some(AuthenticatedAccountRoute::DeviceSetupRequired))
+    )
 }
 
 pub(super) fn pending_pairing_for_handoff(
@@ -498,7 +543,10 @@ pub(super) fn discard_failed_oidc_callback(error: String) -> String {
     {
         tracing::warn!(%clear_error, "clear failed OIDC scaffold failed");
     }
-    format!("{error} Start sign-in again.")
+    if error == crate::i18n::tr("login.superseded") {
+        return error;
+    }
+    format!("{error} {}", crate::i18n::tr("login.restart_sign_in"))
 }
 
 /// A fully discovered and durably scaffolded OIDC transaction that is ready
@@ -508,10 +556,18 @@ pub(super) fn discard_failed_oidc_callback(error: String) -> String {
 #[must_use = "a prepared OIDC authorization must be launched or explicitly discarded"]
 pub(crate) struct PreparedOidcAuthorization {
     pub(super) authorize_url: String,
+    state: String,
+    device: String,
 }
 
 impl PreparedOidcAuthorization {
-    pub(crate) fn launch(self) -> Result<(), String> {
+    pub(crate) fn launch(
+        self,
+        store: &crate::presentation::SharedStateStore,
+    ) -> Result<(), String> {
+        store
+            .write(|store| store.bind_login_redirect(&self.device, self.state))
+            .map_err(|error| error.to_string())?;
         open_oidc_authorize_url(&self.authorize_url)
             .map_err(|error| format!("Could not open server sign-in: {error}"))
     }
@@ -570,6 +626,8 @@ pub(crate) async fn prepare_oidc_authorization(
         .map_err(|error| format!("Could not save sign-in state: {error}"))?;
     Ok(PreparedOidcAuthorization {
         authorize_url: bundle.authorize_url,
+        device: device_id.to_owned(),
+        state: bundle.state,
     })
 }
 
@@ -624,11 +682,22 @@ pub(crate) fn format_sign_in_discovery_error(station_url: &str, error: &anyhow::
 pub(super) async fn finish_oidc_callback(
     callback_url: String,
     device_fallback: String,
+    config: Cage<LocalConfigStore>,
     state_store: crate::presentation::SharedStateStore,
 ) -> Result<OidcCallbackOutcome, String> {
     let returned_state = extract_state_from_callback(&callback_url)
         .map_err(|error| format!("Could not read callback state: {error}"))?
         .ok_or_else(|| "Callback did not include state.".to_owned())?;
+    if !state_store.read(|store| {
+        store.pending_login().is_some_and(|pending| {
+            pending
+                .oidc_state
+                .as_deref()
+                .is_none_or(|owner| owner == returned_state)
+        })
+    }) {
+        return Err(crate::i18n::tr("login.superseded"));
+    }
     let scaffold = restore_oidc_scaffold(&returned_state)
         .map_err(|error| format!("Could not restore sign-in state: {error}"))?
         .ok_or_else(|| "Sign-in state was not found. Start again from Login.".to_owned())?;
@@ -646,6 +715,24 @@ pub(super) async fn finish_oidc_callback(
     if returned_state != scaffold.expected_state {
         return Err("Callback state did not match the saved sign-in state.".to_owned());
     }
+
+    let device = if scaffold.device_id.trim().is_empty() {
+        device_fallback.trim().to_owned()
+    } else {
+        scaffold.device_id.clone()
+    };
+    if device.trim().is_empty() {
+        return Err("No device identifier is available for this session.".to_owned());
+    }
+    let device = normalize_device_id(&device);
+    let require_owner = || {
+        if state_store.read(|store| store.owns_login_redirect(&device, &returned_state)) {
+            Ok(())
+        } else {
+            Err(crate::i18n::tr("login.superseded"))
+        }
+    };
+    require_owner()?;
 
     // A restored callback is bound to the original Station and auth configuration.
     // Re-enrollment never forwards an old authorization code to a new provider.
@@ -676,27 +763,21 @@ pub(super) async fn finish_oidc_callback(
         &gate_account_base_url,
     )
     .map_err(|error| format!("Invalid Account Authority base: {error}"))?;
-    let device = if scaffold.device_id.trim().is_empty() {
-        device_fallback.trim().to_owned()
-    } else {
-        scaffold.device_id.clone()
-    };
-    if device.trim().is_empty() {
-        return Err("No device identifier is available for this session.".to_owned());
-    }
-    let device = normalize_device_id(&device);
+    require_owner()?;
     let pending_store = restore_oidc_callback_device_seed_scope(&device)?;
     #[cfg(target_arch = "wasm32")]
     crate::secure_key_store::ensure_wasm_secure_key_store_ready("inkson")
         .await
         .map_err(|error| format!("DPoP key store not ready: {error}"))?;
     let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
+    require_owner()?;
     let (dpop_handle, dpop_record) = crate::identity::account_auth::grant_dpop::prepare_pending_device_key_with_secure_store_durable(
         secure_store.as_ref(),
         &pending_store,
     )
     .await
     .map_err(|error| format!("DPoP key failed: {error}"))?;
+    require_owner()?;
     {
         state_store
             .write(|store| {
@@ -710,6 +791,7 @@ pub(super) async fn finish_oidc_callback(
         crate::event_signer::bind_active_signer_device_id(&device)
             .map_err(|error| format!("Event signer device binding failed: {error}"))?;
     }
+    require_owner()?;
     let resumable_handoff = state_store
         .read(LocalStateStore::pending_account_handoff)
         .filter(|handoff| {
@@ -721,20 +803,18 @@ pub(super) async fn finish_oidc_callback(
                 &gate_account_base_url,
             )
         });
-    if let (Some(mut pending_handoff), Some(expected_principal), Some(returning_device)) = (
-        resumable_handoff,
-        scaffold.expected_principal_did.as_ref(),
-        scaffold.expected_device_id.as_ref(),
-    ) && pending_handoff
-        .bound_principal_did
-        .as_ref()
-        .is_some_and(|bound| bound == expected_principal)
+    if let Some(mut pending_handoff) = resumable_handoff
+        && let Some(expected_principal) = pending_handoff.bound_principal_did.clone()
+        && let Some(crate::state::BoundDeviceEntryState::ReturningDevice { device_id }) =
+            &pending_handoff.bound_device_entry_state
     {
+        let returning_device =
+            arkret_sdk::DeviceId::new(device_id.clone()).map_err(|error| error.to_string())?;
         let handoff_grant =
             crate::identity::account_auth::load_account_handoff_grant(&pending_handoff)
                 .map_err(|error| format!("Load resumable account handoff failed: {error}"))?
                 .ok_or_else(|| "Resumable account handoff credential is unavailable.".to_owned())?;
-        let principal_id = arkret_sdk::project_did_to_core_id(expected_principal)
+        let principal_id = arkret_sdk::project_did_to_core_id(&expected_principal)
             .map_err(|error| format!("Project resumable account principal: {error}"))?;
         match exchange_bound_handoff_session(
             &station_url,
@@ -756,6 +836,7 @@ pub(super) async fn finish_oidc_callback(
                 pending_handoff.bound_device_entry_state =
                     Some(crate::state::BoundDeviceEntryState::NoReturningDevice);
                 persist_pending_account_handoff_durably(&state_store, &pending_handoff).await?;
+                require_owner()?;
                 let _ = clear_persisted_oidc_scaffold(&scaffold.expected_state);
                 return Ok(OidcCallbackOutcome::Onboarding {
                     preferred_locale: None,
@@ -811,11 +892,7 @@ pub(super) async fn finish_oidc_callback(
         .map_err(|error| format!("Account Authority handoff failed: {error}"))?;
     let disposition = garth::account_handoff_disposition(&handoff)
         .map_err(|error| format!("Account handoff outcome failed validation: {error}"))?;
-    let account_route = authenticated_account_route(
-        &disposition,
-        scaffold.expected_principal_did.as_ref(),
-        scaffold.expected_device_id.as_ref(),
-    );
+    require_owner()?;
     let mut pending_handoff = pending_handoff_from_authority(
         &station_url,
         &gate_account_base_url,
@@ -827,6 +904,38 @@ pub(super) async fn finish_oidc_callback(
         &handoff,
         &disposition,
     );
+    let mut account_route = authenticated_account_route(
+        &disposition,
+        scaffold.expected_principal_did.as_ref(),
+        scaffold.expected_device_id.as_ref(),
+    );
+    if let AccountHandoffDisposition::Bound { principal_id, .. } = &disposition {
+        let authority =
+            arkret_sdk::AccountId::new(principal_id.clone(), principal_audience.clone());
+        // An explicit, in-progress pairing may target a replacement for the saved device.
+        let pairing_candidate = matches!(&account_route, AuthenticatedAccountRoute::ReturningSession(id) if id.as_str() == device)
+            && pending_pairing_for_handoff(secure_store.as_ref(), &pending_handoff)?.is_some();
+        if !pairing_candidate {
+            let profiles = config
+                .with(LocalConfigStore::load_profile_metadata)
+                .map_err(|error| {
+                    format!("{} ({error})", crate::i18n::tr("login.device_store_retry"))
+                })?;
+            if let Some(saved) = saved_device_route(&profiles, &authority, secure_store.as_ref())? {
+                account_route = saved;
+            } else if let AuthenticatedAccountRoute::ReturningSession(id) = &account_route {
+                let user = crate::secure_key_store::UserLocalStore::new(authority, id.clone())
+                    .map_err(|error| error.to_string())?;
+                if user
+                    .load_signing_seed(secure_store.as_ref())
+                    .map_err(|error| error.to_string())?
+                    .is_none()
+                {
+                    account_route = AuthenticatedAccountRoute::DeviceSetupRequired;
+                }
+            }
+        }
+    }
     pending_handoff.bound_device_entry_state = bound_device_entry_state_for_route(&account_route);
     crate::identity::account_auth::persist_account_handoff_grant(
         &pending_handoff,
@@ -835,6 +944,7 @@ pub(super) async fn finish_oidc_callback(
     .await
     .map_err(|error| format!("Persist account handoff credential failed: {error}"))?;
     persist_pending_account_handoff_durably(&state_store, &pending_handoff).await?;
+    require_owner()?;
     record_authenticated_account_route(&pending_handoff, &disposition, &account_route);
     if let (
         AuthenticatedAccountRoute::ReturningSession(returning_device),
@@ -877,6 +987,7 @@ pub(super) async fn finish_oidc_callback(
             Err(ReturningSessionExchangeError::Fatal(error)) => return Err(error),
         }
     }
+    require_owner()?;
     if let AuthenticatedAccountRoute::Diagnostics(reason) = account_route {
         let _ = clear_persisted_oidc_scaffold(&scaffold.expected_state);
         return Ok(OidcCallbackOutcome::LocalEvidenceDiagnostics { reason });
@@ -1307,6 +1418,13 @@ pub(super) async fn persist_pending_account_handoff_durably(
     pending_handoff: &crate::state::PendingAccountHandoff,
 ) -> Result<(), String> {
     let barrier = state_store.write(|store| {
+        if !pending_handoff
+            .oidc_state
+            .as_deref()
+            .is_some_and(|state| store.owns_login_redirect(&pending_handoff.device_id, state))
+        {
+            return Err(crate::i18n::tr("login.superseded"));
+        }
         persist_pending_account_handoff(store, pending_handoff.clone())
             .map_err(|error| format!("Persist account handoff checkpoint failed: {error}"))?;
         store

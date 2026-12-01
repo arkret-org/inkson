@@ -436,6 +436,7 @@ impl LocalStateStore {
         crate::event_signer::clear_active_device_signer();
         let reset_incarnation = anonymous_was_quarantined.then(crate::operation::uuid_v7);
         let pending = PendingLogin {
+            oidc_state: None,
             anonymous_storage_incarnation: reset_incarnation.clone(),
             device_id: device_id.clone(),
             dpop_jkt: dpop_jkt
@@ -460,10 +461,33 @@ impl LocalStateStore {
         Ok(())
     }
 
-    /// The in-flight pre-DID login material, if any. Read through storage so a
-    /// clone that did not itself start the sign-in still observes the pending
-    /// device material (the root cause of the login race was reading a stale
-    /// per-clone copy here).
+    /// Bind the redirect to the current pending device before leaving the app.
+    pub(crate) fn bind_login_redirect(
+        &mut self,
+        device: &str,
+        state: String,
+    ) -> anyhow::Result<()> {
+        let mut root = self.read_root();
+        let pending = root
+            .pending_login
+            .as_mut()
+            .filter(|pending| pending.device_id.as_str() == device)
+            .ok_or_else(|| anyhow::anyhow!("Pending sign-in has changed"))?;
+        pending.oidc_state = Some(state);
+        self.write_root(&root)
+    }
+
+    pub(crate) fn owns_login_redirect(&self, device: &str, state: &str) -> bool {
+        self.pending_login().is_some_and(|pending| {
+            pending.device_id.as_str() == device
+                && pending
+                    .oidc_state
+                    .as_deref()
+                    .is_none_or(|owner| owner == state)
+        })
+    }
+
+    /// Read through storage so every handle observes the current login owner.
     pub fn pending_login(&self) -> Option<PendingLogin> {
         self.read_root().pending_login
     }

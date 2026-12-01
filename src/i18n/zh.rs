@@ -1218,6 +1218,9 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("kanban.restore_action", "恢复");
     dict.set("kanban.archived_lists_header", "已归档列表");
     dict.set("kanban.list_actions", "列表操作");
+    dict.set("realm.content_actions", "「{title}」的操作");
+    dict.set("realm.move_up_personal", "在我的列表中上移");
+    dict.set("realm.move_down_personal", "在我的列表中下移");
     dict.set("kanban.board_actions", "看板操作");
     dict.set("realm.navigation.switch_content", "切换看板或聊天");
     dict.set("realm.navigation.choose_content", "选择看板或聊天");
@@ -2674,9 +2677,22 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("onboarding.stage.ready", "开始使用");
     dict.set(
         "onboarding.refresh_failed_help",
-        "暂时无法确认当前设置步骤。重试会继续本次设置，也可以重新登录后继续。",
+        "请重试当前步骤。如果仍然无法加载，请重新登录。",
     );
-    dict.set("onboarding.retry_current", "重试本次设置");
+    dict.set("onboarding.device.instructions", "请用已授权的设备批准此浏览器，然后完成登录。在那台设备上扫描配对二维码，或打开配对链接。");
+    dict.set("onboarding.device.generate", "生成配对二维码");
+    dict.set("onboarding.device.preparing", "正在准备…");
+    dict.set("onboarding.device.sign_in", "批准后重新登录");
+    dict.set("onboarding.device.no_device", "手边没有已授权的设备？");
+    dict.set("onboarding.device.use_key", "使用恢复密钥");
+    dict.set("onboarding.device.incomplete", "请重新登录以开始设备授权。");
+    dict.set("onboarding.device.help_title", "设备授权说明");
+    dict.set("onboarding.device.help_pairing", "另一台设备不会收到通知。请在那台设备上打开链接或扫描二维码，确认两边的配对码一致后再批准。");
+    dict.set("onboarding.device.help_recovery", "密码或通行密钥用于验证账户。如果无法使用已授权设备，且账户恢复策略允许，你可以用 24 个词的恢复密钥授权此浏览器。");
+    dict.set("onboarding.device.help_history", "加密会话使用各自的密钥。仅恢复身份不会恢复历史消息，也不会授予其他会话的访问权限。");
+    dict.set("onboarding.refresh_failed_title", "无法加载身份设置");
+    dict.set("onboarding.sign_in_again", "重新登录");
+    dict.set("onboarding.retry_current", "重试");
     dict.set("onboarding.technical_details", "查看技术详情");
     dict.set("onboarding.material.title", "不同恢复方式分别恢复什么");
     dict.set(
@@ -3994,6 +4010,14 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("app.account.switching", "正在切换账号…");
     dict.set("app.account.switch", "切换账号");
     dict.set("app.account.unnamed", "未命名账号");
+    dict.set("login.cancel_previous", "取消并返回上一个账号");
+    dict.set("login.device_revocation_pending", "此设备的撤销操作正在处理中。请先在已授权设备上检查状态，再重试登录。");
+    dict.set("login.device_revoked", "此设备已被撤销。请使用已授权设备或账号恢复材料设置新设备。");
+    dict.set("login.device_generation_fenced", "此设备属于较早的恢复代次。请先检查账号恢复状态，再重试登录。");
+    dict.set("login.superseded", "此次登录已被后续操作取代。请返回当前账号，或重新发起登录。");
+    dict.set("login.restart_sign_in", "请重新发起登录。");
+    dict.set("login.device_store_retry", "无法读取已保存的设备安全数据。请确认浏览器存储可用后重试登录。");
+    dict.set("login.saved_device_key_missing", "浏览器保留了这个账号的记录，但缺少原设备密钥。请使用另一台已授权设备批准本设备，或选择账号恢复。");
     dict.set("app.account.return_previous", "返回上个账号");
     dict.set("app.account.choose", "选择已保存的账号");
     dict.set("app.account.add", "登录另一个账号");

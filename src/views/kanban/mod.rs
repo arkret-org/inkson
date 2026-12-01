@@ -296,11 +296,28 @@ pub fn page(scope: &Scope, app: Rc<InksonContext>, route: Route) -> View {
                 .selected_board
                 .revise(|selected| *selected = None);
         }
-        app.on_realm_create_dialog(scope, route.clone(), move || {
-            controller
-                .board_popover
-                .revise(|value| *value = BoardToolbarPopover::CreateBoard);
-        });
+        app.on_navigation_panel(
+            scope,
+            route.clone(),
+            crate::presentation::NavigationPanel::Create,
+            move || {
+                controller
+                    .board_popover
+                    .revise(|value| *value = BoardToolbarPopover::CreateBoard);
+            },
+        );
+    }
+    if matches!(route, Route::KanbanBoard { .. }) {
+        app.on_navigation_panel(
+            scope,
+            route.clone(),
+            crate::presentation::NavigationPanel::BoardArchive,
+            move || {
+                controller
+                    .board_popover
+                    .revise(|value| *value = BoardToolbarPopover::ArchivedItems);
+            },
+        );
     }
     let inventory = {
         let app = app.clone();

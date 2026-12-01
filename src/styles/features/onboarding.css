@@ -13,7 +13,7 @@
   gap: 16px;
   padding: clamp(18px, 3vw, 26px);
   border-color: var(--border-strong);
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   box-shadow: 0 16px 40px color-mix(in srgb, #0f172a 9%, transparent);
 }
 
@@ -108,7 +108,7 @@
   min-width: 0;
   padding: 20px;
   border: 1px solid var(--border-strong);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--surface-2);
 }
 .identity-choice-card.is-recommended {
@@ -172,10 +172,46 @@
   .onboarding-progress { justify-items: center; }
 }
 
-.onboarding-guidance { width: min(640px, 100%); margin: 12px auto; }
-.onboarding-guidance > .sapid-collapsible-trigger { min-height: 44px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); color: var(--text); font: inherit; text-align: start; }
+.auth-card:has(.onboarding-refresh-error) {
+  width: min(560px, 100%);
+}
+.onboarding-refresh-error { gap: 14px; }
+.onboarding-refresh-error > h2 {
+  margin: 0;
+  padding-inline-end: 28px;
+  font-size: clamp(20px, 2.4vw, 25px);
+  line-height: 1.25;
+  text-wrap: balance;
+}
+.onboarding-refresh-error p { margin: 0; }
+.onboarding-error-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.onboarding-guidance {
+  min-width: 0;
+  border-block-start: 1px solid var(--border-faint);
+  padding-block-start: 6px;
+}
+.onboarding-guidance > .sapid-collapsible-trigger {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 36px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  cursor: pointer;
+}
+.onboarding-guidance > .sapid-collapsible-trigger::before { content: "▸"; }
+.onboarding-guidance > [aria-expanded="true"]::before { content: "▾"; }
+.onboarding-guidance > .sapid-collapsible-trigger:hover { color: var(--text); }
 .onboarding-guidance > .sapid-collapsible-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-.onboarding-guidance .sapid-collapsible-panel { padding: 12px; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.onboarding-guidance .sapid-collapsible-panel { font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
 
 .onboarding-help {
   position: absolute;
@@ -242,3 +278,30 @@
   overflow-wrap: anywhere;
 }
 .onboarding-material-content p { margin: 0; }
+
+.device-setup-required > h2 {
+  margin: 0;
+  padding-inline-end: 32px;
+}
+.device-setup-required p { margin: 0; }
+.device-setup-status:empty { display: none; }
+.device-setup-actions,
+.device-setup-alternative {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.device-setup-alternative {
+  border-block-start: 1px solid var(--border-faint);
+  padding-block-start: 12px;
+}
+.device-setup-alternative .btn {
+  padding-inline: 0;
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+@media (max-width: 480px) {
+  .device-setup-actions { flex-direction: column; align-items: stretch; }
+}

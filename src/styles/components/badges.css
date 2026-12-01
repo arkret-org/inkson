@@ -275,7 +275,7 @@
 .rail-link { position: relative; }
 .rail-notification-badge {
   position: absolute; top: 1px; right: 1px; margin: 0;
-  min-width: 15px; padding: 1px 4px; border-radius: 12px;
+  min-width: 15px; padding: 1px 4px; border-radius: var(--radius-lg);
   background: var(--accent); color: var(--text-on-accent);
   font-size: 10px; line-height: 14px; text-align: center;
   font-weight: 700; pointer-events: none;

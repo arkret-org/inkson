@@ -252,7 +252,7 @@
   grid-template-rows: auto minmax(0, 1fr) auto;
   overflow: hidden;
   border: 1px solid var(--border, var(--ak-line));
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--surface-solid, var(--surface, var(--ak-surface)));
   color: var(--text, var(--ak-ink));
   box-shadow: 0 24px 80px rgba(0, 0, 0, 0.42);
@@ -354,7 +354,7 @@
     border-right: 0;
     border-bottom: 0;
     border-left: 0;
-    border-radius: 14px 14px 0 0;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   }
   .due-date-modal-head,
   .due-date-modal-body,
@@ -520,7 +520,7 @@
     border-right: 0;
     border-bottom: 0;
     border-left: 0;
-    border-radius: 14px 14px 0 0;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   }
   .calendar-schedule-modal .calendar-schedule-edit-form {
     padding: 0;

@@ -1,10 +1,10 @@
 /* Shared presentation for the static entry and application loading stages. */
 .arkret-startup {
-  --startup-canvas: #f6f7f7;
-  --startup-ink: #24292c;
-  --startup-muted: #5f676e;
-  --startup-track: #dce1e2;
-  --startup-accent: #a04a20;
+  --startup-canvas: #f5f4f1;
+  --startup-ink: #302d2a;
+  --startup-muted: #67605a;
+  --startup-track: #dedad4;
+  --startup-accent: #945538;
   position: fixed;
   inset: 0;
   z-index: 2147483647;
@@ -23,20 +23,20 @@
 }
 @media (prefers-color-scheme: dark) {
   html:not([data-theme="light"]) .arkret-startup {
-    --startup-canvas: #171b1e;
-    --startup-ink: #eff1f1;
-    --startup-muted: #a6b0b6;
-    --startup-track: #384146;
-    --startup-accent: #e7a67b;
+    --startup-canvas: #1e1e1d;
+    --startup-ink: #e8e5df;
+    --startup-muted: #b0a9a2;
+    --startup-track: #423f3c;
+    --startup-accent: #d9a582;
     color-scheme: dark;
   }
 }
 html[data-theme="dark"] .arkret-startup {
-  --startup-canvas: #171b1e;
-  --startup-ink: #eff1f1;
-  --startup-muted: #a6b0b6;
-  --startup-track: #384146;
-  --startup-accent: #e7a67b;
+  --startup-canvas: #1e1e1d;
+  --startup-ink: #e8e5df;
+  --startup-muted: #b0a9a2;
+  --startup-track: #423f3c;
+  --startup-accent: #d9a582;
   color-scheme: dark;
 }
 .arkret-startup .startup-logo { display: block; width: 88px; height: 88px; flex-shrink: 0; }

@@ -202,6 +202,10 @@ for (const width of [1440, 320]) {
     await expect(url).toHaveValue(/\/_arkret\/open\/invite-locators\/resolve#token=.+/);
     const qr = byClass(page, "settings-invite-locator-qr");
     await expect(qr).toBeVisible();
+    const revoke = byClass(page, "settings-invite-locator-revoke");
+    for (const property of ["height", "padding-inline-start", "border-radius", "background-color", "border-color", "font-weight"]) {
+      await expect(refresh).toHaveCSS(property, await revoke.evaluate((el, name) => getComputedStyle(el).getPropertyValue(name), property));
+    }
     const frame = (await qr.boundingBox())!;
     const symbol = (await qr.locator(".qr-share-geometry").first().boundingBox())!;
     expect(Math.abs(symbol.x + symbol.width / 2 - frame.x - frame.width / 2)).toBeLessThan(1);

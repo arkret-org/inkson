@@ -127,7 +127,7 @@
 .account-switch-view .account-list-current { background: var(--accent-soft); }
 .account-list-title { margin: 8px 0; font-size: 18px; }
 .account-manager-layer { display: contents; }
-.account-manager { width: min(28rem, calc(100vw - 24px)); box-sizing: border-box; max-height: 85dvh; overflow: auto; padding: 0; border: 1px solid var(--border); border-radius: 12px; color: var(--text); background: var(--surface-solid); box-shadow: var(--shadow-lg); }
+.account-manager { width: min(28rem, calc(100vw - 24px)); box-sizing: border-box; max-height: 85dvh; overflow: auto; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-lg); color: var(--text); background: var(--surface-solid); box-shadow: var(--shadow-lg); }
 .account-manager-body { padding: 16px; }
 .account-manager-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
 .account-manager .account-session-actions { display: grid; gap: 5px; margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--border); }
@@ -157,7 +157,7 @@
 .account-switch-popover { box-sizing: border-box; max-height: min(26rem,80dvh); overflow: auto; padding: 5px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-solid); color: var(--text); box-shadow: var(--shadow-lg); }
 .account-submenu-body .account-open-manage { margin-top: 4px; border-top: 1px solid var(--border); border-radius: 0; }
 
-.account-invite-dialog { box-sizing: border-box; width: min(58rem, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-solid); color: var(--text); box-shadow: var(--shadow-lg); }
+.account-invite-dialog { box-sizing: border-box; width: min(58rem, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-solid); color: var(--text); box-shadow: var(--shadow-lg); }
 .account-invite-dialog-body { position: relative; }
 .account-invite-dialog-body .account-invite-close { position: absolute; inset-block-start: 14px; inset-inline-end: 14px; z-index: 1; }
 .account-invite-dialog-body .invite-locator-head { padding-inline-end: 44px; min-height: 36px; }

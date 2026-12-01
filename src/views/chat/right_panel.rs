@@ -86,13 +86,23 @@ fn detail(label: impl Into<Vary<String>>, value: impl Into<Vary<String>>, class:
         )),
     )
 }
-fn panel_head(label: impl Into<Vary<String>>) -> View {
+fn panel_head(
+    label: impl Into<Vary<String>>,
+    close_label: Bond<String>,
+    right_panel: Cage<Option<DiscussionSidePanel>>,
+) -> View {
     Box::new(
-        view().class("discussion-panel-head").fill(
+        view().class("discussion-panel-head").fill((
             view()
                 .class("discussion-title-row")
                 .fill(text().kind(TextKind::Heading(2)).content(label)),
-        ),
+            sapid::button()
+                .unstyled()
+                .class("btn icon discussion-panel-close")
+                .name(close_label)
+                .fill(crate::components::ui_icon("x"))
+                .on_press(move || right_panel.revise(|panel| *panel = None)),
+        )),
     )
 }
 
@@ -494,7 +504,7 @@ pub(super) fn users_panel(
             .role(glory::render::Role::Section)
             .class("discussion-panel discussion-details-panel discussion-users-panel")
             .fill((
-                panel_head(heading),
+                panel_head(heading, context.translated(scope, "common.close"), right_panel),
                 tabs(
                     scope,
                     context,
@@ -764,7 +774,7 @@ pub(super) fn settings_panel(
             .role(glory::render::Role::Section)
             .class("discussion-panel discussion-details-panel discussion-settings-panel")
             .fill((
-                panel_head(heading),
+                panel_head(heading, context.translated(scope, "common.close"), right_panel),
                 tabs(
                     scope,
                     context,

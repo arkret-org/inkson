@@ -76,8 +76,9 @@ async function controlColors(page: Page) {
 }
 async function settleLayout(page: Page) {
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-  const body = page.locator('.realm-body').first();
-  if (await body.count()) await body.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished.catch(() => {}))));
+  await page.evaluate(() => Promise.all(document.getAnimations()
+    .filter(animation => animation.effect?.getTiming().iterations !== Infinity)
+    .map(animation => animation.finished.catch(() => {}))));
 }
 async function auditPageStates(page: Page, label: string, records: object[]) {
   for (const width of [1440, 390]) {
@@ -85,7 +86,7 @@ async function auditPageStates(page: Page, label: string, records: object[]) {
     await settleLayout(page);
     for (const theme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: theme });
-      await expect.poll(async () => (await palette(page)).bg).toBe(theme === 'dark' ? '#171b1e' : '#f6f7f7');
+      await expect.poll(async () => (await palette(page)).bg).toBe(theme === 'dark' ? '#1e1e1d' : '#f5f4f1');
       await page.locator('.shell.app').evaluate(el => Promise.all(el.getAnimations({ subtree: true })
         .filter(animation => animation instanceof CSSTransition).map(animation => animation.finished.catch(() => {}))));
       await auditPalette(page);
@@ -169,7 +170,7 @@ test.describe('Shared responsive layout', () => {
     const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: '[data-e2e-autofill="realm-title"]' });
     for (const theme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: theme });
-      await expect.poll(async () => (await palette(page)).bg).toBe(theme === 'dark' ? '#171b1e' : '#f6f7f7');
+      await expect.poll(async () => (await palette(page)).bg).toBe(theme === 'dark' ? '#1e1e1d' : '#f5f4f1');
       await settleLayout(page);
       await page.locator('.shell.app').evaluate(el => Promise.all(el.getAnimations({ subtree: true })
         .filter(animation => animation instanceof CSSTransition).map(animation => animation.finished.catch(() => {}))));

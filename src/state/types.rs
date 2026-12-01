@@ -1374,6 +1374,9 @@ impl DevicePrefs {
 /// own device — once `account_me` resolves the DID. Cleared after adoption.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingLogin {
+    /// The latest redirect owning this pending device, including resumed pairing attempts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oidc_state: Option<String>,
     /// Freshly-minted device id carried in the authorize request.
     pub device_id: arkret_sdk::DeviceId,
     /// RFC 7638 thumbprint of the freshly-minted grant-binding (DPoP) key. Diagnostic

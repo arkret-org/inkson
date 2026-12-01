@@ -39,7 +39,7 @@
   width: 48px;
   height: 48px;
   margin: 0 auto 4px;
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   color: var(--accent-ink);
   background: var(--accent-soft);
 }

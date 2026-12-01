@@ -123,7 +123,7 @@ fn begin(
                         "create identity: pending login established; opening authority"
                     );
                     prepared_authorization
-                        .launch()
+                        .launch(&state_store)
                         .map_err(anyhow::Error::msg)?;
                     Ok(())
                 }

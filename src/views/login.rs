@@ -103,8 +103,9 @@ async fn complete_callback(context: Rc<InksonContext>, state: LoginState) {
     let callback_generation = session_generation.get_untracked();
     let callback_device = pending_device_id.get_untracked();
     let resume_url = returning_callback_resume_url(&callback_url, &returned_state).ok();
-    let result =
-        finish_oidc_callback(callback_url, callback_device, state_store_write.clone()).await;
+    let result = finish_oidc_callback(
+        callback_url, callback_device, config_store, state_store_write.clone(),
+    ).await;
     if session_generation.get_untracked() != callback_generation {
         return;
     }
@@ -117,8 +118,25 @@ async fn complete_callback(context: Rc<InksonContext>, state: LoginState) {
             if session_generation.get_untracked() != callback_generation {
                 return;
             }
+            let owns_callback = || state_store_write.read(|store| {
+                store.owns_login_redirect(completed.pending_device_id.as_str(), &returned_state)
+            });
+            if !owns_callback() {
+                auth_status.revise(|status| *status = context.tr("login.superseded"));
+                is_busy.revise(|busy| *busy = false);
+                return;
+            }
             let mut account = completed.account.clone();
-            let mut profiles = config_store.with(|store| store.load_profiles());
+            let mut profiles = match config_store.with(LocalConfigStore::load_profile_metadata) {
+                Ok(profiles) => profiles,
+                Err(error) => {
+                    auth_status.revise(|status| {
+                        *status = format!("{} ({error})", context.tr("login.device_store_retry"))
+                    });
+                    is_busy.revise(|busy| *busy = false);
+                    return;
+                }
+            };
             let mut profile = crate::config::AccountProfile::new(
                 account.clone(),
                 completed.session_credential.clone(),
@@ -170,6 +188,11 @@ async fn complete_callback(context: Rc<InksonContext>, state: LoginState) {
                     return;
                 }
             };
+            if session_generation.get_untracked() != callback_generation || !owns_callback() {
+                auth_status.revise(|status| *status = context.tr("login.superseded"));
+                is_busy.revise(|busy| *busy = false);
+                return;
+            }
             if let Err(error) = commit
                 .store_grant_durable(
                     &account_store,
@@ -183,6 +206,11 @@ async fn complete_callback(context: Rc<InksonContext>, state: LoginState) {
                         format!("Could not durably store the accepted account session: {error}")
                 });
                 is_busy.revise(|current| *current = false);
+                return;
+            }
+            if session_generation.get_untracked() != callback_generation || !owns_callback() {
+                auth_status.revise(|status| *status = context.tr("login.superseded"));
+                is_busy.revise(|busy| *busy = false);
                 return;
             }
             let persisted = config_store.revise(|store| -> Result<(), String> {
@@ -527,7 +555,7 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, route: Route) -> View {
     let return_previous = if callback {
         empty()
     } else {
-        crate::app::account_switch::return_to_previous_account(scope, context.clone(), ready.into())
+        crate::app::account_switch::return_to_previous_account(scope, context.clone(), ready.into(), "app.account.return_previous")
     };
     let footer = if callback {
         empty()
