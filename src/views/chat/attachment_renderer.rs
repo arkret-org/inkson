@@ -105,8 +105,8 @@ async fn load_verified_attachment(
     descriptor: &EncryptedAttachment,
 ) -> anyhow::Result<std::rc::Rc<crate::attachments::artifact::Artifact>> {
     anyhow::ensure!(
-        matches!(descriptor, EncryptedAttachment::Stream(s) if s.encryption_algorithm == arkret_models_crypto::StreamEncryptionAlgorithm::MlsExporterAeadXchacha20poly1305Stream),
-        "unsupported_attachment_scheme"
+        descriptor.size_bytes() <= crate::attachments::MAX_OBJECT_BYTES,
+        "attachment exceeds client limit"
     );
     if source.content.kind == arkret_sdk::ContentBlockKind::LongText {
         source.content.validate_long_text()?;
@@ -156,6 +156,56 @@ async fn load_verified_attachment(
     )
     .await?;
     anyhow::ensure!(active(), "attachment session changed");
+    let inline = match source.content.kind {
+        arkret_sdk::ContentBlockKind::Image => matches!(
+            descriptor.media_type(),
+            "image/png"
+                | "image/jpeg"
+                | "image/gif"
+                | "image/webp"
+                | "image/avif"
+                | "image/bmp"
+                | "image/x-icon"
+        ),
+        arkret_sdk::ContentBlockKind::Audio => descriptor.media_type().starts_with("audio/"),
+        arkret_sdk::ContentBlockKind::Video => descriptor.media_type().starts_with("video/"),
+        _ => false,
+    };
+    if let EncryptedAttachment::WholeFile(file) = descriptor {
+        let actor = arkret_sdk::ActorId::account(account.authority.clone());
+        let endpoint = arkret_sdk::MlsWelcomeRecipientEndpoint::Device {
+            device_id: account.device_id.clone(),
+        };
+        let secure = crate::secure_key_store::default_secure_key_store("inkson");
+        let vault =
+            garth::mls::content_roots::ContentRootVault::new(secure.as_ref(), &actor, &endpoint);
+        let ciphertext = match vault.recovered_blob(&file.blob_ref).await? {
+            Some(bytes) => bytes,
+            None => {
+                clients
+                    .blob()
+                    .download_attachment_segment(
+                        &file.blob_ref,
+                        0,
+                        usize::try_from(file.size_bytes)?
+                            .checked_add(16)
+                            .ok_or_else(|| anyhow::anyhow!("attachment size overflow"))?,
+                    )
+                    .await?
+            }
+        };
+        anyhow::ensure!(active(), "attachment session changed");
+        let plaintext = vault
+            .open_history_attachment(&ciphertext, descriptor, &key, &context)
+            .await?;
+        anyhow::ensure!(active(), "attachment session changed");
+        let mut builder =
+            crate::attachments::artifact::Builder::new(descriptor.media_type(), inline)?;
+        builder.push(&plaintext)?;
+        let artifact = builder.finish().await?;
+        anyhow::ensure!(active(), "attachment session changed");
+        return Ok(artifact);
+    }
     let reference = descriptor.key_ref().group_state_ref.event_id()?;
     let resolver = |r: &EncryptedAttachmentGroupStateRef| {
         r.event_id().ok().filter(|id| id == &reference).map(|_| {
@@ -171,10 +221,7 @@ async fn load_verified_attachment(
     let EncryptedAttachment::Stream(stream) = descriptor else {
         anyhow::bail!("unsupported_attachment_scheme");
     };
-    anyhow::ensure!(
-        stream.size_bytes <= 64 * 1024 * 1024,
-        "attachment exceeds client limit"
-    );
+
     let count = arkret_models_crypto::stream_segment_count(
         stream.size_bytes,
         u32::try_from(stream.segment_bytes)?,
@@ -221,21 +268,6 @@ async fn load_verified_attachment(
         }
         anyhow::ensure!(active(), "attachment session changed");
         // No plaintext sink or URL existed before the entire commitment passed.
-        let inline = match source.content.kind {
-            arkret_sdk::ContentBlockKind::Image => matches!(
-                stream.media_type.as_str(),
-                "image/png"
-                    | "image/jpeg"
-                    | "image/gif"
-                    | "image/webp"
-                    | "image/avif"
-                    | "image/bmp"
-                    | "image/x-icon"
-            ),
-            arkret_sdk::ContentBlockKind::Audio => stream.media_type.starts_with("audio/"),
-            arkret_sdk::ContentBlockKind::Video => stream.media_type.starts_with("video/"),
-            _ => false,
-        };
         let mut builder = crate::attachments::artifact::Builder::new(&stream.media_type, inline)?;
         let mut verified =
             arkret_crypto::blob_aead::StreamDecryptor::new(descriptor, &key, &resolver)?;

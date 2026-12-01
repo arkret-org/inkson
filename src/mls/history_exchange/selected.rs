@@ -16,7 +16,7 @@ pub(crate) async fn read_attachment_key(
     expected: &arkret_sdk::ContentBlock,
     descriptor: &arkret_models_crypto::EncryptedAttachment,
 ) -> anyhow::Result<(
-    arkret_models_crypto::AttachmentContentKeyContext,
+    arkret_models_crypto::ContentRootContext,
     zeroize::Zeroizing<[u8; 32]>,
 )> {
     let active = require_reader(source, state)?;
@@ -70,12 +70,12 @@ pub(crate) async fn read_attachment_key(
         anyhow::anyhow!("attachment descriptor differs from authenticated original")
     })?;
     let retained = held(source, state, &vault, account, device, full, &path).await?;
-    let RetainedHistoryKeyContext::Attachment { context, .. } = &retained.context else {
+    let RetainedHistoryKeyContext::Attachment { root_context, .. } = &retained.context else {
         anyhow::bail!("attachment selected key type differs");
     };
     let key = retained.key()?;
     Ok((
-        context.clone(),
+        root_context.clone(),
         zeroize::Zeroizing::new(key.as_slice().try_into()?),
     ))
 }
@@ -419,11 +419,8 @@ async fn select(
         &key,
     )?;
     if verify_blob {
-        let arkret_models_crypto::EncryptedAttachment::Stream(stream) = &descriptor else {
-            anyhow::bail!("unsupported_attachment_scheme");
-        };
         anyhow::ensure!(
-            stream.size_bytes <= crate::attachments::MAX_OBJECT_BYTES,
+            descriptor.size_bytes() <= crate::attachments::MAX_OBJECT_BYTES,
             "attachment exceeds client limit"
         );
         let actor = ActorId::account(account.clone());
@@ -441,21 +438,10 @@ async fn select(
                     .await?
             }
         };
-        anyhow::ensure!(
-            arkret_wire::BlobRef::from_bytes(&ciphertext) == *descriptor.blob_ref(),
-            "attachment bytes differ from the signed original"
-        );
         let key32: &[u8; 32] = key.as_slice().try_into()?;
-        let resolver = |reference: &arkret_models_crypto::EncryptedAttachmentGroupStateRef| {
-            (reference.event_id().ok().as_ref() == Some(&context.group_state_ref)).then(|| {
-                arkret_crypto::blob_aead::ResolvedAttachmentGroupState {
-                    effective_scope: context.effective_scope.clone(),
-                    genesis_event_ref: context.genesis_event_ref.clone(),
-                    epoch: context.epoch,
-                }
-            })
-        };
-        arkret_crypto::blob_aead::decrypt_stream(&ciphertext, &descriptor, key32, &resolver)?;
+        roots
+            .open_history_attachment(&ciphertext, &descriptor, key32, &context)
+            .await?;
         require_reader(source, state)?;
         roots
             .retain_recovery_blob(descriptor.blob_ref(), &ciphertext)

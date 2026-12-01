@@ -1,6 +1,6 @@
 //! Original-authenticated attachment reads using history-only content roots.
 
-use arkret_models_crypto::{AttachmentContentKeyContext, EncryptedAttachment};
+use arkret_models_crypto::{ContentRootContext, EncryptedAttachment};
 use arkret_sdk::http_client::own_station_results::OwnStationStateClient;
 
 /// Both sources stay bound to the live own-Station session. Local key
@@ -13,7 +13,7 @@ pub(crate) async fn read_attachment_key(
     original: &garth::own_station_results::OwnStationWindowDependency,
     expected: &arkret_sdk::ContentBlock,
     descriptor: &EncryptedAttachment,
-) -> anyhow::Result<(AttachmentContentKeyContext, zeroize::Zeroizing<[u8; 32]>)> {
+) -> anyhow::Result<(ContentRootContext, zeroize::Zeroizing<[u8; 32]>)> {
     anyhow::ensure!(
         source.session()?.account_id() == account
             && original.session()?.account_id() == account
@@ -69,7 +69,7 @@ mod tests {
                 .unwrap();
         let source: arkret_models_crypto::ContentContext =
             serde_json::from_value(fixture["kat"]["content_context"].clone()).unwrap();
-        let context = AttachmentContentKeyContext {
+        let context = ContentRootContext {
             effective_scope: source.root_context.effective_scope.clone(),
             genesis_event_ref: source.root_context.genesis_event_ref.clone(),
             epoch: source.root_context.epoch,
