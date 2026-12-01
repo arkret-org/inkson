@@ -1150,6 +1150,56 @@ async fn replaced_device_incarnation_still_needs_its_welcome_at_the_installed_ep
         .wait()
         .await
         .unwrap();
+    assert!(
+        has_pending_mls_welcome_for_endpoint(&state, &account, &device),
+        "even the recipient's checkpoint alone lacks the original Welcome receipt",
+    );
+    let method = arkret_sdk::DidUrl::new("did:web:bob.example#device").unwrap();
+    let unsigned = arkret_sdk::RecipientMlsDurableReceipt {
+        domain: arkret_sdk::NonEmptyString::new(
+            arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1,
+        )
+        .unwrap(),
+        claim_request_id: arkret_sdk::Base64UrlString::new("Y2xhaW0tcmVxdWVzdA").unwrap(),
+        keypackage_ref: arkret_sdk::NonEmptyString::new(package.keypackage_ref.to_string())
+            .unwrap(),
+        recipient: arkret_sdk::RecipientMlsDurableSigner::Device {
+            recipient_account_id: account.clone(),
+            recipient_device_id: device.clone(),
+            device_verification_method: method.clone(),
+        },
+        recipient_id: account.station_id.clone(),
+        realm_id: delivery.realm_id.clone(),
+        mls_group_id: garth::mls::mls_group_id_for_scope(&scope).unwrap(),
+        mls_epoch: joined.epoch(),
+        welcome_ref: delivery.welcome_id.clone(),
+        welcome_digest: delivery.durable_receipt_digest().unwrap(),
+        durable_at: accepted.commit.committed_at,
+        signature: arkret_sdk::KeyOperationSignature {
+            kid: arkret_sdk::NonEmptyString::new(method.as_str()).unwrap(),
+            signature_algorithm: None,
+            signature: arkret_sdk::Base64UrlString::new("A".repeat(86)).unwrap(),
+        },
+    };
+    let recipient = joined.identity();
+    let receipt = recipient
+        .sign_recipient_mls_durable_receipt(unsigned)
+        .unwrap();
+    let consume = recipient
+        .signed_key_packages_consume_request(delivery.keypackage_claim_ref.clone(), receipt)
+        .unwrap();
+    state
+        .install_accepted_mls_welcome(
+            &scope,
+            seal(&joined),
+            &accepted.event.event_id,
+            &consume,
+            !package.last_resort,
+        )
+        .unwrap()
+        .wait()
+        .await
+        .unwrap();
     let before = state.mls_checkpoint_for_scope(&scope).unwrap();
     assert!(!has_pending_mls_welcome_for_endpoint(
         &state, &account, &device
