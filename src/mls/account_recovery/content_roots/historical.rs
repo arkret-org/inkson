@@ -130,7 +130,7 @@ pub(super) async fn restore(
                 })?;
             ensure!(
                 original.reference()? == entry.source,
-                "historical root source differs from trusted coverage"
+                super::UnavailableHistoryItem::Original(entry.source.event_id.clone())
             );
             let carriers = original.full()?.event.event_content_envelopes()?;
             let originals: BTreeSet<_> = carriers

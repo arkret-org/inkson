@@ -144,7 +144,7 @@ pub(crate) async fn restore_replacement_pcr(
             .with_context(|| UnavailableHistoryItem::Original(entry.source.event_id.clone()))?;
         anyhow::ensure!(
             original.reference()? == entry.source,
-            "historical original differs from the confirmed cut"
+            UnavailableHistoryItem::Original(entry.source.event_id.clone())
         );
         for reference in &entry.blob_refs {
             if blobs.insert(reference.clone()) && vault.recovered_blob(reference).await?.is_none() {
@@ -166,9 +166,7 @@ pub(crate) async fn restore_replacement_pcr(
         let full = original.full()?;
         crate::mls::history_exchange::verify_recovered_original(&source, state, full)
             .await
-            .with_context(|| {
-                format!("could not open recovery original {}", entry.source.event_id)
-            })?;
+            .with_context(|| UnavailableHistoryItem::Original(entry.source.event_id.clone()))?;
         source.check_session()?;
         vault.retain_recovery_original(full).await?;
         originals += 1;
