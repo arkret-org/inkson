@@ -385,7 +385,11 @@ fn account_owner(scope: &Scope, context: Rc<InksonContext>) -> View {
                         "startup-message",
                         context.translated(scope, "app.boot.account_restore_retry"),
                     ),
-                    super::account_switch::account_switcher(scope, context.clone(), super::account_switch::AccountListMode::Login),
+                    super::account_switch::account_switcher(
+                        scope,
+                        context.clone(),
+                        super::account_switch::AccountListMode::Login,
+                    ),
                 )),
         ),
         _ => {

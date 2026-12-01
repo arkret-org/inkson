@@ -467,7 +467,10 @@ pub fn english_translations() -> TranslationDict {
     dict.set("nav.private_chats", "Chats");
     dict.set("direct.start_chat", "Start a chat");
     dict.set("direct.first_title", "Your conversations start here");
-    dict.set("direct.first_hint", "Start a private conversation with a person or agent.");
+    dict.set(
+        "direct.first_hint",
+        "Start a private conversation with a person or agent.",
+    );
     dict.set("direct.select_title", "Choose a conversation");
     dict.set("direct.new_chat", "New direct chat");
     dict.set("direct.search_chats", "Search direct chats");
@@ -1068,7 +1071,10 @@ pub fn english_translations() -> TranslationDict {
         "Unread items, approvals, and alerts appear here",
     );
     dict.set("chat.empty_discussions", "No discussion tracks available.");
-    dict.set("chat.empty_messages_hint", "Messages in this conversation will appear here.");
+    dict.set(
+        "chat.empty_messages_hint",
+        "Messages in this conversation will appear here.",
+    );
     dict.set("chat.empty_messages", "No messages yet.");
     dict.set("chat.loading_messages", "Loading discussion...");
     // F-CHAT-DEAD-UI-1: discussion settings panel.
@@ -1623,7 +1629,10 @@ pub fn english_translations() -> TranslationDict {
         "settings.personal_history.preparing",
         "This device is authorized. Your home station is preparing the recovery inventory.",
     );
-    dict.set("settings.personal_history.last_verified", "Last verified progress: {progress}");
+    dict.set(
+        "settings.personal_history.last_verified",
+        "Last verified progress: {progress}",
+    );
     dict.set("settings.personal_history.progress", "This device is authorized. It has opened and saved {restored}/{total} personal originals. Security cleanup requires checking each of the {groups} groups in the inventory.");
     dict.set(
         "settings.personal_history.restore",
@@ -3134,8 +3143,14 @@ fn add_contacts_keys(dict: &mut TranslationDict) {
     dict.set("contacts.retry", "Retry");
     dict.set("contacts.loading", "Loading contacts…");
     dict.set("contacts.first_title", "Build your contact list");
-    dict.set("contacts.first_hint", "Add someone to view their profile and start a conversation.");
-    dict.set("kanban.ui.first_list_hint", "Add your first list to organize cards on this board.");
+    dict.set(
+        "contacts.first_hint",
+        "Add someone to view their profile and start a conversation.",
+    );
+    dict.set(
+        "kanban.ui.first_list_hint",
+        "Add your first list to organize cards on this board.",
+    );
     dict.set("contacts.empty_title", "No contacts yet");
     dict.set("contacts.empty_add", "Add a contact");
 
@@ -4646,7 +4661,10 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("app.account.edit_profile", "Edit profile");
     dict.set("app.account.current", "Current");
     dict.set("settings.account.session_title", "Session on this device");
-    dict.set("settings.account.sign_out_hint", "Signing out here keeps your other accounts signed in.");
+    dict.set(
+        "settings.account.sign_out_hint",
+        "Signing out here keeps your other accounts signed in.",
+    );
     dict.set("app.account.sign_out_current", "Sign out of this account");
     dict.set("app.account.sign_out_all", "Sign out of all accounts");
     dict.set("app.account.signing_out", "Signing out…");

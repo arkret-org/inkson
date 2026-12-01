@@ -311,9 +311,13 @@ impl AccountSessionRoot {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub(crate) enum AccountListMode { Login, Switch, Manage }
+pub(crate) enum AccountListMode {
+    Login,
+    Switch,
+    Manage,
+}
 
-pub fn account_switcher(
+pub(crate) fn account_switcher(
     scope: &Scope,
     context: Rc<InksonContext>,
     mode: AccountListMode,

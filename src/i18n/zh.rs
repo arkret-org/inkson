@@ -814,7 +814,10 @@ pub fn chinese_translations() -> TranslationDict {
         "settings.invite_locator.revoke_failed",
         "尚未确认撤销成功，请重试撤销",
     );
-    dict.set("settings.invite_locator.scope", "其他链接在过期或撤销前仍然有效。请在离开此页前复制当前链接。");
+    dict.set(
+        "settings.invite_locator.scope",
+        "其他链接在过期或撤销前仍然有效。请在离开此页前复制当前链接。",
+    );
     dict.set("settings.invite_locator.title", "安全邀请链接");
     dict.set("settings.invite_locator.expiry", "15 分钟后过期");
     dict.set("settings.invite_locator.issuing", "正在生成安全邀请链接…");
@@ -1553,7 +1556,10 @@ pub fn chinese_translations() -> TranslationDict {
         "settings.personal_history.preparing",
         "替换设备已获授权。归属站正在核对恢复清单。",
     );
-    dict.set("settings.personal_history.last_verified", "上次核对的进度：{progress}");
+    dict.set(
+        "settings.personal_history.last_verified",
+        "上次核对的进度：{progress}",
+    );
     dict.set("settings.personal_history.progress", "替换设备已获授权。本机已解密并保存 {restored}/{total} 条个人原件。安全收尾需逐项核对清单中的 {groups} 个群。");
     dict.set("settings.personal_history.restore", "用恢复词取回历史");
     dict.set("settings.personal_history.refresh", "重新核对进度");
@@ -2817,8 +2823,14 @@ fn add_contacts_keys_zh(dict: &mut TranslationDict) {
     dict.set("contacts.retry", "重试");
     dict.set("contacts.loading", "正在加载联系人…");
     dict.set("contacts.first_title", "添加你的第一位联系人");
-    dict.set("contacts.first_hint", "添加联系人后，就可以查看对方的资料并开始聊天。");
-    dict.set("kanban.ui.first_list_hint", "添加第一个列表，开始整理看板上的卡片。");
+    dict.set(
+        "contacts.first_hint",
+        "添加联系人后，就可以查看对方的资料并开始聊天。",
+    );
+    dict.set(
+        "kanban.ui.first_list_hint",
+        "添加第一个列表，开始整理看板上的卡片。",
+    );
     dict.set("contacts.empty_title", "还没有联系人");
     dict.set("contacts.empty_add", "添加联系人");
 
@@ -3971,7 +3983,10 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("app.account.edit_profile", "编辑个人资料");
     dict.set("app.account.current", "当前账号");
     dict.set("settings.account.session_title", "此设备上的会话");
-    dict.set("settings.account.sign_out_hint", "退出后，其他账号仍会保持登录。");
+    dict.set(
+        "settings.account.sign_out_hint",
+        "退出后，其他账号仍会保持登录。",
+    );
     dict.set("app.account.sign_out_current", "退出当前账号");
     dict.set("app.account.sign_out_all", "退出所有账号");
     dict.set("app.account.signing_out", "正在退出登录…");

@@ -378,7 +378,10 @@ pub(super) fn chat_timeline(
                             vec![
                                 crate::components::empty_state::symbol("message"),
                                 paragraph("t", empty_app.translated(scope, "chat.empty_messages")),
-                                paragraph("s", empty_app.translated(scope, "chat.empty_messages_hint")),
+                                paragraph(
+                                    "s",
+                                    empty_app.translated(scope, "chat.empty_messages_hint"),
+                                ),
                             ],
                         )
                     }

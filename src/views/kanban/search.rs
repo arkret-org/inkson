@@ -1,11 +1,12 @@
 //! Realm search uses the same admitted inventory and card presentation as the board.
-use super::*;
-use crate::components::ui_icon;
-use crate::presentation::widgets::{internal_link, reactive_distinct};
 use glory::render::{
     AnchorAlign, AnchorPlacement, AnchorSide, Event, EventKind, KeyboardCommand, Layer, LayerFocus,
     LayerPlacement, Role, SemanticId, Semantics,
 };
+
+use super::*;
+use crate::components::ui_icon;
+use crate::presentation::widgets::{internal_link, reactive_distinct};
 
 #[derive(Clone, PartialEq)]
 struct Hit {

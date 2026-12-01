@@ -503,7 +503,13 @@ fn local_search(
     context: Rc<InksonContext>,
     initial_query: String,
 ) -> LocalSearchState {
-    local_search_with_clock(scope, context, initial_query, SearchClock::System, Vec::new())
+    local_search_with_clock(
+        scope,
+        context,
+        initial_query,
+        SearchClock::System,
+        Vec::new(),
+    )
 }
 fn local_search_with_clock(
     scope: &Scope,
@@ -932,10 +938,19 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, _route: Route) -> View {
     global_search_panel(scope, context, String::new())
 }
 
-pub fn global_search_panel(scope: &Scope, context: Rc<InksonContext>, initial_query: String) -> View {
+pub fn global_search_panel(
+    scope: &Scope,
+    context: Rc<InksonContext>,
+    initial_query: String,
+) -> View {
     let back_context = context.clone();
     let back = action(
-        scope, context.clone(), "global-search-back", "search.back", "secondary", true,
+        scope,
+        context.clone(),
+        "global-search-back",
+        "search.back",
+        "secondary",
+        true,
         move || back_context.navigate(Route::Dashboard),
     );
     search_content(scope, context, initial_query, Some(back))

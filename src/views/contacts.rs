@@ -1802,9 +1802,15 @@ fn contacts_panel_with_header(
                             crate::components::empty_state::symbol("users"),
                             heading(2, "", ctx.translated(scope, "contacts.first_title")),
                             paragraph("muted", ctx.translated(scope, "contacts.first_hint")),
-                            action(scope, ctx.clone(), "contacts-detail-add-button",
-                                "contacts.empty_add", "primary", true,
-                                move || modal.revise(|value| *value = true)),
+                            action(
+                                scope,
+                                ctx.clone(),
+                                "contacts-detail-add-button",
+                                "contacts.empty_add",
+                                "primary",
+                                true,
+                                move || modal.revise(|value| *value = true),
+                            ),
                         ],
                     );
                 }
@@ -1914,7 +1920,13 @@ fn contacts_panel_with_header(
                         selected,
                     );
                     let requests = contact_list_rows(
-                        scope, list_context.clone(), &outgoing, &[], &current, &query, selected,
+                        scope,
+                        list_context.clone(),
+                        &outgoing,
+                        &[],
+                        &current,
+                        &query,
+                        selected,
                     );
                     if requests.is_empty() && ordinary.is_empty() {
                         return filtered_contacts(scope, list_context.clone(), filter);
@@ -1923,8 +1935,11 @@ fn contacts_panel_with_header(
                         return stack("contact-list-items", ordinary);
                     }
                     let mut groups = vec![
-                        heading(3, "notice-heading",
-                            list_context.translated(scope, "contacts.state.pending_outgoing")),
+                        heading(
+                            3,
+                            "notice-heading",
+                            list_context.translated(scope, "contacts.state.pending_outgoing"),
+                        ),
                         stack("contact-list-items", requests),
                     ];
                     if !ordinary.is_empty() {
@@ -2194,15 +2209,18 @@ mod feedback_tests {
                 controller_principal_id: "controller".into(),
             },
         };
-        app.mount(stack("contact-list-items", contact_list_rows(
-            app.scope(),
-            context.clone(),
-            &[],
-            &[agent],
-            "",
-            "",
-            selected,
-        )))
+        app.mount(stack(
+            "contact-list-items",
+            contact_list_rows(
+                app.scope(),
+                context.clone(),
+                &[],
+                &[agent],
+                "",
+                "",
+                selected,
+            ),
+        ))
         .unwrap();
         app.flush().unwrap();
         let tree = app.tree();
