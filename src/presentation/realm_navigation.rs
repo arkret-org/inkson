@@ -258,9 +258,10 @@ impl RealmNavigation {
                                     if let Some(strand) = crate::current_projection::current_strand(&snapshot.current_state_entries, &id)
                                         && strand.id.as_ref() == Some(&id)
                                         && strand.realm_id.as_str() == realm
+                                        && let Some(row) = snapshot.current_state_entries.iter().find(|row| matches!(row,
+                                            arkret_sdk::CurrentState::Value { selector: arkret_sdk::CurrentSelector::Strand { strand_id }, .. } if strand_id == &id))
                                     {
-                                        if let Some(row) = snapshot.current_state_entries.iter().find(|row| matches!(row,
-                                            arkret_sdk::CurrentState::Value { selector: arkret_sdk::CurrentSelector::Strand { strand_id }, .. } if strand_id == &id)) { current.push(row.clone()); }
+                                        current.push(row.clone());
                                     }
                                 }
                             }

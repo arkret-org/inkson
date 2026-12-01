@@ -311,14 +311,13 @@ pub(super) fn page(
                 }
                 match result {
                     Ok(record) => {
-                        if let Some(record) = &record {
-                            if let AppletConfigurationSelection::NewBot { display_name } =
+                        if let Some(record) = &record
+                            && let AppletConfigurationSelection::NewBot { display_name } =
                                 &record.intent.selection
-                            {
-                                name.revise(|value| {
-                                    *value = display_name.clone().unwrap_or_default();
-                                });
-                            }
+                        {
+                            name.revise(|value| {
+                                *value = display_name.clone().unwrap_or_default();
+                            });
                         }
                         pending.revise(|value| {
                             *value = record;

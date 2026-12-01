@@ -290,7 +290,7 @@ mod tests {
         assert!(
             entries
                 .iter()
-                .any(|entry| entry.bindings == &[&["Shift", "Enter"][..]])
+                .any(|entry| entry.bindings == [&["Shift", "Enter"][..]])
         );
     }
 }

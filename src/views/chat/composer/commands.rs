@@ -1238,7 +1238,7 @@ pub(super) fn send_plaintext_message(
             }
         };
         let scope = match arkret_sdk::RealmId::new(realm_id.clone())
-            .and_then(|realm_id| Ok(arkret_sdk::ScopeRef::Realm { realm_id }))
+            .map(|realm_id| arkret_sdk::ScopeRef::Realm { realm_id })
         {
             Ok(scope) => scope,
             Err(error) => {

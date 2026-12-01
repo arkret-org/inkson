@@ -104,10 +104,7 @@ pub(crate) fn kanban_inventory_from_current(
                     strand.id.as_ref() == Some(strand_id) && strand.realm_id == realm,
                     "Kanban current Strand differs from its selector"
                 );
-                let scope_matches = match source_stream_ref {
-                    CommitStreamRef::Realm { .. } => true,
-                    _ => false,
-                };
+                let scope_matches = matches!(source_stream_ref, CommitStreamRef::Realm { .. });
                 anyhow::ensure!(
                     scope_matches,
                     "Kanban current Strand differs from its source scope"

@@ -539,23 +539,6 @@ impl LocalStateStore {
             .map(|record| record.value.clone())
             .collect()
     }
-    /// Snapshot of what this device has already accepted, with no new frame
-    /// applied. It carries the account subscription's own resume cursor — never
-    /// a commit-stream position — and the Realm projections already folded.
-    #[cfg(test)]
-    pub(crate) fn current_account_projection_step(&mut self) -> crate::models::AccountSyncStep {
-        self.ensure_cached_loaded();
-        crate::models::AccountSyncStep {
-            cursor: self.cached.sync_cursor.clone().unwrap_or_default(),
-            realm_entries: BTreeMap::new(),
-            realm_projections: self
-                .cached
-                .realm_tree_projections
-                .clone()
-                .into_iter()
-                .collect(),
-        }
-    }
     pub(crate) fn should_replace_sync_demand_filter(&self, requested: &AccountFilter) -> bool {
         match &self.cached.demand_sync.filter {
             None => false,

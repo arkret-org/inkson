@@ -239,11 +239,9 @@ fn preview(
     let private = route == arkret_sdk::AgentMentionRoute::Sidecar;
     let mixed = route == arkret_sdk::AgentMentionRoute::BlockedMixedPrivateTargets;
     let private_scope = sidecar_session_for_draft(route, context.active_sidecar_session.as_ref())
-        .and_then(|session| {
-            Some(arkret_sdk::ScopeRef::Sidecar {
-                realm_id: session.home_realm_id.clone(),
-                sidecar_id: session.sidecar_id.clone(),
-            })
+        .map(|session| arkret_sdk::ScopeRef::Sidecar {
+            realm_id: session.home_realm_id.clone(),
+            sidecar_id: session.sidecar_id.clone(),
         });
     let upload_scope = if private {
         private_scope
@@ -562,14 +560,12 @@ pub(super) fn chat_composer(
     let private_scope = scope.bond(move || {
         let context = context.get();
         let route = draft_route(controller, &context);
-        sidecar_session_for_draft(route, context.active_sidecar_session.as_ref()).and_then(
-            |session| {
-                Some(arkret_sdk::ScopeRef::Sidecar {
-                    realm_id: session.home_realm_id.clone(),
-                    sidecar_id: session.sidecar_id.clone(),
-                })
-            },
-        )
+        sidecar_session_for_draft(route, context.active_sidecar_session.as_ref()).map(|session| {
+            arkret_sdk::ScopeRef::Sidecar {
+                realm_id: session.home_realm_id.clone(),
+                sidecar_id: session.sidecar_id.clone(),
+            }
+        })
     });
     let device = scope.bond(move || context.get().device_id);
     let private_probe = crate::views::secure_send::scope_send_probe(
