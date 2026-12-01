@@ -504,7 +504,11 @@ pub(super) fn users_panel(
             .role(glory::render::Role::Section)
             .class("discussion-panel discussion-details-panel discussion-users-panel")
             .fill((
-                panel_head(heading, context.translated(scope, "common.close"), right_panel),
+                panel_head(
+                    heading,
+                    context.translated(scope, "common.close"),
+                    right_panel,
+                ),
                 tabs(
                     scope,
                     context,
@@ -774,7 +778,11 @@ pub(super) fn settings_panel(
             .role(glory::render::Role::Section)
             .class("discussion-panel discussion-details-panel discussion-settings-panel")
             .fill((
-                panel_head(heading, context.translated(scope, "common.close"), right_panel),
+                panel_head(
+                    heading,
+                    context.translated(scope, "common.close"),
+                    right_panel,
+                ),
                 tabs(
                     scope,
                     context,

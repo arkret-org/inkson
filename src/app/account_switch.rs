@@ -467,7 +467,9 @@ pub(crate) fn return_to_previous_account(
     label_key: &'static str,
 ) -> View {
     if context.active_account.get_untracked().is_some()
-        && context.state_store.read(|store| store.pending_login().is_none())
+        && context
+            .state_store
+            .read(|store| store.pending_login().is_none())
     {
         return empty();
     }
