@@ -320,7 +320,10 @@ pub fn operation(input: Value) -> Result<Value> {
     let m = &input.material;
     let f = &m.ceremony;
     let carrier = match input.operation_kind {
-        ContactOperationKind::Response => m.response_variant.as_ref().map_or(&f.response,|variant|&variant.carrier),
+        ContactOperationKind::Response => m
+            .response_variant
+            .as_ref()
+            .map_or(&f.response, |variant| &variant.carrier),
         ContactOperationKind::Reject => &f.reject,
         ContactOperationKind::ScopeUpdate => &f.scope_update,
         ContactOperationKind::Tombstone => &f.tombstone,

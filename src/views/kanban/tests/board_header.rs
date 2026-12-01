@@ -143,14 +143,14 @@ fn new_board_follows_legacy_confirmed_and_pending_boards() {
 fn kanban_titles_do_not_render_projection_ids_while_metadata_is_pending() {
     let locked = BTreeSet::from([BOARD_A.to_owned()]);
     for title in ["", "  ", BOARD_A] {
-        assert_eq!(kanban_title_label(title, BOARD_A, &locked), crate::i18n::tr("kanban.title_before_join"));
+        assert_eq!(
+            kanban_title_label(title, BOARD_A, &locked),
+            crate::i18n::tr("kanban.title_before_join")
+        );
         assert_eq!(
             kanban_title_label(title, BOARD_A, &BTreeSet::new()),
             crate::i18n::tr("kanban.title_pending")
         );
     }
-    assert_eq!(
-        kanban_title_label("Sprint", BOARD_A, &locked),
-        "Sprint"
-    );
+    assert_eq!(kanban_title_label("Sprint", BOARD_A, &locked), "Sprint");
 }

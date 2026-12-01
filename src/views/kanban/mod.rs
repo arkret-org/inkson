@@ -284,7 +284,10 @@ pub fn page(scope: &Scope, app: Rc<InksonContext>, route: Route) -> View {
         })
     };
     let pre_join_titles = scope.bond(move || {
-        inventory.get().ok().flatten()
+        inventory
+            .get()
+            .ok()
+            .flatten()
             .map(|inventory| inventory.pre_join_titles)
             .unwrap_or_default()
     });
@@ -322,12 +325,17 @@ pub fn page(scope: &Scope, app: Rc<InksonContext>, route: Route) -> View {
                 if decrypt_store.account_scope_read_denied(&seed_realm_id) {
                     return Default::default();
                 }
-                let Ok(inventory) = inventory.as_ref() else { return Default::default() };
+                let Ok(inventory) = inventory.as_ref() else {
+                    return Default::default();
+                };
                 let complete_current = inventory.is_some();
                 let (fallback_containers, fallback_strands) = if complete_current {
                     (Vec::new(), Vec::new())
                 } else {
-                    (lifecycle_container_projection.get(), lifecycle_strand_projection.get())
+                    (
+                        lifecycle_container_projection.get(),
+                        lifecycle_strand_projection.get(),
+                    )
                 };
                 let decrypt_ctx = mls_decrypt_ctx_if_ready(
                     decrypt_store,
@@ -347,7 +355,10 @@ pub fn page(scope: &Scope, app: Rc<InksonContext>, route: Route) -> View {
                         &raw_operations,
                         decrypt_ctx.as_ref(),
                     );
-                    return (overlay_local_card_assignment_records(cols, &raw_operations), BTreeSet::new());
+                    return (
+                        overlay_local_card_assignment_records(cols, &raw_operations),
+                        BTreeSet::new(),
+                    );
                 }
                 let entries = decrypt_store.realm_current_state_entries(&seed_realm_id);
                 let (mut cols, ..) = project_board_with_current_inventory_for_actor(
@@ -364,7 +375,9 @@ pub fn page(scope: &Scope, app: Rc<InksonContext>, route: Route) -> View {
                 let unreadable = install_current_card_sources(
                     &mut cols,
                     &entries,
-                    inventory.as_ref().map_or(&fallback_strands, |current| &current.strands),
+                    inventory
+                        .as_ref()
+                        .map_or(&fallback_strands, |current| &current.strands),
                     &raw_operations,
                     decrypt_ctx.as_ref(),
                     &self_actor_id,
@@ -376,11 +389,21 @@ pub fn page(scope: &Scope, app: Rc<InksonContext>, route: Route) -> View {
                     decrypt_ctx.as_ref(),
                 );
                 let mut cols = overlay_local_card_assignment_records_at_current(
-                    cols, &raw_operations, complete_current,
+                    cols,
+                    &raw_operations,
+                    complete_current,
                 );
-                let hidden = inventory.as_ref().map(|current| {
-                    hide_unreadable_pre_join_cards(&mut cols, &unreadable, &current.pre_join_titles, current.since_join_floor)
-                }).unwrap_or_default();
+                let hidden = inventory
+                    .as_ref()
+                    .map(|current| {
+                        hide_unreadable_pre_join_cards(
+                            &mut cols,
+                            &unreadable,
+                            &current.pre_join_titles,
+                            current.since_join_floor,
+                        )
+                    })
+                    .unwrap_or_default();
                 (cols, hidden)
             })
         })
@@ -392,18 +415,29 @@ pub fn page(scope: &Scope, app: Rc<InksonContext>, route: Route) -> View {
         let realm = local_realm.clone();
         scope.effect(move || {
             let hidden = hidden_cards.get();
-            if hidden.is_empty() { return; }
-            if controller.selected_card.get().is_some_and(|card| hidden.contains(&card.id)) {
+            if hidden.is_empty() {
+                return;
+            }
+            if controller
+                .selected_card
+                .get()
+                .is_some_and(|card| hidden.contains(&card.id))
+            {
                 controller.selected_card.revise(|selected| *selected = None);
-                controller.editing_card_detail.revise(|editing| *editing = false);
-                controller.card_detail_actions_open.revise(|open| *open = false);
+                controller
+                    .editing_card_detail
+                    .revise(|editing| *editing = false);
+                controller
+                    .card_detail_actions_open
+                    .revise(|open| *open = false);
             }
             let route = app.route.get();
             if route.realm_id() == Some(realm.as_str())
                 && route_card_strand_id(&route).is_some_and(|id| hidden.contains(&id))
             {
                 app.replace_route(kanban_card_detail_board_route(
-                    &realm, controller.selected_board.get_untracked().as_ref(),
+                    &realm,
+                    controller.selected_board.get_untracked().as_ref(),
                 ));
             }
         });
@@ -537,7 +571,9 @@ pub fn page(scope: &Scope, app: Rc<InksonContext>, route: Route) -> View {
         let selected = controller.selected_card;
         let page = board.page;
         scope.bond(move || {
-            let selected = selected.get().filter(|card| !hidden_cards.get().contains(&card.id));
+            let selected = selected
+                .get()
+                .filter(|card| !hidden_cards.get().contains(&card.id));
             card_current_page(&columns.get(), page.get(), selected.as_ref())
         })
     };

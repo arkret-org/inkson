@@ -701,11 +701,16 @@ pub(super) fn chat_composer(
         let body = reactive_distinct(controller.draft, move |scope, draft| {
             let html = crate::content::renderer::markdown_to_safe_html(&draft);
             crate::content::render_blocks(
-                scope, render_app.clone(), &[crate::content::ContentBlock::Markdown(html)],
+                scope,
+                render_app.clone(),
+                &[crate::content::ContentBlock::Markdown(html)],
             )
         });
         let close = super::native::icon_button(
-            "x", preview_app.translated(scope, "common.close"), "markdown-preview-close", true,
+            "x",
+            preview_app.translated(scope, "common.close"),
+            "markdown-preview-close",
+            true,
             move || {
                 if let (Some(owner), Some(node)) = (owner.upgrade(), input_node.get_untracked()) {
                     let _ = owner.action(glory::render::Action::Focus(node));
@@ -750,12 +755,16 @@ pub(super) fn chat_composer(
         },
         move |command| {
             if command == glory::render::KeyboardCommand::Dismiss {
-                controller.mention_picker_state.revise(|picker| picker.close());
+                controller
+                    .mention_picker_state
+                    .revise(|picker| picker.close());
                 controller.attachment_menu_open.revise(|open| *open = false);
                 markdown_preview_open.revise(|open| *open = false);
                 return;
             }
-            if command != glory::render::KeyboardCommand::Submit { return; }
+            if command != glory::render::KeyboardCommand::Submit {
+                return;
+            }
             if controller.mention_picker_state.get_untracked().open {
                 if let Some(candidate) = mention_matches(controller, &context.get_untracked())
                     .into_iter()
@@ -782,10 +791,19 @@ pub(super) fn chat_composer(
         },
     );
     #[cfg(target_arch = "wasm32")]
-    let input = block("chat-input-host", vec![input, hint, editor.formatting_tools(scope, &app)]);
+    let input = block(
+        "chat-input-host",
+        vec![input, hint, editor.formatting_tools(scope, &app)],
+    );
     #[cfg(not(target_arch = "wasm32"))]
     let input = editor.native_input_host(
-        scope, app.clone(), controller, context, input_node, available, vec![input, hint],
+        scope,
+        app.clone(),
+        controller,
+        context,
+        input_node,
+        available,
+        vec![input, hint],
     );
     let scheduled = scope.cage(false);
     let mention_app = app.clone();
@@ -824,7 +842,9 @@ pub(super) fn chat_composer(
         button(
             app.translated(scope, "chat.composer.markdown_preview"),
             "secondary attachment-menu-item composer-preview-toggle",
-            scope.bond(move || controller.attachment_menu_open.get() && !controller.draft.get().trim().is_empty()),
+            scope.bond(move || {
+                controller.attachment_menu_open.get() && !controller.draft.get().trim().is_empty()
+            }),
             move || {
                 controller.attachment_menu_open.revise(|open| *open = false);
                 markdown_preview_open.revise(|open| *open = true);
@@ -1490,8 +1510,11 @@ fn mention_picker(
                             ),
                         ];
                         if candidate.subject_account_id == context.get().authority {
-                            children.push(Box::new(text().class("mention-self-label")
-                                .content(empty_app.translated(scope, "chat.composer.you"))));
+                            children.push(Box::new(
+                                text()
+                                    .class("mention-self-label")
+                                    .content(empty_app.translated(scope, "chat.composer.you")),
+                            ));
                         } else if candidate.is_agent {
                             children.push(Box::new(
                                 text()

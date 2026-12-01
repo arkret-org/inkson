@@ -411,16 +411,22 @@ mod tests {
     fn new_realm_and_start_another_default_to_all_history() {
         let (app, context, _directory) = harness();
         let draft = super::super::super::SetupDraft::for_context(app.scope(), &context);
-        app.mount(super::super::page(app.scope(), context, draft)).unwrap();
+        app.mount(super::super::page(app.scope(), context, draft))
+            .unwrap();
         app.flush().unwrap();
         let expected = arkret_sdk::HistoryAccess::AllHistoryForCurrentMembers.as_str();
         assert_eq!(draft.realm_policy_history_access.get_untracked(), expected);
 
-        draft.realm_policy_history_access.revise(|value| *value = "since_join".into());
-        draft.created_realm_id.revise(|value| *value = "created".into());
+        draft
+            .realm_policy_history_access
+            .revise(|value| *value = "since_join".into());
+        draft
+            .created_realm_id
+            .revise(|value| *value = "created".into());
         draft.create_step.revise(|step| *step = NewRealmStep::Done);
         app.flush().unwrap();
-        app.dispatch(class(&app, "new-realm-start-another"), Event::Activate).unwrap();
+        app.dispatch(class(&app, "new-realm-start-another"), Event::Activate)
+            .unwrap();
         app.flush().unwrap();
         assert_eq!(draft.create_step.get_untracked(), NewRealmStep::Basics);
         assert_eq!(draft.realm_policy_history_access.get_untracked(), expected);

@@ -601,7 +601,8 @@ pub(crate) fn space_container_views_from_projection_and_ops(
             };
             // A refreshed inventory can arrive before the submit callback.
             // The signed list create then already has a matching current row.
-            if local.kind == "list" && kanban_operation_is_pending(record)
+            if local.kind == "list"
+                && kanban_operation_is_pending(record)
                 && raw_operation_authored_create_target_id(&record.payload)
                     .is_some_and(|id| current_ids.contains(&id) || terminal_ids.contains(&id))
             {
@@ -808,7 +809,8 @@ fn local_list_receipt_ahead_of_cut(
         return false;
     };
     let payload = &record.payload;
-    let holder = payload.get("local_temporary_target_ref")
+    let holder = payload
+        .get("local_temporary_target_ref")
         .or_else(|| payload.get("local_target_ref"))
         .and_then(Value::as_str);
     let Some(marker) = payload.get("card_display_commit") else {
@@ -817,11 +819,19 @@ fn local_list_receipt_ahead_of_cut(
     holder == Some(record.operation_id.as_str())
         && record.realm_id.as_deref() == Some(realm_id)
         && raw_operation_kind_matches(payload, event_kind_str::SPACE_CREATE)
-        && op_body(record).and_then(|body| body.pointer("/object/kind")).and_then(Value::as_str) == Some("list")
+        && op_body(record)
+            .and_then(|body| body.pointer("/object/kind"))
+            .and_then(Value::as_str)
+            == Some("list")
         && raw_operation_accepted_create_target_id(payload).is_some()
         && marker.pointer("/stream_ref/kind").and_then(Value::as_str) == Some("realm")
-        && marker.pointer("/stream_ref/realm_id").and_then(Value::as_str) == Some(realm_id)
-        && marker.pointer("/revision/stream_position").and_then(Value::as_u64)
+        && marker
+            .pointer("/stream_ref/realm_id")
+            .and_then(Value::as_str)
+            == Some(realm_id)
+        && marker
+            .pointer("/revision/stream_position")
+            .and_then(Value::as_u64)
             .is_some_and(|position| position > cut_position)
 }
 
@@ -906,8 +916,14 @@ pub(crate) fn project_board_with_current_inventory_for_actor(
             .collect::<BTreeSet<_>>();
         visible.extend(
             ops.iter()
-                .filter(|record| kanban_operation_is_pending(record)
-                    || local_list_receipt_ahead_of_cut(record, realm_id, inventory.realm_stream_position))
+                .filter(|record| {
+                    kanban_operation_is_pending(record)
+                        || local_list_receipt_ahead_of_cut(
+                            record,
+                            realm_id,
+                            inventory.realm_stream_position,
+                        )
+                })
                 .filter_map(local_space_create_from_raw_operation)
                 .map(|local| resolve_event_derived_target_alias(&aliases, &local.id)),
         );
@@ -1184,12 +1200,23 @@ pub(crate) fn install_current_card_sources(
                 let envelope = strand.encrypted_metadata.as_ref()?;
                 let secure = crate::secure_key_store::default_secure_key_store("inkson");
                 Some(crate::identity::metadata::read_metadata_with_secure_store(
-                    ctx.state_store, ctx.realm_id, &card.id, envelope, account, &device, secure.as_ref(),
+                    ctx.state_store,
+                    ctx.realm_id,
+                    &card.id,
+                    envelope,
+                    account,
+                    &device,
+                    secure.as_ref(),
                 ))
             });
-            let missing_original = matches!(metadata_read,
-                Some(Err(crate::identity::metadata::MetadataUnavailable::MissingOriginal)));
-            let opened_metadata = metadata_read.and_then(Result::ok)
+            let missing_original = matches!(
+                metadata_read,
+                Some(Err(
+                    crate::identity::metadata::MetadataUnavailable::MissingOriginal
+                ))
+            );
+            let opened_metadata = metadata_read
+                .and_then(Result::ok)
                 .and_then(|value| serde_json::from_value::<arkret_sdk::StrandMetadata>(value).ok());
             let readable = opened_metadata.is_some() || strand.encrypted_metadata.is_none();
             let metadata = opened_metadata

@@ -424,9 +424,10 @@ async fn scheduled_send_readiness_gaps_keep_the_real_picker_owner_until_user_clo
 #[cfg(feature = "desktop")]
 #[tokio::test(flavor = "current_thread")]
 async fn native_composer_formats_the_live_selection_without_opening_the_menu() {
+    use std::task::{Context, Waker};
+
     use glory::apace::shell::WindowApp;
     use glory::render::{Action, Event, TextSelection};
-    use std::task::{Context, Waker};
 
     let _secure = isolated_secure_store();
     let directory = tempfile::tempdir().unwrap();

@@ -58,7 +58,10 @@ pub fn page(scope: &Scope, context: Rc<crate::presentation::InksonContext>, rout
         .map(|(_, id)| id)
         .unwrap_or_default();
     let (realm, strand, message, direct) = match route {
-        Route::ChatThread { realm_id, strand_id } => (realm_id, Some(strand_id), focus.clone(), false),
+        Route::ChatThread {
+            realm_id,
+            strand_id,
+        } => (realm_id, Some(strand_id), focus.clone(), false),
         Route::Chat { realm_id, message } => (realm_id, None, message, false),
         Route::DirectConversation {
             realm_id,
@@ -123,9 +126,19 @@ pub fn page(scope: &Scope, context: Rc<crate::presentation::InksonContext>, rout
                 String::new()
             };
             let message = if message.is_empty() && direct {
-                crate::navigation_notifications::NavigationNotifications::current(&context).chats.get(&realm)
-                    .and_then(|items|items.iter().rev().find_map(crate::navigation_notifications::message_target)).unwrap_or_default()
-            } else {message.clone()};
+                crate::navigation_notifications::NavigationNotifications::current(&context)
+                    .chats
+                    .get(&realm)
+                    .and_then(|items| {
+                        items
+                            .iter()
+                            .rev()
+                            .find_map(crate::navigation_notifications::message_target)
+                    })
+                    .unwrap_or_default()
+            } else {
+                message.clone()
+            };
             chat_panel(
                 scope,
                 context.clone(),

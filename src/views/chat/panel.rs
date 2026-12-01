@@ -104,9 +104,18 @@ pub(super) fn target(
         );
         if let Some(root) = thread_target.get() {
             let snapshot = visible_context.snapshot();
-            rows.retain(|row|row.matches_id_or_protocol(root.as_str()) || row.protocol_content.as_ref()
-                .is_some_and(|original|crate::navigation_notifications::message_thread_root(&snapshot,&original.source).as_ref()==Some(&root))
-                || row.reply_to.as_deref()==Some(root.as_str()));
+            rows.retain(|row| {
+                row.matches_id_or_protocol(root.as_str())
+                    || row.protocol_content.as_ref().is_some_and(|original| {
+                        crate::navigation_notifications::message_thread_root(
+                            &snapshot,
+                            &original.source,
+                        )
+                        .as_ref()
+                            == Some(&root)
+                    })
+                    || row.reply_to.as_deref() == Some(root.as_str())
+            });
         }
         rows
     });
@@ -350,11 +359,11 @@ pub(super) fn target(
         merged,
         available,
     );
-    Box::new(
-        view()
-            .class("chat-target-regions")
-            .fill(vec![queries,thread_navigation, retained_surface(scope, available, content)]),
-    )
+    Box::new(view().class("chat-target-regions").fill(vec![
+        queries,
+        thread_navigation,
+        retained_surface(scope, available, content),
+    ]))
 }
 
 pub(super) fn retained_surface(scope: &Scope, available: Cage<bool>, content: View) -> View {
@@ -416,7 +425,9 @@ fn shell(
     let mut actions = Vec::new();
     let call_picker = if !props.embedded && crate::views::call::media_route_adapter_available() {
         super::call_entry::controls(scope, context.clone(), &props, &mut actions)
-    } else { empty() };
+    } else {
+        empty()
+    };
     if !props.embedded {
         actions.push(watch_picker(
             scope,

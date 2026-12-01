@@ -41,7 +41,7 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
         let _ = active_account.get();
         operations.revise(|value| value.clear());
         focus.revise(|value| *value = None);
-        source.revise(|value|*value=None);
+        source.revise(|value| *value = None);
         invite_realm.revise(|value| *value = None);
     });
     // Recheck failed bootstrap probes independently of session refresh. A

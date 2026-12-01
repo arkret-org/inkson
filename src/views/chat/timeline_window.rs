@@ -29,7 +29,9 @@ impl TimelineWindow {
     }
     pub fn valid_for(&self, generation: u64, count: usize) -> bool {
         self.generation == generation
-            && self.visible_end.is_none_or(|end| self.start < end && end <= self.end)
+            && self
+                .visible_end
+                .is_none_or(|end| self.start < end && end <= self.end)
             && self.start <= self.end
             && self.end <= count
             && self.end - self.start <= 120
@@ -52,7 +54,9 @@ pub(super) fn virtual_timeline(
     let initial = rows.get_untracked();
     let window = scope.cage(TimelineWindow::initial(
         initial.len(),
-        initial.iter().position(|row| row.matches_id_or_protocol(&focus)),
+        initial
+            .iter()
+            .position(|row| row.matches_id_or_protocol(&focus)),
     ));
     #[cfg(target_arch = "wasm32")]
     browser::install(

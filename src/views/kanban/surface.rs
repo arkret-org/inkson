@@ -145,13 +145,23 @@ pub(super) fn board_management(scope: &Scope, board: Board, complete: glory::Bon
                 let realm = arkret_sdk::RealmId::new(realm)?;
                 for option in options {
                     let decision = crate::transport::realm_read::authz_check_resource(
-                        &http, &actor, "ak.space.update",
-                        Some(arkret_sdk::WireResourceSelector::space(realm.clone(), option.id.clone())),
-                    ).await?;
-                    if crate::transport::realm_read::authz_allowed(&decision) { allowed.insert(option.id); }
+                        &http,
+                        &actor,
+                        "ak.space.update",
+                        Some(arkret_sdk::WireResourceSelector::space(
+                            realm.clone(),
+                            option.id.clone(),
+                        )),
+                    )
+                    .await?;
+                    if crate::transport::realm_read::authz_allowed(&decision) {
+                        allowed.insert(option.id);
+                    }
                 }
                 Ok(allowed)
-            }).await.map_err(|error| error.display())
+            })
+            .await
+            .map_err(|error| error.display())
         }
     });
     let order_app = board.app.clone();
@@ -159,17 +169,23 @@ pub(super) fn board_management(scope: &Scope, board: Board, complete: glory::Bon
     let source = scope.bond(move || {
         order_app.state_revision.get();
         let mut options = c.board_space_options.get();
-        let order = order_app.state_store.read(|store|
-            crate::account_data::effective_navigation_order(store, &order_realm, crate::account_data::NavigationKind::Boards));
+        let order = order_app.state_store.read(|store| {
+            crate::account_data::effective_navigation_order(
+                store,
+                &order_realm,
+                crate::account_data::NavigationKind::Boards,
+            )
+        });
         let shared = shared_order.get();
         if !shared {
-            options.sort_by_key(|option| order.iter().position(|id| id == option.id.as_str()).unwrap_or(usize::MAX));
+            options.sort_by_key(|option| {
+                order
+                    .iter()
+                    .position(|id| id == option.id.as_str())
+                    .unwrap_or(usize::MAX)
+            });
         }
-        (
-            options,
-            pending_boards.get(),
-            shared,
-        )
+        (options, pending_boards.get(), shared)
     });
     let requested = scope.cage(None::<(arkret_sdk::SpaceId, bool)>);
     scope.effect(move || {
@@ -197,185 +213,264 @@ pub(super) fn board_management(scope: &Scope, board: Board, complete: glory::Bon
     let display = board.clone();
     // Keep each row, event handler and target registration attached to the
     // canonical Board id while its position/rank changes after a receipt.
-    let board_rows = Box::new(glory::ui::each(options)
-        .key(|option| option.id.clone())
-        .children(move |row| {
-            let board = display.clone();
-            let drag = drag.clone();
-            glory::ui::widget(move |scope| {
-            let option = row.value.get_untracked();
-            let pre_join_titles = board.pre_join_titles;
-            let label = scope.bond(move || {
-                let option = row.value.get();
-                kanban_title_label(&option.title, option.id.as_str(),
-                    &pre_join_titles.get())
-            });
-            let id = option.id.clone();
-            let row_id = id.clone();
-            let node = scope.cage(None);
-            drag.board_row(scope, node, id.clone());
-            let motion = drag.board_motion;
-            let layout = drag.clone();
-            let layout_id = row_id.clone();
-            let mut controls: Vec<View> = Vec::new();
-            {
+    let board_rows = Box::new(
+        glory::ui::each(options)
+            .key(|option| option.id.clone())
+            .children(move |row| {
+                let board = display.clone();
                 let drag = drag.clone();
-                let permission_id = option.id.clone();
-                let rank_owner = board.clone();
-                let can_move = scope.bond(move || {
-                    rank_owner.app.state_revision.get();
-                    row.value.get().state == SpaceContainerLifecycleState::Active
-                        && options.get().len() > 1
-                        && (!shared_order.get() || (rank_owner.structural_rank_ready()
-                        && permissions.data.get().and_then(Result::ok)
-                            .is_some_and(|allowed| allowed.contains(&permission_id))))
-                });
-                controls.push(Box::new(
-                    glory::prelude::view()
-                        .class(scope.bond(move || if can_move.get() {
-                            "board-order-grip" } else { "board-order-grip is-disabled" }.to_owned()))
-                        .name(scope.bond(move || format!(
-                            "{} {}",
-                            crate::i18n::tr("kanban.ui.move_board"),
-                            label.get()
-                        )))
-                        .semantics(Some(Box::new(glory::render::Semantics {
-                            drag_capture: Some(glory::render::DragCapture::Threshold),
-                            ..Default::default()
-                        })))
-                        .fill(crate::components::ui_icon("grip-vertical"))
-                        .on(glory::render::EventKind::Drag, move |event| {
-                            // A readiness/permission refresh must still release
-                            // an active pointer gesture. Submission rechecks its
-                            // current write gate and signed admission authority.
-                            if can_move.get_untracked() || matches!(event,
-                                glory::render::Event::Drag { phase: glory::render::DragPhase::Drop
-                                    | glory::render::DragPhase::Cancel, .. }) {
-                                drag.event(event, drag_surface::DragSubject::Board(id.clone()));
+                glory::ui::widget(move |scope| {
+                    let option = row.value.get_untracked();
+                    let pre_join_titles = board.pre_join_titles;
+                    let label = scope.bond(move || {
+                        let option = row.value.get();
+                        kanban_title_label(
+                            &option.title,
+                            option.id.as_str(),
+                            &pre_join_titles.get(),
+                        )
+                    });
+                    let id = option.id.clone();
+                    let row_id = id.clone();
+                    let node = scope.cage(None);
+                    drag.board_row(scope, node, id.clone());
+                    let motion = drag.board_motion;
+                    let layout = drag.clone();
+                    let layout_id = row_id.clone();
+                    let mut controls: Vec<View> = Vec::new();
+                    {
+                        let drag = drag.clone();
+                        let permission_id = option.id.clone();
+                        let rank_owner = board.clone();
+                        let can_move = scope.bond(move || {
+                            rank_owner.app.state_revision.get();
+                            row.value.get().state == SpaceContainerLifecycleState::Active
+                                && options.get().len() > 1
+                                && (!shared_order.get()
+                                    || (rank_owner.structural_rank_ready()
+                                        && permissions
+                                            .data
+                                            .get()
+                                            .and_then(Result::ok)
+                                            .is_some_and(|allowed| {
+                                                allowed.contains(&permission_id)
+                                            })))
+                        });
+                        controls.push(Box::new(
+                            glory::prelude::view()
+                                .class(scope.bond(move || {
+                                    if can_move.get() {
+                                        "board-order-grip"
+                                    } else {
+                                        "board-order-grip is-disabled"
+                                    }
+                                    .to_owned()
+                                }))
+                                .name(scope.bond(move || {
+                                    format!(
+                                        "{} {}",
+                                        crate::i18n::tr("kanban.ui.move_board"),
+                                        label.get()
+                                    )
+                                }))
+                                .semantics(Some(Box::new(glory::render::Semantics {
+                                    drag_capture: Some(glory::render::DragCapture::Threshold),
+                                    ..Default::default()
+                                })))
+                                .fill(crate::components::ui_icon("grip-vertical"))
+                                .on(glory::render::EventKind::Drag, move |event| {
+                                    // A readiness/permission refresh must still release
+                                    // an active pointer gesture. Submission rechecks its
+                                    // current write gate and signed admission authority.
+                                    if can_move.get_untracked()
+                                        || matches!(
+                                            event,
+                                            glory::render::Event::Drag {
+                                                phase: glory::render::DragPhase::Drop
+                                                    | glory::render::DragPhase::Cancel,
+                                                ..
+                                            }
+                                        )
+                                    {
+                                        drag.event(
+                                            event,
+                                            drag_surface::DragSubject::Board(id.clone()),
+                                        );
+                                    }
+                                }),
+                        ));
+                    }
+                    controls.push(Box::new(
+                        glory::ui::text()
+                            .class("board-management-name")
+                            .content(label),
+                    ) as View);
+                    let browse_id = option.id.clone();
+                    let archive_id = option.id.clone();
+                    controls.push(stack(
+                        "board-management-actions",
+                        vec![Box::new(
+                            sapid::dropdown_menu(format!("board-actions-{}", scope.id().slot()))
+                                .unstyled()
+                                .class("board-action-menu")
+                                .label(board.app.translated(scope, "kanban.board_actions"))
+                                .width(208.0)
+                                .trigger_content(crate::components::ui_icon("more-horizontal"))
+                                .position(
+                                    sapid::AnchorPlacement::new(
+                                        sapid::AnchorSide::Bottom,
+                                        sapid::AnchorAlign::End,
+                                    )
+                                    .gap(4.0),
+                                )
+                                .item(
+                                    sapid::menu_item("browse")
+                                        .class("board-menu-item")
+                                        .label(board.app.translated(scope, "kanban.archive.open"))
+                                        .on_activate(move || {
+                                            c.selected_board
+                                                .revise(|value| *value = Some(browse_id.clone()));
+                                            requested.revise(|value| {
+                                                *value = Some((browse_id.clone(), false))
+                                            });
+                                        }),
+                                )
+                                .item(
+                                    sapid::menu_item("archive")
+                                        .class("board-menu-item archive-board-button")
+                                        .label(
+                                            board
+                                                .app
+                                                .translated(scope, "kanban.archive_board_action"),
+                                        )
+                                        .enabled(ready)
+                                        .on_activate(move || {
+                                            c.selected_board
+                                                .revise(|value| *value = Some(archive_id.clone()));
+                                            requested.revise(|value| {
+                                                *value = Some((archive_id.clone(), true))
+                                            });
+                                        }),
+                                ),
+                        )],
+                    ));
+                    glory::ui::view()
+                        .node_ref(node)
+                        .style(scope.bond(move || layout.board_row_style(&layout_id)))
+                        .class(scope.bond(move || {
+                            if motion.get().is_some_and(|(source, _)| source == row_id) {
+                                "board-order-row dragging".to_owned()
+                            } else {
+                                "board-order-row".to_owned()
                             }
-                        }),
+                        }))
+                        .fill(controls)
+                        .build(scope)
+                })
+            }),
+    ) as View;
+    let display = board.clone();
+    let pending_rows = reactive_distinct(
+        scope.bond(move || (options.get().is_empty(), source.get().1)),
+        move |scope, (no_boards, pending)| {
+            let board = display.clone();
+            let mut rows: Vec<View> = Vec::new();
+            for pending in pending {
+                let retry = board.clone();
+                let ready = board.ready;
+                let retryable = pending.is_retryable();
+                let operation_id = pending.operation_id.clone();
+                let mut label = format!("{} ({})", pending.title, pending.status_hint());
+                if retryable {
+                    label.push_str(&format!(" · {}", crate::i18n::tr("kanban.create.retry")));
+                }
+                rows.push(Box::new(
+                    sapid::button()
+                        .unstyled()
+                        .class("secondary board-create-pending")
+                        .enabled(scope.bond(move || retryable && ready.get()))
+                        .name(label.clone())
+                        .fill(vec![crate::components::ui_icon("board"), plain(label)])
+                        .on_press(move || retry.retry_board(operation_id.clone())),
                 ));
             }
-            controls.push(Box::new(glory::ui::text()
-                .class("board-management-name").content(label)) as View);
-            let browse_id = option.id.clone();
-            let archive_id = option.id.clone();
-            controls.push(stack(
-                "board-management-actions",
-                vec![Box::new(
-                    sapid::dropdown_menu(format!("board-actions-{}", scope.id().slot()))
-                        .unstyled()
-                        .class("board-action-menu")
-                        .label(board.app.translated(scope, "kanban.board_actions"))
-                        .width(208.0)
-                        .trigger_content(crate::components::ui_icon("more-horizontal"))
-                        .position(
-                            sapid::AnchorPlacement::new(
-                                sapid::AnchorSide::Bottom,
-                                sapid::AnchorAlign::End,
-                            )
-                            .gap(4.0),
-                        )
-                        .item(
-                            sapid::menu_item("browse")
-                                .class("board-menu-item")
-                                .label(board.app.translated(scope, "kanban.archive.open"))
-                                .on_activate(move || {
-                                    c.selected_board
-                                        .revise(|value| *value = Some(browse_id.clone()));
-                                    requested
-                                        .revise(|value| *value = Some((browse_id.clone(), false)));
-                                }),
-                        )
-                        .item(
-                            sapid::menu_item("archive")
-                                .class("board-menu-item archive-board-button")
-                                .label(board.app.translated(scope, "kanban.archive_board_action"))
-                                .enabled(ready)
-                                .on_activate(move || {
-                                    c.selected_board
-                                        .revise(|value| *value = Some(archive_id.clone()));
-                                    requested
-                                        .revise(|value| *value = Some((archive_id.clone(), true)));
-                                }),
-                        ),
-                )],
-            ));
-                glory::ui::view()
-                    .node_ref(node)
-                    .style(scope.bond(move || layout.board_row_style(&layout_id)))
-                    .class(scope.bond(move || {
-                        if motion.get().is_some_and(|(source, _)| source == row_id) {
-                            "board-order-row dragging".to_owned()
-                        } else {
-                            "board-order-row".to_owned()
-                        }
-                    }))
-                    .fill(controls).build(scope)
-            })
-        })) as View;
-    let display = board.clone();
-    let pending_rows = reactive_distinct(scope.bond(move || (options.get().is_empty(), source.get().1)),
-        move |scope, (no_boards, pending)| {
-        let board = display.clone();
-        let mut rows: Vec<View> = Vec::new();
-        for pending in pending {
-            let retry = board.clone();
-            let ready = board.ready;
-            let retryable = pending.is_retryable();
-            let operation_id = pending.operation_id.clone();
-            let mut label = format!("{} ({})", pending.title, pending.status_hint());
-            if retryable {
-                label.push_str(&format!(" · {}", crate::i18n::tr("kanban.create.retry")));
+            if rows.is_empty() && no_boards {
+                rows.push(paragraph(
+                    "muted",
+                    board.app.translated(scope, "kanban.ui.no_boards"),
+                ));
             }
-            rows.push(Box::new(
-                sapid::button()
-                    .unstyled()
-                    .class("secondary board-create-pending")
-                    .enabled(scope.bond(move || retryable && ready.get()))
-                    .name(label.clone())
-                    .fill(vec![crate::components::ui_icon("board"), plain(label)])
-                    .on_press(move || retry.retry_board(operation_id.clone())),
-            ));
-        }
-        if rows.is_empty() && no_boards {
-            rows.push(paragraph(
-                "muted",
-                board.app.translated(scope, "kanban.ui.no_boards"),
-            ));
-        }
-        stack("board-management-pending", rows)
-    });
+            stack("board-management-pending", rows)
+        },
+    );
     let rows = stack("board-management-panel", vec![board_rows, pending_rows]);
     let create = board.clone();
     let reset_order = board.clone();
     let toolbar = line(
         "board-management-toolbar",
         vec![
-            Box::new(sapid::button().unstyled().class(scope.bond(move || if shared_order.get() {
-                "secondary navigation-order-personal" } else { "primary navigation-order-personal" }.to_owned()))
-                .label(board.app.translated(scope, "realm.navigation_order_personal"))
-                .on_press(move || shared_order.revise(|value| *value = false))),
-            Box::new(sapid::button().unstyled().class(scope.bond(move || if shared_order.get() {
-                "primary navigation-order-default" } else { "secondary navigation-order-default" }.to_owned()))
-                .label(board.app.translated(scope, "realm.navigation_order_default"))
-                .on_press(move || shared_order.revise(|value| *value = true))),
-            Box::new(sapid::button().unstyled().class("secondary navigation-order-reset")
-                .label(board.app.translated(scope, "realm.navigation_order_reset"))
-                .on_press(move || crate::presentation::realm_navigation::reset_navigation(
-                    reset_order.app.clone(), &reset_order.local_realm, crate::account_data::NavigationKind::Boards))),
+            Box::new(
+                sapid::button()
+                    .unstyled()
+                    .class(scope.bond(move || {
+                        if shared_order.get() {
+                            "secondary navigation-order-personal"
+                        } else {
+                            "primary navigation-order-personal"
+                        }
+                        .to_owned()
+                    }))
+                    .label(
+                        board
+                            .app
+                            .translated(scope, "realm.navigation_order_personal"),
+                    )
+                    .on_press(move || shared_order.revise(|value| *value = false)),
+            ),
+            Box::new(
+                sapid::button()
+                    .unstyled()
+                    .class(scope.bond(move || {
+                        if shared_order.get() {
+                            "primary navigation-order-default"
+                        } else {
+                            "secondary navigation-order-default"
+                        }
+                        .to_owned()
+                    }))
+                    .label(
+                        board
+                            .app
+                            .translated(scope, "realm.navigation_order_default"),
+                    )
+                    .on_press(move || shared_order.revise(|value| *value = true)),
+            ),
+            Box::new(
+                sapid::button()
+                    .unstyled()
+                    .class("secondary navigation-order-reset")
+                    .label(board.app.translated(scope, "realm.navigation_order_reset"))
+                    .on_press(move || {
+                        crate::presentation::realm_navigation::reset_navigation(
+                            reset_order.app.clone(),
+                            &reset_order.local_realm,
+                            crate::account_data::NavigationKind::Boards,
+                        )
+                    }),
+            ),
             action(
-            scope,
-            board.app.clone(),
-            "board-management-create",
-            "kanban.ui.new_board",
-            "secondary",
-            ready,
-            move || {
-                c.board_popover
-                    .revise(|value| *value = BoardToolbarPopover::CreateBoard)
-            },
-        )],
+                scope,
+                board.app.clone(),
+                "board-management-create",
+                "kanban.ui.new_board",
+                "secondary",
+                ready,
+                move || {
+                    c.board_popover
+                        .revise(|value| *value = BoardToolbarPopover::CreateBoard)
+                },
+            ),
+        ],
     );
     let create_panel = create_dialog(
         board.app.clone(),

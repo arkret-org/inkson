@@ -150,8 +150,17 @@ fn route_boundary(
                 account.principal_control_realm_id,
             )
         });
-        let focus=notification_focus.get().filter(|(target,id)|target==&route && arkret_sdk::MessageId::new(id.clone()).is_ok());
-        (route, phase, generation.get(), account, implicit_realm, focus)
+        let focus = notification_focus.get().filter(|(target, id)| {
+            target == &route && arkret_sdk::MessageId::new(id.clone()).is_ok()
+        });
+        (
+            route,
+            phase,
+            generation.get(),
+            account,
+            implicit_realm,
+            focus,
+        )
     });
     reactive_distinct(phase, move |scope, _| render(scope, route.get_untracked()))
 }

@@ -235,12 +235,18 @@ pub(crate) fn hide_unreadable_pre_join_cards(
     since_join_floor: Option<u64>,
 ) -> BTreeSet<String> {
     let mut hidden = BTreeSet::new();
-    let Some(floor) = since_join_floor else { return hidden };
+    let Some(floor) = since_join_floor else {
+        return hidden;
+    };
     for column in columns {
         column.cards.retain(|card| {
-            let Some(revision) = &card.authoring_basis else { return true };
+            let Some(revision) = &card.authoring_basis else {
+                return true;
+            };
             let content_pending = revision.stream_position >= floor
-                && (card.description_locked || card.synthesis_locked || card.calendar.location_locked);
+                && (card.description_locked
+                    || card.synthesis_locked
+                    || card.calendar.location_locked);
             let visible = content_pending
                 || !card.state.is_settled()
                 || !unreadable.contains(&card.id)
@@ -524,7 +530,8 @@ mod tests {
             selector, value, ..
         } in &mut view.entries
         {
-            let is_list = matches!(selector, CurrentSelector::Space { space_id } if space_id == &list);
+            let is_list =
+                matches!(selector, CurrentSelector::Space { space_id } if space_id == &list);
             if is_list || matches!(selector, CurrentSelector::Strand { .. }) {
                 value
                     .as_object_mut()
@@ -593,44 +600,94 @@ mod tests {
         let older = arkret_sdk::StrandId::from_event_id(&event(0));
         let later = arkret_sdk::StrandId::from_event_id(&event(1));
         let envelope = crate::views::kanban::tests::test_encrypted_content_envelope(REALM, "YWJj");
-        for CurrentState::Value { selector, revision, value, .. } in &mut view.entries {
+        for CurrentState::Value {
+            selector,
+            revision,
+            value,
+            ..
+        } in &mut view.entries
+        {
             if let CurrentSelector::Strand { strand_id } = selector {
                 value.as_object_mut().unwrap().remove("metadata");
                 value["encrypted_metadata"] = json!(envelope);
-                if strand_id == &later { revision.stream_position = 10; }
+                if strand_id == &later {
+                    revision.stream_position = 10;
+                }
             }
         }
         let directory = tempfile::tempdir().unwrap();
         let store = LocalStateStore::with_path(directory.path().join("bob.json"));
         let bob = crate::test_support::authority("did:web:bob.example");
-        let ctx = MlsDecryptCtx { state_store: &store, realm_id: REALM,
-            identity: Some((&bob, "ak:device:01904100-0000-7000-8000-0000000000b2")) };
-        for (floor, expected) in [(Some(10), vec![later.to_string()]),
-            (None, vec![older.to_string(), later.to_string()])] {
+        let ctx = MlsDecryptCtx {
+            state_store: &store,
+            realm_id: REALM,
+            identity: Some((&bob, "ak:device:01904100-0000-7000-8000-0000000000b2")),
+        };
+        for (floor, expected) in [
+            (Some(10), vec![later.to_string()]),
+            (None, vec![older.to_string(), later.to_string()]),
+        ] {
             view.since_join_floor = floor;
-            let inventory = kanban_inventory_from_current(&view, Some(&board)).unwrap().unwrap();
+            let inventory = kanban_inventory_from_current(&view, Some(&board))
+                .unwrap()
+                .unwrap();
             let (mut columns, ..) = project_board_with_current_inventory_for_actor(
-                &[], &[], &[], board.as_str(), REALM, Some(&ctx), "", &view.entries, Some(&inventory));
-            let missing = install_current_card_sources(&mut columns, &view.entries,
-                &inventory.strands, &[], Some(&ctx), "");
-            hide_unreadable_pre_join_cards(&mut columns, &missing, &inventory.pre_join_titles, floor);
+                &[],
+                &[],
+                &[],
+                board.as_str(),
+                REALM,
+                Some(&ctx),
+                "",
+                &view.entries,
+                Some(&inventory),
+            );
+            let missing = install_current_card_sources(
+                &mut columns,
+                &view.entries,
+                &inventory.strands,
+                &[],
+                Some(&ctx),
+                "",
+            );
+            hide_unreadable_pre_join_cards(
+                &mut columns,
+                &missing,
+                &inventory.pre_join_titles,
+                floor,
+            );
             let column = columns.iter().find(|c| c.id == list.as_str()).unwrap();
-            assert_eq!(column.cards.iter().map(|card| card.id.clone()).collect::<Vec<_>>(), expected);
+            assert_eq!(
+                column
+                    .cards
+                    .iter()
+                    .map(|card| card.id.clone())
+                    .collect::<Vec<_>>(),
+                expected
+            );
         }
     }
 
     #[test]
     fn only_confirmed_unreadable_cards_leave_counts_and_page_demand() {
-        let ids: Vec<_> = (0..6).map(|i| arkret_sdk::StrandId::from_event_id(&event(i))).collect();
+        let ids: Vec<_> = (0..6)
+            .map(|i| arkret_sdk::StrandId::from_event_id(&event(i)))
+            .collect();
         let mut columns = seed_columns();
         columns.truncate(1);
-        columns[0].cards = ids.iter().map(|id| {
-            let mut card = crate::views::kanban::tests::test_card(id.as_str(), "U");
-            card.title = card.id.clone();
-            card.state = CardState::Synced;
-            card.authoring_basis = Some(CurrentRevision { commit_id: arkret_sdk::RealmCommitId::from_digest([9; 32]), stream_position: 5 });
-            card
-        }).collect();
+        columns[0].cards = ids
+            .iter()
+            .map(|id| {
+                let mut card = crate::views::kanban::tests::test_card(id.as_str(), "U");
+                card.title = card.id.clone();
+                card.state = CardState::Synced;
+                card.authoring_basis = Some(CurrentRevision {
+                    commit_id: arkret_sdk::RealmCommitId::from_digest([9; 32]),
+                    stream_position: 5,
+                });
+                card
+            })
+            .collect();
         let cards = &mut columns[0].cards;
         cards[1].state = CardState::Submitted;
         cards[2].title = "Recovered".into();
@@ -645,7 +702,10 @@ mod tests {
         assert_eq!(hidden, BTreeSet::from([ids[0].to_string()]));
         assert_eq!(columns[0].cards.len(), 5);
         let (page, _) = card_current_page(&columns, 0, None);
-        assert_eq!(page.into_iter().collect::<BTreeSet<_>>(), ids[1..].iter().cloned().collect());
+        assert_eq!(
+            page.into_iter().collect::<BTreeSet<_>>(),
+            ids[1..].iter().cloned().collect()
+        );
     }
 
     #[test]
@@ -775,27 +835,47 @@ mod tests {
 
     #[test]
     fn added_list_stays_visible_until_current_covers_its_create() {
-        let (mut current, board, _, _) = view(0);
+        let (mut current, board, ..) = view(0);
         current.realm_stream_position = Some(9);
         let list = arkret_sdk::SpaceId::from_event_id(&event(30_001));
-        let mut create = operation(30_001, "ak.space.create", json!({"object": {
-            "kind":"list", "title":"Planning", "parent_space_id":board, "rank":"z"
-        }}));
+        let mut create = operation(
+            30_001,
+            "ak.space.create",
+            json!({"object": {
+                "kind":"list", "title":"Planning", "parent_space_id":board, "rank":"z"
+            }}),
+        );
         let holder = "holder-list-operation";
         create.operation_id = holder.into();
         create.payload["local_target_ref"] = json!(holder);
         create.payload["write_state"] = json!("queued");
-        let shown = |view: &crate::current_projection::RealmCurrentView, record: &RawOperationRecord| {
-            let inventory = kanban_inventory_from_current(view, Some(&board)).unwrap().unwrap();
+        let shown = |view: &crate::current_projection::RealmCurrentView,
+                     record: &RawOperationRecord| {
+            let inventory = kanban_inventory_from_current(view, Some(&board))
+                .unwrap()
+                .unwrap();
             let (columns, ..) = project_board_with_current_inventory_for_actor(
-                std::slice::from_ref(record), &[], &[], board.as_str(), REALM, None, "",
-                &view.entries, Some(&inventory),
+                std::slice::from_ref(record),
+                &[],
+                &[],
+                board.as_str(),
+                REALM,
+                None,
+                "",
+                &view.entries,
+                Some(&inventory),
             );
-            columns.into_iter().filter(|column| column.id == holder || column.id == list.as_str())
-                .map(|column| (column.id, column.title)).collect::<Vec<_>>()
+            columns
+                .into_iter()
+                .filter(|column| column.id == holder || column.id == list.as_str())
+                .map(|column| (column.id, column.title))
+                .collect::<Vec<_>>()
         };
 
-        assert_eq!(shown(&current, &create), [(holder.into(), "Planning".into())]);
+        assert_eq!(
+            shown(&current, &create),
+            [(holder.into(), "Planning".into())]
+        );
         let queued = create.clone();
         create.payload["write_state"] = json!("accepted");
         let stream = json!({"kind":"realm","realm_id":REALM});
@@ -803,7 +883,10 @@ mod tests {
             "stream_ref":stream, "revision":{"stream_position":11,
             "commit_id":arkret_sdk::RealmCommitId::from_digest([11;32])}
         });
-        assert_eq!(shown(&current, &create), [(list.to_string(), "Planning".into())]);
+        assert_eq!(
+            shown(&current, &create),
+            [(list.to_string(), "Planning".into())]
+        );
         let mut synced = create.clone();
         synced.payload["write_state"] = json!("synced");
         synced.payload["local_target_ref"] = json!(list);
@@ -815,14 +898,24 @@ mod tests {
         assert!(shown(&current, &rejected).is_empty());
         let mut remote = synced.clone();
         remote.operation_id = event(30_001).to_string();
-        remote.payload.as_object_mut().unwrap().remove("local_temporary_target_ref");
+        remote
+            .payload
+            .as_object_mut()
+            .unwrap()
+            .remove("local_temporary_target_ref");
         assert!(shown(&current, &remote).is_empty());
 
         current.realm_stream_position = Some(11);
-        assert!(shown(&current, &create).is_empty(), "a covering cut can prove absence");
+        assert!(
+            shown(&current, &create).is_empty(),
+            "a covering cut can prove absence"
+        );
         current.entries.extend(space(&list, "list", Some(&board)));
         for record in [queued, create, synced] {
-            assert_eq!(shown(&current, &record), [(list.to_string(), "list".into())]);
+            assert_eq!(
+                shown(&current, &record),
+                [(list.to_string(), "list".into())]
+            );
         }
     }
 

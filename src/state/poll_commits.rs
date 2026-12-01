@@ -19,7 +19,11 @@ fn merge_verified_message_commits(
             if previous.reply_to.is_none() && record.reply_to.is_some() {
                 let mut enriched = previous.clone();
                 enriched.reply_to = record.reply_to.clone();
-                if enriched == record { *previous = record; changed += 1; continue; }
+                if enriched == record {
+                    *previous = record;
+                    changed += 1;
+                    continue;
+                }
             }
             if previous != &record {
                 return Err("conflicting verified MessageCreate coordinate".to_owned());
@@ -87,7 +91,12 @@ impl LocalStateStore {
                 continue;
             };
             let list_create = full.event.kind == arkret_sdk::EventKind::SpaceCreate
-                && full.event.payload.get("object").and_then(|object| object["kind"].as_str()) == Some("list");
+                && full
+                    .event
+                    .payload
+                    .get("object")
+                    .and_then(|object| object["kind"].as_str())
+                    == Some("list");
             if !list_create
                 && !matches!(
                     full.event.kind,
@@ -108,7 +117,8 @@ impl LocalStateStore {
             {
                 if list_create {
                     if record.operation_id != full.event.event_id.as_str() {
-                        coordinates_changed |= super::to_device_raw::set_kanban_display_commit(payload, &full.commit);
+                        coordinates_changed |=
+                            super::to_device_raw::set_kanban_display_commit(payload, &full.commit);
                     }
                     continue;
                 }
@@ -459,7 +469,9 @@ impl LocalStateStore {
                 .and_then(serde_json::from_value)
                 .map_err(|error| format!("verified MessageCreate payload is invalid: {error}"))?;
             pending.push(VerifiedMessageCommit {
-                reply_to: payload.reply_to_id.and_then(|id|arkret_sdk::MessageId::new(id).ok()),
+                reply_to: payload
+                    .reply_to_id
+                    .and_then(|id| arkret_sdk::MessageId::new(id).ok()),
                 accepted_ref: arkret_sdk::CommittedEventRef {
                     event_id: event.event_id.clone(),
                     commit_id: commit.commit_id.clone(),
@@ -1582,7 +1594,7 @@ mod tests {
             arkret_sdk::EventId::new("ak:event:AUg3kgXpMvW4kMuGtTepFkRVooX03jTSKInIfDj4dDvu")
                 .unwrap();
         let record = VerifiedMessageCommit {
-            reply_to:None,
+            reply_to: None,
             accepted_ref: arkret_sdk::CommittedEventRef {
                 event_id,
                 commit_id: arkret_sdk::RealmCommitId::from_digest([0x41; 32]),

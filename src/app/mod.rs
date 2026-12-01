@@ -72,7 +72,9 @@ mod shell_effects;
 mod shell_model;
 mod shell_state;
 mod sidebar;
-pub(crate) use sidebar::notifications::{activities as notification_activities, event_route, open_event};
+pub(crate) use sidebar::notifications::{
+    activities as notification_activities, event_route, open_event,
+};
 use sidebar::*;
 pub(crate) use sidebar::{InvitationStatus, active_agents_only};
 mod signal_products;

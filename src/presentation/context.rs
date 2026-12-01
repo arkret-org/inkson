@@ -504,7 +504,8 @@ impl InksonContext {
                 }
             }
         }
-        self.pending_chat_call.replace(peers.map(|peers| (self.route.get_untracked(), peers)));
+        self.pending_chat_call
+            .replace(peers.map(|peers| (self.route.get_untracked(), peers)));
         self.realm_create_dialog
             .revise(|request| *request = create.then(|| route.clone()));
         self.focus_search_on_navigation

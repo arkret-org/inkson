@@ -1,7 +1,9 @@
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use glory::render::{Action, TextSelection};
+
 use super::*;
 use crate::messaging::mentions::MentionCandidate;
-use glory::render::{Action, TextSelection};
-use std::sync::atomic::{AtomicU32, Ordering};
 
 static NEXT_EDITOR: AtomicU32 = AtomicU32::new(1);
 
@@ -336,8 +338,9 @@ fn sync_token(controller: ChatController, enabled: bool, value: &str, caret: usi
 
 #[cfg(target_arch = "wasm32")]
 mod browser {
-    use super::*;
     use wasm_bindgen::prelude::*;
+
+    use super::*;
     #[wasm_bindgen(module = "/src/views/chat/composer/interaction.js")]
     extern "C" {
         pub fn selection(id: u32, expected: &str) -> Vec<u32>;

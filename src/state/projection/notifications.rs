@@ -231,8 +231,8 @@ pub(crate) fn apply_notification_projection(
                     }
                 };
                 let approval_expires_at = match delta.data.as_ref() {
-                    Some(NotificationData::AgentRuntimeApproval(data))=>Some(data.expires_at),
-                    _=>None,
+                    Some(NotificationData::AgentRuntimeApproval(data)) => Some(data.expires_at),
+                    _ => None,
                 };
                 let replacement = StoredNotification::Event {
                     approval_expires_at,
@@ -303,7 +303,7 @@ pub(crate) fn test_event_notification(
             .to_string()
     });
     StoredNotification::Event {
-        approval_expires_at:None,
+        approval_expires_at: None,
         agent_id: None,
         notification: Box::new(Notification {
             id: arkret_sdk::derive_notification_projection_id(

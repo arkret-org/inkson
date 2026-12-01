@@ -878,18 +878,24 @@ fn reconcile_settled_outbound_item(
     }
     let event = queued_event(item);
     let tracks_list_create = event.kind == arkret_sdk::EventKind::SpaceCreate
-        && event.payload.get("object").and_then(|object| object["kind"].as_str()) == Some("list");
-    let tracks_kanban_display = tracks_list_create || matches!(
-        queued_event(item).kind,
-        arkret_sdk::EventKind::StrandUpdate
-            | arkret_sdk::EventKind::StrandMove
-            | arkret_sdk::EventKind::StrandReorder
-    ) || (queued_event(item).kind == arkret_sdk::EventKind::SpaceUpdate
-        && queued_event(item)
+        && event
             .payload
-            .get("patch")
-            .and_then(|patch| patch.get("rank"))
-            .is_some());
+            .get("object")
+            .and_then(|object| object["kind"].as_str())
+            == Some("list");
+    let tracks_kanban_display = tracks_list_create
+        || matches!(
+            queued_event(item).kind,
+            arkret_sdk::EventKind::StrandUpdate
+                | arkret_sdk::EventKind::StrandMove
+                | arkret_sdk::EventKind::StrandReorder
+        )
+        || (queued_event(item).kind == arkret_sdk::EventKind::SpaceUpdate
+            && queued_event(item)
+                .payload
+                .get("patch")
+                .and_then(|patch| patch.get("rank"))
+                .is_some());
     let rows = state_store.raw_operation_records();
     if let Some(row) = rows
         .iter()

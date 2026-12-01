@@ -247,7 +247,9 @@ pub fn active_mention_token_at_end(value: &str) -> Option<(String, usize, usize)
     let start = token_start + at_offset;
     if start > 0 {
         let before = value[..start].chars().next_back();
-        if before.is_some_and(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-' | '@')) {
+        if before
+            .is_some_and(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-' | '@'))
+        {
             return None;
         }
     }
@@ -282,9 +284,10 @@ pub fn contains_self_mention_token(value: &str) -> bool {
 // The SDK binds a selected identity only at a token boundary. Preserve that
 // boundary when the trigger immediately follows Chinese text or punctuation.
 fn needs_mention_separator(before: &str) -> bool {
-    before.chars().next_back().is_some_and(|ch| {
-        !ch.is_whitespace() && !matches!(ch, '(' | '[' | '{' | '<' | '"' | '\'')
-    })
+    before
+        .chars()
+        .next_back()
+        .is_some_and(|ch| !ch.is_whitespace() && !matches!(ch, '(' | '[' | '{' | '<' | '"' | '\''))
 }
 
 pub fn replace_active_mention_token(
@@ -318,7 +321,11 @@ pub fn replace_active_mention_token(
     } else {
         " "
     };
-    let leading = if needs_mention_separator(before) { " " } else { "" };
+    let leading = if needs_mention_separator(before) {
+        " "
+    } else {
+        ""
+    };
     format!("{before}{leading}{mention}{spacer}{after}")
 }
 

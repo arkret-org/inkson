@@ -1310,11 +1310,7 @@ fn detail_contents(scope: &Scope, detail: Detail, card: KanbanCard) -> View {
                             heading(
                                 2,
                                 "",
-                                kanban_title_label(
-                                    &card.title,
-                                    &card.id,
-                                    &pre_join_titles,
-                                ),
+                                kanban_title_label(&card.title, &card.id, &pre_join_titles),
                             ),
                             line("card-detail-title-meta", badges),
                         ],

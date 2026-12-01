@@ -1849,7 +1849,9 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
     }
     if let Some(origin) = chat_origin {
         let context = context.clone();
-        callbacks.add("call-back-to-chat", move || context.navigate(origin.clone()));
+        callbacks.add("call-back-to-chat", move || {
+            context.navigate(origin.clone())
+        });
     }
     let capture = start_confirmed_capture.clone();
     callbacks.add("call-capture-confirm-button", move || {

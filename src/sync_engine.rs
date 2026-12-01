@@ -5082,7 +5082,7 @@ mod tests {
         let invite = crate::state::projection::notifications::test_invite(0x10, realm_id);
         store.save_notification_projection(vec![crate::state::StoredNotification::Invite {
             invite: crate::state::StoredInviteNotification {
-            inviter_account_id: None,
+                inviter_account_id: None,
                 invite_id: invite.id,
                 realm_id: invite.realm_id,
                 created_at: invite.created_at,

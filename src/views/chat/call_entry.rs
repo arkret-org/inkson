@@ -139,14 +139,20 @@ pub(super) fn controls(
                 move || {
                     let peers = selected.get_untracked();
                     let current = choices.get_untracked();
-                    if !peers.is_empty() && peers.iter().all(|id| current.iter().any(|(peer, _)| peer == id))
+                    if !peers.is_empty()
+                        && peers
+                            .iter()
+                            .all(|id| current.iter().any(|(peer, _)| peer == id))
                     {
                         picker.revise(|value| *value = None);
                         context.start_chat_call(realm.clone(), peers, video);
                     }
                 },
             );
-            block("chat-call-selection", vec![block("call-target-choices", items), start])
+            block(
+                "chat-call-selection",
+                vec![block("call-target-choices", items), start],
+            )
         });
         block(
             "event chat-call-picker",

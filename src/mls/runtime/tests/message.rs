@@ -2472,13 +2472,32 @@ fn accepted_metadata_survives_later_messages_without_opening_its_view() {
             .is_some()
     );
     use crate::identity::metadata::{MetadataUnavailable, read_metadata_with_secure_store};
-    assert!(matches!(
-        read_metadata_with_secure_store(&cold, realm, space.as_str(), &envelope, &account, &device, &secure),
-        Err(MetadataUnavailable::Pending)
-    ), "ambiguous original evidence must preserve a syncing row");
+    assert!(
+        matches!(
+            read_metadata_with_secure_store(
+                &cold,
+                realm,
+                space.as_str(),
+                &envelope,
+                &account,
+                &device,
+                &secure
+            ),
+            Err(MetadataUnavailable::Pending)
+        ),
+        "ambiguous original evidence must preserve a syncing row"
+    );
     let unknown = arkret_sdk::SpaceId::from_event_id(&rebound.event_id);
     assert!(matches!(
-        read_metadata_with_secure_store(&cold, realm, unknown.as_str(), &envelope, &account, &device, &secure),
+        read_metadata_with_secure_store(
+            &cold,
+            realm,
+            unknown.as_str(),
+            &envelope,
+            &account,
+            &device,
+            &secure
+        ),
         Err(MetadataUnavailable::MissingOriginal)
     ));
 }

@@ -779,12 +779,21 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, _route: Route) -> View {
                 let Some(identity) = notification_source_id(scope, &notice.id) else {
                     return empty();
                 };
-                let Some(source) = snapshot.notification_projection.iter()
-                    .find(|item| item.notification_id() == notice.id).cloned() else {
+                let Some(source) = snapshot
+                    .notification_projection
+                    .iter()
+                    .find(|item| item.notification_id() == notice.id)
+                    .cloned()
+                else {
                     return empty();
                 };
-                let direct = source.realm_id().is_some_and(|realm|
-                    crate::navigation_notifications::is_direct(&snapshot, &ctx.contact_rows.get(), realm));
+                let direct = source.realm_id().is_some_and(|realm| {
+                    crate::navigation_notifications::is_direct(
+                        &snapshot,
+                        &ctx.contact_rows.get(),
+                        realm,
+                    )
+                });
                 let target = crate::app::event_route(&ctx, &source, direct);
                 let visit = ctx.clone();
                 Box::new(
@@ -877,7 +886,7 @@ fn dashboard_notification_summaries(
                 .cloned()
                 .unwrap_or_default();
             let archived = client_state.archived;
-            if archived || crate::notification_sound::notification_suppressed(value,snapshot) {
+            if archived || crate::notification_sound::notification_suppressed(value, snapshot) {
                 return None;
             }
             let kind = crate::state::projection::notifications::notification_kind_wire(
@@ -899,7 +908,7 @@ fn dashboard_notification_summaries(
                 kind,
                 kind_label_key: dashboard_notification_kind_key(&value.notification_kind()),
                 timestamp: arkret_sdk::canonical::format_timestamp_canonical(value.created_at()),
-                read: !crate::notification_sound::notification_unread(value,snapshot),
+                read: !crate::notification_sound::notification_unread(value, snapshot),
             })
         })
         .collect::<Vec<_>>();
@@ -1368,7 +1377,7 @@ mod tests {
             .notification_projection
             .push(StoredNotification::Invite {
                 invite: StoredInviteNotification {
-            inviter_account_id: None,
+                    inviter_account_id: None,
                     invite_id: invite.id,
                     realm_id: invite.realm_id,
                     created_at: invite.created_at,

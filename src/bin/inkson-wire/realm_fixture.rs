@@ -1213,17 +1213,22 @@ impl Builder {
             EventKind::MessageRevise => {
                 let revision = full.event.typed_payload::<event_spec::MessageRevise>()?;
                 ensure!(
-                    self.events.iter().any(|original|
-                        original.event.kind == EventKind::MessageCreate
-                            && MessageId::from_event_id(&original.event.event_id) == revision.message_id
-                            && original.event.realm_id == full.event.realm_id
-                            && original.event.scope_ref == full.event.scope_ref
-                            && original.event.actor_id == full.event.actor_id),
+                    self.events.iter().any(|original| original.event.kind
+                        == EventKind::MessageCreate
+                        && MessageId::from_event_id(&original.event.event_id)
+                            == revision.message_id
+                        && original.event.realm_id == full.event.realm_id
+                        && original.event.scope_ref == full.event.scope_ref
+                        && original.event.actor_id == full.event.actor_id),
                     "fixture edit requires the author's original Message in the same scope"
                 );
-                self.row(full, CurrentSelector::MessageRevision {
-                    message_id: revision.message_id,
-                }, payload)?;
+                self.row(
+                    full,
+                    CurrentSelector::MessageRevision {
+                        message_id: revision.message_id,
+                    },
+                    payload,
+                )?;
             }
             EventKind::PolicySet => {
                 let policy = full.event.typed_payload::<event_spec::PolicySet>()?;

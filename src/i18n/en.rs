@@ -2091,20 +2091,35 @@ pub fn english_translations() -> TranslationDict {
     dict.set("shortcuts.list.help", "Show this shortcut help");
     dict.set("shortcuts.list.dismiss", "Close the current dialog or menu");
     dict.set("shortcuts.or", "or");
-    dict.set("shortcuts.context_note", "Shortcuts follow the focused area. Text entry and input-method composition take priority.");
+    dict.set(
+        "shortcuts.context_note",
+        "Shortcuts follow the focused area. Text entry and input-method composition take priority.",
+    );
     dict.set("shortcuts.group.general", "General");
     dict.set("shortcuts.group.navigation", "Navigation");
     dict.set("shortcuts.group.messages", "Writing messages");
     dict.set("shortcuts.group.menus", "Menus and mention suggestions");
-    dict.set("shortcuts.group.formatting", "Message formatting · selected text");
+    dict.set(
+        "shortcuts.group.formatting",
+        "Message formatting · selected text",
+    );
     dict.set("shortcuts.list.focus_next", "Focus the next control");
-    dict.set("shortcuts.list.focus_previous", "Focus the previous control");
-    dict.set("shortcuts.list.activate", "Activate a focused button or link");
+    dict.set(
+        "shortcuts.list.focus_previous",
+        "Focus the previous control",
+    );
+    dict.set(
+        "shortcuts.list.activate",
+        "Activate a focused button or link",
+    );
     dict.set("shortcuts.list.newline", "Insert a new line");
     dict.set("shortcuts.list.options", "Move between options");
     dict.set("shortcuts.list.choose", "Choose the highlighted option");
     dict.set("shortcuts.list.cancel", "Dismiss suggestions or cancel");
-    dict.set("shortcuts.list.search_typing", "Search all messages, including while typing");
+    dict.set(
+        "shortcuts.list.search_typing",
+        "Search all messages, including while typing",
+    );
     dict.set("shortcuts.list.bold", "Bold");
     dict.set("shortcuts.list.italic", "Italic");
     dict.set("shortcuts.list.code", "Inline code or a code block");
@@ -2372,10 +2387,19 @@ pub fn english_translations() -> TranslationDict {
     dict.set("diagnostics.filter.attention", "Pending & failed");
     dict.set("diagnostics.filter.audit", "Access audit");
     dict.set("diagnostics.search", "Search event type or ID");
-    dict.set("diagnostics.count", "{shown} of {total} records · newest first");
+    dict.set(
+        "diagnostics.count",
+        "{shown} of {total} records · newest first",
+    );
     dict.set("diagnostics.empty", "No matching activity");
-    dict.set("diagnostics.empty_device", "Operations and audit events will appear here as this device observes them.");
-    dict.set("diagnostics.empty_filter", "Try another filter or search term.");
+    dict.set(
+        "diagnostics.empty_device",
+        "Operations and audit events will appear here as this device observes them.",
+    );
+    dict.set(
+        "diagnostics.empty_filter",
+        "Try another filter or search term.",
+    );
     dict.set("diagnostics.more", "Load more");
     dict.set("diagnostics.observed", "Observed");
     dict.set("diagnostics.unknown", "Unknown event");
@@ -4876,7 +4900,10 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("call.invite_one", "Call 1 member");
     dict.set("call.invite_count", "Call {count} members");
     dict.set("call.members_loading", "Loading members…");
-    dict.set("call.peer_missing", "This contact’s call details are unavailable.");
+    dict.set(
+        "call.peer_missing",
+        "This contact’s call details are unavailable.",
+    );
     dict.set("call.members_empty", "No members are available to call.");
     dict.set("call.phase.prepare", "Select participants");
     dict.set("call.phase.outgoing", "Calling");

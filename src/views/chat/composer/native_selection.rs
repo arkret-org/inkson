@@ -1,8 +1,9 @@
-use glory::prelude::*;
-use glory::render::{Event, EventKind, NodeId, Query, QueryValue, TextSelection};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
+
+use glory::prelude::*;
+use glory::render::{Event, EventKind, NodeId, Query, QueryValue, TextSelection};
 
 /// Apace exposes the multiline editor's UTF-16 selection as a query. Keyboard
 /// selection and mouse dragging can both change it without changing the value.
