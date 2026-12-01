@@ -32,7 +32,11 @@ fn ordinary_event_submit_uses_garth_durable_outbound() {
     assert!(
         submit.contains("OutboundEngine::new(")
             && submit.contains("InksonOutboundStore::open(")
-            && submit.contains(".enqueue(write.submission.clone())")
+            && submit.contains(".persist_queued_write_checked(&write, &outbound, &check)")
+            && submit
+                .split_whitespace()
+                .collect::<String>()
+                .contains("queue.enqueue_with_local_operation(write.submission.clone(),")
             && submit.contains("drain_outbound"),
         "ordinary Inkson SDK events must enter Garth's durable queue and resume after restart"
     );

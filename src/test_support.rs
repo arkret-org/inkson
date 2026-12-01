@@ -167,16 +167,14 @@ pub(crate) fn accepted_mls_commit_with_binding(
         tree,
     )
     .unwrap();
+    let at = arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now());
     let event = arkret_sdk::TypedEventDraft::<arkret_sdk::event_spec::MlsCommit>::new(
         effective_scope.clone(),
         actor_id,
         payload,
     )
     .unwrap()
-    .author_with_digest_suite(
-        "2026-09-22T00:00:00.000Z".parse().unwrap(),
-        arkret_sdk::DigestSuite::Sha256,
-    )
+    .author_with_digest_suite(at, arkret_sdk::DigestSuite::Sha256)
     .unwrap()
     .into_event();
     let realm_id = effective_scope.realm_id_opt().unwrap().clone();
@@ -195,7 +193,7 @@ pub(crate) fn accepted_mls_commit_with_binding(
         authority_ref: arkret_sdk::RealmCommitAuthorityRef::GenesisOrChangeEvent(
             base_group_state_ref,
         ),
-        committed_at: "2026-09-22T00:00:01.000Z".parse().unwrap(),
+        committed_at: at,
         producer_signer_fact_digest: None,
         signature: detached_signature(
             arkret_sdk::DetachedSignatureContext::RealmCommit,
