@@ -323,7 +323,7 @@ impl LoginController {
                 reset_state_store.write(|store| store.set_dpop_device_key(None));
             }
             pending_store.activate();
-            if let Err(error) = prepared_authorization.launch() {
+            if let Err(error) = prepared_authorization.launch(&reset_state_store) {
                 is_busy.revise(|current| *current = false);
                 auth_status.revise(|current| *current = error);
             }

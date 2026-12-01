@@ -161,18 +161,12 @@ pub(super) fn classify_returning_verification_error(
     }
 }
 
-pub(super) fn returning_device_block_message(reason: ReturningDeviceBlockReason) -> &'static str {
-    match reason {
-        ReturningDeviceBlockReason::RevocationPending => {
-            "This device has a pending revocation. No session was issued. Finish or inspect that security transaction before trying another device flow."
-        }
-        ReturningDeviceBlockReason::Revoked => {
-            "This device has been revoked. No session was issued, and Inkson did not start pairing or Recovery-Key recovery automatically."
-        }
-        ReturningDeviceBlockReason::GenerationFenced => {
-            "This device belongs to an older fenced generation. No session was issued. Inspect the accepted recovery/re-anchor state before choosing a new device flow."
-        }
-    }
+pub(super) fn returning_device_block_message(reason: ReturningDeviceBlockReason) -> String {
+    crate::i18n::tr(match reason {
+        ReturningDeviceBlockReason::RevocationPending => "login.device_revocation_pending",
+        ReturningDeviceBlockReason::Revoked => "login.device_revoked",
+        ReturningDeviceBlockReason::GenerationFenced => "login.device_generation_fenced",
+    })
 }
 
 /// Record how the persisted identity-creation checkpoint participates in the

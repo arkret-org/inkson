@@ -443,13 +443,18 @@ fn device_setup(scope: &Scope, context: Rc<InksonContext>) -> View {
                 },
             )
         };
+        let instructions = if crate::views::login::saved_device_key_missing(&ctx) {
+            "login.saved_device_key_missing"
+        } else {
+            "onboarding.device.instructions"
+        };
         stack(
             "event onboarding-card device-setup-required",
             vec![
                 heading(2, "", "Authorize this device"),
                 paragraph(
                     "muted",
-                    "This account is already linked, but this browser has no currently accepted device key. Generate a pairing QR code or link, then scan or open it on an already-authorized device.",
+                    ctx.translated(scope, instructions),
                 ),
                 paragraph(
                     "muted",
@@ -470,6 +475,9 @@ fn device_setup(scope: &Scope, context: Rc<InksonContext>) -> View {
                     "device-setup-login",
                     "Sign in again after approval",
                     Route::Login,
+                ),
+                crate::app::account_switch::return_to_previous_account(
+                    scope, ctx.clone(), enabled.into(), "login.cancel_previous",
                 ),
                 recover,
             ],

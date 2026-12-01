@@ -485,6 +485,7 @@ async fn anonymous_repair_resume() -> anyhow::Result<()> {
     let incarnation = crate::operation::uuid_v7();
     store.mutate_root(|root| {
         root.pending_login = Some(PendingLogin {
+            oidc_state: None,
             device_id: arkret_sdk::DeviceId::new("ak:device:019f0000-0000-7000-8000-000000000001")
                 .unwrap(),
             dpop_jkt: None,

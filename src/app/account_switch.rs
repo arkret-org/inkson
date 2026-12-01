@@ -460,8 +460,11 @@ pub(crate) fn return_to_previous_account(
     scope: &Scope,
     context: Rc<InksonContext>,
     enabled: Vary<bool>,
+    label_key: &'static str,
 ) -> View {
-    if context.active_account.get_untracked().is_some() {
+    if context.active_account.get_untracked().is_some()
+        && context.state_store.read(|store| store.pending_login().is_none())
+    {
         return empty();
     }
     let Ok(profiles) = context
@@ -484,7 +487,7 @@ pub(crate) fn return_to_previous_account(
             .unstyled()
             .class("btn btn-ghost")
             .enabled(ready)
-            .label(context.translated(scope, "app.account.return_previous"))
+            .label(context.translated(scope, label_key))
             .on_press(move || {
                 let context = context.clone();
                 let failure = context.clone();

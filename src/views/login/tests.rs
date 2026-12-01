@@ -908,3 +908,82 @@ async fn completed_login_promotes_verified_authority_and_preserves_device_key() 
     assert_eq!(public_record.jkt, new_record.jkt);
     assert!(public_record.seed_b64.is_empty());
 }
+
+#[test]
+fn authenticated_account_uses_its_saved_signer_independently_of_selection() {
+    let alice = test_active_account(
+        "did:web:alice.example",
+        "ak:device:01964137-0000-7000-8000-000000000001",
+    );
+    let bob = test_active_account(
+        "did:web:bob.example",
+        "ak:device:01964137-0000-7000-8000-000000000002",
+    );
+    let secure = crate::secure_key_store::MemorySecureKeyStore::default();
+    let mut profiles = crate::config::MultiProfileConfig::default();
+    for account in [&bob, &alice] {
+        let mut profile = crate::config::AccountProfile::new(account.clone(), String::new());
+        profile.account.profile_id = account.device_id.to_string();
+        profiles.upsert_and_activate(profile).unwrap();
+    }
+    let keys =
+        crate::secure_key_store::UserLocalStore::new(bob.authority.clone(), bob.device_id.clone())
+            .unwrap();
+    keys.save_device_id(&secure, &alice.device_id).unwrap();
+    assert!(saved_device_route(&profiles, &bob.authority, &secure).is_err());
+    keys.save_device_id(&secure, &bob.device_id).unwrap();
+    assert_eq!(
+        saved_device_route(&profiles, &bob.authority, &secure).unwrap(),
+        Some(AuthenticatedAccountRoute::DeviceSetupRequired)
+    );
+    keys.save_signing_seed(&secure, &[43; 32]).unwrap();
+    assert_eq!(
+        saved_device_route(&profiles, &bob.authority, &secure).unwrap(),
+        Some(AuthenticatedAccountRoute::ReturningSession(
+            bob.device_id.clone()
+        ))
+    );
+    let foreign = arkret_sdk::AccountId::new(
+        bob.authority.principal_id.clone(),
+        arkret_sdk::DidCoreId::new("ak:did_core:web:other.example".to_owned()).unwrap(),
+    );
+    assert_eq!(
+        saved_device_route(&profiles, &foreign, &secure).unwrap(),
+        None
+    );
+    assert_eq!(
+        profiles.active().unwrap().account.authority,
+        alice.authority
+    );
+    assert_eq!(
+        keys.load_signing_seed(&secure).unwrap().unwrap().seed,
+        [43; 32]
+    );
+}
+
+#[test]
+fn superseded_redirect_and_cancelled_pairing_cannot_take_back_the_saved_account() {
+    let _scope = crate::secure_key_store::DeviceSeedScopeTestGuard::replace(None);
+    let mut store = crate::state::isolated_store_for_tests("superseded-login-owner");
+    let account = test_active_account(
+        "did:web:alice.example",
+        "ak:device:01964137-0000-7000-8000-000000000001",
+    );
+    store.switch_active_account(&account).unwrap();
+    let pending =
+        arkret_sdk::DeviceId::new("ak:device:01964137-0000-7000-8000-000000000002".to_owned())
+            .unwrap();
+    store.begin_account_switch_login(&pending).unwrap();
+    let old_tab = store.clone();
+    store
+        .bind_login_redirect(pending.as_str(), "older".into())
+        .unwrap();
+    store
+        .bind_login_redirect(pending.as_str(), "later".into())
+        .unwrap();
+    assert!(!old_tab.owns_login_redirect(pending.as_str(), "older"));
+    assert!(store.owns_login_redirect(pending.as_str(), "later"));
+    store.switch_saved_account(&account).unwrap();
+    assert!(!old_tab.owns_login_redirect(pending.as_str(), "later"));
+    assert_eq!(store.active_authority(), Some(account.authority));
+}

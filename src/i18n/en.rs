@@ -4656,6 +4656,15 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("app.account.switching", "Switching account…");
     dict.set("app.account.switch", "Switch account");
     dict.set("app.account.unnamed", "Unnamed account");
+    dict.set("onboarding.device.instructions", "To finish signing in, approve this browser from an authorized device. Scan the pairing QR code or open the pairing link on that device.");
+    dict.set("login.cancel_previous", "Cancel and return to previous account");
+    dict.set("login.device_revocation_pending", "This device has a pending revocation. Check its status on an authorized device before retrying.");
+    dict.set("login.device_revoked", "This device has been revoked. Use an authorized device or your recovery material to set up a new one.");
+    dict.set("login.device_generation_fenced", "This device belongs to an earlier recovery generation. Check your account recovery status before trying again.");
+    dict.set("login.superseded", "This sign-in was superseded. Return to the current account or start sign-in again.");
+    dict.set("login.restart_sign_in", "Start sign-in again.");
+    dict.set("login.device_store_retry", "Could not read saved device security data. Reopen browser storage and retry sign-in.");
+    dict.set("login.saved_device_key_missing", "This browser remembers the account, but its device key is missing. Use another authorized device to approve this one, or choose account recovery.");
     dict.set("app.account.return_previous", "Back to previous account");
     dict.set("app.account.choose", "Choose a saved account");
     dict.set("app.account.add", "Sign in to another account");
