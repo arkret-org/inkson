@@ -9,7 +9,7 @@ mod backup_body;
 mod content_roots;
 mod current_basis;
 pub(crate) use content_roots::{
-    PersonalHistoryProgress, UnavailableHistoryOriginal, ensure_content_root_backup,
+    PersonalHistoryProgress, UnavailableHistoryItem, ensure_content_root_backup,
     personal_history_progress, restore_content_root_backups, restore_replacement_pcr,
 };
 mod recovery_transaction;

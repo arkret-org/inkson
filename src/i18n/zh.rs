@@ -1538,6 +1538,14 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("mls_unlock.history.pending", "个人历史仍待恢复。");
     dict.set("settings.personal_history.title", "换设备后的个人历史");
     dict.set(
+        "settings.personal_history.unavailable_blob",
+        "无法读取个人原件 {event} 所需的 Blob {blob}。",
+    );
+    dict.set(
+        "settings.personal_history.unavailable_root",
+        "无法恢复个人原件 {event} 所需的根 {root}。",
+    );
+    dict.set(
         "settings.personal_history.unavailable_original",
         "未能读取个人原件 {event}。",
     );
