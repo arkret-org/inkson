@@ -298,7 +298,7 @@ impl EventSubmitter {
 fn machine_field(key: &str) -> bool {
     matches!(
         key,
-        "max_active_strand_count" | "active_strand_count_enforcement" | "view_id"
+        "max_active_strand_count" | "active_strand_count_enforcement"
     )
 }
 

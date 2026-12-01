@@ -816,7 +816,7 @@ pub(super) struct ColumnNeighbours {
 /// pending state, and submits an Event whose causal refs cover the observed
 /// deterministic position winner.
 ///
-/// Spec mapping ([views.md §2.6](../../arkret-spec/spec/v1/zh/models/views.md)):
+/// Placement follows `realm-and-space.md` §3.6.
 ///
 /// - Cross-column drop ⇒ `ak.strand.move` Event kind.
 /// - Same-column drop ⇒ `ak.strand.reorder`.

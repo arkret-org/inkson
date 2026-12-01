@@ -1053,46 +1053,29 @@ fn contact_and_realm_remarks_are_encrypted_account_data() {
 }
 
 #[test]
-fn private_view_and_notification_inbox_are_encrypted_account_data() {
+fn notification_inbox_uses_encrypted_account_data() {
     let realm_id = "ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19";
-    let view_key =
-        private_view_account_data_key("ak:view:AaiFHUI8GObKlPqeNvnl4E37L9moM-J0DjA4_UN9FvhR")
-            .expect("valid view id");
     let inbox_key =
         notification_inbox_account_data_key("ak:notification:01904100-0000-7000-8000-848727f328ff")
             .expect("valid notification id");
 
     assert_eq!(
-        private_account_data_key_prefix(&view_key),
-        Some(arkret_sdk::AccountDataKey::VIEWS_PRIVATE)
-    );
-    assert_eq!(
         private_account_data_key_prefix(&inbox_key),
         Some(arkret_sdk::AccountDataKey::NOTIFICATIONS_INBOX)
     );
-    validate_private_account_data_key(&view_key).unwrap();
     validate_private_account_data_key(&inbox_key).unwrap();
 
-    // The definition / inbox state must land in `encrypted_payload`; `body`
-    // would put a View title or query in front of the server in plaintext.
-    for key in [&view_key, &inbox_key] {
-        let op = build_account_data_set(
-            realm_id,
-            "did:web:alice.example",
-            key,
-            json!({"ciphertext": "opaque"}),
-            0,
-        )
-        .unwrap()
-        .build("node");
-        assert!(op.payload().contains_key("encrypted_payload"), "{key}");
-        assert!(!op.payload().contains_key("body"), "{key}");
-    }
-
-    assert!(
-        private_view_account_data_key("ak:realm:AaiFHUI8GObKlPqeNvnl4E37L9moM-J0DjA4_UN9FvhR")
-            .is_err()
-    );
+    let op = build_account_data_set(
+        realm_id,
+        "did:web:alice.example",
+        &inbox_key,
+        json!({"ciphertext": "opaque"}),
+        0,
+    )
+    .unwrap()
+    .build("node");
+    assert!(op.payload().contains_key("encrypted_payload"));
+    assert!(!op.payload().contains_key("body"));
     assert!(notification_inbox_account_data_key("not-a-notification-id").is_err());
 }
 

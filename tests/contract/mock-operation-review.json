@@ -31,7 +31,7 @@
         "coland/crates/http/src/routing/identity/realm_actor_control.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:ed81f5459ec266777d71f771e7c501c746c4504fce030c2373351c9502aca2bf"
+      "contract_digest": "sha256:09d537a4e28ad554ab158531d5b2261a21b7584bb220dc9f6322601f668d3e89"
     },
     {
       "operation_id": "ak.edge.applet.managed_actor.command.author.v1",
@@ -46,7 +46,7 @@
         "coland/crates/http/src/routing/identity/realm_actor_control.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:dafce2a46bed4c14b362e35604ac70e874cebfef6cd874843109168aa4faa26d"
+      "contract_digest": "sha256:6cddb0c997929167492fc59c5b3c78fb7c9d3e47a0c4aad2e6a40ea137cd9756"
     },
     {
       "operation_id": "ak.edge.applet.read.describe.v1",
@@ -245,7 +245,7 @@
         "coauth/crates/backend/src/handlers/arkret/session_grant/session_logout.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:91e4b5f84fc5989261fabbfc6079d3c8eb8332fb7099883d18526c99dc3aab60"
+      "contract_digest": "sha256:083bafaf7a2d25e6b42267b756a0e25417f0eb1a63cfd98423850802fc5185bd"
     },
     {
       "operation_id": "ak.gate.account.command.issue_session_grant.v1",
@@ -261,7 +261,7 @@
         "coauth/crates/backend/src/handlers/arkret/session_grant/session_logout.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:b6dd8cec2bea674fc0bb318163a3407e40bb1c206d49ea617a34881e41ea8bd3"
+      "contract_digest": "sha256:205873f47c02c4f06115c5aaee00f75ade32af090e782f2cc9a34e50608024dc"
     },
     {
       "operation_id": "ak.gate.account.command.logout.v1",
@@ -309,7 +309,7 @@
         "coauth/crates/backend/src/handlers/arkret/session_grant/session_logout.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:1d0846a65ce73b128d36163819ea6e43ac051b960a0b9fb0878351d2229c99b6"
+      "contract_digest": "sha256:39ea554fc73f4c155e641121f6d8dd6d455fb436eb320295c5e6c41a674f42e6"
     },
     {
       "operation_id": "ak.gate.account.command.request_erasure.v1",
@@ -511,7 +511,7 @@
         "coland/crates/http/src/state/authority_mimi_unit.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:4399d2f8aa73a8223c92897f0e00ae1ce13cf88fd722b4ed9d982a80dae2f855"
+      "contract_digest": "sha256:d63c2774b9f1941d7f703c7b64429552f957fada196c608c1ca1d6d61d1d1e81"
     },
     {
       "operation_id": "ak.open.mimi.command.update_room.v1",
@@ -525,7 +525,7 @@
         "coland/crates/http/src/state/authority_mimi_unit.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:e1d77d2ab30b153146d22942d54951b09d85d005974bb3a18717e91194828152"
+      "contract_digest": "sha256:4e109c0ef26a5afa1414d9e6b499e62132236755872d739bef3d860965a916c6"
     },
     {
       "operation_id": "ak.open.mimi.exchange.request_key_material.v1",
@@ -568,7 +568,7 @@
         "file": "tests/contract/remaining-operations.spec.ts",
         "name": "remaining valid request and response contract: ak.open.realm_authority.read.bundle.v1"
       },
-      "contract_digest": "sha256:2918ca6bc61103d963156651e5dae2266c88b32dffc5d53a86487888cc4896ed"
+      "contract_digest": "sha256:aca51b9655d834011c0d09f83cfd3889c2c3dda621f0e56a84249d25d295f132"
     },
     {
       "operation_id": "ak.peer.account_status.command.submit.v1",
@@ -607,7 +607,7 @@
         "coland/crates/http/src/routing/events/peer.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:cf898f2206b991961aa60f7683539e47d3ab91c64a213eff587dcf0ec71ed9ff"
+      "contract_digest": "sha256:d29dd2764528f27a787dd0607dbd10d2c9f4f5f0bb4bb617e3cac61040da1f21"
     },
     {
       "operation_id": "ak.peer.erasure_receipt.command.submit.v1",
@@ -620,7 +620,7 @@
         "coland/crates/http/src/routing/federation/erasure_receipts.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:f282437682fd87a5139ae843436c2e2c6786d83348ec18b60d6acfd33482a445"
+      "contract_digest": "sha256:19590543456ceaf25e0b080d2bf25f6b53507d00a083035f57841dc02d34ab4c"
     },
     {
       "operation_id": "ak.peer.erasure_receipt.resource.get.v1",
@@ -633,7 +633,7 @@
         "coland/crates/http/src/routing/federation/erasure_receipts.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:9a1a469ff96e3d63c05f6f0280d1b6af65a2e4aaf727a6497d2dda28e7087796"
+      "contract_digest": "sha256:f230117a234ca47b9ced2070c92fa7f1d7799077625c10edc6b2369e0ed803fc"
     },
     {
       "operation_id": "ak.peer.events.command.submit.v1",
@@ -646,7 +646,7 @@
         "coland/crates/http/src/routing/events/peer.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:cc48651468c049b19e4a9e7513dd3b209c0d4e116c9f784db09b3a38c878a29a"
+      "contract_digest": "sha256:f0a7d7ef0b09c27db11e13956f07bdb0ecba037247be820e9363617ec8dcd6b9"
     },
     {
       "operation_id": "ak.peer.committed_event.read.scan.v1",
@@ -663,7 +663,7 @@
         "file": "tests/contract/remaining-operations.spec.ts",
         "name": "remaining valid request and response contract: ak.peer.committed_event.read.scan.v1"
       },
-      "contract_digest": "sha256:a2afc7d0721f0895b723b2aee07f497838d904bb8e1497cb069a9ae900da61c6"
+      "contract_digest": "sha256:4f1d5fb066dad2ec76c240a476f3d0c39a724c4660db810653dfefb170be8928"
     },
     {
       "operation_id": "ak.peer.invites.command.submit.v1",
@@ -677,7 +677,7 @@
         "coland/crates/http/src/routing/invites.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:351254f4dbdfed9124f9bc047450083e37f88fb087a139547b30242d72fa52ed"
+      "contract_digest": "sha256:b106e24bd798fc8da5397072c831d9cd2777e469f1b744935276ae1dc086829c"
     },
     {
       "operation_id": "ak.peer.keys.keypackages.command.claim.v1",
@@ -757,7 +757,7 @@
         "coland/crates/http/src/routing/mls/post_join.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:5c098191c1fc7a28ae39b0cd7a7697db1bb7c75155e0ae8af1f29be11f3ad8ad"
+      "contract_digest": "sha256:c6adb0a705d12f195c2b68637221c72ac082afecd02906d6caf47a97572d5903"
     },
     {
       "operation_id": "ak.peer.mls.command.reconcile_recovery_scope.v1",
@@ -804,7 +804,7 @@
         "file": "tests/contract/native-read-evidence.spec.ts",
         "name": "native accepted read replay preserves original contract: ak.peer.mls.read.roster_authority.v1"
       },
-      "contract_digest": "sha256:36d8b2c2f0755d54c453b8abfb81ebffcd3caae8be6635f8dcfea9b51a6213e8"
+      "contract_digest": "sha256:d42cff37ebd8cae89dd254c2efb81987582d007a0762c2c8457562fe532d8cf3"
     },
     {
       "operation_id": "ak.peer.realm_authority.command.handoff.v1",
@@ -817,7 +817,7 @@
         "coland/crates/http/src/routing/events/peer.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:e2b2894d31b630ad9285e1110c8d15cf61fbc899e8b96e3774c1ac06c9045e32"
+      "contract_digest": "sha256:7e74ddfd97cc3f6b75405b37c7c6d847aa2a6df035e57d56c161a98cd5ba7ec9"
     },
     {
       "operation_id": "ak.peer.realm_join.read.bootstrap.v1",
@@ -830,7 +830,7 @@
         "coland/crates/http/src/routing/events/peer.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:5e64b50d45dc3234a4e872d4aff390d72a3e8da34b5a05fff50475849ce0d89d"
+      "contract_digest": "sha256:24d3c65d962534c8f7482dd205536fe0ea670ef7233a20e42b62db65732e350e"
     },
     {
       "operation_id": "ak.peer.realm_join.read.preview.v1",
@@ -1113,7 +1113,7 @@
         "file": "tests/contract/remaining-operations.spec.ts",
         "name": "remaining valid request and response contract: ak.self.account_data.resource.delete.v1"
       },
-      "contract_digest": "sha256:ae3124ac6eab71aec2e42c738ee6082036f724dae3019d359adf00d302ab602c"
+      "contract_digest": "sha256:dc5177a2afe2db01daa027516b87d57f88c5d4def8ef80e6bcc6aa794ca04067"
     },
     {
       "operation_id": "ak.self.account_data.resource.replace.v1",
@@ -1130,7 +1130,7 @@
         "file": "tests/contract/remaining-operations.spec.ts",
         "name": "remaining valid request and response contract: ak.self.account_data.resource.replace.v1"
       },
-      "contract_digest": "sha256:8792b33dc48e64a57cbd446234ea75e340491259726926f13e2881ae1ff842f2"
+      "contract_digest": "sha256:d490667c240f59d84d71adce83732a7e18052d4ddb9bee2a7c7df9eeaacb29a0"
     },
     {
       "operation_id": "ak.self.actor_private_events.command.submit.v1",
@@ -1143,7 +1143,7 @@
         "coland/crates/http/src/routing/events/peer.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:e55d3ecec7ae42d4b82845f63d572f1399f1798c7a6730385a3b7f8dfac1d14e"
+      "contract_digest": "sha256:7c353033e1dd14f8b16e276496421d06d297f13272f5c711e4faff77fc2ebef9"
     },
     {
       "operation_id": "ak.self.actor_profile.read.resolve.v1",
@@ -1160,7 +1160,7 @@
         "file": "tests/contract/native-read-evidence.spec.ts",
         "name": "native accepted read replay preserves original contract: ak.self.actor_profile.read.resolve.v1"
       },
-      "contract_digest": "sha256:19306a212d1047e19de1eace2f322ebff106ed43f3f3c242c7bd5f606ec397fc"
+      "contract_digest": "sha256:433f654d2842641fbc8cfbba9fcd05116a7f3d810ef8cdec4624d40b9778d8c1"
     },
     {
       "operation_id": "ak.self.agent.participation.resource.replace.v1",
@@ -1190,7 +1190,7 @@
         "coland/crates/http/src/routing/identity/realm_actor_control.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:a5e0b00065165e8e7ffc65a35b611a15e4b1f26b63c2364dc3a5ac0fb9f11256"
+      "contract_digest": "sha256:9b48178a7e9bab3017607d3472e93c327b9b0ca3efa8b3c483783d9a16686724"
     },
     {
       "operation_id": "ak.self.applet.command.revoke.v1",
@@ -1205,7 +1205,7 @@
         "coland/crates/http/src/routing/identity/realm_actor_control.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:81d87f6d31247dd262107067fad934b9bfa5d3336ed0aaf978ed650936ad1e78"
+      "contract_digest": "sha256:26c89557b86c1435909b31fcae5884967c9683d5647ac0fc39907a732395a6d3"
     },
     {
       "operation_id": "ak.self.applet.ghost.command.preview.v1",
@@ -1235,7 +1235,7 @@
         "coland/crates/http/src/routing/identity/realm_actor_control.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:bf32bde41d85b520a44dae1abe4eacc6d96627f3052e3007b01ec959eac738f4"
+      "contract_digest": "sha256:ffde5b3a781d741af10eba6fcb3363a4e0749fe7106ba5d127331e90ccef91e4"
     },
     {
       "operation_id": "ak.self.applet.revoke.command.preview.v1",
@@ -1306,7 +1306,7 @@
         "coland/crates/http/src/routing/consent_private.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:04700d6cc3ade36647a0dd8e5689fc9b87e4c1e273d44bcca473800522ede83e"
+      "contract_digest": "sha256:eeec0b2a0f500bae9288e45705368e98d62c513f1730dac34176f20da653a48b"
     },
     {
       "operation_id": "ak.self.consent.command.request.v1",
@@ -1386,7 +1386,7 @@
         "file": "tests/contract/native-read-evidence.spec.ts",
         "name": "native accepted read replay preserves original contract: ak.self.identity.read.resolution_audit.v1"
       },
-      "contract_digest": "sha256:1b0f194467a2192473bfd8f62f0274e1b0deb7888a3705271fb13e678167756d"
+      "contract_digest": "sha256:703e8c413bf181091a5e7746227614ff89389f386acec9cd2e7f8cca37778487"
     },
     {
       "operation_id": "ak.self.keys.backups.command.issue_delete_challenge.v1",
@@ -1425,7 +1425,7 @@
         "coland/crates/http/src/routing/identity/key_backup.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:eb8522668f1c111d29d77c203620188d57262d0755f1cfb2e7ba71bb8d83f4d5"
+      "contract_digest": "sha256:ae6b46cc97d47968be32a89e099db83b53b4e532b5fe7fb355b31355d81b5a5c"
     },
     {
       "operation_id": "ak.self.keys.backups.resource.delete.v1",
@@ -1538,7 +1538,7 @@
         "file": "tests/contract/remaining-operations.spec.ts",
         "name": "remaining valid request and response contract: ak.self.morph.resource.get.v1"
       },
-      "contract_digest": "sha256:ce4eb06d0ea01e066b5f495e65a9009a4ec26c6eb2bb66f3673155e7d5636858"
+      "contract_digest": "sha256:efec0b9ebfa616922fa34e42d52634eb64fd765f11b41632e2fc4ad1f8ce6f2f"
     },
     {
       "operation_id": "ak.self.read_cursor.command.advance.v1",
@@ -1554,7 +1554,7 @@
         "file": "tests/contract/remaining-operations.spec.ts",
         "name": "remaining valid request and response contract: ak.self.read_cursor.command.advance.v1"
       },
-      "contract_digest": "sha256:690b7f2222bae7f7d77f78f0550f158893973d822f144e21a2d326fe99bdd529"
+      "contract_digest": "sha256:b9c90792d90e5cfeba30691de73190f5f10a7f6c05caf48bfbec81d06aba2e19"
     },
     {
       "operation_id": "ak.self.read_cursor.read.list.v1",
@@ -1630,7 +1630,7 @@
         "file": "tests/contract/native-read-evidence.spec.ts",
         "name": "native accepted read replay preserves original contract: ak.self.mls.read.roster_authority.v1"
       },
-      "contract_digest": "sha256:fbf11684568167fa41cdb04093b66262eb3dbb3d52b6a307c6a9a2cbe14f5808"
+      "contract_digest": "sha256:032bcac1d0b0ab715b4fd0bb43b8ae701c5a33c654f814b18304e24f6d852712"
     },
     {
       "operation_id": "ak.self.realm.read.export.v1",
@@ -1703,7 +1703,7 @@
         "coauth/crates/backend/src/handlers/arkret/recovery_authority.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:55a114b9678c3cadb8a1e932ff68de4d29647df2f2fa1dc6b0afadb179257300"
+      "contract_digest": "sha256:573a178ebdea4c415591810328e516546effb513f6279dcc37832b496381629e"
     },
     {
       "operation_id": "ak.self.security_transaction.command.create.v1",
@@ -1718,7 +1718,7 @@
         "coauth/crates/backend/src/handlers/arkret/recovery_authority.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:22bc3f65d325c76f8c79c830f9e1f8dc622deafb4225b97b174f344ee2ab5dd5"
+      "contract_digest": "sha256:2f5135a29f8c403b2732eb74f23587ec44b6e336c135b8e5365bd2e6afda48ec"
     },
     {
       "operation_id": "ak.self.security_transaction.resource.get.v1",
@@ -1733,7 +1733,7 @@
         "coauth/crates/backend/src/handlers/arkret/recovery_authority.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:666d58f306872151d2c58ea7fe193f1d6dfc6eb28685ba75f6b40b4875a44105"
+      "contract_digest": "sha256:15bd43d80058e7d05a622e0e6acb9aec69c82bca413927361be19eb55adeafe5"
     },
     {
       "operation_id": "ak.self.applet.bot.command.preview.v1",
@@ -1763,7 +1763,7 @@
         "coland/crates/http/src/routing/identity/realm_actor_control.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:ae229abc2289a29820dff301bc1f314e4c205347e8c2ab7ebb0207e07ea6d9a6"
+      "contract_digest": "sha256:da531e7e0ac9218dc1227a84154d99d70fb1c0099c5cb188496ab414e8186c0b"
     },
     {
       "operation_id": "ak.self.management_review.command.request.v1",
@@ -1778,7 +1778,7 @@
         "coland/crates/http/src/routing/identity/realm_actor_control.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:fd17851b5822bfcbb8b26e96e40c24938dd0221ea67bdc6b9cef329796b67e80"
+      "contract_digest": "sha256:6978d26cdd4671202c3f0823a65a841edd2ea889ad3234334b84eb6243e24494"
     },
     {
       "operation_id": "ak.self.management_review.command.decide.v1",
@@ -1905,7 +1905,7 @@
         "coland/crates/http/src/routing/events/peer.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:e5142e0f9f4969f3db86c49a4b0e47fb5fe0bba93d9f3ef00018c2d5b13aa23b"
+      "contract_digest": "sha256:65f59830a9ab92b4741396aa29dc209e73753801124ed1d769a85d5bb5be90db"
     },
     {
       "operation_id": "ak.peer.strand.watch.command.audit_read.v1",
@@ -1918,7 +1918,7 @@
         "coland/crates/http/src/routing/events/peer.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:24ef4e2fcd34ea30cf251da9588488bc68bd88550f9bbe399b140ed99f2f1818"
+      "contract_digest": "sha256:f501ffac9083a5d59443eb1a3e7836ebf9eec5fe6d0bcc1e0a36d44455881748"
     },
     {
       "operation_id": "ak.peer.consent.command.proxy.v1",
@@ -1932,7 +1932,7 @@
         "coland/crates/http/src/routing/consent_private.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:91fbd761aebcadb43ef50a41499975a40ccd8496377c05f3d215090d088a9486"
+      "contract_digest": "sha256:b1f18024d32a371521ad91c2964caff060d70365e3c357f2947c36aff8742cb7"
     },
     {
       "operation_id": "ak.peer.consent.command.publish_effects.v1",
@@ -1961,7 +1961,7 @@
         "coland/crates/http/src/routing/identity/realm_actor_control.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:b1ee1587a52e3a2e35459adfcd5e4edc8a8316cfca18751705e70087bc820882"
+      "contract_digest": "sha256:a11d00cd37b21e0e0e37891b76cd804f6e5cfbd84c2c40b16dbcd395bbe336c8"
     },
     {
       "operation_id": "ak.peer.applet.configuration.command.submit.v1",
@@ -1976,7 +1976,7 @@
         "coland/crates/http/src/routing/identity/realm_actor_control.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:817bf6495f34ee9c3eb2d667e6ab67e059d74f01fb868b408d76e20e11de17a2"
+      "contract_digest": "sha256:8ae09a761f0f4555921d4ff1c47ed0cfce5e94a3284a79fd2f68f4352ccf49bc"
     },
     {
       "operation_id": "ak.edge.applet.configuration.command.execute.v1",
@@ -1991,7 +1991,7 @@
         "coland/crates/http/src/routing/identity/realm_actor_control.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:88e61426a4e7664de4c008af96c3dd31f3a1920addbaa9036846626fe34694a1"
+      "contract_digest": "sha256:d678cb06fe1c627aa71003e3a70c52e1e962c2575bfaf680aab4db1c5476b44f"
     },
     {
       "operation_id": "ak.self.realm_actor.read.material.v1",
@@ -2009,7 +2009,7 @@
         "file": "tests/contract/native-read-evidence.spec.ts",
         "name": "native accepted read replay preserves original contract: ak.self.realm_actor.read.material.v1"
       },
-      "contract_digest": "sha256:cfdd344a3f7e27097243271aa6be95fa171c60cf5df62f30a9e819051639694e"
+      "contract_digest": "sha256:eaaeff0a4b082e2c3eaedbb3ff380db3f267f930f5e5dea2b907ad1c8a1b10c7"
     },
     {
       "operation_id": "ak.peer.realm_actor.read.material.v1",
@@ -2027,7 +2027,7 @@
         "file": "tests/contract/native-read-evidence.spec.ts",
         "name": "native accepted read replay preserves original contract: ak.peer.realm_actor.read.material.v1"
       },
-      "contract_digest": "sha256:de756d443803c68410a0b5da7a2a49f8c164f1530cea6d10577a943c26d684c1"
+      "contract_digest": "sha256:fa61a4a9b620ec516e6406c622ca6e193710be328904b4eafc157829f2a7fa9c"
     }
   ]
 }
