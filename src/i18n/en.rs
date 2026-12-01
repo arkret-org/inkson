@@ -1623,6 +1623,7 @@ pub fn english_translations() -> TranslationDict {
         "settings.personal_history.preparing",
         "This device is authorized. Your home station is preparing the recovery inventory.",
     );
+    dict.set("settings.personal_history.last_verified", "Last verified progress: {progress}");
     dict.set("settings.personal_history.progress", "This device is authorized. It has opened and saved {restored}/{total} personal originals. Security cleanup requires checking each of the {groups} groups in the inventory.");
     dict.set(
         "settings.personal_history.restore",

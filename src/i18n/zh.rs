@@ -1553,6 +1553,7 @@ pub fn chinese_translations() -> TranslationDict {
         "settings.personal_history.preparing",
         "替换设备已获授权。归属站正在核对恢复清单。",
     );
+    dict.set("settings.personal_history.last_verified", "上次核对的进度：{progress}");
     dict.set("settings.personal_history.progress", "替换设备已获授权。本机已解密并保存 {restored}/{total} 条个人原件。安全收尾需逐项核对清单中的 {groups} 个群。");
     dict.set("settings.personal_history.restore", "用恢复词取回历史");
     dict.set("settings.personal_history.refresh", "重新核对进度");

@@ -20,6 +20,7 @@ struct HistoryPanel {
     visible: Cage<bool>,
     busy: Cage<bool>,
     status: Cage<String>,
+    last_verified: Cage<Option<(u64, String)>>,
 }
 
 impl HistoryPanel {
@@ -72,6 +73,7 @@ impl HistoryPanel {
                 Ok((progress, cleanup)) => (Ok(progress), cleanup),
                 Err(error) => (Err(error), None),
             };
+            let failed = result.is_err();
             let message = match result {
                 Ok(None) => None,
                 Ok(Some(PersonalHistoryProgress::Preparing)) => {
@@ -95,7 +97,9 @@ impl HistoryPanel {
                     if cleanup_verified {
                         panel.context.tr("settings.personal_history.cleanup_done")
                     } else {
-                        String::new()
+                        panel
+                            .context
+                            .tr("settings.personal_history.cleanup_pending")
                     }
                 )),
                 Err(error) => {
@@ -125,17 +129,34 @@ impl HistoryPanel {
                     Some(format!("{pending} {missing}"))
                 }
             };
-            let message = message.map(|mut message| {
-                if let Some(Err(error)) = cleanup {
-                    message.push_str(&format!(
-                        " {} {error:#}",
-                        panel
-                            .context
-                            .tr("settings.personal_history.cleanup_pending")
-                    ));
-                }
-                message
-            });
+            let message = if failed {
+                message.map(|reason| {
+                    match panel
+                        .last_verified
+                        .get()
+                        .filter(|(checked, _)| *checked == generation)
+                    {
+                        Some((_, progress)) => format!(
+                            "{reason} {}",
+                            crate::i18n::tr_args(
+                                "settings.personal_history.last_verified",
+                                &[("progress", progress)]
+                            ),
+                        ),
+                        None => reason,
+                    }
+                })
+            } else {
+                panel.last_verified.revise(|previous| {
+                    *previous = message.as_ref().map(|text| (generation, text.clone()));
+                });
+                message.map(|mut text| {
+                    if let Some(Err(error)) = cleanup {
+                        text.push_str(&format!(" {error:#}"));
+                    }
+                    text
+                })
+            };
             panel.visible.revise(|v| *v = message.is_some());
             panel.status.revise(|v| *v = message.unwrap_or_default());
             panel.busy.revise(|v| *v = false);
@@ -151,6 +172,7 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>) -> View {
         visible: scope.cage(false),
         busy: scope.cage(false),
         status: scope.cage(String::new()),
+        last_verified: scope.cage(None),
     };
     panel.refresh(false);
     reactive(panel.visible, move |scope, visible| {
