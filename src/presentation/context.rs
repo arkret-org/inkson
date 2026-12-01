@@ -107,6 +107,8 @@ pub struct InksonContext {
     dictionaries: Rc<HashMap<String, TranslationDict>>,
     root: glory::ui::WeakScope,
     #[cfg(all(not(target_arch = "wasm32"), feature = "desktop"))]
+    pub(crate) native_renderer: RefCell<Option<glory::apace::Renderer>>,
+    #[cfg(all(not(target_arch = "wasm32"), feature = "desktop"))]
     native_images: RefCell<Option<std::sync::Arc<super::native_images::ScopedImageRegistry>>>,
 }
 
@@ -278,6 +280,8 @@ impl InksonContext {
             account_error: scope.cage(None),
             dictionaries,
             root: scope.downgrade(),
+            #[cfg(all(not(target_arch = "wasm32"), feature = "desktop"))]
+            native_renderer: RefCell::new(None),
             #[cfg(all(not(target_arch = "wasm32"), feature = "desktop"))]
             native_images: RefCell::new(None),
         });

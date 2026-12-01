@@ -163,9 +163,10 @@ pub fn run_native() -> Result<(), Box<dyn std::error::Error>> {
         .renderer()
         .set_css(&format!("{}\n{application_css}", sapid::STRUCTURAL_CSS));
     let root_images = images.clone();
+    let renderer = window.renderer().clone();
     window.mount_with(|| {
         glory::prelude::widget(move |scope| {
-            crate::app::native_root(scope, root_images.clone()).build(scope)
+            crate::app::native_root(scope, root_images.clone(), renderer.clone()).build(scope)
         })
     })?;
     let mut shell = Shell::new()?;

@@ -115,6 +115,21 @@ test("attachment failures expose retry while preserving the message draft", asyn
   await input.fill("Keep this draft when the attachment service is unavailable");
   const retry = shell.locator(".retry-attachment-upload");
   await expect(retry).toHaveCount(0);
+  const zone = shell.locator(".compose-drop-zone");
+  await expect(zone).toBeHidden();
+  const transfer = await page.evaluateHandle(() => {
+    const data = new DataTransfer();
+    data.items.add(new File(["drag fixture"], "dropped.txt", {type: "text/plain"}));
+    return data;
+  });
+  await input.dispatchEvent("dragenter", {dataTransfer:transfer});
+  await expect(zone).toBeVisible();
+  const bar = (await shell.locator(".composer-input-surface").boundingBox())!;
+  expect((await zone.boundingBox())!.width).toBeGreaterThan(bar.width - 5);
+  await zone.dispatchEvent("dragleave", {dataTransfer:transfer});
+  await expect(zone).toBeHidden();
+  await transfer.dispose();
+
   let uploads = 0;
   await page.route(/\/_arkret\/self\/blob\/upload(?:\?.*)?$/, async route => {
     uploads += 1;
@@ -123,8 +138,9 @@ test("attachment failures expose retry while preserving the message draft", asyn
       detail: "The test account storage quota is exhausted.",
     }) });
   });
+  await shell.locator(".attachment-menu-button").click();
   const chooser = page.waitForEvent("filechooser");
-  await shell.locator("button.compose-drop-zone").click();
+  await shell.locator("button.attachment-file-picker").click();
   const attachmentPath = testInfo.outputPath("draft.txt");
   writeFileSync(attachmentPath, "Retain exact attachment input");
   await (await chooser).setFiles(attachmentPath);

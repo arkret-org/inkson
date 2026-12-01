@@ -513,7 +513,7 @@ pub fn english_translations() -> TranslationDict {
         "No release date available",
     );
     dict.set("settings.about.build", "Build ID");
-    dict.set("settings.section.developer", "Developer tools");
+    dict.set("settings.section.developer", "Activity & diagnostics");
     // Settings navigation — group labels + hints.
     dict.set("settings.group.account", "Account");
     dict.set("settings.group.account.hint", "Profile and account server.");
@@ -2070,7 +2070,25 @@ pub fn english_translations() -> TranslationDict {
     // A6.4 — keyboard shortcut help overlay.
     dict.set("shortcuts.title", "Keyboard shortcuts");
     dict.set("shortcuts.list.help", "Show this shortcut help");
-    dict.set("shortcuts.list.dismiss", "Close any open dialog");
+    dict.set("shortcuts.list.dismiss", "Close the current dialog or menu");
+    dict.set("shortcuts.or", "or");
+    dict.set("shortcuts.context_note", "Shortcuts follow the focused area. Text entry and input-method composition take priority.");
+    dict.set("shortcuts.group.general", "General");
+    dict.set("shortcuts.group.navigation", "Navigation");
+    dict.set("shortcuts.group.messages", "Writing messages");
+    dict.set("shortcuts.group.menus", "Menus and mention suggestions");
+    dict.set("shortcuts.group.formatting", "Message formatting · selected text");
+    dict.set("shortcuts.list.focus_next", "Focus the next control");
+    dict.set("shortcuts.list.focus_previous", "Focus the previous control");
+    dict.set("shortcuts.list.activate", "Activate a focused button or link");
+    dict.set("shortcuts.list.newline", "Insert a new line");
+    dict.set("shortcuts.list.options", "Move between options");
+    dict.set("shortcuts.list.choose", "Choose the highlighted option");
+    dict.set("shortcuts.list.cancel", "Dismiss suggestions or cancel");
+    dict.set("shortcuts.list.search_typing", "Search all messages, including while typing");
+    dict.set("shortcuts.list.bold", "Bold");
+    dict.set("shortcuts.list.italic", "Italic");
+    dict.set("shortcuts.list.code", "Inline code or a code block");
     dict.set("shortcuts.list.palette", "Open command palette");
     dict.set("shortcuts.list.palette_mac", "Open command palette (macOS)");
     dict.set("shortcuts.list.send", "Send the current message");
@@ -2329,6 +2347,25 @@ pub fn english_translations() -> TranslationDict {
         "developer.diagnostics_intro",
         "Use the protocol version and recent events to diagnose communication issues.",
     );
+    dict.set("diagnostics.intro", "Activity and access audit observed on this device. Expand a record to inspect its details.");
+    dict.set("diagnostics.filter", "Show");
+    dict.set("diagnostics.filter.all", "All activity");
+    dict.set("diagnostics.filter.attention", "Pending & failed");
+    dict.set("diagnostics.filter.audit", "Access audit");
+    dict.set("diagnostics.search", "Search event type or ID");
+    dict.set("diagnostics.count", "{shown} of {total} records · newest first");
+    dict.set("diagnostics.empty", "No matching activity");
+    dict.set("diagnostics.empty_device", "Operations and audit events will appear here as this device observes them.");
+    dict.set("diagnostics.empty_filter", "Try another filter or search term.");
+    dict.set("diagnostics.more", "Load more");
+    dict.set("diagnostics.observed", "Observed");
+    dict.set("diagnostics.unknown", "Unknown event");
+    dict.set("diagnostics.operation", "Operation ID");
+    dict.set("diagnostics.realm", "Realm");
+    dict.set("diagnostics.target", "Target");
+    dict.set("diagnostics.received", "Received at");
+    dict.set("diagnostics.payload", "Recorded data");
+    dict.set("diagnostics.no_signer", "Not configured");
     dict.set("developer.section.events", "Raw event log");
     dict.set("developer.events.empty", "No raw operations recorded yet.");
     dict.set(
@@ -2613,6 +2650,12 @@ pub fn english_translations() -> TranslationDict {
     dict.set("chat.composer.create_poll", "Create poll");
     dict.set("chat.composer.add_option", "Add option");
     dict.set("chat.composer.send_poll", "Send poll");
+    dict.set("chat.composer.you", "You");
+    dict.set("chat.composer.more_actions", "More actions");
+    dict.set("chat.composer.markdown_preview", "Markdown preview");
+    dict.set("chat.composer.format_bold", "Bold");
+    dict.set("chat.composer.format_italic", "Italic");
+    dict.set("chat.composer.format_code", "Code");
     dict.set("chat.composer.search_members", "Search members");
     dict.set("chat.composer.mention_member", "Mention member");
     dict.set("chat.composer.add_attachment", "Add attachment");
@@ -4202,8 +4245,8 @@ fn route_label_strings(dict: &mut TranslationDict) {
     dict.set("route.realm_admin.security", "Security & MLS");
     dict.set("route.realm_admin.federation", "Federation Trust");
     dict.set("route.realm_admin.repair", "Repair & Danger");
-    dict.set("route.audit", "Audit log");
-    dict.set("route.developer", "Developer tools");
+    dict.set("route.audit", "Activity & diagnostics");
+    dict.set("route.developer", "Activity & diagnostics");
     dict.set("route.board", "Board View");
     dict.set("route.call", "Call");
     dict.set("route.recovery", "Recovery");

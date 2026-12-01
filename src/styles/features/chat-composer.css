@@ -74,17 +74,6 @@
   min-width: 0;
 }
 
-.mention-picker-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.mention-picker-query {
-  min-width: 0;
-  flex: 1 1 auto;
-}
-
 .mention-suggestion{
   display: flex;
   align-items: center;
@@ -391,3 +380,157 @@
 }
 
 .composer-send-scope { font-weight: 600; }
+/* A single writing surface, with optional context above it. */
+.discussion-shell .discussion-composer.chat-composer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-self: end;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  min-width: 0;
+}
+.chat-composer .composer-input-surface {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 6px;
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-solid);
+}
+.chat-composer .composer-input-surface:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
+}
+.chat-composer .composer-tools, .chat-composer .composer-send-actions {
+  align-items: center;
+  gap: 4px;
+  align-self: end;
+}
+.chat-composer .chat-input-host { position: relative; align-self: center; }
+.chat-composer textarea.chat-input {
+  field-sizing: content;
+  box-sizing: border-box;
+  display: block;
+  min-height: 38px;
+  max-height: 144px;
+  width: 100%;
+  height: auto;
+  padding: 8px 2px;
+  border: 0;
+  resize: none;
+  outline: none;
+  box-shadow: none;
+  background: transparent;
+  line-height: 22px;
+}
+.chat-composer .chat-input-hint { padding: 8px 2px; line-height: 22px; }
+.chat-composer .attachment-menu-button {
+  width: 38px; height: 38px; border: 0; border-radius: 9px;
+  background: transparent; color: var(--text-2);
+}
+.chat-composer .send-chat-button {
+  min-height: 36px; padding: 0 14px; border-radius: 10px;
+}
+.chat-composer .send-chat-button:disabled:not(.send-readiness-checking) {
+  background: var(--surface-2); color: var(--text-2); opacity: .7;
+}
+.chat-composer .mention-picker, .chat-composer .attachment-menu {
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-end: calc(100% + 6px);
+  box-sizing: border-box;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 5px;
+  background: var(--surface-solid);
+  box-shadow: var(--shadow-md);
+}
+.chat-composer .mention-picker { width: min(320px, 100%); }
+.chat-composer .mention-picker-heading {
+  padding: 6px 9px; margin: 0; font-size: 12px; color: var(--text-2);
+}
+.chat-composer .mention-suggestions {
+  display: grid; gap: 2px; margin: 0; padding: 0;
+  max-height: min(212px, 28dvh); overflow-y: auto; overscroll-behavior: contain;
+  border: 0; background: transparent; box-shadow: none;
+}
+.chat-composer button.mention-suggestion {
+  display: flex; justify-content: start; gap: 8px; align-items: center;
+  min-height: 38px; padding: 4px 8px; border-radius: 7px; text-align: start;
+}
+.chat-composer button.mention-suggestion:is([aria-selected=true], :hover, :focus-visible) {
+  background: var(--surface-2);
+}
+.chat-composer .mention-avatar {
+  display: inline-grid; flex: 0 0 26px; width: 26px; height: 26px; place-items: center;
+  border-radius: 50%; background: var(--accent-soft); color: var(--accent-ink); font-size: 12px;
+}
+.chat-composer .mention-suggestion-subtitle { margin-left: auto; font-weight: 400; }
+.chat-composer .attachment-menu-item { text-align: start; justify-content: start; padding: 8px 10px; }
+.chat-composer .compose-drop-zone { display: none; }
+.chat-composer .is-file-drag .compose-drop-zone {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  border: 2px dashed var(--accent); background: var(--surface-solid); border-radius: inherit;
+}
+.chat-composer .composer-send-diagnostic:empty { display: none; }
+.chat-composer .mention-chip-row { padding: 3px 0; }
+
+.chat-composer .composer-input-surface textarea.chat-input:focus {
+  border: 0 !important;
+  box-shadow: none !important;
+  outline: none !important;
+}
+.chat-composer .mention-self-label { margin-inline-start: auto; color: var(--text-2); font-size: 12px; }
+
+.chat-composer .composer-format-tools {
+  display: none;
+  position: absolute;
+  grid-area: auto;
+  box-sizing: border-box;
+  width: 112px; height: 40px; max-width: 100%;
+  justify-content: space-between;
+  z-index: var(--layer-local-popover);
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-solid);
+  box-shadow: var(--shadow-md);
+}
+.chat-composer .composer-format-tools.has-selection { display: flex; }
+.chat-composer .composer-format-button, .chat-composer .markdown-preview-close {
+  display: inline-grid;
+  place-items: center;
+  min-width: 32px; min-height: 32px;
+  padding: 0 6px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--text);
+}
+.chat-composer :is(.composer-format-button, .markdown-preview-close):is(:hover, :focus-visible) {
+  background: var(--surface-2); color: var(--accent-ink);
+}
+.chat-composer .format-bold { font-weight: 750; }
+.chat-composer .format-italic { font: italic 600 17px Georgia, serif; }
+.chat-composer .format-code { font: 600 13px monospace; }
+.chat-composer .composer-format-button:disabled { opacity: .45; }
+@media (pointer: coarse) {
+  .chat-composer .composer-format-tools { width: 144px; height: 52px; }
+  .chat-composer .composer-format-button { min-width: 44px; min-height: 44px; }
+}
+.chat-composer .composer-markdown-preview {
+  min-width: 0; margin-bottom: 6px;
+  border: 1px solid var(--border); border-radius: 12px;
+  background: var(--surface-solid); overflow: hidden;
+}
+.chat-composer .markdown-preview-heading {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 3px 6px 3px 14px; border-bottom: 1px solid var(--border);
+}
+.chat-composer .markdown-preview-label { margin: 0; font-size: 12px; font-weight: 600; color: var(--text-2); }
+.chat-composer .markdown-preview-body {
+  display: block; min-width: 0; max-height: min(240px, 28dvh);
+  padding: 7px 14px 9px; overflow: auto; overflow-wrap: anywhere; overscroll-behavior: contain;
+}

@@ -1141,9 +1141,16 @@
 .workspace-detail-mobile-title { display: none; }
 .workspace-mobile .workspace-detail-mobile-title { display: block; }
 .workspace-detail-column > :last-child { flex: 1 1 0; min-height: 0; overflow-y: auto; }
+/* The pane owns vertical scrolling; nested page stacks keep content inset only. */
+.workspace-detail-content { min-width: 0; overflow-x: hidden; }
+.workspace-detail-content > :is(.timeline, .section, .settings-content-stack) { overflow: visible; }
+.workspace-shell .realm-body:has(> .realm-settings) { padding: 0; overflow: hidden; }
+.workspace-shell .realm-settings .settings-content-column { padding: var(--workspace-inset-block) var(--workspace-inset-inline); }
 .workspace-shell .settings-page .settings-content-column,
 .workspace-shell .agent-admin-detail-content,
-.workspace-shell .contacts-detail-pane { padding: 24px; overflow-y: auto; min-height: 0; min-width: 0; align-content: start; }
+.workspace-shell .contacts-detail-pane { overflow-y: auto; min-height: 0; min-width: 0; align-content: start; }
+.workspace-shell .agent-admin-detail-content,
+.workspace-shell .contacts-detail-pane { padding: 24px; }
 /* Extend the scrollport to the pane border while keeping its rows inset. */
 .workspace-list > .workspace-list-rows,
 .settings-sidebar-column > .settings-nav-list,
@@ -1203,7 +1210,6 @@
   .workspace-shell .settings-page .settings-sidebar-column,
   .workspace-shell .agent-admin-list-pane,
   .workspace-shell .contacts-list-pane { border-inline-end: 0; border-bottom: 1px solid var(--border); }
-  .workspace-shell .settings-page .settings-content-column,
   .workspace-shell .agent-admin-detail-content,
   .workspace-shell .contacts-detail-pane { padding: 14px; }
   .workspace-shell .topbar.realm-header { display: flex; }

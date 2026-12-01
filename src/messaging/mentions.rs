@@ -172,7 +172,7 @@ impl MentionPickerState {
                     && draft.is_char_boundary(*start)
                     && draft.is_char_boundary(*end)
             })
-            .map(|(start, _)| start)
+            .map(|(start, _)| start + usize::from(needs_mention_separator(&draft[..start])))
             .unwrap_or_else(|| {
                 draft.len()
                     + usize::from(
@@ -247,7 +247,7 @@ pub fn active_mention_token_at_end(value: &str) -> Option<(String, usize, usize)
     let start = token_start + at_offset;
     if start > 0 {
         let before = value[..start].chars().next_back();
-        if before.is_some_and(|ch| !ch.is_whitespace() && !matches!(ch, '(' | '[' | '{')) {
+        if before.is_some_and(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-' | '@')) {
             return None;
         }
     }
@@ -276,6 +276,14 @@ pub fn contains_self_mention_token(value: &str) -> bool {
                 )
         });
         left_boundary && right_boundary
+    })
+}
+
+// The SDK binds a selected identity only at a token boundary. Preserve that
+// boundary when the trigger immediately follows Chinese text or punctuation.
+fn needs_mention_separator(before: &str) -> bool {
+    before.chars().next_back().is_some_and(|ch| {
+        !ch.is_whitespace() && !matches!(ch, '(' | '[' | '{' | '<' | '"' | '\'')
     })
 }
 
@@ -310,7 +318,8 @@ pub fn replace_active_mention_token(
     } else {
         " "
     };
-    format!("{before}{mention}{spacer}{after}")
+    let leading = if needs_mention_separator(before) { " " } else { "" };
+    format!("{before}{leading}{mention}{spacer}{after}")
 }
 
 #[cfg(test)]
@@ -490,6 +499,17 @@ mod tests {
         );
         assert!(active_mention_token_at_end("email@host").is_none());
         assert!(active_mention_token_at_end("hello @bob done").is_none());
+    }
+
+    #[test]
+    fn selecting_inside_chinese_text_keeps_identity_and_suffix() {
+        let draft = "💬 请@b看一下";
+        let end = draft.find('看').unwrap();
+        let (_, start, _) = active_mention_token_at_end(&draft[..end]).unwrap();
+        let mut picker = MentionPickerState::new();
+        let selected = picker.select(bob(), draft, Some((start, end)));
+        assert_eq!(selected, "💬 请 @Bob 看一下");
+        assert_eq!(picker.bound_candidates(&selected), vec![bob()]);
     }
 
     #[test]

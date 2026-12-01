@@ -26,18 +26,34 @@ html, body, #app { min-width: 0; min-height: 100%; }
 
 /* Reactive ownership must not introduce a grid or flex item. */
 .inkson-region.inkson-region { display: contents; }
-.shortcut-help-card { width: min(480px, 100%); min-width: 0; padding: 18px; border-radius: var(--radius-lg); background: var(--surface-solid); color: var(--text); border: 1px solid var(--border); box-shadow: var(--shadow-lg); }
-.shortcut-help-card-head,.shortcut-help-row { display:flex;align-items:center;justify-content:space-between;gap:12px; }
-.shortcut-help-card-head { margin-bottom:12px; }
-.shortcut-help-list { display:flex;flex-direction:column;gap:8px; }
-.shortcut-help-keys {
-  flex: none;
+.shortcut-help-card { width: min(1120px, calc(100vw - 32px)); max-width: calc(100vw - 32px); min-width: 0; padding: 0; overflow: hidden; border-radius: var(--radius-lg); background: var(--surface-solid); color: var(--text); border: 1px solid var(--border); box-shadow: var(--shadow-lg); }
+.shortcut-help-content { display: flex; flex-direction: column; min-height: 0; max-height: calc(100dvh - 48px); }
+.shortcut-help-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex: 0 0 auto; padding: 16px 20px; border-bottom: 1px solid var(--border); }
+.shortcut-help-card-head h2 { margin: 0; font-size: var(--text-title); }
+.shortcut-help-scroll { min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 16px 20px 20px; }
+.shortcut-help-note { margin: 0 0 20px; }
+.shortcut-help-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); align-items: start; gap: 24px 28px; }
+.shortcut-help-section, .shortcut-help-section-rows { display: grid; min-width: 0; gap: 10px; align-content: start; }
+.shortcut-help-section-title { margin: 0; color: var(--accent-ink); font-size: var(--text-label); font-weight: var(--weight-semibold); }
+.shortcut-help-row { display: grid; grid-template-columns: minmax(0, 9rem) minmax(0, 1fr); align-items: start; gap: 8px 12px; }
+.shortcut-help-keys { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
+.shortcut-help-chord {
+  max-width: 100%;
   padding: 2px 6px;
   border: 1px solid var(--border-strong);
   border-radius: 4px;
   background: var(--surface-2);
   color: var(--text);
   font: var(--text-caption)/var(--leading-body) var(--font-mono);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.shortcut-help-description, .shortcut-help-or { margin: 0; min-width: 0; overflow-wrap: anywhere; font-size: var(--text-label); line-height: var(--leading-body); }
+@media (max-width: 480px) {
+  .shortcut-help-card { width: calc(100vw - 24px); max-width: calc(100vw - 24px); }
+  .shortcut-help-card-head { padding: 12px 14px; }
+  .shortcut-help-scroll { padding: 14px; }
+  .shortcut-help-row { grid-template-columns: minmax(0, 8rem) minmax(0, 1fr); }
 }
 
 /* Settings and remaining page migration: original semantic layout aliases. */

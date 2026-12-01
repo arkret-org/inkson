@@ -257,12 +257,6 @@
   line-height: 1.2;
 }
 
-.board-column-title .column-drag-handle {
-  width: 24px;
-  height: 24px;
-  flex-basis: 24px;
-  border-radius: 6px;
-}
 .board-column-actions {
   display: flex;
   justify-content: flex-end;
@@ -600,23 +594,6 @@
 .board-grid.is-dragging .board-column,
 .board-grid.is-column-dragging .board-column { cursor: grabbing; }
 .board-card { cursor: grab; }
-.column-drag-handle {
-    width: 28px;
-    height: 28px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex: 0 0 28px;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--surface-1);
-    color: var(--text-2);
-    cursor: grab;
-    font-family: var(--font-mono);
-    font-size: 12px;
-    line-height: 1;
-}
-.column-drag-handle:active { cursor: grabbing; }
 .board-column-head { cursor: grab; touch-action: none; user-select: none; }
 .board-column-head:active { cursor: grabbing; }
 .board-grid.is-column-dragging { scroll-snap-type: none; overflow-anchor: none; }
@@ -664,7 +641,6 @@
     @keyframes open-card-slot { from { height: 0; opacity: 0; } }
 }
 .board-card { touch-action: pan-y; }
-.board-card-drag-handle { touch-action: none; }
 
 
 .board-card-title {
@@ -681,13 +657,12 @@
 .kanban-column-title { padding: 0; border: 0; background: transparent; color: inherit; text-align: start; }
 
 /* Semantic host layout and control integration. */
-/* Keep the original whole-card activation while retaining real, independent
-   title/archive buttons and the explicit drag grip. */
+/* Keep whole-card activation and dragging while retaining independent controls. */
 .board-card { position: relative; }
 .board-card .board-card-title { position: static; }
 .board-card .board-card-title::after { content: ""; position: absolute; inset: 0; z-index: 1; }
 .board-card .board-card-footer { position: relative; z-index: 2; pointer-events: none; }
-.board-card .board-card-footer button, .board-card .board-card-drag-handle { pointer-events: auto; }
+.board-card .board-card-footer button { pointer-events: auto; }
 
 .realm-order-list { display: grid; gap: 6px; }
 .realm-order-grip.is-disabled { visibility: hidden; pointer-events: none; }

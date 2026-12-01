@@ -553,6 +553,11 @@ pub(crate) fn page_with_header(
         return crate::views::agents::page_with_header(scope, context, route, header);
     }
     let active_section = SettingsSection::from_slug(route.settings_section());
+    let active_nav_section = if active_section == SettingsSection::Audit {
+        SettingsSection::Developer
+    } else {
+        active_section
+    };
     let nav_filter = context.workspace_navigation.settings_query;
     let title = line(
         "settings-list-title",
@@ -605,14 +610,14 @@ pub(crate) fn page_with_header(
                             .class(format!(
                                 "settings-nav-item settings-nav-item-{}{}",
                                 section.slug(),
-                                if section == active_section {
+                                if section == active_nav_section {
                                     " active"
                                 } else {
                                     ""
                                 }
                             ))
                             .semantics(Some(Box::new(glory::render::Semantics {
-                                current: (section == active_section)
+                                current: (section == active_nav_section)
                                     .then_some(glory::render::Current::Page),
                                 ..Default::default()
                             })))

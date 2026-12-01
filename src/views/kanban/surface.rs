@@ -914,11 +914,6 @@ fn column_view(
             &crate::i18n::tr("kanban.title_pending"),
         )
     });
-    let grip = Box::new(
-        glory::ui::view()
-            .class("column-drag-handle")
-            .fill(crate::components::ui_icon("grip-vertical")),
-    ) as View;
     let title_view = {
         let board = board.clone();
         let column_id = column_id.clone();
@@ -1019,7 +1014,7 @@ fn column_view(
                     )
                 })
                 .fill(vec![
-                    line("board-column-title", vec![grip, title_view]),
+                    line("board-column-title", vec![title_view]),
                     line(
                         "board-column-header-actions",
                         vec![paragraph("badge", count), list_menu],
@@ -1315,12 +1310,6 @@ fn card_contents(scope: &Scope, board: &Board, card: KanbanCard) -> View {
             ],
         );
     }
-    let grip = Box::new(
-        glory::ui::view()
-            .class("board-card-drag-handle")
-            .name(format!("Move task {}", card.title))
-            .fill(crate::components::ui_icon("grip-vertical")),
-    ) as View;
     let title = kanban_title_label(
         &card.title,
         &card.id,
@@ -1432,7 +1421,7 @@ fn card_contents(scope: &Scope, board: &Board, card: KanbanCard) -> View {
             empty()
         }
     });
-    children.push(line("board-card-footer", vec![badge, grip]));
+    children.push(line("board-card-footer", vec![badge]));
     Box::new(glory::ui::fragment(children))
 }
 

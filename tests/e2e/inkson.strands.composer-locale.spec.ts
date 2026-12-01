@@ -87,31 +87,28 @@ test("chat composer copy follows the active language while original drafts and s
     await expect(send).toHaveText(zh ? "发送" : "Send");
     // This test title selects the unchanged harness's ordinary plaintext
     // Realm. The public primary action is ready; no encryption gate is pending.
-    await expectSendReady(composer, send);
+    await expect(send).toBeDisabled();
     await expect(byClass(page, "chat-message")).toHaveCount(0);
     await input.fill(literalDraft);
     await expect(input).toHaveValue(literalDraft);
 
+    const attachment = byClass(composer, "attachment-menu-button");
+    await expect(attachment).toHaveAccessibleName(zh ? "更多操作" : "More actions");
+    await attachment.click();
     const mention = byClass(composer, "mention-trigger-button");
     await expect(mention).toHaveAccessibleName(zh ? "提及成员" : "Mention member");
     await mention.click();
     const picker = byClass(composer, "mention-picker");
     await expect(picker).toBeVisible();
-    const query = picker.locator("input.mention-picker-query");
-    await query.fill("");
-    await expectEmptyPrompt(query, zh ? "搜索成员" : "Search members");
-    const literalQuery = "chat.composer.no_matches {member} 原文";
-    await query.fill(literalQuery);
-    await expect(query).toHaveValue(literalQuery);
-    await expect(picker.getByText(zh ? "没有匹配的成员" : "No matches", { exact: true })).toBeVisible();
-    const close = byClass(picker, "mention-picker-close-button");
-    await expect(close).toHaveText(zh ? "关闭" : "Close");
-    await close.click();
+    await expect(input).toBeFocused();
+    await page.keyboard.insertText("no_such_member");
+    await expect(picker.getByText(zh ? "没有匹配的成员" : "No matches", {exact: true})).toBeVisible();
+    await input.press("Enter");
+    await expect(picker).toBeVisible();
+    await input.press("Escape");
     await expect(picker).toHaveCount(0);
-    await expect(input).toHaveValue(literalDraft);
+    await input.fill(literalDraft);
 
-    const attachment = byClass(composer, "attachment-menu-button");
-    await expect(attachment).toHaveAccessibleName(zh ? "添加附件" : "Add attachment");
     await attachment.click();
     await expect(composer.locator(".attachment-menu")).toBeVisible();
     const menuPoll = byClass(composer, "attachment-menu-poll");
@@ -124,11 +121,8 @@ test("chat composer copy follows the active language while original drafts and s
     await expect(scope).toHaveCount(0);
     await expectSendReady(composer, send);
 
-    const pollToggle = byClass(composer, "open-poll-composer-button");
-    await expect(pollToggle).toHaveText(zh ? "投票" : "Poll");
-    await expect(pollToggle).toHaveAccessibleName(zh ? "创建投票" : "Create poll");
-    await expect(pollToggle).toBeEnabled();
-    await pollToggle.click();
+    await attachment.click();
+    await menuPoll.click();
     const poll = byClass(composer, "poll-composer");
     await expect(poll).toBeVisible();
     const question = inputByClass(poll, "poll-question-input");
@@ -167,6 +161,7 @@ test("chat composer copy follows the active language while original drafts and s
     await expect(input).toHaveValue(literalDraft);
 
     const scheduleToggle = byClass(composer, "open-scheduled-send-panel-button");
+    await attachment.click();
     await expect(scheduleToggle).toHaveAccessibleName(zh ? "定时发送消息" : "Schedule message");
     await scheduleToggle.click();
     const schedule = byClass(composer, "scheduled-send-panel");
@@ -186,6 +181,7 @@ test("chat composer copy follows the active language while original drafts and s
     await expect(input).toHaveValue(literalDraft);
     // Do not create a scheduled plan or send a poll/message. Only the public
     // local forms change; no account-data write or accepted Event is authored.
+    await attachment.click();
     await scheduleToggle.click();
     await expect(schedule).toHaveCount(0);
     await expect(input).toHaveValue(literalDraft);
@@ -196,4 +192,80 @@ test("chat composer copy follows the active language while original drafts and s
     await expect(byClass(page, "card-detail-modal")).toHaveCount(0);
   }
   expect(writes).toEqual([]);
+});
+
+test("composer keeps the caret in a Chinese sentence when choosing a member", async ({ page }, testInfo) => {
+  await openSettings(page);
+  await byClass(page, "settings-nav-item-theme").click();
+  await page.getByRole("radiogroup", {name: "Theme"}).getByText("Dark", {exact:true}).click();
+  await byClass(page, "settings-language-choice").filter({hasText:"中文"}).click();
+  await expect(page.locator("html")).toHaveAttribute("lang","zh");
+  await openDiscussion(page);
+  const composer = byClass(page, "chat-composer");
+  const input = composer.locator("textarea.chat-input");
+  const bar = composer.locator(".composer-input-surface");
+  const popup = composer.locator(".mention-picker");
+  const send = composer.locator(".send-chat-button");
+  const sentence = "💬 这个改动请看一下。";
+  const prefix = "💬 这个改动请";
+  await input.fill("");
+  await expect(send).toBeDisabled();
+  const idle = (await bar.boundingBox())!;
+  expect(idle.height).toBeLessThanOrEqual(54);
+  const clip = {x: idle.x - 6, y: idle.y - 155, width: idle.width + 12, height: idle.height + 163};
+  const capture = (name: string) => page.screenshot({path:testInfo.outputPath(name), clip});
+  await capture("composer-frame-idle.png");
+  await bar.screenshot({path: testInfo.outputPath("composer-idle.png")});
+  await input.fill(sentence);
+  await input.evaluate((el: HTMLTextAreaElement, offset) => el.setSelectionRange(offset, offset), prefix.length);
+  await page.keyboard.insertText("@");
+  await expect(popup).toBeVisible();
+  const rows = popup.locator(".mention-suggestion");
+  await expect(rows.first()).toBeVisible();
+  await capture("composer-frame-open.png");
+  await input.press("ArrowDown");
+  const selected = popup.locator('[aria-selected="true"]');
+  await expect(selected).toHaveCount(1);
+  const after = (await bar.boundingBox())!;
+  expect(after.y).toBeCloseTo(idle.y, 0);
+  const panel = (await popup.boundingBox())!;
+  await page.screenshot({path: testInfo.outputPath("composer-mentions.png"), clip: {
+    x: Math.max(0, after.x - 6), y: panel.y - 8, width: after.width + 12, height: after.y + after.height - panel.y + 16,
+  }});
+  await capture("composer-frame-highlight.png");
+  await input.dispatchEvent("compositionstart");
+  await input.dispatchEvent("keydown", {key:"Enter", isComposing:true});
+  await expect(popup).toBeVisible();
+  await input.dispatchEvent("compositionend");
+  await input.press("Enter");
+  await expect(popup).toHaveCount(0);
+  await expect(input).toBeFocused();
+  const draft = await input.inputValue();
+  expect(draft).toMatch(/^💬 这个改动请 @.+ 看一下。$/);
+  await page.keyboard.insertText("再");
+  await expect(input).toHaveValue(draft.replace("看一下", "再看一下"));
+  await expect(composer.locator(".mention-chip")).toHaveCount(1);
+  await capture("composer-frame-inserted.png");
+  await input.press("Shift+Enter");
+  await expect(input).toHaveValue(/再\n看一下。$/);
+  await input.fill(Array(10).fill("一行消息").join("\n"));
+  expect((await bar.boundingBox())!.height).toBeGreaterThan(idle.height + 50);
+  expect((await bar.boundingBox())!.height).toBeLessThan(165);
+  await page.setViewportSize({width:390,height:780});
+  await input.fill("@");
+  await expect(popup).toBeVisible();
+  await expect(send).toBeInViewport();
+  const narrow = (await popup.boundingBox())!;
+  expect(narrow.x).toBeGreaterThanOrEqual(0);
+  expect(narrow.x + narrow.width).toBeLessThanOrEqual(390);
+  await page.screenshot({path:testInfo.outputPath("composer-mobile.png")});
+  await rows.first().click();
+  await expect(input).toBeFocused();
+  await expect(popup).toHaveCount(0);
+  await input.fill("第一版输入栏验证");
+  await expect(send).toBeEnabled();
+  await input.press("Enter");
+  await expect(input).toHaveValue("");
+  await expect(byClass(page, "chat-message").filter({hasText:"第一版输入栏验证"})).toBeVisible();
+
 });

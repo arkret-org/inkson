@@ -767,7 +767,7 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("settings.about.release_date", "发布日期");
     dict.set("settings.about.no_release_date", "暂无发布日期");
     dict.set("settings.about.build", "构建标识");
-    dict.set("settings.section.developer", "开发者工具");
+    dict.set("settings.section.developer", "活动与诊断");
     dict.set("settings.account.identity", "账号身份");
     dict.set("settings.profile.display_name", "显示名称");
     dict.set("settings.profile.biography", "个人简介");
@@ -1928,7 +1928,25 @@ pub fn chinese_translations() -> TranslationDict {
     // A6.4 - keyboard shortcut help overlay.
     dict.set("shortcuts.title", "键盘快捷键");
     dict.set("shortcuts.list.help", "显示此快捷键面板");
-    dict.set("shortcuts.list.dismiss", "关闭任何打开的对话框");
+    dict.set("shortcuts.list.dismiss", "关闭当前对话框或菜单");
+    dict.set("shortcuts.or", "或");
+    dict.set("shortcuts.context_note", "快捷键作用于当前焦点区域，文字输入和输入法组合优先。");
+    dict.set("shortcuts.group.general", "常用");
+    dict.set("shortcuts.group.navigation", "导航");
+    dict.set("shortcuts.group.messages", "消息输入");
+    dict.set("shortcuts.group.menus", "菜单与提及候选项");
+    dict.set("shortcuts.group.formatting", "消息格式 · 需先选中文字");
+    dict.set("shortcuts.list.focus_next", "聚焦下一个控件");
+    dict.set("shortcuts.list.focus_previous", "聚焦上一个控件");
+    dict.set("shortcuts.list.activate", "激活已聚焦的按钮或链接");
+    dict.set("shortcuts.list.newline", "插入换行");
+    dict.set("shortcuts.list.options", "在候选项之间移动");
+    dict.set("shortcuts.list.choose", "选择高亮的候选项");
+    dict.set("shortcuts.list.cancel", "关闭候选项或取消");
+    dict.set("shortcuts.list.search_typing", "搜索全部消息，输入消息时也可使用");
+    dict.set("shortcuts.list.bold", "加粗");
+    dict.set("shortcuts.list.italic", "斜体");
+    dict.set("shortcuts.list.code", "行内代码或代码块");
     dict.set("shortcuts.list.palette", "打开命令面板");
     dict.set("shortcuts.list.palette_mac", "打开命令面板 (macOS)");
     dict.set("shortcuts.list.send", "发送当前消息");
@@ -2083,6 +2101,25 @@ pub fn chinese_translations() -> TranslationDict {
         "developer.diagnostics_intro",
         "查看协议版本和最近的事件，排查通信问题。",
     );
+    dict.set("diagnostics.intro", "此设备观察到的操作与访问审计。展开记录可查看详情。");
+    dict.set("diagnostics.filter", "查看");
+    dict.set("diagnostics.filter.all", "全部活动");
+    dict.set("diagnostics.filter.attention", "待处理与失败");
+    dict.set("diagnostics.filter.audit", "访问审计");
+    dict.set("diagnostics.search", "搜索事件类型或标识");
+    dict.set("diagnostics.count", "显示 {shown} / {total} 条记录 · 最新在前");
+    dict.set("diagnostics.empty", "没有符合条件的活动");
+    dict.set("diagnostics.empty_device", "此设备观察到操作和审计事件后，会显示在这里。");
+    dict.set("diagnostics.empty_filter", "请调整筛选条件或搜索词。");
+    dict.set("diagnostics.more", "加载更多");
+    dict.set("diagnostics.observed", "已观察");
+    dict.set("diagnostics.unknown", "未知事件");
+    dict.set("diagnostics.operation", "操作标识");
+    dict.set("diagnostics.realm", "Realm");
+    dict.set("diagnostics.target", "目标");
+    dict.set("diagnostics.received", "接收时间");
+    dict.set("diagnostics.payload", "记录数据");
+    dict.set("diagnostics.no_signer", "未配置");
     dict.set("developer.section.events", "原始事件日志");
     dict.set("developer.events.empty", "暂无原始操作记录。");
     dict.set(
@@ -2335,6 +2372,12 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("chat.composer.create_poll", "创建投票");
     dict.set("chat.composer.add_option", "添加选项");
     dict.set("chat.composer.send_poll", "发送投票");
+    dict.set("chat.composer.you", "你");
+    dict.set("chat.composer.more_actions", "更多操作");
+    dict.set("chat.composer.markdown_preview", "Markdown 预览");
+    dict.set("chat.composer.format_bold", "加粗");
+    dict.set("chat.composer.format_italic", "斜体");
+    dict.set("chat.composer.format_code", "代码");
     dict.set("chat.composer.search_members", "搜索成员");
     dict.set("chat.composer.mention_member", "提及成员");
     dict.set("chat.composer.add_attachment", "添加附件");
@@ -3574,8 +3617,8 @@ fn route_label_strings(dict: &mut TranslationDict) {
     dict.set("route.realm_admin.security", "安全与 MLS");
     dict.set("route.realm_admin.federation", "联邦信任");
     dict.set("route.realm_admin.repair", "修复与危险操作");
-    dict.set("route.audit", "审计日志");
-    dict.set("route.developer", "开发者工具");
+    dict.set("route.audit", "活动与诊断");
+    dict.set("route.developer", "活动与诊断");
     dict.set("route.board", "看板视图");
     dict.set("route.call", "通话");
     dict.set("route.recovery", "恢复");

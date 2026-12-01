@@ -10,6 +10,13 @@ enum ShortcutAction {
 }
 
 fn action_for(input: KeyboardInput<'_>, help_open: bool) -> Option<ShortcutAction> {
+    if input.repeat || input.composing || input.alt {
+        return None;
+    }
+    // A dedicated global-search chord leaves editor-local Mod+F untouched.
+    if (input.control || input.meta) && input.shift && input.key.eq_ignore_ascii_case("f") {
+        return Some(ShortcutAction::Search);
+    }
     if input.editable {
         return None;
     }
@@ -50,7 +57,12 @@ pub(super) fn install(
     };
     let weak = scope.downgrade();
     let callback = Closure::new(move |event: web_sys::KeyboardEvent| {
-        if event.default_prevented() || event.repeat() || event.is_composing() || event.alt_key() {
+        if event.default_prevented()
+            || event.repeat()
+            || event.is_composing()
+            || event.key_code() == 229
+            || event.alt_key()
+        {
             return;
         }
         let Some(scope) = weak.upgrade() else { return };
@@ -184,5 +196,88 @@ mod tests {
         };
         assert_eq!(action_for(escape, false), None);
         assert_eq!(action_for(escape, true), Some(ShortcutAction::DismissHelp));
+    }
+
+    #[test]
+    fn global_search_alias_works_while_typing_but_never_during_composition() {
+        for (control, meta) in [(true, false), (false, true)] {
+            let input = KeyboardInput {
+                key: "F",
+                control,
+                meta,
+                shift: true,
+                editable: true,
+                ..Default::default()
+            };
+            assert_eq!(action_for(input, false), Some(ShortcutAction::Search));
+            assert_eq!(
+                action_for(
+                    KeyboardInput {
+                        composing: true,
+                        ..input
+                    },
+                    false
+                ),
+                None
+            );
+            assert_eq!(
+                action_for(
+                    KeyboardInput {
+                        repeat: true,
+                        ..input
+                    },
+                    false
+                ),
+                None
+            );
+            assert_eq!(
+                action_for(
+                    KeyboardInput {
+                        shift: false,
+                        ..input
+                    },
+                    false
+                ),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn documented_general_bindings_match_the_dispatcher() {
+        for entry in crate::components::shortcut_help::default_shortcuts()
+            .into_iter()
+            .filter(|entry| entry.group == "general")
+        {
+            let action = match entry.description_key {
+                "shortcuts.list.help" => ShortcutAction::Help,
+                "shortcuts.list.palette" => ShortcutAction::Palette,
+                "shortcuts.list.dismiss" => ShortcutAction::DismissHelp,
+                _ => ShortcutAction::Search,
+            };
+            for keys in entry.bindings {
+                let last = keys.last().copied().unwrap();
+                let input = KeyboardInput {
+                    key: if last == "Esc" { "Escape" } else { last },
+                    control: keys.contains(&"Mod"),
+                    shift: keys.contains(&"Shift"),
+                    ..Default::default()
+                };
+                assert_eq!(action_for(input, true), Some(action), "{keys:?}");
+            }
+        }
+        for key in ["l", "t", "w", "r", "Tab", "PageUp", "PageDown"] {
+            assert_eq!(
+                action_for(
+                    KeyboardInput {
+                        key,
+                        control: true,
+                        ..Default::default()
+                    },
+                    false
+                ),
+                None
+            );
+        }
     }
 }

@@ -1022,7 +1022,7 @@ test("List drag follows the pointer and preserves each drop across receipts", as
   const initial = ["To Do", "In Progress", "Done"];
   await expect(titles).toHaveText(initial);
   const source = columns.filter({ has: page.getByRole("button", { name: /^To Do \(/ }) });
-  const grip = source.locator(".column-drag-handle");
+  const header = source.locator(".board-column-head");
   const space = (await source.locator(".kanban-column-title").getAttribute("aria-label"))!.match(/\((ak:space:[^)]+)\)/)![1];
   let held: Promise<void> | undefined;
   const writes: Record<string, any>[] = [];
@@ -1050,7 +1050,7 @@ test("List drag follows the pointer and preserves each drop across receipts", as
   });
   const frames = () => page.evaluate(() => (window as Window & { listDragFrames: string[] }).listDragFrames);
   async function pickup() {
-    const box = (await grip.boundingBox())!;
+    const box = (await header.boundingBox())!;
     const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     await page.mouse.move(at.x, at.y);
     await page.mouse.down();
@@ -1106,8 +1106,8 @@ test("List drag follows the pointer and preserves each drop across receipts", as
   await drop(1, false, ["In Progress", "To Do", "Done"]);
   await drop(0, false, initial);
   await pickup();
-  const header = (await page.locator(".realm-header:visible").boundingBox())!;
-  await page.mouse.move(header.x + header.width / 2, header.y + 5, { steps: 8 });
+  const realmHeader = (await page.locator(".realm-header:visible").boundingBox())!;
+  await page.mouse.move(realmHeader.x + realmHeader.width / 2, realmHeader.y + 5, { steps: 8 });
   await page.mouse.up();
   await expect(titles).toHaveText(initial);
   await expect(grid.locator(".board-list-placeholder, .list-drag-source")).toHaveCount(0);
@@ -1126,10 +1126,10 @@ test("List drag follows the visible edge to an offscreen destination", async ({ 
   await expect(titles).toHaveText(["To Do", "In Progress", "Done"]);
   const bounds = (await grid.boundingBox())!;
   expect(await grid.evaluate(el => el.scrollWidth - el.clientWidth)).toBeGreaterThan(80);
-  const handle = (await grid.locator(".column-drag-handle").first().boundingBox())!;
-  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+  const header = (await grid.locator(".board-column-head").first().boundingBox())!;
+  await page.mouse.move(header.x + header.width / 2, header.y + header.height / 2);
   await page.mouse.down();
-  await page.mouse.move(bounds.x + bounds.width - 8, handle.y + 10, { steps: 12 });
+  await page.mouse.move(bounds.x + bounds.width - 8, header.y + 10, { steps: 12 });
   await expect.poll(() => grid.evaluate(el => el.scrollLeft)).toBeGreaterThan(50);
   // Keep the pointer stationary until the Board has carried the last List
   // under it and the preview has opened the trailing slot.

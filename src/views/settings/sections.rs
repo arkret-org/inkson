@@ -26,11 +26,9 @@ pub(super) enum SettingsSection {
     /// G3.Y3 — capability authority viewer (`/settings/capabilities`).
     Capabilities,
     Theme,
-    /// Read-only audit-event inspector (`/audit`), promoted from the
-    /// Release diagnostics sub-tab to a first-class section.
+    /// Deep link to the access-audit filter within Activity & diagnostics.
     Audit,
-    /// Developer tools / protocol diagnostics (`/developer`), promoted
-    /// from the Release diagnostics sub-tab to a first-class section.
+    /// Unified device-local activity history and session diagnostics.
     Developer,
     About,
 }
@@ -106,8 +104,7 @@ impl SettingsSection {
             Self::Blocklist => "settings.section.blocklist",
             Self::Capabilities => "settings.section.capabilities",
             Self::Theme => "settings.section.theme",
-            Self::Audit => "settings.section.audit",
-            Self::Developer => "settings.section.developer",
+            Self::Audit | Self::Developer => "settings.section.developer",
             Self::About => "settings.section.about",
         }
     }
@@ -156,15 +153,13 @@ impl SettingsSection {
                 "settings.about.spec_version",
                 "settings.about.release_date",
                 "settings.about.build",
-                "developer.section.protocol_version",
             ],
             Self::Developer => &[
-                "settings.section.release",
                 "settings.session_diagnostics.title",
                 "settings.proof_mode.label",
                 "settings.signer.label",
-                "developer.section.events",
-                "developer.section.protocol_version",
+                "diagnostics.filter.audit",
+                "diagnostics.filter.attention",
             ],
             Self::Storage => &[
                 "settings.storage.quota_title",
@@ -215,7 +210,6 @@ pub(super) const SETTINGS_PREFERENCES_GROUP: &[SettingsSection] =
     &[SettingsSection::Notifications, SettingsSection::Theme];
 pub(super) const SETTINGS_ADVANCED_GROUP: &[SettingsSection] = &[
     SettingsSection::Storage,
-    SettingsSection::Audit,
     SettingsSection::Developer,
     SettingsSection::About,
 ];

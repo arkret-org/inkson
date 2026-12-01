@@ -57,11 +57,6 @@
     align-content: start;
     overflow-x: hidden;
     overflow-y: auto;
-    scrollbar-gutter: stable;
-  }
-
-  .realm-body > .realm-settings .settings-content-column {
-    padding-inline-end: 4px;
   }
 }
 .settings,
@@ -194,16 +189,43 @@
 .settings-card-span-2 {
   grid-column: 1 / -1;
 }
-.developer-tools-panel {
-  gap: 12px;
+.diagnostics-panel, .diagnostics-history { display: grid; min-width: 0; align-content: start; gap: 12px; }
+.diagnostics-intro, .diagnostics-count { margin: 0; }
+.diagnostics-controls { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; }
+.diagnostics-controls .diagnostics-filter { flex: 0 1 16rem; }
+.diagnostics-controls .diagnostics-search { flex: 1 1 16rem; }
+.diagnostics-event-list { min-width: 0; border-block-start: 1px solid var(--border); }
+.diagnostics-event-row { min-width: 0; border-block-end: 1px solid var(--border); }
+.diagnostics-event-row > .sapid-collapsible-trigger {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto 16px; align-items: center; gap: 3px 16px;
+  width: 100%; padding: 10px 0; border: 0; border-radius: 0; background: transparent; color: var(--text); text-align: start;
 }
-.developer-diagnostics-intro {
-  margin: 0 0 4px;
-  font-size: var(--text-body);
-  line-height: var(--leading-body);
-}
-.developer-tools-panel > .event {
-  gap: 8px;
+.diagnostics-event-row > .sapid-collapsible-trigger:hover { background: var(--hover); }
+.diagnostics-event-row > .sapid-collapsible-trigger:focus-visible,
+.diagnostics-session > .sapid-collapsible-trigger:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.diagnostics-event-kind { grid-area: 1 / 1; min-width: 0; margin: 0; color: var(--text); font-size: var(--text-label); font-weight: var(--weight-medium); overflow-wrap: anywhere; }
+.diagnostics-event-target { grid-area: 2 / 1; min-width: 0; margin: 0; font-size: var(--text-caption); overflow-wrap: anywhere; }
+.diagnostics-event-time { grid-area: 1 / 3 / 3 / 4; margin: 0; font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 400; }
+.diagnostics-event-row > .sapid-collapsible-trigger > .ui-icon { grid-area: 1 / 4 / 3 / 5; width: 16px; height: 16px; color: var(--text-2); }
+.diagnostics-state { grid-area: 1 / 2 / 3 / 3; justify-self: end; white-space: nowrap; }
+.diagnostics-state:is(.is-soft_failed, .is-cas_conflict) { color: var(--danger); background: var(--danger-soft); }
+.diagnostics-state:is(.is-queued, .is-submitted, .is-unconfirmed, .is-quarantined, .is-optimistic) { color: var(--warning-ink); background: var(--warning-soft); }
+.diagnostics-state:is(.is-synced, .is-accepted) { color: var(--success-ink); background: var(--success-soft); }
+.diagnostics-event-details, .diagnostics-session-details { display: grid; min-width: 0; gap: 10px; padding-block: 10px 16px; }
+.diagnostics-detail { display: grid; grid-template-columns: minmax(6rem, 9rem) minmax(0, 1fr); align-items: baseline; gap: 8px 16px; }
+.diagnostics-detail > * { margin: 0; }
+.diagnostics-detail-value { min-width: 0; overflow-wrap: anywhere; user-select: text; }
+.diagnostics-payload-label { margin: 6px 0 0; }
+.diagnostics-payload { margin: 0; padding: 12px; border-radius: var(--radius-sm); background: var(--surface-2); white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-caption); user-select: text; }
+.diagnostics-session { min-width: 0; border-block-end: 1px solid var(--border); }
+.diagnostics-session > .sapid-collapsible-trigger { width: 100%; padding: 8px 0; border: 0; background: transparent; color: var(--text-2); text-align: start; font: inherit; font-weight: var(--weight-medium); }
+.diagnostics-session > .sapid-collapsible-trigger:hover { color: var(--text); }
+@media (max-width: 640px) {
+  .diagnostics-controls > .field { flex-basis: 100%; }
+  .diagnostics-event-row > .sapid-collapsible-trigger { grid-template-columns: minmax(0, 1fr) auto 16px; column-gap: 10px; }
+  .diagnostics-event-row > .sapid-collapsible-trigger > .ui-icon { grid-area: 1 / 3 / 3 / 4; }
+  .diagnostics-event-time { grid-area: 3 / 1 / 4 / 4; justify-self: start; }
+  .diagnostics-detail { grid-template-columns: minmax(0, 1fr); gap: 3px; }
 }
 /* U4 — invite policy section spacing. */
 .settings-subsection {

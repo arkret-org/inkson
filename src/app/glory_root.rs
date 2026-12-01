@@ -25,8 +25,12 @@ pub(super) fn bootstrap(scope: &Scope) -> View {
 pub(crate) fn native_root(
     scope: &Scope,
     images: std::sync::Arc<crate::presentation::native_images::ScopedImageRegistry>,
+    renderer: glory::apace::Renderer,
 ) -> View {
-    bootstrap_with_context(scope, |context| context.install_native_images(images))
+    bootstrap_with_context(scope, |context| {
+        context.native_renderer.replace(Some(renderer));
+        context.install_native_images(images);
+    })
 }
 
 fn bootstrap_with_context(scope: &Scope, configure: impl FnOnce(&Rc<InksonContext>)) -> View {

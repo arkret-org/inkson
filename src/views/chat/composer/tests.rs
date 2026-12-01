@@ -518,6 +518,8 @@ fn a_late_clear_cannot_edit_the_previous_composer_target() {
             bound_composer_input(
                 scope,
                 ComposerInputProps {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    composing: scope.cage(false),
                     selected_channel: selected,
                     bound_channel: selected.get_untracked(),
                     draft,
@@ -529,7 +531,8 @@ fn a_late_clear_cannot_edit_the_previous_composer_target() {
                     edits.revise(|count| *count += 1);
                     draft.revise(|draft| *draft = value);
                 },
-                move || {
+                move |command| {
+                    assert_eq!(command, glory::render::KeyboardCommand::Submit);
                     submits.revise(|count| *count += 1);
                 },
             )

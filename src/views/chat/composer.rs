@@ -4,6 +4,9 @@ use super::*;
 
 mod commands;
 mod files;
+mod interaction;
+#[cfg(not(target_arch = "wasm32"))]
+mod native_selection;
 mod send;
 
 fn primary_send_action(
@@ -487,6 +490,8 @@ fn attachment_file_control(
 }
 
 struct ComposerInputProps {
+    #[cfg(not(target_arch = "wasm32"))]
+    composing: Cage<bool>,
     selected_channel: Cage<String>,
     bound_channel: String,
     draft: Cage<String>,
@@ -499,9 +504,11 @@ fn bound_composer_input(
     scope: &Scope,
     props: ComposerInputProps,
     change: impl FnMut(String) + 'static,
-    mut submit: impl FnMut() + 'static,
+    mut on_command: impl FnMut(glory::render::KeyboardCommand) + 'static,
 ) -> View {
     let ComposerInputProps {
+        #[cfg(not(target_arch = "wasm32"))]
+        composing,
         selected_channel,
         bound_channel: bound,
         draft,
@@ -518,30 +525,29 @@ fn bound_composer_input(
     // that live ownership condition inside the control's event admission too.
     let enabled =
         scope.bond(move || target_is_bound && available.get() && selected_channel.get() == bound);
-    Box::new(
-        sapid::text_field()
-            .unstyled()
-            .name("Message")
-            .class(scope.bond(move || format!("{target_class} is-draft-{}", storage_status.get())))
-            .multiline(true)
-            .enabled(enabled)
-            .node_ref(node_ref)
-            .value(draft)
-            .on_value_change(change)
-            .on(glory::render::EventKind::Keyboard, move |event| {
-                if enabled.get_untracked()
-                    && matches!(
-                        event,
-                        glory::render::Event::Keyboard {
-                            command: glory::render::KeyboardCommand::Submit,
-                            ..
-                        }
-                    )
-                {
-                    submit();
-                }
-            }),
-    )
+    let field = sapid::text_field()
+        .unstyled()
+        .name("Message")
+        .class(scope.bond(move || format!("{target_class} is-draft-{}", storage_status.get())))
+        .multiline(true)
+        .enabled(enabled)
+        .node_ref(node_ref)
+        .value(draft)
+        .on_value_change(change)
+        .on(glory::render::EventKind::Keyboard, move |event| {
+            if enabled.get_untracked()
+                && let glory::render::Event::Keyboard { command, .. } = event
+            {
+                on_command(command);
+            }
+        });
+    #[cfg(not(target_arch = "wasm32"))]
+    let field = field.on(glory::render::EventKind::Composition, move |event| {
+        if let glory::render::Event::Composition { active } = event {
+            composing.revise(|current| *current = active);
+        }
+    });
+    Box::new(field)
 }
 
 pub(super) fn chat_composer(
@@ -677,11 +683,55 @@ pub(super) fn chat_composer(
             send::plaintext(send_app.clone(), controller, context.get_untracked());
         }
     });
+    let editor = interaction::Editor::new(scope, controller, input_node, context);
+    let markdown_preview_open = scope.cage(false);
+    let bound_channel = controller.draft_strand_id.get_untracked();
+    scope.effect(move || {
+        if controller.draft.get().is_empty() || controller.selected_channel.get() != bound_channel {
+            markdown_preview_open.revise(|open| *open = false);
+        }
+    });
+    let preview_app = app.clone();
+    let markdown_preview = reactive_distinct(markdown_preview_open, move |scope, open| {
+        if !open {
+            return empty();
+        }
+        let render_app = preview_app.clone();
+        let owner = scope.downgrade();
+        let body = reactive_distinct(controller.draft, move |scope, draft| {
+            let html = crate::content::renderer::markdown_to_safe_html(&draft);
+            crate::content::render_blocks(
+                scope, render_app.clone(), &[crate::content::ContentBlock::Markdown(html)],
+            )
+        });
+        let close = super::native::icon_button(
+            "x", preview_app.translated(scope, "common.close"), "markdown-preview-close", true,
+            move || {
+                if let (Some(owner), Some(node)) = (owner.upgrade(), input_node.get_untracked()) {
+                    let _ = owner.action(glory::render::Action::Focus(node));
+                }
+                markdown_preview_open.revise(|open| *open = false);
+            },
+        );
+        let title = paragraph(
+            "markdown-preview-label",
+            preview_app.translated(scope, "chat.composer.markdown_preview"),
+        );
+        block(
+            "composer-markdown-preview",
+            vec![
+                line("markdown-preview-heading", vec![title, close]),
+                block("markdown-preview-body", vec![body]),
+            ],
+        )
+    });
     let keyboard_send = send.clone();
     let change_app = app.clone();
     let input = bound_composer_input(
         scope,
         ComposerInputProps {
+            #[cfg(not(target_arch = "wasm32"))]
+            composing: editor.composing,
             selected_channel: controller.selected_channel,
             bound_channel: controller.draft_strand_id.get_untracked(),
             draft: controller.draft,
@@ -695,9 +745,28 @@ pub(super) fn chat_composer(
                 controller,
                 &context.get_untracked(),
                 value,
+                editor,
             )
         },
-        move || keyboard_send(!preview.get_untracked().plaintext),
+        move |command| {
+            if command == glory::render::KeyboardCommand::Dismiss {
+                controller.mention_picker_state.revise(|picker| picker.close());
+                controller.attachment_menu_open.revise(|open| *open = false);
+                markdown_preview_open.revise(|open| *open = false);
+                return;
+            }
+            if command != glory::render::KeyboardCommand::Submit { return; }
+            if controller.mention_picker_state.get_untracked().open {
+                if let Some(candidate) = mention_matches(controller, &context.get_untracked())
+                    .into_iter()
+                    .next()
+                {
+                    editor.select(controller, candidate);
+                }
+            } else {
+                keyboard_send(!preview.get_untracked().plaintext);
+            }
+        },
     );
     let hint_app = app.clone();
     let hint = reactive_distinct(
@@ -712,7 +781,12 @@ pub(super) fn chat_composer(
             )
         },
     );
-    let input = block("chat-input-host", vec![input, hint]);
+    #[cfg(target_arch = "wasm32")]
+    let input = block("chat-input-host", vec![input, hint, editor.formatting_tools(scope, &app)]);
+    #[cfg(not(target_arch = "wasm32"))]
+    let input = editor.native_input_host(
+        scope, app.clone(), controller, context, input_node, available, vec![input, hint],
+    );
     let scheduled = scope.cage(false);
     let mention_app = app.clone();
     let mention_tool = reactive_distinct(
@@ -721,61 +795,68 @@ pub(super) fn chat_composer(
             if !visible {
                 return empty();
             }
-            super::native::icon_button(
-                "at-sign",
+            button(
                 mention_app.translated(scope, "chat.composer.mention_member"),
-                "secondary composer-tool-button mention-trigger-button",
+                "secondary attachment-menu-item mention-trigger-button",
                 true,
                 move || {
-                    controller.mention_picker_state.revise(|picker| {
-                        if picker.open {
-                            picker.close()
-                        } else {
-                            picker.open()
-                        }
-                    })
+                    controller.attachment_menu_open.revise(|open| *open = false);
+                    editor.start_mention(controller);
                 },
             )
         },
     );
-    let mut tools = vec![
+    let mut tools = vec![super::native::icon_button(
+        "plus",
+        app.translated(scope, "chat.composer.more_actions"),
+        "secondary composer-tool-button attachment-menu-button",
+        true,
+        move || {
+            controller
+                .attachment_menu_open
+                .revise(|value| *value = !*value)
+        },
+    )];
+    let menu_app = app.clone();
+    let owner = scope.downgrade();
+    let mut menu_items = vec![
         mention_tool,
-        super::native::icon_button(
-            "plus",
-            app.translated(scope, "chat.composer.add_attachment"),
-            "secondary composer-tool-button attachment-menu-button",
-            true,
+        button(
+            app.translated(scope, "chat.composer.markdown_preview"),
+            "secondary attachment-menu-item composer-preview-toggle",
+            scope.bond(move || controller.attachment_menu_open.get() && !controller.draft.get().trim().is_empty()),
             move || {
-                controller
-                    .attachment_menu_open
-                    .revise(|value| *value = !*value)
+                controller.attachment_menu_open.revise(|open| *open = false);
+                markdown_preview_open.revise(|open| *open = true);
+                if let (Some(owner), Some(node)) = (owner.upgrade(), input_node.get_untracked()) {
+                    let _ = owner.action(glory::render::Action::Focus(node));
+                }
+            },
+        ),
+        reactive_distinct(
+            scope.bond(move || preview.get().polls_available),
+            move |scope, visible| {
+                if !visible {
+                    return empty();
+                }
+                button(
+                    menu_app.translated(scope, "chat.composer.create_poll"),
+                    "secondary attachment-menu-item attachment-menu-poll",
+                    scope.bond(move || {
+                        controller.attachment_menu_open.get() && preview.get().polls_enabled
+                    }),
+                    move || {
+                        controller
+                            .attachment_menu_open
+                            .revise(|value| *value = false);
+                        controller.poll_draft.revise(|draft| {
+                            *draft = Some(crate::messaging::polls::PollDraft::new())
+                        });
+                    },
+                )
             },
         ),
     ];
-    let menu_app = app.clone();
-    let mut menu_items = vec![reactive_distinct(
-        scope.bond(move || preview.get().polls_available),
-        move |scope, visible| {
-            if !visible {
-                return empty();
-            }
-            button(
-                menu_app.translated(scope, "chat.composer.create_poll"),
-                "secondary attachment-menu-item attachment-menu-poll",
-                scope.bond(move || {
-                    controller.attachment_menu_open.get() && preview.get().polls_enabled
-                }),
-                move || {
-                    controller
-                        .attachment_menu_open
-                        .revise(|value| *value = false);
-                    controller
-                        .poll_draft
-                        .revise(|draft| *draft = Some(crate::messaging::polls::PollDraft::new()));
-                },
-            )
-        },
-    )];
     #[cfg(target_arch = "wasm32")]
     menu_items.push(attachment_file_control(
         scope,
@@ -819,44 +900,21 @@ pub(super) fn chat_composer(
             },
         ));
     }
-    let poll_app = app.clone();
-    tools.push(reactive_distinct(
-        scope.bond(move || preview.get().polls_available),
-        move |scope, visible| {
-            if !visible {
-                return empty();
-            }
-            Box::new(
-                sapid::button()
-                    .unstyled()
-                    .label(poll_app.translated(scope, "chat.composer.poll"))
-                    .name(poll_app.translated(scope, "chat.composer.create_poll"))
-                    .class("secondary composer-tool-button open-poll-composer-button")
-                    .enabled(scope.bond(move || preview.get().polls_enabled))
-                    .on_press(move || {
-                        controller
-                            .attachment_menu_open
-                            .revise(|value| *value = false);
-                        controller.poll_draft.revise(|draft| {
-                            *draft = Some(crate::messaging::polls::PollDraft::new())
-                        });
-                    }),
-            ) as View
-        },
-    ));
     let schedule_app = app.clone();
-    tools.push(reactive_distinct(
+    menu_items.push(reactive_distinct(
         scope.bond(move || preview.get().schedule_available),
         move |scope, visible| {
             if !visible {
                 return empty();
             }
-            super::native::icon_button(
-                "calendar",
+            button(
                 schedule_app.translated(scope, "chat.composer.schedule_message"),
-                "secondary composer-tool-button open-scheduled-send-panel-button",
+                "secondary attachment-menu-item open-scheduled-send-panel-button",
                 true,
-                move || scheduled.revise(|value| *value = !*value),
+                move || {
+                    controller.attachment_menu_open.revise(|open| *open = false);
+                    scheduled.revise(|value| *value = !*value);
+                },
             )
         },
     ));
@@ -929,7 +987,7 @@ pub(super) fn chat_composer(
         )
     });
     let mention_context = context;
-    let mentions = mention_picker(scope, app.clone(), controller, mention_context);
+    let mentions = mention_picker(scope, app.clone(), controller, mention_context, editor);
     let chip_source = scope.bond(move || controller.mention_picker_state.get().inserted);
     let chip_app = app.clone();
     let chips = reactive_distinct(chip_source, move |scope, chips| {
@@ -1125,11 +1183,12 @@ pub(super) fn chat_composer(
         label,
         scope.bond(move || {
             let preview = preview.get();
-            if preview.plaintext {
-                preview.plain_enabled
-            } else {
-                preview.secure_enabled
-            }
+            (!controller.draft.get().trim().is_empty() || !controller.attachments.get().is_empty())
+                && if preview.plaintext {
+                    preview.plain_enabled
+                } else {
+                    preview.secure_enabled
+                }
         }),
         scope.bond(move || {
             let preview = preview.get();
@@ -1253,9 +1312,11 @@ pub(super) fn chat_composer(
     );
     #[cfg(not(target_arch = "wasm32"))]
     let drop_target = empty();
-    tools.insert(0, drop_target);
     block(
-        "discussion-composer chat-composer",
+        format!(
+            "discussion-composer chat-composer composer-instance-{}",
+            editor.id
+        ),
         vec![
             audience,
             paragraph(
@@ -1264,19 +1325,21 @@ pub(super) fn chat_composer(
             ),
             enrollment,
             reply,
-            block(
-                "composer-input-surface",
-                vec![storage_error, input, mentions, chips],
-            ),
+            storage_error,
+            chips,
             upload_status,
             attachments,
             poll,
             scheduled_panel,
-            line(
-                "composer-toolbar",
+            markdown_preview,
+            block(
+                "composer-input-surface",
                 vec![
                     line("composer-tools", tools),
+                    input,
                     line("composer-send-actions", vec![primary, secure]),
+                    mentions,
+                    drop_target,
                 ],
             ),
         ],
@@ -1288,21 +1351,14 @@ fn edit_draft(
     controller: ChatController,
     context: &ChatComposerContext,
     value: String,
+    editor: interaction::Editor,
 ) {
     let previous = controller.draft.get_untracked();
     controller
         .mention_picker_state
         .revise(|picker| picker.edit(&previous, &value));
     controller.update_draft(value.clone());
-    controller.mention_picker_state.revise(|picker| {
-        if let Some((query, start, end)) =
-            active_composer_mention_token(context.mentions_enabled, &value)
-        {
-            picker.set_active_token(query, start, end);
-        } else if picker.open {
-            picker.close();
-        }
-    });
+    editor.update_token(controller, context.mentions_enabled, &previous, &value);
     let route = draft_route(controller, context);
     if matches!(
         route,
@@ -1346,56 +1402,60 @@ fn edit_draft(
     });
 }
 
+fn mention_matches(
+    controller: ChatController,
+    context: &ChatComposerContext,
+) -> Vec<crate::messaging::mentions::MentionCandidate> {
+    let principal = context.principal_id.as_str();
+    let mut candidates = context
+        .participants
+        .iter()
+        .filter(|participant| {
+            agent_candidate_is_visible(participant, &context.public_agent_ids, principal)
+        })
+        .filter_map(|participant| {
+            mention_candidate_for_participant(participant, &context.participants, principal)
+        })
+        .collect::<Vec<_>>();
+    candidates.sort_by_key(|candidate| {
+        if candidate.subject_account_id.principal_id.as_str() == principal.trim() {
+            0u8
+        } else if candidate.is_agent
+            && candidate
+                .controller_subject_account_id
+                .as_ref()
+                .is_some_and(|account| account.principal_id.as_str() == principal.trim())
+        {
+            1u8
+        } else {
+            2u8
+        }
+    });
+    controller
+        .mention_picker_state
+        .get()
+        .filter(&candidates)
+        .into_iter()
+        .cloned()
+        .collect::<Vec<_>>()
+}
+
 fn mention_picker(
     scope: &Scope,
     app: Rc<crate::presentation::InksonContext>,
     controller: ChatController,
     context: Bond<ChatComposerContext>,
+    editor: interaction::Editor,
 ) -> View {
-    use super::native::{block, button, field};
-    use crate::presentation::widgets::{empty, line, paragraph, reactive_distinct};
+    use super::native::block;
+    use crate::presentation::widgets::{empty, paragraph, reactive_distinct};
     let open = scope
         .bond(move || context.get().mentions_enabled && controller.mention_picker_state.get().open);
     reactive_distinct(open, move |scope, open| {
         if !open {
             return empty();
         }
-        let query = scope.bond(move || controller.mention_picker_state.get().query);
-        let matches = scope.bond(move || {
-            let context = context.get();
-            let principal = context.principal_id.as_str();
-            let mut candidates = context
-                .participants
-                .iter()
-                .filter(|participant| {
-                    agent_candidate_is_visible(participant, &context.public_agent_ids, principal)
-                })
-                .filter_map(|participant| {
-                    mention_candidate_for_participant(participant, &context.participants, principal)
-                })
-                .collect::<Vec<_>>();
-            candidates.sort_by_key(|candidate| {
-                if candidate.subject_account_id.principal_id.as_str() == principal.trim() {
-                    0u8
-                } else if candidate.is_agent
-                    && candidate
-                        .controller_subject_account_id
-                        .as_ref()
-                        .is_some_and(|account| account.principal_id.as_str() == principal.trim())
-                {
-                    1u8
-                } else {
-                    2u8
-                }
-            });
-            controller
-                .mention_picker_state
-                .get()
-                .filter(&candidates)
-                .into_iter()
-                .cloned()
-                .collect::<Vec<_>>()
-        });
+        let matches = scope.bond(move || mention_matches(controller, &context.get()));
         let empty_app = app.clone();
         let suggestions = reactive_distinct(matches, move |scope, matches| {
             if matches.is_empty() {
@@ -1414,42 +1474,54 @@ fn mention_picker(
                             candidate.insert_label(),
                             candidate.subject_account_id
                         );
-                        let mut children: Vec<View> = vec![Box::new(
-                            text()
-                                .class("actor-identity-primary mention-suggestion-name")
-                                .content(format!("@{}", candidate.insert_label())),
-                        )];
-                        if candidate.subject_account_id.principal_id
-                            == context.get().principal_id
-                        {
-                            children.push(crate::components::self_attribution_badge_inline(
-                                scope,
-                                empty_app.clone(),
-                                crate::components::SelfAttributionBadgeProps {
-                                    class: Some("actor-identity-self-badge".into()),
-                                    ..Default::default()
-                                },
+                        let name = &candidate.display_name;
+                        let initial = name
+                            .trim_start_matches('@')
+                            .chars()
+                            .next()
+                            .map(|c| c.to_uppercase().to_string())
+                            .unwrap_or_default();
+                        let mut children: Vec<View> = vec![
+                            Box::new(text().class("mention-avatar").content(initial)),
+                            Box::new(
+                                text()
+                                    .class("mention-suggestion-name")
+                                    .content(name.clone()),
+                            ),
+                        ];
+                        if candidate.subject_account_id == context.get().authority {
+                            children.push(Box::new(text().class("mention-self-label")
+                                .content(empty_app.translated(scope, "chat.composer.you"))));
+                        } else if candidate.is_agent {
+                            children.push(Box::new(
+                                text()
+                                    .class(
+                                        "badge member-badge-agent mention-suggestion-agent-badge",
+                                    )
+                                    .content("Agent"),
                             ));
                         }
-                        if candidate.is_agent {
-                            children.push(Box::new(text().class("badge member-badge member-badge-agent actor-identity-agent-badge mention-suggestion-agent-badge").content("Agent")));
-                        }
-                        if !candidate.subtitle.is_empty() {
-                            children.push(Box::new(text().class("mention-suggestion-subtitle").content(candidate.subtitle.clone())));
+                        if !name.starts_with("ak:")
+                            && candidate.subject_account_id != context.get().authority
+                        {
+                            let id = &candidate.subject_account_id;
+                            let detail = if candidate.insert_label() != name && candidate.is_agent {
+                                format!("@{}", candidate.insert_label())
+                            } else {
+                                short_principal_label(id.principal_id.as_str())
+                            };
+                            children.push(Box::new(
+                                text().class("mention-suggestion-subtitle").content(detail),
+                            ));
                         }
                         Box::new(
-                            sapid::button().unstyled()
+                            sapid::button()
+                                .unstyled()
                                 .name(label)
                                 .class("secondary mention-suggestion")
                                 .fill(group().fill(children))
                                 .on(glory::render::EventKind::Activate, move |_| {
-                                    let current = controller.draft.get_untracked();
-                                    let updated = controller.mention_picker_state.revise(|picker| {
-                                        let result = picker.select(candidate.clone(), &current, picker.active_range);
-                                        picker.close();
-                                        result
-                                    });
-                                    controller.update_draft(updated);
+                                    editor.select(controller, candidate.clone());
                                 }),
                         ) as View
                     })
@@ -1459,31 +1531,9 @@ fn mention_picker(
         block(
             "mention-picker",
             vec![
-                line(
-                    "mention-picker-head",
-                    vec![
-                        field(
-                            app.translated(scope, "chat.composer.search_members"),
-                            "mention-picker-query",
-                            query,
-                            false,
-                            move |value| {
-                                controller
-                                    .mention_picker_state
-                                    .revise(|picker| picker.set_query(value))
-                            },
-                        ),
-                        button(
-                            app.translated(scope, "common.close"),
-                            "secondary mention-picker-close-button",
-                            true,
-                            move || {
-                                controller
-                                    .mention_picker_state
-                                    .revise(|picker| picker.close())
-                            },
-                        ),
-                    ],
+                paragraph(
+                    "mention-picker-heading",
+                    app.translated(scope, "chat.composer.mention_member"),
                 ),
                 suggestions,
             ],
