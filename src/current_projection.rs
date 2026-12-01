@@ -63,6 +63,9 @@ pub(crate) struct RealmCurrentView {
     /// index (installed baseline, every authorized stream covered, no pending
     /// refresh). Only such a view may answer a selector's absence.
     pub complete_cut: bool,
+    /// Position covered by the installed Realm snapshot or baseline.
+    pub realm_stream_position: Option<u64>,
+    pub since_join_floor: Option<u64>,
 }
 
 /// Decode receipt delivery policy from the existing accepted current carriers.
@@ -386,6 +389,8 @@ impl RealmCurrentView {
             realm_id: realm.as_str().to_owned(),
             entries,
             complete_cut,
+            realm_stream_position: None,
+            since_join_floor: None,
         })
     }
 

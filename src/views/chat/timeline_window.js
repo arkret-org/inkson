@@ -71,6 +71,7 @@ export function mountVirtualTimeline(config, publish, savePosition = () => {}) {
   const mutations = new MutationObserver(schedule);
   resize.observe(feed);
   mutations.observe(feed, { childList: true, subtree: true, characterData: true });
+  document.addEventListener('visibilitychange', schedule);
   const onScroll = () => {
     followed = feed.scrollHeight - feed.clientHeight - feed.scrollTop <= 32;
     savePosition(feed.scrollTop, followed);
@@ -114,11 +115,22 @@ export function mountVirtualTimeline(config, publish, savePosition = () => {}) {
     }
     followed = feed.scrollHeight - feed.clientHeight - feed.scrollTop <= 32;
     const window = layout.window(Math.max(0, feed.scrollTop - origin()), feed.clientHeight);
-    const signature = [generation, window.start, window.end, window.top, window.total].join(':');
+    const bounds = feed.getBoundingClientRect();
+    let visibleEnd = null;
+    if (!document.hidden && bounds.height > 0 && bounds.width > 0) {
+      for (const node of nodes) {
+        const rect = node.getBoundingClientRect();
+        const index = indices.get(node.id.slice('chat-message-'.length));
+        if (index !== undefined && index >= window.start && index < window.end && rect.height > 0 && rect.bottom > bounds.top && rect.top < bounds.bottom) {
+          visibleEnd = index + 1;
+        }
+      }
+    }
+    const signature = [generation, visibleEnd, window.start, window.end, window.top, window.total].join(':');
     if (signature !== last && !awaiting) {
       last = signature;
       awaiting = true;
-      publish({ generation, ...window });
+      publish({ generation, visible_end: visibleEnd, ...window });
     }
   }
   function updateRows(next) {
@@ -151,6 +163,7 @@ export function mountVirtualTimeline(config, publish, savePosition = () => {}) {
     if (frame) cancelAnimationFrame(frame);
     resize.disconnect();
     mutations.disconnect();
+    document.removeEventListener('visibilitychange', schedule);
     feed.removeEventListener('scroll', onScroll);
     observed.clear();
     heights.clear();

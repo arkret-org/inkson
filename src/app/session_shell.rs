@@ -104,6 +104,7 @@ fn route_boundary(
     let generation = context.session_generation;
     let account = context.active_account;
     let selected_realm = context.selected_realm_id;
+    let notification_focus = context.notification_focus;
     let phase = scope.bond(move || {
         let route = route.get();
         let description = description.get();
@@ -149,7 +150,8 @@ fn route_boundary(
                 account.principal_control_realm_id,
             )
         });
-        (route, phase, generation.get(), account, implicit_realm)
+        let focus=notification_focus.get().filter(|(target,id)|target==&route && arkret_sdk::MessageId::new(id.clone()).is_ok());
+        (route, phase, generation.get(), account, implicit_realm, focus)
     });
     reactive_distinct(phase, move |scope, _| render(scope, route.get_untracked()))
 }
@@ -187,6 +189,7 @@ pub(super) fn shell(scope: &Scope, context: Rc<InksonContext>) -> View {
             }
         },
     );
+    let notification_detail = super::sidebar::notifications::source_detail(scope, context.clone());
     let outer_header = block("workspace-outer-header", vec![outer_header]);
     let class = scope.bond({
         let context = context.clone();
@@ -252,7 +255,6 @@ pub(super) fn shell(scope: &Scope, context: Rc<InksonContext>) -> View {
                 context.clone(),
                 context.did_resolution_health,
             ),
-            crate::components::agent_runtime_approval_prompt(scope, context.clone()),
             crate::components::recovery_key_setup_prompt(scope, context.clone()),
             health_prompt(scope, context.clone()),
             super::sidebar::sidebar(scope, context.clone(), ui.clone()),
@@ -279,7 +281,7 @@ pub(super) fn shell(scope: &Scope, context: Rc<InksonContext>) -> View {
                                     if context.workspace_navigation.pane_visible(true) { " workspace-pane workspace-pane-detail is-visible" } else { " workspace-pane workspace-pane-detail is-hidden" }
                                 } else { "" })
                             }
-                        })).semantics(scope.bond({let context=context.clone();move || Some(Box::new(glory::render::Semantics { hidden: super::sidebar::workspace_list_kind(&context.route.get()).is_some() && !context.workspace_navigation.pane_visible(true), ..Default::default() }))})).fill(vec![outer_header,content])),
+                        })).semantics(scope.bond({let context=context.clone();move || Some(Box::new(glory::render::Semantics { hidden: super::sidebar::workspace_list_kind(&context.route.get()).is_some() && !context.workspace_navigation.pane_visible(true), ..Default::default() }))})).fill(vec![outer_header,notification_detail,content])),
                     ]),
             ),
             crate::components::shortcut_help_overlay(scope, context.clone(), ui.shortcut_open),

@@ -1,7 +1,8 @@
 import { selectRealmChat } from "./strandsHarness";
-import { expect, test, type Locator } from '@playwright/test';
+import { expect, test, type Locator, type Route } from '@playwright/test';
+import { BOB_ACCOUNT_ID } from "./mockArkretApi";
 import { inputByClass } from './uiControl';
-import { byClass, openKanban, gotoAndDismissRecovery, dismissBlockingRecoveryModal, dismissHistoryRecoveryModal, registerStrandsBeforeEach } from './strandsHarness';
+import { byClass, openKanban, refreshServer, strandWatchTargets, submittedEvent, gotoAndDismissRecovery, dismissBlockingRecoveryModal, dismissHistoryRecoveryModal, registerStrandsBeforeEach } from './strandsHarness';
 registerStrandsBeforeEach({ personalAgentPairingExpiresAt: '2000-01-01T00:00:00.000Z' });
 
 test('card editor themes formatting, selection and empty previews', async ({ page }, info) => {
@@ -48,6 +49,14 @@ test('Realm discussion has no inner list and New Chat opens from the Realm sideb
     await page.setViewportSize({ width, height: 880 });
     await selectRealmChat(page, 'Team discussion');
     await expect(chat.locator('.discussion-composer')).toBeVisible();
+    if (width === 1380) {
+      await expect(chat.locator('.discussion-status-slot')).toBeHidden();
+      const body = (await page.locator('.realm-body').filter({ has: chat }).boundingBox())!;
+      const composer = (await chat.locator('.discussion-composer').boundingBox())!;
+      const bottomInset = body.y + body.height - composer.y - composer.height;
+      expect(Math.round(bottomInset)).toBe(12);
+      expect(Math.round(composer.x - body.x)).toBe(16);
+    }
     await expect(chat.locator('.discussion-sidebar-panel, .discussion-left-rail, .discussion-filter, .channel-list')).toHaveCount(0);
     await expect(chat).not.toHaveClass(/left-collapsed/);
     const inset = await chat.locator('.discussion-main-panel').evaluate(element =>
@@ -251,27 +260,91 @@ test('agent permission overview distinguishes configured ceiling, runtime readin
   await expect(page.locator('.agent-permission-expiry')).toContainText('No runtime key authorization');
 });
 
-test('call entry keeps the discussion Realm and requires explicit group participants', async ({ page }, info) => {
-  await openKanban(page);
-  const realm = decodeURIComponent(new URL(page.url()).pathname.split('/')[2]);
-  await page.goto(`/chat/${encodeURIComponent(realm)}`);await dismissHistoryRecoveryModal(page);await dismissBlockingRecoveryModal(page);
-  let writes = 0;page.on('request', request => { if(request.method() === 'POST' && request.url().endsWith('/_arkret/self/events')) writes++; });
-  await page.locator('.chat-call-voice-button').click();
-  await expect(page).toHaveURL(url => url.pathname === '/call' && url.searchParams.get('realm_id') === realm);
-  await expect(page.locator('.call-panel')).toBeVisible();
-  await expect(page.locator('.call-target-name')).toContainText('Arkret Demo Realm');
-  const manual = page.locator('.call-manual-targets > .sapid-collapsible-trigger');await expect(manual).toHaveAttribute('aria-expanded', 'false');
-  await expect(page.locator('.call-group-input')).toBeHidden();
-  await expect(page.locator('.call-start-group-button')).toBeDisabled();
-  const choices = page.locator('.call-target-choice input');
-  expect(await choices.count()).toBeGreaterThan(0);await choices.first().check();await expect(page.locator('.call-start-group-button')).toBeEnabled();
-  await manual.click();await expect(page.locator('.call-realm-input')).toHaveValue(realm);
-  await expect(page.locator('.call-group-input')).not.toHaveValue(/bob\.example|carol\.example/);
-  await page.screenshot({ path: info.outputPath('call-context-and-manual.png'), fullPage: true });
-  expect(writes).toBe(0);
-  await page.goto('/call?peer=ak%3Adid_core%3Aweb%3Abob.example');await dismissBlockingRecoveryModal(page);
+test('group calls select participants in the conversation before dialing', async ({ page }) => {
+  await refreshServer(page);
+  const realm = strandWatchTargets(page).realmId;
+  await gotoAndDismissRecovery(page, `/chat/${encodeURIComponent(realm)}`);
+  const chat = page.url();
+  const creates: Route[] = [];
+  // Keep creation in flight so a late transport failure can be delivered after cancellation.
+  await page.route('**/_arkret/self/events', async route => {
+    if (route.request().method() === 'POST'
+      && submittedEvent(route.request().postDataJSON()).kind === 'ak.call.create') {
+      creates.push(route);
+      return;
+    }
+    await route.fallback();
+  });
+  const picker = page.locator('.chat-call-picker');
+  for (const mode of ['voice', 'video']) {
+    await page.locator(`.chat-call-${mode}-button`).click();
+    await expect(page).toHaveURL(chat);
+    await expect(picker).toContainText(mode === 'voice' ? 'Voice call' : 'Video call');
+    const choice = picker.getByRole('checkbox').first();
+    const start = picker.locator('.chat-call-start');
+    await expect(start).toBeDisabled();
+    await choice.check();
+    await expect(start).toHaveText('Call 1 member');
+    await expect(start).toBeEnabled();
+    expect(creates).toHaveLength(0);
+    if (mode === 'voice') {
+      await picker.getByRole('button', { name: 'Cancel' }).click();
+      await expect(picker).toHaveCount(0);
+    } else {
+      await start.click();
+      await expect(page).toHaveURL(url => url.pathname === '/call'
+        && url.searchParams.get('realm_id') === realm && url.searchParams.get('video') === '1');
+      await expect(page.locator('.call-panel')).toBeVisible();
+      await expect(page.locator('.call-dialer')).toHaveCount(0);
+      await expect.poll(() => creates.length).toBe(1);
+      await page.locator('.call-cancel-button').click();
+      await creates[0].abort('connectionreset');
+      await expect(page.locator('.call-ended-panel')).toBeVisible();
+      await expect(page.locator('.call-back-to-chat')).toBeVisible();
+    }
+  }
+  await page.reload();
+  await expect(page.locator('.call-dialer')).toBeVisible();
+  expect(creates).toHaveLength(1);
+  await page.goto('/call?peer=ak%3Adid_core%3Aweb%3Abob.example');
   await expect(page.locator('.call-realm-input')).toHaveValue('');
   await expect(page.locator('.call-start-voice-button')).toBeDisabled();
+});
+
+test('direct chat voice and video actions enter the outgoing call without a dialer', async ({ page }) => {
+  await refreshServer(page);
+  const realm = 'ak:realm:AUEAoXMJeJWBETvkqm7gk4imduk7g-l8bim19OPFQDaO';
+  const strand = 'ak:strand:Ae9PN2rTd0Dojs9yS8iLnfheJtjSEZ3mgDDyONpztHUd';
+  for (const mode of ['voice', 'video']) {
+    await gotoAndDismissRecovery(page, `/direct/${realm}/${strand}`);
+    await page.locator(`.chat-call-${mode}-button`).click();
+    await expect(page).toHaveURL(url => url.pathname === '/call'
+      && url.searchParams.get('realm_id') === realm
+      && JSON.parse(url.searchParams.get('peer') || 'null')?.account_id?.station_id === BOB_ACCOUNT_ID.station_id
+      && JSON.parse(url.searchParams.get('peer') || 'null')?.account_id?.principal_id === BOB_ACCOUNT_ID.principal_id
+      && url.searchParams.get('video') === (mode === 'video' ? '1' : '0'));
+    await expect(page.locator('.call-panel')).toBeVisible();
+    await expect(page.locator('.call-dialer, .chat-call-picker')).toHaveCount(0);
+    await expect(page.locator('.call-outgoing-banner, .call-connecting-panel, .call-ended-panel')).toBeVisible();
+  }
+});
+
+test('unresolved direct recipient stays in chat and can retry or dismiss', async ({ page }) => {
+  await refreshServer(page);
+  const realm = strandWatchTargets(page).realmId;
+  const strand = 'ak:strand:Ae9PN2rTd0Dojs9yS8iLnfheJtjSEZ3mgDDyONpztHUd';
+  await gotoAndDismissRecovery(page, `/direct/${realm}/${strand}`);
+  const chat = page.url();
+  await page.locator('.chat-call-voice-button').click();
+  const picker = page.locator('.chat-call-picker');
+  await expect(picker).toContainText('This contact’s call details are unavailable.');
+  const response = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/contacts')
+    && response.request().method() === 'GET');
+  await picker.getByRole('button', { name: 'Retry' }).click();
+  await response;
+  await picker.getByRole('button', { name: 'Cancel' }).click();
+  await expect(picker).toHaveCount(0);
+  await expect(page).toHaveURL(chat);
 });
 
 test('discussion composer keeps the input and actions without protocol details', async ({ page }, info) => {

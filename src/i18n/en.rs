@@ -8,6 +8,21 @@ use super::{TranslationDict, UiLocale};
 /// Build the default English translation dictionary.
 pub fn english_translations() -> TranslationDict {
     let mut dict = TranslationDict::new(UiLocale::En);
+    dict.set("attention.full_chat", "Back to full conversation");
+    dict.set("attention.inviter", "Invited by");
+    dict.set("attention.invites", "Pending invitations");
+    dict.set("attention.unread_realms", "Realms with unread activity");
+    dict.set("attention.unread_chats", "unread chats");
+    dict.set("attention.requests", "Incoming requests");
+    dict.set("attention.approvals", "Pending approvals");
+    dict.set("attention.actions", "Needs your attention");
+    dict.set("attention.join", "Join Realm");
+    dict.set("attention.show_all", "Show all");
+    dict.set("attention.only_unread", "Only unread");
+    dict.set("attention.unread", "Unread activity");
+    dict.set("attention.processing", "Waiting for confirmation…");
+    dict.set("attention.closed", "This request is no longer pending.");
+    dict.set("attention.mark_read", "Mark as read");
     dict.set("app.switch_view", "Switch view");
     dict.set("contacts.my_agent", "My Agent");
     dict.set("nav.realms", "Realms");
@@ -1175,6 +1190,10 @@ pub fn english_translations() -> TranslationDict {
     dict.set("settings.unregister_push", "Unregister Push");
     dict.set("kanban.archive_action", "Archive");
     dict.set("kanban.title_pending", "Title pending sync");
+    dict.set(
+        "kanban.title_before_join",
+        "Title unavailable (encrypted before you joined)",
+    );
     dict.set("kanban.card.draft", "draft");
     dict.set(
         "kanban.card.draft_hint",
@@ -4849,6 +4868,16 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("call.control.you", "You");
     dict.set("call.control.participant", "Call participant");
     dict.set("call.heading", "Call");
+    dict.set("call.back_to_chat", "Back to chat");
+    dict.set("call.members_failed", "Could not load members.");
+    dict.set("call.confirm", "Start call");
+    dict.set("call.video_label", "Video call");
+    dict.set("call.voice_label", "Voice call");
+    dict.set("call.invite_one", "Call 1 member");
+    dict.set("call.invite_count", "Call {count} members");
+    dict.set("call.members_loading", "Loading members…");
+    dict.set("call.peer_missing", "This contact’s call details are unavailable.");
+    dict.set("call.members_empty", "No members are available to call.");
     dict.set("call.phase.prepare", "Select participants");
     dict.set("call.phase.outgoing", "Calling");
     dict.set("call.phase.incoming", "Incoming call");

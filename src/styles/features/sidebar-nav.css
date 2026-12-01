@@ -1263,8 +1263,8 @@
   background: var(--accent);
 }
 .workspace-mobile .workspace-divider { display: none; }
+.workspace-shell:not(.workspace-mobile) .workspace-pane-list { display: grid; }
 .workspace-shell:not(.workspace-mobile) .workspace-pane-list.is-hidden {
-  display: block;
   visibility: hidden;
   pointer-events: none;
 }

@@ -7,21 +7,22 @@ pub(crate) fn unread_notification_count(snapshot: &ClientLocalState) -> usize {
     snapshot
         .notification_projection
         .iter()
-        .filter(|value| {
-            if notification_blocklist_suppressed(value, snapshot) {
-                return false;
-            }
-            let id = value.notification_id();
-            let client_state = snapshot.notification_client_state.get(&id);
-            let (projection_read, projection_archived) = notification_wire_state(value);
-            let archived =
-                projection_archived || client_state.map(|state| state.archived).unwrap_or(false);
-            let read = projection_read
-                || client_state.map(|state| state.read).unwrap_or(false)
-                || notification_value_read_by_cursor(value, snapshot);
-            !archived && !read
-        })
+        .filter(|value| notification_unread(value, snapshot))
         .count()
+}
+
+pub(crate) fn notification_unread(value: &StoredNotification, snapshot: &ClientLocalState) -> bool {
+    if notification_suppressed(value, snapshot) {
+        return false;
+    }
+    let state = snapshot
+        .notification_client_state
+        .get(&value.notification_id());
+    let (read, archived) = notification_wire_state(value);
+    !read
+        && !archived
+        && !state.is_some_and(|state| state.read || state.archived)
+        && !notification_value_read_by_cursor(value, snapshot)
 }
 
 fn notification_value_read_by_cursor(
@@ -35,34 +36,37 @@ fn notification_value_read_by_cursor(
     if realm_id.trim().is_empty() || source_event_id.trim().is_empty() {
         return false;
     }
-    local_state.read_cursors.values().any(|marker| {
-        marker.body.realm_id == realm_id
-            && marker.body.position.event_id.as_str() == source_event_id
-            && read_scope_covers_notification(
-                realm_id,
-                value.strand_id(),
-                marker.body.read_scope.kind.as_str(),
-                marker.body.read_scope.container_ref.as_deref(),
-            )
-    })
+    let scope = crate::navigation_notifications::event_read_scope(value, local_state);
+    cursor_covers(local_state, realm_id, source_event_id, &scope)
 }
 
-fn read_scope_covers_notification(
+pub(crate) fn cursor_covers(
+    local_state: &ClientLocalState,
     realm_id: &str,
-    strand_id: Option<&str>,
-    scope_kind: &str,
-    scope_ref: Option<&str>,
+    source_event_id: &str,
+    scope: &arkret_sdk::ReadCursorScope,
 ) -> bool {
-    match scope_kind {
-        "realm" => true,
-        "strand" => {
-            let notification_strand = strand_id
-                .map(ToOwned::to_owned)
-                .or_else(|| crate::state::read_scope_for_cursor(realm_id, None).container_ref);
-            scope_ref == notification_strand.as_deref()
+    local_state.read_cursors.values().any(|marker| {
+        if marker.body.realm_id != realm_id || &marker.body.read_scope != scope {
+            return false;
         }
-        _ => false,
-    }
+        if marker.body.position.event_id.as_str() == source_event_id {
+            return true;
+        }
+        let positions = &local_state.verified_message_commits;
+        let source = positions
+            .iter()
+            .find(|item| item.accepted_ref.event_id.as_str() == source_event_id);
+        let cursor = positions
+            .iter()
+            .find(|item| item.accepted_ref.event_id == marker.body.position.event_id);
+        source.zip(cursor).is_some_and(|(source, cursor)| {
+            source.accepted_ref.stream_ref == cursor.accepted_ref.stream_ref
+                && source.strand_id == cursor.strand_id
+                && source.track_name == cursor.track_name
+                && source.accepted_ref.stream_position <= cursor.accepted_ref.stream_position
+        })
+    })
 }
 
 fn notification_wire_state(value: &StoredNotification) -> (bool, bool) {
@@ -78,11 +82,20 @@ fn notification_wire_state(value: &StoredNotification) -> (bool, bool) {
     }
 }
 
-fn notification_blocklist_suppressed(value: &StoredNotification, state: &ClientLocalState) -> bool {
+pub(crate) fn notification_suppressed(
+    value: &StoredNotification,
+    state: &ClientLocalState,
+) -> bool {
     use arkret_models_collaboration::objects::productivity::AccountBlocklistSurface;
     let StoredNotification::Event { notification, .. } = value else {
         return false;
     };
+    if value
+        .realm_id()
+        .is_some_and(|realm| state.realm_read_denied(realm))
+    {
+        return true;
+    }
     let preview = notification.preview.as_ref();
     let flag = |key| {
         preview
@@ -99,10 +112,17 @@ fn notification_blocklist_suppressed(value: &StoredNotification, state: &ClientL
             )
         });
     let mut surfaces = vec![AccountBlocklistSurface::Notifications];
-    if flag("mentions_actor") {
+    if flag("mentions_actor")
+        || notification.notification_kind == arkret_sdk::NotificationKind::Mention
+    {
         surfaces.push(AccountBlocklistSurface::Mentions);
     }
-    if flag("is_direct_message") {
+    if flag("is_direct_message")
+        || value.realm_id().is_some_and(|realm| {
+            state.direct_conversation_peers.contains_key(realm)
+                || state.realm_collaboration_roles.contains_key(realm)
+        })
+    {
         surfaces.push(AccountBlocklistSurface::Dm);
     }
     if event_kind.starts_with("ak.contact.") {
@@ -114,9 +134,25 @@ fn notification_blocklist_suppressed(value: &StoredNotification, state: &ClientL
     if event_kind.starts_with("ak.applet.") {
         surfaces.push(AccountBlocklistSurface::Applets);
     }
+    let sender = value
+        .source_event_id()
+        .and_then(|id| {
+            state
+                .verified_message_commits
+                .iter()
+                .find(|item| item.accepted_ref.event_id.as_str() == id)
+        })
+        .map(|item| item.actor_id.clone())
+        .or_else(|| {
+            value
+                .realm_id()
+                .and_then(|realm| state.direct_conversation_peers.get(realm))
+                .map(|peer| peer.contact_actor_id())
+        })
+        .unwrap_or_else(|| notification.actor_id.clone());
     crate::account_data::suppresses_notifications(
         &state.client_blocklist,
-        &notification.actor_id.to_string(),
+        &sender.to_string(),
         &surfaces,
     )
 }

@@ -190,6 +190,8 @@ fn current_view_only_changes_invalidate_the_timeline_without_cursor_noise() {
         realm_id: signals.realm.get_untracked(),
         entries: Vec::new(),
         complete_cut: false,
+        realm_stream_position: None,
+        since_join_floor: None,
     };
     let before_builds = ORDINARY_BUILDS.with(|count| count.get());
     detached.install_current_product_view(view.clone()).unwrap();

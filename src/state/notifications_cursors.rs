@@ -96,6 +96,27 @@ impl LocalStateStore {
 
     fn replace_read_cursor_projection(&mut self, marker: ReadMarkerRecord) {
         let key = read_cursor_key(&marker.body.realm_id, &marker.body.read_scope);
+        // Once the cursor moves again, non-message events may have no retained
+        // stream coordinates for comparison. Preserve the exact acknowledged source.
+        for item in self
+            .cached
+            .notification_projection
+            .iter()
+            .filter(|item| {
+                item.realm_id() == Some(marker.body.realm_id.as_str())
+                    && item.source_event_id() == Some(marker.body.position.event_id.as_str())
+                    && crate::navigation_notifications::event_read_scope(item, &self.cached)
+                        == marker.body.read_scope
+            })
+            .map(StoredNotification::notification_id)
+            .collect::<Vec<_>>()
+        {
+            self.cached
+                .notification_client_state
+                .entry(item)
+                .or_default()
+                .read = true;
+        }
         self.cached.read_cursors.insert(key, marker);
     }
 

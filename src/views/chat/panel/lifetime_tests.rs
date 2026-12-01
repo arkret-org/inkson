@@ -420,3 +420,161 @@ async fn scheduled_send_readiness_gaps_keep_the_real_picker_owner_until_user_clo
     pump(&app, &executor);
     assert_ne!(nodes(&app, "scheduled-send-at-input"), picker);
 }
+
+#[cfg(feature = "desktop")]
+#[tokio::test(flavor = "current_thread")]
+async fn native_composer_formats_the_live_selection_without_opening_the_menu() {
+    use glory::apace::shell::WindowApp;
+    use glory::render::{Action, Event, TextSelection};
+    use std::task::{Context, Waker};
+
+    let _secure = isolated_secure_store();
+    let directory = tempfile::tempdir().unwrap();
+    let window = WindowApp::new();
+    window.renderer().set_viewport(880, 440, 1.0).unwrap();
+    window.renderer().set_css(&format!(
+        "{}\n{}",
+        sapid::STRUCTURAL_CSS,
+        include_str!(concat!(env!("OUT_DIR"), "/inkson.css"))
+    ));
+    let app = window.app();
+    let context = fixture(app.scope(), directory.path());
+    context
+        .native_renderer
+        .replace(Some(window.renderer().clone()));
+    let suspended = app.scope().cage(false);
+    window
+        .mount(widget(move |scope| {
+            super::super::page::chat_panel(scope, context.clone(), props(suspended)).build(scope)
+        }))
+        .unwrap();
+    let observe = || {
+        for _ in 0..4 {
+            window.observe(&Context::from_waker(Waker::noop())).unwrap();
+        }
+    };
+    observe();
+    let input = nodes(app, "chat-input")[0];
+    let source = "给发布小组：附件里是这次的界面改动，请确认发布说明。";
+    assert!(edit(app, input, source).unwrap());
+    observe();
+    app.scope().action(Action::Focus(input)).unwrap();
+    let select = |start, end| {
+        app.scope()
+            .set_input_selection(
+                input,
+                TextSelection {
+                    start,
+                    end,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    };
+    select(0, 0);
+    observe();
+    assert!(nodes(app, "has-selection").is_empty());
+    let prefix = source
+        .split_once("发布说明")
+        .unwrap()
+        .0
+        .encode_utf16()
+        .count();
+    select(prefix, prefix + 4);
+    for _ in 0..15 {
+        observe();
+        if !nodes(app, "has-selection").is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(
+        nodes(app, "has-selection"),
+        nodes(app, "composer-format-tools")
+    );
+    assert_eq!(
+        nodes(app, "attachment-menu"),
+        nodes(app, "attachment-menu-hidden")
+    );
+    let bounds = |name| {
+        let id = nodes(app, name)[0];
+        let measured = Rc::new(std::cell::Cell::new(None));
+        let result = measured.clone();
+        app.scope()
+            .request(glory::render::Query::Bounds(id), move |reply| {
+                if let Ok(glory::render::QueryValue::Bounds(rect)) = reply {
+                    result.set(Some(rect));
+                }
+            })
+            .unwrap();
+        observe();
+        measured.get().unwrap()
+    };
+    let tools = bounds("composer-format-tools");
+    let notice = bounds("compose-upload-progress");
+    let field = bounds("chat-input");
+    assert!(
+        tools.y >= notice.y + notice.height,
+        "{tools:?} overlaps {notice:?}"
+    );
+    assert!(
+        tools.x > field.x + 100.0,
+        "toolbar should follow the trailing selection"
+    );
+    select(0, 1);
+    for _ in 0..20 {
+        observe();
+        if bounds("composer-format-tools").x < tools.x - 100.0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+    }
+    let at_start = bounds("composer-format-tools");
+    assert!((at_start.x - field.x).abs() < 2.0);
+    let bold = nodes(app, "format-bold")[0];
+    // Move the range again and activate before the next visibility sample.
+    select(1, 5);
+    app.scope().action(Action::Focus(bold)).unwrap();
+    observe();
+    app.dispatch(bold, Event::Activate).unwrap();
+    observe();
+    assert_eq!(
+        value(app, input),
+        "给**发布小组**：附件里是这次的界面改动，请确认发布说明。"
+    );
+    select(0, 0);
+    for _ in 0..15 {
+        observe();
+        if nodes(app, "has-selection").is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(nodes(app, "has-selection").is_empty());
+
+    window.renderer().set_viewport(390, 560, 1.0).unwrap();
+    let wrapped = "本周发布说明已经整理好，请大家复核最后一项。";
+    assert!(edit(app, input, wrapped).unwrap());
+    observe();
+    let end = wrapped.encode_utf16().count();
+    select(end - 5, end - 1);
+    for _ in 0..20 {
+        observe();
+        if !nodes(app, "has-selection").is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+    }
+    assert!(!nodes(app, "has-selection").is_empty());
+    let narrow = bounds("chat-input");
+    let floating = bounds("composer-format-tools");
+    assert!(
+        floating.x >= narrow.x - 1.0
+            && floating.x + floating.width <= narrow.x + narrow.width + 1.0,
+        "narrow field {narrow:?}, toolbar {floating:?}"
+    );
+    assert!(
+        floating.y
+            >= bounds("compose-upload-progress").y + bounds("compose-upload-progress").height
+    );
+}

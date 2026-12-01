@@ -219,6 +219,11 @@ pub(super) fn list(
                 .read(|store| chat_rows(store, &account.authority, &contacts, agents))
         }
     });
+    let inbox = scope.bond({
+        let ctx = context.clone();
+        move || NavigationNotifications::current(&ctx).chats
+    });
+    let unread_only = scope.cage(false);
     scope.effect({
         let context = context.clone();
         let contacts_ready = ui.contacts_loaded;
@@ -226,6 +231,7 @@ pub(super) fn list(
             if context.route.get() != Route::PrivateChats
                 || context.workspace_navigation.layout.mobile().get()
                 || !contacts_ready.get()
+                || !inbox.get().is_empty()
             {
                 return;
             }
@@ -242,60 +248,129 @@ pub(super) fn list(
         }
     });
     let route = context.route;
-    let source = scope.bond(move || (index.get(), route.get(), search.get()));
-    reactive_distinct(source, move |scope, (rows, current, query)| {
-        let query = query.trim().to_lowercase();
-        let mut items = Vec::new();
-        for row in rows {
-            let id = row.peer.contact_actor_id().to_string();
-            if !sidebar_text_matches_query(&query, &[&row.title, &id]) {
-                continue;
+    let source = scope.bond(move || {
+        (
+            index.get(),
+            route.get(),
+            search.get(),
+            inbox.get(),
+            unread_only.get(),
+        )
+    });
+    reactive_distinct(
+        source,
+        move |scope, (mut rows, current, query, activity, filtered)| {
+            let query = query.trim().to_lowercase();
+            let mut items = Vec::new();
+            if filtered || !activity.is_empty() {
+                items.push(action(
+                    "btn sm unread-filter",
+                    context.translated(
+                        scope,
+                        if filtered {
+                            "attention.show_all"
+                        } else {
+                            "attention.only_unread"
+                        },
+                    ),
+                    move || unread_only.revise(|v| *v = !*v),
+                ));
             }
-            let target = match &row.peer {
-                ContactPeer::Human { .. } => DirectConversationTarget::Peer {
-                    peer_id: id.clone(),
-                },
-                ContactPeer::Agent {
-                    controller_account_id,
-                    ..
-                } => DirectConversationTarget::ContactAgent {
-                    agent_id: id.clone(),
-                    controller: controller_account_id.to_string(),
-                },
-            };
-            let active = current.realm_id() == Some(row.realm.as_str());
-            let class = if active {
-                "sidebar-nav-item contact-sidebar-row direct-conversation-row private-chat-row is-active"
-            } else {
-                "sidebar-nav-item contact-sidebar-row direct-conversation-row private-chat-row"
-            };
-            items.push(direct_button(
-                scope,
-                context.clone(),
-                ui.clone(),
-                row.title,
-                id,
-                row.avatar,
-                format!("private-chat:{}", row.realm),
-                target,
-                row.destination,
-                row.available,
-                class,
-            ));
-        }
-        if items.is_empty() {
-            items.push(paragraph(
-                "muted private-chats-empty",
-                context.translated(
-                    scope,
-                    if query.is_empty() {
-                        "direct.empty_chats"
-                    } else {
-                        "direct.no_matches"
+            let remarks = context.snapshot().contact_remarks;
+            rows.sort_by_cached_key(|row| {
+                let pinned = remarks
+                    .get(row.peer.contact_actor_id().signing_principal_id().as_str())
+                    .is_some_and(|remark| remark.pinned);
+                let recent = activity
+                    .get(&row.realm)
+                    .and_then(|items| items.first())
+                    .map(|item| item.created_at());
+                (!pinned, std::cmp::Reverse(recent), row.title.to_lowercase())
+            });
+            let mut remaining = activity;
+            for row in rows {
+                let notices = remaining.remove(&row.realm).unwrap_or_default();
+                if filtered && notices.is_empty() {
+                    continue;
+                }
+                let id = row.peer.contact_actor_id().to_string();
+                if !sidebar_text_matches_query(&query, &[&row.title, &id]) {
+                    continue;
+                }
+                let target = match &row.peer {
+                    ContactPeer::Human { .. } => DirectConversationTarget::Peer {
+                        peer_id: id.clone(),
                     },
-                ),
-            ));
-        }
-        block("contact-sidebar-list private-chat-list", items)
-    })
+                    ContactPeer::Agent {
+                        controller_account_id,
+                        ..
+                    } => DirectConversationTarget::ContactAgent {
+                        agent_id: id.clone(),
+                        controller: controller_account_id.to_string(),
+                    },
+                };
+                let active = current.realm_id() == Some(row.realm.as_str());
+                let class = if active {
+                    "sidebar-nav-item contact-sidebar-row direct-conversation-row private-chat-row is-active"
+                } else {
+                    "sidebar-nav-item contact-sidebar-row direct-conversation-row private-chat-row"
+                };
+                items.push(direct_button(
+                    scope,
+                    context.clone(),
+                    ui.clone(),
+                    if let Some(latest) = notices.first() {
+                        format!(
+                            "{} · {} · {}",
+                            row.title,
+                            notices.len(),
+                            crate::navigation_notifications::summary(&context, latest)
+                        )
+                    } else {
+                        row.title
+                    },
+                    id,
+                    row.avatar,
+                    format!("private-chat:{}", row.realm),
+                    target,
+                    row.destination,
+                    row.available,
+                    class,
+                ));
+                if !notices.is_empty() {
+                    items.push(notifications::activities(
+                        scope,
+                        context.clone(),
+                        notices,
+                        true,
+                    ));
+                }
+            }
+            for (realm, notices) in remaining {
+                if query.is_empty() || realm.to_lowercase().contains(&query) {
+                    items.push(stack(
+                        "sidebar-realm-group",
+                        vec![
+                            paragraph("notice-title", short_protocol_id(&realm)),
+                            notifications::activities(scope, context.clone(), notices, true),
+                        ],
+                    ));
+                }
+            }
+            if items.is_empty() {
+                items.push(paragraph(
+                    "muted private-chats-empty",
+                    context.translated(
+                        scope,
+                        if query.is_empty() {
+                            "direct.empty_chats"
+                        } else {
+                            "direct.no_matches"
+                        },
+                    ),
+                ));
+            }
+            block("contact-sidebar-list private-chat-list", items)
+        },
+    )
 }

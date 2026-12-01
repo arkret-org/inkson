@@ -412,9 +412,13 @@ pub(crate) fn card_state_from_write_state(write_state: &str) -> CardState {
     }
 }
 
-pub(crate) fn kanban_title_label(title: &str, id: &str, pending_label: &str) -> String {
+pub(crate) fn kanban_title_label(title: &str, id: &str, pre_join_titles: &BTreeSet<String>) -> String {
     if title.trim().is_empty() || title == id {
-        pending_label.to_owned()
+        crate::i18n::tr(if pre_join_titles.contains(id) {
+            "kanban.title_before_join"
+        } else {
+            "kanban.title_pending"
+        })
     } else {
         title.to_owned()
     }

@@ -119,6 +119,16 @@ struct ApprovalController {
     task: Rc<RefCell<Option<glory::core::TaskToken>>>,
 }
 impl ApprovalController {
+    fn complete(&self, key: &OpaqueLocalId) {
+        self.context.state_store.write(|store| {
+            let mut projection = store.notification_projection();
+            projection.retain(|item| {
+                item.agent_runtime_approval()
+                    .is_none_or(|(_, data)| data.id != *key)
+            });
+            store.save_notification_projection(projection);
+        });
+    }
     fn dismiss(&self) {
         if let Some(task) = self.task.borrow_mut().take() {
             task.cancel();
@@ -169,7 +179,7 @@ impl ApprovalController {
             if state.owner.upgrade().is_none()||!state.context.session_matches(generation,&active){return}
             try_set_state(state.approving,false);
             match result {
-                Ok(_)=>{state.handled.revise(|handled|{handled.insert(request.request_key);});try_set_state(state.pending,None);try_set_state(state.prepared,None);try_set_state(state.status,state.context.tr("agent_runtime.rejected"));},
+                Ok(_)=>{state.complete(&request.request_key);state.handled.revise(|handled|{handled.insert(request.request_key);});try_set_state(state.pending,None);try_set_state(state.prepared,None);try_set_state(state.status,state.context.tr("agent_runtime.rejected"));},
                 Err(error)=>try_set_state(state.status,crate::i18n::substitute_args(state.context.tr("agent_runtime.err_rotate_failed"),&[("error",error.display())])),
             }
         });
@@ -337,6 +347,7 @@ impl ApprovalController {
             try_set_state(state.approving,false);
             match result {
                 Ok(outcome)=>{
+                    state.complete(&request_key);
                     state.handled.revise(|handled|{handled.insert(request_key);});try_set_state(state.pending,None);try_set_state(state.prepared,None);
                     state.context.owned_agents_rev.revise(|value|*value=value.saturating_add(1));
                     try_set_state(state.status,crate::i18n::substitute_args(state.context.tr("agent_runtime.approved_current"),&[("id",short_protocol_id(outcome.authorize_event_ref.as_str()))]));
@@ -368,7 +379,11 @@ fn approval_details(scope: &Scope, key: &str, label: Vary<String>, content: View
             }),
     )
 }
-pub fn agent_runtime_approval_prompt(scope: &Scope, context: Rc<InksonContext>) -> View {
+pub fn agent_runtime_approval_prompt(
+    scope: &Scope,
+    context: Rc<InksonContext>,
+    agents: Cage<Vec<arkret_models_collaboration::agent_operations::AgentView>>,
+) -> View {
     let state = ApprovalController {
         context: context.clone(),
         owner: scope.downgrade(),
@@ -384,13 +399,13 @@ pub fn agent_runtime_approval_prompt(scope: &Scope, context: Rc<InksonContext>) 
     let owner = scope.downgrade();
     let _=scope.owner().spawn(async move {
         let mut last_generation=poll.context.session_generation.get();let mut next_fallback=0_u64;
-        let mut last_revision=None;let mut retry_notifications=0_u64;
+
         loop {
             if owner.upgrade().is_none(){return}
             let generation=poll.context.session_generation.get();
             if generation!=last_generation {
                 poll.dismiss();try_set_state(poll.handled,HashSet::new());last_generation=generation;
-                last_revision=None;next_fallback=0;retry_notifications=0;
+                next_fallback=0;
             }
             let notifications=poll.context.state_store.read(|store|store.notification_projection().iter().filter_map(agent_runtime_approval_notification).collect::<Vec<_>>());
             if let Some(request)=poll.pending.get(){
@@ -398,23 +413,11 @@ pub fn agent_runtime_approval_prompt(scope: &Scope, context: Rc<InksonContext>) 
                 if closed||approval_has_expired(&request){poll.dismiss();}
             }
             if poll.pending.get().is_none() {
-                let now=crate::clock::now_unix_ms();let revision=poll.context.state_revision.get();
+                let now=crate::clock::now_unix_ms();
                 let active=poll.context.active_account.get();let token=poll.context.token.get();
                 if let Some(account)=active.as_ref().filter(|_|!token.trim().is_empty()) {
                     let base=account.server_url.to_string();
-                    if last_revision!=Some(revision)||now>=retry_notifications {
-                        last_revision=Some(revision);retry_notifications=now.saturating_add(5000);
-                        if let Some(notice)=notifications.into_iter().find(|notice|!poll.handled.with(|handled|handled.contains(&notice.approval_request_id))) {
-                            let result=fetch_agent_runtime_approval(&base,token.clone(),notice).await;
-                            if owner.upgrade().is_none(){return}
-                            if !poll.context.session_matches(generation,&active){continue}
-                            match result {
-                                Ok(Some(request))=>poll.discover(request),Ok(None)=>{},
-                                Err(error)=>tracing::warn!(error=%error.display_diagnostic(),"Agent approval notification refresh failed"),
-                            }
-                        }
-                    }
-                    if poll.pending.get().is_none()&&now>=next_fallback&&fallback_poll_environment_ready()&&approval_fallback_allowed(poll.context.server_description.get().as_ref()) {
+                    if poll.pending.get().is_none()&&notifications.is_empty()&&now>=next_fallback&&fallback_poll_environment_ready()&&approval_fallback_allowed(poll.context.server_description.get().as_ref()) {
                         let result=fetch_pending_agent_runtime_approval(&base,token,poll.handled.get()).await;
                         if owner.upgrade().is_none(){return}
                         if !poll.context.session_matches(generation,&active){continue}
@@ -430,12 +433,100 @@ pub fn agent_runtime_approval_prompt(scope: &Scope, context: Rc<InksonContext>) 
             crate::runtime_helpers::sleep_for(Duration::from_millis(100)).await;
         }
     });
+    let list_context = context.clone();
+    let notices = scope.bond(move || {
+        let notices = list_context
+            .snapshot()
+            .notification_projection
+            .iter()
+            .filter_map(agent_runtime_approval_notification)
+            .collect::<Vec<_>>();
+        let names = agents
+            .get()
+            .into_iter()
+            .map(|row| {
+                (
+                    row.agent.agent_id,
+                    row.agent.display_name.unwrap_or(row.agent.slug),
+                )
+            })
+            .collect::<std::collections::BTreeMap<_, _>>();
+        (notices, names)
+    });
+    let review = state.clone();
+    let list = crate::presentation::widgets::reactive_distinct(
+        notices,
+        move |scope, (mut notices, names)| {
+            if notices.is_empty() {
+                return crate::presentation::widgets::empty();
+            }
+            notices.sort_by_key(|n| n.agent_id.to_string());
+            let mut rows = vec![heading(
+                3,
+                "notice-heading",
+                review.context.translated(scope, "attention.approvals"),
+            )];
+            let mut group = None;
+            for notice in notices {
+                if group.as_ref() != Some(&notice.agent_id) {
+                    rows.push(heading(
+                        4,
+                        "notice-agent",
+                        names
+                            .get(&notice.agent_id)
+                            .cloned()
+                            .unwrap_or_else(|| short_protocol_id(notice.agent_id.as_str())),
+                    ));
+                    group = Some(notice.agent_id.clone());
+                }
+                let controller = review.clone();
+                let name = notice.approval_request_id.to_string();
+                rows.push(Box::new(
+                    sapid::button()
+                        .unstyled()
+                        .class("btn notice-source agent-approval-request")
+                        .label(name)
+                        .on_press(move || {
+                            let state = controller.clone();
+                            let active = state.context.active_account.get_untracked();
+                            let generation = state.context.session_generation.get_untracked();
+                            let base = state.context.base_url.get_untracked();
+                            let token = state.context.token.get_untracked();
+                            let notice = notice.clone();
+                            if let Some(owner) = state.owner.upgrade() {
+                                let _ = owner.spawn(async move {
+                                    let result =
+                                        fetch_agent_runtime_approval(&base, token, notice).await;
+                                    if !state.context.session_matches(generation, &active)
+                                        || !state.pending.is_alive()
+                                    {
+                                        return;
+                                    }
+                                    match result {
+                                        Ok(Some(request)) => state.discover(request),
+                                        Ok(None) => try_set_state(
+                                            state.status,
+                                            state.context.tr("attention.closed"),
+                                        ),
+                                        Err(error) => {
+                                            try_set_state(state.status, error.display_diagnostic())
+                                        }
+                                    }
+                                });
+                            }
+                        }),
+                ) as View);
+            }
+            rows.push(paragraph("muted", review.status));
+            stack("navigation-notices agent-approval-list", rows)
+        },
+    );
     let source = scope.bond({
         let state = state.clone();
         let context = context.clone();
         move || (state.pending.get(), context.locale.get())
     });
-    reactive(source, move |scope, (request, _)| {
+    let dialog = reactive(source, move |scope, (request, _)| {
         let Some(request) = request else {
             return Box::new(widget(|_| Ok(())));
         };
@@ -665,10 +756,11 @@ pub fn agent_runtime_approval_prompt(scope: &Scope, context: Rc<InksonContext>) 
                         .unwrap_or_else(|| Box::new(widget(|_| Ok(()))))
                 }),
         )
-    })
+    });
+    stack("agent-approval-section", vec![list, dialog])
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct AgentRuntimeApprovalNotification {
     notification_id: NotificationId,
     approval_request_id: OpaqueLocalId,
@@ -678,6 +770,12 @@ struct AgentRuntimeApprovalNotification {
 fn agent_runtime_approval_notification(
     value: &crate::state::StoredNotification,
 ) -> Option<AgentRuntimeApprovalNotification> {
+    if value
+        .approval_expires_at()
+        .is_some_and(|expiry| expiry <= chrono::Utc::now())
+    {
+        return None;
+    }
     let (notification_identity, data) = value.agent_runtime_approval()?;
     let arkret_sdk::NotificationIdentity::AgentApproval(notification_id) = notification_identity
     else {

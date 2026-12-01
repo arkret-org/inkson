@@ -892,6 +892,8 @@ pub(crate) struct CurrentTargetPage {
 /// Host-only frozen read. Holding the existing publication lease keeps row
 /// versions and progress at this generation until the host finishes reading.
 pub(crate) struct CurrentRealmRead {
+    pub(crate) realm_stream_position: Option<u64>,
+    pub(crate) since_join_floor: Option<u64>,
     pub(crate) generation: u64,
     pub(crate) complete: bool,
     pub(crate) entries: Vec<CurrentState>,
@@ -2204,7 +2206,30 @@ impl CurrentIndex {
                 break;
             }
         }
+        // Use the recipient's signed floor, not the Device's MLS Add or the
+        // object's creation timestamp. An older snapshot cannot override a
+        // later change to the Realm's disclosure policy.
+        let since_join_floor = progress.signed_snapshot.as_ref()
+            .and_then(|cut| cut.search_floor.as_ref())
+            .filter(|floor| complete && floor.history_access == arkret_sdk::HistoryAccess::SinceJoin)
+            .and_then(|floor| floor.stream_floors.iter().find(|row| matches!(
+                &row.stream_ref, arkret_wire::CommitStreamRef::Realm { realm_id } if realm_id.as_str() == realm
+            )))
+            .map(|row| row.oldest_position)
+            .filter(|position| *position > 0 && entries.iter().any(|entry| matches!(
+                entry, CurrentState::Value { selector: CurrentSelector::RealmHistoryAccess, value, .. }
+                    if value.as_str() == Some(arkret_sdk::HistoryAccess::SinceJoin.as_str())
+            )));
+        let realm_stream_position = progress.signed_snapshot.as_ref()
+            .map(|cut| &cut.stream_heads)
+            .or_else(|| progress.baseline.as_ref().map(|baseline| &baseline.coverage.stream_heads))
+            .and_then(|heads| heads.iter().find(|head| matches!(
+                &head.stream_ref, arkret_wire::CommitStreamRef::Realm { realm_id } if realm_id.as_str() == realm
+            )))
+            .map(|head| head.stream_position);
         Ok(CurrentRealmRead {
+            realm_stream_position,
+            since_join_floor,
             generation,
             complete,
             entries,

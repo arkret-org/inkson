@@ -18,12 +18,12 @@
 .content-block-markdown h1 { font-size: 18px; margin: 6px 0 4px; }
 .content-block-markdown h2 { font-size: 16px; margin: 6px 0 4px; }
 .content-block-markdown h3 { font-size: 14px; margin: 6px 0 4px; font-weight: 600; }
-.content-block-markdown p { margin: 4px 0; }
+.content-block-markdown :is(p, .content-html-p) { margin: 4px 0; }
 .content-block-markdown ul, .content-block-markdown ol { padding-left: 20px; margin: 4px 0; }
 .content-block-markdown li { margin-bottom: 2px; }
-.content-block-markdown code { background: var(--surface-2); padding: 1px 4px; border-radius: 3px; font-size: 12px; }
-.content-block-markdown pre { background: var(--proto-bg); color: var(--proto-fg); padding: 10px 12px; border-radius: var(--radius); font-size: 12px; overflow-x: auto; }
-.content-block-markdown pre code { background: transparent; padding: 0; color: inherit; }
+.content-block-markdown :is(code, .content-html-code) { background: var(--surface-2); padding: 1px 4px; border-radius: 3px; font-size: 12px; }
+.content-block-markdown :is(pre, .content-html-pre) { background: var(--proto-bg); color: var(--proto-fg); padding: 10px 12px; border-radius: var(--radius); font-size: 12px; overflow-x: auto; }
+.content-block-markdown :is(pre, .content-html-pre) :is(code, .content-html-code) { background: transparent; padding: 0; color: inherit; }
 .content-block-markdown blockquote { border-left: 3px solid var(--accent); padding: 4px 12px; margin: 6px 0; color: var(--text-2); background: var(--surface-2); border-radius: 0 6px 6px 0; }
 /* Links — the global `a { color: inherit; text-decoration: none }` reset
    (tokens-reset-i18n.css) would otherwise render markdown links as plain

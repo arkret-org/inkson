@@ -46,7 +46,7 @@ use crate::presentation::widgets::reactive_distinct;
 use crate::presentation::{InksonContext, SharedStateStore, View};
 use crate::routes::Route;
 use crate::transport::auth::{with_authed_sdk_client, with_event_submitter};
-use crate::views::helpers::{actor_display_label, short_protocol_id};
+use crate::views::helpers::short_protocol_id;
 
 /// Resolve the relative expiry picker choice into a typed UTC `clears_at`
 /// (profiles-presence.md §3.6). `never` (and anything unrecognized) means no
@@ -752,6 +752,44 @@ pub(crate) fn page_with_header(
                                 nav_filter,
                                 vec![],
                             ),
+                            {
+                                let ctx = context.clone();
+                                let actions = scope.bond(move ||(crate::navigation_notifications::settings_actions(&ctx),crate::navigation_notifications::NavigationNotifications::current(&ctx).account_events));
+                                let ctx = context.clone();
+                                crate::presentation::widgets::reactive_distinct(
+                                    actions,
+                                    move |scope, (items, events)| {
+                                        if items.is_empty() && events.is_empty() {
+                                            return empty();
+                                        }
+                                        let mut rows = vec![heading(
+                                            3,
+                                            "notice-heading",
+                                            ctx.translated(scope, "attention.actions"),
+                                        )];
+                                        for (label, route) in items {
+                                            let visit = ctx.clone();
+                                            rows.push(Box::new(
+                                                sapid::button()
+                                                    .unstyled()
+                                                    .class("btn notice-source")
+                                                    .label(ctx.translated(scope, label))
+                                                    .on_press(move || {
+                                                        visit.navigate(route.clone())
+                                                    }),
+                                            )
+                                                as View);
+                                        }
+                                        rows.push(crate::app::notification_activities(
+                                            scope,
+                                            ctx.clone(),
+                                            events,
+                                            false,
+                                        ));
+                                        stack("navigation-notices settings-notices", rows)
+                                    },
+                                )
+                            },
                             nav,
                         ],
                     ),

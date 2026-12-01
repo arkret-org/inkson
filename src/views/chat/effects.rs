@@ -720,9 +720,16 @@ async move {
  let _ = context.state_revision.get();
 
             let strand = selected_channel.get();
+            if !context.workspace_navigation.pane_visible(true) {return}
+            let Some(visible) = controller.viewport_message.get() else {return};
+            if let Some((route,target))=context.notification_focus.get()
+                && route==context.route.get()
+                && let Ok(message)=arkret_sdk::MessageId::new(target)
+                && let Some(root)=state_store.read(|store|crate::navigation_notifications::message_thread_root(&store.load(),&message.event_id()))
+                && visible.matches_id_or_protocol(root.as_str()) { return; }
             let plan = state_store.read(|store| super::model::automatic_read_receipt_plan(
                 store,
-                &controller.messages.get(),
+                std::slice::from_ref(&visible),
                 &realm,
                 &strand,
                 latest_read_cursor.get().as_str(),
@@ -732,13 +739,11 @@ async move {
             };
             let top_event = plan.event_id;
             event_sink.emit(ChatProjectionEvent::ReadCursor(top_event.clone()));
-            let ordinary_direct_chat = state_store.read(|value| value.direct_conversation_peer(&realm))
-                .is_some()
-                && controller.channels.get().iter().any(|channel| {
+            let ordinary_chat = plan.scope.is_some() && controller.channels.get().iter().any(|channel| {
                     channel.strand_id == strand
                         && !channel.is_private_sidecar
                 });
-            if ordinary_direct_chat {
+            if ordinary_chat {
                 let marker = state_store.read(|value| value.build_read_cursor_candidate(
                     authority_for_receipt.principal_id.to_string(),
                     device.to_string(),
@@ -746,7 +751,11 @@ async move {
                     Some(strand.clone()),
                     top_event.clone(),
                 ));
-                if let Ok(marker) = marker {
+                if let Ok(mut marker) = marker {
+                    if let Some(root) = state_store.read(|store|crate::navigation_notifications::message_thread_root(&store.load(),&marker.body.position.event_id)) {
+                        marker.body.read_scope=arkret_sdk::ReadCursorScope::thread(root.as_str());
+                    }
+                    if state_store.read(|store|crate::notification_sound::cursor_covers(&store.load(),&realm,&top_event,&marker.body.read_scope)) {return;}
                     let base = base.clone();
                     let credential = token.get();
                     let fence = crate::transport::auth::AuthoringSessionFence::capture();

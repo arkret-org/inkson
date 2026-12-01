@@ -780,7 +780,9 @@ pub(crate) fn mention_candidate_for_participant(
     Some(crate::messaging::mentions::MentionCandidate {
         subject_account_id,
         insert_label: display_name.clone(),
-        display_name,
+        display_name: participant.display_name.clone()
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or(display_name),
         subtitle,
         is_agent: false,
         is_owned_agent: false,

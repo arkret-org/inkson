@@ -439,6 +439,7 @@ pub(crate) fn page_with_header(
                         "agent-admin-list-pane agent-admin-list",
                         vec![
                             list_header,
+                            crate::components::agent_runtime_approval_prompt(scope,context.clone(),agents),
                             filters,
                             stack(
                                 "agent-admin-list-content",

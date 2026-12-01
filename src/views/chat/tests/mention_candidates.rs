@@ -693,8 +693,9 @@ fn mention_candidate_without_handle_keeps_exact_account_and_marks_unresolved() {
         candidate.subject_account_id,
         participant_mention_account(&participant).unwrap()
     );
+    assert_eq!(candidate.display_name, "Bob Example");
     assert_eq!(
-        candidate.display_name,
+        candidate.insert_label(),
         short_principal_label(participant.principal_id.as_str())
     );
     assert_eq!(

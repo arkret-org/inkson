@@ -148,9 +148,10 @@
   display: grid;
   justify-items: center;
   gap: 14px;
-  padding: 20px 0;
+  padding-block: 20px;
   text-align: center;
 }
+.onboarding-centered > .btn { justify-self: center; }
 .onboarding-finish-mark {
   display: grid;
   place-items: center;

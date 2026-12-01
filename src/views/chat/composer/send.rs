@@ -73,7 +73,7 @@ pub(super) fn plaintext(
             let authority_for_sidecar = plaintext_sidecar_authority.clone();
             let did_for_sidecar = plaintext_sidecar_did.clone();
             let device_id_for_sidecar = sidecar_device_id.clone();
-            let body = chat_draft.get().trim().to_owned();
+            let body = chat_markdown_source(chat_draft.get());
             if body.is_empty() && controller.attachments.get_untracked().is_empty() {
                 return;
             }
@@ -325,7 +325,7 @@ pub(super) fn secure(
             let authority_for_sidecar = secure_sidecar_authority.clone();
             let did_for_sidecar = secure_sidecar_did.clone();
             let device_id_for_sidecar = sidecar_device_id.clone();
-            let body = chat_draft.get().trim().to_owned();
+            let body = chat_markdown_source(chat_draft.get());
             if body.is_empty() && controller.attachments.get_untracked().is_empty() {
                 {
                     let next_value = "Type a message before secure send".to_owned();

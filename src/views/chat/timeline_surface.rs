@@ -111,6 +111,13 @@ pub(super) fn chat_timeline(
                 }
             }),
         );
+        #[cfg(target_arch = "wasm32")]
+        scope.effect(move || {
+            let end = window.get().visible_end;
+            let id = end.and_then(|end|rows.get().get(end.saturating_sub(1)).cloned());
+            if controller.viewport_message.get_untracked() != id {controller.viewport_message.revise(|v|*v=id);}
+        });
+        let _ = scope.on_cleanup(move || {let _ = controller.viewport_message.try_revise(|row| *row=None);});
         #[cfg(not(target_arch = "wasm32"))]
         let feed_id = format!("chat-feed-{}", uuid_v7());
         #[cfg(not(target_arch = "wasm32"))]
@@ -257,7 +264,7 @@ pub(super) fn chat_timeline(
                 },
             )
             .measure(132.0)
-            .overscan(12)
+            .overscan(0)
             .row_limit(120)
             .position(logical)
             .locate(move |id| rows.get_untracked().iter().position(|row| &row.id == id))
@@ -271,6 +278,8 @@ pub(super) fn chat_timeline(
                 store_position(&saved_key, top, following.get_untracked());
             })
             .inspect(move |stats| {
+                let id = stats.range.clone().next_back().filter(|_|stats.viewport.height > 0.0).and_then(|index|rows.get_untracked().get(index).cloned());
+                if controller.viewport_message.get_untracked()!=id {controller.viewport_message.revise(|v|*v=id);}
                 if total.get_untracked() != stats.total {
                     total.revise(|value| *value = stats.total);
                 }
@@ -291,7 +300,7 @@ pub(super) fn chat_timeline(
             scope.effect(move || {
                 let current = rows.get();
                 if !focus.is_empty() {
-                    if let Some(index) = current.iter().position(|row| row.id == focus) {
+                    if let Some(index) = current.iter().position(|row| row.matches_id_or_protocol(&focus)) {
                         let target = index as f64 * 132.0;
                         if logical.get_untracked() != target {
                             logical.revise(|value| *value = target);

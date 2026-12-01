@@ -67,6 +67,21 @@ pub(super) fn target(
     let visible_context = context.clone();
     let visible_props = props.clone();
     let visible_authority = account.authority.clone();
+    let focus = context.notification_focus;
+    let thread_target = scope.bond({
+        let ctx = context.clone();
+        move || {
+            let (route, target) = ctx.notification_focus.get()?;
+            if route != ctx.route.get() {
+                return None;
+            }
+            let message = arkret_sdk::MessageId::new(target).ok()?;
+            crate::navigation_notifications::message_thread_root(
+                &ctx.snapshot(),
+                &message.event_id(),
+            )
+        }
+    });
     let visible = scope.bond(move || {
         let private = private.get();
         let projections = private.current.clone().unwrap_or_default();
@@ -77,7 +92,7 @@ pub(super) fn target(
             &visible_authority,
             &strand,
         );
-        project_visible_messages(
+        let mut rows = project_visible_messages(
             &merged.get(),
             &strand,
             &visible_props.selected_realm_id,
@@ -86,7 +101,14 @@ pub(super) fn target(
                 .map(|session| session.source_strand_id.as_str()),
             &projections,
             private.current.is_ok(),
-        )
+        );
+        if let Some(root) = thread_target.get() {
+            let snapshot = visible_context.snapshot();
+            rows.retain(|row|row.matches_id_or_protocol(root.as_str()) || row.protocol_content.as_ref()
+                .is_some_and(|original|crate::navigation_notifications::message_thread_root(&snapshot,&original.source).as_ref()==Some(&root))
+                || row.reply_to.as_deref()==Some(root.as_str()));
+        }
+        rows
     });
     let send_realm = props.selected_realm_id.clone();
     let send_scope = scope.bond(move || {
@@ -300,6 +322,21 @@ pub(super) fn target(
             );
             crate::presentation::widgets::empty()
         });
+    let thread_label = context.translated(scope, "attention.full_chat");
+    let thread_navigation =
+        crate::presentation::widgets::reactive_distinct(thread_target, move |_, root| {
+            if root.is_some() {
+                Box::new(
+                    sapid::button()
+                        .unstyled()
+                        .class("btn sm thread-return")
+                        .label(thread_label)
+                        .on_press(move || focus.revise(|value| *value = None)),
+                )
+            } else {
+                crate::presentation::widgets::empty()
+            }
+        });
     let content = shell(
         scope,
         context,
@@ -316,7 +353,7 @@ pub(super) fn target(
     Box::new(
         view()
             .class("chat-target-regions")
-            .fill(vec![queries, retained_surface(scope, available, content)]),
+            .fill(vec![queries,thread_navigation, retained_surface(scope, available, content)]),
     )
 }
 
@@ -377,40 +414,10 @@ fn shell(
         )
     });
     let mut actions = Vec::new();
+    let call_picker = if !props.embedded && crate::views::call::media_route_adapter_available() {
+        super::call_entry::controls(scope, context.clone(), &props, &mut actions)
+    } else { empty() };
     if !props.embedded {
-        if crate::views::call::media_route_adapter_available() {
-            for (video, icon, key) in [
-                (false, "phone", "chat.call.voice"),
-                (true, "video", "chat.call.video"),
-            ] {
-                let context = context.clone();
-                let realm = props.selected_realm_id.clone();
-                actions.push(icon_button(
-                    icon,
-                    context.translated(scope, key),
-                    if video {
-                        "secondary icon-button chat-call-video-button"
-                    } else {
-                        "secondary icon-button chat-call-voice-button"
-                    },
-                    !realm.is_empty(),
-                    move || {
-                        context.navigate(Route::Call {
-                            call_id: String::new(),
-                            peer: context.state_store.read(|store| {
-                                store
-                                    .direct_conversation_peer(&realm)
-                                    .map(|peer| peer.contact_actor_id().to_string())
-                                    .unwrap_or_default()
-                            }),
-                            realm_id: realm.clone(),
-                            video: if video { "1" } else { "0" }.into(),
-                            incoming: "0".into(),
-                        })
-                    },
-                ));
-            }
-        }
         actions.push(watch_picker(
             scope,
             context.clone(),
@@ -654,7 +661,7 @@ fn shell(
             }
         })],
     );
-    let mut main = vec![head, outbox, pins, warning, typing];
+    let mut main = vec![head, call_picker, outbox, pins, warning, typing];
     if props.direct_mode && !props.embedded {
         let select_context = context.clone();
         let realm = props.selected_realm_id.clone();

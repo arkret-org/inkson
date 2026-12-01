@@ -77,6 +77,13 @@ pub(super) fn reconcile_kanban_operation_submission(
                     Some("submission result has no exact covering Commit".to_owned()),
                 ),
             };
+            if exact_commit && state_and_error.0 == "accepted"
+                && let Some(commit) = response.commit.as_ref()
+                && row.is_some_and(|row| raw_operation_kind_matches(&row.payload, event_kind_str::SPACE_CREATE)
+                    && row.payload.pointer("/body/object/kind").and_then(Value::as_str) == Some("list"))
+            {
+                store.record_card_display_commit(operation_id, commit);
+            }
             store.update_raw_operation_write_state(
                 operation_id,
                 state_and_error.0,

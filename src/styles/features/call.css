@@ -29,6 +29,9 @@
 .call-technical-details > .sapid-collapsible-trigger, .call-manual-targets > .sapid-collapsible-trigger, .call-member-picker > .sapid-collapsible-trigger, .call-moderation > .sapid-collapsible-trigger { padding: 8px 0; border: 0; background: none; color: var(--text-2); font: inherit; cursor: pointer; }
 .call-target-choices { display: grid; gap: 8px; max-height: 220px; overflow: auto; }
 .call-target-choice { display: flex; align-items: center; gap: 8px; }
+.chat-call-picker { display: grid; gap: 8px; justify-items: start; }
+.chat-call-selection { display: grid; gap: 8px; justify-items: start; min-inline-size: 0; }
+.chat-call-selection .call-target-choices { max-height: min(220px, 30dvh); }
 .call-target-hint { max-width: 65ch; }
 
 .call-active-panel {

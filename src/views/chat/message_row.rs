@@ -275,7 +275,7 @@ fn row_surface(
         if pinned {
             class.push_str(" is-pinned");
         }
-        if !context.focus_message_id.is_empty() && context.focus_message_id == message.id {
+        if !context.focus_message_id.is_empty() && message.matches_id_or_protocol(&context.focus_message_id) {
             class.push_str(" is-highlighted chat-highlighted-message");
         }
         if private {

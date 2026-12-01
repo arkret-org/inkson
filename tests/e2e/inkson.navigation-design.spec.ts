@@ -31,6 +31,9 @@ test('Settings sections use the detail pane width and notification switches refl
   const destinations = await links.evaluateAll(items => items.map(item => item.getAttribute('href')!));
   expect(destinations).toContain('/settings/blocklist');
   const column = page.locator('.settings-content-column');
+  await page.getByRole('button', { name: 'Collapse list', exact: true }).click();
+  await expect(column).toHaveCSS('padding', '12px 16px');
+  await page.getByRole('button', { name: 'Expand list', exact: true }).click();
   // Pairing and MIMI have detail pages reachable outside the settings menu.
   for (const href of [...destinations, '/settings/devices/pair', '/settings/mimi']) {
     if (destinations.includes(href)) {
@@ -40,6 +43,7 @@ test('Settings sections use the detail pane width and notification switches refl
     }
     await expect(page).toHaveURL(new RegExp(href + '$'));
     await expect(column).toBeVisible();
+    await expect(column).toHaveCSS('padding', '12px 16px');
     const widths = await column.evaluate(el => {
       const css = getComputedStyle(el);
       const width = el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
@@ -52,9 +56,10 @@ test('Settings sections use the detail pane width and notification switches refl
   await page.locator('.settings-nav-list [href="/settings/notifications"]').click();
   const cards = page.locator('.settings-notification-kinds > .metric');
   await expect(cards).toHaveCount(4);
-  for (const [width, columns] of [[1500, 2], [1100, 2], [980, 1], [390, 1], [320, 1]]) {
+  for (const [width, columns] of [[1500, 2], [1100, 2], [980, 2], [900, 1], [390, 1], [320, 1]]) {
     await page.setViewportSize({ width, height: 780 });
     await expect(cards.first()).toBeVisible();
+    await expect(column).toHaveCSS('padding', width <= 1000 ? '10px 12px' : '12px 16px');
     const boxes = await cards.evaluateAll(items => items.map(item => {
       const rect = item.getBoundingClientRect();
       return { x: rect.x, right: rect.right, y: rect.y, overflow: item.scrollWidth - item.clientWidth };
@@ -322,6 +327,8 @@ test('completed identity setup survives reload and explains the separate recover
   await expect(help).toHaveCSS('height', '28px');
   const card = panel.locator('.onboarding-card');
   const cardBox = (await card.boundingBox())!;
+  const continueBox = (await card.getByRole('button', { name: 'Continue', exact: true }).boundingBox())!;
+  expect(Math.abs(continueBox.x + continueBox.width / 2 - cardBox.x - cardBox.width / 2)).toBeLessThanOrEqual(1);
   const helpBox = (await help.boundingBox())!;
   expect(helpBox.x).toBeGreaterThan(cardBox.x + cardBox.width / 2);
   expect(helpBox.y).toBeLessThan(cardBox.y + 40);
@@ -345,6 +352,7 @@ test('completed identity setup survives reload and explains the separate recover
   await expect(guide).toBeHidden();
   await page.setViewportSize({ width: 390, height: 850 });
   await help.click();
+  await expect(guide).toBeVisible();
   const guideBox = (await guide.boundingBox())!;
   expect(guideBox.x).toBeGreaterThanOrEqual(0);
   expect(guideBox.x + guideBox.width).toBeLessThanOrEqual(390);

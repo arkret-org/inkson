@@ -1,7 +1,11 @@
 //! Sidebar projections and bounded commands over the real account runtime.
 #[cfg(test)]
 mod button_admission_tests;
+pub(super) mod notifications;
 mod realm_contents;
+pub(crate) use notifications::InvitationStatus;
+
+use crate::navigation_notifications::NavigationNotifications;
 pub(super) mod realm_expansion;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -509,8 +513,14 @@ fn refresh_sidebar_row_perms(
             && request.get_untracked() == serial
             && context.session_matches(generation, &account)
         {
-            perms_cache
-                .revise(|cache| cache.insert(realm_id, SidebarRowRealmPerms { can_add_member }));
+            perms_cache.revise(|cache| {
+                cache.insert(
+                    realm_id,
+                    SidebarRowRealmPerms {
+                        can_add_member,
+                    },
+                )
+            });
         }
     }) {
         scope.report_error(error);
@@ -744,6 +754,10 @@ pub(super) fn sidebar(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
             }),
     ) as View;
     let mut links = vec![brand];
+    let inbox = scope.bond({
+        let context = context.clone();
+        move || NavigationNotifications::current(&context)
+    });
     for (target, label, icon, section) in [
         (Route::RealmsManage, "nav.realms", "grid-2x2", "realms"),
         (
@@ -812,6 +826,9 @@ pub(super) fn sidebar(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
                     return target.clone();
                 }
                 context.state_revision.get();
+                if !inbox.get().badge("realms", 0).is_empty() {
+                    return Route::RealmsManage;
+                }
                 navigation_model(&context, &Route::RealmsManage, "")
                     .filtered_realm_tree
                     .into_iter()
@@ -824,11 +841,30 @@ pub(super) fn sidebar(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
         let rail_context = context.clone();
         let realm_query = ui.realm_query;
         let name = context.translated(scope, label);
+        let settings_context = context.clone();
+        let badge = scope.bond(move || inbox.get().badge(section, if section == "settings" {
+            crate::navigation_notifications::settings_actions(&settings_context).len()
+        } else {0}));
+        let accessible_context = context.clone();
+        let accessible = scope.bond(move || {
+            let model = inbox.get();
+            let label = name.get();
+            if badge.get().is_empty() {return label}
+            let details = match section {
+                "realms" => format!("{} {} · {} {}", model.invites.len(),accessible_context.tr("attention.invites"),model.realms.len(),accessible_context.tr("attention.unread_realms")),
+                "private-chats" => format!("{} {}",model.chats.len(),accessible_context.tr("attention.unread_chats")),
+                "contacts" => format!("{} {}",model.contacts,accessible_context.tr("attention.requests")),
+                "agents" => format!("{} {}",model.approvals,accessible_context.tr("attention.approvals")),
+                _ if badge.get()=="•" => accessible_context.tr("attention.unread"),
+                _ => format!("{} {}",badge.get(),accessible_context.tr("attention.actions")),
+            };
+            format!("{label} · {details}")
+        });
         links.push(Box::new(
             internal_link()
                 .target(scope.bond(move || destination.get().to_string()))
                 .class(class)
-                .name(name)
+                .name(accessible)
                 .semantics(scope.bond(move || {
                     Some(Box::new(Semantics {
                         current: class
@@ -840,7 +876,8 @@ pub(super) fn sidebar(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
                 }))
                 .fill(glory::ui::group().fill((
                     crate::components::icons::rail_icon(icon),
-                    text().class("rail-label").content(name),
+                    reactive_distinct(badge, |_, value| if value.is_empty() { empty() } else { paragraph("rail-notification-badge", value) }),
+                    text().class("rail-label").content(accessible),
                 )))
                 .on(EventKind::Activate, move |_| {
                     let target = destination.get_untracked();
@@ -851,6 +888,10 @@ pub(super) fn sidebar(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
                         open_sidebar_realm(&rail_context, realm_id);
                     } else {
                         rail_context.navigate(target);
+                        if !badge.get_untracked().is_empty() {
+                            rail_context.workspace_navigation.list_expanded.revise(|value| *value = true);
+                            rail_context.workspace_navigation.show_list();
+                        }
                     }
                 }),
         ) as View);
@@ -1021,7 +1062,9 @@ pub(super) fn workspace_list(
                         value,
                         vec![toolbar_action],
                     ),
-                    block("workspace-list-rows", vec![rows, paging]),
+                    block("workspace-list-rows", vec![
+                        if direct {empty()} else {notifications::realm_notices(scope,context.clone())},
+                        rows, paging]),
                 ],
             ),
         )
@@ -1076,6 +1119,9 @@ fn realm_rows(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> 
             context.state_revision.get();
             let route = context.route.get();
             let model = navigation_model(&context, &route, &ui.realm_query.get());
+            let activity = NavigationNotifications::current(&context).realms;
+            let unlisted=activity.iter().filter(|(id,_)| !context.realm_tree_nodes.get_untracked().iter().any(|node| &node.id==*id))
+                .map(|(id,items)|(id.clone(),items.clone())).collect::<Vec<_>>();
             let items = context.state_store.read(|store| {
                 let remarks = store.realm_remarks();
                 let security = store.realm_security_states();
@@ -1088,7 +1134,8 @@ fn realm_rows(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> 
                             .get(item.node.projection_realm_id())
                             .copied()
                             .flatten();
-                        (item, remark, encrypted)
+                        let notices = if item.node.kind == crate::models::RealmTreeNodeKind::Realm {activity.get(&item.node.id).cloned().unwrap_or_default()} else {Vec::new()};
+                        (item, remark, encrypted, notices)
                     })
                     .collect::<Vec<_>>()
             });
@@ -1097,7 +1144,7 @@ fn realm_rows(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> 
                 model.collaboration_nodes.is_empty(),
                 items,
                 context.locale.get(),
-                super::route_uses_realm_context(&route),
+                super::route_uses_realm_context(&route),unlisted,
             )
         }
     });
@@ -1132,9 +1179,9 @@ fn realm_rows(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> 
         }
     });
     reactive_distinct(source, move |scope, projection| {
-        let (active_realm_id, tree_empty, items, ..) = projection;
+        let (active_realm_id, tree_empty, items, _, _,unlisted) = projection;
         let mut rows = Vec::new();
-        for (item, remark, encrypted) in items {
+        for (item, remark, encrypted, notices) in items {
             let node = item.node;
             let id = node.id.clone();
             let target = node.projection_realm_id().to_owned();
@@ -1176,27 +1223,13 @@ fn realm_rows(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> 
                 ));
             }
             let mut content = if node.kind == crate::models::RealmTreeNodeKind::Realm {
-                vec![block(
-                    "realm-sidebar-title",
-                    vec![
-                        paragraph("truncate realm-sidebar-name", label.clone()),
-                        crate::components::realm_security_indicator(
-                            scope,
-                            context.clone(),
-                            encrypted,
-                            true,
-                            &id,
-                        ),
-                    ],
-                )]
+                vec![block("realm-sidebar-title", vec![
+                    paragraph("truncate realm-sidebar-name", label.clone()),
+                    crate::components::realm_security_indicator(scope, context.clone(), encrypted, true, &id),
+                ])]
             } else {
-                vec![
-                    block(
-                        "sidebar-nav-icon",
-                        vec![crate::components::ui_icon("folder")],
-                    ),
-                    paragraph("grow truncate", label.clone()),
-                ]
+                vec![block("sidebar-nav-icon", vec![crate::components::ui_icon("folder")]),
+                    paragraph("grow truncate", label.clone())]
             };
             content.extend(badges);
             let description = if node.kind == crate::models::RealmTreeNodeKind::Realm {
@@ -1395,12 +1428,8 @@ fn realm_rows(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> 
                 let realm = target.clone();
                 // Navigation is available to Realm members independently of
                 // the capability to author a Realm profile update.
-                actions.push(menu_link(
-                    scope,
-                    Route::RealmAdmin { realm_id: realm },
-                    "realm.settings",
-                    "settings",
-                ));
+                actions.push(menu_link(scope, Route::RealmAdmin { realm_id: realm },
+                    "realm.settings", "settings"));
                 if realm_node.kind == crate::models::RealmTreeNodeKind::Realm {
                     let pending = pending_leave;
                     let id = target.clone();
@@ -1510,6 +1539,9 @@ fn realm_rows(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> 
                     ))
                     .fill(row_controls),
             ) as View];
+            if !notices.is_empty() {
+                realm_rows.push(notifications::activities(scope,context.clone(),notices,false));
+            }
             if node.kind == crate::models::RealmTreeNodeKind::Realm {
                 let context = context.clone();
                 realm_rows.push(reactive_distinct(expanded, move |scope, open| {
@@ -1521,6 +1553,9 @@ fn realm_rows(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> 
                 }));
             }
             rows.push(block("sidebar-realm-group", realm_rows));
+        }
+        for (realm,notices) in unlisted {
+            rows.push(stack("sidebar-realm-group",vec![paragraph("notice-title",short_protocol_id(&realm)),notifications::activities(scope,context.clone(),notices,false)]));
         }
         if rows.is_empty() {
             rows.push(block(

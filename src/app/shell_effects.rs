@@ -33,9 +33,15 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
     let identity_context = context.clone();
     let revision = context.state_revision;
     let invite_realm = ui.invite_realm;
+    let operations = context.invite_operations;
+    let focus = context.notification_focus;
+    let source = context.notification_source;
     scope.effect(move || {
         let _ = session_generation.get();
         let _ = active_account.get();
+        operations.revise(|value| value.clear());
+        focus.revise(|value| *value = None);
+        source.revise(|value|*value=None);
         invite_realm.revise(|value| *value = None);
     });
     // Recheck failed bootstrap probes independently of session refresh. A
@@ -79,6 +85,34 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
                 });
             }
             #[allow(unreachable_code)]
+            Ok(())
+        }
+    });
+
+    let expiry_context = context.clone();
+    resource(scope, move || {
+        let snapshot = expiry_context.snapshot();
+        let now = chrono::Utc::now();
+        let next = snapshot
+            .invite_credentials
+            .values()
+            .filter_map(|entry| entry.expires_at)
+            .chain(
+                snapshot
+                    .notification_projection
+                    .iter()
+                    .filter_map(|item| item.approval_expires_at()),
+            )
+            .filter(|expiry| *expiry > now)
+            .min();
+        async move {
+            if let Some(delay) = next.and_then(|expiry| (expiry - now).to_std().ok()) {
+                crate::runtime_helpers::sleep_for(
+                    delay.min(std::time::Duration::from_secs(86_400)),
+                )
+                .await;
+                revision.revise(|value| *value = value.wrapping_add(1));
+            }
             Ok(())
         }
     });

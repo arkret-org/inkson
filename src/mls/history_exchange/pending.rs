@@ -42,6 +42,7 @@ mod tests {
         let hpke = arkret_crypto::hpke::generate_x25519_keypair().unwrap();
         let at = arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now());
         let request = HistoryRequest {
+            current_list_space_ids: None,
             recipient: grant.recipient.clone(),
             recipient_hpke_key_base64url: arkret_sdk::canonical::base64url_encode(
                 hpke.public_key(),

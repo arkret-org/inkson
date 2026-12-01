@@ -1047,7 +1047,7 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, draft: super::Setu
                                             draft.realm_alias.revise(|value| value.clear());
                                             draft.realm_discoverability.revise(|value| *value = "listed".into());
                                             draft.realm_policy_join_rule.revise(|value| *value = "invite".into());
-                                            draft.realm_policy_history_access.revise(|value| *value = "since_join".into());
+                                            draft.realm_policy_history_access.revise(|value| *value = super::DEFAULT_REALM_HISTORY_ACCESS.into());
                                             draft.realm_mls_activation.revise(|value| *value = "after_create".into());
                                             draft.realm_security_class.revise(|value| *value = "standard".into());
                                             draft.realm_federation_policy.revise(|value| *value = "restricted".into());

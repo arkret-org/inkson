@@ -48,6 +48,11 @@ test("Chat receipt settings inherit Realm preferences and reset only the current
     expect((await committed).status()).toBe(200);
   };
   await gotoAndDismissRecovery(page, "/settings/privacy");
+  const settings = page.locator(".settings-content-column");
+  await expect(settings.getByText("Realm remarks", { exact: true })).toBeVisible();
+  for (const title of ["Contact petnames", "Handle"]) {
+    await expect(settings.getByText(title, { exact: true })).toHaveCount(0);
+  }
   await expect(byClass(page, "read-receipts-default-toggle").getByRole("switch")).toBeChecked();
   await byClass(page, "read-receipt-realm-select").click();
   await page.getByRole("option", { name: /^Arkret Demo Realm ·/ }).click();

@@ -55,11 +55,14 @@ pub(crate) fn current_title(
     account: &arkret_sdk::AccountId,
     device: &arkret_sdk::DeviceId,
 ) -> Option<String> {
-    current_metadata(store, realm, id, account, device)?
-        .get("title")?
-        .as_str()
-        .filter(|title| !title.trim().is_empty())
-        .map(str::to_owned)
+    current_metadata(store, realm, id, account, device)
+        .and_then(|metadata| metadata.get("title")?.as_str()
+            .filter(|title| !title.trim().is_empty()).map(str::to_owned))
+        .or_else(|| {
+            id.starts_with("ak:space:").then(||
+                crate::mls::history_exchange::cached_list_title(store, realm, id, account, device)
+            ).flatten()
+        })
 }
 
 /// Navigation may read another Realm's durable current without installing it

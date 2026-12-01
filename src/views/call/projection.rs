@@ -144,7 +144,7 @@ pub(super) fn call_account_name(
         .filter(|name| !name.trim().is_empty())
 }
 
-pub(super) fn call_member_choices(
+pub(crate) fn call_member_choices(
     store: &crate::state::LocalStateStore,
     realm: &str,
     own: Option<&arkret_sdk::AccountId>,

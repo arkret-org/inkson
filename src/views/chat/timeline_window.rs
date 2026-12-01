@@ -5,6 +5,7 @@ use super::*;
 #[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize)]
 pub(super) struct TimelineWindow {
     pub generation: u64,
+    pub visible_end: Option<usize>,
     pub start: usize,
     pub end: usize,
     pub top: f64,
@@ -19,6 +20,7 @@ impl TimelineWindow {
         );
         Self {
             generation: 0,
+            visible_end: None,
             start,
             end: (start + 32).min(count),
             top: start as f64 * 132.0,
@@ -27,6 +29,7 @@ impl TimelineWindow {
     }
     pub fn valid_for(&self, generation: u64, count: usize) -> bool {
         self.generation == generation
+            && self.visible_end.is_none_or(|end| self.start < end && end <= self.end)
             && self.start <= self.end
             && self.end <= count
             && self.end - self.start <= 120
@@ -49,7 +52,7 @@ pub(super) fn virtual_timeline(
     let initial = rows.get_untracked();
     let window = scope.cage(TimelineWindow::initial(
         initial.len(),
-        initial.iter().position(|row| row.id == focus),
+        initial.iter().position(|row| row.matches_id_or_protocol(&focus)),
     ));
     #[cfg(target_arch = "wasm32")]
     browser::install(
@@ -117,11 +120,6 @@ mod browser {
         window: Cage<TimelineWindow>,
         save_position: Rc<dyn Fn(f64, bool)>,
     ) {
-        let focus = if focus.is_empty() {
-            focus
-        } else {
-            message_row::presentation_key(&focus)
-        };
         let bridge: Rc<RefCell<Option<Bridge>>> = Rc::new(RefCell::new(None));
         let generation = Rc::new(Cell::new(0_u64));
         let observed_bridge = bridge.clone();
@@ -130,7 +128,8 @@ mod browser {
         scope.effect(move || {
             let next=observed_generation.get().wrapping_add(1);observed_generation.set(next);
             let rows=rows.get();
-            if let Some(bridge)=observed_bridge.borrow().as_ref(){bridge.update(&json!({"generation":next,"focus":observed_focus,"keys":rows.iter().map(|row|message_row::presentation_key(&row.id)).collect::<Vec<_>>()}));}
+            let target=rows.iter().find(|row|row.matches_id_or_protocol(&observed_focus)).map(|row|message_row::presentation_key(&row.id));
+            if let Some(bridge)=observed_bridge.borrow().as_ref(){bridge.update(&json!({"generation":next,"focus":target,"keys":rows.iter().map(|row|message_row::presentation_key(&row.id)).collect::<Vec<_>>()}));}
         });
         let retired = bridge.clone();
         scope
@@ -160,6 +159,7 @@ mod browser {
                     Ok(controller) if !controller.is_undefined() && !controller.is_null() => {
                         let next=Bridge{controller,_publish:publish,_position:position};
                         let rows=rows.get_untracked();
+                        let focus=rows.iter().find(|row|row.matches_id_or_protocol(&focus)).map(|row|message_row::presentation_key(&row.id));
                         next.update(&json!({"generation":generation.get(),"focus":focus,"keys":rows.iter().map(|row|message_row::presentation_key(&row.id)).collect::<Vec<_>>()}));
                         *bridge.borrow_mut()=Some(next);return;
                     }

@@ -64,7 +64,7 @@ test('bridge settles after scrolling ten thousand rows, tracks follow intent, an
   const list = { style: {height: '0px'}, querySelectorAll: () => nodes,
     getBoundingClientRect: () => ({top: prefix - feed.scrollTop}) };
   const feed = {isConnected: true, clientHeight: 800, scrollTop: 0, listeners: new Map(),
-    querySelector: () => list, getBoundingClientRect: () => ({top: 0}),
+    querySelector: () => list, getBoundingClientRect: () => ({top: 0, bottom: 800, height: 800, width: 640}),
     get scrollHeight() { return prefix + parseFloat(list.style.height); },
     addEventListener(name, fn) { this.listeners.set(name, fn); },
     removeEventListener(name) { this.listeners.delete(name); } };
@@ -74,7 +74,11 @@ test('bridge settles after scrolling ten thousand rows, tracks follow intent, an
     unobserve(target) {this.targets.delete(target);}
     disconnect() {this.targets.clear(); this.disconnected = true;}
   }
-  const context = {module: {exports: {}}, document: {getElementById: () => feed},
+  const document = {hidden: false, listeners: new Map(), getElementById: () => feed,
+    addEventListener(name, fn) { this.listeners.set(name, fn); },
+    removeEventListener(name) { this.listeners.delete(name); },
+  };
+  const context = {module: {exports: {}}, document,
     ResizeObserver: Observer, MutationObserver: Observer,
     requestAnimationFrame(fn) { const id = ++nextFrame; frames.set(id, fn); return id; },
     cancelAnimationFrame(id) { frames.delete(id); },
@@ -86,7 +90,10 @@ test('bridge settles after scrolling ten thousand rows, tracks follow intent, an
         assert.ok(value.end - value.start <= 120);
         nodes = Array.from({length: value.end - value.start}, (_, i) => ({
           id: `chat-message-row-${value.start+i}`,
-          getBoundingClientRect: () => ({height: 120}),
+          getBoundingClientRect: () => {
+            const top = prefix + (value.start + i) * 132 - feed.scrollTop;
+            return {height: 120, top, bottom: top + 120};
+          },
         }));
         deliver({ack: true});
         observers[1].callback();
@@ -114,6 +121,16 @@ test('bridge settles after scrolling ten thousand rows, tracks follow intent, an
   assert.equal(savedPositions.at(-1).followed, false);
   await settle();
   assert.ok(sent.at(-1).start <= 5000 && sent.at(-1).end > 5000);
+  assert.equal(sent.at(-1).visible_end, 5007);
+  assert.ok(sent.at(-1).visible_end < sent.at(-1).end, 'overscan must not advance a read cursor');
+  document.hidden = true;
+  document.listeners.get('visibilitychange')();
+  await settle();
+  assert.equal(sent.at(-1).visible_end, null);
+  document.hidden = false;
+  document.listeners.get('visibilitychange')();
+  await settle();
+  assert.equal(sent.at(-1).visible_end, 5007);
   const readerTop = feed.scrollTop;
   prefix += 1000;
   observers[1].callback();
@@ -134,5 +151,6 @@ test('bridge settles after scrolling ten thousand rows, tracks follow intent, an
   await settle();
   assert.ok(observers.every(observer => observer.disconnected && observer.targets.size === 0));
   assert.equal(feed.listeners.size, 0);
+  assert.equal(document.listeners.size, 0);
   assert.equal(frames.size, 0);
 });

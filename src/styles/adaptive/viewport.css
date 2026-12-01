@@ -274,7 +274,6 @@
   .realm-body:has(> .kanban-panel) {
     overflow-y: auto;
     overflow-x: hidden;
-    padding: 12px;
   }
 
   .realm-body > .kanban-panel {
@@ -290,7 +289,6 @@
     max-width: 100%;
     overflow-x: auto;
     overscroll-behavior-x: contain;
-    padding-bottom: 12px;
   }
 
   .board-column {
@@ -305,17 +303,17 @@
   .discussion-shell:not(.embedded),
   .discussion-shell.right-collapsed:not(.embedded) {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(260px, 52dvh) auto auto;
-    height: auto;
+    grid-template-rows: minmax(0, 1fr) auto;
+    height: 100%;
     min-height: 0;
     overflow: visible;
     padding: 0;
   }
 
-  .discussion-main-panel {
+  .discussion-shell:not(.embedded) .discussion-main-panel {
     grid-column: 1;
     grid-row: 1;
-    min-height: 260px;
+    min-height: 0;
   }
 
   .discussion-details-panel,

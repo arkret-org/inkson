@@ -5,6 +5,16 @@ pub(crate) fn direct_conversation_peer_id(
     realm_id: &str,
     strand_id: &str,
 ) -> String {
+    direct_conversation_actor(contacts, realm_id, strand_id)
+        .map(|actor| actor.signing_principal_id().to_string())
+        .unwrap_or_default()
+}
+
+pub(crate) fn direct_conversation_actor(
+    contacts: &[crate::models::ContactView],
+    realm_id: &str,
+    strand_id: &str,
+) -> Option<arkret_sdk::ActorId> {
     let matches_route = |summary: &crate::models::DirectConversationSummary| {
         summary.state == arkret_sdk::DirectConversationSummaryState::Found
             && summary.realm_id.as_str() == realm_id
@@ -16,7 +26,7 @@ pub(crate) fn direct_conversation_peer_id(
             .as_ref()
             .is_some_and(matches_route)
         {
-            return crate::models::contact_peer_id(contact).to_string();
+            return Some(contact.peer.contact_actor_id());
         }
         if let Some(agent) = contact.contact_agent_projections.iter().find(|agent| {
             agent
@@ -24,10 +34,10 @@ pub(crate) fn direct_conversation_peer_id(
                 .as_ref()
                 .is_some_and(matches_route)
         }) {
-            return agent.actor_id.signing_principal_id().to_string();
+            return Some(agent.actor_id.clone());
         }
     }
-    String::new()
+    None
 }
 
 use std::rc::Rc;

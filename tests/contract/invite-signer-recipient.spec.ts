@@ -7,8 +7,8 @@ test.beforeAll(() => {
   invitation = inksonWire<Fixture>("mock-realm-fixture", { salt: 10, title: "Invited Realm", directed_invite: true });
 });
 
-// These tests select the exact declared recipient only. Membership and signer
-// history still require nativeReadable and the unchanged native verifier.
+// These tests check the recipient binding. The native signer fixture checks
+// the exact historical event and its disclosure to this recipient separately.
 test("directed signer fixture selects the complete invitation recipient, not its inviter", () => {
   const recipient = invitation.invite_recipient!.identity.account_id;
   expect(recipient).not.toEqual(invitation.identity.account_id);

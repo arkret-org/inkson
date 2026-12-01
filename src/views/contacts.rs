@@ -1623,6 +1623,7 @@ fn contacts_panel_with_header(
     header: crate::presentation::widgets::WorkspaceHeader,
 ) -> View {
     let reload = scope.cage(0_u64);
+    let all_requests = scope.cage(false);
     let selected = scope.cage(String::new());
     let query = scope.cage(String::new());
     let modal = scope.cage(false);
@@ -1850,7 +1851,29 @@ fn contacts_panel_with_header(
                 });
             }
             let list_agents = agents.clone();
-            let list_rows = rows.clone();
+            let outgoing: Vec<_> = rows
+                .iter()
+                .filter(|r| r.state == arkret_sdk::ContactState::PendingOutgoing)
+                .cloned()
+                .collect();
+            let list_rows: Vec<_> = rows
+                .iter()
+                .filter(|r| {
+                    !matches!(
+                        r.state,
+                        arkret_sdk::ContactState::PendingIncoming
+                            | arkret_sdk::ContactState::PendingOutgoing
+                    )
+                })
+                .cloned()
+                .collect();
+            let pending: Vec<_> = rows
+                .iter()
+                .filter(|r| r.state == arkret_sdk::ContactState::PendingIncoming)
+                .cloned()
+                .collect();
+            let regular_empty = list_rows.is_empty() && list_agents.is_empty();
+            let list_rows_empty = regular_empty && outgoing.is_empty();
             let list_context = ctx.clone();
             let filter = query;
             let list = reactive(
@@ -1866,7 +1889,7 @@ fn contacts_panel_with_header(
                     }
                 }),
                 move |scope, (current, query, ..)| {
-                    contact_list_rows(
+                    let ordinary = contact_list_rows(
                         scope,
                         list_context.clone(),
                         &list_rows,
@@ -1875,11 +1898,76 @@ fn contacts_panel_with_header(
                         &query,
                         selected,
                         filter,
+                    );
+                    if outgoing.is_empty() {
+                        return ordinary;
+                    }
+                    stack(
+                        "contact-list-groups",
+                        vec![
+                            heading(
+                                3,
+                                "notice-heading",
+                                list_context.translated(scope, "contacts.state.pending_outgoing"),
+                            ),
+                            contact_list_rows(
+                                scope,
+                                list_context.clone(),
+                                &outgoing,
+                                &[],
+                                &current,
+                                &query,
+                                selected,
+                                filter,
+                            ),
+                            if regular_empty { empty() } else { ordinary },
+                        ],
                     )
                 },
             );
             if !detail_side {
-                return list;
+                if pending.is_empty() {
+                    return list;
+                }
+                let section_context = ctx.clone();
+                let requests = crate::presentation::widgets::reactive_distinct(
+                    all_requests,
+                    move |scope, expanded| {
+                        let mut cards = vec![heading(
+                            3,
+                            "notice-heading",
+                            section_context.translated(scope, "attention.requests"),
+                        )];
+                        for row in pending
+                            .iter()
+                            .take(if expanded { pending.len() } else { 3 })
+                        {
+                            cards.push(contact_row(
+                                scope,
+                                section_context.clone(),
+                                row.clone(),
+                                false,
+                                Rc::new(move |_| reload.revise(|v| *v += 1)),
+                            ));
+                        }
+                        if !expanded && pending.len() > 3 {
+                            cards.push(action(
+                                scope,
+                                section_context.clone(),
+                                "more-contact-requests",
+                                "attention.show_all",
+                                "secondary",
+                                true,
+                                move || all_requests.revise(|v| *v = true),
+                            ));
+                        }
+                        stack("navigation-notices contact-requests", cards)
+                    },
+                );
+                return stack(
+                    "contacts-list-groups",
+                    vec![requests, if list_rows_empty { empty() } else { list }],
+                );
             }
             let detail_context = ctx.clone();
             crate::presentation::widgets::reactive_distinct(selected, move |scope, id| {
@@ -1887,6 +1975,7 @@ fn contacts_panel_with_header(
                     .iter()
                     .find(|row| row.peer.contact_actor_id().to_string() == id)
                 {
+                    Some(row) if row.state == arkret_sdk::ContactState::PendingIncoming => empty(),
                     Some(row) => contact_row(
                         scope,
                         detail_context.clone(),

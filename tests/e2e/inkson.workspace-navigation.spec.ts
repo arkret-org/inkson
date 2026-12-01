@@ -301,6 +301,12 @@ test("split panes retain bounded widths independently across pages and reloads",
   await dismissBlockingRecoveryModal(page);
   await expectWidth(344);
 
+  const listWidths = await pane.locator(".settings-sidebar-column").evaluateHandle(list => {
+    const widths = [list.getBoundingClientRect().width];
+    const observer = new ResizeObserver(() => widths.push(list.getBoundingClientRect().width));
+    observer.observe(list);
+    return { widths, observer };
+  });
   for (const [label, width] of [["Collapse list", 0], ["Expand list", 344]] as const) {
     await pane.evaluate(element => {
       element.removeAttribute("data-width-transition-ended");
@@ -315,6 +321,10 @@ test("split panes retain bounded widths independently across pages and reloads",
     await expect(pane).toHaveAttribute("data-width-transition-ended", "true");
     await expect.poll(() => pane.evaluate(node => node.getBoundingClientRect().width)).toBe(width);
   }
+  expect(await listWidths.evaluate(({ widths, observer }) => {
+    observer.disconnect();
+    return [...new Set(widths)];
+  })).toEqual([344]);
   await page.locator(".rail-realms").click();
   await expectWidth(208);
   for (const rail of [".rail-private-chats", ".rail-contacts", ".rail-agents"]) {

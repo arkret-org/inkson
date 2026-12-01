@@ -599,6 +599,14 @@ pub(crate) fn space_container_views_from_projection_and_ops(
             let Some(local_realm_id) = local.realm_id.take() else {
                 continue;
             };
+            // A refreshed inventory can arrive before the submit callback.
+            // The signed list create then already has a matching current row.
+            if local.kind == "list" && kanban_operation_is_pending(record)
+                && raw_operation_authored_create_target_id(&record.payload)
+                    .is_some_and(|id| current_ids.contains(&id) || terminal_ids.contains(&id))
+            {
+                continue;
+            }
             local.id = resolve_event_derived_target_alias(&aliases, &local.id);
             if terminal_ids.contains(&local.id) {
                 continue;
@@ -759,7 +767,7 @@ pub(crate) fn project_board_with_projection_for_actor(
         decrypt_ctx,
         self_actor_id,
         current_entries,
-        false,
+        None,
     )
 }
 
@@ -787,6 +795,34 @@ fn position_ahead_of_current(
         matches!(selector,
         arkret_wire::CurrentSelector::StrandPosition {board_space_id,strand_id} if board_space_id.as_str()==board && strand_id.as_str()==strand)
     })
+}
+
+/// Bridge the local create receipt to the first current cut covering it.
+/// A later cut may omit the list, so a historical create alone cannot restore it.
+fn local_list_receipt_ahead_of_cut(
+    record: &RawOperationRecord,
+    realm_id: &str,
+    cut_position: Option<u64>,
+) -> bool {
+    let Some(cut_position) = cut_position else {
+        return false;
+    };
+    let payload = &record.payload;
+    let holder = payload.get("local_temporary_target_ref")
+        .or_else(|| payload.get("local_target_ref"))
+        .and_then(Value::as_str);
+    let Some(marker) = payload.get("card_display_commit") else {
+        return false;
+    };
+    holder == Some(record.operation_id.as_str())
+        && record.realm_id.as_deref() == Some(realm_id)
+        && raw_operation_kind_matches(payload, event_kind_str::SPACE_CREATE)
+        && op_body(record).and_then(|body| body.pointer("/object/kind")).and_then(Value::as_str) == Some("list")
+        && raw_operation_accepted_create_target_id(payload).is_some()
+        && marker.pointer("/stream_ref/kind").and_then(Value::as_str) == Some("realm")
+        && marker.pointer("/stream_ref/realm_id").and_then(Value::as_str) == Some(realm_id)
+        && marker.pointer("/revision/stream_position").and_then(Value::as_u64)
+            .is_some_and(|position| position > cut_position)
 }
 
 pub(crate) fn space_rank_receipt_ahead_of_current(
@@ -849,8 +885,12 @@ pub(crate) fn project_board_with_current_inventory_for_actor(
     decrypt_ctx: Option<&MlsDecryptCtx<'_>>,
     self_actor_id: &str,
     current_entries: &[arkret_wire::CurrentState],
-    complete_current: bool,
+    inventory: Option<&KanbanCurrentInventory>,
 ) -> (Vec<KanbanColumn>, Vec<BoardSpaceOption>, Option<String>) {
+    let complete_current = inventory.is_some();
+    let (projected_containers, projected_strands) = inventory
+        .map(|current| (current.containers.as_slice(), current.strands.as_slice()))
+        .unwrap_or((projected_containers, projected_strands));
     let aliases = event_derived_target_aliases(ops);
     let preferred_board_id = resolve_event_derived_target_alias(&aliases, preferred_board_id);
     let mut containers = space_container_views_from_projection_and_ops(
@@ -859,14 +899,15 @@ pub(crate) fn project_board_with_current_inventory_for_actor(
         realm_id,
         current_entries,
     );
-    if complete_current {
+    if let Some(inventory) = inventory {
         let mut visible = projected_containers
             .iter()
             .map(|view| view.space_id.clone())
             .collect::<BTreeSet<_>>();
         visible.extend(
             ops.iter()
-                .filter(|record| kanban_operation_is_pending(record))
+                .filter(|record| kanban_operation_is_pending(record)
+                    || local_list_receipt_ahead_of_cut(record, realm_id, inventory.realm_stream_position))
                 .filter_map(local_space_create_from_raw_operation)
                 .map(|local| resolve_event_derived_target_alias(&aliases, &local.id)),
         );
@@ -1095,7 +1136,8 @@ pub(crate) fn install_current_card_sources(
     operations: &[RawOperationRecord],
     decrypt_ctx: Option<&MlsDecryptCtx<'_>>,
     actor: &str,
-) {
+) -> BTreeSet<String> {
+    let mut unreadable = BTreeSet::new();
     for column in columns {
         for card in &mut column.cards {
             let Ok(strand_id) = arkret_sdk::StrandId::new(card.id.clone()) else {
@@ -1136,20 +1178,19 @@ pub(crate) fn install_current_card_sources(
                 card.state = CardState::Quarantined;
                 continue;
             };
-            let opened_metadata = decrypt_ctx.and_then(|ctx| {
+            let metadata_read = decrypt_ctx.and_then(|ctx| {
                 let (account, device) = ctx.identity?;
                 let device = arkret_sdk::DeviceId::new(device.to_owned()).ok()?;
                 let envelope = strand.encrypted_metadata.as_ref()?;
-                let value = crate::identity::metadata::open_metadata(
-                    ctx.state_store,
-                    ctx.realm_id,
-                    &card.id,
-                    envelope,
-                    account,
-                    &device,
-                )?;
-                serde_json::from_value::<arkret_sdk::StrandMetadata>(value).ok()
+                let secure = crate::secure_key_store::default_secure_key_store("inkson");
+                Some(crate::identity::metadata::read_metadata_with_secure_store(
+                    ctx.state_store, ctx.realm_id, &card.id, envelope, account, &device, secure.as_ref(),
+                ))
             });
+            let missing_original = matches!(metadata_read,
+                Some(Err(crate::identity::metadata::MetadataUnavailable::MissingOriginal)));
+            let opened_metadata = metadata_read.and_then(Result::ok)
+                .and_then(|value| serde_json::from_value::<arkret_sdk::StrandMetadata>(value).ok());
             let readable = opened_metadata.is_some() || strand.encrypted_metadata.is_none();
             let metadata = opened_metadata
                 .or(strand.metadata.clone())
@@ -1248,9 +1289,13 @@ pub(crate) fn install_current_card_sources(
             complete.assignee = card.assignee.clone();
             complete.assigned_to_relations = card.assigned_to_relations.clone();
             complete.authoring_basis = Some(revision);
+            if missing_original {
+                unreadable.insert(card.id.clone());
+            }
             *card = complete;
         }
     }
+    unreadable
 }
 
 /// Decode the Strand object the Station selected as current for `strand_id`.

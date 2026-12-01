@@ -106,6 +106,36 @@ async function auditPageStates(page: Page, label: string, records: object[]) {
 test.describe('Shared responsive layout', () => {
   registerStrandsBeforeEach();
 
+  test('Board and Chat use the same compact content inset', async ({ page }) => {
+    await openKanban(page);
+    for (const surface of ['.board-column', '.discussion-main-panel']) {
+      if (surface === '.discussion-main-panel') await selectRealmChat(page, 'Team discussion');
+      const first = page.locator(surface).first();
+      for (const width of [1440, 390, 1440]) {
+        await page.setViewportSize({ width, height: 850 });
+        await expect(first).toBeVisible();
+        await expect.poll(() => first.evaluate(node => {
+          const body = node.closest('.realm-body')!;
+          const bounds = body.getBoundingClientRect();
+          const content = node.getBoundingClientRect();
+          const style = getComputedStyle(body);
+          return [Math.round(content.left - bounds.left), Math.round(content.top - bounds.top),
+            parseFloat(style.paddingRight), parseFloat(style.paddingBottom)];
+        })).toEqual(width <= 1000 ? [12, 10, 12, 10] : [16, 12, 16, 12]);
+        if (surface === '.discussion-main-panel' && width === 390) {
+          const composer = page.locator('.discussion-shell:not(.embedded) .discussion-composer');
+          for (const height of [850, 480]) {
+            await page.setViewportSize({ width, height });
+            await expect.poll(() => composer.evaluate(el => {
+              const body = el.closest('.realm-body')!;
+              return Math.round(body.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom);
+            })).toBe(10);
+          }
+        }
+      }
+    }
+  });
+
   test('workspace tracks desktop and mobile widths in both directions', async ({ page }, info) => {
     await openKanban(page);
     await selectRealmChat(page, 'Team discussion');

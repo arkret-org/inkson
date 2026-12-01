@@ -63,6 +63,7 @@ fn admitted() -> crate::runtime::projection::AdmittedSignal {
 
 fn target() -> crate::state::VerifiedMessageCommit {
     crate::state::VerifiedMessageCommit {
+        reply_to:None,
         accepted_ref: arkret_sdk::CommittedEventRef {
             event_id: EVENT.parse().unwrap(),
             commit_id: arkret_sdk::RealmCommitId::from_digest([42; 32]),

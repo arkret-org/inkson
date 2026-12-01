@@ -15,6 +15,8 @@ mod new_space;
 mod overview;
 mod realms;
 use model::{NewRealmStep, SetupSection};
+const DEFAULT_REALM_HISTORY_ACCESS: &str = "all_history_for_current_members";
+
 #[derive(Clone, Copy)]
 struct SetupDraft {
     create_step: Cage<NewRealmStep>,
@@ -59,7 +61,7 @@ impl SetupDraft {
                 realm_alias: owner.cage(String::new()),
                 realm_discoverability: owner.cage("listed".to_owned()),
                 realm_policy_join_rule: owner.cage("invite".to_owned()),
-                realm_policy_history_access: owner.cage("since_join".to_owned()),
+                realm_policy_history_access: owner.cage(DEFAULT_REALM_HISTORY_ACCESS.to_owned()),
                 realm_mls_activation: owner.cage("after_create".to_owned()),
                 realm_security_class: owner.cage("standard".to_owned()),
                 realm_federation_policy: owner.cage("restricted".to_owned()),

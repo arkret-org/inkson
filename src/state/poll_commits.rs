@@ -13,9 +13,14 @@ fn merge_verified_message_commits(
     let mut changed = 0;
     for record in pending {
         if let Some(previous) = next
-            .iter()
+            .iter_mut()
             .find(|entry| entry.accepted_ref.event_id == record.accepted_ref.event_id)
         {
+            if previous.reply_to.is_none() && record.reply_to.is_some() {
+                let mut enriched = previous.clone();
+                enriched.reply_to = record.reply_to.clone();
+                if enriched == record { *previous = record; changed += 1; continue; }
+            }
             if previous != &record {
                 return Err("conflicting verified MessageCreate coordinate".to_owned());
             }
@@ -81,10 +86,14 @@ impl LocalStateStore {
             let arkret_sdk::CommittedEventView::Full(full) = row else {
                 continue;
             };
-            if !matches!(
-                full.event.kind,
-                arkret_sdk::EventKind::StrandCreate | arkret_sdk::EventKind::StrandUpdate
-            ) {
+            let list_create = full.event.kind == arkret_sdk::EventKind::SpaceCreate
+                && full.event.payload.get("object").and_then(|object| object["kind"].as_str()) == Some("list");
+            if !list_create
+                && !matches!(
+                    full.event.kind,
+                    arkret_sdk::EventKind::StrandCreate | arkret_sdk::EventKind::StrandUpdate
+                )
+            {
                 continue;
             }
             let original = serde_json::to_value(&full.event).map_err(|error| error.to_string())?;
@@ -97,6 +106,12 @@ impl LocalStateStore {
                 .find(|record| record.payload.get("event") == Some(&original))
                 && let Some(payload) = record.payload.as_object_mut()
             {
+                if list_create {
+                    if record.operation_id != full.event.event_id.as_str() {
+                        coordinates_changed |= super::to_device_raw::set_kanban_display_commit(payload, &full.commit);
+                    }
+                    continue;
+                }
                 let commit =
                     serde_json::to_value(&full.commit).map_err(|error| error.to_string())?;
                 if payload.get("accepted_commit") != Some(&commit) {
@@ -444,6 +459,7 @@ impl LocalStateStore {
                 .and_then(serde_json::from_value)
                 .map_err(|error| format!("verified MessageCreate payload is invalid: {error}"))?;
             pending.push(VerifiedMessageCommit {
+                reply_to: payload.reply_to_id.and_then(|id|arkret_sdk::MessageId::new(id).ok()),
                 accepted_ref: arkret_sdk::CommittedEventRef {
                     event_id: event.event_id.clone(),
                     commit_id: commit.commit_id.clone(),
@@ -730,6 +746,7 @@ mod tests {
         let grant: arkret_models_crypto::HistoryGrant =
             serde_json::from_value(fixture["hpke_grant"]["grant"].clone()).unwrap();
         let request = serde_json::to_value(arkret_models_crypto::HistoryRequest {
+            current_list_space_ids: None,
             recipient: grant.recipient.clone(),
             recipient_hpke_key_base64url: grant.recipient_hpke_key_base64url.clone(),
             history_cut: grant.history_cut.clone(),
@@ -1565,6 +1582,7 @@ mod tests {
             arkret_sdk::EventId::new("ak:event:AUg3kgXpMvW4kMuGtTepFkRVooX03jTSKInIfDj4dDvu")
                 .unwrap();
         let record = VerifiedMessageCommit {
+            reply_to:None,
             accepted_ref: arkret_sdk::CommittedEventRef {
                 event_id,
                 commit_id: arkret_sdk::RealmCommitId::from_digest([0x41; 32]),

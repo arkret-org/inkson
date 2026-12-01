@@ -22,6 +22,12 @@ fn read_fence(state: &DemandSyncState, realm: &str) -> RealmListReadFence {
     }
 }
 
+impl crate::state::ClientLocalState {
+    pub(crate) fn realm_read_denied(&self, realm: &str) -> bool {
+        read_denied(&self.demand_sync, realm)
+    }
+}
+
 fn read_denied(state: &DemandSyncState, realm: &str) -> bool {
     let row = state.summaries.get(realm);
     row.is_some_and(|row| row.membership != arkret_wire::MembershipState::Join)

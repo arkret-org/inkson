@@ -218,6 +218,7 @@ test("setup, onboarding, and Board entry works", async ({ page }) => {
   await expect(
     boundaryPanel.locator(".setup-step-panel > .event-head"),
   ).toHaveCount(0);
+  await expect(byClass(boundaryPanel, "realm-policy-history-access-input")).toContainText("All history for current members");
   const primaryAxisCards = boundaryPanel.locator(
     ".setup-step-panel > .setup-axis-grid > .setup-axis-card",
   );
@@ -300,7 +301,7 @@ test("setup, onboarding, and Board entry works", async ({ page }) => {
     /Created ak:realm:/,
   );
   await expect(byClass(page, "realm-lifecycle-strand")).toContainText(
-    "canonical policy listed / invite / since_join",
+    "canonical policy listed / invite / all_history_for_current_members",
   );
   await expect(byClass(page, "realm-setup-done")).toBeVisible();
   await expect(

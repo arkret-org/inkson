@@ -861,7 +861,7 @@ impl Builder {
             ensure!(
                 matches!(
                     event.kind,
-                    EventKind::InviteAccept | EventKind::StrandWatchSet
+                    EventKind::InviteAccept | EventKind::InviteCancel | EventKind::StrandWatchSet
                 ) && event.actor_id == recipient.actor,
                 "fixture secondary producer must use its own directed Invite or watch cell"
             );
@@ -1210,6 +1210,21 @@ impl Builder {
                     payload,
                 )?;
             }
+            EventKind::MessageRevise => {
+                let revision = full.event.typed_payload::<event_spec::MessageRevise>()?;
+                ensure!(
+                    self.events.iter().any(|original|
+                        original.event.kind == EventKind::MessageCreate
+                            && MessageId::from_event_id(&original.event.event_id) == revision.message_id
+                            && original.event.realm_id == full.event.realm_id
+                            && original.event.scope_ref == full.event.scope_ref
+                            && original.event.actor_id == full.event.actor_id),
+                    "fixture edit requires the author's original Message in the same scope"
+                );
+                self.row(full, CurrentSelector::MessageRevision {
+                    message_id: revision.message_id,
+                }, payload)?;
+            }
             EventKind::PolicySet => {
                 let policy = full.event.typed_payload::<event_spec::PolicySet>()?;
                 policy.validate()?;
@@ -1315,13 +1330,35 @@ impl Builder {
                     }),
                 )?;
             }
-            EventKind::InviteAccept => {
+            EventKind::InviteAccept | EventKind::InviteCancel => {
                 use arkret_models_collaboration::governance::membership_invite::{
-                    InviteAcceptPayload, InviteCreatePayload, InviteDirectedInviteeValue,
-                    InviteLiveTargetOccupant, InvitePreviousState,
+                    InviteAcceptPayload, InviteCancelPayload, InviteCancelTargetState,
+                    InviteCreatePayload, InviteDirectedInviteeValue, InviteLiveTargetOccupant,
+                    InvitePreviousState,
                 };
-                let payload: InviteAcceptPayload = serde_json::from_value(payload)?;
-                payload.validate_actor(&full.event.actor_id)?;
+                let (invite_id, invitee, previous_state, next_state) =
+                    if full.event.kind == EventKind::InviteAccept {
+                        let accept: InviteAcceptPayload = serde_json::from_value(payload)?;
+                        accept.validate_actor(&full.event.actor_id)?;
+                        (
+                            accept.invite_id,
+                            accept.invitee_account_id,
+                            accept.previous_state,
+                            InviteState::Accepted,
+                        )
+                    } else {
+                        let decline: InviteCancelPayload = serde_json::from_value(payload)?;
+                        ensure!(
+                            decline.target_state == InviteCancelTargetState::Rejected,
+                            "only the invitee's decline is supported by this fixture"
+                        );
+                        (
+                            decline.invite_id,
+                            decline.invitee_account_id,
+                            decline.previous_state,
+                            InviteState::Rejected,
+                        )
+                    };
                 let recipient = self.invite_recipient.as_deref().ok_or_else(|| {
                     anyhow::anyhow!("fixture has no registered directed Invite recipient")
                 })?;
@@ -1331,20 +1368,20 @@ impl Builder {
                             == (ScopeRef::Realm {
                                 realm_id: full.event.realm_id.clone()
                             })
-                        && payload.invitee_account_id == recipient.identity.account_id
-                        && payload.previous_state == InvitePreviousState::Pending,
-                    "directed Invite acceptance differs from its registered recipient/prestate"
+                        && invitee == recipient.identity.account_id
+                        && previous_state == InvitePreviousState::Pending,
+                    "directed Invite response differs from its registered recipient/prestate"
                 );
                 let source = self
                     .events
                     .iter()
                     .find(|source| {
                         source.event.kind == EventKind::InviteCreate
-                            && InviteId::from_event_id(&source.event.event_id) == payload.invite_id
+                            && InviteId::from_event_id(&source.event.event_id) == invite_id
                             && source.event.realm_id == full.event.realm_id
                     })
                     .ok_or_else(|| {
-                        anyhow::anyhow!("directed Invite acceptance has no accepted Create")
+                        anyhow::anyhow!("directed Invite response has no accepted Create")
                     })?;
                 let create: InviteCreatePayload =
                     source.event.typed_payload::<event_spec::InviteCreate>()?;
@@ -1356,13 +1393,13 @@ impl Builder {
                 let expected = [
                     (
                         CurrentSelector::InviteLifecycle {
-                            invite_id: payload.invite_id.clone(),
+                            invite_id: invite_id.clone(),
                         },
                         serde_json::to_value(InviteState::Pending)?,
                     ),
                     (
                         CurrentSelector::InviteDirectedInvitee {
-                            invite_id: payload.invite_id.clone(),
+                            invite_id: invite_id.clone(),
                         },
                         serde_json::to_value(InviteDirectedInviteeValue {
                             invitee_account_id: create.invitee_account_id.clone(),
@@ -1382,33 +1419,34 @@ impl Builder {
                         self.rows.iter().any(|row| matches!(row,
                         CurrentState::Value { selector: actual, value, .. }
                             if actual == &selector && value == &expected_value)),
-                        "directed Invite acceptance does not match its locked current prestate"
+                        "directed Invite response does not match its locked current prestate"
                     );
                 }
                 let member = CurrentSelector::MemberState {
                     actor_id: full.event.actor_id.clone(),
                 };
-                ensure!(self.rows.iter().any(|row| matches!(row,
-                    CurrentState::Value { selector, value, .. }
-                        if selector == &member && value.get("membership").and_then(Value::as_str) == Some("leave"))),
-                    "directed Invite acceptance requires an accepted leave prestate");
-                // All preconditions precede the three writes; every result is
-                // bound to this same accepted Event and Commit.
+                let joined = next_state == InviteState::Accepted;
+                if joined {
+                    ensure!(self.rows.iter().any(|row| matches!(row,
+                        CurrentState::Value { selector, value, .. }
+                            if selector == &member && value.get("membership").and_then(Value::as_str) == Some("leave"))),
+                        "directed Invite acceptance requires an accepted leave prestate");
+                }
                 self.row(
                     full,
-                    CurrentSelector::InviteLifecycle {
-                        invite_id: payload.invite_id,
-                    },
-                    InviteState::Accepted,
+                    CurrentSelector::InviteLifecycle { invite_id },
+                    next_state,
                 )?;
-                self.row(
-                    full,
-                    member,
-                    arkret_wire::MemberStateValue {
-                        membership: arkret_wire::MembershipState::Join,
-                        joined_at: None,
-                    },
-                )?;
+                if joined {
+                    self.row(
+                        full,
+                        member,
+                        arkret_wire::MemberStateValue {
+                            membership: arkret_wire::MembershipState::Join,
+                            joined_at: None,
+                        },
+                    )?;
+                }
                 self.row(
                     full,
                     CurrentSelector::InviteLiveTarget {
@@ -2376,7 +2414,7 @@ pub(super) fn signer_keys(input: Value) -> Result<Value> {
     use arkret_models_identity::signer_key_operations::*;
     let input: SignerInput = serde_json::from_value(input)?;
     let fixture = validate_fixture(&input.fixture)?;
-    require_fixture_readable(&fixture)?;
+    let realm_readable = require_fixture_readable(&fixture).is_ok();
     input.request.validate()?;
     ensure!(
         input.request.realm_id == fixture.snapshot.realm_id,
@@ -2415,11 +2453,23 @@ pub(super) fn signer_keys(input: Value) -> Result<Value> {
                         && fact.verification_method == *verification_method
                         && fact.event_id == committed_event_ref.event_id
                         && fixture.committed_events.iter().any(|full| {
-                            committed_event_ref.matches(&CommittedEventView::Full(full.clone()))
+                            let own_decline = full.event.kind == EventKind::InviteCancel
+                                && fixture.invite_recipient.as_ref().is_some_and(|recipient| {
+                                    full.event.actor_id
+                                        == ActorId::account(recipient.identity.account_id.clone())
+                                        && &full.event.actor_id == actor
+                                });
+                            (realm_readable || own_decline)
+                                && committed_event_ref
+                                    .matches(&CommittedEventView::Full(full.clone()))
                         })
                 }
                 _ => false,
             });
+        ensure!(
+            realm_readable || fact.is_some(),
+            "signer query is outside the submitted Invite decline receipt"
+        );
         results.push(match fact {
             Some(fact) => SignerKeyResolution::HistoricalResolved {
                 selector: selector.clone(),

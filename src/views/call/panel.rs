@@ -43,6 +43,14 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
         want_video,
         incoming,
     } = props;
+    let (chat_origin, chat_peers) = context.take_chat_call().unzip();
+    let chat_mode = chat_peers.as_ref().map(|peers| {
+        if peers.len() == 1 {
+            CallStartMode::P2p
+        } else {
+            CallStartMode::Sfu
+        }
+    });
     let token = context.token;
     let task_scope = scope.downgrade();
     // A4 — base_url / state_store from session context instead of props.
@@ -81,7 +89,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
     let call_seq = scope.cage(0_u64);
     let active_realm = scope.cage(selected_realm_id.clone());
     let peer_input = scope.cage(peer.clone());
-    let group_input = scope.cage(String::new());
+    let group_input = scope.cage(chat_peers.unwrap_or_default().join("\n"));
     let want_video_signal = scope.cage(want_video);
     let media_plaintext_confirmed = scope.cage(false);
 
@@ -238,7 +246,21 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
         })
     };
     // ── Start an outgoing call (1:1 or SFU). ─────────────────────────
+    let pending_start = Rc::new(std::cell::RefCell::new(
+        None::<futures_util::future::AbortHandle>,
+    ));
+    {
+        let pending_start = pending_start.clone();
+        scope.effect(move || {
+            if stage.get() == CallStage::Ended
+                && let Some(abort) = pending_start.borrow_mut().take()
+            {
+                abort.abort();
+            }
+        });
+    }
     let start_call = {
+        let pending_start = pending_start.clone();
         let context = context.clone();
         let task_scope = task_scope.clone();
         let state_store = state_store.clone();
@@ -247,6 +269,12 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
         let device = device_id.clone();
         let signal_store = signal_store.clone();
         move |mode: CallStartMode| {
+            if stage.get_untracked() != CallStage::Idle
+                || (media_plaintext_confirmation_required.get_untracked()
+                    && !media_plaintext_confirmed.get_untracked())
+            {
+                return;
+            }
             let base = base.clone();
             let actor = actor.clone();
             let device = device.clone();
@@ -305,7 +333,11 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
             };
             let signal_store = signal_store.clone();
             let state_store = state_store.clone();
-            call_task(context.clone(), Some(task_scope.clone()), async move {
+            stage.revise(|value| *value = CallStage::OutgoingRinging);
+            last_error.revise(String::clear);
+            let (abort, registration) = futures_util::future::AbortHandle::new_pair();
+            pending_start.replace(Some(abort));
+            let outgoing = async move {
                 // The Call is named by `retype(create.event_id)`, so the durable
                 // genesis must be ACCEPTED before anything — participant state,
                 // the media plane, signaling — can name this Call. Its id comes
@@ -331,6 +363,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                                 "accepted call create id is invalid: {error}"
                                             );
                                             last_error.revise(|value| *value = next_value);
+                                            stage.revise(|value| *value = CallStage::Ended);
                                         };
                                         return;
                                     }
@@ -341,6 +374,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                     let next_value =
                                         format!("call create failed: {}", err.display());
                                     last_error.revise(|value| *value = next_value);
+                                    stage.revise(|value| *value = CallStage::Ended);
                                 };
                                 return;
                             }
@@ -387,6 +421,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                         {
                             let next_value = format!("invalid call participant identity: {error}");
                             last_error.revise(|value| *value = next_value);
+                            stage.revise(|value| *value = CallStage::Ended);
                         };
                         return;
                     }
@@ -410,18 +445,9 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                     participants.revise(|value| *value = next_value);
                 };
                 {
-                    let next_value = CallStage::OutgoingRinging;
-                    stage.revise(|value| *value = next_value);
-                };
-                {
                     let next_value = "placing call".to_owned();
                     status.revise(|value| *value = next_value);
                 };
-                {
-                    let next_value = String::new();
-                    last_error.revise(|value| *value = next_value);
-                };
-
                 // Evaluator-produced route material (service-surface.md §2.6
                 // L183): fetch + verify the media service's signed resolution
                 // and run it through the durable-floor / fail-closed route
@@ -808,9 +834,19 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                         };
                     }
                 }
+            };
+            call_task(context.clone(), Some(task_scope.clone()), async move {
+                let _ = futures_util::future::Abortable::new(outgoing, registration).await;
             });
         }
     };
+
+    // Only an in-memory request from a chat action can start a new call.
+    if let Some(mode) = chat_mode
+        && !media_plaintext_confirmation_required.get_untracked()
+    {
+        start_call(mode);
+    }
 
     // Only native current or a committed Start may declare a capture permission
     // active. These handles never stand in for a running encrypted recorder.
@@ -1125,22 +1161,28 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
         let _context = context.clone();
         let _task_scope = task_scope.clone();
         callbacks.add("call-cancel-button", {
+            let pending_start = pending_start.clone();
             let base = base_url.clone();
             let actor = principal_id.clone();
             let device = device_id.clone();
             let signal_store = signal_store.clone();
             move || {
-                end_call(
-                    &transport,
-                    &base,
-                    &token.get(),
-                    &active_realm.get(),
-                    &active_call_id.get(),
-                    &actor,
-                    &device,
-                    call_seq,
-                    signal_store.clone(),
-                );
+                if let Some(abort) = pending_start.borrow_mut().take() {
+                    abort.abort();
+                }
+                if !active_call_id.get_untracked().is_empty() {
+                    end_call(
+                        &transport,
+                        &base,
+                        &token.get(),
+                        &active_realm.get(),
+                        &active_call_id.get(),
+                        &actor,
+                        &device,
+                        call_seq,
+                        signal_store.clone(),
+                    );
+                }
                 {
                     let next_value = CallStage::Ended;
                     stage.revise(|value| *value = next_value);
@@ -1805,6 +1847,10 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
             };
         });
     }
+    if let Some(origin) = chat_origin {
+        let context = context.clone();
+        callbacks.add("call-back-to-chat", move || context.navigate(origin.clone()));
+    }
     let capture = start_confirmed_capture.clone();
     callbacks.add("call-capture-confirm-button", move || {
         if let Some(kind) = pending_capture.get_untracked() {
@@ -1822,6 +1868,8 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
         scope,
         context,
         super::surface::CallSurface {
+            chat_mode,
+            outgoing: !incoming,
             stage,
             status,
             last_error,

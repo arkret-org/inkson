@@ -65,6 +65,7 @@ pub mod messaging;
 pub mod mls;
 pub(crate) mod mls_api_helpers;
 pub mod models;
+mod navigation_notifications;
 pub mod notification_rules;
 pub mod notification_sound;
 pub mod object_address;

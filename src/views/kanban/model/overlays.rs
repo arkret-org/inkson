@@ -1139,7 +1139,7 @@ pub(crate) fn raw_operation_accepted_create_target_id(payload: &Value) -> Option
 
 // The signed create already fixes this content-derived identity. This helper
 // supplies pending Card presentation and is never acceptance or alias evidence.
-fn raw_operation_authored_create_target_id(payload: &Value) -> Option<String> {
+pub(super) fn raw_operation_authored_create_target_id(payload: &Value) -> Option<String> {
     let kind = json_path_string(Some(payload), &["kind"])
         .or_else(|| json_path_string(Some(payload), &["wire_kind"]))?;
     if kind != event_kind_str::SPACE_CREATE && kind != event_kind_str::STRAND_CREATE {

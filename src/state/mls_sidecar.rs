@@ -1626,6 +1626,8 @@ mod tests {
                 realm_id: REALM.to_owned(),
                 entries: Vec::new(),
                 complete_cut: true,
+                realm_stream_position: None,
+                since_join_floor: None,
             },
             required_ready: true,
         });

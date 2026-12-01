@@ -895,16 +895,9 @@ impl LocalStateStore {
         if raw_payload_is_signed_event(payload) {
             return;
         }
-        payload.insert(
-            "card_display_commit".to_owned(),
-            serde_json::json!({
-                "stream_ref": commit.stream_ref,
-                "revision": {
-                    "commit_id": commit.commit_id,
-                    "stream_position": commit.stream_position,
-                },
-            }),
-        );
+        if !set_kanban_display_commit(payload, commit) {
+            return;
+        }
         let _ = self.flush();
     }
 
@@ -1183,6 +1176,25 @@ fn merge_synced_raw_operation_payload(existing: &Value, mut incoming: Value) -> 
         );
     }
     incoming
+}
+
+/// Store the same compact watermark whether the queue or verified backfill wins.
+pub(super) fn set_kanban_display_commit(
+    payload: &mut serde_json::Map<String, Value>,
+    commit: &arkret_wire::RealmCommit,
+) -> bool {
+    let marker = serde_json::json!({
+        "stream_ref": commit.stream_ref,
+        "revision": {
+            "commit_id": commit.commit_id,
+            "stream_position": commit.stream_position,
+        },
+    });
+    if payload.get("card_display_commit") == Some(&marker) {
+        return false;
+    }
+    payload.insert("card_display_commit".to_owned(), marker);
+    true
 }
 
 fn raw_payload_is_redaction_tombstone(payload: &Value) -> bool {

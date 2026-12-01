@@ -87,6 +87,21 @@ impl ClientLocalState {
 }
 
 impl LocalStateStore {
+    pub(crate) fn complete_invite(&mut self, id: &str) {
+        self.ensure_cached_loaded();
+        self.cached
+            .notification_client_state
+            .entry(format!("invite:{id}"))
+            .or_default()
+            .archived = true;
+        self.cached.invite_credentials.remove(id);
+        self.cached.notification_projection.retain(|item| {
+            item.invite()
+                .is_none_or(|invite| invite.invite_id.as_str() != id)
+        });
+        let _ = self.flush();
+    }
+
     pub(crate) fn apply_station_cas_account_data(
         &mut self,
         deltas: &[arkret_sdk::sync::StationCasAccountDataContainer],

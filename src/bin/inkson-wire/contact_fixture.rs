@@ -38,16 +38,78 @@ impl Party {
 struct BuildInput {
     requester: Party,
     responder: Party,
+    response_scopes: Option<Vec<ContactScope>>,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Material {
     ceremony: ContactCeremonyFixture,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    response_variant: Option<ResponseVariant>,
     requester: ContactPeer,
     responder: ContactPeer,
     history: arkret_sdk::IdentityLogListResponseBody,
     observed_at: DateTime<Utc>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResponseVariant {
+    carrier: PeerContactSubmitRequestBody,
+    lineage: ContactLineage,
+}
+
+// The bilateral SDK fixture also exercises narrowing grants. UI acceptance
+// uses the holder's full selection and needs an independently signed response.
+fn response_variant(
+    fixture: &ContactCeremonyFixture,
+    responder: &ContactParticipant<'_>,
+    scopes: Vec<ContactScope>,
+    at: DateTime<Utc>,
+) -> Result<ResponseVariant> {
+    let mut carrier = fixture.response.clone();
+    let PeerContactSubmitRequestBody::Response {
+        signed_event,
+        response_receipt,
+        current_proof,
+        ..
+    } = &mut carrier
+    else {
+        anyhow::bail!("missing response carrier")
+    };
+    let mut payload: arkret_sdk::ContactAcceptedPayload =
+        serde_json::from_value(serde_json::to_value(&signed_event.payload)?)?;
+    payload.granted_to_peer_scopes = scopes.clone();
+    *signed_event = responder.event::<arkret_sdk::event_spec::ContactAccepted>(payload, at)?;
+    let id = &signed_event.event_id;
+    response_receipt.response_event_ref = id.clone();
+    response_receipt.signature = responder
+        .authority
+        .sign(&response_receipt.canonical_signing_bytes()?, at)?;
+    let mut lineage = fixture.response_lineage.clone();
+    lineage.event_ref = id.clone();
+    lineage.granted_to_peer_scopes = scopes.clone();
+    lineage.signature = responder
+        .authority
+        .sign(&lineage.canonical_signing_bytes()?, at)?;
+    *current_proof = Some(
+        responder.current(
+            lineage.peer.clone(),
+            fixture.round.contact_round_id.clone(),
+            id.clone(),
+            1,
+            scopes
+                .into_iter()
+                .map(|contact_scope| ContactScopeInstance {
+                    contact_scope,
+                    grant_event_ref: id.clone(),
+                })
+                .collect(),
+            at,
+        )?,
+    );
+    Ok(ResponseVariant { carrier, lineage })
 }
 
 impl AuthorityDidHistoryResolver for Material {
@@ -74,7 +136,12 @@ pub fn build(input: Value) -> Result<Value> {
     let requester = input.requester.participant(&authority)?;
     let responder = input.responder.participant(&authority)?;
     let ceremony = ContactCeremonyFixture::normal(&requester, &responder, at)?;
+    let response_variant = input
+        .response_scopes
+        .map(|scopes| response_variant(&ceremony, &responder, scopes, at))
+        .transpose()?;
     let material = Material {
+        response_variant,
         ceremony,
         requester: requester.peer(),
         responder: responder.peer(),
@@ -253,7 +320,7 @@ pub fn operation(input: Value) -> Result<Value> {
     let m = &input.material;
     let f = &m.ceremony;
     let carrier = match input.operation_kind {
-        ContactOperationKind::Response => &f.response,
+        ContactOperationKind::Response => m.response_variant.as_ref().map_or(&f.response,|variant|&variant.carrier),
         ContactOperationKind::Reject => &f.reject,
         ContactOperationKind::ScopeUpdate => &f.scope_update,
         ContactOperationKind::Tombstone => &f.tombstone,
@@ -516,7 +583,11 @@ pub fn operation(input: Value) -> Result<Value> {
         m,
     )?;
     operation_id = body.operation_id;
-    let mut response_lineage = f.response_lineage.clone();
+    let mut response_lineage = m
+        .response_variant
+        .as_ref()
+        .map_or(&f.response_lineage, |variant| &variant.lineage)
+        .clone();
     response_lineage.accepted_at = accepted_at;
     response_lineage.signature =
         authority.sign(&response_lineage.canonical_signing_bytes()?, accepted_at)?;

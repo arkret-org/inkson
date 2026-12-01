@@ -1157,14 +1157,15 @@ export async function mockArkretApi(
     const f = ceremony.ceremony;
     const incoming = ceremonyState === "incoming";
     const accepted = ceremonyState === "accepted" || ceremonyState === "updated";
-    const last = ceremonyState === "updated" ? f.scope_update : f.response;
+    const response = ceremony.response_variant?.carrier ?? f.response;
+    const last = ceremonyState === "updated" ? f.scope_update : response;
     const scopes = accepted ? last.signed_event.payload.granted_to_peer_scopes : [];
     const byPeer = incoming || accepted ? f.request.signed_event.payload.granted_to_peer_scopes : [];
     return [{
       peer: ceremony.requester,
       state: incoming ? "pending_incoming" : accepted ? "accepted" : ceremonyState === "rejected" ? "rejected" : "tombstoned",
       request_event_ref: f.request.signed_event.event_id,
-      ...(accepted || ceremonyState === "terminal" ? { response_event_ref: f.response.signed_event.event_id } : {}),
+      ...(accepted || ceremonyState === "terminal" ? { response_event_ref: response.signed_event.event_id } : {}),
       ...(ceremonyState === "terminal" ? { tombstone_event_ref: f.tombstone.signed_event.event_id } : {}),
       ...(accepted ? { next_prepare_input: { contact_round_id: f.round.contact_round_id,
         version: ceremonyState === "updated" ? 3 : 2, predecessor_event_ref: last.signed_event.event_id } } : {}),
@@ -1195,7 +1196,7 @@ export async function mockArkretApi(
         reason,
     });
     if (resultKind !== "request") {
-      if (!ceremony) return failed();
+      if (!ceremony || (ceremony.response_variant && (resultKind === "scope_update" || resultKind === "tombstone"))) return failed();
       const existing = ceremonyReservations.get(operationId);
       if (body.phase === "prepare") {
         const prepareBytes = canonicalJson(body);
@@ -2928,7 +2929,18 @@ export async function mockArkretApi(
     if (url.pathname === "/_arkret/self/signer-keys/query" && route.request().method() === "POST") {
       const request = await route.request().postDataJSON();
       const fixture = nativeFixtures.get(request.realm_id);
-      if (!fixture || !nativeReadable(fixture)) return mockProblem(route, "not_found", "not found");
+      // The submitter can verify its own decline receipt after the invite closes.
+      // A historical query for that receipt does not grant access to the Realm.
+      const ownDeclines = fixture?.committed_events.filter(({ event }) =>
+        event.kind === "ak.invite.cancel" && event.payload?.target_state === "rejected"
+        && canonicalJson(event.actor_id) === canonicalJson(CURRENT_ACCOUNT_ACTOR_ID));
+      const verifyingOwnDecline = Array.isArray(request.queries) && request.queries.length > 0
+        && request.queries.every((query: Record<string, any>) =>
+          query.verification_mode === "historical_event"
+          && ownDeclines?.some(({ event }) => event.event_id === query.committed_event_ref?.event_id));
+      if (!fixture || (!nativeReadable(fixture) && !verifyingOwnDecline)) {
+        return mockProblem(route, "not_found", "not found");
+      }
       if (request.recipient_account_id !== undefined && !nativeSignerRecipientMatches(fixture, request.recipient_account_id)) {
         return mockProblem(route, "capability_denied", "Signer key query is not authorized for this recipient");
       }

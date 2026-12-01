@@ -104,7 +104,7 @@ pub(super) fn scheduled_send_panel(
                 if !writable.get_untracked() {
                     return;
                 }
-                let body = draft.get().trim().to_owned();
+                let body = super::model::chat_markdown_source(draft.get());
                 if body.is_empty() {
                     {
                         let next_value = crate::i18n::tr("chat.scheduled_send.needs_body");
@@ -237,7 +237,7 @@ pub(super) fn scheduled_send_panel(
                                                         return;
                                                     }
                                                 };
-                                                let body = edit_body.get().trim().to_owned();
+                                                let body = super::model::chat_markdown_source(edit_body.get());
                                                 let content = match chat_content_block_for_body(&body) {
                                                     Ok(content) => content,
                                                     Err(error) => {

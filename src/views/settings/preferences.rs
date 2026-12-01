@@ -911,72 +911,7 @@ pub(super) fn privacy(scope: &Scope, context: Rc<InksonContext>) -> View {
                     }),
                 ],
             ),
-            remarks(scope, context.clone()),
-            preference_card(
-                scope,
-                context.clone(),
-                "settings.contact_petnames.title",
-                "settings.remarks.badge_private",
-                context.state_store.read(|store| {
-                    let remarks = store.contact_remarks();
-                    let mut nodes = vec![paragraph(
-                        "muted",
-                        context.tr("settings.contact_petnames.body"),
-                    )];
-                    if remarks.is_empty() {
-                        nodes.push(paragraph(
-                            "muted contact-remarks-empty",
-                            context.tr("settings.contact_petnames.empty"),
-                        ));
-                    }
-                    nodes.extend(remarks.into_iter().map(|(id, remark)| {
-                        line(
-                            "actions",
-                            vec![
-                                plain(actor_display_label(store, &id)),
-                                plain(remark.petname),
-                            ],
-                        )
-                    }));
-                    nodes
-                }),
-            ),
-            card(
-                scope,
-                context.clone(),
-                "settings.handle.title",
-                vec![
-                    paragraph(
-                        "muted",
-                        context.translated(scope, "settings.handle.managed_body"),
-                    ),
-                    crate::identity::account_auth::issuer_handle_management_url(
-                        &context.base_url.get(),
-                    )
-                    .map(|href| {
-                        Box::new(
-                            glory::prelude::link()
-                                .class("btn secondary")
-                                .target(href)
-                                .fill(glory::prelude::text().content(
-                                    context.translated(scope, "settings.handle.issuer_link"),
-                                )),
-                        ) as View
-                    })
-                    .unwrap_or_else(|| {
-                        // No verified issuer URL exists for an external navigation action.
-                        action(
-                            scope,
-                            context.clone(),
-                            "handle-issuer-link-disabled",
-                            "settings.handle.issuer_link_unavailable",
-                            "secondary",
-                            false,
-                            || {},
-                        )
-                    }),
-                ],
-            ),
+            remarks(scope, context),
         ],
     )
 }

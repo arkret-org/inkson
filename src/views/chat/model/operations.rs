@@ -360,6 +360,16 @@ pub(crate) fn public_update_policy_error(body: &str) -> Option<&'static str> {
         .then_some("public_update_blocked: remove internal root-cause or credential details")
 }
 
+/// Whitespace-only drafts have no caption. In any other draft indentation
+/// and trailing spaces belong to the Markdown source.
+pub(crate) fn chat_markdown_source(draft: String) -> String {
+    if draft.trim().is_empty() {
+        String::new()
+    } else {
+        draft
+    }
+}
+
 pub(crate) fn chat_content_block_for_body(body: &str) -> anyhow::Result<arkret_sdk::ContentBlock> {
     if let Some(error) = public_update_policy_error(body) {
         anyhow::bail!(error);

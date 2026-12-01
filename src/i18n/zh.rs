@@ -175,6 +175,21 @@ fn add_generic_error_keys_zh(dict: &mut TranslationDict) {
 /// Build Chinese translation dictionary.
 pub fn chinese_translations() -> TranslationDict {
     let mut dict = TranslationDict::new(UiLocale::Zh);
+    dict.set("attention.full_chat", "返回完整会话");
+    dict.set("attention.inviter", "邀请人");
+    dict.set("attention.invites", "待处理邀请");
+    dict.set("attention.unread_realms", "个 Realm 有未读活动");
+    dict.set("attention.unread_chats", "个未读会话");
+    dict.set("attention.requests", "收到的请求");
+    dict.set("attention.approvals", "待审批请求");
+    dict.set("attention.actions", "待处理事项");
+    dict.set("attention.join", "加入 Realm");
+    dict.set("attention.show_all", "查看全部");
+    dict.set("attention.only_unread", "只看未读");
+    dict.set("attention.unread", "未读动态");
+    dict.set("attention.processing", "等待确认…");
+    dict.set("attention.closed", "此请求已结束。");
+    dict.set("attention.mark_read", "标为已读");
     dict.set("contacts.my_agent", "我的智能体");
     dict.set("nav.realms", "Realm");
     dict.set("realm.review.title", "智能体管理审批");
@@ -1156,6 +1171,7 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("settings.signer.label", "活跃签名者");
     dict.set("kanban.archive_action", "归档");
     dict.set("kanban.title_pending", "标题待同步");
+    dict.set("kanban.title_before_join", "加入前的加密标题不可读");
     dict.set("kanban.card.draft", "草稿");
     dict.set(
         "kanban.card.draft_hint",
@@ -4144,6 +4160,16 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("call.control.you", "你");
     dict.set("call.control.participant", "通话参与者");
     dict.set("call.heading", "通话");
+    dict.set("call.back_to_chat", "返回聊天");
+    dict.set("call.members_failed", "无法加载成员。");
+    dict.set("call.confirm", "开始通话");
+    dict.set("call.video_label", "视频通话");
+    dict.set("call.voice_label", "语音通话");
+    dict.set("call.invite_one", "呼叫 1 人");
+    dict.set("call.invite_count", "呼叫 {count} 人");
+    dict.set("call.members_loading", "正在加载成员…");
+    dict.set("call.peer_missing", "暂时无法获取此联系人的通话信息。");
+    dict.set("call.members_empty", "当前没有可呼叫的成员。");
     dict.set("call.phase.prepare", "选择参与者");
     dict.set("call.phase.outgoing", "正在呼叫");
     dict.set("call.phase.incoming", "来电");

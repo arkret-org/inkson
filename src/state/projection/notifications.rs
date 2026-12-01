@@ -124,6 +124,7 @@ pub(crate) fn upsert_invite_delivery_notification(
     });
     current.push(StoredNotification::Invite {
         invite: StoredInviteNotification {
+            inviter_account_id: Some(entry.inviter_account_id.clone()),
             invite_id: entry.invite_id.clone(),
             realm_id: entry.realm_id.clone(),
             // This is the time the notify carrier reached the holder's
@@ -229,7 +230,12 @@ pub(crate) fn apply_notification_projection(
                         continue;
                     }
                 };
+                let approval_expires_at = match delta.data.as_ref() {
+                    Some(NotificationData::AgentRuntimeApproval(data))=>Some(data.expires_at),
+                    _=>None,
+                };
                 let replacement = StoredNotification::Event {
+                    approval_expires_at,
                     notification: Box::new(notification),
                     agent_id,
                 };
@@ -297,6 +303,7 @@ pub(crate) fn test_event_notification(
             .to_string()
     });
     StoredNotification::Event {
+        approval_expires_at:None,
         agent_id: None,
         notification: Box::new(Notification {
             id: arkret_sdk::derive_notification_projection_id(

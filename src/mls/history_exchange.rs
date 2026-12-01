@@ -2,6 +2,8 @@
 //! selection, native authorization and secret custody remain separate gates.
 
 mod idle;
+mod list_titles;
+pub(crate) use list_titles::cached_title as cached_list_title;
 mod pending;
 mod selected;
 use arkret_event_draft::{EventContentEnvelopesExt as _, EventPayloadExt as _};
@@ -212,7 +214,10 @@ pub(crate) async fn reconcile(
             }
         }
     }
-    if !missing && controls.is_empty() {
+    let lists = list_titles::catalog(realm, &snapshot.value()?.current_state_entries);
+    let missing_lists =
+        list_titles::missing(state, realm, &lists, &active, secure.as_ref(), &vault).await;
+    if !missing && missing_lists.as_ref().is_ok_and(Vec::is_empty) && controls.is_empty() {
         // A concurrent new original/key/current input must get its own pass.
         let latest = state.read(|store| store.encrypted_originals_for(realm.as_str()));
         if idle::Input::capture(source, state, snapshot, &latest)? == input {
@@ -241,6 +246,30 @@ pub(crate) async fn reconcile(
         .content_endpoint_for_device(&actor, &active.device_id)
         .map_err(anyhow::Error::msg)?;
     current_endpoint(source, &recipient).await?;
+    let title_requests = async {
+        let missing_lists = missing_lists?;
+        if missing_lists.is_empty() {
+            return Ok::<_, anyhow::Error>(());
+        }
+        let dependency = garth::own_station_results::read_window_dependency_by_event_id(
+            source,
+            &current.current_mls_commit_event_ref,
+        )
+        .await?;
+        let group_cut = reference(dependency.full()?);
+        for ids in missing_lists.chunks(32) {
+            list_titles::request(
+                source, state, &vault, &scope, &recipient, ids, &group_cut, &controls,
+            )
+            .await?;
+        }
+        Ok(())
+    }
+    .await;
+    if let Err(error) = title_requests {
+        tracing::warn!(%error, "current List title request deferred");
+        require_reader(source, state)?;
+    }
     if missing && let Some(cut) = cut {
         let mut old = vault.request(&scope).await?;
         if let Some(previous) = &old
@@ -266,6 +295,7 @@ pub(crate) async fn reconcile(
         } else {
             let keys = arkret_crypto::hpke::generate_x25519_keypair()?;
             let payload = HistoryRequest {
+                current_list_space_ids: None,
                 recipient: recipient.clone(),
                 recipient_hpke_key_base64url: arkret_sdk::canonical::base64url_encode(
                     keys.public_key(),
@@ -306,7 +336,22 @@ pub(crate) async fn reconcile(
         let full = dependency.full()?;
         anyhow::ensure!(full == control, "history control original differs");
         match full.event.kind {
-            EventKind::MlsHistoryRequest if full.event.actor_id != actor => {
+            EventKind::MlsHistoryRequest => {
+                let request = full.event.as_mls_history_request()?;
+                if request.recipient == recipient {
+                    if let Some(ids) = &request.current_list_space_ids {
+                        pending::expire_request(
+                            &vault.for_list_selection(ids),
+                            &scope,
+                            crate::clock::now_utc(),
+                        )
+                        .await?;
+                    }
+                    continue;
+                }
+                if request.current_list_space_ids.is_none() && full.event.actor_id == actor {
+                    continue;
+                }
                 // This registered preview schedules work only. Atomic native
                 // grant admission independently decides disclosure authority.
                 let preview = source.http_client()?.authz_check(&arkret_models_collaboration::governance::authorization::AuthorizationCheckRequestBody {
@@ -317,7 +362,6 @@ pub(crate) async fn reconcile(
                 if preview.decision != arkret_sdk::AuthorizationDecision::Allow {
                     continue;
                 }
-                let request = full.event.as_mls_history_request()?;
                 if request
                     .validate_at(full.event.created_at, crate::clock::now_utc())
                     .is_err()
@@ -341,6 +385,24 @@ pub(crate) async fn reconcile(
                     continue;
                 }
                 current_endpoint(source, &request.recipient).await?;
+                if request.current_list_space_ids.is_some() {
+                    if let Err(error) = list_titles::grant(
+                        source,
+                        state,
+                        &vault,
+                        realm,
+                        &lists,
+                        &full.event,
+                        &request,
+                        &controls,
+                    )
+                    .await
+                    {
+                        tracing::warn!(%error, "current List title grant deferred");
+                        require_reader(source, state)?;
+                    }
+                    continue;
+                }
                 for event in originals.iter().filter(|event| event.scope_ref == scope) {
                     let original = garth::own_station_results::read_window_dependency_by_event_id(
                         source,
@@ -383,6 +445,7 @@ pub(crate) async fn reconcile(
                         continue;
                     }
                     let mut grant = HistoryGrant {
+                        sealed_list_titles_base64url: None,
                         recipient: request.recipient.clone(),
                         recipient_hpke_key_base64url: request.recipient_hpke_key_base64url.clone(),
                         recipient_key_event_ref: full.event.event_id.clone(),
@@ -445,6 +508,27 @@ pub(crate) async fn reconcile(
                     continue;
                 }
                 if grant.expires_at <= crate::clock::now_utc() {
+                    continue;
+                }
+                if grant.sealed_list_titles_base64url.is_some() {
+                    match list_titles::receive(
+                        source,
+                        state,
+                        realm,
+                        &lists,
+                        &grant,
+                        &vault,
+                        secure.as_ref(),
+                    )
+                    .await
+                    {
+                        Ok(true) => cache.note_keys_changed(),
+                        Ok(false) => {}
+                        Err(error) => {
+                            tracing::warn!(%error, "current List title receipt deferred");
+                            require_reader(source, state)?;
+                        }
+                    }
                     continue;
                 }
                 let Some(pending) = vault.request(&scope).await? else {

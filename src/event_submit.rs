@@ -876,7 +876,10 @@ fn reconcile_settled_outbound_item(
             return false;
         }
     }
-    let tracks_card_display = matches!(
+    let event = queued_event(item);
+    let tracks_list_create = event.kind == arkret_sdk::EventKind::SpaceCreate
+        && event.payload.get("object").and_then(|object| object["kind"].as_str()) == Some("list");
+    let tracks_kanban_display = tracks_list_create || matches!(
         queued_event(item).kind,
         arkret_sdk::EventKind::StrandUpdate
             | arkret_sdk::EventKind::StrandMove
@@ -893,7 +896,7 @@ fn reconcile_settled_outbound_item(
         .find(|row| row.payload.get("event_id").and_then(Value::as_str) == Some(event_id.as_str()))
     {
         let current = row.payload.get("write_state").and_then(Value::as_str);
-        if tracks_card_display
+        if tracks_kanban_display
             && write_state == "accepted"
             && matches!(current, Some("synced" | "effective"))
             && row.payload.get("producer_proof").is_none()
@@ -913,7 +916,7 @@ fn reconcile_settled_outbound_item(
                 && matches!(current, Some("accepted" | "committed")))
             || (current == Some(write_state)
                 && row.payload.get("error").and_then(Value::as_str) == error.as_deref()
-                && (!tracks_card_display
+                && (!tracks_kanban_display
                     || row
                         .payload
                         .get("card_display_commit")
@@ -944,7 +947,7 @@ fn reconcile_settled_outbound_item(
         return false;
     };
     if write_state == "accepted"
-        && tracks_card_display
+        && tracks_kanban_display
         && let garth::SubmissionState::Committed { commit, .. } = &item.submission.state
     {
         state_store.record_card_display_commit(&operation_id, commit);

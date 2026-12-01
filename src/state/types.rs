@@ -91,6 +91,8 @@ pub struct RawOperationRecord {
 /// Commit scan. Bare timeline Events never populate this index.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct VerifiedMessageCommit {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<arkret_sdk::MessageId>,
     pub accepted_ref: arkret_wire::CommittedEventRef,
     pub actor_id: arkret_sdk::ActorId,
     pub scope_ref: arkret_sdk::ScopeRef,
@@ -156,6 +158,8 @@ pub enum StoredNotification {
     Event {
         notification: Box<arkret_sdk::Notification>,
         agent_id: Option<arkret_sdk::DidCoreId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        approval_expires_at: Option<DateTime<Utc>>,
     },
     Invite {
         invite: StoredInviteNotification,
@@ -164,6 +168,8 @@ pub enum StoredNotification {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredInviteNotification {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inviter_account_id: Option<arkret_sdk::AccountId>,
     pub invite_id: arkret_sdk::InviteId,
     pub realm_id: arkret_sdk::RealmId,
     pub created_at: DateTime<Utc>,
@@ -267,6 +273,16 @@ impl StoredNotification {
                 arkret_sdk::NotificationSource::Event(_) => None,
             },
             Self::Invite { .. } => None,
+        }
+    }
+
+    pub(crate) fn approval_expires_at(&self) -> Option<DateTime<Utc>> {
+        match self {
+            Self::Event {
+                approval_expires_at,
+                ..
+            } => *approval_expires_at,
+            _ => None,
         }
     }
 

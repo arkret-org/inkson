@@ -7,6 +7,7 @@ pub(super) struct CardDetailContext {
     pub device_id: arkret_sdk::DeviceId,
     pub selected_realm_id: String,
     pub projection_realm_id: String,
+    pub pre_join_titles: glory::Bond<Rc<BTreeSet<String>>>,
     pub synthesis_entries: glory::Bond<Vec<CardSynthesisTrackEntry>>,
     pub selected_scope_security_encrypted: glory::Bond<Option<bool>>,
 }
@@ -1272,9 +1273,10 @@ fn detail_contents(scope: &Scope, detail: Detail, card: KanbanCard) -> View {
         let detail = detail.clone();
         let initial = card.clone();
         let security = detail.context.selected_scope_security_encrypted;
+        let pre_join_titles = detail.context.pre_join_titles;
         reactive(
-            scope.bond(move || (displayed.get(), security.get())),
-            move |scope, (current, inherited)| {
+            scope.bond(move || (displayed.get(), security.get(), pre_join_titles.get())),
+            move |scope, (current, inherited, pre_join_titles)| {
                 let card = current.unwrap_or_else(|| initial.clone());
                 let encrypted = card.security_encrypted.or(inherited);
                 let mut badges = vec![crate::components::write_state_badge(
@@ -1311,7 +1313,7 @@ fn detail_contents(scope: &Scope, detail: Detail, card: KanbanCard) -> View {
                                 kanban_title_label(
                                     &card.title,
                                     &card.id,
-                                    &crate::i18n::tr("kanban.title_pending"),
+                                    &pre_join_titles,
                                 ),
                             ),
                             line("card-detail-title-meta", badges),
@@ -3161,6 +3163,7 @@ mod production_retention_tests {
                 device_id: device.clone(),
                 selected_realm_id: realm.clone(),
                 projection_realm_id: realm.clone(),
+                pre_join_titles: scope.bond(Default::default),
                 synthesis_entries: scope.bond(move || entries.clone()),
                 selected_scope_security_encrypted: scope.bond(|| Some(false)),
             },

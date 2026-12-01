@@ -253,3 +253,178 @@ fn direct_contact_retains_state_and_complete_recipient_identity_without_enabling
         matches!(app.tree().node(row).unwrap().descriptor.view().props, Props::Button(value) if !value.enabled)
     );
 }
+
+#[test]
+fn navigation_notifications_update_on_processing_without_remounting_the_rail() {
+    use arkret_sdk::{ContactState, NotificationKind};
+
+    use crate::state::projection::notifications::test_event_notification;
+    let app = glory::App::memory();
+    let dir = tempfile::tempdir().unwrap();
+    let context = fixture(&app, dir.path());
+    let account = crate::test_support::AccountFixture::new("did:web:alice.example").build();
+    context.active_account.revise(|v| *v = Some(account));
+    let ui = ShellState::new(app.scope(), &context);
+    app.mount(sidebar(app.scope(), context.clone(), ui))
+        .unwrap();
+    app.flush().unwrap();
+    let rail = nodes(&app, "rail-realms")[0];
+    let realm = "ak:realm:ASeIBHNVQyeIcU4aBIt2t2BF_ikuVMH0kNru_HgO_gG1";
+    let message = test_event_notification(
+        1,
+        NotificationKind::Message,
+        realm,
+        None,
+        serde_json::json!({}),
+    );
+    let mention = test_event_notification(
+        1,
+        NotificationKind::Mention,
+        realm,
+        message.source_event_id(),
+        serde_json::json!({}),
+    );
+    let contact = crate::models::ContactView {
+        peer: arkret_sdk::contact_operations::ContactPeer::Human {
+            account_id: crate::test_support::authority("did:web:bob.example"),
+        },
+        state: ContactState::PendingIncoming,
+        request_event_ref: None,
+        request_message: None,
+        response_event_ref: None,
+        tombstone_event_ref: None,
+        next_prepare_input: None,
+        granted_to_peer_scopes: vec![],
+        granted_by_peer_scopes: vec![],
+        bidirectional_scopes: vec![],
+        effective_scopes: None,
+        direct_conversation: None,
+        contact_agent_projections: vec![],
+        peer_endpoint: None,
+    };
+    context.contact_rows.revise(|rows| *rows = vec![contact]);
+    let invite_id = "ak:invite:AZYDg8DDhw3K_txXc2FaKw9baWMbenl1vvUcRFfpjp3K";
+    context.state_store.write(|store| {
+        store.save_notification_projection(vec![message.clone(),mention]);
+        store.save_invite_delivery_cell(&serde_json::json!({
+            "schema":"ak.schema.invite_delivery.v1","updated_at":"2026-08-18T00:00:00.000Z",
+            "delivery_entries":[{"invite_id":invite_id,"realm_id":realm,"inviter_account_id":{"principal_id":"ak:did_core:web:bob.example","station_id":"ak:did_core:web:station.example"},"authority_locator_hints":[{"service_kind":"station","service_id":"ak:did_core:web:station.example","source":"invite"}],"received_at":"2026-08-18T00:00:00.000Z","expires_at":"2099-08-18T00:00:00.000Z"}]
+        }));
+    });
+    let refresh = || {
+        context.state_revision.revise(|v| *v += 1);
+        app.flush().unwrap();
+        NavigationNotifications::current(&context)
+    };
+    let inbox = refresh();
+    assert_eq!(inbox.badge("realms", 0), "1");
+    assert_eq!(inbox.realms[realm].len(), 1);
+    assert_eq!(
+        inbox.realms[realm][0].notification_kind(),
+        NotificationKind::Mention
+    );
+    assert_eq!(nodes(&app, "rail-notification-badge").len(), 2);
+    app.dispatch(rail, glory::render::Event::Activate).unwrap();
+    app.flush().unwrap();
+    assert_eq!(context.route.get_untracked(), Route::RealmsManage);
+    assert_eq!(refresh().badge("realms", 0), "1");
+    context
+        .state_store
+        .write(|store| store.complete_invite(invite_id));
+    assert_eq!(refresh().badge("realms", 0), "•");
+    context
+        .contact_rows
+        .revise(|rows| rows[0].state = ContactState::Accepted);
+    assert_eq!(refresh().badge("contacts", 0), "");
+    context.state_store.write(|store| {
+        let peer = context.contact_rows.get_untracked()[0].peer.clone();
+        store
+            .save_direct_conversation_peer(realm.to_owned(), peer)
+            .unwrap();
+    });
+    let inbox = refresh();
+    assert_eq!(inbox.badge("private-chats", 0), "1");
+    assert_eq!(inbox.badge("realms", 0), "");
+    context.state_store.write(|store| {
+        let marker=store.build_read_cursor_candidate("did:web:alice.example","ak:device:01964137-0000-7000-8000-000000000001",realm,None,message.source_event_id().unwrap()).unwrap();
+        assert!(store.ingest_read_cursor_update_message(&serde_json::json!({
+            "kind":arkret_wire::ActorPrivateUpdateKind::READ_CURSOR_UPDATE,
+            "content":{"actor_id":arkret_sdk::ActorId::account(crate::test_support::authority("did:web:alice.example")),"device_id":marker.device_id,"realm_id":realm,"read_scope":marker.body.read_scope,"position":marker.body.position},
+        })));
+    });
+    assert!(refresh().chats.is_empty());
+    assert!(nodes(&app, "rail-notification-badge").is_empty());
+    assert_eq!(nodes(&app, "rail-realms"), vec![rail]);
+}
+
+#[test]
+fn navigation_notifications_agent_withdrawal_and_resolved_device_actions_update_independently() {
+    use crate::state::projection::notifications::{JoinedRealmIds, apply_notification_projection};
+    let app = glory::App::memory();
+    let dir = tempfile::tempdir().unwrap();
+    let context = fixture(&app, dir.path());
+    let active = crate::test_support::AccountFixture::new("did:web:alice.example").build();
+    let actor = arkret_sdk::ActorId::account(active.authority.clone());
+    context
+        .active_account
+        .revise(|account| *account = Some(active));
+    let ui = ShellState::new(app.scope(), &context);
+    app.mount(sidebar(app.scope(), context.clone(), ui))
+        .unwrap();
+    let delta = arkret_sdk::sync::NotificationDelta::try_new(
+        arkret_sdk::NotificationIdentity::AgentApproval(
+            arkret_sdk::NotificationId::new("ak:notification:01964137-0000-7000-8000-000000000004")
+                .unwrap(),
+        ),
+        arkret_sdk::sync::NotificationDeltaAction::Upsert,
+        Some(arkret_sdk::sync::NotificationData::AgentRuntimeApproval(
+            arkret_sdk::sync::AgentRuntimeApprovalNotificationData {
+                approval_request_id: arkret_sdk::sync::AgentRuntimeApprovalRequestId::new(
+                    "agent_runtime_approval:01964137-0000-7000-8000-000000000005",
+                )
+                .unwrap(),
+                agent_id: crate::mls_api_helpers::principal_core_id("did:web:agent.example")
+                    .unwrap(),
+                requested_at: chrono::DateTime::parse_from_rfc3339("2099-05-29T00:00:00.000Z")
+                    .unwrap()
+                    .with_timezone(&chrono::Utc),
+                expires_at: chrono::DateTime::parse_from_rfc3339("2099-05-29T00:10:00.000Z")
+                    .unwrap()
+                    .with_timezone(&chrono::Utc),
+            },
+        )),
+    )
+    .unwrap();
+
+    let id = delta.id.clone();
+    let apply = |delta| {
+        context.state_store.write(|store| {
+            let mut items = store.notification_projection();
+            apply_notification_projection(&mut items, &[delta], &actor, &JoinedRealmIds::default());
+            store.save_notification_projection(items);
+        });
+        context.state_revision.revise(|revision| *revision += 1);
+        app.flush().unwrap();
+    };
+    context
+        .needs_device_authorization
+        .revise(|required| *required = true);
+    apply(delta);
+    assert_eq!(nodes(&app, "rail-notification-badge").len(), 2);
+    assert_eq!(NavigationNotifications::current(&context).approvals, 1);
+    apply(
+        arkret_sdk::sync::NotificationDelta::try_new(
+            id,
+            arkret_sdk::sync::NotificationDeltaAction::Remove,
+            None,
+        )
+        .unwrap(),
+    );
+    assert_eq!(NavigationNotifications::current(&context).approvals, 0);
+    assert_eq!(nodes(&app, "rail-notification-badge").len(), 1);
+    context
+        .needs_device_authorization
+        .revise(|required| *required = false);
+    app.flush().unwrap();
+    assert!(nodes(&app, "rail-notification-badge").is_empty());
+}

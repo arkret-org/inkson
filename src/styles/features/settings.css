@@ -399,7 +399,7 @@ label.avatar-upload-button .ui-icon {
   align-items: center;
   gap: 12px;
   min-width: 0;
-  padding: 10px 12px;
+  padding: 6px 12px;
   border-color: color-mix(in srgb, var(--border) 78%, transparent);
   background: color-mix(in srgb, var(--surface-2) 70%, transparent);
 }
@@ -689,6 +689,14 @@ label.avatar-upload-button .ui-icon {
   white-space: normal;
 }
 .settings-content-column .content-card > .sapid-card-body { gap: 12px; }
+.settings-content-column :is(.sapid-field-description, .muted) {
+  line-height: var(--leading-body);
+}
+@media (max-width: 640px) {
+  .settings-content-column .event:not(.nested-card, .settings-identity-row) {
+    padding-inline: 12px;
+  }
+}
 .settings-content-column :is(.settings-toggle, .settings-switch) { min-height: var(--control-md); gap: 8px; }
 @media (pointer: coarse) {
   .settings-content-column :is(.settings-toggle, .settings-switch) { min-height: var(--control-lg); }

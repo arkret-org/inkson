@@ -32,6 +32,7 @@ pub const fn media_route_adapter_available() -> bool {
     true
 }
 
+pub(crate) use projection::call_member_choices;
 pub use panel::{CallPanelProps, call_panel};
 pub fn page(
     scope: &glory::Scope,

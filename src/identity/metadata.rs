@@ -218,9 +218,24 @@ pub(crate) fn open_metadata_with_secure_store(
     device: &arkret_sdk::DeviceId,
     secure: &dyn crate::secure_key_store::SecureKeyStore,
 ) -> Option<Value> {
-    let digest = envelope.payload_digest().ok()?;
+    read_metadata_with_secure_store(store, realm, id, envelope, account, device, secure).ok()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MetadataUnavailable {
+    MissingOriginal,
+    Pending,
+}
+
+fn find_metadata_original(
+    store: &LocalStateStore,
+    realm: &str,
+    id: &str,
+    envelope: &arkret_sdk::EncryptedEnvelope,
+    digest: &arkret_sdk::Hash,
+) -> Result<(arkret_sdk::Event, Value), MetadataUnavailable> {
     let expected = current_metadata_context(store, realm, id, envelope);
-    let cipher = serde_json::to_value(envelope).ok()?;
+    let cipher = serde_json::to_value(envelope).map_err(|_| MetadataUnavailable::Pending)?;
     let snapshot = store.load();
     let mut retained = store.encrypted_originals_for(realm);
     retained.extend(snapshot.raw_operations.iter().filter_map(|record| {
@@ -229,7 +244,7 @@ pub(crate) fn open_metadata_with_secure_store(
     }));
     let mut originals = std::collections::BTreeMap::new();
     for original in retained {
-        let value = serde_json::to_value(&original).ok()?;
+        let value = serde_json::to_value(&original).map_err(|_| MetadataUnavailable::Pending)?;
         if original.realm_id.as_str() != realm {
             continue;
         }
@@ -254,7 +269,7 @@ pub(crate) fn open_metadata_with_secure_store(
         let Some(target) = target else {
             continue;
         };
-        let body = value.get("payload")?;
+        let body = &value["payload"];
         let candidate = body
             .pointer("/object/encrypted_metadata")
             .or_else(|| body.pointer("/patch/encrypted_metadata/value"));
@@ -273,43 +288,65 @@ pub(crate) fn open_metadata_with_secure_store(
     }
     // A cipher digest excludes E. Neither a plaintext cache hit nor the first
     // matching ciphertext may choose which accepted original to authenticate.
-    observe_open_gate(&digest, "original", originals.len() == 1);
-    if originals.len() != 1 {
-        return None;
+    observe_open_gate(digest, "original", originals.len() == 1);
+    match originals.len() {
+        0 => Err(MetadataUnavailable::MissingOriginal),
+        1 => originals
+            .into_values()
+            .next()
+            .ok_or(MetadataUnavailable::Pending),
+        _ => Err(MetadataUnavailable::Pending),
     }
-    let (original, value) = originals.into_values().next()?;
-    let sender = crate::identity::committed_sender::verified_chat_sender_domain_for_realm(
-        realm,
-        &value,
-        Some(store),
-        Some((account, account.principal_id.as_str(), device)),
-    );
-    observe_open_gate(&digest, "sender", sender.is_some());
-    let sender = sender?;
-    let payload = crate::mls::runtime::encrypted_payload_from_verified_original(
-        store, secure, account, device, &original, envelope, &sender,
-    );
-    observe_open_gate(&digest, "context", payload.is_some());
-    let payload = payload?;
-    let bytes = crate::mls::runtime::decrypt_application_payload_for_scope_from_verified_sender(
-        store,
-        secure,
-        realm,
-        account,
-        device,
-        &payload,
-        &original.scope_ref,
-        &sender,
-    );
-    observe_open_gate(&digest, "decrypt", bytes.is_some());
-    let opened = serde_json::from_slice(&bytes?).ok()?;
-    if id.starts_with("ak:space:") {
-        let metadata: arkret_sdk::SpaceMetadata = serde_json::from_value(opened).ok()?;
-        metadata.validate().ok()?;
-        serde_json::to_value(metadata).ok()
-    } else {
-        let metadata: arkret_sdk::StrandMetadata = serde_json::from_value(opened).ok()?;
-        arkret_models_collaboration::objects::productivity::validate_calendar_event_metadata_fields(&metadata.fields).ok()?;
-        serde_json::to_value(metadata).ok()
-    }
+}
+
+pub(crate) fn read_metadata_with_secure_store(
+    store: &LocalStateStore,
+    realm: &str,
+    id: &str,
+    envelope: &arkret_sdk::EncryptedEnvelope,
+    account: &arkret_sdk::AccountId,
+    device: &arkret_sdk::DeviceId,
+    secure: &dyn crate::secure_key_store::SecureKeyStore,
+) -> Result<Value, MetadataUnavailable> {
+    let digest = envelope
+        .payload_digest()
+        .map_err(|_| MetadataUnavailable::Pending)?;
+    let (original, value) = find_metadata_original(store, realm, id, envelope, &digest)?;
+    let decrypt = || {
+        let sender = crate::identity::committed_sender::verified_chat_sender_domain_for_realm(
+            realm,
+            &value,
+            Some(store),
+            Some((account, account.principal_id.as_str(), device)),
+        );
+        observe_open_gate(&digest, "sender", sender.is_some());
+        let sender = sender?;
+        let payload = crate::mls::runtime::encrypted_payload_from_verified_original(
+            store, secure, account, device, &original, envelope, &sender,
+        );
+        observe_open_gate(&digest, "context", payload.is_some());
+        let payload = payload?;
+        let bytes = crate::mls::runtime::decrypt_application_payload_for_scope_from_verified_sender(
+            store,
+            secure,
+            realm,
+            account,
+            device,
+            &payload,
+            &original.scope_ref,
+            &sender,
+        );
+        observe_open_gate(&digest, "decrypt", bytes.is_some());
+        let opened = serde_json::from_slice(&bytes?).ok()?;
+        if id.starts_with("ak:space:") {
+            let metadata: arkret_sdk::SpaceMetadata = serde_json::from_value(opened).ok()?;
+            metadata.validate().ok()?;
+            serde_json::to_value(metadata).ok()
+        } else {
+            let metadata: arkret_sdk::StrandMetadata = serde_json::from_value(opened).ok()?;
+            arkret_models_collaboration::objects::productivity::validate_calendar_event_metadata_fields(&metadata.fields).ok()?;
+            serde_json::to_value(metadata).ok()
+        }
+    };
+    decrypt().ok_or(MetadataUnavailable::Pending)
 }

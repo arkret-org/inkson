@@ -126,6 +126,7 @@ async fn accepted_card_updates_keep_the_open_card_composer_and_save_button() {
         authority: account.authority.clone(),
         device: account.device_id,
         columns: scope.bond(move || columns.get()),
+        pre_join_titles: scope.bond(Default::default),
         security: scope.bond(|| Some(false)),
         ready: scope.bond(move || write_ready.get()),
         synthesis: scope.bond(Vec::new),

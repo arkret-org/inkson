@@ -105,3 +105,43 @@ test("dashboard notification previews stay literal across language changes", asy
   }
   expect(writes).toEqual([]);
 });
+
+test("invite preview disclosed Realms badge follows the invitation through list navigation and confirmed membership", async ({ page }) => {
+  await refreshServer(page);
+  await dismissBlockingRecoveryModal(page);
+  const rail = byClass(page, "rail-realms");
+  const badge = byClass(rail, "rail-notification-badge");
+  await expect(badge).toHaveText("1");
+  await rail.click();
+  const card = byClass(page, "realm-invitation");
+  await expect(card).toBeVisible();
+  await expect(badge).toHaveText("1");
+  await card.getByRole("button", { name: "Join Realm", exact: true }).click();
+  await expect(card).toHaveCount(0);
+  await expect(badge.filter({ hasText: /^1$/ })).toHaveCount(0);
+  await expect(byClass(page, "realm-sidebar-name").filter({ hasText: "Invited Realm" }).first()).toBeVisible();
+});
+
+test("invite preview keeps the badge and enables retry when joining fails", async ({ page }) => {
+  await refreshServer(page);
+  const rail = byClass(page, "rail-realms");
+  await rail.click();
+  const card = byClass(page, "realm-invitation");
+  const join = card.getByRole("button", { name: "Join Realm", exact: true });
+  await join.click();
+  await expect(byClass(card, "error")).toContainText("recovery_material_pending");
+  await expect(join).toBeEnabled();
+  await expect(byClass(rail, "rail-notification-badge")).toHaveText("1");
+});
+
+test("invite preview disclosed declining clears the badge and keeps the Realm out of the joined list", async ({ page }) => {
+  await refreshServer(page);
+  const rail = byClass(page, "rail-realms");
+  await rail.click();
+  const card = byClass(page, "realm-invitation");
+  await expect(byClass(rail, "rail-notification-badge")).toHaveText("1");
+  await card.getByRole("button", { name: "Decline", exact: true }).click();
+  await expect(card).toHaveCount(0);
+  await expect(byClass(rail, "rail-notification-badge")).toHaveCount(0);
+  await expect(byClass(page, "realm-sidebar-name").filter({ hasText: "Invited Realm" })).toHaveCount(0);
+});

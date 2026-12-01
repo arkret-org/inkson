@@ -460,6 +460,7 @@ pub(super) struct ChatController {
     pub presence_announce_key_seen: Cage<String>,
     pub presence_heartbeat_tick: Cage<u64>,
     pub latest_read_cursor: Cage<String>,
+    pub viewport_message: Cage<Option<ChatMessage>>,
     pub blocked_show_anyway: Cage<std::collections::BTreeSet<String>>,
     pub account_display_name: Cage<String>,
     pub sidecar_send_pending: Cage<bool>,
@@ -652,6 +653,7 @@ impl ChatController {
         self.attachment_menu_open = composer.attachment_menu_open;
         self.poll_draft = composer.poll_draft;
         self.latest_read_cursor = composer.latest_read_cursor;
+        self.viewport_message = composer.viewport_message;
         Ok(self)
     }
 
@@ -1187,8 +1189,7 @@ impl ChatController {
         target_ref: String,
         content: String,
     ) {
-        let content = content.trim().to_owned();
-        if content.is_empty() {
+        if content.trim().is_empty() {
             {
                 let next_value = "Edit skipped: body is empty".to_owned();
                 self.status_msg.revise(|value| *value = next_value);
@@ -1220,6 +1221,9 @@ impl ChatController {
             if let Some(message) = values.iter_mut().find(|message| message.id == message_id) {
                 message.revisions.push(message.body.clone());
                 message.body = content.clone();
+                // Render the pending revision from its draft. The previous
+                // committed block still contains the old body and formatting.
+                message.protocol_content = None;
                 message.content_format = Some(arkret_sdk::TextFormat::Markdown);
                 message.edited = true;
                 message.pending = true;
@@ -2603,6 +2607,7 @@ pub(super) struct ComposerState {
     pub(super) attachment_menu_open: Cage<bool>,
     pub(super) poll_draft: Cage<Option<crate::messaging::polls::PollDraft>>,
     pub(super) latest_read_cursor: Cage<String>,
+    pub(super) viewport_message: Cage<Option<ChatMessage>>,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -2754,6 +2759,7 @@ fn composer_state(
         attachment_menu_open: scope.cage(false),
         poll_draft: scope.cage(None),
         latest_read_cursor: scope.cage(String::new()),
+        viewport_message: scope.cage(None),
     };
 
     context.chat_state.last_seen.revise(|seen| {
@@ -3061,6 +3067,7 @@ pub(super) fn chat_controller_for_initial_target(
         presence_announce_key_seen: scope.cage((String::new)()),
         presence_heartbeat_tick: scope.cage(0),
         latest_read_cursor: composer.latest_read_cursor,
+        viewport_message: composer.viewport_message,
         blocked_show_anyway: scope.cage((std::collections::BTreeSet::<String>::new)()),
         account_display_name: scope.cage((String::new)()),
         sidecar_send_pending: scope.cage(false),

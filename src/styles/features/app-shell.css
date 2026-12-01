@@ -150,6 +150,26 @@
   padding: 16px;
 }
 
+.workspace-shell {
+  --workspace-inset-block: 12px;
+  --workspace-inset-inline: 16px;
+}
+
+@media (max-width: 1000px) {
+  .workspace-shell {
+    --workspace-inset-block: 10px;
+    --workspace-inset-inline: 12px;
+  }
+}
+
+.realm-body:has(> .kanban-panel),
+.realm-body:has(.discussion-shell:not(.embedded)),
+.realm-body:has(> .realm-settings),
+.workspace-shell .settings-page .settings-content-column {
+  padding: var(--workspace-inset-block) var(--workspace-inset-inline);
+  padding-bottom: max(var(--workspace-inset-block), env(safe-area-inset-bottom));
+}
+
 .realm-body > .timeline {
   overflow: visible;
   align-content: start;

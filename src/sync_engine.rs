@@ -2201,6 +2201,8 @@ pub(crate) async fn publish_current_product_view(
     let entries = std::mem::take(&mut cut.entries);
     let complete_cut = cut.complete;
     let read_generation = cut.generation;
+    let realm_stream_position = cut.realm_stream_position;
+    let since_join_floor = cut.since_join_floor;
     // Product summary persistence takes the same cross-process publication
     // lock. Release the read lease first and retain its exact generation fence.
     drop(cut);
@@ -2211,7 +2213,10 @@ pub(crate) async fn publish_current_product_view(
         complete_cut,
         "joint current product publication"
     );
-    let view = crate::current_projection::RealmCurrentView::new(realm_id, entries, complete_cut)?;
+    let mut view =
+        crate::current_projection::RealmCurrentView::new(realm_id, entries, complete_cut)?;
+    view.realm_stream_position = realm_stream_position;
+    view.since_join_floor = since_join_floor;
     guard()?;
     state_store.write(|store| {
         guard()?;
@@ -5077,6 +5082,7 @@ mod tests {
         let invite = crate::state::projection::notifications::test_invite(0x10, realm_id);
         store.save_notification_projection(vec![crate::state::StoredNotification::Invite {
             invite: crate::state::StoredInviteNotification {
+            inviter_account_id: None,
                 invite_id: invite.id,
                 realm_id: invite.realm_id,
                 created_at: invite.created_at,

@@ -111,6 +111,8 @@ fn restore_ignores_cursor_noise_and_revalidates_content_current_account_and_devi
             realm_id: REALM.to_owned(),
             entries: Vec::new(),
             complete_cut: false,
+            realm_stream_position: None,
+            since_join_floor: None,
         })
         .unwrap();
     assert_eq!(detached.load(), before_state);

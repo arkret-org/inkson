@@ -5,7 +5,7 @@ use glory::prelude::*;
 use glory::render::{
     DragPhase, EventKind, FocusMode, Orientation, RangeCommand, RangeValue, SemanticId, Semantics,
 };
-use glory::style::{Length, Style};
+use glory::style::{GridTrack, GridTracks, Length, Style};
 
 use super::widgets::pane;
 use super::{InksonContext, View};
@@ -161,11 +161,15 @@ pub(crate) fn workspace_list_pane(
                 if navigation.layout.mobile().get() {
                     Style::new()
                 } else {
-                    Style::new().width(Length::Px(if navigation.list_expanded.get() {
-                        width.get()
-                    } else {
-                        0.0
-                    }))
+                    // Keep the list at its chosen width while the pane clips it.
+                    let list_width = width.get();
+                    Style::new()
+                        .grid_columns(GridTracks::Tracks(vec![GridTrack::Px(list_width)]))
+                        .width(Length::Px(if navigation.list_expanded.get() {
+                            list_width
+                        } else {
+                            0.0
+                        }))
                 }
             }))
             .fill(vec![content, Box::new(divider)]),

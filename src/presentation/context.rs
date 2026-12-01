@@ -42,6 +42,7 @@ pub struct InksonContext {
     pub(crate) avatar_projection:
         Cage<crate::account_avatar::AvatarProjection<crate::account_avatar::SettingsSessionStamp>>,
     pub services: RuntimeServices,
+    pending_chat_call: RefCell<Option<(Route, Vec<String>)>>,
     pub call_signal_hub: crate::views::call_signals::CallSignalHub,
     pub message_stream_hub: crate::views::message_streams::MessageStreamHub,
     pub read_receipt_hub: crate::views::read_receipts::ReadReceiptHub,
@@ -60,6 +61,10 @@ pub struct InksonContext {
     pub sync_cursor: Cage<String>,
     pub projection_events: Cage<Vec<ProjectionEvent>>,
     pub realm_tree_nodes: Cage<Vec<RealmTreeNode>>,
+    pub(crate) invite_operations:
+        Cage<std::collections::BTreeMap<String, crate::app::InvitationStatus>>,
+    pub(crate) notification_focus: Cage<Option<(Route, String)>>,
+    pub(crate) notification_source: Cage<Option<(Route, String)>>,
     pub contact_rows: Cage<Vec<ContactView>>,
     pub selected_realm_id: Cage<String>,
     pub new_space_context_node: Cage<String>,
@@ -207,6 +212,7 @@ impl InksonContext {
             avatar_projection: scope.cage(crate::account_avatar::AvatarProjection::default()),
             state_store,
             services,
+            pending_chat_call: RefCell::default(),
             call_signal_hub: crate::views::call_signals::CallSignalHub::new(scope),
             message_stream_hub: crate::views::message_streams::MessageStreamHub::new(scope),
             read_receipt_hub: crate::views::read_receipts::ReadReceiptHub::new(scope),
@@ -231,6 +237,9 @@ impl InksonContext {
             )),
             projection_events: scope.cage(Vec::new()),
             realm_tree_nodes: scope.cage(realm_tree_nodes),
+            invite_operations: scope.cage(Default::default()),
+            notification_focus: scope.cage(None),
+            notification_source: scope.cage(None),
             contact_rows: scope.cage(Vec::new()),
             selected_realm_id: scope.cage(selected_realm_id),
             new_space_context_node: scope.cage(String::new()),
@@ -362,6 +371,7 @@ impl InksonContext {
         self.creator_retry_state.retire_session();
         self.kanban_state.retire_session();
         self.realm_navigation.retire_session();
+        self.pending_chat_call.take();
         self.call_signal_hub.reset();
         self.message_stream_hub.reset();
         self.read_receipt_hub.reset();
@@ -421,7 +431,7 @@ impl InksonContext {
     }
 
     pub(crate) fn navigate_to_create(&self, route: Route) {
-        self.navigate_with_dialog(route, true);
+        self.navigate_with_dialog(route, true, None);
     }
 
     pub(crate) fn on_realm_create_dialog(
@@ -441,10 +451,43 @@ impl InksonContext {
     }
 
     pub fn navigate(&self, route: Route) {
-        self.navigate_with_dialog(route, false);
+        self.navigate_with_dialog(route, false, None);
     }
 
-    fn navigate_with_dialog(&self, route: Route, create: bool) {
+    pub(crate) fn navigate_to_message(&self, route: Route, message: Option<String>) {
+        self.navigate_with_dialog(route, false, message);
+    }
+
+    pub(crate) fn start_chat_call(&self, realm: String, peers: Vec<String>, video: bool) {
+        let route = Route::Call {
+            call_id: String::new(),
+            realm_id: realm,
+            peer: match peers.as_slice() {
+                [peer] => peer.clone(),
+                [] => return,
+                _ => String::new(),
+            },
+            video: if video { "1" } else { "0" }.into(),
+            incoming: "0".into(),
+        };
+        self.navigate_with_intent(route, false, None, Some(peers));
+    }
+
+    pub(crate) fn take_chat_call(&self) -> Option<(Route, Vec<String>)> {
+        self.pending_chat_call.take()
+    }
+
+    fn navigate_with_dialog(&self, route: Route, create: bool, message: Option<String>) {
+        self.navigate_with_intent(route, create, message, None);
+    }
+
+    fn navigate_with_intent(
+        &self,
+        route: Route,
+        create: bool,
+        message: Option<String>,
+        peers: Option<Vec<String>>,
+    ) {
         #[cfg(target_arch = "wasm32")]
         if let Some(window) = web_sys::window() {
             match window.history().and_then(|history| {
@@ -461,15 +504,22 @@ impl InksonContext {
                 }
             }
         }
+        self.pending_chat_call.replace(peers.map(|peers| (self.route.get_untracked(), peers)));
         self.realm_create_dialog
             .revise(|request| *request = create.then(|| route.clone()));
         self.focus_search_on_navigation
             .revise(|request| *request = matches!(route, Route::Search));
+        self.notification_source.revise(|source| *source = None);
+        self.notification_focus
+            .revise(|focus| *focus = message.map(|id| (route.clone(), id)));
         self.workspace_navigation.navigate(&route);
         self.route.revise(|current| *current = route);
     }
 
     pub(crate) fn apply_history_route(&self, route: Route) {
+        self.pending_chat_call.take();
+        self.notification_source.revise(|source| *source = None);
+        self.notification_focus.revise(|focus| *focus = None);
         self.realm_create_dialog.revise(|request| *request = None);
         self.workspace_navigation.navigate(&route);
         self.route.revise(|current| *current = route);

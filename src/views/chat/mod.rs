@@ -16,6 +16,7 @@ use crate::transport::auth::{authed_api_with_sync, with_authed_api_with_sync};
 use crate::views::helpers::{MentionNode, parse_mention_nodes, short_protocol_id};
 
 pub(crate) mod agent_modes;
+mod call_entry;
 mod composer;
 mod controller;
 mod direct_authority;
