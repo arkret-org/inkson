@@ -121,17 +121,18 @@ fn notice(title: &str, body: impl Into<glory::Vary<String>>, children: Vec<View>
     nodes.extend(children);
     stack("event onboarding-card onboarding-centered", nodes)
 }
-pub fn page(scope: &Scope, context: Rc<InksonContext>, _route: Route) -> View {
+pub fn page(_scope: &Scope, context: Rc<InksonContext>, _route: Route) -> View {
     let ctx = context.clone();
     let ready = crate::presentation::widgets::reactive_distinct(
         context.secure_store_bootstrap_ready,
         move |scope, ready| {
             if !ready {
-                return notice(
+                let card = notice(
                     "Restoring identity setup",
                     "Reading this account's current server state…",
                     vec![],
                 );
+                return stack("", vec![card, onboarding_help(scope, &ctx, false)]);
             }
             let ctx = ctx.clone();
             let resource = {
@@ -157,56 +158,93 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, _route: Route) -> View {
                 })
             };
             let retry = resource.clone();
-            reactive(resource.data, move |scope, result| match result {
-                None => notice(
-                    "Checking identity setup",
-                    "Loading the current Account Authority state…",
-                    vec![],
-                ),
-                Some(Err(error)) => notice(
-                    "Identity setup could not be refreshed",
-                    crate::i18n::tr("onboarding.refresh_failed_help"),
-                    vec![
-                        {
-                            let retry = retry.clone();
-                            button(
-                                "onboarding-retry-current-setup",
-                                ctx.translated(scope, "onboarding.retry_current"),
-                                "secondary",
-                                true,
-                                move || retry.reload(),
-                            )
-                        },
-                        setup_details(scope, ctx.clone(), error),
-                        link(
-                            ctx.clone(),
-                            "onboarding-authenticate",
-                            "Authenticate again",
-                            Route::Login,
-                        ),
-                    ],
-                ),
-                Some(Ok(())) => flow(scope, ctx.clone()),
+            reactive(resource.data, move |scope, result| {
+                let card = match result {
+                    None => notice(
+                        "Checking identity setup",
+                        "Loading the current Account Authority state…",
+                        vec![],
+                    ),
+                    Some(Err(error)) => {
+                        let retry = retry.clone();
+                        let login = ctx.clone();
+                        stack(
+                            "event onboarding-card onboarding-refresh-error",
+                            vec![
+                                heading(
+                                    2,
+                                    "",
+                                    ctx.translated(scope, "onboarding.refresh_failed_title"),
+                                ),
+                                paragraph(
+                                    "muted",
+                                    ctx.translated(scope, "onboarding.refresh_failed_help"),
+                                ),
+                                line(
+                                    "onboarding-error-actions",
+                                    vec![
+                                        button(
+                                            "onboarding-retry-current-setup",
+                                            ctx.translated(scope, "onboarding.retry_current"),
+                                            "primary",
+                                            true,
+                                            move || retry.reload(),
+                                        ),
+                                        button(
+                                            "onboarding-authenticate",
+                                            ctx.translated(scope, "onboarding.sign_in_again"),
+                                            "secondary",
+                                            true,
+                                            move || login.navigate(Route::Login),
+                                        ),
+                                    ],
+                                ),
+                                setup_details(scope, ctx.clone(), error),
+                            ],
+                        )
+                    }
+                    Some(Ok(())) => return flow(scope, ctx.clone()),
+                };
+                stack("", vec![card, onboarding_help(scope, &ctx, false)])
             })
         },
     );
+    stack("timeline onboarding-flow onboarding-panel", vec![ready])
+}
+
+fn onboarding_help(scope: &Scope, context: &InksonContext, device: bool) -> View {
+    let (title, topics) = if device {
+        (
+            "onboarding.device.help_title",
+            [
+                "onboarding.device.help_pairing",
+                "onboarding.device.help_recovery",
+                "onboarding.device.help_history",
+            ],
+        )
+    } else {
+        (
+            "onboarding.material.title",
+            [
+                "onboarding.material.sign_in",
+                "onboarding.material.identity",
+                "onboarding.material.history",
+            ],
+        )
+    };
     let mut guide = Some(stack(
         "onboarding-material-content",
-        vec![
-            paragraph("", context.translated(scope, "onboarding.material.sign_in")),
-            paragraph(
-                "",
-                context.translated(scope, "onboarding.material.identity"),
-            ),
-            paragraph("", context.translated(scope, "onboarding.material.history")),
-        ],
+        topics
+            .into_iter()
+            .map(|key| paragraph("", context.translated(scope, key)))
+            .collect(),
     ));
     let guide: View = Box::new(
         sapid::popover("onboarding-material-guide")
             .unstyled()
             .class("onboarding-material-guide")
-            .label(context.translated(scope, "onboarding.material.title"))
-            .title(context.translated(scope, "onboarding.material.title"))
+            .label(context.translated(scope, title))
+            .title(context.translated(scope, title))
             .close_label(context.translated(scope, "common.close"))
             .width(sapid::PopoverWidth::Px(360.0))
             .placement(
@@ -220,10 +258,7 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, _route: Route) -> View {
             .content_policy(sapid::ContentPolicy::KeepMounted)
             .content(move || guide.take().unwrap_or_else(empty)),
     );
-    stack(
-        "timeline onboarding-flow onboarding-panel",
-        vec![ready, stack("onboarding-help", vec![guide])],
-    )
+    stack("onboarding-help", vec![guide])
 }
 fn setup_details(scope: &Scope, context: Rc<InksonContext>, error: String) -> View {
     let mut details = Some(paragraph("error onboarding-error-detail", error));
@@ -246,8 +281,8 @@ fn flow(scope: &Scope, context: Rc<InksonContext>) -> View {
                 store.pending_principal_registration().as_ref(),
             )
         });
-        match surface {
-            OnboardingSurface::DeviceSetupRequired => device_setup(scope, context.clone()),
+        let card = match surface {
+            OnboardingSurface::DeviceSetupRequired => return device_setup(scope, context.clone()),
             OnboardingSurface::IdentityCreation => identity_creation(scope, context.clone()),
             OnboardingSurface::StaleCheckpoint => stale_setup(
                 scope,
@@ -296,7 +331,8 @@ fn flow(scope: &Scope, context: Rc<InksonContext>) -> View {
                     )
                 }
             }
-        }
+        };
+        stack("", vec![card, onboarding_help(scope, &context, false)])
     })
 }
 fn device_setup(scope: &Scope, context: Rc<InksonContext>) -> View {
@@ -314,7 +350,13 @@ fn device_setup(scope: &Scope, context: Rc<InksonContext>) -> View {
     let ctx = context.clone();
     reactive(selected, move |scope, recovery| {
         if recovery {
-            return device_recovery(scope, ctx.clone());
+            return stack(
+                "",
+                vec![
+                    device_recovery(scope, ctx.clone()),
+                    onboarding_help(scope, &ctx, false),
+                ],
+            );
         }
         let bound = ctx.state_store.read(|store| {
             store
@@ -325,15 +367,15 @@ fn device_setup(scope: &Scope, context: Rc<InksonContext>) -> View {
         let start = {
             let ctx = ctx.clone();
             let controller = controller.clone();
+            let labels = ctx.clone();
             button(
                 "device-setup-pairing-start",
                 scope.bond(move || {
                     if busy.get() {
-                        "Preparing…"
+                        labels.tr("onboarding.device.preparing")
                     } else {
-                        "Generate pairing QR"
+                        labels.tr("onboarding.device.generate")
                     }
-                    .to_owned()
                 }),
                 "primary",
                 scope.bond(move || bound && !busy.get()),
@@ -431,7 +473,7 @@ fn device_setup(scope: &Scope, context: Rc<InksonContext>) -> View {
             let ctx = ctx.clone();
             button(
                 "device-setup-use-recovery-key",
-                "Use Recovery Key instead",
+                ctx.translated(scope, "onboarding.device.use_key"),
                 "ghost",
                 true,
                 move || {
@@ -443,45 +485,59 @@ fn device_setup(scope: &Scope, context: Rc<InksonContext>) -> View {
                 },
             )
         };
+        let login_context = ctx.clone();
+        let sign_in = button(
+            "device-setup-login",
+            ctx.translated(scope, "onboarding.device.sign_in"),
+            "secondary",
+            true,
+            move || login_context.navigate(Route::Login),
+        );
         let instructions = if crate::views::login::saved_device_key_missing(&ctx) {
             "login.saved_device_key_missing"
         } else {
             "onboarding.device.instructions"
         };
-        stack(
+        let card = stack(
             "event onboarding-card device-setup-required",
             vec![
-                heading(2, "", "Authorize this device"),
+                heading(2, "", ctx.translated(scope, "device_authorization.title")),
                 paragraph(
                     "muted",
                     ctx.translated(scope, instructions),
                 ),
-                paragraph(
-                    "muted",
-                    "This server-mediated flow does not send a notification or open a prompt on your other devices. Login alone cannot authorize a new device, and no session was issued.",
+                line(
+                    "device-setup-actions",
+                    vec![
+                        if bound {
+                            start
+                        } else {
+                            paragraph(
+                                "error",
+                                ctx.translated(scope, "onboarding.device.incomplete"),
+                            )
+                        },
+                        sign_in,
+                        crate::app::account_switch::return_to_previous_account(
+                            scope, ctx.clone(), enabled.into(), "login.cancel_previous",
+                        ),
+                    ],
                 ),
-                if bound {
-                    start
-                } else {
-                    paragraph(
-                        "error",
-                        "The bound-account handoff is incomplete. No device flow was started.",
-                    )
-                },
                 details,
                 paragraph("muted device-setup-status", status),
-                link(
-                    ctx.clone(),
-                    "device-setup-login",
-                    "Sign in again after approval",
-                    Route::Login,
+                stack(
+                    "device-setup-alternative",
+                    vec![
+                        paragraph(
+                            "muted",
+                            ctx.translated(scope, "onboarding.device.no_device"),
+                        ),
+                        recover,
+                    ],
                 ),
-                crate::app::account_switch::return_to_previous_account(
-                    scope, ctx.clone(), enabled.into(), "login.cancel_previous",
-                ),
-                recover,
             ],
-        )
+        );
+        stack("", vec![card, onboarding_help(scope, &ctx, true)])
     })
 }
 fn device_recovery(scope: &Scope, context: Rc<InksonContext>) -> View {

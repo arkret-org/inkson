@@ -296,6 +296,20 @@ pub(super) fn target(
         }
     });
     let right_panel = scope.cage(None::<DiscussionSidePanel>);
+    if props.route_pinned && !props.embedded && !props.direct_mode {
+        let route = Route::ChatThread {
+            realm_id: props.selected_realm_id.clone(),
+            strand_id: controller.selected_channel.get_untracked(),
+        };
+        context.on_navigation_panel(
+            scope,
+            route,
+            crate::presentation::NavigationPanel::ChatSettings,
+            move || {
+                right_panel.revise(|value| *value = Some(DiscussionSidePanel::Settings));
+            },
+        );
+    }
     let effect_context = context.clone();
     let effect_props = props.clone();
     let effect_account = account.clone();

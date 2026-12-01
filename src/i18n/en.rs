@@ -1243,6 +1243,9 @@ pub fn english_translations() -> TranslationDict {
     dict.set("kanban.archived_cards_header", "Archived cards");
     dict.set("kanban.archived_cards_empty", "No archived cards.");
     dict.set("kanban.list_actions", "List actions");
+    dict.set("realm.content_actions", "Actions for {title}");
+    dict.set("realm.move_up_personal", "Move up in my list");
+    dict.set("realm.move_down_personal", "Move down in my list");
     dict.set("kanban.board_actions", "Board actions");
     dict.set("realm.navigation.switch_content", "Switch board or chat");
     dict.set("realm.navigation.choose_content", "Choose a board or chat");
@@ -2960,8 +2963,21 @@ pub fn english_translations() -> TranslationDict {
     dict.set("onboarding.stage.identity", "Prepare identity");
     dict.set("onboarding.stage.material", "Save recovery material");
     dict.set("onboarding.stage.ready", "Start using Arkret");
-    dict.set("onboarding.refresh_failed_help", "The current setup step could not be confirmed. Retry to continue this same setup, or sign in again.");
-    dict.set("onboarding.retry_current", "Retry current setup");
+    dict.set("onboarding.refresh_failed_help", "Try loading this step again. If it still won’t load, sign in again.");
+    dict.set("onboarding.device.instructions", "To finish signing in, approve this browser from an authorized device. Scan the pairing QR code or open the pairing link on that device.");
+    dict.set("onboarding.device.generate", "Generate pairing QR code");
+    dict.set("onboarding.device.preparing", "Preparing…");
+    dict.set("onboarding.device.sign_in", "Sign in again after approval");
+    dict.set("onboarding.device.no_device", "No authorized device available?");
+    dict.set("onboarding.device.use_key", "Use Recovery Key instead");
+    dict.set("onboarding.device.incomplete", "Sign in again to restart device authorization.");
+    dict.set("onboarding.device.help_title", "How device authorization works");
+    dict.set("onboarding.device.help_pairing", "Your other device won’t receive a notification. Open the link or scan the QR code there, then check that the codes match before approving.");
+    dict.set("onboarding.device.help_recovery", "Your password or passkey verifies your account. If you can’t use an authorized device, your 24-word Recovery Key can authorize this browser when your account’s recovery policy allows it.");
+    dict.set("onboarding.device.help_history", "Encrypted conversations have their own keys. Recovering your identity alone does not restore past messages or grant access to other conversations.");
+    dict.set("onboarding.refresh_failed_title", "Couldn’t load identity setup");
+    dict.set("onboarding.sign_in_again", "Sign in again");
+    dict.set("onboarding.retry_current", "Try again");
     dict.set("onboarding.technical_details", "Technical details");
     dict.set(
         "onboarding.material.title",
@@ -4656,7 +4672,6 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("app.account.switching", "Switching account…");
     dict.set("app.account.switch", "Switch account");
     dict.set("app.account.unnamed", "Unnamed account");
-    dict.set("onboarding.device.instructions", "To finish signing in, approve this browser from an authorized device. Scan the pairing QR code or open the pairing link on that device.");
     dict.set("login.cancel_previous", "Cancel and return to previous account");
     dict.set("login.device_revocation_pending", "This device has a pending revocation. Check its status on an authorized device before retrying.");
     dict.set("login.device_revoked", "This device has been revoked. Use an authorized device or your recovery material to set up a new one.");

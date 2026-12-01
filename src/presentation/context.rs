@@ -28,6 +28,13 @@ pub struct BootState {
     pub realm_tree_nodes: Vec<RealmTreeNode>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NavigationPanel {
+    Create,
+    BoardArchive,
+    ChatSettings,
+}
+
 pub struct InksonContext {
     pub active_account: Cage<Option<ActiveAccountContext>>,
     pub principal_id: Cage<Option<arkret_sdk::DidCoreId>>,
@@ -68,7 +75,7 @@ pub struct InksonContext {
     pub contact_rows: Cage<Vec<ContactView>>,
     pub selected_realm_id: Cage<String>,
     pub new_space_context_node: Cage<String>,
-    realm_create_dialog: Cage<Option<Route>>,
+    requested_panel: Cage<Option<(Route, NavigationPanel)>>,
     pub server_description: Cage<Option<ServiceDescribe>>,
     pub connection_state: Cage<ConnectionState>,
     pub connection_status: Cage<String>,
@@ -243,7 +250,7 @@ impl InksonContext {
             contact_rows: scope.cage(Vec::new()),
             selected_realm_id: scope.cage(selected_realm_id),
             new_space_context_node: scope.cage(String::new()),
-            realm_create_dialog: scope.cage(None),
+            requested_panel: scope.cage(None),
             server_description: scope.cage(None),
             connection_state: scope.cage(ConnectionState::Loading),
             connection_status: scope.cage(ConnectionState::Loading.label().to_owned()),
@@ -382,7 +389,7 @@ impl InksonContext {
         self.projection_events.revise(Vec::clear);
         self.selected_realm_id.revise(String::clear);
         self.new_space_context_node.revise(String::clear);
-        self.realm_create_dialog.revise(|request| *request = None);
+        self.requested_panel.revise(|request| *request = None);
         self.account_primary_handle.revise(String::clear);
         self.personal_handles.revise(Vec::clear);
         self.personal_handles_status
@@ -431,19 +438,31 @@ impl InksonContext {
     }
 
     pub(crate) fn navigate_to_create(&self, route: Route) {
-        self.navigate_with_dialog(route, true, None);
+        self.navigate_to_panel(route, NavigationPanel::Create);
     }
 
-    pub(crate) fn on_realm_create_dialog(
+    pub(crate) fn navigate_to_panel(&self, route: Route, panel: NavigationPanel) {
+        if self.route.get_untracked() == route {
+            self.workspace_navigation.open_detail();
+            self.requested_panel
+                .revise(|request| *request = Some((route, panel)));
+        } else {
+            self.navigate_with_intent(route, Some(panel), None, None);
+        }
+    }
+
+    pub(crate) fn on_navigation_panel(
         &self,
         scope: &Scope,
         target: Route,
+        panel: NavigationPanel,
         open: impl Fn() + 'static,
     ) {
-        let request = self.realm_create_dialog;
+        let target = (target, panel);
+        let request = self.requested_panel;
         let route = self.route;
         scope.effect(move || {
-            if request.get().as_ref() == Some(&target) && route.get() == target {
+            if request.get().as_ref() == Some(&target) && route.get() == target.0 {
                 request.revise(|pending| *pending = None);
                 open();
             }
@@ -451,11 +470,11 @@ impl InksonContext {
     }
 
     pub fn navigate(&self, route: Route) {
-        self.navigate_with_dialog(route, false, None);
+        self.navigate_with_intent(route, None, None, None);
     }
 
     pub(crate) fn navigate_to_message(&self, route: Route, message: Option<String>) {
-        self.navigate_with_dialog(route, false, message);
+        self.navigate_with_intent(route, None, message, None);
     }
 
     pub(crate) fn start_chat_call(&self, realm: String, peers: Vec<String>, video: bool) {
@@ -470,21 +489,17 @@ impl InksonContext {
             video: if video { "1" } else { "0" }.into(),
             incoming: "0".into(),
         };
-        self.navigate_with_intent(route, false, None, Some(peers));
+        self.navigate_with_intent(route, None, None, Some(peers));
     }
 
     pub(crate) fn take_chat_call(&self) -> Option<(Route, Vec<String>)> {
         self.pending_chat_call.take()
     }
 
-    fn navigate_with_dialog(&self, route: Route, create: bool, message: Option<String>) {
-        self.navigate_with_intent(route, create, message, None);
-    }
-
     fn navigate_with_intent(
         &self,
         route: Route,
-        create: bool,
+        panel: Option<NavigationPanel>,
         message: Option<String>,
         peers: Option<Vec<String>>,
     ) {
@@ -506,8 +521,8 @@ impl InksonContext {
         }
         self.pending_chat_call
             .replace(peers.map(|peers| (self.route.get_untracked(), peers)));
-        self.realm_create_dialog
-            .revise(|request| *request = create.then(|| route.clone()));
+        self.requested_panel
+            .revise(|request| *request = panel.map(|panel| (route.clone(), panel)));
         self.focus_search_on_navigation
             .revise(|request| *request = matches!(route, Route::Search));
         self.notification_source.revise(|source| *source = None);
@@ -521,7 +536,7 @@ impl InksonContext {
         self.pending_chat_call.take();
         self.notification_source.revise(|source| *source = None);
         self.notification_focus.revise(|focus| *focus = None);
-        self.realm_create_dialog.revise(|request| *request = None);
+        self.requested_panel.revise(|request| *request = None);
         self.workspace_navigation.navigate(&route);
         self.route.revise(|current| *current = route);
     }

@@ -194,7 +194,12 @@ pub fn chat_panel(
                 realm_id: props.selected_realm_id.clone(),
                 message: String::new(),
             };
-            context.on_realm_create_dialog(scope, route, move || controller.open_create_dialog());
+            context.on_navigation_panel(
+                scope,
+                route,
+                crate::presentation::NavigationPanel::Create,
+                move || controller.open_create_dialog(),
+            );
         }
         let target = controller.selected_channel;
         let context = context.clone();

@@ -72,7 +72,7 @@ test("Invite dialog keeps empty-contact guidance in accessible help on desktop a
     for (const theme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme: theme });
       await expect.poll(() => page.locator(".shell.app").evaluate(el => getComputedStyle(el).getPropertyValue("--bg").trim()))
-        .toBe(theme === "dark" ? "#171b1e" : "#f6f7f7");
+        .toBe(theme === "dark" ? "#1e1e1d" : "#f5f4f1");
       await help.hover();
       const tooltip = page.getByRole("tooltip");
       await expect(tooltip).toContainText("The recipient must accept to join the Realm.");

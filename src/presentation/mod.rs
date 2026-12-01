@@ -7,6 +7,7 @@ pub mod widgets;
 pub mod workspace_navigation;
 mod workspace_split;
 
+pub(crate) use context::NavigationPanel;
 pub use context::{BootState, InksonContext};
 pub use state_store::SharedStateStore;
 pub use widgets::View;
