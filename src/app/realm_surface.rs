@@ -15,10 +15,6 @@ pub(crate) enum RealmSurface {
 }
 
 impl RealmSurface {
-    pub(crate) fn top_nav() -> [Self; 1] {
-        [Self::Board]
-    }
-
     pub(crate) fn short_label_key(self) -> &'static str {
         match self {
             Self::Board => "kanban.ui.boards",
@@ -54,12 +50,6 @@ impl RealmSurface {
     pub(crate) fn route(self, realm_id: String) -> Route {
         match self {
             Self::Board => Route::KanbanRealm { realm_id },
-        }
-    }
-
-    pub(crate) fn is_available(self, board_ready: bool) -> bool {
-        match self {
-            Self::Board => board_ready,
         }
     }
 }

@@ -467,7 +467,6 @@ fn topbar(
                 allows_spaces,
                 current,
                 context.locale.get(),
-                context.server_description.get(),
             )
         }
     });
@@ -576,50 +575,17 @@ fn topbar(
             realm_info,
         ],
     );
-    let realm_navigation_model = scope.bond({
-        move || {
-            let (route, id, _, _, allows_spaces, surface, locale, description) = source.get();
-            if !route_uses_realm_context(&route) || id.is_empty() {
-                return None;
-            }
-            Some((
-                route,
-                id,
-                StationFeature::Board.ready(description.as_ref()),
-                allows_spaces,
-                surface,
-                locale,
-            ))
-        }
+    let realm_navigation_target = scope.bond(move || {
+        let (route, id, _, _, allows_spaces, ..) = source.get();
+        (route_uses_realm_context(&route) && !id.is_empty() && allows_spaces).then_some(id)
     });
-    let realm_navigation_target =
-        scope.bond(move || realm_navigation_model.get().map(|(_, id, ..)| id));
-    // The open intent belongs to this Realm, including while its route is
-    // canonicalized. Presentation updates may replace links, not their owner.
     let realm_navigation = reactive_distinct(realm_navigation_target, {
         let context = context.clone();
-        move |scope, target| {
-            let Some(target) = target else {
-                return empty();
-            };
-            let menu = scope.cage(false);
-            let context = context.clone();
-            reactive_distinct(realm_navigation_model, move |scope, model| {
-                let Some((route, id, board_ready, ..)) = model else {
-                    return empty();
-                };
-                if id != target {
-                    return empty();
-                }
-                super::context_bar::context_bar(
-                    scope,
-                    context.clone(),
-                    id,
-                    route,
-                    board_ready,
-                    menu,
-                )
-            })
+        move |scope, target| match target {
+            Some(realm) => {
+                super::context_bar::context_bar(scope, context.clone(), realm, scope.cage(false))
+            }
+            None => empty(),
         }
     });
     block(
@@ -1673,7 +1639,6 @@ mod tests {
             }
             found
         }
-        let (app, context, _directory) = crate::views::settings::restored_surface_tests::harness();
         let realm = |byte| {
             arkret_sdk::RealmId::from_event_id(&arkret_sdk::EventId::from_digest(
                 arkret_sdk::DigestSuite::Sha256,
@@ -1683,17 +1648,61 @@ mod tests {
         };
         let first = realm(0x71);
         let second = realm(0x72);
-        context.realm_tree_nodes.revise(|nodes| {
-            *nodes = vec![
-                item(&first, "First Realm").node,
-                item(&second, "Second Realm").node,
-            ];
-        });
-        context.route.revise(|route| {
-            *route = Route::KanbanRealm {
+        let app = glory::App::memory();
+        let directory = tempfile::tempdir().unwrap();
+        let account =
+            crate::test_support::AccountFixture::new("ak:did_core:web:header.example").build();
+        let mut store =
+            crate::state::LocalStateStore::with_path(directory.path().join("state.json"));
+        store.switch_active_account(&account).unwrap();
+        let context = InksonContext::new(
+            app.scope(),
+            crate::presentation::BootState {
+                config_store: crate::config::LocalConfigStore::with_path(
+                    directory.path().join("config.json"),
+                ),
+                config: crate::config::ClientConfig::authenticated(
+                    account,
+                    "fixture-session".into(),
+                ),
+                state_store: crate::presentation::SharedStateStore::new(store),
+                initial_credential: "fixture-session".into(),
+                realm_tree_nodes: vec![
+                    item(&first, "First Realm").node,
+                    item(&second, "Second Realm").node,
+                ],
+            },
+            Route::KanbanRealm {
                 realm_id: first.clone(),
-            }
-        });
+            },
+            |_| Box::pin(std::future::pending()),
+        );
+        let board = |seed| {
+            arkret_sdk::SpaceId::from_event_id(&arkret_sdk::EventId::from_digest(
+                arkret_sdk::DigestSuite::Sha256,
+                [seed; 32],
+            ))
+            .to_string()
+        };
+        for (realm, seed, title) in [
+            (&first, 0x73, "First board"),
+            (&second, 0x74, "Second board"),
+        ] {
+            let inventory = context
+                .realm_navigation
+                .contents(context.clone(), realm.clone())
+                .unwrap();
+            inventory.data.revise(|data| {
+                *data = Some(Ok(crate::presentation::realm_navigation::RealmContents {
+                    chat_current: Default::default(),
+                    boards: vec![crate::presentation::realm_navigation::NavigationEntry {
+                        id: board(seed),
+                        title: title.to_owned(),
+                    }],
+                    chats: vec![],
+                }))
+            });
+        }
         context
             .selected_realm_id
             .revise(|value| *value = first.clone());
@@ -1705,64 +1714,42 @@ mod tests {
         ))
         .unwrap();
         app.flush().unwrap();
-        let triggers = nodes(&app, "sapid-select")
-            .into_iter()
-            .filter(|id| {
-                app.tree()
-                    .node(*id)
-                    .unwrap()
-                    .descriptor
-                    .view()
-                    .name
-                    .as_deref()
-                    != Some("More")
-            })
-            .collect::<Vec<_>>();
-        let trigger = triggers[0];
+        let menu_node = |class| {
+            let found = nodes(&app, class);
+            assert_eq!(found.len(), 1, "expected one Realm {class}");
+            found[0]
+        };
+        let open = || {
+            !app.tree()
+                .node(menu_node("realm-content-menu"))
+                .unwrap()
+                .descriptor
+                .view()
+                .hidden()
+        };
+        let trigger = menu_node("sapid-menu-trigger");
         app.dispatch(trigger, glory::render::Event::Activate)
             .unwrap();
         app.flush().unwrap();
-        let panel = nodes(&app, "sapid-select-listbox");
-        assert_eq!(panel.len(), 1);
+        assert!(open());
+        let panel = menu_node("realm-content-menu");
         for _ in 0..3 {
             context.state_revision.revise(|revision| *revision += 1);
             app.flush().unwrap();
-            assert_eq!(
-                nodes(&app, "sapid-select")
-                    .into_iter()
-                    .filter(|id| app
-                        .tree()
-                        .node(*id)
-                        .unwrap()
-                        .descriptor
-                        .view()
-                        .name
-                        .as_deref()
-                        != Some("More"))
-                    .collect::<Vec<_>>(),
-                triggers
-            );
-            assert_eq!(
-                nodes(&app, "sapid-select-listbox"),
-                panel,
-                "background commits must not dispose an open Realm menu"
-            );
+            assert_eq!(menu_node("sapid-menu-trigger"), trigger);
+            assert_eq!(menu_node("realm-content-menu"), panel);
+            assert!(open());
         }
-        let board = arkret_sdk::SpaceId::from_event_id(&arkret_sdk::EventId::from_digest(
-            arkret_sdk::DigestSuite::Sha256,
-            [0x73; 32],
-        ));
         context.route.revise(|route| {
             *route = Route::KanbanBoard {
                 realm_id: first.clone(),
-                board_id: board.to_string(),
+                board_id: board(0x73),
             }
         });
         app.flush().unwrap();
-        assert_eq!(
-            nodes(&app, "sapid-select-listbox").len(),
-            1,
-            "canonical navigation inside the same Realm must preserve the open menu intent"
+        assert!(
+            open(),
+            "canonicalizing a route in the same Realm preserves the open menu"
         );
         context.route.revise(|route| {
             *route = Route::KanbanRealm {
@@ -1773,51 +1760,23 @@ mod tests {
             .selected_realm_id
             .revise(|value| *value = second.clone());
         app.flush().unwrap();
-        let next_panel = nodes(&app, "sapid-select-listbox")[0];
-        assert!(
-            app.tree()
-                .node(next_panel)
-                .unwrap()
-                .descriptor
-                .view()
-                .hidden()
-        );
-        let next_trigger = nodes(&app, "sapid-select")
-            .into_iter()
-            .find(|id| {
-                app.tree()
-                    .node(*id)
-                    .unwrap()
-                    .descriptor
-                    .view()
-                    .name
-                    .as_deref()
-                    != Some("More")
-            })
-            .unwrap();
-        assert_ne!(next_trigger, trigger);
-        app.dispatch(next_trigger, glory::render::Event::Activate)
-            .unwrap();
+        assert!(!open(), "the new Realm starts with a closed menu");
+        let next = menu_node("sapid-menu-trigger");
+        assert_ne!(trigger, next);
+        app.dispatch(next, glory::render::Event::Activate).unwrap();
         app.flush().unwrap();
-        let settings = nodes(&app, "sapid-select-option")
-            .into_iter()
-            .find(|id| {
-                app.tree()
-                    .node(*id)
-                    .unwrap()
-                    .descriptor
-                    .view()
-                    .name
-                    .as_deref()
-                    == Some(context.tr("nav.settings").as_str())
-            })
-            .expect("the new Realm menu exposes Settings");
-        app.dispatch(settings, glory::render::Event::Activate)
-            .unwrap();
+        app.dispatch(
+            menu_node("realm-content-option"),
+            glory::render::Event::Activate,
+        )
+        .unwrap();
         app.flush().unwrap();
         assert_eq!(
             context.route.get_untracked(),
-            Route::RealmAdmin { realm_id: second }
+            Route::KanbanBoard {
+                realm_id: second,
+                board_id: board(0x74)
+            }
         );
     }
 

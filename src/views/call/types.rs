@@ -52,16 +52,6 @@ pub enum TranscriptionState {
     Transcribing,
 }
 
-impl TranscriptionState {
-    pub fn as_data_state(self) -> &'static str {
-        match self {
-            TranscriptionState::Off => "off",
-            TranscriptionState::Pending => "pending",
-            TranscriptionState::Transcribing => "transcribing",
-        }
-    }
-}
-
 /// Roster entry for the participant grid.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CallParticipantView {

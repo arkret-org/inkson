@@ -468,6 +468,7 @@ pub(crate) fn sidecar_fold_evidence_canonical_json(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SidecarDisclosureSurface {
     Search,
+    #[cfg(test)]
     Unread,
     #[cfg(test)]
     Watch,
@@ -492,16 +493,6 @@ impl SidecarPrivacyGate {
     pub(crate) fn from_store(
         store: &crate::state::LocalStateStore,
         controller_principal_id: &str,
-    ) -> Self {
-        Self::from_store_with_projection(store, controller_principal_id, None)
-    }
-
-    /// Reuse the fold obtained from this same store read. A failed fold supplies
-    /// an empty slice, so it cannot authorize a shared publish target.
-    pub(crate) fn from_store_with_projection(
-        store: &crate::state::LocalStateStore,
-        controller_principal_id: &str,
-        known: Option<(&str, &[arkret_sdk::AgentSidecarExchangeProjection])>,
     ) -> Self {
         let mut private_identifiers = std::collections::BTreeSet::new();
         let mut verified_publish_targets = std::collections::BTreeSet::new();
@@ -531,16 +522,9 @@ impl SidecarPrivacyGate {
                         }
                     }
                 }
-                let rebuilt;
-                let projections = if let Some((known_realm, projections)) = known
-                    && known_realm == realm
+                if let Ok(projections) =
+                    cached_sidecar_exchange_projections(store, &local.account_id, realm)
                 {
-                    Some(projections)
-                } else {
-                    rebuilt = cached_sidecar_exchange_projections(store, &local.account_id, realm);
-                    rebuilt.as_deref().ok()
-                };
-                if let Some(projections) = projections {
                     for projection in projections {
                         private_identifiers.insert(projection.exchange_id.clone());
                         if !projection.user_facing_response_event_ids.is_empty() {

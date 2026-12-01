@@ -88,7 +88,6 @@ pub(super) fn snapshot(
     let sidecar_session = active_sidecar(app, props, &authority, &selected_channel_value);
     let sidecar_mode = sidecar_session.is_some();
     let sidecar_exchange_current = private.current.clone();
-    let sidecar_privacy_gate = private.privacy_gate.clone();
     let all_messages_snapshot = merged_timeline.get();
     let visible_messages = visible_timeline.get();
     let visible_message_count = visible_messages.len();

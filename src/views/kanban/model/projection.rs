@@ -402,8 +402,10 @@ pub(in crate::views::kanban) fn operation_feedback(
     };
     // Match the immutable initial placement in both the local and verified Event
     // representations. Subsequent drags carry a different expected position.
-    let expected =
-        serde_json::to_value(plan.payload(&event_id)).expect("typed move is serializable");
+    let expected = match serde_json::to_value(plan.payload(&event_id)) {
+        Ok(payload) => payload,
+        Err(error) => return BoardFeedback::Failed(Some(error.to_string())),
+    };
     rows.iter()
         .rev()
         .filter(|row| row.realm_id == create.realm_id)

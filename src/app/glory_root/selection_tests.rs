@@ -212,10 +212,6 @@ fn context_header_does_not_render_removed_navigation_links() {
         app.scope(),
         context,
         realm(0x24),
-        Route::KanbanRealm {
-            realm_id: realm(0x24),
-        },
-        true,
         app.scope().cage(false),
     ))
     .unwrap();

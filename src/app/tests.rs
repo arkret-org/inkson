@@ -1046,13 +1046,6 @@ fn explicit_authentication_owns_the_route_regardless_of_cached_session() {
 }
 
 #[test]
-fn realm_top_nav_is_board_only() {
-    let surfaces = RealmSurface::top_nav();
-
-    assert_eq!(surfaces, [RealmSurface::Board]);
-}
-
-#[test]
 fn setup_section_route_labels_match_realm_and_space_forms() {
     // `route_label_key` returns i18n keys; the dictionaries carry the display
     // text (`route.setup_realms` = "New Realm" / "新建 Realm").

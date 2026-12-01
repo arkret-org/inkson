@@ -84,7 +84,6 @@ impl MembershipRemovalSnapshot {
 pub struct MembershipRemovalDraft {
     pub commit_event: crate::operation::LocalOperation,
     pub staged_checkpoint: garth::mls::checkpoint::MlsLocalCheckpointEnvelope,
-    pub removed_leaves: Vec<u32>,
     pub removed_actors: Vec<arkret_sdk::ActorId>,
 }
 
@@ -129,7 +128,6 @@ pub(crate) fn build_remove_scope_rotate_draft(
     Ok(MembershipRemovalDraft {
         commit_event,
         staged_checkpoint: staged.staged_checkpoint,
-        removed_leaves: remove.removed_leaves,
         removed_actors: remove.removed_actors,
     })
 }

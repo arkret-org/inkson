@@ -1693,19 +1693,6 @@ impl Board {
         };
         handler(());
     }
-    fn select(&self, board: Option<arkret_sdk::SpaceId>) {
-        let controller = self.controller;
-        select_kanban_board(
-            self.app.clone(),
-            board,
-            controller.selected_board,
-            controller.board_popover,
-            controller.selected_card,
-            self.realm.clone(),
-            controller.adding_card_to,
-            controller.board_status,
-        );
-    }
     fn lifecycle_card(&self, card: &KanbanCard, target: StrandLifecycleState) {
         dispatch_strand_lifecycle(
             self.app.clone(),

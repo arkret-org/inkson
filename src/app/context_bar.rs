@@ -44,8 +44,6 @@ pub(super) fn context_bar(
     scope: &Scope,
     context: Rc<InksonContext>,
     realm_id: String,
-    _route: Route,
-    _board_ready: bool,
     menu: Cage<bool>,
 ) -> View {
     let identity = scope.bond({
@@ -137,7 +135,7 @@ pub(super) fn context_bar(
                         "realm.navigation.choose_content"
                     })
                 });
-            let icon = current.map(|item| item.icon).or_else(|| {
+            let icon = current.map(|item| item.icon).or({
                 if board_route {
                     Some("board")
                 } else if matches!(route, Route::Chat { .. } | Route::ChatThread { .. }) {

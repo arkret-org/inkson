@@ -80,7 +80,18 @@ fn realm_actions_survive_unrelated_sync_and_permission_updates() {
     context.state_revision.revise(|revision| *revision += 1);
     app.flush().unwrap();
     let after = nodes(&app, "sidebar-row-menu-item");
-    assert_eq!(after.len(), before.len() + 2);
+    assert_eq!(after.len(), before.len() + 1);
+    let added = after.iter().find(|id| !before.contains(id)).unwrap();
+    assert_eq!(
+        app.tree()
+            .node(*added)
+            .unwrap()
+            .descriptor
+            .view()
+            .name
+            .as_deref(),
+        Some(context.tr("realm_admin.roster.invite_member").as_str())
+    );
     assert!(before.iter().all(|action| after.contains(action)));
     assert_eq!(nodes(&app, "sapid-popover-trigger"), vec![trigger]);
 }

@@ -10,7 +10,6 @@ pub(super) struct SidecarTimelineProjection {
     pub close_cut: Option<SidecarCloseCutFence>,
     pub private_event_ids: std::collections::BTreeSet<String>,
     pub messages: Vec<ChatMessage>,
-    pub privacy_gate: crate::sidecar::SidecarPrivacyGate,
 }
 
 #[cfg(test)]
@@ -76,18 +75,12 @@ pub(super) fn sidecar_timeline_projection(
             } else {
                 Vec::new()
             };
-            let privacy_gate = crate::sidecar::SidecarPrivacyGate::from_store_with_projection(
-                store,
-                authority.principal_id.as_str(),
-                Some((&realm, projections)),
-            );
             SidecarTimelineProjection {
                 current,
                 closes,
                 close_cut,
                 private_event_ids,
                 messages,
-                privacy_gate,
             }
         })
     })

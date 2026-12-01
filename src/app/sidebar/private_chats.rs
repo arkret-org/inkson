@@ -180,7 +180,7 @@ fn chat_rows(
                     .display_name
                     .clone()
                     .or_else(|| agent.agent_slug.clone())
-                    .unwrap_or_else(|| short_protocol_id(&agent.actor_id.to_string())),
+                    .unwrap_or_else(|| short_protocol_id(agent.actor_id.to_string())),
                 agent.avatar_blob_ref.as_ref().map(ToString::to_string),
                 agent.direct_conversation.as_ref(),
             );

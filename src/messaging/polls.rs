@@ -244,7 +244,7 @@ pub fn build_poll_create_op_scoped(
                 .map_err(|err| anyhow::anyhow!("poll create content serialize: {err}"))?,
         )?,
     );
-    let mut builder = crate::operation::TypedOperationBuilder::new::<
+    let builder = crate::operation::TypedOperationBuilder::new::<
         arkret_sdk::event_spec::MessageCreate,
     >(realm_id, actor, payload)
     .target_ref(strand_id);
@@ -338,7 +338,7 @@ pub fn build_poll_vote_op_with_heads_scoped(
         )?,
     )
     .with_poll_response_heads(response_heads)?;
-    let mut builder = crate::operation::TypedOperationBuilder::new::<
+    let builder = crate::operation::TypedOperationBuilder::new::<
         arkret_sdk::event_spec::MessageCreate,
     >(realm_id, actor, payload)
     .target_ref(strand_id);

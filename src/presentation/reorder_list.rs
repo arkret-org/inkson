@@ -17,6 +17,8 @@ struct Drag {
     origin: f64,
     pointer: f64,
 }
+type MoveRow = dyn Fn(&str, &str, bool);
+
 struct SortRows {
     drag: Cage<Option<Drag>>,
     rects: Cage<BTreeMap<String, Rect>>,
@@ -24,7 +26,7 @@ struct SortRows {
     pending: Cell<bool>,
     ticket: Cell<u64>,
     remaining: Cell<usize>,
-    on_move: Rc<dyn Fn(&str, &str, bool)>,
+    on_move: Rc<MoveRow>,
 }
 impl SortRows {
     fn landing(&self, drag: &Drag, rects: &BTreeMap<String, Rect>) -> Option<(String, bool)> {
