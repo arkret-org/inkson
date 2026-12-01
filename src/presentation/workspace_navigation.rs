@@ -58,10 +58,7 @@ impl WorkspaceNavigation {
 fn route_opens_detail(route: &Route) -> bool {
     !matches!(
         route,
-        Route::PrivateChats
-            | Route::NewPrivateChat
-            | Route::Contacts
-            | Route::Settings
+        Route::PrivateChats | Route::NewPrivateChat | Route::Contacts | Route::Settings
     ) && !matches!(route, Route::SettingsSection { section, .. } if section == "agents")
 }
 

@@ -613,10 +613,12 @@ mod tests {
         };
         let other_realm_scope = garth::CursorScope::CommitStream {
             service_id: None,
-            stream_ref: garth::CommitStreamRef::Realm { realm_id: arkret_sdk::RealmId::new(
+            stream_ref: garth::CommitStreamRef::Realm {
+                realm_id: arkret_sdk::RealmId::new(
                     "ak:realm:AQJmSg1s9QyzppFeJL40dN92YVHZeLdBBt3UWHa9XNOD".to_owned(),
                 )
-                .unwrap() },
+                .unwrap(),
+            },
         };
         adapter
             .save(realm_scope.clone(), "7".to_owned())

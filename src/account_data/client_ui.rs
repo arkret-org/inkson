@@ -36,7 +36,9 @@ pub fn apply_client_ui_state_patches(body: &mut Value, patches: &[ClientUiStateP
             super::apply_navigation_move(body, change);
             continue;
         }
-        let Some(map) = body.as_object_mut() else { return };
+        let Some(map) = body.as_object_mut() else {
+            return;
+        };
         match patch {
             ClientUiStatePatch::Navigation(_) => unreachable!(),
             ClientUiStatePatch::Theme(theme) => {

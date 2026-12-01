@@ -245,7 +245,10 @@ pub(super) fn mount_effects(
                 let (projected, raw_operations) = match current_inventory.get() {
                     Ok(Some(inventory)) => (
                         inventory.containers,
-                        std::borrow::Cow::Owned(kanban_container_display_operations(&operations, &entries)),
+                        std::borrow::Cow::Owned(kanban_container_display_operations(
+                            &operations,
+                            &entries,
+                        )),
                     ),
                     Ok(None) => (
                         lifecycle_container_projection.get(),

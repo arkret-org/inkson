@@ -509,14 +509,8 @@ fn refresh_sidebar_row_perms(
             && request.get_untracked() == serial
             && context.session_matches(generation, &account)
         {
-            perms_cache.revise(|cache| {
-                cache.insert(
-                    realm_id,
-                    SidebarRowRealmPerms {
-                        can_add_member,
-                    },
-                )
-            });
+            perms_cache
+                .revise(|cache| cache.insert(realm_id, SidebarRowRealmPerms { can_add_member }));
         }
     }) {
         scope.report_error(error);
@@ -1138,7 +1132,7 @@ fn realm_rows(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> 
         }
     });
     reactive_distinct(source, move |scope, projection| {
-        let (active_realm_id, tree_empty, items, _, _) = projection;
+        let (active_realm_id, tree_empty, items, ..) = projection;
         let mut rows = Vec::new();
         for (item, remark, encrypted) in items {
             let node = item.node;
@@ -1182,13 +1176,27 @@ fn realm_rows(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> 
                 ));
             }
             let mut content = if node.kind == crate::models::RealmTreeNodeKind::Realm {
-                vec![block("realm-sidebar-title", vec![
-                    paragraph("truncate realm-sidebar-name", label.clone()),
-                    crate::components::realm_security_indicator(scope, context.clone(), encrypted, true, &id),
-                ])]
+                vec![block(
+                    "realm-sidebar-title",
+                    vec![
+                        paragraph("truncate realm-sidebar-name", label.clone()),
+                        crate::components::realm_security_indicator(
+                            scope,
+                            context.clone(),
+                            encrypted,
+                            true,
+                            &id,
+                        ),
+                    ],
+                )]
             } else {
-                vec![block("sidebar-nav-icon", vec![crate::components::ui_icon("folder")]),
-                    paragraph("grow truncate", label.clone())]
+                vec![
+                    block(
+                        "sidebar-nav-icon",
+                        vec![crate::components::ui_icon("folder")],
+                    ),
+                    paragraph("grow truncate", label.clone()),
+                ]
             };
             content.extend(badges);
             let description = if node.kind == crate::models::RealmTreeNodeKind::Realm {
@@ -1387,8 +1395,12 @@ fn realm_rows(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> 
                 let realm = target.clone();
                 // Navigation is available to Realm members independently of
                 // the capability to author a Realm profile update.
-                actions.push(menu_link(scope, Route::RealmAdmin { realm_id: realm },
-                    "realm.settings", "settings"));
+                actions.push(menu_link(
+                    scope,
+                    Route::RealmAdmin { realm_id: realm },
+                    "realm.settings",
+                    "settings",
+                ));
                 if realm_node.kind == crate::models::RealmTreeNodeKind::Realm {
                     let pending = pending_leave;
                     let id = target.clone();

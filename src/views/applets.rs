@@ -759,16 +759,15 @@ impl AppletPage {
             move |_| {
                 let base = base.clone();
                 let realm = crate::operation::trim_realm_id(&realm);
-                let effective_scope =
-                    match applet_effective_scope(&realm) {
-                        Ok(scope) => scope,
-                        Err(error) => {
-                            install_status.revise(|value| {
-                                *value = Some(AppletInstallFeedback::InvalidScope(error));
-                            });
-                            return;
-                        }
-                    };
+                let effective_scope = match applet_effective_scope(&realm) {
+                    Ok(scope) => scope,
+                    Err(error) => {
+                        install_status.revise(|value| {
+                            *value = Some(AppletInstallFeedback::InvalidScope(error));
+                        });
+                        return;
+                    }
+                };
                 let service_id = service_id.clone();
                 let aid = aid.clone();
                 let api_token = token.get();
@@ -1663,10 +1662,8 @@ mod tests {
 
     #[test]
     fn effective_scope_trims_realm_prefix_consistently() {
-        let scope = applet_effective_scope(
-            "ak:realm:AT3p9polsnQ_WOix32QZimMdE2zPe62HptJu2PaO3V1h",
-        )
-        .unwrap();
+        let scope = applet_effective_scope("ak:realm:AT3p9polsnQ_WOix32QZimMdE2zPe62HptJu2PaO3V1h")
+            .unwrap();
         assert!(matches!(
             scope,
             arkret_wire::ScopeRef::Realm { ref realm_id }
@@ -1676,10 +1673,9 @@ mod tests {
 
     #[test]
     fn applet_grant_resource_is_the_exact_effective_scope() {
-        let realm_scope = applet_effective_scope(
-            "ak:realm:AT3p9polsnQ_WOix32QZimMdE2zPe62HptJu2PaO3V1h",
-        )
-        .unwrap();
+        let realm_scope =
+            applet_effective_scope("ak:realm:AT3p9polsnQ_WOix32QZimMdE2zPe62HptJu2PaO3V1h")
+                .unwrap();
         assert_eq!(
             serde_json::to_value(applet_install_resource(&realm_scope).unwrap()).unwrap(),
             serde_json::json!({
@@ -1687,7 +1683,6 @@ mod tests {
                 "realm_id": "ak:realm:AT3p9polsnQ_WOix32QZimMdE2zPe62HptJu2PaO3V1h"
             })
         );
-
     }
 
     #[test]

@@ -519,13 +519,16 @@ impl EventSubmitter {
         };
         let local_operation_id = submission.event_id.to_string();
         let item = self
-            .enqueue_and_drive(&mut writer, QueuedWrite {
-                lane: OutboundLane::Standard,
-                submission,
-                local_operation_id,
-                post_accept: PostAccept::None,
-                retry_scope: InteractiveRetryScope::Ordinary,
-            })
+            .enqueue_and_drive(
+                &mut writer,
+                QueuedWrite {
+                    lane: OutboundLane::Standard,
+                    submission,
+                    local_operation_id,
+                    post_accept: PostAccept::None,
+                    retry_scope: InteractiveRetryScope::Ordinary,
+                },
+            )
             .await?;
         settled_outbound_result(&item)
     }

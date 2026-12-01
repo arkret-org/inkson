@@ -36,9 +36,7 @@ pub(crate) fn channel_from_current_strand(
     realm_id: &str,
     strand: arkret_sdk::Strand,
 ) -> Option<ChannelEntity> {
-    if strand.realm_id.as_str() != realm_id
-        || !crate::current_projection::strand_is_chat(&strand)
-    {
+    if strand.realm_id.as_str() != realm_id || !crate::current_projection::strand_is_chat(&strand) {
         return None;
     }
     strand.validate_content_surfaces().ok()?;

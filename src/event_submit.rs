@@ -1351,8 +1351,8 @@ impl EventSubmitter {
 
     /// Scan one independent commit stream.
     ///
-    /// There is deliberately no Realm-wide cursor: the Realm and each personal Sidecar have their own stream, and the caller drives the tail of
-    /// each one it is entitled to read.
+    /// There is deliberately no Realm-wide cursor: the Realm and each personal Sidecar have their
+    /// own stream, and the caller drives the tail of each one it is entitled to read.
     pub async fn scan_stream(
         &self,
         stream_ref: &arkret_wire::CommitStreamRef,
@@ -2539,7 +2539,10 @@ impl EventSubmitter {
         let barrier = state.write(|store| {
             material_fence.check()?;
             anyhow::ensure!(
-                store.mls_checkpoint_for_scope(binding.effective_scope()).as_ref() == Some(&local),
+                store
+                    .mls_checkpoint_for_scope(binding.effective_scope())
+                    .as_ref()
+                    == Some(&local),
                 "MLS checkpoint changed while preparing the frozen Commit"
             );
             store
@@ -3467,9 +3470,12 @@ impl EventSubmitter {
             // Projection and checkpoint recovery above also apply to terminal
             // items. A fully settled lane has nothing to authenticate or send.
             if !snapshot.items.iter().any(|item| is_unsettled(item.status))
-                && (lane != OutboundLane::Standard || crate::runtime::boxed_future_from(|| {
-                    self.resume_card_placements(&outbound, None)
-                }).await?.is_empty())
+                && (lane != OutboundLane::Standard
+                    || crate::runtime::boxed_future_from(|| {
+                        self.resume_card_placements(&outbound, None)
+                    })
+                    .await?
+                    .is_empty())
             {
                 return Ok(0);
             }
@@ -4359,9 +4365,11 @@ impl EventSubmitter {
             })?
             .ok_or_else(|| anyhow::anyhow!("complete holder membership is unavailable"))?;
         anyhow::ensure!(
-            !recipients.is_empty() && recipients.iter().all(|holder| {
-                holder != authority && holders.contains(&arkret_sdk::ActorId::account(holder.clone()))
-            }),
+            !recipients.is_empty()
+                && recipients.iter().all(|holder| {
+                    holder != authority
+                        && holders.contains(&arkret_sdk::ActorId::account(holder.clone()))
+                }),
             "Select current Realm members other than the calling account"
         );
         for holder in recipients {

@@ -1504,8 +1504,6 @@ mod tests {
         assert!(validate(&private_source).is_err());
     }
 
-
-
     #[test]
     fn signed_floor_genesis_rows_require_the_verified_genesis_commit_and_closed_value() {
         let realm_id = arkret_sdk::RealmId::new(REALM_ID).unwrap();
@@ -2966,11 +2964,9 @@ mod tests {
             let commit = &item.commit;
             rows.push(match item.event.kind.as_str() {
                 "ak.realm.profile" => row(CurrentSelector::RealmProfile, commit, payload),
-                "ak.scope.read_receipt_policy" => row(
-                    CurrentSelector::ScopeReadReceiptPolicy,
-                    commit,
-                    payload,
-                ),
+                "ak.scope.read_receipt_policy" => {
+                    row(CurrentSelector::ScopeReadReceiptPolicy, commit, payload)
+                }
                 "ak.realm.policy_bundle" => {
                     row(CurrentSelector::RealmPolicyBundle, commit, payload)
                 }
@@ -4224,7 +4220,9 @@ mod tests {
             },
             {
                 let mut value = valid.clone();
-                value["effective_scope"] = json!(arkret_wire::ScopeRef::Realm { realm_id: arkret_wire::RealmId::from_event_id(&accepted.event.event_id) });
+                value["effective_scope"] = json!(arkret_wire::ScopeRef::Realm {
+                    realm_id: arkret_wire::RealmId::from_event_id(&accepted.event.event_id)
+                });
                 value
             },
         ] {
@@ -4386,10 +4384,12 @@ mod tests {
         };
         let other_realm_scope = CursorScope::CommitStream {
             service_id: None,
-            stream_ref: CommitStreamRef::Realm { realm_id: arkret_sdk::RealmId::new(
+            stream_ref: CommitStreamRef::Realm {
+                realm_id: arkret_sdk::RealmId::new(
                     "ak:realm:AQJmSg1s9QyzppFeJL40dN92YVHZeLdBBt3UWHa9XNOD".to_owned(),
                 )
-                .unwrap() },
+                .unwrap(),
+            },
         };
         // Two Realms never share a cursor slot, which is what
         // stops a Realm-global position from being representable at all.

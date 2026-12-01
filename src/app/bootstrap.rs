@@ -451,13 +451,23 @@ async fn run_local_mls_key_package_maintenance_cycle(
     let mut revoke_refs = Vec::new();
     for entry in inventory.entries.values_mut() {
         let present = crate::mls::runtime::load_mls_key_package_identity_state(
-            secure_store.as_ref(), authority, device_id, entry.keypackage_ref.as_str(),
-        ).map_err(|error| format!("load MLS KeyPackage private state: {error}"))?.is_some();
+            secure_store.as_ref(),
+            authority,
+            device_id,
+            entry.keypackage_ref.as_str(),
+        )
+        .map_err(|error| format!("load MLS KeyPackage private state: {error}"))?
+        .is_some();
         entry.has_private_state = present;
-        if !present && entry.expires_at > now && entry.state == arkret_sdk::MlsKeyPackageState::Published {
+        if !present
+            && entry.expires_at > now
+            && entry.state == arkret_sdk::MlsKeyPackageState::Published
+        {
             revoke_refs.push(entry.keypackage_ref.to_string());
         }
-        if entry.state == arkret_sdk::MlsKeyPackageState::Published && (!present || entry.expires_at <= now) {
+        if entry.state == arkret_sdk::MlsKeyPackageState::Published
+            && (!present || entry.expires_at <= now)
+        {
             // Expiry closes the replenishment slot. A timely winning Add can still arrive.
             entry.state = arkret_sdk::MlsKeyPackageState::Retired;
         }
@@ -505,8 +515,12 @@ async fn run_local_mls_key_package_maintenance_cycle(
     }
 
     crate::mls::runtime::store_mls_key_package_inventory(
-        secure_store.as_ref(), authority, device_id, &inventory,
-    ).map_err(|error| format!("store MLS KeyPackage availability: {error}"))?;
+        secure_store.as_ref(),
+        authority,
+        device_id,
+        &inventory,
+    )
+    .map_err(|error| format!("store MLS KeyPackage availability: {error}"))?;
 
     // A remote claim can reserve a package before its Welcome arrives. The
     // holder's inventory cannot observe that reservation. An explicit refill
@@ -516,8 +530,14 @@ async fn run_local_mls_key_package_maintenance_cycle(
         .max(minimum_batch);
     let published = if deficit > 0 {
         publish_fresh_local_mls_key_package_batch(
-            base_url, session_credential, authority, device_id, secure_store.as_ref(), deficit,
-        ).await?
+            base_url,
+            session_credential,
+            authority,
+            device_id,
+            secure_store.as_ref(),
+            deficit,
+        )
+        .await?
     } else {
         Vec::new()
     };
@@ -532,20 +552,41 @@ async fn run_local_mls_key_package_maintenance_cycle(
         &inventory,
     )
     .map_err(|error| format!("store MLS KeyPackage inventory: {error}"))?;
-    for entry in inventory.entries.values().filter(|entry| entry.has_private_state && entry.expires_at <= now) {
-        let Some(owner) = entry.publication_owner.clone() else { continue };
+    for entry in inventory
+        .entries
+        .values()
+        .filter(|entry| entry.has_private_state && entry.expires_at <= now)
+    {
+        let Some(owner) = entry.publication_owner.clone() else {
+            continue;
+        };
         let reference = entry.keypackage_ref.clone();
         let home = authority.station_id.clone();
         let verified = crate::transport::auth::with_endpoint_clients(
-            base_url, session_credential.to_owned(), None,
-            |clients| async move { clients.mls().verified_keypackage_disposal(&owner, &home, &reference).await },
-        ).await;
+            base_url,
+            session_credential.to_owned(),
+            None,
+            |clients| async move {
+                clients
+                    .mls()
+                    .verified_keypackage_disposal(&owner, &home, &reference)
+                    .await
+            },
+        )
+        .await;
         match verified {
             Ok(true) => crate::mls::runtime::retire_installed_key_package(
-                secure_store.as_ref(), authority, device_id, entry.keypackage_ref.as_str(),
-            ).await.map_err(|error| format!("discard terminal MLS init private key: {error}"))?,
+                secure_store.as_ref(),
+                authority,
+                device_id,
+                entry.keypackage_ref.as_str(),
+            )
+            .await
+            .map_err(|error| format!("discard terminal MLS init private key: {error}"))?,
             Ok(false) => {}
-            Err(error) => tracing::debug!(reason = %error.display(), "retained MLS init private key pending verified disposal"),
+            Err(error) => {
+                tracing::debug!(reason = %error.display(), "retained MLS init private key pending verified disposal")
+            }
         }
     }
     Ok(LocalMlsKeyPackageMaintenanceOutcome {
@@ -588,8 +629,14 @@ async fn publish_fresh_local_mls_key_package_batch(
         // state"). Awaiting the durable write closes that gap: once the server holds
         // the KeyPackage, the local init key is guaranteed on disk.
         crate::mls::runtime::store_mls_key_package_identity_state_durable(
-            secure_store, authority, device_id, &keypackage_ref, &private_state,
-        ).await.map_err(|error| format!("store MLS KeyPackage private state: {error}"))?;
+            secure_store,
+            authority,
+            device_id,
+            &keypackage_ref,
+            &private_state,
+        )
+        .await
+        .map_err(|error| format!("store MLS KeyPackage private state: {error}"))?;
         let expires_at = record
             .expires_at
             .ok_or_else(|| "fresh KeyPackage is missing its finite expiry".to_owned())?;
@@ -631,11 +678,11 @@ async fn publish_fresh_local_mls_key_package_batch(
             outcome.rejections
         ));
     }
-    for entry in &mut local_entries { entry.publication_owner = Some(owner.clone()); }
+    for entry in &mut local_entries {
+        entry.publication_owner = Some(owner.clone());
+    }
     Ok(local_entries)
 }
-
-
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct MlsWelcomeBootstrapOutcome {

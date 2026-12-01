@@ -149,7 +149,9 @@ fn prepare_write(
         form.policy_id.trim() == current.id.as_str(),
         "Policy id changed; read the exact id first"
     );
-    let scope = ScopeRef::Realm { realm_id: current.realm.clone() };
+    let scope = ScopeRef::Realm {
+        realm_id: current.realm.clone(),
+    };
     ensure_editor_scope(current.policy.is_some(), &current.scope, &scope)?;
     let payload = form.build(
         &current.realm,
@@ -394,7 +396,9 @@ mod tests {
             ScopeRef::Realm {
                 realm_id: realm_id.clone(),
             },
-            ScopeRef::Realm { realm_id: other_realm },
+            ScopeRef::Realm {
+                realm_id: other_realm,
+            },
         )
     }
 

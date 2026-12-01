@@ -40,8 +40,7 @@ fn tabs(
             crate::i18n::tr_for_locale(context.locale.get(), "chat.tabs.settings")
         }
     });
-    Box::new(
-        view().class("discussion-right-tabs").fill(vec![
+    Box::new(view().class("discussion-right-tabs").fill(vec![
             Box::new(sapid::button()
                 .unstyled()
                 .variant(sapid::ButtonVariant::Secondary)
@@ -66,8 +65,7 @@ fn tabs(
                 .on_press(move || {
                     right_panel.revise(|value| *value = Some(DiscussionSidePanel::Settings))
                 })) as View,
-        ]),
-    )
+        ]))
 }
 
 fn subhead(label: impl Into<Vary<String>>) -> View {
@@ -629,8 +627,8 @@ pub(super) fn settings_panel(
             receipts.get().3 != Some(ReadReceiptDisclosure::Disabled) && receipts.get().1
         });
         let has_strand = !model.strand.is_empty();
-        let send_enabled =
-            scope.bond(move || has_strand && receipts.get().3 == Some(ReadReceiptDisclosure::Optional));
+        let send_enabled = scope
+            .bond(move || has_strand && receipts.get().3 == Some(ReadReceiptDisclosure::Optional));
         let display_enabled = scope.bond(move || {
             has_strand
                 && receipts.get().3.is_some()

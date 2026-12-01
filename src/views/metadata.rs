@@ -72,8 +72,14 @@ pub(crate) fn strand_title(
 ) -> Option<String> {
     let metadata = match &strand.encrypted_metadata {
         Some(envelope) => {
-            let opened = open_metadata(store, strand.realm_id.as_str(), strand.id.as_ref()?.as_str(),
-                envelope, account, device)?;
+            let opened = open_metadata(
+                store,
+                strand.realm_id.as_str(),
+                strand.id.as_ref()?.as_str(),
+                envelope,
+                account,
+                device,
+            )?;
             let mut current = strand.clone();
             current.encrypted_metadata = None;
             current.metadata = Some(serde_json::from_value(opened).ok()?);

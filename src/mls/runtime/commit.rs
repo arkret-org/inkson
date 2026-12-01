@@ -187,7 +187,6 @@ pub fn force_epoch_rotation_commit(
         state_store,
         secure_store,
         realm_id,
-
         authority,
         device_id,
     )
@@ -201,7 +200,7 @@ pub fn force_epoch_rotation_commit_for_effective_scope(
     authority: &AccountId,
     device_id: &DeviceId,
 ) -> Result<StagedMlsCommit, MlsRuntimeError> {
-    let effective_scope = scope_for(realm_id,  None)?;
+    let effective_scope = scope_for(realm_id, None)?;
     let (mut group, secret) = restore_for_commit(
         state_store,
         secure_store,
@@ -478,7 +477,7 @@ pub fn build_idle_self_update_commit(
     ) {
         return Ok(None);
     }
-    let effective_scope = scope_for(realm_id,  None)?;
+    let effective_scope = scope_for(realm_id, None)?;
     let (mut group, secret) = restore_for_commit(
         state_store,
         secure_store,

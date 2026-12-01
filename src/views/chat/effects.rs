@@ -452,10 +452,10 @@ pub(super) fn chat_effects(
                     let _session_generation = session_context.session_generation.get();
                     let _account = session_context.active_account.get();
                     let _epoch = realm_live_epoch.get();
-                    let readable_realm_strand = channels.get().iter().any(|channel| {
-                        channel.strand_id == strand
-                            && !channel.is_private_sidecar
-                    });
+                    let readable_realm_strand = channels
+                        .get()
+                        .iter()
+                        .any(|channel| channel.strand_id == strand && !channel.is_private_sidecar);
                     let request = readable_realm_strand
                         .then(|| {
                             Some(arkret_sdk::StrandWatchCurrentRequestBody {
@@ -1003,7 +1003,6 @@ async move {
                                             participation_allows_public_reply(
                                                 &outcome.participation_entries,
                                                 &realm,
-
                                                 &strand,
                                             ),
                                         );

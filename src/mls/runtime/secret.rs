@@ -392,8 +392,12 @@ pub async fn retire_installed_key_package(
 ) -> Result<(), SecureKeyStoreError> {
     // Older inventories stored the same single-use private state under the upload ID as well.
     let inventory = load_mls_key_package_inventory(store, authority, device_id)?;
-    for id in inventory.entries.values()
-        .filter(|entry| entry.keypackage_ref.as_str() == keypackage_ref && entry.keypackage_id != keypackage_ref)
+    for id in inventory
+        .entries
+        .values()
+        .filter(|entry| {
+            entry.keypackage_ref.as_str() == keypackage_ref && entry.keypackage_id != keypackage_ref
+        })
         .map(|entry| entry.keypackage_id.as_str())
         .chain(std::iter::once(keypackage_ref))
     {

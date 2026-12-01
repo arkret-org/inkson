@@ -88,10 +88,8 @@ impl EventSubmitter {
                 | arkret_sdk::EventKind::SpaceUpdate
                 | arkret_sdk::EventKind::StrandCreate
                 | arkret_sdk::EventKind::StrandUpdate
-        ) || !matches!(
-            intent.scope_ref(),
-            arkret_sdk::ScopeRef::Realm { .. }
-        ) {
+        ) || !matches!(intent.scope_ref(), arkret_sdk::ScopeRef::Realm { .. })
+        {
             return Ok(intent);
         }
         let body = crate::mls::send_gate::ApplicationBody::of_event(&intent)?;
@@ -217,7 +215,12 @@ impl EventSubmitter {
             );
             let material = crate::runtime::boxed_future_from(|| {
                 crate::mls::content_roots::prepare_material(
-                    &api, store, &intent, path, "application/json", &bytes,
+                    &api,
+                    store,
+                    &intent,
+                    path,
+                    "application/json",
+                    &bytes,
                 )
             })
             .await?;
@@ -247,7 +250,6 @@ impl EventSubmitter {
                     None,
                     None,
                     None,
-
                     sidecar,
                     material,
                     None,
@@ -369,7 +371,14 @@ async fn seal_metadata(
         }
         arkret_sdk::EventKind::SpaceUpdate => {
             let mut payload = intent.typed_payload::<event_spec::SpaceUpdate>()?;
-            payload.patch = seal_patch(payload.patch, payload.space_id.as_str(), false, &mut open, &mut seal).await?;
+            payload.patch = seal_patch(
+                payload.patch,
+                payload.space_id.as_str(),
+                false,
+                &mut open,
+                &mut seal,
+            )
+            .await?;
             replace_payload::<event_spec::SpaceUpdate>(intent, payload)
         }
         arkret_sdk::EventKind::StrandUpdate => {

@@ -548,8 +548,6 @@ impl TypedOperationBuilder {
         })
     }
 
-
-
     /// Narrow this write to its accepted effective scope (Sidecar).
     ///
     /// `scope_ref` is producer-signed, so it is part of the content the identity

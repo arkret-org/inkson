@@ -696,8 +696,15 @@ pub(super) fn route_to_owned_agent_sidecar(
         .await;
         trace_private_send_stage("private_route_ensure_finished");
         let current_private_mode = if let Ok(Some(sidecar)) = &sidecar_outcome {
-            require_current_private_targets(&sidecar.view, &authority, &mentions, &addressed_agent_ids)
-        } else { Ok(()) };
+            require_current_private_targets(
+                &sidecar.view,
+                &authority,
+                &mentions,
+                &addressed_agent_ids,
+            )
+        } else {
+            Ok(())
+        };
         let draft_unchanged = draft_fence.finish();
         trace_private_send_stage(if draft_unchanged {
             "private_route_draft_current"
@@ -719,16 +726,31 @@ pub(super) fn route_to_owned_agent_sidecar(
             return;
         }
         if draft_unchanged && let Ok(Some(sidecar)) = &sidecar_outcome {
-            let agents = mentions.iter().filter_map(MentionNode::as_mention)
+            let agents = mentions
+                .iter()
+                .filter_map(MentionNode::as_mention)
                 .map(|m| m.subject_account_id.clone())
-                .filter(|agent| agent.station_id == authority.station_id && addressed_agent_ids.iter().any(|id| id == agent.principal_id.as_str())
-                    && !sidecar.view.desired_agent_ids.contains(&agent.principal_id))
-                .collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>();
+                .filter(|agent| {
+                    agent.station_id == authority.station_id
+                        && addressed_agent_ids
+                            .iter()
+                            .any(|id| id == agent.principal_id.as_str())
+                        && !sidecar.view.desired_agent_ids.contains(&agent.principal_id)
+                })
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>();
             if !agents.is_empty() {
-                controller.sidecar_enrollment.revise(|pending| *pending = Some(crate::sidecar::PersonalSidecarEnrollment {
-                    owner: authority.clone(), realm: sidecar.view.sidecar.realm_id.clone(), sidecar: sidecar.sidecar_id.clone(),
-                    project: realm_id.clone(), strand: strand_id.clone(), agents,
-                }));
+                controller.sidecar_enrollment.revise(|pending| {
+                    *pending = Some(crate::sidecar::PersonalSidecarEnrollment {
+                        owner: authority.clone(),
+                        realm: sidecar.view.sidecar.realm_id.clone(),
+                        sidecar: sidecar.sidecar_id.clone(),
+                        project: realm_id.clone(),
+                        strand: strand_id.clone(),
+                        agents,
+                    })
+                });
                 sidecar_route_pending.revise(|value| *value = false);
                 return;
             }
@@ -854,9 +876,16 @@ pub(super) fn route_to_owned_agent_sidecar(
                     "private_route_access_wait_failed"
                 });
                 let mode = if let Ok(view) = &ready {
-                    require_current_private_targets(view, &authority, &mentions, &addressed_agent_ids)
-                        .and_then(|_| session_fence.check())
-                } else { Ok(()) };
+                    require_current_private_targets(
+                        view,
+                        &authority,
+                        &mentions,
+                        &addressed_agent_ids,
+                    )
+                    .and_then(|_| session_fence.check())
+                } else {
+                    Ok(())
+                };
                 let unchanged = readiness_fence.finish()
                     && sidecar_session
                         .get_untracked()
@@ -964,19 +993,35 @@ fn require_current_private_targets(
     mentions: &[MentionNode],
     addressed_agent_ids: &[String],
 ) -> anyhow::Result<()> {
-    anyhow::ensure!(&view.sidecar.controller_account_id == controller && !addressed_agent_ids.is_empty(),
-        "private Sidecar controller or recipient changed");
+    anyhow::ensure!(
+        &view.sidecar.controller_account_id == controller && !addressed_agent_ids.is_empty(),
+        "private Sidecar controller or recipient changed"
+    );
     for id in addressed_agent_ids {
-        anyhow::ensure!(mentions.iter().filter_map(MentionNode::as_mention).any(|mention|
-            matches_private_recipient(&mention.subject_account_id, controller, id, &view.desired_agent_ids)),
-            "private Agent is not enabled by its controller at the owning Station");
+        anyhow::ensure!(
+            mentions
+                .iter()
+                .filter_map(MentionNode::as_mention)
+                .any(|mention| matches_private_recipient(
+                    &mention.subject_account_id,
+                    controller,
+                    id,
+                    &view.desired_agent_ids
+                )),
+            "private Agent is not enabled by its controller at the owning Station"
+        );
     }
     Ok(())
 }
 
-fn matches_private_recipient(account: &arkret_sdk::AccountId, controller: &arkret_sdk::AccountId,
-    target: &str, desired: &[arkret_sdk::DidCoreId]) -> bool {
-    account.station_id == controller.station_id && account.principal_id.as_str() == target
+fn matches_private_recipient(
+    account: &arkret_sdk::AccountId,
+    controller: &arkret_sdk::AccountId,
+    target: &str,
+    desired: &[arkret_sdk::DidCoreId],
+) -> bool {
+    account.station_id == controller.station_id
+        && account.principal_id.as_str() == target
         && desired.contains(&account.principal_id)
 }
 
@@ -1192,18 +1237,19 @@ pub(super) fn send_plaintext_message(
                 return;
             }
         };
-        let scope =
-            match arkret_sdk::RealmId::new(realm_id.clone()).and_then(|realm_id| Ok(arkret_sdk::ScopeRef::Realm { realm_id })) {
-                Ok(scope) => scope,
-                Err(error) => {
-                    fail_optimistic_send_row(messages, &local_id, format!("send failed: {error}"));
-                    {
-                        let next_value = format!("send failed: {error}");
-                        status_msg.revise(|value| *value = next_value);
-                    };
-                    return;
-                }
-            };
+        let scope = match arkret_sdk::RealmId::new(realm_id.clone())
+            .and_then(|realm_id| Ok(arkret_sdk::ScopeRef::Realm { realm_id }))
+        {
+            Ok(scope) => scope,
+            Err(error) => {
+                fail_optimistic_send_row(messages, &local_id, format!("send failed: {error}"));
+                {
+                    let next_value = format!("send failed: {error}");
+                    status_msg.revise(|value| *value = next_value);
+                };
+                return;
+            }
+        };
         let content = match crate::attachments::compose_draft_attachments(
             content,
             &attachment_drafts,
@@ -1526,8 +1572,13 @@ fn send_sidecar_message_with_hosted(
             };
         let outcome = match view {
             Ok(view) => {
-                let modes = require_current_private_targets(&view,&authority,&resolved_mentions,&addressed_agent_ids)
-                    .and_then(|_| authoring_fence.check());
+                let modes = require_current_private_targets(
+                    &view,
+                    &authority,
+                    &resolved_mentions,
+                    &addressed_agent_ids,
+                )
+                .and_then(|_| authoring_fence.check());
                 match modes {
                     Err(error) => Err(error),
                     Ok(()) => {
@@ -1758,7 +1809,9 @@ pub(super) fn send_encrypted_message(
             .iter()
             .filter_map(|mention| mention.as_audience_mention().cloned())
             .collect::<Vec<_>>();
-        let scope = match arkret_sdk::RealmId::new(realm.clone()).map(|realm_id| arkret_sdk::ScopeRef::Realm { realm_id }) {
+        let scope = match arkret_sdk::RealmId::new(realm.clone())
+            .map(|realm_id| arkret_sdk::ScopeRef::Realm { realm_id })
+        {
             Ok(scope) => scope,
             Err(e) => {
                 {
@@ -1939,7 +1992,6 @@ pub(super) fn send_encrypted_message(
             reply_to.as_deref(),
             &secure_content_bytes,
             None,
-
             None,
         )
         .await
@@ -2021,7 +2073,6 @@ pub(super) fn send_encrypted_message(
                 &state_store.handle(),
                 secure_build,
                 &realm_for_record,
-
             )
             .await;
             let resp = match outcome {
@@ -2288,9 +2339,16 @@ mod pending_sidecar_draft_tests {
         let enabled = [agent.principal_id.clone()];
         assert!(matches_private_recipient(&agent, &controller, id, &enabled));
         assert!(!matches_private_recipient(&agent, &controller, id, &[]));
-        let foreign = arkret_sdk::AccountId::new(agent.principal_id.clone(),
-            arkret_sdk::DidCoreId::new("ak:did_core:web:foreign.example").unwrap());
-        assert!(!matches_private_recipient(&foreign, &controller, id, &enabled));
+        let foreign = arkret_sdk::AccountId::new(
+            agent.principal_id.clone(),
+            arkret_sdk::DidCoreId::new("ak:did_core:web:foreign.example").unwrap(),
+        );
+        assert!(!matches_private_recipient(
+            &foreign,
+            &controller,
+            id,
+            &enabled
+        ));
     }
 
     #[test]

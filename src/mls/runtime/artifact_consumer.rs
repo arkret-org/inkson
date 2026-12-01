@@ -299,7 +299,12 @@ pub(crate) async fn install_accepted_welcome(
     let endpoint = welcome_endpoint_identity(delivery, authority, device_id)?;
     if state.read(|store| store.installed_welcome_matches(delivery))? {
         // A cancelled installer may still have its write staged.
-        state.read(|store| store.begin_durable_flush()).map_err(describe)?.wait().await.map_err(describe)?;
+        state
+            .read(|store| store.begin_durable_flush())
+            .map_err(describe)?
+            .wait()
+            .await
+            .map_err(describe)?;
         return Ok(MlsInstallOutcome::AlreadyCurrent);
     }
 
@@ -362,8 +367,14 @@ pub(crate) async fn install_accepted_welcome(
     )
     .await?;
     if claim.record.last_resort != Some(true) {
-        super::retire_installed_key_package(secure_store.as_ref(), authority, device_id,
-            &claim.record.keypackage_ref).await.map_err(describe)?;
+        super::retire_installed_key_package(
+            secure_store.as_ref(),
+            authority,
+            device_id,
+            &claim.record.keypackage_ref,
+        )
+        .await
+        .map_err(describe)?;
     }
     Ok(installed)
 }
@@ -441,12 +452,23 @@ pub(crate) async fn deliver_owed_keypackage_consumes(
             if state.read(|store| store.installed_single_use_claim(request.claim_id.as_str())) {
                 let durable = &request.recipient_durable_receipt;
                 if let arkret_sdk::RecipientMlsDurableSigner::Device {
-                    recipient_account_id, recipient_device_id, ..
-                } = &durable.recipient {
+                    recipient_account_id,
+                    recipient_device_id,
+                    ..
+                } = &durable.recipient
+                {
                     let secrets = crate::secure_key_store::default_secure_key_store("inkson");
-                    if let Err(error) = super::retire_installed_key_package(secrets.as_ref(),
-                        recipient_account_id, recipient_device_id, durable.keypackage_ref.as_str()).await {
-                        return crate::mls::welcome_consume::ConsumeAttempt::Retry(error.to_string());
+                    if let Err(error) = super::retire_installed_key_package(
+                        secrets.as_ref(),
+                        recipient_account_id,
+                        recipient_device_id,
+                        durable.keypackage_ref.as_str(),
+                    )
+                    .await
+                    {
+                        return crate::mls::welcome_consume::ConsumeAttempt::Retry(
+                            error.to_string(),
+                        );
                     }
                 }
             }
@@ -543,7 +565,10 @@ pub(crate) async fn converge_accepted_mls_artifacts(
         if !garth::mls::welcome_matches_endpoint(&delivery, &endpoint) {
             continue;
         }
-        if state.read(|store| store.installed_welcome_matches(&delivery)).unwrap_or(false) {
+        if state
+            .read(|store| store.installed_welcome_matches(&delivery))
+            .unwrap_or(false)
+        {
             continue;
         }
         let accepted_commit = match accepted_commit_for_welcome(api, &delivery).await {
@@ -1332,9 +1357,15 @@ async fn record_joined_welcome(
     accepted_event_id: &arkret_sdk::EventId,
     consume: &arkret_sdk::KeyPackagesConsumeRequestBody,
 ) -> Result<(), String> {
-    record_joined_welcome_guarded(state, scope, envelope, accepted_event_id, consume, false, |_| {
-        Ok(())
-    })
+    record_joined_welcome_guarded(
+        state,
+        scope,
+        envelope,
+        accepted_event_id,
+        consume,
+        false,
+        |_| Ok(()),
+    )
     .await
 }
 
@@ -1348,7 +1379,11 @@ async fn record_joined_welcome_guarded(
     guard: impl FnOnce(&crate::state::LocalStateStore) -> Result<(), String> + garth::MaybeSend,
 ) -> Result<(), String> {
     garth::mls::checkpoint_port::install_checkpoint(
-        crate::mls::checkpoint_port::CheckpointPort { state, guard, single_use_welcome },
+        crate::mls::checkpoint_port::CheckpointPort {
+            state,
+            guard,
+            single_use_welcome,
+        },
         garth::mls::checkpoint_port::MlsCheckpointInstall {
             scope: scope.clone(),
             checkpoint: envelope,

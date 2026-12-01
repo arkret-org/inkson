@@ -1572,11 +1572,14 @@ pub(crate) fn poll_cards_from_events_with_sidecar(
     let mut accepted_responses = std::collections::BTreeMap::new();
     let mut reduced = PollResponseSet::default();
     for (partition, accepted_ref, selections, heads) in responses {
-        if partition.stream_ref != (arkret_sdk::CommitStreamRef::Realm { realm_id: partition.realm_id.clone() }) { continue; }
-        let key = (
-            partition.realm_id.clone(),
-            partition.poll_ref.clone(),
-        );
+        if partition.stream_ref
+            != (arkret_sdk::CommitStreamRef::Realm {
+                realm_id: partition.realm_id.clone(),
+            })
+        {
+            continue;
+        }
+        let key = (partition.realm_id.clone(), partition.poll_ref.clone());
         let Some(index) = card_scopes.get(&key).copied() else {
             continue;
         };
@@ -1605,12 +1608,15 @@ pub(crate) fn poll_cards_from_events_with_sidecar(
         accepted_responses.insert(accepted_ref.event_id.clone(), (partition, accepted_ref));
     }
     for (partition, projection) in reduced.project(true) {
-        if partition.stream_ref != (arkret_sdk::CommitStreamRef::Realm { realm_id: partition.realm_id.clone() }) { continue; }
+        if partition.stream_ref
+            != (arkret_sdk::CommitStreamRef::Realm {
+                realm_id: partition.realm_id.clone(),
+            })
+        {
+            continue;
+        }
         let Some(index) = card_scopes
-            .get(&(
-                partition.realm_id.clone(),
-                    partition.poll_ref.clone(),
-            ))
+            .get(&(partition.realm_id.clone(), partition.poll_ref.clone()))
             .copied()
         else {
             continue;

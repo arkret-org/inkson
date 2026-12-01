@@ -1,11 +1,11 @@
 //! Product presentation over Glory's owned runtime and Sapid's semantic controls.
 mod context;
+pub(crate) mod realm_navigation;
+pub(crate) mod reorder_list;
 mod state_store;
 pub mod widgets;
 pub mod workspace_navigation;
-pub(crate) mod realm_navigation;
 mod workspace_split;
-pub(crate) mod reorder_list;
 
 pub use context::{BootState, InksonContext};
 pub use state_store::SharedStateStore;

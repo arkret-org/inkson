@@ -2,8 +2,6 @@
 
 use super::*;
 
-
-
 #[test]
 fn pending_display_joins_history_without_reordering_accepted_rows() {
     let strand = "ak:strand:ARbUzETAsZ3suuQ0GSmBWTsNjmUnTEEl_ZnDOUWRPm-N";

@@ -5,7 +5,6 @@ use super::*;
 pub(super) struct PollSubmissionContext {
     pub authority: arkret_sdk::AccountId,
     pub device_id: arkret_sdk::DeviceId,
-
 }
 
 /// Replacement declarations are derived only from the verified SDK projection.

@@ -67,19 +67,33 @@ impl LocalStateStore {
             if installed.digest != digest {
                 return Err("claim already installed a different Welcome".into());
             }
-            return self.begin_durable_flush().map_err(|error| error.to_string());
+            return self
+                .begin_durable_flush()
+                .map_err(|error| error.to_string());
         }
-        if self.cached.mls_pending_keypackage_consumes.get(&claim_id)
-            .is_some_and(|pending| pending != &signed) {
+        if self
+            .cached
+            .mls_pending_keypackage_consumes
+            .get(&claim_id)
+            .is_some_and(|pending| pending != &signed)
+        {
             return Err("claim already has a different signed consume intent".into());
         }
         self.absorb_mls_receive_overlay();
         let scope_key = mls_scope_checkpoint_key_for_group(effective_scope, &envelope.group_id)?;
-        if self.cached.mls_local_checkpoints.get(&scope_key)
-            .is_some_and(|current| current.epoch > envelope.epoch) {
+        if self
+            .cached
+            .mls_local_checkpoints
+            .get(&scope_key)
+            .is_some_and(|current| current.epoch > envelope.epoch)
+        {
             let key = historical_mls_state_key(&scope_key, &envelope.group_id, envelope.epoch);
-            if self.cached.mls_historical_group_state_refs.get(&key)
-                .is_some_and(|record| record.event_id != *accepted_event_id) {
+            if self
+                .cached
+                .mls_historical_group_state_refs
+                .get(&key)
+                .is_some_and(|record| record.event_id != *accepted_event_id)
+            {
                 return Err("late Welcome conflicts with the accepted historical epoch".into());
             }
             let mut historical = envelope;
@@ -89,30 +103,46 @@ impl LocalStateStore {
                 epoch: historical.epoch,
                 event_id: accepted_event_id.clone(),
             };
-            self.cached.mls_historical_group_state_refs.insert(key.clone(), record);
+            self.cached
+                .mls_historical_group_state_refs
+                .insert(key.clone(), record);
             // Preserve any existing receive ratchet at this accepted epoch.
             if !self.cached.mls_historical_checkpoints.contains_key(&key) {
-                self.cached.mls_historical_checkpoints.insert(key, historical);
+                self.cached
+                    .mls_historical_checkpoints
+                    .insert(key, historical);
             }
         } else {
             self.stage_accepted_mls_transition(effective_scope, envelope, accepted_event_id)?;
         }
-        self.cached.mls_installed_welcomes.insert(claim_id.clone(), MlsInstalledWelcome { digest, single_use });
-        self.cached.mls_pending_keypackage_consumes.insert(claim_id, signed);
+        self.cached
+            .mls_installed_welcomes
+            .insert(claim_id.clone(), MlsInstalledWelcome { digest, single_use });
+        self.cached
+            .mls_pending_keypackage_consumes
+            .insert(claim_id, signed);
         self.begin_durable_flush()
             .map_err(|error| error.to_string())
     }
 
-    pub(crate) fn installed_welcome_matches(&self, delivery: &arkret_wire::MlsWelcomeDelivery) -> Result<bool, String> {
+    pub(crate) fn installed_welcome_matches(
+        &self,
+        delivery: &arkret_wire::MlsWelcomeDelivery,
+    ) -> Result<bool, String> {
         let state = self.load();
         let claim = delivery.keypackage_claim_ref.as_str();
-        let digest = delivery.durable_receipt_digest().map_err(|error| error.to_string())?;
+        let digest = delivery
+            .durable_receipt_digest()
+            .map_err(|error| error.to_string())?;
         let observed = if let Some(value) = state.mls_installed_welcomes.get(claim) {
             value.digest.clone()
         } else if let Some(value) = state.mls_pending_keypackage_consumes.get(claim) {
             let original: arkret_sdk::KeyPackagesConsumeRequestBody =
                 serde_json::from_str(value).map_err(|error| error.to_string())?;
-            original.recipient_durable_receipt.welcome_digest.to_string()
+            original
+                .recipient_durable_receipt
+                .welcome_digest
+                .to_string()
         } else {
             return Ok(false);
         };
@@ -123,7 +153,10 @@ impl LocalStateStore {
     }
 
     pub(crate) fn installed_single_use_claim(&self, claim_id: &str) -> bool {
-        self.load().mls_installed_welcomes.get(claim_id).is_some_and(|proof| proof.single_use)
+        self.load()
+            .mls_installed_welcomes
+            .get(claim_id)
+            .is_some_and(|proof| proof.single_use)
     }
 
     pub(crate) fn has_staged_keypackage_consumes(&self) -> bool {
@@ -287,7 +320,7 @@ impl LocalStateStore {
         realm_id: impl Into<String>,
         envelope: garth::mls::checkpoint::MlsLocalCheckpointEnvelope,
     ) -> Result<(), String> {
-        self.save_mls_checkpoint_for_effective_scope(realm_id,  envelope)
+        self.save_mls_checkpoint_for_effective_scope(realm_id, envelope)
     }
 
     pub fn save_mls_checkpoint_for_effective_scope(
@@ -425,7 +458,6 @@ impl LocalStateStore {
     pub fn mls_checkpoint_for_effective_scope(
         &self,
         realm_id: &str,
-
     ) -> Option<garth::mls::checkpoint::MlsLocalCheckpointEnvelope> {
         let scope = mls_realm_scope(realm_id).ok()?;
         self.mls_checkpoint_for_scope(&scope)
@@ -804,7 +836,6 @@ impl LocalStateStore {
     ) {
         self.advance_mls_receive_chain_for_effective_scope(
             realm_id,
-
             envelope,
             payload_digest,
             plaintext,
@@ -884,11 +915,7 @@ impl LocalStateStore {
         self.mls_genesis_emitted_for_effective_scope(realm_id)
     }
 
-    pub fn mls_genesis_emitted_for_effective_scope(
-        &self,
-        realm_id: &str,
-
-    ) -> bool {
+    pub fn mls_genesis_emitted_for_effective_scope(&self, realm_id: &str) -> bool {
         let Ok(scope) = mls_realm_scope(realm_id) else {
             return false;
         };
@@ -920,7 +947,6 @@ impl LocalStateStore {
     pub fn mark_mls_genesis_emitted_for_effective_scope(
         &mut self,
         realm_id: impl Into<String>,
-
     ) -> Result<(), String> {
         self.ensure_cached_loaded();
         let realm_id = realm_id.into();
@@ -1442,11 +1468,7 @@ impl LocalStateStore {
     /// governance-Seal coverage (`encryption-and-audit.md` §2.4.1
     /// `epoch_update_required`). `None` means no receiver has reported a
     /// coverage gap.
-    pub fn mls_coverage_stale_reason(
-        &self,
-        realm_id: &str,
-
-    ) -> Option<String> {
+    pub fn mls_coverage_stale_reason(&self, realm_id: &str) -> Option<String> {
         let key = mls_effective_scope_checkpoint_key(realm_id).ok()?;
         self.load()
             .mls_coverage_stale
@@ -1488,11 +1510,7 @@ impl LocalStateStore {
     /// enough, the next send is refused again and re-arms the
     /// flag with the receiver's new message — the repair never silently
     /// declares itself finished.
-    pub fn clear_mls_coverage_stale(
-        &mut self,
-        realm_id: &str,
-
-    ) -> Result<(), String> {
+    pub fn clear_mls_coverage_stale(&mut self, realm_id: &str) -> Result<(), String> {
         self.ensure_cached_loaded();
         let key = mls_effective_scope_checkpoint_key(realm_id)?;
         if self.cached.mls_coverage_stale.remove(&key).is_some() {
@@ -1511,10 +1529,7 @@ pub(crate) use garth::mls::checkpoint_port::{
     scope_checkpoint_key_for_group as mls_scope_checkpoint_key_for_group,
 };
 
-fn mls_realm_scope(
-    realm_id: &str,
-
-) -> Result<arkret_sdk::ScopeRef, String> {
+fn mls_realm_scope(realm_id: &str) -> Result<arkret_sdk::ScopeRef, String> {
     let realm_id = arkret_sdk::RealmId::new(realm_id.to_owned())
         .map_err(|error| format!("invalid MLS Realm id: {error}"))?;
     Ok(arkret_sdk::ScopeRef::Realm { realm_id })

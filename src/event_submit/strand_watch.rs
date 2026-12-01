@@ -223,7 +223,8 @@ impl EventSubmitter {
         check()?;
         let item = self
             .enqueue_and_drive_checked(
-                &mut writer, QueuedWrite {
+                &mut writer,
+                QueuedWrite {
                     lane: OutboundLane::Standard,
                     submission: original.submission,
                     local_operation_id: pending.event_id().to_string(),

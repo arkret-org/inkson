@@ -52,7 +52,10 @@ fn probe_default_strand(
 
 pub fn page(scope: &Scope, context: Rc<crate::presentation::InksonContext>, route: Route) -> View {
     let (realm, strand, message, direct) = match route {
-        Route::ChatThread { realm_id, strand_id } => (realm_id, Some(strand_id), String::new(), false),
+        Route::ChatThread {
+            realm_id,
+            strand_id,
+        } => (realm_id, Some(strand_id), String::new(), false),
         Route::Chat { realm_id, message } => (realm_id, None, message, false),
         Route::DirectConversation {
             realm_id,

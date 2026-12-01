@@ -599,7 +599,6 @@ pub fn encrypt_private_sidecar_request(
         Some(arkret_sdk::MESSAGE_METADATA_MLS_CONTENT_TYPE),
         Some(metadata),
         None,
-
         Some(sidecar_id),
         content_material,
         Some(metadata_material),

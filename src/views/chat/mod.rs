@@ -354,10 +354,8 @@ fn verified_scope_timeline_seed(rows: &[ChatMessage]) -> Vec<ChatMessage> {
         .filter(|row| {
             (row.pending || row.failed)
                 && row.local_scope.as_ref().is_some_and(|scope| {
-                    matches!(
-                        scope,
-                        arkret_sdk::ScopeRef::Realm { .. }
-                    ) && scope.realm_id().as_str() == row.realm_id
+                    matches!(scope, arkret_sdk::ScopeRef::Realm { .. })
+                        && scope.realm_id().as_str() == row.realm_id
                 })
         })
         .cloned()
@@ -1314,7 +1312,6 @@ async fn submit_source_routed_sidecar_message(
         None,
         &content_bytes,
         Some(&metadata_bytes),
-
         Some(sidecar_mls_scope(view)),
     )
     .await
@@ -1350,7 +1347,6 @@ async fn submit_source_routed_sidecar_message(
         &state_store.handle(),
         build,
         view.sidecar.realm_id.as_str(),
-
     )
     .await;
     let (event_id, status) = match outcome {
@@ -1672,7 +1668,6 @@ async fn drive_sidecar_completion_closes(
             &state_store.handle(),
             build,
             &realm,
-
         )
         .await
         {

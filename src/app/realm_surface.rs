@@ -126,18 +126,20 @@ pub(crate) fn resolve_realm_surface(
 }
 
 pub(crate) fn route_uses_realm_context(route: &Route) -> bool {
-    matches!(route, Route::Call { realm_id, .. } if !realm_id.is_empty()) || matches!(
-        route,
-        Route::Realm { .. }
-            | Route::ChatThread { .. } | Route::Chat { .. }
-            | Route::DirectConversation { .. }
-            | Route::Kanban
-            | Route::KanbanRealm { .. }
-            | Route::KanbanBoard { .. }
-            | Route::KanbanBoardTask { .. }
-            | Route::KanbanTask { .. }
-            | Route::RealmMembers { .. }
-            | Route::RealmAdmin { .. }
-            | Route::RealmAdminSection { .. }
-    )
+    matches!(route, Route::Call { realm_id, .. } if !realm_id.is_empty())
+        || matches!(
+            route,
+            Route::Realm { .. }
+                | Route::ChatThread { .. }
+                | Route::Chat { .. }
+                | Route::DirectConversation { .. }
+                | Route::Kanban
+                | Route::KanbanRealm { .. }
+                | Route::KanbanBoard { .. }
+                | Route::KanbanBoardTask { .. }
+                | Route::KanbanTask { .. }
+                | Route::RealmMembers { .. }
+                | Route::RealmAdmin { .. }
+                | Route::RealmAdminSection { .. }
+        )
 }

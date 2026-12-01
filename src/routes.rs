@@ -188,8 +188,15 @@ impl std::fmt::Display for Route {
                 format!("/realms/{realm_id}", realm_id = encode_segment(realm_id)),
                 vec![],
             ),
-            Self::ChatThread { realm_id, strand_id } => (
-                format!("/chat/{}/{}", encode_segment(realm_id), encode_segment(strand_id)),
+            Self::ChatThread {
+                realm_id,
+                strand_id,
+            } => (
+                format!(
+                    "/chat/{}/{}",
+                    encode_segment(realm_id),
+                    encode_segment(strand_id)
+                ),
                 vec![],
             ),
             Self::Chat { realm_id, message } => (
@@ -444,7 +451,8 @@ impl Route {
             Route::Realm { .. } => AppView::Kanban,
             Route::PrivateChats
             | Route::NewPrivateChat
-            | Route::ChatThread { .. } | Route::Chat { .. }
+            | Route::ChatThread { .. }
+            | Route::Chat { .. }
             | Route::DirectConversation { .. } => AppView::Chat,
             Route::Contacts | Route::ContactsManage => AppView::Contacts,
             Route::Directory => AppView::Directory,
@@ -487,7 +495,9 @@ impl Route {
             | Route::KanbanBoard { realm_id, .. }
             | Route::KanbanBoardTask { realm_id, .. }
             | Route::KanbanTask { realm_id, .. }
-            | Route::RealmMembers { realm_id } | Route::RealmAdmin { realm_id } | Route::RealmAdminSection { realm_id, .. } => Some(realm_id.as_str()),
+            | Route::RealmMembers { realm_id }
+            | Route::RealmAdmin { realm_id }
+            | Route::RealmAdminSection { realm_id, .. } => Some(realm_id.as_str()),
             _ => None,
         }
     }

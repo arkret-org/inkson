@@ -543,13 +543,20 @@ impl Board {
     // independently checks the target Space's write permission and lifecycle.
     fn structural_rank_ready(&self) -> bool {
         self.controller.command_queue.is_alive()
-            && self.app.active_account.get_untracked().as_ref().is_some_and(|account|
-                account.authority == self.authority && account.device_id == self.device)
-            && self.app.state_store.read(|store|
+            && self
+                .app
+                .active_account
+                .get_untracked()
+                .as_ref()
+                .is_some_and(|account| {
+                    account.authority == self.authority && account.device_id == self.device
+                })
+            && self.app.state_store.read(|store| {
                 !store.current_reset_required()
                     && !store.account_scope_read_denied(&self.local_realm)
                     && store.station_realm_digest_suite(&self.realm).is_some()
-                    && store.realm_allows_spaces(&self.realm))
+                    && store.realm_allows_spaces(&self.realm)
+            })
     }
 
     fn next_board_rank(&self) -> anyhow::Result<String> {
@@ -561,21 +568,49 @@ impl Board {
     }
 
     fn move_board(&self, moved: &arkret_sdk::SpaceId, target: &arkret_sdk::SpaceId, after: bool) {
-        if self.app.active_account.get_untracked().as_ref().is_none_or(|account|
-            account.authority != self.authority || account.device_id != self.device)
-            || !self.controller.command_queue.is_alive() { return; }
+        if self
+            .app
+            .active_account
+            .get_untracked()
+            .as_ref()
+            .is_none_or(|account| {
+                account.authority != self.authority || account.device_id != self.device
+            })
+            || !self.controller.command_queue.is_alive()
+        {
+            return;
+        }
         let options = self.controller.board_space_options.get_untracked();
         crate::presentation::realm_navigation::move_navigation(
-            self.app.clone(), &self.local_realm, crate::account_data::NavigationKind::Boards,
-            options.iter().map(|option| crate::presentation::realm_navigation::NavigationEntry {
-                id: option.id.to_string(), title: option.title.clone(),
-            }).collect(), moved.as_str(), target.as_str(), after,
+            self.app.clone(),
+            &self.local_realm,
+            crate::account_data::NavigationKind::Boards,
+            options
+                .iter()
+                .map(
+                    |option| crate::presentation::realm_navigation::NavigationEntry {
+                        id: option.id.to_string(),
+                        title: option.title.clone(),
+                    },
+                )
+                .collect(),
+            moved.as_str(),
+            target.as_str(),
+            after,
         );
     }
 
-    fn move_board_default(&self, moved: &arkret_sdk::SpaceId, target: &arkret_sdk::SpaceId, after: bool) {
+    fn move_board_default(
+        &self,
+        moved: &arkret_sdk::SpaceId,
+        target: &arkret_sdk::SpaceId,
+        after: bool,
+    ) {
         let options = self.controller.board_space_options.get_untracked();
-        self.set_space_rank(moved.as_str(), board_drop_rank(&options, moved, target, after));
+        self.set_space_rank(
+            moved.as_str(),
+            board_drop_rank(&options, moved, target, after),
+        );
     }
 
     fn move_column(&self, moved: &str, before: Option<&str>) {

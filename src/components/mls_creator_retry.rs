@@ -190,15 +190,22 @@ pub(crate) fn creator_mls_retry(
                     .label(label)
                     .enabled(!current.busy)
                     .on_press(move || {
-                        let Some(_scope) = owner.upgrade() else { return };
+                        let Some(_scope) = owner.upgrade() else {
+                            return;
+                        };
                         let realm = realm_id.get();
                         if retry_key(&ctx, realm.clone()) != key {
                             return;
                         }
-                        let Some(account) = ctx.active_account.get() else { return };
+                        let Some(account) = ctx.active_account.get() else {
+                            return;
+                        };
                         let generation = ctx.session_generation.get();
                         let active = ctx.active_account.get();
-                        if !ctx.creator_retry_state.begin(&key, ctx.tr("setup.action.finishing")) {
+                        if !ctx
+                            .creator_retry_state
+                            .begin(&key, ctx.tr("setup.action.finishing"))
+                        {
                             return;
                         }
                         let base = ctx.base_url.get();
@@ -213,27 +220,52 @@ pub(crate) fn creator_mls_retry(
                                 let fence = fence?;
                                 fence.check()?;
                                 let scope = creator_scope(realm.clone())?;
-                                let api = crate::transport::auth::authed_api_ready(&base, credential).await?;
+                                let api =
+                                    crate::transport::auth::authed_api_ready(&base, credential)
+                                        .await?;
                                 fence.check()?;
-                                anyhow::ensure!(context.session_matches(generation, &active), "creator retry account session changed");
-                                let submitter = crate::event_submit::EventSubmitter::new(api.http().clone())
-                                    .with_authority(account.authority.clone());
-                                let record = submitter.creator_bootstrap_record(&scope).await?
-                                    .ok_or_else(|| anyhow::anyhow!("creator retry lost its durable record"))?;
+                                anyhow::ensure!(
+                                    context.session_matches(generation, &active),
+                                    "creator retry account session changed"
+                                );
+                                let submitter =
+                                    crate::event_submit::EventSubmitter::new(api.http().clone())
+                                        .with_authority(account.authority.clone());
+                                let record = submitter
+                                    .creator_bootstrap_record(&scope)
+                                    .await?
+                                    .ok_or_else(|| {
+                                        anyhow::anyhow!("creator retry lost its durable record")
+                                    })?;
                                 fence.check()?;
-                                anyhow::ensure!(record.rejection().is_some(), "creator attempt is no longer rejected");
-                                anyhow::ensure!(record.intent().creator_device_id() == &account.device_id,
-                                    "creator retry requires the original device");
+                                anyhow::ensure!(
+                                    record.rejection().is_some(),
+                                    "creator attempt is no longer rejected"
+                                );
+                                anyhow::ensure!(
+                                    record.intent().creator_device_id() == &account.device_id,
+                                    "creator retry requires the original device"
+                                );
                                 {
                                     crate::mls::creator_bootstrap::retry_creator_realm_mls_genesis(
-                                        &api, &state_store, &realm, &account.authority, &account.device_id,
-                                    ).await.map_err(anyhow::Error::msg)
+                                        &api,
+                                        &state_store,
+                                        &realm,
+                                        &account.authority,
+                                        &account.device_id,
+                                    )
+                                    .await
+                                    .map_err(anyhow::Error::msg)
                                 }
-                            }.await;
-                            let status = context.session_matches(generation, &active).then(|| match result {
-                                Ok(()) => context.tr("setup.progress.mls_ready_local"),
-                                Err(error) => error.to_string(),
-                            });
+                            }
+                            .await;
+                            let status =
+                                context.session_matches(generation, &active).then(
+                                    || match result {
+                                        Ok(()) => context.tr("setup.progress.mls_ready_local"),
+                                        Err(error) => error.to_string(),
+                                    },
+                                );
                             context.creator_retry_state.finish(&key, status);
                         });
                     }),

@@ -910,7 +910,10 @@ impl IndexedDbSecureKeyStore {
                     match entry {
                         Some(entry) => store.put_with_key(entry.as_ref(), name),
                         None => store.delete(name),
-                    }.map_err(|error| SecureKeyStoreError::Backend(format!("compare exchange record: {error:?}")))?;
+                    }
+                    .map_err(|error| {
+                        SecureKeyStoreError::Backend(format!("compare exchange record: {error:?}"))
+                    })?;
                 }
                 callback_changed.set(true);
                 Ok(())
@@ -967,7 +970,9 @@ impl IndexedDbSecureKeyStore {
                 Err(SecureKeyStoreError::Backend("secret compare exchange completion timeout".into())),
         }?;
         if committed && Self::mutation_is_current(&self.mutations, key, revision)? {
-            let mut cache = self.cache.lock()
+            let mut cache = self
+                .cache
+                .lock()
                 .map_err(|error| SecureKeyStoreError::Backend(format!("cache lock: {error}")))?;
             cache.insert(key.to_owned(), replacement.to_owned());
             for (name, value) in records {

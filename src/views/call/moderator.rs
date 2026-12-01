@@ -116,11 +116,5 @@ pub(super) fn moderator_controls(
                 .collect(),
         )
     });
-    widgets::stack(
-        "call-moderator-controls",
-        vec![
-            Box::new(end),
-            rows,
-        ],
-    )
+    widgets::stack("call-moderator-controls", vec![Box::new(end), rows])
 }

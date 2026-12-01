@@ -474,7 +474,12 @@ mod tests {
         };
         let expires_at = crate::clock::now_utc() + chrono::Duration::minutes(5);
         arkret_sdk::KeyPackageClaimRecord {
-            claim_attestation: crate::test_support::device_claim_attestation(record, "ak:keypackage_claim:01964137-0000-7000-8000-000000000003", "ak:event:AR4gvLBB1qlq1zRAQHvDYQrKit2SLLNUPBG8C1idlQAc", expires_at),
+            claim_attestation: crate::test_support::device_claim_attestation(
+                record,
+                "ak:keypackage_claim:01964137-0000-7000-8000-000000000003",
+                "ak:event:AR4gvLBB1qlq1zRAQHvDYQrKit2SLLNUPBG8C1idlQAc",
+                expires_at,
+            ),
             claim_id: "ak:keypackage_claim:01964137-0000-7000-8000-000000000003".to_owned(),
             keypackage_ref: record.keypackage_ref.as_str().to_owned(),
             actor_id: record.actor_id.clone(),

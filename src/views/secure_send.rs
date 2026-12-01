@@ -274,16 +274,11 @@ pub(crate) fn scope_send_probe(
                     && let Some(blocked) =
                         error.downcast_ref::<crate::mls::send_gate::MlsSendGateBlocked>()
                     && blocked == &crate::mls::send_gate::MlsSendGateBlocked::EpochUpdateRequired
-                    && matches!(
-                        scope,
-                        arkret_sdk::ScopeRef::Realm { .. }
-                    )
+                    && matches!(scope, arkret_sdk::ScopeRef::Realm { .. })
                     && store.read(|state| state.active_authority() == captured.authority)
                     && store.read(|state| {
                         scope.realm_id_opt().is_some_and(|realm| {
-                            state
-                                .mls_coverage_stale_reason(realm.as_str())
-                                .is_none()
+                            state.mls_coverage_stale_reason(realm.as_str()).is_none()
                         })
                     })
                 {
@@ -409,7 +404,6 @@ pub(crate) fn run_local_mls_encrypt(
         metadata_plaintext_bytes.map(|_| arkret_sdk::MESSAGE_METADATA_MLS_CONTENT_TYPE),
         metadata_plaintext_bytes,
         expected_sender_domain,
-
         sidecar_id,
         content_material,
         metadata_material,
@@ -481,8 +475,6 @@ pub(crate) fn run_local_mls_encrypt_for_event(
         )
     })
 }
-
-
 
 /// Builds the encrypted write against an already accepted epoch reference.
 pub(crate) type SecureMessagePlan = Box<
@@ -644,7 +636,6 @@ pub(crate) async fn build_secure_send(
         plaintext_bytes,
         metadata_plaintext_bytes,
         None,
-
         sidecar_id.as_ref(),
         material,
         metadata_material,
@@ -819,7 +810,6 @@ pub(crate) async fn build_sidecar_exchange_control_send(
         None,
         None,
         None,
-
         Some(&sidecar_id),
         material,
         None,
@@ -911,7 +901,6 @@ pub(crate) async fn submit_secure_send(
     state_store: &crate::runtime::input::StateStoreHandle,
     build: SecureSendBuild,
     realm_id: &str,
-
 ) -> SecureSendOutcome {
     let Ok(generation) = context.session_generation.try_get() else {
         return SecureSendOutcome::MessageFailed {
@@ -993,7 +982,6 @@ pub(crate) async fn submit_secure_send(
                         crate::mls::coverage_liveness::note_e2ee_epoch_update_required(
                             &state_store.clone(),
                             realm_id,
-
                             failure.detail(),
                         );
                     }
@@ -1024,7 +1012,6 @@ pub(crate) async fn submit_secure_send(
                 && crate::mls::coverage_liveness::note_e2ee_submit_refusal(
                     &state_store.clone(),
                     realm_id,
-
                     &err,
                 ) =>
         {

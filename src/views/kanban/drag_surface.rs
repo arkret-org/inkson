@@ -1,7 +1,7 @@
 mod columns;
-pub(super) use columns::floating_style;
 use std::cell::{Cell, RefCell};
 
+pub(super) use columns::floating_style;
 use glory::render::{DragPhase, Event, NodeId, Query, QueryValue, Rect};
 
 use super::*;
@@ -364,7 +364,8 @@ impl BoardDrag {
         // navigation chooses a different Board while a receipt is applied.
         // Card/List moves still belong to their captured Board.
         if !matches!(&subject, DragSubject::Board(_))
-            && self.board.controller.selected_board.get_untracked() != board_id {
+            && self.board.controller.selected_board.get_untracked() != board_id
+        {
             self.clear();
             return;
         }

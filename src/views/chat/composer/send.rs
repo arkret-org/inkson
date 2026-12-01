@@ -626,7 +626,6 @@ pub(super) fn poll(
         let protection = super::poll_submission::PollSubmissionContext {
             authority: sidecar_authority.clone(),
             device_id: device_id.clone(),
-
         };
         move || {
             let Some(draft_snapshot) = poll_draft.get().clone() else {
@@ -642,7 +641,6 @@ pub(super) fn poll(
                 &realm,
                 &actor,
                 &selected_strand,
-
                 &draft_snapshot,
             ) {
                 Ok(op) => op.with_local_operation_id(

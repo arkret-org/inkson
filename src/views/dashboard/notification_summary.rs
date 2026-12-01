@@ -1,8 +1,10 @@
 //! Read-only notification preview text for the dashboard.
+use std::collections::BTreeMap;
+
+use serde_json::Value;
+
 use crate::state::StoredNotification;
 use crate::state::projection::notifications::default_notification_title;
-use serde_json::Value;
-use std::collections::BTreeMap;
 
 fn notification_preview(value: &StoredNotification) -> Option<&BTreeMap<String, Value>> {
     match value {

@@ -45,7 +45,6 @@ fn ordinary_composer_scope(realm: &str, channel: &ChannelEntity) -> Option<arkre
     }
     let realm_id = arkret_sdk::RealmId::new(realm.to_owned()).ok()?;
     Some(arkret_sdk::ScopeRef::Realm { realm_id })
-
 }
 
 #[derive(Clone)]
@@ -877,9 +876,16 @@ pub(super) fn chat_composer(
     let private_label_app = app.clone();
     let audience = reactive_distinct(
         scope.bond(move || matches!(preview.get().route, arkret_sdk::AgentMentionRoute::Sidecar)),
-        move |scope, private| if private {
-            paragraph("composer-send-scope", private_label_app.translated(scope, "chat.composer.private_scope"))
-        } else { empty() },
+        move |scope, private| {
+            if private {
+                paragraph(
+                    "composer-send-scope",
+                    private_label_app.translated(scope, "chat.composer.private_scope"),
+                )
+            } else {
+                empty()
+            }
+        },
     );
     let reply_app = app.clone();
     let reply_source = scope.bond(move || {
@@ -1160,27 +1166,58 @@ pub(super) fn chat_composer(
     );
     let enrollment_app = app.clone();
     let enrollment = reactive_distinct(controller.sidecar_enrollment, move |scope, pending| {
-        let Some(pending) = pending else { return empty() };
+        let Some(pending) = pending else {
+            return empty();
+        };
         let current = context.get_untracked();
-        if current.authority != pending.owner || current.selected_realm_id != pending.project
-            || controller.selected_channel.get_untracked() != pending.strand { return empty(); }
-        let label = pending.agents.iter().map(|agent| agent.principal_id.to_string()).collect::<Vec<_>>().join(", ");
+        if current.authority != pending.owner
+            || current.selected_realm_id != pending.project
+            || controller.selected_channel.get_untracked() != pending.strand
+        {
+            return empty();
+        }
+        let label = pending
+            .agents
+            .iter()
+            .map(|agent| agent.principal_id.to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
         let client_app = enrollment_app.clone();
-        let label = enrollment_app.translated_args(scope, "chat.sidecar.enable_private_reply", move || vec![("agents",label.clone())]);
+        let label =
+            enrollment_app.translated_args(scope, "chat.sidecar.enable_private_reply", move || {
+                vec![("agents", label.clone())]
+            });
         button(label, "secondary", true, move || {
-            if controller.sidecar_enrollment.get_untracked().as_ref() != Some(&pending) { return; }
+            if controller.sidecar_enrollment.get_untracked().as_ref() != Some(&pending) {
+                return;
+            }
             let current = context.get_untracked();
-            if current.authority != pending.owner || controller.selected_channel.get_untracked()!=pending.strand
-                || current.selected_realm_id!=pending.project { return; }
+            if current.authority != pending.owner
+                || controller.selected_channel.get_untracked() != pending.strand
+                || current.selected_realm_id != pending.project
+            {
+                return;
+            }
             let base = client_app.base_url.get_untracked();
             let token = current.token.get_untracked();
             let selection = pending.clone();
             controller.sidecar_enrollment.revise(|value| *value = None);
             super::task::dispatch(async move {
-                if let Err(error) = crate::transport::auth::with_authed_sdk_client(&base,token,|http| async move {
-                    crate::transport::agent_interaction::enable_private_replies(&http, &selection).await
-                }).await {
-                    controller.status_msg.revise(|value| *value=error.display());
+                if let Err(error) = crate::transport::auth::with_authed_sdk_client(
+                    &base,
+                    token,
+                    |http| async move {
+                        crate::transport::agent_interaction::enable_private_replies(
+                            &http, &selection,
+                        )
+                        .await
+                    },
+                )
+                .await
+                {
+                    controller
+                        .status_msg
+                        .revise(|value| *value = error.display());
                 }
             });
         })
@@ -1284,9 +1321,10 @@ fn edit_draft(
     if strand.trim().is_empty() {
         return;
     }
-    let Ok(material) = app.state_store.read(|store| {
-        crate::signal::key_material_for_scope(store, &context.selected_realm_id)
-    }) else {
+    let Ok(material) = app
+        .state_store
+        .read(|store| crate::signal::key_material_for_scope(store, &context.selected_realm_id))
+    else {
         return;
     };
     let target = commands::TypingSignalTarget {

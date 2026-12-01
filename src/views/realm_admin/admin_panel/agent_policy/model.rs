@@ -316,7 +316,10 @@ impl Draft {
             policy.policy_kind == PolicyKind::Agent,
             "This is not an Agent policy"
         );
-        anyhow::ensure!(matches!(scope, ScopeRef::Realm { .. }), "Agent policy requires a Realm scope");
+        anyhow::ensure!(
+            matches!(scope, ScopeRef::Realm { .. }),
+            "Agent policy requires a Realm scope"
+        );
         let mut form = Self {
             policy_id: policy.id.to_string(),
             default_effect: serialized_enum(&policy.default_effect)?,
@@ -547,6 +550,9 @@ mod tests {
                 .contains_key("expected_commit_id")
         );
         assert_eq!(value["expected_commit_id"], serde_json::Value::Null);
-        assert!(supported_by_current_backend(&payload, &ScopeRef::Realm { realm_id: realm() }));
+        assert!(supported_by_current_backend(
+            &payload,
+            &ScopeRef::Realm { realm_id: realm() }
+        ));
     }
 }

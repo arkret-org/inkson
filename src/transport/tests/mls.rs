@@ -235,7 +235,9 @@ fn keypackage_claim_preserves_subscope_and_rejects_mismatched_group() {
         realm_id: realm_id.clone(),
     };
     let scopes = [
-        arkret_sdk::ScopeRef::Realm { realm_id: arkret_sdk::RealmId::from_event_id(&authorize) },
+        arkret_sdk::ScopeRef::Realm {
+            realm_id: arkret_sdk::RealmId::from_event_id(&authorize),
+        },
         arkret_sdk::ScopeRef::Sidecar {
             realm_id,
             sidecar_id: arkret_sdk::SidecarId::from_event_id(&authorize),

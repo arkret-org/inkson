@@ -620,7 +620,6 @@ fn sole_active_mls_ciphersuite() -> Option<&'static str> {
 pub fn key_material_for_scope(
     state_store: &crate::state::LocalStateStore,
     realm_id: &str,
-
 ) -> Result<SignalKeyMaterial, SignalRailUnavailable> {
     let unavailable = || SignalRailUnavailable {
         scope: realm_id.to_owned(),
@@ -629,12 +628,7 @@ pub fn key_material_for_scope(
         .mls_checkpoint_for_effective_scope(realm_id)
         .ok_or_else(unavailable)?;
     let group_state_ref = state_store
-        .mls_group_state_ref_for_effective_scope(
-            realm_id,
-
-            &snapshot.group_id,
-            snapshot.epoch,
-        )
+        .mls_group_state_ref_for_effective_scope(realm_id, &snapshot.group_id, snapshot.epoch)
         .map_err(|_| unavailable())?;
     Ok(SignalKeyMaterial {
         group_state_ref: group_state_ref.to_string(),
@@ -697,10 +691,7 @@ pub fn restore_signal_mls_session(
     // Whether a new Signal may be sent is the durable send gate's decision
     // (`crate::mls::send_gate`), taken by the sender before sealing; this
     // restore only binds the installed local group to `expected_epoch`.
-    if !matches!(
-        scope_ref,
-        arkret_sdk::ScopeRef::Realm { .. }
-    ) {
+    if !matches!(scope_ref, arkret_sdk::ScopeRef::Realm { .. }) {
         anyhow::bail!("Signal requires an ordinary Realm MLS scope");
     }
     let snapshot = state_store

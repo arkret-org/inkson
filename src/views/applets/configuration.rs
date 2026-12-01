@@ -82,8 +82,7 @@ impl ConfigurationState {
                     return;
                 };
                 let intent = (|| -> anyhow::Result<_> {
-                    let scope = applet_effective_scope(&realm_id)
-                        .map_err(anyhow::Error::msg)?;
+                    let scope = applet_effective_scope(&realm_id).map_err(anyhow::Error::msg)?;
                     let label = name.get().trim().to_owned();
                     Ok(ConfigurationRecord {
                         authority: account,

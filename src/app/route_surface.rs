@@ -52,7 +52,9 @@ fn route_feature(route: &Route) -> Option<StationFeature> {
         | Route::KanbanBoard { .. }
         | Route::KanbanBoardTask { .. }
         | Route::KanbanTask { .. } => Some(StationFeature::Board),
-        Route::ChatThread { .. } | Route::Chat { .. } | Route::DirectConversation { .. } => Some(StationFeature::Discussion),
+        Route::ChatThread { .. } | Route::Chat { .. } | Route::DirectConversation { .. } => {
+            Some(StationFeature::Discussion)
+        }
         Route::Setup | Route::SetupSection { .. } => setup_feature(route),
         _ => None,
     }

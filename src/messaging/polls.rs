@@ -198,7 +198,7 @@ pub fn build_poll_create_op(
     strand_id: &str,
     draft: &PollDraft,
 ) -> anyhow::Result<crate::operation::LocalOperation> {
-    build_poll_create_op_scoped(realm_id, actor, strand_id,  draft)
+    build_poll_create_op_scoped(realm_id, actor, strand_id, draft)
 }
 
 pub fn build_poll_create_op_scoped(
@@ -298,7 +298,6 @@ pub fn build_poll_vote_op_with_heads(
         realm_id,
         actor,
         strand_id,
-
         poll_ref,
         selections,
         response_heads,
@@ -356,8 +355,6 @@ pub fn new_poll_id() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-
 
     #[test]
     fn replacement_vote_authors_typed_response_heads_without_causal_refs() {

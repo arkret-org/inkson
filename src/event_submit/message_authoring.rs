@@ -385,7 +385,11 @@ impl EventSubmitter {
             item.status,
             SendQueueStatus::Failed | SendQueueStatus::Cancelled | SendQueueStatus::Withdrawn
         ) {
-            return Err(failure(item.last_error.as_deref().unwrap_or("Message was not delivered")));
+            return Err(failure(
+                item.last_error
+                    .as_deref()
+                    .unwrap_or("Message was not delivered"),
+            ));
         }
         match item.rejection_reason_code() {
             Some(reason_code) => Err(garth::classify_authority_rejection(reason_code)),

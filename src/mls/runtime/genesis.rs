@@ -92,7 +92,6 @@ pub fn ensure_creator_mls_checkpoint(
         state_store,
         secure_store,
         realm_id,
-
         authority,
         device_id,
     )
@@ -110,7 +109,6 @@ pub fn ensure_creator_mls_checkpoint_for_effective_scope(
         state_store,
         secure_store,
         realm_id,
-
         authority,
         device_id,
         None,
@@ -130,7 +128,6 @@ pub fn ensure_creator_mls_checkpoint_for_effective_scope_with_binding(
         state_store,
         secure_store,
         realm_id,
-
         authority,
         device_id,
         sidecar_id,
@@ -150,7 +147,6 @@ pub(crate) fn ensure_creator_mls_checkpoint_with_pinned_binding(
         state_store,
         secure_store,
         realm_id,
-
         authority,
         device_id,
         None,
@@ -184,8 +180,8 @@ fn ensure_creator_mls_checkpoint_with_binding_inner(
             sidecar_id: sidecar_id.clone(),
         },
         None => arkret_sdk::ScopeRef::Realm {
-                realm_id: realm_typed.clone(),
-            },
+            realm_id: realm_typed.clone(),
+        },
     };
     let group_id = effective_scope
         .canonical_mls_group_id()
@@ -442,7 +438,6 @@ pub fn initial_mls_checkpoint_summary_from_existing(
         state_store,
         secure_store,
         realm_id,
-
         authority,
         device_id,
     )
@@ -460,7 +455,6 @@ pub fn initial_mls_checkpoint_summary_from_existing_for_effective_scope(
         state_store,
         secure_store,
         realm_id,
-
         authority,
         device_id,
         None,
@@ -480,7 +474,6 @@ pub fn initial_mls_checkpoint_summary_from_existing_for_effective_scope_with_bin
         state_store,
         secure_store,
         realm_id,
-
         authority,
         device_id,
         sidecar_id,
@@ -514,8 +507,8 @@ pub(crate) fn initial_mls_checkpoint_summary_with_pinned_binding(
             sidecar_id: sidecar_id.clone(),
         },
         None => arkret_sdk::ScopeRef::Realm {
-                realm_id: realm_typed.clone(),
-            },
+            realm_id: realm_typed.clone(),
+        },
     };
     let expected_group_id = effective_scope
         .canonical_mls_group_id()

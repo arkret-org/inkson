@@ -794,14 +794,20 @@ pub(crate) fn space_rank_receipt_ahead_of_current(
     entries: &[arkret_wire::CurrentState],
 ) -> bool {
     op_kind(record).as_deref() == Some(event_kind_str::SPACE_UPDATE)
-        && matches!(record.payload.get("write_state").and_then(Value::as_str),
-            Some("accepted" | "synced" | "effective"))
-        && op_body(record).and_then(|body| body.get("patch"))
+        && matches!(
+            record.payload.get("write_state").and_then(Value::as_str),
+            Some("accepted" | "synced" | "effective")
+        )
+        && op_body(record)
+            .and_then(|body| body.get("patch"))
             .and_then(|patch| patch_entry_string(patch, &["rank"]))
             .is_some_and(|rank| rank.is_some())
-        && op_space_target_id(record).is_some_and(|id| display_commit_ahead_of_current(
-            record, entries, |selector| matches!(selector,
-                arkret_wire::CurrentSelector::Space { space_id } if space_id.as_str() == id)))
+        && op_space_target_id(record).is_some_and(|id| {
+            display_commit_ahead_of_current(record, entries, |selector| {
+                matches!(selector,
+                arkret_wire::CurrentSelector::Space { space_id } if space_id.as_str() == id)
+            })
+        })
 }
 
 fn display_commit_ahead_of_current(

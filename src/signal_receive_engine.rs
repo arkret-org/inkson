@@ -512,9 +512,7 @@ fn plaintext_strand_target(signal: &AdmittedSignal) -> garth::Result<Option<arkr
 
 fn strand_scope_matches(current: &arkret_sdk::Strand, scope: &arkret_sdk::ScopeRef) -> bool {
     match scope {
-        arkret_sdk::ScopeRef::Realm { realm_id } => {
-            current.realm_id == *realm_id
-        }
+        arkret_sdk::ScopeRef::Realm { realm_id } => current.realm_id == *realm_id,
         _ => false,
     }
 }
@@ -616,7 +614,6 @@ impl InksonSignalSink {
             && !self.typing_blocked(signal, now)
             && signal.product_authority.as_deref().is_some_and(|material| {
                 material.authority_commit_id == signal.authority_commit_id
-
                     && arkret_policy::signal_authorization::typing_visible(
                         material,
                         &arkret_sdk::ActorId::account(recipient.clone()),

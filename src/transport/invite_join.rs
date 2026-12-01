@@ -47,7 +47,15 @@ impl crate::transport::TransportClient {
         credential: Option<&crate::state::StoredInviteCredential>,
         invitee_account_id: arkret_sdk::AccountId,
     ) -> anyhow::Result<(EventSubmissionProgress, Option<String>)> {
-        self.accept_realm_invite_with_proofs(realm_id, actor_id, invite_id, credential, invitee_account_id, None).await
+        self.accept_realm_invite_with_proofs(
+            realm_id,
+            actor_id,
+            invite_id,
+            credential,
+            invitee_account_id,
+            None,
+        )
+        .await
     }
 
     pub async fn accept_realm_invite_with_proofs(

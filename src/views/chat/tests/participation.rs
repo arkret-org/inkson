@@ -36,13 +36,11 @@ fn participation_visibility_uses_most_specific_effective_scope() {
     assert!(participation_allows_public_reply(
         std::slice::from_ref(&realm_entry),
         realm,
-
         "ak:strand:AQM8rE4gp8l4axkSbbb9_dkqwWE8ZPYHwFsC24o2mrIL",
     ));
     assert!(!participation_allows_public_reply(
         &[realm_entry, strand_entry],
         realm,
-
         "ak:strand:AQM8rE4gp8l4axkSbbb9_dkqwWE8ZPYHwFsC24o2mrIL",
     ));
 }
@@ -71,7 +69,6 @@ fn participation_visibility_can_target_an_authoritative_discussion_strand() {
     assert!(participation_allows_public_reply(
         std::slice::from_ref(&entry),
         realm,
-
         &strand,
     ));
 }
@@ -105,7 +102,6 @@ fn mention_only_participation_does_not_expose_agent_in_roster() {
     assert!(!participation_allows_public_reply(
         std::slice::from_ref(&entry),
         realm,
-
         "ak:strand:AYdzR-cxE5CaMt7Xeab7lJ6oTMVcXRDFIfPqcXOahgQ4",
     ));
 }

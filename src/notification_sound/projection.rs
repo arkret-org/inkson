@@ -1,6 +1,7 @@
 //! Unread projection accounting used by notification audio.
-use crate::state::{ClientLocalState, StoredNotification};
 use serde_json::Value;
+
+use crate::state::{ClientLocalState, StoredNotification};
 
 pub(crate) fn unread_notification_count(snapshot: &ClientLocalState) -> usize {
     snapshot

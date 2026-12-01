@@ -669,10 +669,15 @@ pub async fn home_ice_config(
         .ice_config(&query)
         .await
         .map_err(|e| RtcClientError::from_api_error(&e))?;
-    if response.actor_id != query.actor_id || response.device_id != query.device_id
-        || response.realm_id != query.realm_id || response.call_id != query.call_id
+    if response.actor_id != query.actor_id
+        || response.device_id != query.device_id
+        || response.realm_id != query.realm_id
+        || response.call_id != query.call_id
         || response.issued_at > chrono::Utc::now()
-        || response.expires_at().map_err(|_| RtcClientError::ParticipantBindingInvalid)? <= chrono::Utc::now()
+        || response
+            .expires_at()
+            .map_err(|_| RtcClientError::ParticipantBindingInvalid)?
+            <= chrono::Utc::now()
         || (mode == MediaIceMode::Turn && !response.turn_required)
     {
         return Err(RtcClientError::ParticipantBindingInvalid);
@@ -732,7 +737,10 @@ pub(crate) async fn exchange_focus_credentials(
         arkret_sdk::ActorId::account(request.account_id.clone()),
         ids.device_id.clone(),
         request.focus_id.clone(),
-        request.join_context.clone().ok_or(RtcClientError::FocusMismatch)?,
+        request
+            .join_context
+            .clone()
+            .ok_or(RtcClientError::FocusMismatch)?,
     );
     token_request.desired_media = Some(request.desired_media.into_wire());
 

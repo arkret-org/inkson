@@ -91,7 +91,8 @@ fn fixture(seed: u8, key: &serde_json::Value) -> PrivateFixture {
     let station = FixtureStation::did_web();
     let device = "ak:device:0196419b-0000-7000-8000-000000000001";
     let source_realm = arkret_sdk::RealmId::from_event_id(&arkret_sdk::EventId::from_digest(
-        arkret_sdk::DigestSuite::Sha256, [seed ^ 0x55; 32],
+        arkret_sdk::DigestSuite::Sha256,
+        [seed ^ 0x55; 32],
     ));
     let seed = arkret_sdk::RealmId::from_event_id(&arkret_sdk::EventId::from_digest(
         arkret_sdk::DigestSuite::Sha256,
@@ -130,7 +131,9 @@ fn fixture(seed: u8, key: &serde_json::Value) -> PrivateFixture {
     );
     let source = SignedEventFixtureBuilder::new(
         "ak.strand.create",
-        arkret_sdk::ScopeRef::Realm { realm_id: source_realm },
+        arkret_sdk::ScopeRef::Realm {
+            realm_id: source_realm,
+        },
         actor.clone(),
         serde_json::json!({"object":strand}),
     )
@@ -144,7 +147,10 @@ fn fixture(seed: u8, key: &serde_json::Value) -> PrivateFixture {
     commit.previous_commit_ref = Some(bundle.genesis_commit.commit_id.clone());
     commit.event_ref = create.event_id.clone();
     commit.committed_at = fixture_time(51);
-    let private_create = arkret_sdk::CommittedEventFullView { commit: station.seal_commit(commit), event: create };
+    let private_create = arkret_sdk::CommittedEventFullView {
+        commit: station.seal_commit(commit),
+        event: create,
+    };
     let realm_items = [private_create.clone()];
     let mut base = frozen(&[CommittedEventView::Full(private_create)]);
     base.current_state_entries = super::super::tests::coland_bootstrap_rows(&bundle, &realm_items);

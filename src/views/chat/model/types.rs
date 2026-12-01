@@ -29,7 +29,9 @@ pub(crate) struct ChannelEntity {
 impl ChannelEntity {
     pub(crate) fn effective_scope(&self, realm_id: &str) -> Option<arkret_sdk::ScopeRef> {
         let realm_id = arkret_sdk::RealmId::new(realm_id.to_owned()).ok()?;
-        if self.is_private_sidecar { return None; }
+        if self.is_private_sidecar {
+            return None;
+        }
         Some(arkret_sdk::ScopeRef::Realm { realm_id })
     }
 }

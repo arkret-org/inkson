@@ -868,7 +868,10 @@ mod tests {
             controller_account_id: controller_account(),
             addressed_agent_ids: vec!["ak:did_core:web:agents.example:assistant".to_owned()],
             addressed_agent_label: "Assistant".to_owned(),
-            home_realm_id: arkret_sdk::RealmId::from_event_id(&arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [0x29;32])),
+            home_realm_id: arkret_sdk::RealmId::from_event_id(&arkret_sdk::EventId::from_digest(
+                arkret_sdk::DigestSuite::Sha256,
+                [0x29; 32],
+            )),
             source_realm_id: "ak:realm:AUqzNZlfuL-7z087TbZhKOdYyKUNPAa2o_neyoFRh3o2".to_owned(),
             source_strand_id: "ak:strand:AUvEs_-d1tc81yDszBZAVWapgIr3Gs6ofbmtZSLQNejL".to_owned(),
             sidecar_id: arkret_sdk::SidecarId::new(

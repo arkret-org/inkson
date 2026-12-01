@@ -442,7 +442,9 @@ fn recording_current_winner_and_revision_are_fenced_between_real_snapshot_reads(
 
 #[test]
 fn recording_rejects_mls_current_from_another_realm() {
-    let stream = arkret_sdk::CommitStreamRef::Realm { realm_id: RealmId::from_event_id(&event_id(91)) };
+    let stream = arkret_sdk::CommitStreamRef::Realm {
+        realm_id: RealmId::from_event_id(&event_id(91)),
+    };
     let mut rows = current();
     let realm_mls = rows[3].clone();
     for index in [0, 1, 3] {
@@ -462,7 +464,9 @@ fn recording_rejects_mls_current_from_another_realm() {
     let CurrentState::Value { value, .. } = &mut rows[3];
     value["effective_scope"] = serde_json::to_value(stream.scope_ref()).unwrap();
     rows.push(realm_mls);
-    assert!(call_capture_source(&realm(), &call(), &rows, RecordingCaptureKind::Recording).is_err());
+    assert!(
+        call_capture_source(&realm(), &call(), &rows, RecordingCaptureKind::Recording).is_err()
+    );
 }
 
 #[test]

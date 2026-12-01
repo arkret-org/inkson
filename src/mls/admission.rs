@@ -222,7 +222,6 @@ pub(crate) fn build_admission_events_with_binding(
     )
     .map_err(|err| err.user_message())?;
 
-
     let commit = match pinned_binding {
         Some(binding) => crate::mls::group_events::mls_commit_event_with_binding(
             state_store,
@@ -233,7 +232,6 @@ pub(crate) fn build_admission_events_with_binding(
         None => crate::mls::group_events::mls_commit_event_from_store_for_effective_scope(
             state_store,
             realm_id.as_str(),
-
             &actor_id,
             &staged,
         )?,
@@ -558,7 +556,12 @@ mod tests {
         };
         let expires_at = crate::clock::now_utc() + chrono::Duration::hours(1);
         arkret_sdk::KeyPackageClaimRecord {
-            claim_attestation: crate::test_support::device_claim_attestation(record, "ak:keypackage_claim:01904100-0000-7000-8000-00000000000a", device_authorize_event_id, expires_at),
+            claim_attestation: crate::test_support::device_claim_attestation(
+                record,
+                "ak:keypackage_claim:01904100-0000-7000-8000-00000000000a",
+                device_authorize_event_id,
+                expires_at,
+            ),
             claim_id: "ak:keypackage_claim:01904100-0000-7000-8000-00000000000a".to_owned(),
             keypackage_ref: record.keypackage_ref.as_str().to_owned(),
             actor_id: record.actor_id.clone(),

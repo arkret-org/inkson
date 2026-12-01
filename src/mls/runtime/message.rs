@@ -376,7 +376,6 @@ fn authenticate_received_identity_link(
     let accepted_ref = state_store
         .mls_group_state_ref_for_effective_scope(
             identity_link.realm_id.as_str(),
-
             &payload.group_id,
             payload.epoch,
         )
@@ -445,8 +444,7 @@ fn decrypt_application_payload_for_scope_internal(
         || effective_scope.realm_id_opt()?.as_str() != realm_id
         || !matches!(
             effective_scope,
-            arkret_sdk::ScopeRef::Realm { .. }
-                | arkret_sdk::ScopeRef::Sidecar { .. }
+            arkret_sdk::ScopeRef::Realm { .. } | arkret_sdk::ScopeRef::Sidecar { .. }
         )
     {
         return None;

@@ -2784,7 +2784,6 @@ async fn run_realm_membership_removal_pass(
                     store,
                     secure.as_ref(),
                     realm.as_str(),
-
                     authority,
                     device,
                 )
@@ -2818,7 +2817,11 @@ async fn run_realm_membership_removal_pass(
                 continue;
             }
             let frozen = match ctx.state_store.read(|store| {
-                crate::mls::membership_removal::MembershipRemovalSnapshot::capture(store, scope.clone(), targets)
+                crate::mls::membership_removal::MembershipRemovalSnapshot::capture(
+                    store,
+                    scope.clone(),
+                    targets,
+                )
             }) {
                 Ok(value) => value,
                 Err(error) => {
@@ -3620,9 +3623,17 @@ pub(crate) fn apply_account_data_entries(
         // Ak.client.ui_state — theme + avatar pointer.
         if account_data_key == AccountDataKey::CLIENT_UI_STATE {
             if entry.payload.get("tombstone").and_then(Value::as_bool) == Some(true) {
-                if let Some(revision) = entry.payload.get("expected_server_revision")
-                    .and_then(Value::as_u64).and_then(|revision| revision.checked_add(1)) {
-                    crate::account_data::install_navigation_preferences(store, &serde_json::json!({}), revision);
+                if let Some(revision) = entry
+                    .payload
+                    .get("expected_server_revision")
+                    .and_then(Value::as_u64)
+                    .and_then(|revision| revision.checked_add(1))
+                {
+                    crate::account_data::install_navigation_preferences(
+                        store,
+                        &serde_json::json!({}),
+                        revision,
+                    );
                 }
                 continue;
             }
@@ -3632,10 +3643,15 @@ pub(crate) fn apply_account_data_entries(
                 &entry.payload,
             ) {
                 Ok(content) => {
-                    if let Some(revision) = entry.payload.get("expected_server_revision")
-                        .and_then(Value::as_u64).and_then(|revision| revision.checked_add(1))
+                    if let Some(revision) = entry
+                        .payload
+                        .get("expected_server_revision")
+                        .and_then(Value::as_u64)
+                        .and_then(|revision| revision.checked_add(1))
                     {
-                        crate::account_data::install_navigation_preferences(store, &content, revision);
+                        crate::account_data::install_navigation_preferences(
+                            store, &content, revision,
+                        );
                     }
                     let local_theme = store
                         .load_plain_local_data("theme")

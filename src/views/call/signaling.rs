@@ -230,7 +230,9 @@ pub(super) fn apply_inbox_items(
                                 relay_after = true;
                                 if stage.get() != CallStage::Active {
                                     stage.revise(|value| *value = CallStage::Connecting);
-                                    status.revise(|value| *value = "applying remote offer".to_owned());
+                                    status.revise(|value| {
+                                        *value = "applying remote offer".to_owned()
+                                    });
                                 }
                             }
                             Err(err) => {

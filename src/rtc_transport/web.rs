@@ -412,7 +412,11 @@ impl MediaTransport for WebRtcTransport {
         spawn_local(async move {
             let opts = js_sys::Object::new();
             let _ = js_sys::Reflect::set(&opts, &"iceServers".into(), &servers);
-            let _ = js_sys::Reflect::set(&opts, &"iceTransportPolicy".into(), &JsValue::from_str(if relay_only {"relay"} else {"all"}));
+            let _ = js_sys::Reflect::set(
+                &opts,
+                &"iceTransportPolicy".into(),
+                &JsValue::from_str(if relay_only { "relay" } else { "all" }),
+            );
             let _ = js_sys::Reflect::set(
                 &opts,
                 &JsValue::from_str("autoSubscribe"),

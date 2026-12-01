@@ -1624,7 +1624,6 @@ impl ChatController {
                     message.reply_to.as_deref(),
                     &content_bytes,
                     None,
-
                     None,
                 )
                 .await
@@ -1650,7 +1649,6 @@ impl ChatController {
                     &state_store.handle(),
                     build,
                     &message.realm_id,
-
                 )
                 .await;
                 match outcome {
@@ -1926,7 +1924,6 @@ impl ChatController {
         let protection = super::poll_submission::PollSubmissionContext {
             authority: context.authority.clone(),
             device_id: context.device_id.clone(),
-
         };
         let Some(state_store) = self.command_store() else {
             return;
@@ -1951,7 +1948,6 @@ impl ChatController {
                         &realm_id,
                         actor.as_str(),
                         &strand_id,
-
                         poll_ref.as_str(),
                         &[option_id],
                         response_heads.clone(),
@@ -2010,7 +2006,9 @@ impl ChatController {
         let Some(state_store) = self.command_store() else {
             return;
         };
-        let Ok(context) = crate::presentation::require_current_context() else { return };
+        let Ok(context) = crate::presentation::require_current_context() else {
+            return;
+        };
         let account = context.active_account.get_untracked();
         let generation = context.session_generation.get_untracked();
         let request_route = context.route.get_untracked();
@@ -2040,7 +2038,9 @@ impl ChatController {
                     return;
                 }
             };
-            if !context.session_matches(generation, &account) { return; }
+            if !context.session_matches(generation, &account) {
+                return;
+            }
             let strand_id = match arkret_sdk::EventId::new(submitted.event_id.clone()) {
                 Ok(event_id) => arkret_sdk::StrandId::from_event_id(&event_id).into_string(),
                 Err(error) => {
@@ -2113,7 +2113,8 @@ impl ChatController {
             };
             if context.route.get_untracked() == request_route {
                 context.replace_route(crate::routes::Route::ChatThread {
-                    realm_id, strand_id,
+                    realm_id,
+                    strand_id,
                 });
             }
         });

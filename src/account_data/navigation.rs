@@ -1,8 +1,9 @@
 //! Inkson's private navigation preferences inside the registered encrypted
 //! `ak.client.ui_state` cell. These never author Realm/Space/Strand changes.
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
 
 const FIELD: &str = "org.arkret.inkson.realm_navigation";
 const LOCAL_CACHE: &str = "realm_navigation_preferences.v1";

@@ -162,7 +162,6 @@ async fn publish_accepted_scope_creator_genesis(
     let barrier = state.write(|store| {
         store.mark_mls_genesis_emitted_for_effective_scope_with_event(
             scope.realm_id().as_str(),
-
             accepted_event_id,
         )
     })?;
@@ -435,8 +434,6 @@ pub(crate) async fn ensure_creator_realm_mls_genesis(
     })
     .await
 }
-
-
 
 /// A completed creator resumes the accepted current group, never its epoch-zero
 /// installation. Missing current evidence is pending, not private corruption.
@@ -1525,7 +1522,7 @@ mod tests {
             arkret_sdk::EventId::new("ak:event:AXBcp13trH3bPXvj0eHppCpGqJZWL9yqE3cf2Tl43vyk")
                 .unwrap();
         store
-            .mark_mls_genesis_emitted_for_effective_scope_with_event(REALM,  &stale)
+            .mark_mls_genesis_emitted_for_effective_scope_with_event(REALM, &stale)
             .unwrap();
 
         store.clear_unaccepted_creator_mls_genesis(REALM).unwrap();

@@ -184,7 +184,6 @@ async fn ensure_sidecar_mls_genesis(
                     store,
                     secure.as_ref(),
                     scope.realm_id().as_str(),
-
                     authority,
                     device,
                     Some(view.sidecar.id.clone()),
@@ -222,7 +221,6 @@ async fn ensure_sidecar_mls_genesis(
                 store,
                 secure.as_ref(),
                 scope.realm_id().as_str(),
-
                 authority,
                 device,
                 Some(view.sidecar.id.clone()),

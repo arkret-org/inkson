@@ -1873,15 +1873,22 @@ pub(super) fn build(input: Value) -> Result<Value> {
             (2, "chat_planning", "Planning"),
         ] {
             let mut strand = Strand::new_create(realm.clone(), title, builder.actor.clone());
-            strand.chat_rank=Some(["H","O","U"][index].into());
+            strand.chat_rank = Some(["H", "O", "U"][index].into());
             strand.created_at = at(builder.events.len() + 10);
-            strand.tracks = serde_json::from_value(json!({"discussion":{"is_primary":true,"profile":"discussion"}}))?;
-            let event = builder.author::<event_spec::StrandCreate>(&realm, StrandCreatePayload { object: strand })?;
+            strand.tracks = serde_json::from_value(
+                json!({"discussion":{"is_primary":true,"profile":"discussion"}}),
+            )?;
+            let event = builder.author::<event_spec::StrandCreate>(
+                &realm,
+                StrandCreatePayload { object: strand },
+            )?;
             let id = StrandId::from_event_id(&event.event_id);
             builder.ids.insert(key.to_owned(), id.to_string());
             if index == 0 {
-                builder.author::<event_spec::RealmSetDefaultStrand>(&realm,
-                    RealmSetDefaultStrandPayload::new(realm.clone(), id))?;
+                builder.author::<event_spec::RealmSetDefaultStrand>(
+                    &realm,
+                    RealmSetDefaultStrandPayload::new(realm.clone(), id),
+                )?;
             }
         }
     }

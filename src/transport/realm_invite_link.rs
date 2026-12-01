@@ -184,7 +184,9 @@ impl super::TransportClient {
         &self,
         credential: &RealmInviteLinkToken,
         account: &AccountId,
-        gate_proofs: Option<Vec<arkret_models_collaboration::governance::membership_invite::JoinGateProof>>,
+        gate_proofs: Option<
+            Vec<arkret_models_collaboration::governance::membership_invite::JoinGateProof>,
+        >,
     ) -> anyhow::Result<crate::models::EventSubmissionProgress> {
         credential.validate()?;
         let request_id = arkret_sdk::RequestId::new_v7_at(crate::clock::now_unix_ms());

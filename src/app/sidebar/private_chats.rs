@@ -1,9 +1,10 @@
 //! The Direct Conversation index uses the same peer bindings and open flow as Contacts.
+use arkret_sdk::contact_operations::ContactPeer;
+
 use super::*;
 use crate::app::direct_open::DirectConversationTarget;
 use crate::models::{ContactView, DirectConversationSummary};
 use crate::presentation::widgets::Resource;
-use arkret_sdk::contact_operations::ContactPeer;
 
 pub(super) fn summary_route(summary: Option<&DirectConversationSummary>) -> Option<Route> {
     let summary =
@@ -209,7 +210,10 @@ pub(super) fn list(
                 return Vec::new();
             };
             let contacts = context.contact_rows.get();
-            let agents = owned.get().and_then(|result| result.ok()).unwrap_or_default();
+            let agents = owned
+                .get()
+                .and_then(|result| result.ok())
+                .unwrap_or_default();
             context
                 .state_store
                 .read(|store| chat_rows(store, &account.authority, &contacts, agents))

@@ -16,7 +16,8 @@ fn target(scope: &Scope, context: Rc<InksonContext>) -> Bond<Option<String>> {
         {
             return None;
         }
-        let realm = super::sidebar::navigation_model(&context, &route, "").active_projection_realm_id;
+        let realm =
+            super::sidebar::navigation_model(&context, &route, "").active_projection_realm_id;
         (!realm.is_empty()).then_some(realm)
     })
 }
@@ -27,7 +28,8 @@ pub(super) fn header_button(scope: &Scope, context: Rc<InksonContext>, open: Cag
             return empty();
         }
         Box::new(
-            sapid::button().unstyled()
+            sapid::button()
+                .unstyled()
                 .class("btn secondary icon-button realm-members-toggle")
                 .name(context.translated(scope, "realm_admin.members"))
                 .label("")
@@ -42,11 +44,16 @@ pub(super) fn drawer(scope: &Scope, context: Rc<InksonContext>, open: Cage<bool>
     let realm = target(scope, context.clone());
     let identity = scope.bond({
         let context = context.clone();
-        move || (
-            realm.get(),
-            context.session_generation.get(),
-            context.active_account.get().map(|account| (account.authority, account.device_id, account.profile_id)),
-        )
+        move || {
+            (
+                realm.get(),
+                context.session_generation.get(),
+                context
+                    .active_account
+                    .get()
+                    .map(|account| (account.authority, account.device_id, account.profile_id)),
+            )
+        }
     });
     reactive_distinct(identity, move |scope, (realm, ..)| {
         open.revise(|value| *value = false);
@@ -67,7 +74,12 @@ pub(super) fn drawer(scope: &Scope, context: Rc<InksonContext>, open: Cage<bool>
                     let context = app.clone();
                     let realm = realm.clone();
                     glory::ui::widget(move |scope| {
-                        crate::views::realm_admin::compact_roster(scope, context.clone(), realm.clone()).build(scope)
+                        crate::views::realm_admin::compact_roster(
+                            scope,
+                            context.clone(),
+                            realm.clone(),
+                        )
+                        .build(scope)
                     })
                 }),
         ) as View

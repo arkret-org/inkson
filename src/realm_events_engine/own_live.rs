@@ -3374,11 +3374,9 @@ pub(super) mod tests {
         );
         assert!(
             index
-                .read_mls_group_ready(
-                    &arkret_sdk::ScopeRef::Realm {
-                        realm_id: snapshot.realm_id.clone(),
-                    },
-                )
+                .read_mls_group_ready(&arkret_sdk::ScopeRef::Realm {
+                    realm_id: snapshot.realm_id.clone(),
+                },)
                 .await
                 .is_err()
         );

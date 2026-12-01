@@ -162,10 +162,16 @@ pub(super) fn recover(store: &mut LocalStateStore, snapshot: &garth::SendQueueSn
         }
         if item.status == garth::SendQueueStatus::Committed
             && item.submission.primary_event().kind == arkret_sdk::EventKind::MessageCreate
-            && item.commit().is_some_and(|commit| &commit.event_ref == item.event_id())
-            && projected.get(item.event_id().as_str()).is_some_and(|row_id| {
-                item.local_operation_id.as_ref().is_none_or(|owner| owner == row_id || !owners.contains(owner))
-            })
+            && item
+                .commit()
+                .is_some_and(|commit| &commit.event_ref == item.event_id())
+            && projected
+                .get(item.event_id().as_str())
+                .is_some_and(|row_id| {
+                    item.local_operation_id
+                        .as_ref()
+                        .is_none_or(|owner| owner == row_id || !owners.contains(owner))
+                })
         {
             continue;
         }

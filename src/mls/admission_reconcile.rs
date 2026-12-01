@@ -130,7 +130,9 @@ async fn submit_mls_admission_for_invitee(
             target_device_id,
             &group_id,
             target_agent.as_ref(),
-            membership_source.as_ref().map(|revision| &revision.commit_id),
+            membership_source
+                .as_ref()
+                .map(|revision| &revision.commit_id),
         )
         .await?;
     claim_outcome
@@ -824,7 +826,6 @@ pub(crate) async fn reconcile_mls_admissions_for_realm(
                 store,
                 secure_store.as_ref(),
                 &realm_id,
-
                 &account.authority,
                 &account.device_id,
             )

@@ -1052,7 +1052,10 @@ pub fn english_translations() -> TranslationDict {
     dict.set("chat.loading_messages", "Loading discussion...");
     // F-CHAT-DEAD-UI-1: discussion settings panel.
     dict.set("chat.settings.read_receipts", "Read receipts");
-    dict.set("chat.settings.show_others_read_receipts", "Show others' read receipts");
+    dict.set(
+        "chat.settings.show_others_read_receipts",
+        "Show others' read receipts",
+    );
     dict.set("chat.settings.send_read_receipts", "Send read receipts");
     dict.set("chat.settings.receipts_help", "These preferences apply to this chat. Use defaults removes its overrides and follows your Realm preferences, then account defaults. The Realm can require or disable read receipts. Hiding receipts does not change your private reading progress.");
     dict.set("chat.settings.use_defaults", "Use defaults");
@@ -1567,16 +1570,40 @@ pub fn english_translations() -> TranslationDict {
         "encrypted backup(s). This can take a few seconds.",
     );
     dict.set("mls_unlock.status.checkpoint_unlocked", "Account encryption key unlocked. History recovery and MLS membership are verified separately.");
-    dict.set("mls_unlock.history.verified", "Personal history verified. Originals recovered:");
-    dict.set("mls_unlock.history.pending", "Personal history recovery is pending.");
-    dict.set("settings.personal_history.title", "Personal history on this replacement device");
-    dict.set("settings.personal_history.unavailable_original", "Could not read personal original {event}.");
-    dict.set("settings.personal_history.preparing", "This device is authorized. Your home station is preparing the recovery inventory.");
+    dict.set(
+        "mls_unlock.history.verified",
+        "Personal history verified. Originals recovered:",
+    );
+    dict.set(
+        "mls_unlock.history.pending",
+        "Personal history recovery is pending.",
+    );
+    dict.set(
+        "settings.personal_history.title",
+        "Personal history on this replacement device",
+    );
+    dict.set(
+        "settings.personal_history.unavailable_original",
+        "Could not read personal original {event}.",
+    );
+    dict.set(
+        "settings.personal_history.preparing",
+        "This device is authorized. Your home station is preparing the recovery inventory.",
+    );
     dict.set("settings.personal_history.progress", "This device is authorized. It has opened and saved {restored}/{total} personal originals. Security cleanup requires checking each of the {groups} groups in the inventory.");
-    dict.set("settings.personal_history.restore", "Restore history with recovery words");
+    dict.set(
+        "settings.personal_history.restore",
+        "Restore history with recovery words",
+    );
     dict.set("settings.personal_history.refresh", "Check progress again");
-    dict.set("settings.personal_history.cleanup_done", "All groups were verified and the security checkpoint was submitted.");
-    dict.set("settings.personal_history.cleanup_pending", "Group security cleanup is pending.");
+    dict.set(
+        "settings.personal_history.cleanup_done",
+        "All groups were verified and the security checkpoint was submitted.",
+    );
+    dict.set(
+        "settings.personal_history.cleanup_pending",
+        "Group security cleanup is pending.",
+    );
     dict.set(
         "mls_recovery_missing.aria_label",
         "This device does not have the encryption key yet",
@@ -1732,8 +1759,14 @@ pub fn english_translations() -> TranslationDict {
     dict.set("chat.move", "Move Chat");
     dict.set("chat.chats", "Chats");
     dict.set("chat.no_chats", "No chats yet");
-    dict.set("chat.personal_order", "Drag to arrange your sidebar chats. Only your account uses this order.");
-    dict.set("realm.navigation_order_pending", "Order saved on this device. Reopen navigation to retry syncing to your account Station.");
+    dict.set(
+        "chat.personal_order",
+        "Drag to arrange your sidebar chats. Only your account uses this order.",
+    );
+    dict.set(
+        "realm.navigation_order_pending",
+        "Order saved on this device. Reopen navigation to retry syncing to your account Station.",
+    );
     dict.set("realm.navigation_order_reset", "Use Realm default");
     dict.set("realm.navigation_order_personal", "My order");
     dict.set("realm.navigation_order_default", "Realm default order");

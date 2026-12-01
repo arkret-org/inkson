@@ -715,13 +715,19 @@ fn snapshot_of(
     let now = chrono::Utc::now();
     for (event, _) in &items {
         let submission = if event.event().kind == arkret_sdk::EventKind::MlsCommit {
-            QueuedSubmission::new(arkret_wire::AuthoritySubmitRequestBody::MlsCommit(arkret_wire::MlsCommitSubmission {
-                commit_event: event.event().clone(),
-                approval_signatures: None,
-                recovery_source: None,
-                welcomes: vec![],
-                idempotency_key: arkret_wire::UuidV7::new(arkret_sdk::identifiers::uuid_v7_at(1_760_000_000_000)).unwrap(),
-            })).unwrap()
+            QueuedSubmission::new(arkret_wire::AuthoritySubmitRequestBody::MlsCommit(
+                arkret_wire::MlsCommitSubmission {
+                    commit_event: event.event().clone(),
+                    approval_signatures: None,
+                    recovery_source: None,
+                    welcomes: vec![],
+                    idempotency_key: arkret_wire::UuidV7::new(arkret_sdk::identifiers::uuid_v7_at(
+                        1_760_000_000_000,
+                    ))
+                    .unwrap(),
+                },
+            ))
+            .unwrap()
         } else {
             event_submission(event).unwrap()
         };
@@ -764,7 +770,9 @@ fn pending_chat_projection_ignores_settled_items_and_other_conversations() {
     ]);
 
     assert_eq!(
-        pending_chat_items(&snapshot, REALM, strand).map(|item| item.event_id().to_string()).collect::<BTreeSet<_>>(),
+        pending_chat_items(&snapshot, REALM, strand)
+            .map(|item| item.event_id().to_string())
+            .collect::<BTreeSet<_>>(),
         BTreeSet::from([pending.event_id().to_string()]),
         "only the unsettled send in this Strand is pending"
     );
@@ -818,10 +826,12 @@ fn the_genesis_lane_projection_counts_committed_and_unsettled_attempts() {
         "the window between commit and local projection is not absence"
     );
 
-    let foreign = arkret_sdk::ScopeRef::Realm { realm_id: arkret_sdk::RealmId::from_event_id(&arkret_sdk::EventId::from_digest(
+    let foreign = arkret_sdk::ScopeRef::Realm {
+        realm_id: arkret_sdk::RealmId::from_event_id(&arkret_sdk::EventId::from_digest(
             arkret_sdk::DigestSuite::Sha256,
             [75; 32],
-        )) };
+        )),
+    };
     let mut foreign_intent = serde_json::to_value(EventIntent::from_authored(&genesis)).unwrap();
     foreign_intent["scope_ref"] = serde_json::to_value(&foreign).unwrap();
     foreign_intent["payload"]["governance_binding"] = serde_json::to_value(
@@ -867,11 +877,7 @@ fn mls_candidate_release_requires_a_definitive_negative_authority_answer() {
         (503, "unavailable", false),
     ] {
         item.last_problem = Some(Box::new(arkret_wire::Problem::new(code, status, "refused")));
-        assert_eq!(
-            item.is_definitively_rejected(),
-            expected,
-            "{status} {code}"
-        );
+        assert_eq!(item.is_definitively_rejected(), expected, "{status} {code}");
     }
     item.last_problem = None;
     item.last_problem = Some(Box::new(
@@ -2799,7 +2805,10 @@ async fn ordinary_message_is_durable_while_the_network_writer_is_busy() {
     );
     let restored_state = crate::state::LocalStateStore::with_path(state_path);
     assert_eq!(
-        local_operation_for_event(&restored_state.load().raw_operations, &event.event().event_id),
+        local_operation_for_event(
+            &restored_state.load().raw_operations,
+            &event.event().event_id
+        ),
         Some("offline-message".to_owned()),
     );
     assert_eq!(

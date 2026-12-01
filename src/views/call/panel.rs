@@ -393,7 +393,9 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                 };
                 state_store.read(|store| {
                     for participant in &mut roster {
-                        if let Some(member) = crate::mls_api_helpers::account_id_from_selector(&participant.actor_id) {
+                        if let Some(member) =
+                            crate::mls_api_helpers::account_id_from_selector(&participant.actor_id)
+                        {
                             participant.display_name = if member == account.authority {
                                 crate::i18n::tr("call.control.you")
                             } else {
@@ -504,7 +506,8 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                         },
                         Err(error) => {
                             {
-                                let next_value = format!("media refresh recovery failed: {error:#}");
+                                let next_value =
+                                    format!("media refresh recovery failed: {error:#}");
                                 last_error.revise(|value| *value = next_value);
                             };
                             {
@@ -536,7 +539,8 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                 };
                 if mode == CallStartMode::P2p {
                     let result: std::result::Result<(), String> = async {
-                        let (shared, ice) = super::media::peer_transport(&base, &api_token, &join).await?;
+                        let (shared, ice) =
+                            super::media::peer_transport(&base, &api_token, &join).await?;
                         super::media::submit_peer_leg(&base, &api_token, &join, None).await?;
                         shared
                             .borrow_mut()
@@ -573,7 +577,16 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                             .map_err(media_error_label)?;
                         stage.revise(|v| *v = CallStage::Active);
                         status.revise(|v| *v = "connected".to_owned());
-                        super::media::renew_peer_ice(&shared, ice, &base, &api_token, &join, call_seq, &signal_store).await
+                        super::media::renew_peer_ice(
+                            &shared,
+                            ice,
+                            &base,
+                            &api_token,
+                            &join,
+                            call_seq,
+                            &signal_store,
+                        )
+                        .await
                     }
                     .await;
                     if active_call_id.get() == call && stage.get() != CallStage::Ended {
@@ -759,9 +772,15 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                 {
                                     status.revise(|v| *v = "connected".to_owned());
                                     stage.revise(|v| *v = CallStage::Active);
-                                    if let Err(error) = super::media::renew_sfu_credentials(&shared, session, &base, &api_token, &join).await {
+                                    if let Err(error) = super::media::renew_sfu_credentials(
+                                        &shared, session, &base, &api_token, &join,
+                                    )
+                                    .await
+                                    {
                                         shared.borrow_mut().close();
-                                        if active_call_id.get() == call && stage.get() != CallStage::Ended {
+                                        if active_call_id.get() == call
+                                            && stage.get() != CallStage::Ended
+                                        {
                                             last_error.revise(|v| *v = error);
                                             stage.revise(|v| *v = CallStage::Ended);
                                         }

@@ -127,7 +127,7 @@ fn receive_ratchet_preserves_exact_accepted_group_state_event() {
     );
     assert_eq!(
         store
-            .mls_group_state_ref_for_effective_scope(realm,  "abcd", 1)
+            .mls_group_state_ref_for_effective_scope(realm, "abcd", 1)
             .unwrap(),
         event
     );
@@ -137,7 +137,7 @@ fn receive_ratchet_preserves_exact_accepted_group_state_event() {
     let restored = LocalStateStore::with_path(path);
     assert_eq!(
         restored
-            .mls_group_state_ref_for_effective_scope(realm,  "abcd", 1)
+            .mls_group_state_ref_for_effective_scope(realm, "abcd", 1)
             .unwrap(),
         event
     );

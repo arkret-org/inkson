@@ -254,7 +254,11 @@ fn receipt_consumer_rejects_missing_or_mismatched_verified_target() {
     );
     assert!(
         render_case(
-            |case| case.targets[0].scope_ref = arkret_sdk::ScopeRef::Realm { realm_id: "ak:realm:AQJmSg1s9QyzppFeJL40dN92YVHZeLdBBt3UWHa9XNOD".parse().unwrap() }
+            |case| case.targets[0].scope_ref = arkret_sdk::ScopeRef::Realm {
+                realm_id: "ak:realm:AQJmSg1s9QyzppFeJL40dN92YVHZeLdBBt3UWHa9XNOD"
+                    .parse()
+                    .unwrap()
+            }
         )
         .is_empty()
     );

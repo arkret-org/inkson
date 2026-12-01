@@ -180,10 +180,6 @@ fn verified_page_variant(
     (page, visible)
 }
 
-
-
-
-
 #[test]
 fn verified_poll_revote_survives_reverse_replay_and_durable_reopen() {
     let (page, visible) = verified_page(false, false);

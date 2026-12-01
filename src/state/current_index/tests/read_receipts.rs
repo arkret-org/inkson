@@ -69,10 +69,12 @@ async fn read_receipt_policy_defaults_require_proven_absence_at_complete_cut() {
 async fn read_receipt_policy_for_one_realm_cannot_authorize_another() {
     let location = path();
     let store = index(&location, 0).await;
-    let other_realm = arkret_sdk::ScopeRef::Realm { realm_id: arkret_sdk::RealmId::from_event_id(&arkret_sdk::EventId::from_digest(
+    let other_realm = arkret_sdk::ScopeRef::Realm {
+        realm_id: arkret_sdk::RealmId::from_event_id(&arkret_sdk::EventId::from_digest(
             arkret_sdk::DigestSuite::Sha256,
             [81; 32],
-        )) };
+        )),
+    };
     store
         .stage_frame(
             0,
@@ -86,8 +88,12 @@ async fn read_receipt_policy_for_one_realm_cannot_authorize_another() {
         .await
         .unwrap()
         .finish();
-    assert!(store.read_read_receipt_policy_ready(&other_realm).await.is_err());
-
+    assert!(
+        store
+            .read_read_receipt_policy_ready(&other_realm)
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]

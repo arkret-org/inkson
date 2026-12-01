@@ -567,13 +567,7 @@ async fn private_sidecar_file_drop_never_inherits_verified_plaintext_parent() {
     // Prove the parent is genuinely ready and plaintext; an incomplete parent
     // would mask the private-Sidecar scope inheritance bug.
     assert_eq!(index.read_complete_cut(realm).await.unwrap(), Some(1));
-    assert!(
-        index
-            .read_mls_group_ready(&scope)
-            .await
-            .unwrap()
-            .is_none()
-    );
+    assert!(index.read_mls_group_ready(&scope).await.unwrap().is_none());
     drop(index);
     drop(state);
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

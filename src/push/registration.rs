@@ -113,7 +113,6 @@ pub struct RegisterContext {
     /// means inkson loads the persisted coauth session grant from
     /// `LocalStateStore` and fails closed if no grant is available.
     pub session_grant: Option<String>,
-
 }
 
 #[derive(Clone, Debug)]
@@ -475,7 +474,6 @@ mod tests {
             assert_eq!(request.push_gateway, configured);
         }
     }
-
 
     #[test]
     fn resolves_persisted_grant_into_chime_bearer() {

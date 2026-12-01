@@ -6,7 +6,8 @@ use zeroize::Zeroizing;
 
 use super::widgets::*;
 use crate::mls::account_recovery::{
-    PersonalHistoryProgress, UnavailableHistoryOriginal, personal_history_progress, restore_replacement_pcr,
+    PersonalHistoryProgress, UnavailableHistoryOriginal, personal_history_progress,
+    restore_replacement_pcr,
 };
 use crate::presentation::{InksonContext, View};
 use crate::transport::auth::with_authed_api;

@@ -62,10 +62,7 @@ fn call_scope(
         "Call current belongs to another Realm"
     );
     anyhow::ensure!(
-        matches!(
-            source_stream_ref,
-            arkret_sdk::CommitStreamRef::Realm { .. }
-        ),
+        matches!(source_stream_ref, arkret_sdk::CommitStreamRef::Realm { .. }),
         "Call current has an unsupported source stream"
     );
     Ok(source_stream_ref.scope_ref())

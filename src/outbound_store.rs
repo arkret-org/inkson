@@ -423,8 +423,6 @@ impl DurableOutboundState {
         Ok(())
     }
 
-
-
     /// First registry cut: retain the whole closed intent and the exact create
     /// queue item in the same durable unit. A second holder can only join it.
     fn freeze_creator_intent(
@@ -470,10 +468,15 @@ impl DurableOutboundState {
         } else {
             use arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody;
             let owner = match &submission.request {
-                SelfAuthoritySubmitRequestBody::OrdinaryRealmBootstrap(unit) => Some(&unit.idempotency_key),
-                SelfAuthoritySubmitRequestBody::DirectConversationFounding(unit) => Some(&unit.idempotency_key),
+                SelfAuthoritySubmitRequestBody::OrdinaryRealmBootstrap(unit) => {
+                    Some(&unit.idempotency_key)
+                }
+                SelfAuthoritySubmitRequestBody::DirectConversationFounding(unit) => {
+                    Some(&unit.idempotency_key)
+                }
                 _ => None,
-            }.map(|key| format!("ak:operation:{}", key.as_uuid()));
+            }
+            .map(|key| format!("ak:operation:{}", key.as_uuid()));
             queue.enqueue_with_local_operation(submission, crate::clock::now_utc(), owner)?;
         }
         self.items = queue.into_snapshot().items;
@@ -1341,8 +1344,6 @@ impl InksonOutboundStore {
         }).await
     }
 
-
-
     pub(crate) async fn creator_records(
         &self,
         owner: &arkret_sdk::ActorId,
@@ -1953,7 +1954,11 @@ impl InksonOutboundStore {
                     });
             }
             let event_id = submission.event_id.clone();
-            queue.enqueue_with_local_operation(submission.clone(), crate::clock::now_utc(), Some(id.to_string()))?;
+            queue.enqueue_with_local_operation(
+                submission.clone(),
+                crate::clock::now_utc(),
+                Some(id.to_string()),
+            )?;
             dispatches.insert(id, event_id);
             Ok(submission)
         })
@@ -3861,8 +3866,6 @@ mod tests {
                 .is_err()
         );
     }
-
-
 
     fn discussion_candidate(
         realm: &arkret_sdk::RealmId,

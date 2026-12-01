@@ -1,5 +1,6 @@
-use super::*;
 use glory::style::{Length, Position, Style};
+
+use super::*;
 
 #[derive(Clone)]
 struct ListLayout {

@@ -67,11 +67,13 @@ pub(crate) fn device_claim_attestation(
     expires_at: chrono::DateTime<chrono::Utc>,
 ) -> arkret_wire::KeyPackageClaimAttestation {
     use ed25519_dalek::{Signer, SigningKey};
-    let fixture = arkret_schema_conformance::spec_json_artifact("fixtures/mls-roster-authority-fixture.json").unwrap();
+    let fixture =
+        arkret_schema_conformance::spec_json_artifact("fixtures/mls-roster-authority-fixture.json")
+            .unwrap();
     let mut proof: arkret_wire::KeyPackageClaimAttestation = serde_json::from_value(
         fixture["existing_member_leaf_allocation"]["first_outcome"]["claims"][0]["claim_attestation"].clone(),
     ).unwrap();
-    let arkret_sdk::MlsEndpointIdentity::HumanDevice {device_id, ..} = &package.endpoint else {
+    let arkret_sdk::MlsEndpointIdentity::HumanDevice { device_id, .. } = &package.endpoint else {
         panic!("fixture requires a device KeyPackage")
     };
     let bytes = arkret_sdk::base64url_decode(package.keypackage.as_bytes()).unwrap();
@@ -79,18 +81,28 @@ pub(crate) fn device_claim_attestation(
     proof.actor_id = package.actor_id.clone();
     let station = &package.actor_id.as_account_id().unwrap().station_id;
     proof.issuer_station_id = station.clone();
-    proof.signature.kid = arkret_sdk::NonEmptyString::new(format!("{}#test-key", station.to_string().replacen("ak:did_core:", "did:", 1))).unwrap();
-    proof.endpoint = arkret_wire::MlsWelcomeRecipientEndpoint::Device { device_id: device_id.clone() };
+    proof.signature.kid = arkret_sdk::NonEmptyString::new(format!(
+        "{}#test-key",
+        station.to_string().replacen("ak:did_core:", "did:", 1)
+    ))
+    .unwrap();
+    proof.endpoint = arkret_wire::MlsWelcomeRecipientEndpoint::Device {
+        device_id: device_id.clone(),
+    };
     proof.authorization_event_ref = arkret_sdk::EventId::new(authorization_ref).unwrap();
     proof.claim_id = arkret_wire::KeypackageClaimId::new(claim_id).unwrap();
-    proof.keypackage_ref = arkret_sdk::NonEmptyString::new(package.keypackage_ref.to_string()).unwrap();
-    proof.leaf_signature_key_base64url = arkret_sdk::Base64UrlString::new(arkret_sdk::base64url_encode(leaf.signature_key)).unwrap();
+    proof.keypackage_ref =
+        arkret_sdk::NonEmptyString::new(package.keypackage_ref.to_string()).unwrap();
+    proof.leaf_signature_key_base64url =
+        arkret_sdk::Base64UrlString::new(arkret_sdk::base64url_encode(leaf.signature_key)).unwrap();
     proof.claimed_at = package.created_at;
     proof.expires_at = expires_at;
     proof.target_membership_commit_id = None;
     proof.leaf_allocation_digest = None;
     let signature = SigningKey::from_bytes(&[29; 32]).sign(&proof.signing_bytes().unwrap());
-    proof.signature.signature = arkret_sdk::Base64UrlString::new(arkret_sdk::base64url_encode(signature.to_bytes())).unwrap();
+    proof.signature.signature =
+        arkret_sdk::Base64UrlString::new(arkret_sdk::base64url_encode(signature.to_bytes()))
+            .unwrap();
     proof
 }
 

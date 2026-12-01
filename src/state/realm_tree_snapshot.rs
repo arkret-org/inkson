@@ -625,7 +625,9 @@ mod read_receipt_tests {
         let root = arkret_sdk::ScopeRef::Realm {
             realm_id: realm.clone(),
         };
-        let other_realm = arkret_sdk::ScopeRef::Realm { realm_id: arkret_sdk::RealmId::from_event_id(&event) };
+        let other_realm = arkret_sdk::ScopeRef::Realm {
+            realm_id: arkret_sdk::RealmId::from_event_id(&event),
+        };
         store.install_read_receipt_current_for_test(
             root.clone(),
             Some(serde_json::json!({"disclosure":"disabled"})),
