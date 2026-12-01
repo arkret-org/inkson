@@ -1608,6 +1608,14 @@ pub fn english_translations() -> TranslationDict {
         "Personal history on this replacement device",
     );
     dict.set(
+        "settings.personal_history.unavailable_blob",
+        "Could not read Blob {blob} for personal original {event}.",
+    );
+    dict.set(
+        "settings.personal_history.unavailable_root",
+        "Could not recover root {root} for personal original {event}.",
+    );
+    dict.set(
         "settings.personal_history.unavailable_original",
         "Could not read personal original {event}.",
     );

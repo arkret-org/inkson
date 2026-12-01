@@ -122,7 +122,12 @@ pub(super) async fn restore(
             if restored.contains(root) {
                 continue;
             }
-            let original = pcr.read_original(&entry.source.event_id).await?;
+            let original = pcr
+                .read_original(&entry.source.event_id)
+                .await
+                .with_context(|| {
+                    super::UnavailableHistoryItem::Original(entry.source.event_id.clone())
+                })?;
             ensure!(
                 original.reference()? == entry.source,
                 "historical root source differs from trusted coverage"
@@ -183,7 +188,10 @@ pub(super) async fn restore(
             }
             ensure!(
                 restored.contains(root),
-                "no currently readable backup covers original root {root}"
+                super::UnavailableHistoryItem::Root {
+                    root: root.clone(),
+                    event: entry.source.event_id.clone()
+                }
             );
         }
     }

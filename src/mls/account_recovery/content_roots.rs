@@ -11,8 +11,20 @@ mod progress;
 pub(crate) use progress::{PersonalHistoryProgress, personal_history_progress};
 
 #[derive(Debug, thiserror::Error)]
-#[error("could not read personal recovery original {0}")]
-pub(crate) struct UnavailableHistoryOriginal(pub arkret_sdk::EventId);
+pub(crate) enum UnavailableHistoryItem {
+    #[error("could not read personal recovery original {0}")]
+    Original(arkret_sdk::EventId),
+    #[error("could not read Blob {reference} for personal recovery original {event}")]
+    Blob {
+        reference: arkret_sdk::BlobRef,
+        event: arkret_sdk::EventId,
+    },
+    #[error("no readable backup covers root {root} for personal recovery original {event}")]
+    Root {
+        root: arkret_sdk::Hash,
+        event: arkret_sdk::EventId,
+    },
+}
 
 pub(crate) struct RecoveredPcr {
     pub originals: u64,
@@ -129,7 +141,7 @@ pub(crate) async fn restore_replacement_pcr(
         let original = pcr
             .read_original(&entry.source.event_id)
             .await
-            .with_context(|| UnavailableHistoryOriginal(entry.source.event_id.clone()))?;
+            .with_context(|| UnavailableHistoryItem::Original(entry.source.event_id.clone()))?;
         anyhow::ensure!(
             original.reference()? == entry.source,
             "historical original differs from the confirmed cut"
@@ -137,10 +149,10 @@ pub(crate) async fn restore_replacement_pcr(
         for reference in &entry.blob_refs {
             if blobs.insert(reference.clone()) && vault.recovered_blob(reference).await?.is_none() {
                 let bytes = http.blob_download(reference, None).await.with_context(|| {
-                    format!(
-                        "missing Blob {reference} for recovery original {}",
-                        entry.source.event_id
-                    )
+                    UnavailableHistoryItem::Blob {
+                        reference: reference.clone(),
+                        event: entry.source.event_id.clone(),
+                    }
                 })?;
                 source.check_session()?;
                 vault.retain_recovery_blob(reference, &bytes).await?;

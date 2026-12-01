@@ -6,7 +6,7 @@ use zeroize::Zeroizing;
 
 use super::widgets::*;
 use crate::mls::account_recovery::{
-    PersonalHistoryProgress, UnavailableHistoryOriginal, personal_history_progress,
+    PersonalHistoryProgress, UnavailableHistoryItem, personal_history_progress,
     restore_replacement_pcr,
 };
 use crate::presentation::{InksonContext, View};
@@ -101,16 +101,28 @@ impl HistoryPanel {
                 Err(error) => {
                     let pending = panel.context.tr("mls_unlock.history.pending");
                     let detail = error.display();
-                    let item = error.inner().downcast_ref::<UnavailableHistoryOriginal>();
-                    Some(if let Some(original) = item {
-                        let missing = crate::i18n::tr_args(
+                    let item = error.inner().downcast_ref::<UnavailableHistoryItem>();
+                    let missing = match item {
+                        Some(UnavailableHistoryItem::Original(event)) => crate::i18n::tr_args(
                             "settings.personal_history.unavailable_original",
-                            &[("event", original.0.to_string())],
-                        );
-                        format!("{pending} {missing} {detail}")
-                    } else {
-                        format!("{pending} {detail}")
-                    })
+                            &[("event", event.to_string())],
+                        ),
+                        Some(UnavailableHistoryItem::Blob { reference, event }) => {
+                            crate::i18n::tr_args(
+                                "settings.personal_history.unavailable_blob",
+                                &[
+                                    ("blob", reference.to_string()),
+                                    ("event", event.to_string()),
+                                ],
+                            )
+                        }
+                        Some(UnavailableHistoryItem::Root { root, event }) => crate::i18n::tr_args(
+                            "settings.personal_history.unavailable_root",
+                            &[("root", root.to_string()), ("event", event.to_string())],
+                        ),
+                        None => detail,
+                    };
+                    Some(format!("{pending} {missing}"))
                 }
             };
             let message = message.map(|mut message| {
