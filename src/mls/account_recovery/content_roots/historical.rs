@@ -154,6 +154,10 @@ pub(super) async fn restore(
                     !originals.contains(&m.backup_id) && active.as_ref() == Some(&m.series_id)
                 }),
             );
+            let unavailable = || super::UnavailableHistoryItem::Root {
+                root: root.clone(),
+                event: entry.source.event_id.clone(),
+            };
             for summary in candidates {
                 fence.check()?;
                 let selection = std::slice::from_ref(root);
@@ -163,7 +167,7 @@ pub(super) async fn restore(
                 {
                     Ok(block) => block,
                     Err(garth::Error::Api { status: 404, .. }) => continue,
-                    Err(error) => return Err(error.into()),
+                    Err(error) => return Err(anyhow::Error::from(error).context(unavailable())),
                 };
                 let reference = block
                     .recovery_policy_ref
@@ -178,7 +182,8 @@ pub(super) async fn restore(
                 fence.check()?;
                 let imported = original
                     .import_content_root_backup(&block, policy, private, device, selection, store)
-                    .await?;
+                    .await
+                    .with_context(unavailable)?;
                 ensure!(
                     imported == selection,
                     "historical root import returned a different selection"
@@ -186,13 +191,7 @@ pub(super) async fn restore(
                 restored.insert(root.clone());
                 break;
             }
-            ensure!(
-                restored.contains(root),
-                super::UnavailableHistoryItem::Root {
-                    root: root.clone(),
-                    event: entry.source.event_id.clone()
-                }
-            );
+            ensure!(restored.contains(root), unavailable());
         }
     }
     fence.check()?;

@@ -148,14 +148,19 @@ pub(crate) async fn restore_replacement_pcr(
         );
         for reference in &entry.blob_refs {
             if blobs.insert(reference.clone()) && vault.recovered_blob(reference).await?.is_none() {
-                let bytes = http.blob_download(reference, None).await.with_context(|| {
-                    UnavailableHistoryItem::Blob {
-                        reference: reference.clone(),
-                        event: entry.source.event_id.clone(),
-                    }
-                })?;
+                let unavailable = || UnavailableHistoryItem::Blob {
+                    reference: reference.clone(),
+                    event: entry.source.event_id.clone(),
+                };
+                let bytes = http
+                    .blob_download(reference, None)
+                    .await
+                    .with_context(unavailable)?;
                 source.check_session()?;
-                vault.retain_recovery_blob(reference, &bytes).await?;
+                vault
+                    .retain_recovery_blob(reference, &bytes)
+                    .await
+                    .with_context(unavailable)?;
             }
         }
         let full = original.full()?;
