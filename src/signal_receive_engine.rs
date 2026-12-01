@@ -1887,7 +1887,7 @@ mod tests {
             Some(&id)
         );
         let realm = signal.scope_ref().realm_id().clone();
-        let mut strand =
+        let strand =
             arkret_sdk::Strand::discussion(id, realm.clone(), "Target", signal.actor_id().clone());
         assert!(strand_scope_matches(&strand, signal.scope_ref()));
         let other =

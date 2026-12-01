@@ -3977,7 +3977,7 @@ mod tests {
                 strand.tracks.get_mut("discussion").unwrap().enabled = Some(false);
                 strand.tracks.get_mut("discussion").unwrap().is_primary = None;
             }
-            let mut coverage = baseline(CURSORS[0], 1, true);
+            let coverage = baseline(CURSORS[0], 1, true);
             let scope = {
                 rows.push(CurrentState::Value {
                     selector: CurrentSelector::Strand {
