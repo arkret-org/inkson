@@ -150,6 +150,9 @@ pub(super) fn surface(
         );
     }
     let content = match &route {
+        Route::AccountInviteLocator => {
+            crate::views::settings::invite_locator::page(scope, context.clone())
+        }
         Route::Account => super::session_shell::account_page(scope, context.clone(), ui),
         Route::SettingsSection { section, .. } if section == "agents" => {
             crate::views::agents::page_with_header(scope, context.clone(), route.clone(), header)
@@ -168,17 +171,30 @@ pub(super) fn surface(
                 .state_store
                 .read(|store| personal_control_realm_id(&store.load())),
         ),
-        Route::PrivateChats | Route::NewPrivateChat => paragraph(
-            "private-chats-selection",
-            context.translated(
-                scope,
-                if route == Route::NewPrivateChat {
-                    "direct.choose_recipient"
+        Route::PrivateChats | Route::NewPrivateChat => {
+            use crate::presentation::widgets::{heading, paragraph, reactive_distinct, stack};
+            let picking = route == Route::NewPrivateChat;
+            let ctx = context.clone();
+            reactive_distinct(ui.has_private_chats, move |scope, has_chats| {
+                let (title, hint) = if picking {
+                    ("direct.new_chat", "direct.choose_recipient")
+                } else if has_chats {
+                    ("direct.select_title", "direct.choose_chat")
                 } else {
-                    "direct.choose_chat"
-                },
-            ),
-        ),
+                    ("direct.first_title", "direct.first_hint")
+                };
+                let mut content = vec![
+                    stack("direct-empty-symbol", vec![crate::components::ui_icon(if picking { "users" } else { "message" })]),
+                    heading(2, "direct-empty-title", ctx.translated(scope,title)),
+                    paragraph("direct-empty-hint", ctx.translated(scope,hint)),
+                ];
+                if !picking {
+                    content.push(super::session_shell::nav(ctx.clone(),Route::NewPrivateChat,
+                        "direct-empty-start",ctx.translated(scope,"direct.start_chat"),"plus"));
+                }
+                stack("private-chats-selection", content)
+            })
+        }
         Route::ContactsManage => super::manage_pages::contacts_page(scope, context.clone(), ui),
         Route::Contacts => {
             crate::views::contacts::page_with_header(scope, context.clone(), route.clone(), header)

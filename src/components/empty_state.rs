@@ -41,6 +41,13 @@ pub struct EmptyStateProps {
     pub test_id: Option<String>,
 }
 
+pub(crate) fn symbol(icon: &str) -> View {
+    crate::presentation::widgets::stack(
+        "empty-state-symbol",
+        vec![crate::components::ui_icon(icon)],
+    )
+}
+
 pub fn empty_state(scope: &Scope, context: Rc<InksonContext>, props: EmptyStateProps) -> View {
     let mut state = sapid::empty_state()
         .unstyled()
@@ -49,7 +56,13 @@ pub fn empty_state(scope: &Scope, context: Rc<InksonContext>, props: EmptyStateP
             props.kind.class(),
             props.test_id.unwrap_or_default()
         ))
-        .title(props.title);
+        .title(props.title)
+        .illustration(symbol(match props.kind {
+            EmptyStateKind::Empty => "folder",
+            EmptyStateKind::Filtered => "search",
+            EmptyStateKind::Error => "alert",
+            EmptyStateKind::SignedOut => "user",
+        }));
     if let Some(message) = props.message.filter(|text| !text.trim().is_empty()) {
         state = state.description(message);
     } else if let Some(key) = props.kind.fallback_description() {

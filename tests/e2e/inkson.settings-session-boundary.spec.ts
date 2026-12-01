@@ -77,10 +77,13 @@ test("root logout suppresses a pending settings query in the same page instance"
     await byClass(page, "mimi-refresh-directory").click();
     await expect.poll(() => !!queryRequest).toBe(true);
     await expect(byClass(page, "mimi-refresh-directory")).toBeDisabled();
+    // Keep the pending Settings view mounted until logout retires its session.
     await page.locator(".rail-account").click();
     const logoutResponse = page.waitForResponse(response => response.request().method() === "POST"
       && new URL(response.url()).pathname === "/_arkret/gate/account/logout");
-    await byClass(page, "account-page").getByRole("button", { name: "Sign out of this account", exact: true }).click();
+    await byClass(page, "account-page").getByRole("button", { name: "Switch accounts", exact: true }).click();
+    await page.getByRole("button", { name: "Manage accounts", exact: true }).click();
+    await page.getByRole("dialog", { name: "Manage accounts" }).getByRole("button", { name: "Sign out of all accounts", exact: true }).click();
     expect((await logoutResponse).status()).toBe(200);
     await expect(page).toHaveURL(/\/login(?:[?#]|$)/);
     await expect(byClass(page, "auth-panel")).toBeVisible();

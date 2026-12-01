@@ -49,6 +49,7 @@ pub(crate) fn decrypt_rsvp_original_for_test(
 
 mod assignment;
 mod board_select;
+pub(crate) mod search;
 mod card_detail;
 mod card_patch;
 mod members;
@@ -185,6 +186,53 @@ pub(crate) fn pending_board_title(store: &LocalStateStore, realm: &str) -> Optio
             .last()
             .map(|item| item.title.clone())
     })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn presented_columns(
+    raw_operations: &[crate::state::RawOperationRecord],
+    fallback_containers: &[crate::state::projection_views::SpaceContainerProjectionView],
+    fallback_strands: &[crate::state::projection_views::StrandProjectionView],
+    board_id: &str,
+    realm: &str,
+    decrypt_ctx: Option<&MlsDecryptCtx<'_>>,
+    actor: &str,
+    entries: &[arkret_wire::CurrentState],
+    inventory: Option<&KanbanCurrentInventory>,
+) -> (Vec<KanbanColumn>, BTreeSet<String>) {
+    let (mut cols, ..) = project_board_with_current_inventory_for_actor(
+        raw_operations,
+        fallback_containers,
+        fallback_strands,
+        board_id,
+        realm,
+        decrypt_ctx,
+        actor,
+        entries,
+        inventory,
+    );
+    let unreadable = install_current_card_sources(
+        &mut cols,
+        entries,
+        inventory.map_or(fallback_strands, |current| &current.strands),
+        raw_operations,
+        decrypt_ctx,
+        actor,
+    );
+    let cols = overlay_pending_card_updates(cols, raw_operations, entries, decrypt_ctx);
+    let mut cols =
+        overlay_local_card_assignment_records_at_current(cols, raw_operations, inventory.is_some());
+    let hidden = inventory
+        .map(|current| {
+            hide_unreadable_pre_join_cards(
+                &mut cols,
+                &unreadable,
+                &current.pre_join_titles,
+                current.since_join_floor,
+            )
+        })
+        .unwrap_or_default();
+    (cols, hidden)
 }
 
 pub fn page(scope: &Scope, app: Rc<InksonContext>, route: Route) -> View {
@@ -361,50 +409,8 @@ pub fn page(scope: &Scope, app: Rc<InksonContext>, route: Route) -> View {
                     );
                 }
                 let entries = decrypt_store.realm_current_state_entries(&seed_realm_id);
-                let (mut cols, ..) = project_board_with_current_inventory_for_actor(
-                    &raw_operations,
-                    &fallback_containers,
-                    &fallback_strands,
-                    &board_id,
-                    &seed_realm_id,
-                    decrypt_ctx.as_ref(),
-                    &self_actor_id,
-                    &entries,
-                    inventory.as_ref(),
-                );
-                let unreadable = install_current_card_sources(
-                    &mut cols,
-                    &entries,
-                    inventory
-                        .as_ref()
-                        .map_or(&fallback_strands, |current| &current.strands),
-                    &raw_operations,
-                    decrypt_ctx.as_ref(),
-                    &self_actor_id,
-                );
-                let cols = overlay_pending_card_updates(
-                    cols,
-                    &raw_operations,
-                    &entries,
-                    decrypt_ctx.as_ref(),
-                );
-                let mut cols = overlay_local_card_assignment_records_at_current(
-                    cols,
-                    &raw_operations,
-                    complete_current,
-                );
-                let hidden = inventory
-                    .as_ref()
-                    .map(|current| {
-                        hide_unreadable_pre_join_cards(
-                            &mut cols,
-                            &unreadable,
-                            &current.pre_join_titles,
-                            current.since_join_floor,
-                        )
-                    })
-                    .unwrap_or_default();
-                (cols, hidden)
+                presented_columns(&raw_operations, &fallback_containers, &fallback_strands, &board_id,
+                    &seed_realm_id, decrypt_ctx.as_ref(), &self_actor_id, &entries, inventory.as_ref())
             })
         })
     };

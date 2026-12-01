@@ -321,3 +321,55 @@
   background: var(--surface-solid);
   backdrop-filter: none;
 }
+
+.workspace-shell .topbar.realm-header:has(> .realm-search) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, min(32%, 28rem)) minmax(0, 1fr);
+}
+.realm-search { grid-area: 1 / 2; width: 100%; min-width: 0; }
+.realm-search ~ .topbar-realm-actions { grid-area: 1 / 3; justify-self: end; max-width: 100%; }
+.realm-search-field {
+  box-sizing: border-box; display: flex; align-items: center; gap: 8px;
+  width: 100%; min-height: var(--control-md); padding: 0 10px;
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--surface-2); color: var(--text-2); cursor: text;
+}
+.realm-search-field .ui-icon { width: 16px; height: 16px; flex: none; }
+.realm-search-field:focus-within { border-color: var(--focus); outline: 1px solid var(--focus); }
+.realm-search-field .realm-search-input {
+  width: 100%; min-width: 0; min-height: 30px; padding: 0;
+  border: 0; border-radius: 0; background: transparent; color: var(--text); font: inherit;
+}
+.realm-search-field .realm-search-input:is(:focus, :focus-visible) { outline: 0; box-shadow: none; }
+.realm-search-popup {
+  box-sizing: border-box; width: min(var(--gly-anchor-width, 28rem), calc(100vw - 16px)); max-height: min(27rem, 58dvh);
+  overflow: auto; overscroll-behavior: contain; padding: 4px;
+  border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--surface-solid); color: var(--text); box-shadow: var(--shadow-lg);
+}
+.realm-search-popup[hidden] { display: none !important; }
+.realm-search-rows { display: grid; gap: 2px; }
+.realm-search-result {
+  display: grid; gap: 2px; padding: 8px 10px; border-radius: var(--radius-sm);
+  color: var(--text); text-decoration: none;
+}
+.realm-search-result:is(:hover, :focus-visible) { background: var(--accent-soft); }
+.realm-search-result-title, .realm-search-result-location {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.realm-search-result-title { font-weight: var(--weight-semibold); }
+.realm-search-result-location { color: var(--text-2); font-size: var(--text-caption); }
+.realm-search-status { margin: 0; padding: 12px 10px; }
+.realm-search-body > .realm-search-switch { margin: 4px; }
+@media (max-width: 1000px) {
+  .workspace-shell .topbar.realm-header:has(> .realm-search) {
+    height: auto; padding-block: 5px; gap: 5px 8px;
+    grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto;
+  }
+  .realm-search { grid-area: 2 / 1 / 3 / -1; justify-self: center; max-width: min(28rem, calc(100vw - 24px)); }
+  .realm-search ~ .topbar-realm-actions { grid-area: 1 / 2; }
+}
+
+@media (min-width: 701px) and (max-width: 1000px) {
+  .realm-search ~ .topbar-realm-actions .realm-context-bar { width: min(260px, 52cqw); flex-basis: auto; }
+}

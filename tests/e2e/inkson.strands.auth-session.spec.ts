@@ -33,20 +33,8 @@ function leaderPanel(page: Page, title = "Inkson is already open") {
   });
 }
 
-function accountValue(page: Page, label: string) {
-  return page.locator(".account-page__row").filter({
-    has: page.locator(".account-page__key").and(page.getByText(label, { exact: true })),
-  }).locator(".account-page__value > .mono");
-}
-
-async function expectCompleteDescription(page: Page, value: Locator, expected: string) {
-  await expect(value).toHaveAttribute("aria-describedby", /^\S+$/);
-  const id = await value.getAttribute("aria-describedby");
-  await expect(page.locator(`[id=${JSON.stringify(id)}]`)).toHaveText(expected);
-}
-
 async function expectIdentityTooltip(page: Page, action: string, expected: string) {
-  const button = page.locator(".account-page").getByRole("button", { name: action, exact: true });
+  const button = page.locator(".settings-page").getByRole("button", { name: action, exact: true });
   await button.hover();
   await expect(button).toHaveAttribute("aria-describedby", /^\S+$/);
   const id = await button.getAttribute("aria-describedby");
@@ -130,7 +118,7 @@ test("bootstrap login and sync shows the connected realm", async ({ page }) => {
   await expect(byClass(page, "account-page-push")).toHaveCount(0);
   await expect(byClass(page, "account-page-queue")).toHaveCount(0);
   await expect(byClass(page, "account-page-crypto")).toHaveCount(0);
-  await page.goBack();
+  await page.keyboard.press("Escape");
   await expect(byClass(page, "dashboard-panel")).toBeVisible();
   await expect(byClass(page, "realm-tree-summary")).toContainText(
     "Recent Realms",
@@ -448,17 +436,11 @@ test("connect refresh canonicalizes a stale locator while retaining the accepted
   await expect(page.locator(".account-page .who").last()).toHaveText(
     "inkson",
   );
-  await expect(accountValue(page, "Handles").last()).toContainText(
-    "alice:local.host",
-  );
-  await expectCompleteDescription(page, accountValue(page, "DID").last(), CURRENT_PRINCIPAL_CORE_ID);
-  await expectCompleteDescription(page, accountValue(page, "Handles").last(), "alice:local.host");
+  await byClass(page, "account-page-settings").click();
+  await expect(byClass(page, "settings-account-handles")).toHaveText("alice:local.host");
+  await expect(byClass(page, "settings-account-did")).toHaveText(CURRENT_PRINCIPAL_CORE_ID);
   await expectIdentityTooltip(page, "Copy DID", CURRENT_PRINCIPAL_CORE_ID);
   await expectIdentityTooltip(page, "Copy handles", "alice:local.host");
-  await expect(accountValue(page, "DID").last()).toHaveText(
-    /^ak:did_core:webvh:.+\.\.\..+$/,
-  );
-  await expectCompleteDescription(page, byClass(page, "account-page__device-id").last(), canonicalDeviceId);
   await expectIdentityTooltip(page, "Copy device ID", canonicalDeviceId);
   await expect
     .poll(() => readLocalConfig(page))

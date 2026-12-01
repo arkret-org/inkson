@@ -72,6 +72,18 @@ impl KanbanStatePool {
         self.boards.borrow_mut().insert(target, state);
         Some(state)
     }
+    pub(super) fn realm_controller(
+        &self,
+        account: &crate::config::ActiveAccountContext,
+        realm: &str,
+    ) -> Option<KanbanController> {
+        self.boards.borrow().iter().find_map(|(key, controller)| {
+            (key.authority == account.authority
+                && key.device == account.device_id
+                && key.realm.as_str() == realm)
+                .then_some(*controller)
+        })
+    }
     pub(super) fn track(&self, key: String, task: glory::core::TaskToken) {
         if let Some(previous) = self.tasks.borrow_mut().insert(key, task) {
             previous.cancel();

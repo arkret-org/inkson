@@ -265,16 +265,15 @@ fn shell_chrome_carries_direction_and_sidebar_state_into_both_class_lists() {
 #[test]
 fn signed_out_identity_labels_do_not_leak_a_principal_id() {
     let store = crate::state::isolated_store_for_tests("shell-model-signed-out");
-    let labels = account_identity_labels(AccountIdentityInput {
+    let labels = account_display_label(AccountIdentityInput {
         has_session: false,
         personal_handles: &[],
-        personal_handles_status: "unknown",
         account_display_name: "",
         principal_id_value: "ak:did_core:web:alice.example",
         store: &store,
     });
-    assert_eq!(labels.label, "Not signed in");
-    assert!(!labels.label.contains("alice.example"));
+    assert_eq!(labels, "Not signed in");
+    assert!(!labels.contains("alice.example"));
 }
 
 #[test]
@@ -284,40 +283,31 @@ fn identity_labels_prefer_display_name_then_handle_then_protocol_id() {
         "alice:local.host".to_owned(),
         "alice:example.com".to_owned(),
     ];
-    let with_name = account_identity_labels(AccountIdentityInput {
+    let with_name = account_display_label(AccountIdentityInput {
         has_session: true,
         personal_handles: &handles,
-        personal_handles_status: "verified",
         account_display_name: "Alice",
         principal_id_value: "ak:did_core:web:alice.example",
         store: &store,
     });
-    assert_eq!(with_name.label, "Alice");
-    assert_eq!(
-        with_name.handles_label,
-        "alice:local.host, alice:example.com"
-    );
-    assert_eq!(with_name.handles_title, with_name.handles_label);
-
-    let without_name = account_identity_labels(AccountIdentityInput {
+    assert_eq!(with_name, "Alice");
+    let without_name = account_display_label(AccountIdentityInput {
         has_session: true,
         personal_handles: &handles,
-        personal_handles_status: "verified",
         account_display_name: "   ",
         principal_id_value: "ak:did_core:web:alice.example",
         store: &store,
     });
-    assert_eq!(without_name.label, "alice:local.host");
+    assert_eq!(without_name, "alice:local.host");
 
-    let without_handle = account_identity_labels(AccountIdentityInput {
+    let without_handle = account_display_label(AccountIdentityInput {
         has_session: true,
         personal_handles: &[],
-        personal_handles_status: "none",
         account_display_name: "",
         principal_id_value: "ak:did_core:web:alice.example",
         store: &store,
     });
-    assert_eq!(without_handle.handles_title, without_handle.handles_label);
+    assert!(!without_handle.is_empty());
 }
 
 fn contact_row(principal: &str) -> crate::models::ContactView {

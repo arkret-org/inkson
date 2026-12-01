@@ -315,10 +315,25 @@ test("Direct Chats keeps an empty inbox on the list until a recipient is chosen"
   await page.locator(".rail-private-chats").click();
   await lookup;
   const list = page.locator(".private-chat-list");
-  await expect(list).toHaveText("No direct chats yet.");
+  await expect(list.locator(".private-chats-empty")).toHaveText("No direct chats yet.");
+  await expect(page.getByRole("heading", { name: "Your conversations start here" })).toBeVisible();
   await expect(page).toHaveURL(/\/direct$/);
-  await page.getByRole("link", { name: "New direct chat", exact: true }).click();
+  const start = page.locator(".direct-empty-start");
+  for (const scheme of ["dark", "light"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await expect(start).toHaveCSS("color-scheme", scheme);
+    const foreground = await start.evaluate(el => getComputedStyle(el).color);
+    await expect(start.locator("svg path")).toHaveCSS("stroke", foreground);
+  }
+  await page.screenshot({ path: test.info().outputPath("empty-chats-desktop.png") });
+  await page.getByRole("link", { name: "Start a chat", exact: true }).click();
   await expect(page.locator(".contact-sidebar-self-row")).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 780 });
+  await page.goBack();
+  await expect(list.getByRole("link", {name: "Start a chat"})).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("empty-chats-mobile.png") });
+  await list.getByRole("link", {name: "Start a chat"}).click();
+  await expect(page).toHaveURL(/\/direct\/new$/);
 });
 
 test("contact badges leave room for the direct conversation title", async ({ page }) => {
@@ -479,9 +494,10 @@ test("dashboard summarizes unread notifications from sync projection", async ({
   );
 });
 
-test("server identity lives on the account page", async ({ page }) => {
+test("server identity lives in Account information", async ({ page }) => {
   await dismissBlockingRecoveryModal(page);
   await page.locator(".navigation-rail .rail-account").click();
-  await expect(page.locator(".account-page__server")).toHaveText("https://local.host");
+  await page.locator(".account-page-settings").click();
+  await expect(page.locator(".settings-account-server")).toHaveText("https://local.host");
   await expect(page.locator(".server-switch-menu, .server-switch-button")).toHaveCount(0);
 });

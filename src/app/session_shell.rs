@@ -474,7 +474,13 @@ fn topbar(
         let context = context.clone();
         move || {
             let (route, id, preview, encrypted, _, current, ..) = source.get();
-            let title = if matches!(route, Route::PrivateChats | Route::NewPrivateChat) {
+            let title = if matches!(
+                route,
+                Route::PrivateChats
+                    | Route::NewPrivateChat
+                    | Route::Account
+                    | Route::AccountInviteLocator
+            ) {
                 context.tr(route_label_key(&route))
             } else {
                 preview.unwrap_or_else(|| context.tr(route_label_key(&route)))
@@ -594,6 +600,7 @@ fn topbar(
             block(
                 "topbar-left",
                 vec![
+                    account_rail::mobile_back(scope, context.clone()),
                     workspace_navigation_button(
                         scope,
                         context.clone(),
@@ -608,6 +615,13 @@ fn topbar(
                     title,
                 ],
             ),
+            reactive_distinct(realm_navigation_target, {
+                let context = context.clone();
+                move |scope, realm| match realm {
+                    Some(realm) => crate::views::kanban::search::header(scope, context.clone(), realm),
+                    None => empty(),
+                }
+            }),
             block(
                 "topbar-realm-actions",
                 vec![
@@ -643,373 +657,410 @@ pub(super) fn account_page_avatar(
         },
     )
 }
-fn account_page_copy(
-    scope: &Scope,
-    context: Rc<InksonContext>,
-    label: impl Into<Vary<String>>,
-    value: String,
-    success: &'static str,
-) -> View {
-    let label = label.into();
-    #[cfg(target_arch = "wasm32")]
-    let hint_value = value.clone();
-    let owner = scope.downgrade();
-    let copy = move |_| {
-        let Some(scope) = owner.upgrade() else {
-            return;
-        };
-        let context = context.clone();
-        let value = value.clone();
-        let owner = scope.downgrade();
-        let generation = context.session_generation.get_untracked();
-        let account = context.active_account.get_untracked();
-        let _ = scope.spawn(async move {
-            let result = crate::components::platform_io::copy_text(&value).await;
-            if owner.upgrade().is_none() || !context.session_matches(generation, &account) {
-                return;
-            }
-            match result {
-                Ok(()) => crate::components::feedback::toast_success(success, vec![]),
-                Err(error) => tracing::warn!(%error, "account clipboard write failed"),
-            }
-        });
-    };
-    let button_label = label.clone();
-    let make_button = move || {
-        glory::ui::button()
-            .class("btn icon account-page__copy")
-            .name(button_label.clone())
-            .fill(crate::components::ui_icon("copy"))
-            .on(EventKind::Activate, copy.clone())
-    };
-    #[cfg(target_arch = "wasm32")]
-    {
-        if hint_value.trim().is_empty() {
-            return Box::new(make_button());
-        }
-        Box::new(
-            sapid::tooltip(format!("account-{}", success.replace('.', "-")))
-                .label(label)
-                .text(hint_value)
-                .target(move |target| target.button(make_button())),
-        )
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    Box::new(make_button())
-}
-fn account_page_text(class: impl Into<String>, value: impl Into<Vary<String>>) -> View {
-    Box::new(text().class(class.into()).content(value))
-}
-fn account_page_identity(
-    scope: &Scope,
-    class: &str,
-    label: String,
-    value: &str,
-    key: &str,
-) -> View {
-    let description = match glory::render::SemanticId::new(format!("{key}-description")) {
-        Ok(id) => id,
-        Err(error) => {
-            scope.report_error(error);
-            return empty();
-        }
-    };
-    Box::new(
-        group().fill((
-            text()
-                .class(class.to_owned())
-                .content(label)
-                .semantics(Some(Box::new(glory::render::Semantics {
-                    described_by: Some(description.clone()),
-                    ..Default::default()
-                }))),
-            text()
-                .class(format!("sr-only {key}-description"))
-                .content(value.to_owned())
-                .semantics(Some(Box::new(glory::render::Semantics {
-                    id: Some(description),
-                    ..Default::default()
-                }))),
-        )),
-    )
-}
-pub(super) fn account_rail_link(scope: &Scope, context: Rc<InksonContext>) -> View {
-    let avatar_source = scope.bond({
-        let context = context.clone();
-        move || {
-            (
-                super::principal_id_owned(context.principal_id.get()),
-                context.account_avatar_display(),
-            )
-        }
-    });
-    let avatar = reactive_distinct(avatar_source, {
-        let context = context.clone();
-        move |scope, (principal, blob)| {
-            account_page_avatar(
-                scope,
-                context.clone(),
-                principal,
-                blob,
-                context.tr("route.account"),
-                "avatar-img rail-account-avatar",
-            )
-        }
-    });
-    let online = scope.bond({
-        let context = context.clone();
-        move || !context.token.get().is_empty()
-    });
-    let route = context.route;
-    let active = scope.bond(move || route.get() == Route::Account);
-    Box::new(
-        internal_link()
-            .class(scope.bond(move || {
-                if active.get() {
-                    "rail-link rail-account is-active".to_owned()
-                } else {
-                    "rail-link rail-account".to_owned()
-                }
-            }))
-            .target(Route::Account.to_string())
-            .name(context.translated(scope, "route.account"))
-            .semantics(scope.bond(move || {
-                Some(Box::new(glory::render::Semantics {
-                    current: active.get().then_some(glory::render::Current::Page),
-                    ..Default::default()
-                }))
-            }))
-            .fill((
-                avatar,
-                glory::ui::view()
-                    .class("rail-account-mobile-icon")
-                    .fill(crate::components::icons::rail_icon("user")),
-                text()
-                    .class("rail-label")
-                    .content(context.translated(scope, "route.account")),
-                reactive(online, move |_, online| {
-                    if online {
-                        Box::new(text().class("dot-online").content("")) as View
-                    } else {
-                        empty()
-                    }
-                }),
-            ))
-            .on(EventKind::Activate, move |_| {
-                context.navigate(Route::Account)
-            }),
-    )
-}
+mod account_rail;
+pub(super) use account_rail::account_rail_link;
 
 pub(super) fn account_page(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> View {
-    let avatar_source = scope.bond({
-        let context = context.clone();
-        move || {
-            (
-                super::principal_id_owned(context.principal_id.get()),
-                context.account_avatar_display(),
-            )
-        }
-    });
+    let profile = scope.cage((String::new(), String::new()));
+    let account = context.active_account.get_untracked();
+    let token = context.token.get_untracked();
+    if account.is_some() && !token.is_empty() {
+        let ctx = context.clone();
+        let generation = ctx.session_generation.get_untracked();
+        let base = ctx.base_url.get_untracked();
+        let _ = scope.owner().spawn(async move {
+            let result =
+                crate::transport::auth::with_authed_sdk_client(&base, token, |http| async move {
+                    crate::transport::account::account_viewer(&http).await
+                })
+                .await;
+            if ctx.session_matches(generation, &account)
+                && let Some(data) = result.ok().and_then(|viewer| viewer.profile)
+            {
+                let data = data.into_inner();
+                let bio = data
+                    .profile_fields
+                    .get("biography")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_owned();
+                profile.revise(|v| *v = (data.display_name, bio));
+            }
+        });
+    }
     let identity = scope.bond({
         let context = context.clone();
-        let ui = ui.clone();
         move || {
             let _ = context.locale.get();
             let _ = context.state_revision.get();
-            let account = super::principal_id_owned(context.principal_id.get());
-            let device = context.device_id.get();
-            let has_session = !context.token.get().is_empty();
-            let labels = context.state_store.read(|store| {
-                super::shell_model::account_identity_labels(
+            let principal = super::principal_id_owned(context.principal_id.get());
+            let label = context.state_store.read(|store| {
+                super::shell_model::account_display_label(
                     super::shell_model::AccountIdentityInput {
-                        has_session,
+                        has_session: !context.token.get().is_empty(),
                         personal_handles: &context.personal_handles.get(),
-                        personal_handles_status: &context.personal_handles_status.get(),
                         account_display_name: &ui.display_name.get(),
-                        principal_id_value: &account,
+                        principal_id_value: &principal,
                         store,
                     },
                 )
             });
+            let (name, bio) = profile.get();
+            let handle = context.account_primary_handle.get();
+            let station = context
+                .active_account
+                .get()
+                .and_then(|a| a.server_url.host_str().map(str::to_owned))
+                .unwrap_or_default();
             (
-                (account, device, has_session),
-                (labels.label, labels.handles_label, labels.handles_title),
-                avatar_source.get(),
-                context.base_url.get(),
-                context.locale.get(),
+                principal,
+                context.account_avatar_display(),
+                if name.trim().is_empty() { label } else { name },
+                handle,
+                bio,
+                station,
             )
         }
     });
-    let identity = reactive_distinct(identity, {
-        let context = context.clone();
-        let ui = ui.clone();
-        move |scope,
-              (
-            (account, device, has_session),
-            (label, handles_label, handles_title),
-            (principal, blob),
-            server,
-            _,
-        )| {
-            let head = block(
-                "account-page__head",
-                vec![
-                    account_page_avatar(
-                        scope,
-                        context.clone(),
-                        principal,
-                        blob,
-                        label.clone(),
-                        "avatar-img account-page__avatar",
-                    ),
-                    account_page_text("who", label),
-                ],
-            );
-            let key = |label| account_page_text("account-page__key", label);
-            let identity_rows = block(
-                "account-page__rows",
-                vec![
-                    block(
-                        "account-page__row",
-                        vec![
-                            key(context.tr("app.account.did")),
-                            block(
-                                "account-page__value",
+    let switching = scope.cage(false);
+    let managing = scope.cage(false);
+    let inviting = scope.cage(false);
+    let mobile = context.workspace_navigation.layout.mobile();
+    let home = reactive_distinct(
+        scope.bond(move || (mobile.get(), mobile.get() && switching.get())),
+        {
+            let context = context.clone();
+            move |scope, (small, switch)| {
+                let current = reactive_distinct(identity, {
+                    let context = context.clone();
+                    move |scope, (principal, blob, name, handle, bio, station)| {
+                        let mut fields = vec![
+                            account_page_avatar(
+                                scope,
+                                context.clone(),
+                                principal,
+                                blob,
+                                name.clone(),
+                                "avatar-img account-page__avatar",
+                            ),
+                            Box::new(text().class("who").content(name.clone())),
+                        ];
+                        if switch {
+                            fields.push(block(
+                                "account-current-mark",
                                 vec![
-                                    account_page_identity(
-                                        scope,
-                                        "mono",
-                                        short_protocol_id(&account),
-                                        &account,
-                                        "account-did",
-                                    ),
-                                    account_page_copy(
-                                        scope,
-                                        context.clone(),
-                                        context.translated(scope, "settings.account.copy_did"),
-                                        account,
-                                        "feedback.copied_did",
+                                    crate::components::ui_icon("check"),
+                                    Box::new(
+                                        text().content(
+                                            context.translated(scope, "app.account.current"),
+                                        ),
                                     ),
                                 ],
-                            ),
-                        ],
-                    ),
-                    block(
-                        "account-page__row",
-                        vec![
-                            key(context.tr("settings.account.handles")),
-                            block(
-                                "account-page__value",
+                            ));
+                        }
+                        if !switch {
+                            let detail = [handle, station]
+                                .into_iter()
+                                .filter(|v| !v.is_empty() && *v != name)
+                                .collect::<Vec<_>>()
+                                .join(" · ");
+                            if !detail.is_empty() {
+                                fields.push(paragraph("account-profile-detail", detail));
+                            }
+                            if !bio.trim().is_empty() {
+                                fields.push(paragraph("account-profile-bio", bio));
+                            }
+                            fields.push(block(
+                                "account-profile-buttons",
                                 vec![
-                                    account_page_identity(
-                                        scope,
-                                        "mono",
-                                        handles_label,
-                                        &handles_title,
-                                        "account-handles",
-                                    ),
-                                    account_page_copy(
-                                        scope,
+                                    nav(
                                         context.clone(),
-                                        context.translated(scope, "settings.account.copy_handles"),
-                                        handles_title,
-                                        "feedback.copied_handles",
+                                        Route::SettingsSection {
+                                            section: "account".into(),
+                                            filter: String::new(),
+                                        },
+                                        "account-page-action account-edit-profile",
+                                        context.translated(scope, "app.account.edit_profile"),
+                                        "user",
                                     ),
+                                    if small {
+                                        nav(
+                                            context.clone(),
+                                            Route::AccountInviteLocator,
+                                            "account-page-action account-page-invite",
+                                            context
+                                                .translated(scope, "settings.invite_locator.title"),
+                                            "qr-code",
+                                        )
+                                    } else {
+                                        account_page_action(
+                                            "account-page-invite",
+                                            "qr-code",
+                                            context
+                                                .translated(scope, "settings.invite_locator.title"),
+                                            true,
+                                            move || inviting.revise(|v| *v = true),
+                                        )
+                                    },
                                 ],
-                            ),
-                        ],
-                    ),
-                    block(
-                        "account-page__row",
+                            ));
+                        }
+                        block(
+                            if switch {
+                                "account-page-current account-list-current"
+                            } else {
+                                "account-page-current account-profile-card"
+                            },
+                            fields,
+                        )
+                    }
+                });
+                let manage = account_page_action(
+                    "account-open-manage",
+                    "users",
+                    context.translated(scope, "app.account.manage"),
+                    true,
+                    move || managing.revise(|v| *v = true),
+                );
+                if switch {
+                    return block(
+                        "account-switch-view",
                         vec![
-                            key(context.tr("settings.devices.column_device")),
-                            block(
-                                "account-page__value",
-                                vec![
-                                    account_page_identity(
-                                        scope,
-                                        "mono account-page__device-id",
-                                        short_protocol_id(&device),
-                                        &device,
-                                        "account-device",
-                                    ),
-                                    account_page_copy(
-                                        scope,
-                                        context.clone(),
-                                        context
-                                            .translated(scope, "settings.account.copy_device_id"),
-                                        device,
-                                        "feedback.copied_device_id",
-                                    ),
-                                ],
+                            account_page_action(
+                                "account-switch-back",
+                                "chevron-left",
+                                context.translated(scope, "workspace.back"),
+                                true,
+                                move || switching.revise(|v| *v = false),
                             ),
-                        ],
-                    ),
-                    block(
-                        "account-page__row",
-                        vec![
-                            key(context.tr("app.account.server")),
-                            account_page_text(
-                                "account-page__server",
-                                crate::config::normalize_server_url(&server),
+                            heading(
+                                2,
+                                "account-list-title",
+                                context.translated(scope, "app.account.switch_accounts"),
                             ),
+                            current,
+                            super::account_switch::account_switcher(
+                                scope,
+                                context.clone(),
+                                super::account_switch::AccountListMode::Switch,
+                            ),
+                            manage,
                         ],
-                    ),
-                ],
-            );
-            let busy = context.account_busy;
-            let ready = scope.bond(move || has_session && !busy.get());
-            let logout = {
-                let context = context.clone();
-                let status = ui.session_status;
-                account_page_action(
-                    "account-page-sign-out-current",
-                    "log-out",
-                    context.translated(scope, "app.account.sign_out_current"),
-                    ready,
-                    move || super::session_commands::logout(context.clone(), status),
-                )
-            };
-            let logout_all = {
-                let context = context.clone();
-                let status = ui.session_status;
-                account_page_action(
-                    "account-page-sign-out-all",
-                    "log-out-all",
-                    context.translated(scope, "app.account.sign_out_all"),
-                    ready,
-                    move || super::session_commands::logout_all(context.clone(), status),
-                )
-            };
-            block(
-                "account-page-sections",
-                vec![
-                    block("account-page-current", vec![head, identity_rows, logout]),
-                    Box::new(
-                        internal_link()
-                            .target(Route::Settings.to_string())
-                            .class("btn btn-ghost account-page-action account-page-settings")
-                            .name(context.translated(scope, "nav.settings"))
-                            .fill((
-                                crate::components::icons::ui_icon_with_class(
-                                    "settings",
-                                    "ui-icon account-page-action-icon",
-                                ),
-                                text().content(context.translated(scope, "nav.settings")),
+                    );
+                }
+                let switch_key = "app.account.switch_accounts";
+                let switch_control = if small {
+                    account_page_action(
+                        "account-open-switch",
+                        "users",
+                        context.translated(scope, switch_key),
+                        true,
+                        move || switching.revise(|v| *v = true),
+                    )
+                } else {
+                    let ctx = context.clone();
+                    let label = context.translated(scope, switch_key);
+                    let popover = sapid::popover(format!("account-switch-{}", scope.id().slot()))
+                        .unstyled()
+                        .class("account-switch-popover")
+                        .label(label)
+                        .open(switching)
+                        .on_open_change(move |open| switching.revise(|v| *v = open))
+                        .show_close(false)
+                        .width(sapid::PopoverWidth::Px(264.0))
+                        .placement(
+                            glory::render::AnchorPlacement::new(
+                                glory::render::AnchorSide::Right,
+                                glory::render::AnchorAlign::Start,
+                            )
+                            .gap(6.0),
+                        )
+                        .trigger_content(move || {
+                            glory::ui::group().fill((
+                                crate::components::ui_icon("users"),
+                                text().content(label),
+                                crate::components::ui_icon("chevron-right"),
                             ))
-                            .on(EventKind::Activate, {
-                                let context = context.clone();
-                                move |_| context.navigate(Route::Settings)
-                            }),
-                    ),
-                    super::account_switch::account_switcher(scope, context.clone(), true.into()),
-                    block("account-page__actions", vec![logout_all]),
-                ],
+                        })
+                        .content(move || {
+                            let ctx = ctx.clone();
+                            glory::ui::widget(move |scope| {
+                                let current = reactive_distinct(identity, {
+                                    let ctx = ctx.clone();
+                                    move |scope, (principal, blob, name, _, _, _)| {
+                                        block(
+                                            "account-list-current",
+                                            vec![
+                                                account_page_avatar(
+                                                    scope,
+                                                    ctx.clone(),
+                                                    principal,
+                                                    blob,
+                                                    name.clone(),
+                                                    "account-switch-avatar",
+                                                ),
+                                                Box::new(text().class("who").content(name)),
+                                                paragraph(
+                                                    "account-list-state",
+                                                    ctx.translated(scope, "app.account.current"),
+                                                ),
+                                            ],
+                                        )
+                                    }
+                                });
+                                block(
+                                    "account-submenu-body",
+                                    vec![
+                                        current,
+                                        super::account_switch::account_switcher(
+                                            scope,
+                                            ctx.clone(),
+                                            super::account_switch::AccountListMode::Switch,
+                                        ),
+                                        account_page_action(
+                                            "account-open-manage",
+                                            "users",
+                                            ctx.translated(scope, "app.account.manage"),
+                                            true,
+                                            move || managing.revise(|v| *v = true),
+                                        ),
+                                    ],
+                                )
+                                .show_in(scope)
+                            })
+                        });
+                    block("account-switch-anchor", vec![Box::new(popover)])
+                };
+                block(
+                    "account-home",
+                    vec![
+                        current,
+                        block("account-tools-group", vec![switch_control]),
+                        block(
+                            "account-page__actions",
+                            vec![nav(
+                                context.clone(),
+                                Route::Settings,
+                                "account-page-action account-page-settings",
+                                context.translated(scope, "nav.settings"),
+                                "settings",
+                            )],
+                        ),
+                    ],
+                )
+            }
+        },
+    );
+    let invite_popup = reactive_distinct(inviting, {
+        let ctx = context.clone();
+        move |scope, open| {
+            if !open {
+                return empty();
+            }
+            let ctx = ctx.clone();
+            crate::components::dismissible_popup(
+                scope,
+                ctx.clone(),
+                crate::components::DismissiblePopupProps {
+                    overlay_class: "account-manager-layer".into(),
+                    surface_class: "account-invite-dialog".into(),
+                    aria_label: ctx.tr("settings.invite_locator.title"),
+                    on_dismiss: Rc::new(move |()| inviting.revise(|v| *v = false)),
+                    overlay_test_id: None,
+                    surface_test_id: None,
+                    overlay_style: None,
+                    surface_style: None,
+                    children: Rc::new(move |scope| {
+                        block(
+                            "account-invite-dialog-body",
+                            vec![
+                                icon_action(
+                                    "btn icon account-invite-close",
+                                    ctx.translated(scope, "common.close"),
+                                    "x",
+                                    move || inviting.revise(|v| *v = false),
+                                ),
+                                crate::views::settings::invite_locator::page(scope, ctx.clone()),
+                            ],
+                        )
+                    }),
+                },
             )
         }
     });
-    block("account-page", vec![identity])
+    let dialog = reactive_distinct(managing, move |scope, open| {
+        if !open {
+            return empty();
+        }
+        let ctx = context.clone();
+        crate::components::dismissible_popup(
+            scope,
+            context.clone(),
+            crate::components::DismissiblePopupProps {
+                overlay_class: "account-manager-layer".into(),
+                surface_class: "account-manager".into(),
+                aria_label: context.tr("app.account.manage"),
+                on_dismiss: Rc::new(move |_| managing.revise(|v| *v = false)),
+                overlay_test_id: None,
+                surface_test_id: Some("account-manager-dialog".into()),
+                overlay_style: None,
+                surface_style: None,
+                children: Rc::new(move |scope| {
+                    let active = reactive_distinct(identity, {
+                        let ctx = ctx.clone();
+                        move |scope, (principal, blob, name, _, _, _)| {
+                            block(
+                                "account-list-current",
+                                vec![
+                                    account_page_avatar(
+                                        scope,
+                                        ctx.clone(),
+                                        principal,
+                                        blob,
+                                        name.clone(),
+                                        "account-switch-avatar",
+                                    ),
+                                    Box::new(text().class("who").content(name)),
+                                    paragraph(
+                                        "account-list-state",
+                                        ctx.translated(scope, "app.account.current"),
+                                    ),
+                                ],
+                            )
+                        }
+                    });
+                    block(
+                        "account-manager-body",
+                        vec![
+                            block(
+                                "account-manager-head",
+                                vec![
+                                    heading(
+                                        2,
+                                        "account-list-title",
+                                        ctx.translated(scope, "app.account.manage"),
+                                    ),
+                                    icon_action(
+                                        "btn icon account-manager-close",
+                                        ctx.translated(scope, "common.close"),
+                                        "x",
+                                        move || managing.revise(|v| *v = false),
+                                    ),
+                                ],
+                            ),
+                            active,
+                            super::account_switch::account_switcher(
+                                scope,
+                                ctx.clone(),
+                                super::account_switch::AccountListMode::Manage,
+                            ),
+                        ],
+                    )
+                }),
+            },
+        )
+    });
+    block("account-page", vec![home, dialog, invite_popup])
 }
 
 #[cfg(test)]
@@ -1524,46 +1575,7 @@ mod tests {
     }
 
     #[test]
-    fn account_identity_keeps_short_display_and_complete_accessible_description() {
-        use glory::render::Props;
-
-        use super::*;
-
-        let app = glory::App::memory();
-        let full = "ak:device:01964137-0000-7000-8000-0000000000a1";
-        let shortened = short_protocol_id(full);
-        assert_ne!(shortened, full);
-        app.mount(account_page_identity(
-            app.scope(),
-            "mono",
-            shortened.clone(),
-            full,
-            "account-device",
-        ))
-        .unwrap();
-        let tree = app.tree();
-        let mut pending = tree.roots().to_vec();
-        let mut displayed = None;
-        let mut description = None;
-        while let Some(id) = pending.pop() {
-            let node = tree.node(id).unwrap();
-            let view = node.descriptor.view();
-            if let Props::Text(value) = &view.props {
-                if value.content == shortened {
-                    displayed = view.semantics.as_ref().and_then(|s| s.described_by.clone());
-                }
-                if value.content == full {
-                    description = view.semantics.as_ref().and_then(|s| s.id.clone());
-                }
-            }
-            pending.extend(node.children.iter().copied());
-        }
-        assert!(description.is_some());
-        assert_eq!(displayed, description);
-    }
-
-    #[test]
-    fn account_page_shows_identity_rows_and_links_to_settings() {
+    fn account_page_marks_current_account_and_links_to_settings() {
         use super::*;
         fn class_nodes(app: &glory::App, class: &str) -> Vec<glory::render::NodeId> {
             let tree = app.tree();
@@ -1606,11 +1618,9 @@ mod tests {
         app.mount(account_page(app.scope(), context.clone(), ui))
             .unwrap();
         assert_eq!(class_nodes(&app, "account-page__avatar").len(), 1);
-        let rows = class_nodes(&app, "account-page__row");
-        assert_eq!(rows.len(), 4);
-        for row in rows {
-            assert_eq!(app.tree().node(row).unwrap().children.iter().count(), 2);
-        }
+        assert!(class_nodes(&app, "account-current-mark").is_empty());
+        assert!(class_nodes(&app, "account-page-sign-out-current").is_empty());
+        assert_eq!(class_nodes(&app, "account-page-invite").len(), 1);
         let settings = class_nodes(&app, "account-page-settings")[0];
         app.dispatch(settings, glory::render::Event::Activate)
             .unwrap();

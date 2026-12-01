@@ -112,6 +112,7 @@ pub(super) fn route_label_key(route: &Route) -> &'static str {
             "new-space" => "route.setup_new_space",
             _ => "route.setup",
         },
+        Route::AccountInviteLocator => "settings.invite_locator.title",
         Route::Account => "route.account",
         Route::Settings => "route.settings",
         Route::SettingsSection { section, .. } => {

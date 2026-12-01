@@ -310,7 +310,14 @@ impl AccountSessionRoot {
     }
 }
 
-pub fn account_switcher(scope: &Scope, context: Rc<InksonContext>, enabled: Vary<bool>) -> View {
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum AccountListMode { Login, Switch, Manage }
+
+pub fn account_switcher(
+    scope: &Scope,
+    context: Rc<InksonContext>,
+    mode: AccountListMode,
+) -> View {
     let root = AccountSessionRoot::from_context(context.clone());
     let source = scope.bond({
         let context = context.clone();
@@ -335,10 +342,7 @@ pub fn account_switcher(scope: &Scope, context: Rc<InksonContext>, enabled: Vary
             }
         };
         let busy = root.busy;
-        let ready = scope.bond({
-            let enabled = enabled.clone();
-            move || enabled.get() && !busy.get()
-        });
+        let ready = scope.bond(move || !busy.get());
         let active = context
             .active_account
             .get_untracked()
@@ -374,7 +378,7 @@ pub fn account_switcher(scope: &Scope, context: Rc<InksonContext>, enabled: Vary
                 .content(handle);
             let did_text = glory::ui::text()
                 .class("account-switch-did mono")
-                .content(did);
+                .content(crate::display_id::short_protocol_id(&did));
             let selecting = root.clone();
             let selected_context = context.clone();
             let id = profile.account.profile_id;
@@ -413,29 +417,41 @@ pub fn account_switcher(scope: &Scope, context: Rc<InksonContext>, enabled: Vary
             Some(error) => crate::presentation::widgets::paragraph("error", error),
             None => empty(),
         });
+        if mode == AccountListMode::Switch {
+            return stack("account-picker", vec![accounts, errors]);
+        }
+        let mut actions = vec![super::session_shell::account_page_action(
+            "account-picker__add",
+            "user-plus",
+            context.translated(scope, "app.account.add"),
+            ready,
+            move || {
+                let context = add_context.clone();
+                let failure = context.clone();
+                if let Err(error) = adding
+                    .clone()
+                    .start_add_account(move |result| finish_switch(context, result, Route::Login))
+                {
+                    failure
+                        .account_error
+                        .revise(|value| *value = Some(error.to_string()));
+                }
+            },
+        )];
+        if mode == AccountListMode::Manage {
+            let logout_context = context.clone();
+            let token = context.token;
+            actions.push(super::session_shell::account_page_action(
+                "account-page-sign-out-all",
+                "log-out-all",
+                context.translated(scope, "app.account.sign_out_all"),
+                scope.bond(move || !busy.get() && !token.get().is_empty()),
+                move || super::session_commands::logout_all(logout_context.clone()),
+            ));
+        }
         stack(
             "account-picker",
-            vec![
-                accounts,
-                super::session_shell::account_page_action(
-                    "account-picker__add",
-                    "user-plus",
-                    context.translated(scope, "app.account.add"),
-                    ready,
-                    move || {
-                        let context = add_context.clone();
-                        let failure = context.clone();
-                        if let Err(error) = adding.clone().start_add_account(move |result| {
-                            finish_switch(context, result, Route::Login)
-                        }) {
-                            failure
-                                .account_error
-                                .revise(|value| *value = Some(error.to_string()));
-                        }
-                    },
-                ),
-                errors,
-            ],
+            vec![accounts, stack("account-session-actions", actions), errors],
         )
     })
 }

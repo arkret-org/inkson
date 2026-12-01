@@ -1432,8 +1432,7 @@ fn contact_list_rows(
     current: &str,
     query: &str,
     selected: Cage<String>,
-    filter: Cage<String>,
-) -> View {
+) -> Vec<View> {
     let query = query.trim().to_lowercase();
     let mut items = Vec::new();
     for row in list_rows {
@@ -1534,24 +1533,26 @@ fn contact_list_rows(
                 }),
         ) as View);
     }
-    if items.is_empty() {
-        items.push(stack(
-            "contacts-filtered-state",
-            vec![
-                contact_list_text("muted", list_context.translated(scope, "search.no_results")),
-                action(
-                    scope,
-                    list_context,
-                    "contacts-clear-filter",
-                    "contacts.clear_filter",
-                    "secondary",
-                    true,
-                    move || filter.revise(String::clear),
-                ),
-            ],
-        ));
-    }
-    stack("contact-list-items", items)
+    items
+}
+
+fn filtered_contacts(scope: &Scope, list_context: Rc<InksonContext>, filter: Cage<String>) -> View {
+    stack(
+        "contacts-filtered-state",
+        vec![
+            crate::components::empty_state::symbol("search"),
+            contact_list_text("muted", list_context.translated(scope, "search.no_results")),
+            action(
+                scope,
+                list_context,
+                "contacts-clear-filter",
+                "contacts.clear_filter",
+                "secondary",
+                true,
+                move || filter.revise(String::clear),
+            ),
+        ],
+    )
 }
 
 pub fn page(scope: &Scope, context: Rc<InksonContext>, route: Route) -> View {
@@ -1794,9 +1795,23 @@ fn contacts_panel_with_header(
                 }
             }
             if rows.is_empty() && agents.is_empty() {
+                if !advanced && detail_side {
+                    return stack(
+                        "contacts-first-use-detail",
+                        vec![
+                            crate::components::empty_state::symbol("users"),
+                            heading(2, "", ctx.translated(scope, "contacts.first_title")),
+                            paragraph("muted", ctx.translated(scope, "contacts.first_hint")),
+                            action(scope, ctx.clone(), "contacts-detail-add-button",
+                                "contacts.empty_add", "primary", true,
+                                move || modal.revise(|value| *value = true)),
+                        ],
+                    );
+                }
                 let empty_state = stack(
                     "members-empty contacts-empty-state",
                     vec![
+                        crate::components::empty_state::symbol("users"),
                         paragraph(
                             "members-empty-title",
                             ctx.translated(scope, "contacts.empty_title"),
@@ -1897,32 +1912,25 @@ fn contacts_panel_with_header(
                         &current,
                         &query,
                         selected,
-                        filter,
                     );
-                    if outgoing.is_empty() {
-                        return ordinary;
+                    let requests = contact_list_rows(
+                        scope, list_context.clone(), &outgoing, &[], &current, &query, selected,
+                    );
+                    if requests.is_empty() && ordinary.is_empty() {
+                        return filtered_contacts(scope, list_context.clone(), filter);
                     }
-                    stack(
-                        "contact-list-groups",
-                        vec![
-                            heading(
-                                3,
-                                "notice-heading",
-                                list_context.translated(scope, "contacts.state.pending_outgoing"),
-                            ),
-                            contact_list_rows(
-                                scope,
-                                list_context.clone(),
-                                &outgoing,
-                                &[],
-                                &current,
-                                &query,
-                                selected,
-                                filter,
-                            ),
-                            if regular_empty { empty() } else { ordinary },
-                        ],
-                    )
+                    if requests.is_empty() {
+                        return stack("contact-list-items", ordinary);
+                    }
+                    let mut groups = vec![
+                        heading(3, "notice-heading",
+                            list_context.translated(scope, "contacts.state.pending_outgoing")),
+                        stack("contact-list-items", requests),
+                    ];
+                    if !ordinary.is_empty() {
+                        groups.push(stack("contact-list-items", ordinary));
+                    }
+                    stack("contact-list-groups", groups)
                 },
             );
             if !detail_side {
@@ -2186,7 +2194,7 @@ mod feedback_tests {
                 controller_principal_id: "controller".into(),
             },
         };
-        app.mount(contact_list_rows(
+        app.mount(stack("contact-list-items", contact_list_rows(
             app.scope(),
             context.clone(),
             &[],
@@ -2194,8 +2202,7 @@ mod feedback_tests {
             "",
             "",
             selected,
-            app.scope().cage(String::new()),
-        ))
+        )))
         .unwrap();
         app.flush().unwrap();
         let tree = app.tree();

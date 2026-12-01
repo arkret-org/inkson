@@ -10,7 +10,7 @@ fn saved_account_cards_exclude_current_and_target_the_other_exact_station() {
         .mount(account_switcher(
             f.dom.scope(),
             f.root.context.clone(),
-            true.into(),
+            AccountListMode::Login,
         ))
         .unwrap();
     let tree = f.dom.tree();

@@ -114,6 +114,14 @@
   flex-wrap: wrap;
 }
 
+.workspace-shell .contacts-detail-pane:has(.contacts-first-use-detail) {
+  display: grid;
+  place-items: center;
+  align-content: center;
+}
+@media (min-width: 861px) {
+  .contacts-list-pane .contacts-empty-add-button { display: none; }
+}
 .contact-status-hidden { display: none; }
 .contacts-list-pane .contacts-empty-state, .contacts-filtered-state, .contact-status .contacts-empty-state {
   display: grid;

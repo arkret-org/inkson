@@ -1,5 +1,5 @@
 import { expect, test, type Locator } from "@playwright/test";
-import { byClass, registerStrandsBeforeEach, gotoAndDismissRecovery, dismissBlockingRecoveryModal } from "./strandsHarness";
+import { byClass, openSettings, registerStrandsBeforeEach, gotoAndDismissRecovery, dismissBlockingRecoveryModal } from "./strandsHarness";
 
 registerStrandsBeforeEach({ emptyBoard: true });
 test.use({ screenshot: "only-on-failure" });
@@ -39,7 +39,7 @@ test("short desktop windows keep the rail tools and account fully visible", asyn
   for (const height of [720, 460, 400, 320]) {
     await page.setViewportSize({ width: 1100, height });
     await expect(page.locator(".rail-notifications, .notifications-drawer-layer, a[href='/notifications']")).toHaveCount(0);
-    for (const control of ["command-palette-trigger", "rail-shortcuts", "rail-settings", "rail-account"]) {
+    for (const control of ["command-palette-trigger", "rail-shortcuts", "rail-account"]) {
       const target = byClass(rail, control);
       await expect(target).toBeInViewport({ ratio: 1 });
       const box = (await target.boundingBox())!;
@@ -54,7 +54,17 @@ test("short desktop windows keep the rail tools and account fully visible", asyn
   expect(await account.boundingBox()).toEqual(before);
   await expect(account.locator(".dot-online")).toBeInViewport({ ratio: 1 });
   await account.click({ position: { x: 40, y: 40 } });
+  const menu = page.locator(".account-menu");
+  await expect(menu).toBeVisible();
+  await expect(page).toHaveURL(/\/settings\/theme$/);
+  const panel = (await menu.boundingBox())!;
+  expect(panel.y).toBeGreaterThanOrEqual(0);
+  expect(panel.y + panel.height).toBeLessThanOrEqual(320);
+  await page.setViewportSize({ width: 390, height: 844 });
   await expect(page).toHaveURL(/\/account$/);
+  await expect(menu).toBeHidden();
+  await byClass(page, "account-page-back").click();
+  await expect(page).toHaveURL(/\/settings\/theme$/);
 });
 
 for (const viewport of [{ width: 1440, height: 960 }, { width: 390, height: 844 }, { width: 320, height: 568 }, { width: 844, height: 390 }]) {
@@ -69,21 +79,21 @@ for (const viewport of [{ width: 1440, height: 960 }, { width: 390, height: 844 
     await gotoAndDismissRecovery(page, "/settings/theme");
     const rail = byClass(page, "navigation-rail");
     await expect(rail).toBeVisible();
-    await expect(rail.locator("a.rail-link")).toHaveCount(7);
+    await expect(rail.locator("a.rail-link")).toHaveCount(5);
     await expect(byClass(page, "server-switch-button")).toHaveCount(0);
     await expect(byClass(page, "sidebar-collapse-toggle")).toHaveCount(0);
     await expect(page.locator(".topbar .rail-account")).toHaveCount(0);
     const logo = byClass(page, "rail-logo");
     if (mobile) {
       await expect(byClass(rail, "rail-brand")).toBeHidden();
-      await expect(rail.locator("a.rail-link:visible")).toHaveCount(5);
+      await expect(rail.locator("a.rail-link:visible")).toHaveCount(4);
       await expect(byClass(page, "rail-settings")).toBeHidden();
     } else {
       await expect(logo).toBeVisible();
       await expect.poll(() => logo.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
     }
     await page.screenshot({ animations: "disabled", path: test.info().outputPath(`settings-${viewport.width}.png`) });
-    const settings = byClass(page, "rail-settings");
+    const shortcuts = byClass(rail, "rail-shortcuts");
     const avatar = rail.locator(".rail-account");
     const avatarBox = (await avatar.boundingBox())!;
     if (mobile) {
@@ -115,31 +125,31 @@ for (const viewport of [{ width: 1440, height: 960 }, { width: 390, height: 844 
         previousRight = box.x + box.width;
       }
     } else {
-      const settingsBox = (await settings.boundingBox())!;
-      expect(settingsBox.y).toBeGreaterThan(viewport.height - 150);
-      expect(avatarBox.y).toBeGreaterThan(settingsBox.y);
+      const shortcutsBox = (await shortcuts.boundingBox())!;
+      expect(shortcutsBox.y).toBeGreaterThan(viewport.height - 150);
+      expect(avatarBox.y).toBeGreaterThan(shortcutsBox.y);
     }
     await avatar.click();
     const account = byClass(page, "account-page");
     const accountSettings = byClass(account, "account-page-settings");
-    await expect(page).toHaveURL(/\/account$/);
-    await expect(avatar).toHaveAttribute("aria-current", "page");
+    if (mobile) {
+      await expect(page).toHaveURL(/\/account$/);
+      await expect(avatar).toHaveAttribute("aria-current", "page");
+    } else {
+      await expect(page).toHaveURL(/\/settings\/theme$/);
+      await expect(avatar).toHaveAttribute("aria-expanded", "true");
+    }
     await expect(account).toBeVisible();
     const accountBox = (await account.boundingBox())!;
     expect(accountBox.x).toBeGreaterThanOrEqual(0);
     expect(accountBox.x + accountBox.width).toBeLessThanOrEqual(viewport.width);
     await page.screenshot({ animations: "disabled", path: test.info().outputPath(`account-${viewport.width}.png`) });
-    await page.goBack();
+    if (mobile) await byClass(page, "account-page-back").click();
+    else await page.keyboard.press("Escape");
     await expect(page).toHaveURL(/\/settings\/theme$/);
     await expect(account).toHaveCount(0);
     await avatar.click();
-    if (mobile) {
-      await expect(accountSettings).toBeVisible();
-      await accountSettings.click();
-    } else {
-      await expect(accountSettings).toBeHidden();
-      await settings.click();
-    }
+    await accountSettings.click();
     await expect(page).toHaveURL(/\/settings$/);
     await expect(byClass(page, "settings-shell")).toBeVisible();
     await expect(byClass(page, "settings-nav-item-agents")).toHaveCount(0);
@@ -241,10 +251,10 @@ for (const viewport of [{ width: 1440, height: 960 }, { width: 390, height: 844 
     } else {
       await page.setViewportSize({ width: 1024, height: 768 });
       await expect(logo).toBeVisible();
-      await expect(settings).toBeVisible();
+      await expect(shortcuts).toBeVisible();
       await page.setViewportSize(viewport);
       await expect(logo).toBeHidden();
-      await expect(settings).toBeHidden();
+      await expect(shortcuts).toBeHidden();
       await gotoAndDismissRecovery(page, "/settings");
       await expectInstantList(activeList);
       await expect(backToAccount).toBeInViewport();
@@ -295,7 +305,7 @@ test("split panes retain bounded widths independently across pages and reloads",
   await expectWidth(200);
   await divider.press("ArrowRight");
   await expectWidth(208);
-  await page.locator(".rail-settings").click();
+  await openSettings(page);
   await expectWidth(344);
   await page.reload();
   await dismissBlockingRecoveryModal(page);
@@ -337,7 +347,7 @@ test("split panes retain bounded widths independently across pages and reloads",
   await expectWidth(390);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 1280, height: 850 });
-  await page.locator(".rail-settings").click();
+  await openSettings(page);
   await expectWidth(344);
   await expect(pane).toHaveCSS("transition-duration", "0s");
 });

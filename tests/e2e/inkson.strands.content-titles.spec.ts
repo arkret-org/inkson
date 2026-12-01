@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { byClass, gotoAndDismissRecovery, openKanban, registerStrandsBeforeEach, selectRealmChat, submittedEvent } from './strandsHarness';
+import { byClass, gotoAndDismissRecovery, openKanban, openSettings, registerStrandsBeforeEach, selectRealmChat, submittedEvent } from './strandsHarness';
 
 test.describe('Realm content navigation', () => {
   registerStrandsBeforeEach();
@@ -74,7 +74,7 @@ test.describe('Metadata-free default discussion', () => {
     await byClass(page, 'navigation-order-default').click();
     await expect(page.locator('.realm-chat-management .realm-order-name')).toHaveText('Discussion');
 
-    await page.locator('.rail-settings').click();
+    await openSettings(page);
     await page.locator('.settings-nav-list a[href="/settings/theme"]').click();
     await byClass(page, 'settings-language-choice').filter({ hasText: '中文' }).click();
     await page.locator('.rail-realms').click();

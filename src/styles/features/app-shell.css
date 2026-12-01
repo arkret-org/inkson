@@ -176,17 +176,6 @@
   gap: 16px;
 }
 
-.realm-body > .timeline.kanban-panel {
-  display: flex;
-  flex-direction: column;
-  min-height: 100%;
-  overflow: hidden;
-  gap: 10px;
-  background: var(--bg);
-}
-
-
-
 .shell.app > .recovery-setup-banner {
   position: fixed;
   top: calc(var(--topbar-h, 56px) + 12px);

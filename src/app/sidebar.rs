@@ -770,31 +770,7 @@ pub(super) fn sidebar(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
             "bot",
             "agents",
         ),
-        (Route::Settings, "nav.settings", "settings", "settings"),
     ] {
-        if section == "settings" {
-            let primary = std::mem::take(&mut links);
-            links.push(block("rail-primary", primary));
-            let shortcuts = ui.shortcut_open;
-            let label = context.translated(scope, "shortcuts.title");
-            links.push(block(
-                "rail-tools",
-                vec![
-                    super::command_palette::search_trigger(scope, &context, ui.clone()),
-                    Box::new(
-                        sapid::button()
-                            .unstyled()
-                            .class("rail-link rail-shortcuts")
-                            .name(label)
-                            .fill((
-                                crate::components::icons::rail_icon("keyboard"),
-                                text().class("rail-label").content(label),
-                            ))
-                            .on_press(move || shortcuts.revise(|value| *value = !*value)),
-                    ),
-                ],
-            ));
-        }
         let route = context.route;
         let class = scope.bond(move || {
             let route = route.get();
@@ -803,10 +779,7 @@ pub(super) fn sidebar(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
                 "private-chats" => workspace_list_kind(&route) == Some(true),
                 "contacts" => matches!(route, Route::Contacts | Route::ContactsManage),
                 "realms" => workspace_list_kind(&route) == Some(false),
-                _ => {
-                    !is_agents_route(&route)
-                        && (route.settings_section().is_some() || matches!(route, Route::Settings))
-                }
+                _ => false,
             };
             format!(
                 "rail-link rail-{section}{}",
@@ -835,17 +808,7 @@ pub(super) fn sidebar(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
         let rail_context = context.clone();
         let realm_query = ui.realm_query;
         let name = context.translated(scope, label);
-        let settings_context = context.clone();
-        let badge = scope.bond(move || {
-            inbox.get().badge(
-                section,
-                if section == "settings" {
-                    crate::navigation_notifications::settings_actions(&settings_context).len()
-                } else {
-                    0
-                },
-            )
-        });
+        let badge = scope.bond(move || inbox.get().badge(section, 0));
         let accessible_context = context.clone();
         let accessible = scope.bond(move || {
             let model = inbox.get();
@@ -930,9 +893,30 @@ pub(super) fn sidebar(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
                 }),
         ) as View);
     }
+    let mut links = vec![block("rail-primary", links)];
+    let shortcuts = ui.shortcut_open;
+    let label = context.translated(scope, "shortcuts.title");
+    links.push(block(
+        "rail-tools",
+        vec![
+            super::command_palette::search_trigger(scope, &context, ui.clone()),
+            Box::new(
+                sapid::button()
+                    .unstyled()
+                    .class("rail-link rail-shortcuts")
+                    .name(label)
+                    .fill((
+                        crate::components::icons::rail_icon("keyboard"),
+                        text().class("rail-label").content(label),
+                    ))
+                    .on_press(move || shortcuts.revise(|value| *value = !*value)),
+            ),
+        ],
+    ));
     links.push(super::session_shell::account_rail_link(
-        scope,
         context.clone(),
+        ui,
+        inbox,
     ));
     Box::new(
         view()
@@ -1645,9 +1629,9 @@ fn realm_rows(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> 
         }
         if rows.is_empty() {
             rows.push(block(
-                "sidebar-nav-item is-dim",
+                "collection-list-empty",
                 vec![
-                    crate::components::ui_icon("folder"),
+                    crate::components::ui_icon(if tree_empty { "folder" } else { "search" }),
                     plain(context.translated(
                         scope,
                         if tree_empty {

@@ -95,6 +95,110 @@ test("Realm header switches Boards and Chats with icons and no action buttons", 
   expect((await page.pageErrors()).map(error => error.message)).toEqual([]);
 });
 
+for (const width of [1440, 390]) {
+  test(`board header searches cards and messages at ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 800 });
+    await openKanban(page);
+    const header = page.locator(".realm-header:visible");
+    const field = header.locator(".realm-search-field");
+    const input = inputByClass(header, "realm-search-input");
+    const results = page.getByRole("dialog", { name: "Search results" });
+    const rows = results.locator(".realm-search-result");
+    await expect(input).toBeInViewport({ ratio: 1 });
+    await expect(results).toBeHidden();
+    const frame = (await header.boundingBox())!;
+    const box = (await field.boundingBox())!;
+    expect(Math.abs(frame.x + frame.width / 2 - box.x - box.width / 2)).toBeLessThanOrEqual(2);
+
+    await input.fill("  BETA legal ");
+    await expect(input).toBeFocused();
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText("Legal review for public beta");
+    const location = await rows.first().locator(".realm-search-result-location").innerText();
+    expect(location).toContain(" / ");
+    await input.fill(location.split(" / ").at(-1)!);
+    await expect(rows.filter({ hasText: "Legal review for public beta" })).toBeVisible();
+    const popup = (await results.boundingBox())!;
+    expect(popup.y).toBeGreaterThanOrEqual(box.y + box.height - 1);
+    expect(Math.abs(popup.width - box.width)).toBeLessThanOrEqual(2);
+    expect(popup.x).toBeGreaterThanOrEqual(0);
+    expect(popup.x + popup.width).toBeLessThanOrEqual(width + 1);
+    await input.fill("   ");
+    await expect(results).toBeHidden();
+    await input.fill("legal review");
+    await expect(rows.first()).toBeVisible();
+    await header.locator(".topbar-context-title").click();
+    await expect(results).toBeHidden();
+    await input.fill("not-a-realm-result-7285");
+    await expect(results).toContainText("No matches found");
+
+    const message = "Alice sent a message in Demo Realm";
+    await input.fill(message);
+    await expect(rows.first()).toContainText(message);
+    await results.getByRole("button", { name: "Search messages across Realms" }).click();
+    await expect(rows.first()).toContainText(message);
+    await results.getByRole("button", { name: "Back to this Realm" }).click();
+    await expect(input).toHaveValue(message);
+    await page.keyboard.press("Escape");
+    await expect(results).toBeHidden();
+
+    await input.click();
+    await expect(rows.first()).toContainText(message);
+    await input.fill("Secondary board card");
+    const other = rows.filter({ hasText: "Secondary board card" });
+    await expect(other).toContainText("Secondary planning board / ");
+    await page.screenshot({ path: testInfo.outputPath(`realm-search-${width}.png`) });
+    if (width === 390) await other.click();
+    else await input.press("Enter");
+    await expect(results).toBeHidden();
+    await expect(page.locator(".card-detail-modal")).toContainText("Secondary board card");
+    await page.locator(".card-detail-close-button").click();
+    await expect(page.locator(".kanban-board-grid")).toContainText("Secondary board card");
+    await input.fill("legal review");
+    await rows.filter({ hasText: "Legal review for public beta" }).click();
+    await expect(page.locator(".card-detail-modal")).toContainText("Legal review for public beta");
+    await page.locator(".card-detail-close-button").click();
+    await input.fill("Operations");
+    await rows.getByText("Operations", { exact: true }).click();
+    await expect(page).toHaveURL(/\/chat\/[^/]+\/ak(?:%3A|:)strand/);
+    await input.fill("Secondary planning board");
+    await rows.filter({ has: page.locator(".realm-search-result-location", { hasText: /^Board$/ }) }).click();
+    await expect(page.locator(".kanban-board-grid")).toContainText("Secondary board card");
+    if (width === 1440) {
+      await page.getByRole("link", { name: "Launch Realm", exact: true }).click();
+      await expect(input).toHaveValue("");
+      for (const query of ["Secondary board card", message]) {
+        await input.fill(query);
+        await expect(results).toContainText("No matches found");
+        await expect(rows).toHaveCount(0);
+      }
+    }
+    expect((await page.pageErrors()).map(error => error.message)).toEqual([]);
+  });
+}
+
+test("horizontal board scrolling stays at the bottom of the workspace", async ({ page }) => {
+  await openKanban(page);
+  const grid = page.locator(".kanban-board-grid");
+  await expect(grid.locator(".board-card").first()).toBeVisible();
+  for (const width of [1144, 390]) {
+    for (const height of [748, 200]) {
+      await page.setViewportSize({ width, height });
+      await expect.poll(() => grid.evaluate(node =>
+        Math.abs(node.getBoundingClientRect().bottom - node.closest(".workspace")!.getBoundingClientRect().bottom),
+      )).toBeLessThanOrEqual(1);
+      expect(await grid.evaluate(node => {
+        node.scrollLeft = node.scrollWidth;
+        return node.scrollLeft;
+      })).toBeGreaterThan(0);
+      const columns = grid.locator(".board-column");
+      await expect.poll(() => columns.evaluateAll(nodes => nodes.some(column =>
+        column.scrollHeight > column.clientHeight + 1,
+      ))).toBe(height === 200);
+    }
+  }
+});
+
 test("a board without archives keeps its toolbar and columns in place when adding a list", async ({ page }) => {
   await openKanban(page);
   await expect(page.locator(".kanban-maintenance")).toHaveCount(0);
@@ -387,9 +491,11 @@ test("fresh Sidecar rejection preserves its bound draft without publishing to th
 });
 
 test("kanban hides list creation until a board exists", async ({ page }) => {
+  let boardAccepted = false;
   await page.route(
     (url) => /^\/_arkret\/self\/realms\/[^/]+\/spaces$/.test(url.pathname),
     async (route) => {
+      if (boardAccepted) return route.fallback();
       const realmId = decodeURIComponent(
         new URL(route.request().url()).pathname.split("/")[4],
       );
@@ -405,6 +511,7 @@ test("kanban hides list creation until a board exists", async ({ page }) => {
   await page.route(
     (url) => /^\/_arkret\/self\/realms\/[^/]+\/strands$/.test(url.pathname),
     async (route) => {
+      if (boardAccepted) return route.fallback();
       const realmId = decodeURIComponent(
         new URL(route.request().url()).pathname.split("/")[4],
       );
@@ -428,7 +535,7 @@ test("kanban hides list creation until a board exists", async ({ page }) => {
   await expect(byClass(page, "add-column-button")).toHaveCount(0);
   await expect(page.locator(".board-toolbar-add-list")).toHaveCount(0);
   await expect(byClass(page, "view-renderer-switcher")).toHaveCount(0);
-  await expect(byClass(page, "board-space-selector")).not.toContainText(
+  await expect(page.getByRole("button", { name: "Switch board or chat" })).not.toContainText(
     "BOARD",
   );
 
@@ -467,9 +574,12 @@ test("kanban hides list creation until a board exists", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Retry creation" })).toHaveCount(0);
   expect(new URL(page.url()).pathname).not.toContain("/board/");
 
+  boardAccepted = true;
   acceptBoardCreate?.();
   await expect(page).toHaveURL(/\/board\/ak:space:[^/]+$/);
-  await expect(byClass(page, "board-space-selector")).toContainText("Design board");
+  await expect(page.getByRole("button", { name: "Switch board or chat" })).toContainText("Design board");
+  await expect(page.locator(".board-first-list")).toContainText("No lists yet");
+  await expect(page.locator(".kanban-board-grid")).toHaveCSS("flex-direction", "column");
   const addList = page.locator(".board-toolbar-add-list .sapid-popover-trigger");
   if (await addList.getAttribute("aria-expanded") !== "true") await addList.click();
   await inputByClass(page, "new-column-input").fill("Planning");

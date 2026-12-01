@@ -37,6 +37,7 @@ pub enum Route {
         section: String,
     },
     Account,
+    AccountInviteLocator,
     Settings,
 
     /// G3.Y1 — device management (list + revoke). Static segment so
@@ -224,6 +225,7 @@ impl std::fmt::Display for Route {
                 format!("/setup/{section}", section = encode_segment(section)),
                 vec![],
             ),
+            Self::AccountInviteLocator => ("/account/invite-locator".to_owned(), vec![]),
             Self::Account => ("/account".to_owned(), vec![]),
             Self::Settings => ("/settings".to_owned(), vec![]),
             Self::SettingsDevices => ("/settings/devices".to_owned(), vec![]),
@@ -417,6 +419,7 @@ impl std::str::FromStr for Route {
             ["directory"] => Ok(Self::Directory),
             ["contacts"] => Ok(Self::Contacts),
             ["setup"] => Ok(Self::Setup),
+            ["account", "invite-locator"] => Ok(Self::AccountInviteLocator),
             ["account"] => Ok(Self::Account),
             ["settings"] => Ok(Self::Settings),
             ["audit"] => Ok(Self::Audit),
@@ -457,7 +460,7 @@ impl Route {
             Route::Contacts | Route::ContactsManage => AppView::Contacts,
             Route::Directory => AppView::Directory,
             Route::Setup | Route::SetupSection { .. } => AppView::Setup,
-            Route::Account => AppView::Account,
+            Route::Account | Route::AccountInviteLocator => AppView::Account,
             Route::Settings
             | Route::SettingsSection { .. }
             | Route::NotificationsSettings

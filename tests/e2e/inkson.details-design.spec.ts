@@ -280,6 +280,8 @@ test('group calls select participants in the conversation before dialing', async
     await page.locator(`.chat-call-${mode}-button`).click();
     await expect(page).toHaveURL(chat);
     await expect(picker).toContainText(mode === 'voice' ? 'Voice call' : 'Video call');
+    await expect(page.getByRole('dialog', { name: mode === 'voice' ? 'Voice call' : 'Video call' })).toBeVisible();
+    expect((await picker.boundingBox())!.width).toBeLessThanOrEqual(400);
     const choice = picker.getByRole('checkbox').first();
     const start = picker.locator('.chat-call-start');
     await expect(start).toBeDisabled();

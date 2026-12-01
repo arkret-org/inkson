@@ -223,6 +223,13 @@ pub(super) fn list(
         let ctx = context.clone();
         move || NavigationNotifications::current(&ctx).chats
     });
+    let has_chats = ui.has_private_chats;
+    scope.effect(move || {
+        let available = !index.get().is_empty() || !inbox.get().is_empty();
+        if has_chats.get_untracked() != available {
+            has_chats.revise(|v| *v = available);
+        }
+    });
     let unread_only = scope.cage(false);
     scope.effect({
         let context = context.clone();
@@ -358,7 +365,7 @@ pub(super) fn list(
                 }
             }
             if items.is_empty() {
-                items.push(paragraph(
+                let mut hint = vec![crate::components::ui_icon(if query.is_empty() { "message" } else { "search" }), paragraph(
                     "muted private-chats-empty",
                     context.translated(
                         scope,
@@ -368,7 +375,12 @@ pub(super) fn list(
                             "direct.no_matches"
                         },
                     ),
-                ));
+                )];
+                if query.is_empty() {
+                    hint.push(super::super::session_shell::nav(context.clone(), Route::NewPrivateChat,
+                        "direct-empty-mobile-action", context.translated(scope,"direct.start_chat"), ""));
+                }
+                items.push(block("direct-list-empty",hint));
             }
             block("contact-sidebar-list private-chat-list", items)
         },

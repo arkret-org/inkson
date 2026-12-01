@@ -347,32 +347,8 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>) -> View {
     let upload_status = controller.avatar_upload_status;
     let cache_status = controller.avatar_cache_status;
     let identity = identity_grid(scope, context.clone());
-    let invite_state = controller.clone();
-    let invite_context = context.clone();
-    let locator = controller.invite_locator;
-    let invite = reactive(locator, move |scope, state| {
-        let context = invite_context.clone();
-        let issue = invite_state.clone();
-        let revoke = invite_state.clone();
-        let url = if state.token.is_empty() {
-            String::new()
-        } else {
-            build_invite_locator_url(&context.base_url.get(), &state.token)
-        };
-        invite_locator_card(
-            scope,
-            context.clone(),
-            InviteLocatorCardProps {
-                has_session: !context.token.get().is_empty(),
-                url,
-                status: state.status,
-                busy: state.busy,
-                has_locator: !state.id.is_empty(),
-                onrefresh: Rc::new(move |()| issue.clone().change_invite_locator(false)),
-                onrevoke: Rc::new(move |()| revoke.clone().change_invite_locator(true)),
-            },
-        )
-    });
+    let session = session_panel(scope, context.clone());
+    let invite = invite_locator::panel(context.clone(), controller.clone());
 
     stack(
         "settings-card-grid",
@@ -477,6 +453,47 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>) -> View {
                 ],
             ),
             invite,
+            session,
+        ],
+    )
+}
+
+fn session_panel(scope: &Scope, context: Rc<InksonContext>) -> View {
+    let busy = context.account_busy;
+    let token = context.token;
+    let enabled = scope.bond(move || !busy.get() && !token.get().is_empty());
+    let logout = context.clone();
+    stack(
+        "event settings-card-span-2 settings-session-card",
+        vec![
+            stack(
+                "settings-session-details",
+                vec![
+                    line(
+                        "event-head",
+                        vec![plain(
+                            context.translated(scope, "settings.account.session_title"),
+                        )],
+                    ),
+                    paragraph(
+                        "muted",
+                        context.translated(scope, "settings.account.sign_out_hint"),
+                    ),
+                ],
+            ),
+            action(
+                scope,
+                context.clone(),
+                "settings-account-sign-out",
+                "app.account.sign_out_current",
+                "btn secondary",
+                enabled,
+                move || crate::app::logout(logout.clone()),
+            ),
+            reactive(context.account_error, |_, error| match error {
+                Some(error) => paragraph("error", error),
+                None => empty(),
+            }),
         ],
     )
 }
@@ -491,10 +508,11 @@ fn identity_grid(scope: &Scope, context: Rc<InksonContext>) -> View {
                 source_context.device_id.get(),
                 source_context.personal_handles.get(),
                 source_context.personal_handles_status.get(),
+                source_context.base_url.get(),
                 source_context.locale.get(),
             )
         }),
-        move |scope, (token, principal, device, handles, handle_status, _)| {
+        move |scope, (token, principal, device, handles, handle_status, server, _)| {
             let principal = principal.map(|value| value.to_string()).unwrap_or_default();
             let labels = session_identity_labels(
                 !token.trim().is_empty(),
@@ -503,130 +521,79 @@ fn identity_grid(scope: &Scope, context: Rc<InksonContext>) -> View {
                 &handles,
                 &handle_status,
             );
-            let did_copy = labels.principal.clone();
-            let device_copy = labels.device.clone();
-            let handles_full = labels.handles_title.clone();
-            let handles_context = context.clone();
-            let handles_label = context.tr("settings.account.copy_handles");
-            let handles_copy = labels.handles_title.clone();
-            let handles_button = {
-                #[cfg(target_arch = "wasm32")]
-                {
-                    let owner = scope.downgrade();
-                    crate::components::button_hint(
-                        context.clone(),
-                        "settings-account-handles-hint".into(),
-                        handles_label,
-                        handles_full,
-                        move |target| {
-                            let Some(scope) = owner.upgrade() else {
-                                return target.button(
-                                    glory::ui::button()
-                                        .name(handles_context.tr("settings.account.copy_handles"))
-                                        .enabled(false)
-                                        .fill(crate::components::ui_icon("copy")),
-                                );
-                            };
-                            target.button(identity_copy_button(
-                                &scope,
-                                handles_context.clone(),
-                                "settings-account-copy-handles",
-                                "settings.account.copy_handles",
-                                handles_copy.clone(),
-                                "feedback.copied_handles",
-                            ))
-                        },
-                    )
-                }
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    Box::new(
-                        identity_copy_button(
-                            scope,
-                            handles_context,
-                            "settings-account-copy-handles",
-                            "settings.account.copy_handles",
-                            handles_copy,
-                            "feedback.copied_handles",
-                        )
-                        .name(format!("{handles_label}: {handles_full}")),
-                    ) as View
-                }
+            let identity_row = |key: &'static str,
+                                label_key: &str,
+                                display: String,
+                                full: String,
+                                copy_key: &'static str,
+                                feedback_key: &'static str| {
+                let class = format!("settings-account-{key}");
+                let control = identity_copy_control(
+                    scope,
+                    context.clone(),
+                    key,
+                    copy_key,
+                    full,
+                    feedback_key,
+                );
+                line(
+                    "metric settings-identity-row",
+                    vec![
+                        paragraph(
+                            "settings-identity-label",
+                            context.translated(scope, label_key),
+                        ),
+                        line(
+                            "settings-identity-value",
+                            vec![
+                                Box::new(
+                                    glory::ui::text()
+                                        .class(format!("mono {class}"))
+                                        .content(display),
+                                ),
+                                control,
+                            ],
+                        ),
+                    ],
+                )
             };
             stack(
                 "metric-grid settings-account-identity-grid",
                 vec![
-                    line(
-                        "metric settings-identity-row",
-                        vec![
-                            paragraph(
-                                "settings-identity-label",
-                                context.translated(scope, "app.account.did"),
-                            ),
-                            line(
-                                "settings-identity-value",
-                                vec![
-                                    Box::new(
-                                        glory::ui::text()
-                                            .class("mono settings-account-did")
-                                            .content(labels.principal),
-                                    ),
-                                    Box::new(identity_copy_button(
-                                        scope,
-                                        context.clone(),
-                                        "settings-account-copy-did",
-                                        "settings.account.copy_did",
-                                        did_copy,
-                                        "feedback.copied_did",
-                                    )),
-                                ],
-                            ),
-                        ],
+                    identity_row(
+                        "did",
+                        "app.account.did",
+                        labels.principal.clone(),
+                        labels.principal,
+                        "settings.account.copy_did",
+                        "feedback.copied_did",
+                    ),
+                    identity_row(
+                        "handles",
+                        "settings.account.handles",
+                        labels.handles_label,
+                        labels.handles_title,
+                        "settings.account.copy_handles",
+                        "feedback.copied_handles",
+                    ),
+                    identity_row(
+                        "device",
+                        "settings.account.current_device",
+                        short_protocol_id(&labels.device),
+                        labels.device,
+                        "settings.account.copy_device_id",
+                        "feedback.copied_device_id",
                     ),
                     line(
                         "metric settings-identity-row",
                         vec![
                             paragraph(
                                 "settings-identity-label",
-                                context.translated(scope, "settings.account.handles"),
+                                context.translated(scope, "app.account.server"),
                             ),
-                            line(
-                                "settings-identity-value",
-                                vec![
-                                    Box::new(
-                                        glory::ui::text()
-                                            .class("mono settings-account-handles")
-                                            .content(labels.handles_label),
-                                    ),
-                                    handles_button,
-                                ],
-                            ),
-                        ],
-                    ),
-                    line(
-                        "metric settings-identity-row",
-                        vec![
                             paragraph(
-                                "settings-identity-label",
-                                context.translated(scope, "settings.account.current_device"),
-                            ),
-                            line(
-                                "settings-identity-value",
-                                vec![
-                                    Box::new(
-                                        glory::ui::text()
-                                            .class("mono settings-account-device")
-                                            .content(short_protocol_id(&labels.device)),
-                                    ),
-                                    Box::new(identity_copy_button(
-                                        scope,
-                                        context.clone(),
-                                        "settings-account-copy-device",
-                                        "settings.account.copy_device_id",
-                                        device_copy,
-                                        "feedback.copied_device_id",
-                                    )),
-                                ],
+                                "settings-account-server",
+                                crate::config::normalize_server_url(&server),
                             ),
                         ],
                     ),
@@ -635,6 +602,52 @@ fn identity_grid(scope: &Scope, context: Rc<InksonContext>) -> View {
         },
     )
 }
+fn identity_copy_control(
+    scope: &Scope,
+    context: Rc<InksonContext>,
+    field: &str,
+    label_key: &'static str,
+    value: String,
+    success_key: &'static str,
+) -> View {
+    let key = format!("settings-account-copy-{field}");
+    let label = context.tr(label_key);
+    #[cfg(target_arch = "wasm32")]
+    {
+        let owner = scope.downgrade();
+        crate::components::button_hint(
+            context.clone(),
+            format!("settings-account-{field}-hint"),
+            label,
+            value.clone(),
+            move |target| {
+                let Some(scope) = owner.upgrade() else {
+                    return target.button(
+                        glory::ui::button()
+                            .name(context.tr(label_key))
+                            .enabled(false),
+                    );
+                };
+                target.button(identity_copy_button(
+                    &scope,
+                    context.clone(),
+                    &key,
+                    label_key,
+                    value.clone(),
+                    success_key,
+                ))
+            },
+        )
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let name = format!("{label}: {value}");
+        Box::new(
+            identity_copy_button(scope, context, &key, label_key, value, success_key).name(name),
+        )
+    }
+}
+
 fn identity_copy_button(
     scope: &Scope,
     context: Rc<InksonContext>,

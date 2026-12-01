@@ -60,122 +60,156 @@ pub(super) fn controls(
         let Some(video) = video else {
             return widgets::empty();
         };
-        let ctx = context.clone();
-        let current_realm = realm.clone();
-        let current_strand = strand.clone();
-        let choices = scope.bond(move || {
-            ctx.state_revision.get();
-            ctx.realm_live_epoch.get();
-            if direct {
-                return direct_peer(&ctx, &current_realm, &current_strand)
-                    .into_iter()
-                    .map(|peer| (peer, String::new()))
-                    .collect::<Vec<_>>();
-            }
-            let own = ctx.active_account.get().map(|account| account.authority);
-            ctx.state_store.read(|store| {
-                crate::views::call::call_member_choices(store, &current_realm, own.as_ref())
-            })
-        });
-        let ctx = context.clone();
+        let title = if video {
+            "call.video_label"
+        } else {
+            "call.voice_label"
+        };
+        let context = context.clone();
         let realm = realm.clone();
-        let selected = scope.cage(Vec::<String>::new());
-        let body = widgets::reactive_distinct(choices, move |scope, rows| {
-            selected.revise(|peers| peers.retain(|peer| rows.iter().any(|(id, _)| id == peer)));
-            if rows.is_empty() {
-                return missing_members(scope, ctx.clone(), realm.clone(), direct);
-            }
-            let mut items = Vec::new();
-            for (peer, name) in rows {
-                if direct {
-                    selected.revise(|v| *v = vec![peer]);
-                    break;
-                }
-                let target = peer.clone();
-                items.push(Box::new(
-                    sapid::checkbox()
-                        .unstyled()
-                        .class("checkbox-row call-target-choice")
-                        .label(name)
-                        .checked(scope.bond(move || selected.get().contains(&target)))
-                        .on_checked_change(move |checked| {
-                            selected.revise(|peers| {
-                                peers.retain(|id| id != &peer);
-                                if checked {
-                                    peers.push(peer.clone());
-                                }
-                            })
-                        }),
-                ) as View);
-            }
-            let locale = ctx.locale;
-            let context = ctx.clone();
-            let realm = realm.clone();
-            let start = button(
-                scope.bond(move || {
-                    locale.get();
-                    if direct {
-                        crate::i18n::tr(if video {
-                            "chat.call.video"
-                        } else {
-                            "chat.call.voice"
-                        })
-                    } else {
-                        let count = selected.get().len();
-                        if count == 0 {
-                            crate::i18n::tr("call.choose_members")
-                        } else if count == 1 {
-                            crate::i18n::tr("call.invite_one")
-                        } else {
-                            crate::i18n::tr_args(
-                                "call.invite_count",
-                                &[("count", count.to_string())],
-                            )
+        let strand = strand.clone();
+        crate::components::dismissible_popup(
+            scope,
+            context.clone(),
+            crate::components::DismissiblePopupProps {
+                overlay_class: "chat-call-layer".into(),
+                surface_class: "discussion-modal chat-call-picker".into(),
+                aria_label: context.tr(title),
+                on_dismiss: Rc::new(move |()| picker.revise(|v| *v = None)),
+                overlay_test_id: None,
+                surface_test_id: None,
+                overlay_style: None,
+                surface_style: None,
+                children: Rc::new(move |scope| {
+                    let ctx = context.clone();
+                    let current_realm = realm.clone();
+                    let current_strand = strand.clone();
+                    let choices = scope.bond(move || {
+                        ctx.state_revision.get();
+                        ctx.realm_live_epoch.get();
+                        if direct {
+                            return direct_peer(&ctx, &current_realm, &current_strand)
+                                .into_iter()
+                                .map(|peer| (peer, String::new()))
+                                .collect::<Vec<_>>();
                         }
-                    }
+                        let own = ctx.active_account.get().map(|account| account.authority);
+                        ctx.state_store.read(|store| {
+                            crate::views::call::call_member_choices(
+                                store,
+                                &current_realm,
+                                own.as_ref(),
+                            )
+                        })
+                    });
+                    let ctx = context.clone();
+                    let realm = realm.clone();
+                    let selected = scope.cage(Vec::<String>::new());
+                    let body = widgets::reactive_distinct(choices, move |scope, rows| {
+                        selected.revise(|peers| {
+                            peers.retain(|peer| rows.iter().any(|(id, _)| id == peer))
+                        });
+                        if rows.is_empty() {
+                            return missing_members(scope, ctx.clone(), realm.clone(), direct);
+                        }
+                        let mut items = Vec::new();
+                        for (peer, name) in rows {
+                            if direct {
+                                selected.revise(|v| *v = vec![peer]);
+                                break;
+                            }
+                            let target = peer.clone();
+                            items.push(Box::new(
+                                sapid::checkbox()
+                                    .unstyled()
+                                    .class("checkbox-row call-target-choice")
+                                    .label(name)
+                                    .checked(scope.bond(move || selected.get().contains(&target)))
+                                    .on_checked_change(move |checked| {
+                                        selected.revise(|peers| {
+                                            peers.retain(|id| id != &peer);
+                                            if checked {
+                                                peers.push(peer.clone());
+                                            }
+                                        })
+                                    }),
+                            ) as View);
+                        }
+                        let locale = ctx.locale;
+                        let context = ctx.clone();
+                        let realm = realm.clone();
+                        let start = button(
+                            scope.bond(move || {
+                                locale.get();
+                                if direct {
+                                    crate::i18n::tr(if video {
+                                        "chat.call.video"
+                                    } else {
+                                        "chat.call.voice"
+                                    })
+                                } else {
+                                    let count = selected.get().len();
+                                    if count == 0 {
+                                        crate::i18n::tr("call.choose_members")
+                                    } else if count == 1 {
+                                        crate::i18n::tr("call.invite_one")
+                                    } else {
+                                        crate::i18n::tr_args(
+                                            "call.invite_count",
+                                            &[("count", count.to_string())],
+                                        )
+                                    }
+                                }
+                            }),
+                            "primary chat-call-start",
+                            scope.bond(move || !selected.get().is_empty()),
+                            move || {
+                                let peers = selected.get_untracked();
+                                let current = choices.get_untracked();
+                                if !peers.is_empty()
+                                    && peers
+                                        .iter()
+                                        .all(|id| current.iter().any(|(peer, _)| peer == id))
+                                {
+                                    picker.revise(|value| *value = None);
+                                    context.start_chat_call(realm.clone(), peers, video);
+                                }
+                            },
+                        );
+                        block(
+                            "chat-call-selection",
+                            vec![block("call-target-choices", items), start],
+                        )
+                    });
+                    block(
+                        "chat-call-content",
+                        vec![
+                            block(
+                                "chat-call-heading",
+                                vec![
+                                    crate::components::ui_icon(if video {
+                                        "video"
+                                    } else {
+                                        "phone"
+                                    }),
+                                    widgets::heading(
+                                        2,
+                                        "chat-call-title",
+                                        context.translated(scope, title),
+                                    ),
+                                ],
+                            ),
+                            body,
+                            button(
+                                context.translated(scope, "common.cancel"),
+                                "secondary chat-call-dismiss",
+                                true,
+                                move || picker.revise(|v| *v = None),
+                            ),
+                        ],
+                    )
                 }),
-                "primary chat-call-start",
-                scope.bond(move || !selected.get().is_empty()),
-                move || {
-                    let peers = selected.get_untracked();
-                    let current = choices.get_untracked();
-                    if !peers.is_empty()
-                        && peers
-                            .iter()
-                            .all(|id| current.iter().any(|(peer, _)| peer == id))
-                    {
-                        picker.revise(|value| *value = None);
-                        context.start_chat_call(realm.clone(), peers, video);
-                    }
-                },
-            );
-            block(
-                "chat-call-selection",
-                vec![block("call-target-choices", items), start],
-            )
-        });
-        block(
-            "event chat-call-picker",
-            vec![
-                widgets::paragraph(
-                    "event-head",
-                    context.translated(
-                        scope,
-                        if video {
-                            "call.video_label"
-                        } else {
-                            "call.voice_label"
-                        },
-                    ),
-                ),
-                body,
-                button(
-                    context.translated(scope, "common.cancel"),
-                    "secondary chat-call-dismiss",
-                    true,
-                    move || picker.revise(|v| *v = None),
-                ),
-            ],
+            },
         )
     })
 }
@@ -236,16 +270,16 @@ fn missing_members(scope: &Scope, context: Rc<InksonContext>, realm: String, dir
         let loading = result.is_none();
         let key = if loading {
             "call.members_loading"
-        } else if direct {
-            "call.peer_missing"
         } else if matches!(result, Some(Err(_))) {
             "call.members_failed"
+        } else if direct {
+            "call.peer_missing"
         } else {
             "call.members_empty"
         };
         let retry = resource.clone();
         let mut items = vec![widgets::paragraph("muted", context.translated(scope, key))];
-        if !loading {
+        if !loading && (direct || matches!(result, Some(Err(_)))) {
             items.push(button(
                 context.translated(scope, "common.retry"),
                 "secondary chat-call-retry",

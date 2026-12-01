@@ -836,7 +836,14 @@ fn board_grid(scope: &Scope, board: Board, add_list: View) -> View {
                 return stack("board-empty-state", content);
             }
             if selected {
-                return empty();
+                return stack(
+                    "board-first-list",
+                    vec![
+                        crate::components::empty_state::symbol("board"),
+                        heading(2, "", board.app.translated(scope, "kanban.ui.no_lists_yet")),
+                        paragraph("muted", board.app.translated(scope, "kanban.ui.first_list_hint")),
+                    ],
+                );
             }
             return stack(
                 "board-empty-state",

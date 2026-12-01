@@ -57,33 +57,16 @@ pub(super) fn resolve_realm_selection(
     }
 }
 
-/// Identity labels shown on the account page.
-pub(super) struct AccountIdentityLabels {
-    pub handles_label: String,
-    pub handles_title: String,
-    pub label: String,
-}
-
 pub(super) struct AccountIdentityInput<'a> {
     pub has_session: bool,
     pub personal_handles: &'a [String],
-    pub personal_handles_status: &'a str,
     pub account_display_name: &'a str,
     pub principal_id_value: &'a str,
     pub store: &'a LocalStateStore,
 }
 
-pub(super) fn account_identity_labels(input: AccountIdentityInput<'_>) -> AccountIdentityLabels {
-    let handles_label = crate::views::helpers::account_handles_display(
-        input.personal_handles,
-        input.personal_handles_status,
-    );
-    let handles_title = if input.personal_handles.is_empty() {
-        handles_label.clone()
-    } else {
-        input.personal_handles.join(", ")
-    };
-    let label = if input.has_session {
+pub(super) fn account_display_label(input: AccountIdentityInput<'_>) -> String {
+    if input.has_session {
         if !input.account_display_name.trim().is_empty() {
             input.account_display_name.to_owned()
         } else {
@@ -95,11 +78,6 @@ pub(super) fn account_identity_labels(input: AccountIdentityInput<'_>) -> Accoun
         }
     } else {
         crate::i18n::tr("account.not_signed_in")
-    };
-    AccountIdentityLabels {
-        handles_label,
-        handles_title,
-        label,
     }
 }
 

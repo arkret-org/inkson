@@ -98,62 +98,43 @@ async function selectLanguage(page: Page, language: "en" | "zh") {
   await expect(page.locator("html")).toHaveAttribute("lang", language);
 }
 
-test("account page shows profile identity and current device", async ({ page }) => {
+test("account menu groups session actions and keeps identity details in Account information", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
   await refreshServer(page);
   await dismissBlockingRecoveryModal(page);
   await page.locator(".rail-account").click();
   const menu = accountPage(page);
-  await expect(menu).toBeVisible();
-  const rowBoxes = await byClass(menu, "account-page__row").evaluateAll(rows => rows.map(row => {
-    const { y, height } = row.getBoundingClientRect();
-    return { center: y + height / 2, height };
-  }));
-  expect(rowBoxes).toHaveLength(4);
-  expect(rowBoxes[0].height).toBeGreaterThan(0);
-  for (let index = 1; index < rowBoxes.length; index++) {
-    expect(Math.abs(rowBoxes[index].height - rowBoxes[0].height)).toBeLessThan(0.5);
-    expect(Math.abs((rowBoxes[index].center - rowBoxes[index - 1].center) - (rowBoxes[1].center - rowBoxes[0].center))).toBeLessThan(0.5);
-  }
-  const didRow = byClass(menu, "account-page__row").first();
-  await expect(didRow.locator(".mono")).toHaveText(
-    /^ak:did_core:webvh:.+\.\.\..+$/,
-  );
-  await expect(byClass(page, "account-page")).toContainText("ak:device:");
-  await expect(menu.getByRole("button", { name: "Copy DID", exact: true })).toBeVisible();
-  await expect(menu.getByRole("button", { name: "Copy device ID", exact: true })).toBeVisible();
+  const current = byClass(menu, "account-page-current");
+  await expect(byClass(current, "who")).not.toBeEmpty();
+  await expect(byClass(current, "account-current-mark")).toHaveCount(0);
+  await expect(byClass(current, "account-page__avatar")).toBeVisible();
+  await expect(current).not.toContainText(/ak:(did_core|device):/);
+  await expect(menu.getByRole("button", { name: "Sign out of this account", exact: true })).toHaveCount(0);
+  await expect(menu.getByRole("button", { name: /^Copy / })).toHaveCount(0);
+  await expect(byClass(menu, "account-switch-row")).toHaveCount(0);
+  await expect(menu.getByRole("link", {name: "Edit profile"})).toBeVisible();
+  await menu.screenshot({path: test.info().outputPath("account-profile.png")});
+  await menu.getByRole("button", {name: "Switch accounts", exact: true}).click();
+  await page.locator(".account-switch-popover:visible").getByRole("button", {name: "Manage accounts", exact: true}).click();
+  const manager = page.getByRole("dialog", {name: "Manage accounts", exact: true});
+  await expect(byClass(manager, "account-session-actions").getByRole("button")).toHaveText([
+    "Sign in to another account", "Sign out of all accounts",
+  ]);
+  await manager.getByRole("button", { name: "Close" }).click();
+  await expect(menu.locator(".account-profile-buttons").locator("a,button")).toHaveText(["Edit profile", "Invite locator"]);
+  if (await page.locator(".account-switch-popover:visible").count()) await page.keyboard.press("Escape");
+  await byClass(menu, "account-page-settings").click();
+  const settings = byClass(page, "settings-page");
+  await expect(byClass(settings, "settings-account-server")).toHaveText("https://local.host");
+  await expect(byClass(settings, "settings-session-card").getByRole("button", { name: "Sign out of this account", exact: true })).toBeEnabled();
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  await menu.getByRole("button", { name: "Copy DID", exact: true }).click();
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(CURRENT_PRINCIPAL_CORE_ID);
-  await expect(byClass(menu, "who")).toHaveText("inkson");
-  await expect(byClass(menu, "account-page__avatar")).toHaveClass(/generated-avatar/);
-  await expect(menu.locator("svg.account-page__avatar")).toBeVisible();
-  await expect(byClass(menu, "account-page__device-name")).toHaveCount(0);
-  await expect(byClass(menu, "account-picker__select")).toHaveCount(0);
-  await expect(byClass(menu, "account-switch-list")).toHaveCount(0);
-  await expect(menu.locator(".account-page__head .handle")).toHaveCount(0);
-  await expect(menu.getByRole("button", { name: "Refresh session", exact: true })).toHaveCount(0);
-  await expect(byClass(menu, "account-picker__add")).toBeVisible();
-  await menu.getByRole("button", { name: "Copy device ID", exact: true }).click();
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("ak:device:01964137-0000-7000-8000-0000000000a1");
-  await expect(byClass(page, "account-page-session-state")).toHaveCount(0);
-  await expect(menu.getByRole("link", { name: "Settings", exact: true })).toHaveCount(0);
-  const logoutBox = (await byClass(menu, "account-page-sign-out-current").boundingBox())!;
-  const addBox = (await byClass(menu, "account-picker__add").boundingBox())!;
-  const allBox = (await byClass(menu, "account-page-sign-out-all").boundingBox())!;
-  expect(logoutBox.y).toBeLessThan(addBox.y);
-  expect(addBox.y).toBeLessThan(allBox.y);
-  const actions = menu.locator("button.account-page-action");
-  await expect(actions).toHaveCount(3);
-  for (const button of await actions.all()) {
-    await expect(button.locator(".account-page-action-icon")).toHaveCount(1);
-    const box = (await button.boundingBox())!;
-    expect(Math.abs(box.height - logoutBox.height)).toBeLessThan(1);
-    expect(Math.abs(box.width - logoutBox.width)).toBeLessThan(1);
+  for (const [button, value] of [
+    ["Copy DID", CURRENT_PRINCIPAL_CORE_ID],
+    ["Copy device ID", "ak:device:01964137-0000-7000-8000-0000000000a1"],
+  ]) {
+    await settings.getByRole("button", { name: button, exact: true }).click();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(value);
   }
-  await page.screenshot({ path: test.info().outputPath("account-page.png") });
-  await byClass(page, "rail-settings").click();
-  await expect(page).toHaveURL(/\/settings$/);
-  await expect(byClass(page, "settings-page")).toBeVisible();
   await page.evaluate(() => {
     const saved = JSON.parse(localStorage.getItem("inkson.profiles.v1")!);
     const current = saved.profiles.find((profile: { profile_id: string }) => profile.profile_id === saved.active_profile_id);
@@ -168,14 +149,90 @@ test("account page shows profile identity and current device", async ({ page }) 
   await page.reload();
   await dismissBlockingRecoveryModal(page);
   await page.locator(".rail-account").click();
-  const switcher = byClass(accountPage(page), "account-switch-row");
+  await accountPage(page).getByRole("button", {name:"Switch accounts", exact:true}).click();
+  const submenu = page.locator(".account-switch-popover:visible");
+  const switcher = byClass(submenu, "account-switch-row");
+  await expect(byClass(menu, "account-profile-card")).toBeVisible();
+  expect((await submenu.boundingBox())!.x).toBeGreaterThan((await menu.boundingBox())!.x + 250);
+  await page.screenshot({path: test.info().outputPath("account-flyout.png")});
   await expect(switcher).toHaveCount(1);
   await expect(switcher).toBeVisible();
   await expect(byClass(switcher, "account-switch-handle")).toHaveText("Other saved account");
   await expect(byClass(switcher, "account-switch-avatar")).toBeVisible();
-  await expect(byClass(switcher, "account-switch-did")).toHaveText(CURRENT_PRINCIPAL_CORE_ID);
-  await page.screenshot({ path: test.info().outputPath("other-account-list.png") });
+  await expect(byClass(switcher, "account-switch-did")).toHaveText(/^ak:did_core:webvh:.+\.\.\..+$/);
+  await expect(switcher).toHaveAccessibleName(new RegExp(CURRENT_PRINCIPAL_CORE_ID));
+  await expect(byClass(switcher, "account-current-mark")).toHaveCount(0);
+  await submenu.getByRole("button", {name: "Manage accounts", exact: true}).click();
+  await expect(manager.locator(".account-list-current")).toContainText("Current");
+  await expect(manager.locator(".account-switch-row")).toHaveCount(1);
+  await manager.screenshot({path: test.info().outputPath("account-manager.png")});
+  await page.keyboard.press("Escape");
+  await expect(manager).toBeHidden();
+
 });
+
+for (const width of [1440, 320]) {
+  test(`Account opens the invite locator and manages its link at ${width}px`, async ({ page, context }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await gotoAndDismissRecovery(page, "/contacts");
+    await page.locator(".rail-account").click();
+    const profileActions = accountPage(page).locator(".account-profile-buttons");
+    const editBox = (await profileActions.getByRole("link", {name: "Edit profile"}).boundingBox())!;
+    const inviteBox = (await profileActions.locator(".account-page-invite").boundingBox())!;
+    expect(inviteBox.x).toBeGreaterThanOrEqual(editBox.x + editBox.width);
+    expect(Math.abs(inviteBox.y - editBox.y)).toBeLessThan(1);
+    if (width === 320) {
+      const account = accountPage(page);
+      await account.getByRole("button", {name: "Switch accounts", exact: true}).click();
+      await account.getByRole("button", {name: "Manage accounts", exact: true}).click();
+      const manager = page.getByRole("dialog", {name: "Manage accounts", exact: true});
+      await expect(manager.getByRole("button", {name: "Sign in to another account"})).toBeVisible();
+      await manager.getByRole("button", {name: "Close"}).click();
+      await account.locator(".account-switch-back").click();
+    }
+    await byClass(accountPage(page), "account-page-invite").click();
+    if (width === 320) await expect(page).toHaveURL(/\/account\/invite-locator$/);
+    else {
+      await expect(page).toHaveURL(/\/contacts$/);
+      await expect(page.getByRole("dialog", { name: "Invite locator", exact: true })).toBeVisible();
+    }
+
+    const refresh = byClass(page, "settings-invite-locator-refresh");
+    const url = byClass(page, "settings-invite-locator-url");
+    await expect(url).toHaveValue(/\/_arkret\/open\/invite-locators\/resolve#token=.+/);
+    const qr = byClass(page, "settings-invite-locator-qr");
+    await expect(qr).toBeVisible();
+    const frame = (await qr.boundingBox())!;
+    const symbol = (await qr.locator(".qr-share-geometry").first().boundingBox())!;
+    expect(Math.abs(symbol.x + symbol.width / 2 - frame.x - frame.width / 2)).toBeLessThan(1);
+    expect(Math.abs(symbol.y + symbol.height / 2 - frame.y - frame.height / 2)).toBeLessThan(1);
+    const card = (await byClass(page, "settings-invite-locator-card").boundingBox())!;
+    if (width === 1440) expect(card.width).toBeGreaterThan(800);
+    else expect(card.x + card.width).toBeLessThanOrEqual(width);
+    await page.screenshot({path: test.info().outputPath("invite-layout.png")});
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await byClass(page, "settings-invite-locator-copy").click();
+    const link = await url.inputValue();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(link);
+    const rotated = page.waitForResponse(response => response.url().endsWith("/invite-locators/rotate") && response.ok());
+    await refresh.click();
+    await rotated;
+    await byClass(page, "settings-invite-locator-revoke").click();
+    await expect(url).toHaveCount(0);
+    await expect(byClass(page, "settings-invite-locator-revoke")).toBeDisabled();
+
+    if (width === 320) {
+      await byClass(page, "account-page-back").click();
+      await expect(accountPage(page)).toBeVisible();
+      await byClass(page, "account-page-back").click();
+      await expect(page).toHaveURL(/\/contacts$/);
+    } else {
+      await page.getByRole("dialog", {name: "Invite locator", exact: true}).getByRole("button", {name: "Close"}).click();
+      await expect(page.locator(".account-invite-dialog")).toHaveCount(0);
+      await expect(accountPage(page).locator(".account-profile-card")).toBeVisible();
+    }
+  });
+}
 
 test("account page signs out all saved sessions and remains signed out after reload", async ({ page }) => {
   const runtimeErrors: string[] = [];
@@ -185,7 +242,9 @@ test("account page signs out all saved sessions and remains signed out after rel
   await page.evaluate(() => localStorage.setItem("inkson.test.session_injection.v1", "{}"));
   await page.locator(".rail-account").click();
   const response = page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname === "/_arkret/gate/account/logout");
-  await byClass(accountPage(page), "account-page-sign-out-all").click();
+  await accountPage(page).getByRole("button", {name:"Switch accounts", exact:true}).click();
+  await page.getByRole("button", {name:"Manage accounts", exact:true}).click();
+  await byClass(page, "account-page-sign-out-all").click();
   expect((await response).status()).toBe(200);
   await expect(page).toHaveURL(/\/login(?:[?#]|$)/);
   await expect(byClass(page, "auth-panel")).toBeVisible();
@@ -195,16 +254,25 @@ test("account page signs out all saved sessions and remains signed out after rel
   expect(runtimeErrors).toEqual([]);
 });
 
-test("account page keeps the viewer fallback handle", async ({
-  page,
-}) => {
-  await page.reload({ waitUntil: "domcontentloaded" });
-  await expect(page.locator(".shell.app").last()).toBeVisible({ timeout: 120_000 });
-  await refreshServer(page);
-  await dismissBlockingRecoveryModal(page);
-  await page.locator(".rail-account").last().click();
-
-  await expect(byClass(accountPage(page), "account-page__row").nth(1).locator(".mono")).toHaveText("alice:local.host");
+test("mobile account information has the current session action and a return path", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await gotoAndDismissRecovery(page, "/contacts");
+  await page.locator(".rail-account").click();
+  const menu = accountPage(page);
+  await expect(byClass(menu, "account-current-mark")).toBeInViewport();
+  await byClass(menu, "account-page-settings").click();
+  await byClass(page, "settings-nav-item-account").click();
+  await expect(byClass(page, "settings-account-handles")).toContainText("alice:local.host");
+  const logout = byClass(page, "settings-account-sign-out");
+  await logout.click({ trial: true });
+  await expect(logout).toBeInViewport({ ratio: 1 });
+  await byClass(page, "settings-session-card").screenshot({ path: test.info().outputPath("mobile-session.png") });
+  await page.getByRole("button", { name: "Back to list", exact: true }).click();
+  await expect(byClass(page, "settings-nav-item-account")).toBeVisible();
+  await byClass(page, "settings-back-to-account").click();
+  await expect(menu).toBeVisible();
+  await byClass(page, "account-page-back").click();
+  await expect(page).toHaveURL(/\/contacts$/);
 });
 
 test("settings language selector offers only English and Chinese", async ({ page }) => {
@@ -262,13 +330,11 @@ test("account invite locator stays contained and follows the active locale", asy
   );
 
   await page.setViewportSize({ width: 640, height: 900 });
-  const narrowQrPaneBox = await qrPane.boundingBox();
-  const narrowUrlPaneBox = await urlPane.boundingBox();
-  expect(narrowQrPaneBox).not.toBeNull();
-  expect(narrowUrlPaneBox).not.toBeNull();
-  expect(narrowUrlPaneBox!.y).toBeGreaterThanOrEqual(
-    narrowQrPaneBox!.y + narrowQrPaneBox!.height - 1,
-  );
+  await expect.poll(() => share.evaluate(node => {
+    const qr = node.querySelector(".qr-share-qr-pane")!.getBoundingClientRect();
+    const link = node.querySelector(".qr-share-url-pane")!.getBoundingClientRect();
+    return link.top - qr.bottom;
+  })).toBeGreaterThanOrEqual(-1);
 
   await page.setViewportSize({ width: 1565, height: 858 });
   await gotoAndDismissRecovery(page, "/settings/theme");

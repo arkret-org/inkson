@@ -559,6 +559,10 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("nav.settings", "设置");
     dict.set("nav.collaboration", "协作");
     dict.set("nav.private_chats", "私聊");
+    dict.set("direct.start_chat", "发起私聊");
+    dict.set("direct.first_title", "开始你的第一段对话");
+    dict.set("direct.first_hint", "选择联系人或智能体，即可开始私聊。");
+    dict.set("direct.select_title", "选择一段对话");
     dict.set("direct.new_chat", "发起私聊");
     dict.set("direct.search_chats", "搜索私聊");
     dict.set("direct.choose_chat", "选择一个私聊以查看消息。");
@@ -650,6 +654,7 @@ pub fn chinese_translations() -> TranslationDict {
         "未读项、审批请求与提醒会显示在此处",
     );
     dict.set("chat.empty_discussions", "暂无可用讨论 track。");
+    dict.set("chat.empty_messages_hint", "这段对话的消息会显示在这里。");
     dict.set("chat.empty_messages", "尚无消息。");
     dict.set("chat.loading_messages", "正在加载讨论...");
     // F-CHAT-DEAD-UI-1: discussion settings panel copy synced with the en dict.
@@ -809,7 +814,7 @@ pub fn chinese_translations() -> TranslationDict {
         "settings.invite_locator.revoke_failed",
         "尚未确认撤销成功，请重试撤销",
     );
-    dict.set("settings.invite_locator.scope", "仅作用于当前链接，其他链接仍有效，直至被撤销或过期。关闭设置后将隐藏当前链接，再次打开不会自动生成。");
+    dict.set("settings.invite_locator.scope", "其他链接在过期或撤销前仍然有效。请在离开此页前复制当前链接。");
     dict.set("settings.invite_locator.title", "安全邀请链接");
     dict.set("settings.invite_locator.expiry", "15 分钟后过期");
     dict.set("settings.invite_locator.issuing", "正在生成安全邀请链接…");
@@ -842,6 +847,7 @@ pub fn chinese_translations() -> TranslationDict {
     // Settings-nav filter (design 3.4).
     dict.set("settings.search.label", "搜索设置");
     dict.set("workspace.back_to_list", "返回列表");
+    dict.set("workspace.back", "返回");
     dict.set("workspace.back_to_account", "返回账号");
     dict.set("workspace.collapse_list", "折叠列表");
     dict.set("workspace.expand_list", "展开列表");
@@ -2069,6 +2075,13 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("settings.avatar.pan_y", "垂直");
     dict.set("settings.avatar.error", "头像上传失败");
     // A6.1 - global cross-space message search.
+    dict.set("realm_search.title", "搜索此 Realm");
+    dict.set("realm_search.results", "搜索结果");
+    dict.set("realm_search.board", "看板");
+    dict.set("realm_search.chat", "聊天");
+    dict.set("realm_search.more", "显示更多结果");
+    dict.set("realm_search.all_messages", "跨 Realm 搜索消息");
+    dict.set("realm_search.back", "返回此 Realm");
     dict.set("search.title", "搜索消息");
     dict.set("search.placeholder", "在所有 Realm 中搜索消息…");
     dict.set("search.results.empty", "输入查询以在所有 Realm 中搜索。");
@@ -2794,6 +2807,9 @@ fn add_contacts_keys_zh(dict: &mut TranslationDict) {
     dict.set("contacts.load_error", "加载联系人失败:{error}");
     dict.set("contacts.retry", "重试");
     dict.set("contacts.loading", "正在加载联系人…");
+    dict.set("contacts.first_title", "添加你的第一位联系人");
+    dict.set("contacts.first_hint", "添加联系人后，就可以查看对方的资料并开始聊天。");
+    dict.set("kanban.ui.first_list_hint", "添加第一个列表，开始整理看板上的卡片。");
     dict.set("contacts.empty_title", "还没有联系人");
     dict.set("contacts.empty_add", "添加联系人");
 
@@ -3941,6 +3957,12 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("app.topbar.open_global_search", "打开全局搜索");
     dict.set("app.account.did", "DID");
     dict.set("app.account.server", "服务器");
+    dict.set("app.account.switch_accounts", "切换账号");
+    dict.set("app.account.manage", "管理账号");
+    dict.set("app.account.edit_profile", "编辑个人资料");
+    dict.set("app.account.current", "当前账号");
+    dict.set("settings.account.session_title", "此设备上的会话");
+    dict.set("settings.account.sign_out_hint", "退出后，其他账号仍会保持登录。");
     dict.set("app.account.sign_out_current", "退出当前账号");
     dict.set("app.account.sign_out_all", "退出所有账号");
     dict.set("app.account.signing_out", "正在退出登录…");

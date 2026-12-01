@@ -343,7 +343,7 @@ pub(super) fn chat_timeline(
             move |scope, (no_channels, no_messages, loading, embedded)| {
                 if no_channels {
                     let mut parts = vec![
-                        crate::components::ui_icon("plus"),
+                        crate::components::empty_state::symbol("message"),
                         paragraph("t", empty_app.translated(scope, "chat.empty.title")),
                         paragraph("s", empty_app.translated(scope, "chat.empty.description")),
                     ];
@@ -373,9 +373,13 @@ pub(super) fn chat_timeline(
                             ],
                         )
                     } else {
-                        paragraph(
-                            "discussion-empty",
-                            empty_app.translated(scope, "chat.empty_messages"),
+                        block(
+                            "empty-state discussion-empty discussion-first-message",
+                            vec![
+                                crate::components::empty_state::symbol("message"),
+                                paragraph("t", empty_app.translated(scope, "chat.empty_messages")),
+                                paragraph("s", empty_app.translated(scope, "chat.empty_messages_hint")),
+                            ],
                         )
                     }
                 } else {

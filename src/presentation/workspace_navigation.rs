@@ -9,6 +9,7 @@ pub struct WorkspaceNavigation {
     pub header_portals: sapid::PortalContext,
     pub list_expanded: Cage<bool>,
     pub detail_open: Cage<bool>,
+    pub account_return: Cage<Route>,
     pub settings_query: Cage<String>,
 }
 
@@ -29,6 +30,7 @@ impl WorkspaceNavigation {
                 .expect("valid workspace header namespace"),
             list_expanded: scope.cage(true),
             detail_open: scope.cage(route_opens_detail(route)),
+            account_return: scope.cage(Route::Dashboard),
             settings_query: scope.cage(String::new()),
         }
     }

@@ -1068,7 +1068,7 @@
   }
   .navigation-rail .rail-tools { flex: none; }
 }
-.navigation-rail .rail-account { position: relative; }
+.navigation-rail .rail-account { position: relative; padding: 0; border: 0; background: transparent; cursor: pointer; }
 .rail-account .rail-account-avatar { width: 32px; height: 32px; flex: 0 0 auto; }
 .rail-account-avatar .content-block-image,
 .rail-account-avatar .content-block-image img {
@@ -1201,7 +1201,6 @@
     border-inline-end: 0;
     border-top: 1px solid var(--border);
   }
-  .navigation-rail .rail-settings { display: none; }
   .workspace.workspace-has-list { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
   .workspace-list { border-inline-end: 0; border-bottom: 1px solid var(--border); }
   .workspace-shell .settings-page > .settings-shell,
@@ -1344,8 +1343,7 @@
   }
   .navigation-rail .rail-brand { display: none; }
   .navigation-rail .rail-account-avatar { display: none; }
-  .navigation-rail .rail-account-mobile-icon { display: grid; place-items: center; width: 28px; height: 28px; flex: none; }
-  .navigation-rail .rail-account-mobile-icon .rail-icon { width: 24px; height: 24px; flex: none; }
+  .navigation-rail .rail-account-mobile-icon { display: block; width: 24px; height: 24px; margin-block: 2px; flex: none; }
   .navigation-rail .rail-icon { flex: 0 0 28px; height: 28px; }
   .navigation-rail .rail-account-avatar { width: 28px; height: 28px; }
   .navigation-rail .rail-label { display: block; max-width: 100%; font-size: var(--text-caption); line-height: var(--leading-tight); font-weight: var(--weight-medium); white-space: nowrap; text-align: center; }

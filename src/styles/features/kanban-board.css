@@ -5,6 +5,7 @@
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
+  padding-bottom: 0;
   background: var(--bg);
 }
 
@@ -16,6 +17,14 @@
   gap: 10px;
   overflow: hidden;
   background: var(--bg);
+}
+
+.kanban-board-container {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  order: 1;
 }
 
 .realm-header:has(.board-space-selector) { display: flex; }
@@ -193,6 +202,29 @@
   overflow-y: hidden;
   scroll-snap-type: x proximity;
 }
+.board-grid:has(.board-first-list) {
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  overflow-y: auto;
+}
+.board-grid:has(.board-first-list) .board-toolbar-add-list {
+  flex: none;
+  max-width: 100%;
+}
+.board-first-list, .contacts-first-use-detail {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  max-width: 28rem;
+  padding-inline: 16px;
+  text-align: center;
+}
+.board-first-list h2, .contacts-first-use-detail h2 {
+  margin: 0;
+  font-size: clamp(20px, 2vw, 26px);
+}
+.board-first-list p, .contacts-first-use-detail p { margin: 0; }
 .board-empty-state {
   flex: 1 1 auto;
   min-width: 0;
@@ -200,6 +232,19 @@
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface);
+}
+.board-empty-state:has(> .list-empty-state) {
+  display: grid;
+  align-self: stretch;
+  place-items: center;
+  overflow-y: auto;
+  border: 0;
+  background: transparent;
+}
+.board-empty-state > .event.list-empty-state {
+  width: min(100%, 32rem);
+  border: 0;
+  background: transparent;
 }
 .board-empty-state > .event {
   max-width: 680px;

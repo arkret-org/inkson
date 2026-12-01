@@ -128,6 +128,48 @@ mod tests {
     }
 }
 
+pub(crate) fn page(
+    scope: &glory::Scope,
+    context: std::rc::Rc<crate::presentation::InksonContext>,
+) -> crate::presentation::View {
+    let controller = super::controller::SettingsController::new(scope, context.clone());
+    controller.clone().change_invite_locator(false);
+    super::widgets::stack("account-invite-page", vec![panel(context, controller)])
+}
+
+pub(super) fn panel(
+    context: std::rc::Rc<crate::presentation::InksonContext>,
+    controller: super::controller::SettingsController,
+) -> crate::presentation::View {
+    use std::rc::Rc;
+
+    use super::widgets::reactive;
+    let locator = controller.invite_locator;
+    reactive(locator, move |scope, state| {
+        let context = context.clone();
+        let issue = controller.clone();
+        let revoke = controller.clone();
+        let url = if state.token.is_empty() {
+            String::new()
+        } else {
+            build_invite_locator_url(&context.base_url.get(), &state.token)
+        };
+        invite_locator_card(
+            scope,
+            context.clone(),
+            InviteLocatorCardProps {
+                has_session: !context.token.get().is_empty(),
+                url,
+                status: state.status,
+                busy: state.busy,
+                has_locator: !state.id.is_empty(),
+                onrefresh: Rc::new(move |()| issue.clone().change_invite_locator(false)),
+                onrevoke: Rc::new(move |()| revoke.clone().change_invite_locator(true)),
+            },
+        )
+    })
+}
+
 #[derive(Clone)]
 pub struct InviteLocatorCardProps {
     pub has_session: bool,

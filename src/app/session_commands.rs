@@ -1,30 +1,27 @@
 //! Explicit logout uses exact saved-account scopes and durable revocation journals.
 use std::rc::Rc;
 
-use glory::Cage;
-
 use crate::config::ActiveAccountContext;
 use crate::pending_logout::PendingLogout;
 use crate::presentation::InksonContext;
 use crate::secure_key_store::{SecureKeyStore, UserLocalStore};
 use crate::state::{LocalStateStore, PersistedSessionGrant};
 
-pub(super) fn logout(context: Rc<InksonContext>, status: Cage<String>) {
-    start_logout(context, status, false);
+pub(crate) fn logout(context: Rc<InksonContext>) {
+    start_logout(context, false);
 }
 
-pub(super) fn logout_all(context: Rc<InksonContext>, status: Cage<String>) {
-    start_logout(context, status, true);
+pub(super) fn logout_all(context: Rc<InksonContext>) {
+    start_logout(context, true);
 }
 
-fn start_logout(context: Rc<InksonContext>, status: Cage<String>, all: bool) {
+fn start_logout(context: Rc<InksonContext>, all: bool) {
     if context.account_busy.get_untracked() {
         return;
     }
     context.account_busy.revise(|value| *value = true);
     context.account_error.revise(|value| *value = None);
     context.last_error.revise(|value| *value = None);
-    status.revise(|value| *value = context.tr("app.account.signing_out"));
     let task_context = context.clone();
     if let Err(error) = context.spawn(async move {
         if let Err(error) = perform_logout(task_context.clone(), all).await {

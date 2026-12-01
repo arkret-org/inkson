@@ -7,7 +7,7 @@
 }
 .qr-share-panel {
   display: grid;
-  grid-template-columns: 248px minmax(0, 1fr);
+  grid-template-columns: minmax(248px, 32%) minmax(0, 1fr);
   align-items: stretch;
   min-width: 0;
   overflow: hidden;
@@ -21,11 +21,11 @@
   align-content: start;
   gap: 9px;
   min-width: 0;
-  padding: 14px;
+  padding: clamp(14px, 2.5cqi, 24px);
 }
 .qr-share-qr-pane {
   justify-items: center;
-  border-right: 1px solid color-mix(in srgb, var(--border) 84%, transparent);
+  border-inline-end: 1px solid color-mix(in srgb, var(--border) 84%, transparent);
 }
 .qr-share-pane-label {
   justify-self: start;
@@ -38,14 +38,18 @@
 .qr-share-image {
   width: 220px;
   max-width: 100%;
-  margin: 0;
   box-sizing: border-box;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
 }
-.qr-share-image svg {
+.qr-share-image .qr-share-geometry {
   display: block;
   width: 100%;
-  height: auto;
+  height: 100%;
 }
+.qr-share-qr-pane { align-content: center; }
+.qr-share-qr-pane .qr-share-pane-label { justify-self: center; }
 .qr-share-url-pane {
   align-self: center;
 }
@@ -62,6 +66,7 @@
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
+  min-height: 4.5em;
   max-height: 132px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -69,7 +74,7 @@
   resize: none;
 }
 .qr-share-hint {
-  font-size: 11px;
+  font-size: var(--text-caption);
   line-height: 1.4;
 }
 .qr-share-empty {
@@ -81,12 +86,12 @@
   border: 1px dashed var(--border);
   border-radius: 8px;
 }
-@container (max-width: 600px) {
+@container (max-width: 680px) {
   .qr-share-panel {
     grid-template-columns: minmax(0, 1fr);
   }
   .qr-share-qr-pane {
-    border-right: 0;
+    border-inline-end: 0;
     border-bottom: 1px solid color-mix(in srgb, var(--border) 84%, transparent);
   }
   .qr-share-url-head {
@@ -94,22 +99,6 @@
   }
 }
 
-/* Scannable QR code image (real, rendered from qrcode crate as SVG).
- * Background stays absolute white in both themes for scanner contrast. */
-.qr-image {
-  display: inline-block;
-  padding: 12px;
-  margin: 8px 0;
-  background: #ffffff;
-  border-radius: var(--radius);
-  border: 1px solid var(--border);
-  line-height: 0;
-}
-.qr-image svg {
-  display: block;
-  width: 192px;
-  height: 192px;
-}
 .qr {
   width: 168px; height: 168px;
   margin: 0 auto 10px;

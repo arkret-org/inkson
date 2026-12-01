@@ -271,20 +271,6 @@
     max-width: calc(100vw - 24px);
   }
 
-  .realm-body:has(> .kanban-panel) {
-    overflow-y: auto;
-    overflow-x: hidden;
-  }
-
-  .realm-body > .kanban-panel {
-    overflow: visible;
-  }
-
-  .realm-body > .timeline.kanban-panel {
-    min-height: 0;
-    overflow: visible;
-  }
-
   .board-grid {
     max-width: 100%;
     overflow-x: auto;

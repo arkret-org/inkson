@@ -67,6 +67,7 @@ mod session_context;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use session_context::ContactInbox;
 mod session_commands;
+pub(crate) use session_commands::logout;
 mod session_shell;
 mod shell_effects;
 mod shell_model;

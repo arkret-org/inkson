@@ -740,3 +740,21 @@
 .chat-virtual-slice > .chat-message {
   flex-shrink: 0;
 }
+
+.realm-body:has(> .private-chats-selection) { display: grid; place-items: center; }
+.private-chats-selection { display: grid; justify-items: center; align-content: center; text-align: center; gap: 10px; max-width: 27rem; padding: 24px 12px; }
+.direct-empty-symbol { display: grid; place-items: center; width: 68px; height: 68px; margin-bottom: 8px; border-radius: 22px; color: var(--accent-ink); background: var(--accent-soft); }
+.direct-empty-symbol .ui-icon { width: 30px; height: 30px; }
+.direct-empty-title { margin: 0; color: var(--text); font-size: clamp(20px, 2vw, 26px); line-height: 1.25; }
+.direct-empty-hint { margin: 0; color: var(--text-2); line-height: 1.5; }
+.direct-empty-start, .direct-empty-mobile-action { display: inline-flex; align-items: center; justify-content: center; gap: 8px; margin-top: 8px; min-height: 40px; padding: 0 16px; border-radius: var(--radius-sm); background: var(--accent); color: var(--text-on-accent); text-decoration: none; font-weight: 600; }
+.direct-empty-start .sidebar-nav-icon { display: flex; color: inherit; }
+.direct-empty-start .ui-icon { width: 16px; height: 16px; }
+.direct-empty-start:hover, .direct-empty-mobile-action:hover { filter: brightness(.94); }
+.collection-list-empty, .direct-list-empty { display: grid; justify-items: center; align-content: center; gap: 7px; margin: 8px 0; padding: 18px 8px; border: 1px dashed var(--border); border-radius: var(--radius); text-align: center; color: var(--text-3); }
+.collection-list-empty > .ui-icon, .direct-list-empty > .ui-icon { width: 20px; height: 20px; }
+.direct-list-empty .private-chats-empty { margin: 0; color: var(--text-2); }
+.direct-empty-mobile-action { display: none; }
+@media (max-width: 860px) {
+  .direct-empty-mobile-action { display: inline-flex; min-height: 44px; }
+}

@@ -199,8 +199,9 @@ test('contacts distinguish loading, failure, first use and filtered results in t
   await expect(list.locator('.contacts-retry-button')).toBeVisible();
   fail = false;
   await list.locator('.contacts-retry-button').click();
-  await expect(list.locator('.contacts-empty-add-button')).toBeVisible();
+  await expect(page.locator('.contacts-detail-add-button')).toBeVisible();
   await page.screenshot({ path: info.outputPath('contacts-first-use.png') });
+  await page.setViewportSize({ width: 390, height: 780 });
   await list.locator('.contacts-empty-add-button').click();
   await expect(page.locator('.add-contact-modal')).toBeVisible();
 });

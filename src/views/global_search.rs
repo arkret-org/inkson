@@ -485,6 +485,7 @@ struct LocalSearchState {
     holder_deadline: Cage<SearchDeadline>,
     request_task: Cage<Option<glory::core::TaskToken>>,
     time: Cage<SearchClock>,
+    realms: Cage<Vec<String>>,
 }
 fn search_holder_ready(context: &InksonContext) -> bool {
     context
@@ -502,13 +503,14 @@ fn local_search(
     context: Rc<InksonContext>,
     initial_query: String,
 ) -> LocalSearchState {
-    local_search_with_clock(scope, context, initial_query, SearchClock::System)
+    local_search_with_clock(scope, context, initial_query, SearchClock::System, Vec::new())
 }
 fn local_search_with_clock(
     scope: &Scope,
     context: Rc<InksonContext>,
     initial_query: String,
     time: SearchClock,
+    realms: Vec<String>,
 ) -> LocalSearchState {
     let initial_request = context
         .active_account
@@ -534,6 +536,7 @@ fn local_search_with_clock(
         holder_deadline: scope.cage(None),
         request_task: scope.cage(None),
         time: scope.cage(time),
+        realms: scope.cage(realms),
     };
     let clock = scope.cage(0_u64);
     let fence = {
@@ -817,7 +820,7 @@ fn run_search(
             &authority,
             &device,
             &query,
-            &[],
+            &state.realms.get_untracked(),
             Some(&["message"]),
             50,
         )
@@ -878,13 +881,71 @@ fn run_search(
         }
     }
 }
+fn visible_rows(ctx: &InksonContext, rows: ResultRows, deadline: SearchDeadline) -> ResultRows {
+    if !search_holder_ready(ctx) || deadline.is_some_and(|end| end <= chrono::Utc::now()) {
+        return Vec::new();
+    }
+    let blocked = ctx.state_store.read(search_blocked_actors);
+    rows.into_iter()
+        .filter(|row| {
+            ctx.state_store.read(|store| {
+                !row.get("realm_id")
+                    .and_then(Value::as_str)
+                    .is_none_or(|realm| store.account_scope_read_denied(realm))
+                    && row
+                        .get("actor_id")
+                        .and_then(|actor| {
+                            serde_json::from_value::<arkret_sdk::ActorId>(actor.clone()).ok()
+                        })
+                        .is_some_and(|actor| {
+                            !crate::account_data::message_actor_is_blocked(&actor, &blocked)
+                        })
+            })
+        })
+        .collect()
+}
+
+pub(super) fn message_suggestions(
+    scope: &Scope,
+    context: Rc<InksonContext>,
+    query: String,
+    realms: Vec<String>,
+) -> glory::Bond<(Vec<(String, Route)>, Option<&'static str>)> {
+    let state = local_search_with_clock(scope, context.clone(), query, SearchClock::System, realms);
+    scope.bond(move || {
+        context.state_revision.get();
+        if let Some(error) = state.error_key.get() {
+            return (Vec::new(), Some(error));
+        }
+        if state.loading.get() || !state.has_searched.get() {
+            return (Vec::new(), Some("search.results.loading"));
+        }
+        let hits = visible_rows(&context, state.results.get(), state.recheck_at.get())
+            .into_iter()
+            .filter_map(|row| Some((render_result_snippet(&row), result_destination(&row)?.route)))
+            .collect();
+        (hits, None)
+    })
+}
+
 pub fn page(scope: &Scope, context: Rc<InksonContext>, _route: Route) -> View {
     global_search_panel(scope, context, String::new())
 }
-pub fn global_search_panel(
+
+pub fn global_search_panel(scope: &Scope, context: Rc<InksonContext>, initial_query: String) -> View {
+    let back_context = context.clone();
+    let back = action(
+        scope, context.clone(), "global-search-back", "search.back", "secondary", true,
+        move || back_context.navigate(Route::Dashboard),
+    );
+    search_content(scope, context, initial_query, Some(back))
+}
+
+pub(super) fn search_content(
     scope: &Scope,
     context: Rc<InksonContext>,
     initial_query: String,
+    back: Option<View>,
 ) -> View {
     let query = scope.cage(initial_query.clone());
     let state = local_search(scope, context.clone(), initial_query);
@@ -1001,29 +1062,8 @@ pub fn global_search_panel(
                     )],
                 );
             }
-            let ready = search_holder_ready(&ctx)
-                && deadline.is_none_or(|deadline| deadline > chrono::Utc::now());
-            let blocked = ctx.state_store.read(search_blocked_actors);
-            let rows = rows
-                .into_iter()
-                .filter(|row| {
-                    ctx.state_store.read(|store| {
-                        !row.get("realm_id")
-                            .and_then(Value::as_str)
-                            .is_none_or(|realm| store.account_scope_read_denied(realm))
-                            && row
-                                .get("actor_id")
-                                .and_then(|actor| {
-                                    serde_json::from_value::<arkret_sdk::ActorId>(actor.clone())
-                                        .ok()
-                                })
-                                .is_some_and(|actor| {
-                                    !crate::account_data::message_actor_is_blocked(&actor, &blocked)
-                                })
-                    })
-                })
-                .collect::<Vec<_>>();
-            if !ready || rows.is_empty() {
+            let rows = visible_rows(&ctx, rows, deadline);
+            if rows.is_empty() {
                 return stack(
                     "event global-search-results-no-results",
                     vec![paragraph(
@@ -1149,7 +1189,6 @@ pub fn global_search_panel(
             )
         },
     );
-    let ctx = context.clone();
     Box::new(
         glory::ui::view()
             .role(glory::render::Role::Section)
@@ -1173,15 +1212,7 @@ pub fn global_search_panel(
                     ],
                 ),
                 results,
-                action(
-                    scope,
-                    context.clone(),
-                    "global-search-back",
-                    "search.back",
-                    "secondary",
-                    true,
-                    move || ctx.navigate(Route::Dashboard),
-                ),
+                back.unwrap_or_else(empty),
             ]),
     )
 }

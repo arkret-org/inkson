@@ -118,8 +118,6 @@ fn production_rail_routes_and_account_link_remain_mounted() {
                 filter: String::new(),
             },
         ),
-        ("rail-settings", Route::Settings),
-        ("rail-account", Route::Account),
         ("rail-brand", Route::Dashboard),
     ] {
         app.dispatch(nodes(&app, class)[0], glory::render::Event::Activate)
@@ -128,6 +126,27 @@ fn production_rail_routes_and_account_link_remain_mounted() {
         assert_eq!(context.route.get_untracked(), target);
         assert_eq!(nodes(&app, "rail-account"), vec![avatar]);
     }
+    assert!(nodes(&app, "rail-settings").is_empty());
+    app.dispatch(avatar, glory::render::Event::Activate)
+        .unwrap();
+    app.flush().unwrap();
+    assert_eq!(context.route.get_untracked(), Route::Dashboard);
+    let invite = nodes(&app, "account-page-invite")[0];
+    app.dispatch(invite, glory::render::Event::Activate)
+        .unwrap();
+    app.flush().unwrap();
+    assert_eq!(context.route.get_untracked(), Route::AccountInviteLocator);
+    assert!(nodes(&app, "account-page").is_empty());
+    context
+        .workspace_navigation
+        .layout
+        .observe_width(390.0)
+        .unwrap();
+    app.flush().unwrap();
+    app.dispatch(avatar, glory::render::Event::Activate)
+        .unwrap();
+    app.flush().unwrap();
+    assert_eq!(context.route.get_untracked(), Route::Account);
 }
 
 #[test]

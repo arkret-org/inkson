@@ -465,6 +465,10 @@ pub fn english_translations() -> TranslationDict {
     dict.set("nav.settings", "Settings");
     dict.set("nav.collaboration", "Collaboration");
     dict.set("nav.private_chats", "Chats");
+    dict.set("direct.start_chat", "Start a chat");
+    dict.set("direct.first_title", "Your conversations start here");
+    dict.set("direct.first_hint", "Start a private conversation with a person or agent.");
+    dict.set("direct.select_title", "Choose a conversation");
     dict.set("direct.new_chat", "New direct chat");
     dict.set("direct.search_chats", "Search direct chats");
     dict.set("direct.choose_chat", "Select a chat to view its messages.");
@@ -555,6 +559,7 @@ pub fn english_translations() -> TranslationDict {
     // Settings-nav filter (design §3.4).
     dict.set("settings.search.label", "Search settings");
     dict.set("workspace.back_to_list", "Back to list");
+    dict.set("workspace.back", "Back");
     dict.set("workspace.back_to_account", "Back to account");
     dict.set("workspace.collapse_list", "Collapse list");
     dict.set("workspace.expand_list", "Expand list");
@@ -1063,6 +1068,7 @@ pub fn english_translations() -> TranslationDict {
         "Unread items, approvals, and alerts appear here",
     );
     dict.set("chat.empty_discussions", "No discussion tracks available.");
+    dict.set("chat.empty_messages_hint", "Messages in this conversation will appear here.");
     dict.set("chat.empty_messages", "No messages yet.");
     dict.set("chat.loading_messages", "Loading discussion...");
     // F-CHAT-DEAD-UI-1: discussion settings panel.
@@ -2278,7 +2284,7 @@ pub fn english_translations() -> TranslationDict {
         "settings.invite_locator.revoke_failed",
         "Revocation could not be confirmed; retry revocation",
     );
-    dict.set("settings.invite_locator.scope", "Applies to this link only. Other links remain active until revoked or expired. Closing settings hides this link; reopening does not generate another.");
+    dict.set("settings.invite_locator.scope", "Other links stay active until they expire or you revoke them. Copy this link before leaving the page.");
     dict.set("settings.invite_locator.title", "Invite locator");
     dict.set("settings.invite_locator.expiry", "Expires in 15 min");
     dict.set("settings.invite_locator.issuing", "Issuing secure locator…");
@@ -2301,6 +2307,13 @@ pub fn english_translations() -> TranslationDict {
         "Sign in to show invite locator",
     );
     // A6.1 — global cross-Realm message search.
+    dict.set("realm_search.title", "Search this Realm");
+    dict.set("realm_search.results", "Search results");
+    dict.set("realm_search.board", "Board");
+    dict.set("realm_search.chat", "Chat");
+    dict.set("realm_search.more", "Show more results");
+    dict.set("realm_search.all_messages", "Search messages across Realms");
+    dict.set("realm_search.back", "Back to this Realm");
     dict.set("search.title", "Search messages");
     dict.set("search.placeholder", "Search across all your Realms...");
     dict.set(
@@ -3111,6 +3124,9 @@ fn add_contacts_keys(dict: &mut TranslationDict) {
     dict.set("contacts.load_error", "Couldn't load contacts: {error}");
     dict.set("contacts.retry", "Retry");
     dict.set("contacts.loading", "Loading contacts…");
+    dict.set("contacts.first_title", "Build your contact list");
+    dict.set("contacts.first_hint", "Add someone to view their profile and start a conversation.");
+    dict.set("kanban.ui.first_list_hint", "Add your first list to organize cards on this board.");
     dict.set("contacts.empty_title", "No contacts yet");
     dict.set("contacts.empty_add", "Add a contact");
 
@@ -4616,6 +4632,12 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("app.topbar.open_global_search", "Open global search");
     dict.set("app.account.did", "DID");
     dict.set("app.account.server", "Server");
+    dict.set("app.account.switch_accounts", "Switch accounts");
+    dict.set("app.account.manage", "Manage accounts");
+    dict.set("app.account.edit_profile", "Edit profile");
+    dict.set("app.account.current", "Current");
+    dict.set("settings.account.session_title", "Session on this device");
+    dict.set("settings.account.sign_out_hint", "Signing out here keeps your other accounts signed in.");
     dict.set("app.account.sign_out_current", "Sign out of this account");
     dict.set("app.account.sign_out_all", "Sign out of all accounts");
     dict.set("app.account.signing_out", "Signing out…");

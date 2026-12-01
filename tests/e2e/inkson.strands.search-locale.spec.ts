@@ -15,7 +15,7 @@ registerStrandsBeforeEach();
 
 async function openSearch(page: Page) {
   await dismissBlockingRecoveryModal(page);
-  await page.keyboard.press("Control+F");
+  await page.keyboard.press("Control+Shift+F");
   await expect(page).toHaveURL(/\/search$/);
   await expect(byClass(page, "global-search-panel")).toBeVisible();
 }

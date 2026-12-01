@@ -341,7 +341,8 @@ export async function selectRealmChat(page: Page, title: string) {
 
 export async function openSettings(page: import("@playwright/test").Page) {
   await dismissBlockingRecoveryModal(page);
-  await latestByClass(page, "rail-settings").click();
+  await latestByClass(page, "rail-account").click();
+  await latestByClass(page, "account-page-settings").click();
 }
 
 export async function openDiscussion(page: import("@playwright/test").Page) {
@@ -724,7 +725,7 @@ export function registerStrandsBeforeEach(apiOptions: Parameters<typeof mockArkr
         "dashboard notification previews stay literal across language changes",
         "dashboard operational copy and health results follow the active language",
         "global search results preserve local text and routes across language changes",
-      ].includes(testInfo.title),
+      ].includes(testInfo.title) || testInfo.title.startsWith("board header searches cards and messages at "),
       encryptedDemoRealm: [
         "bootstrap login and sync shows the connected realm",
         "selected Realm security badge matches its encrypted sidebar marker",

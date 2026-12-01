@@ -660,7 +660,7 @@ fn mount_with_clock(
     context.active_account.revise(|value| {
         *value = Some(account);
     });
-    let search = local_search_with_clock(scope, context.clone(), "needle".into(), time);
+    let search = local_search_with_clock(scope, context.clone(), "needle".into(), time, Vec::new());
     let ctx = context.clone();
     let owner = scope.downgrade();
     let retry = Rc::new(move |()| run_search(ctx.clone(), owner.clone(), search, "needle".into()));

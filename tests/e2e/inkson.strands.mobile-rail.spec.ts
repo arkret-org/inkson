@@ -21,8 +21,8 @@ test("Mobile navigation omits Home and uses an account icon while desktop retain
     await expect(avatar).toBeHidden();
     await expect(icon).toBeVisible();
     await expect(account.locator(".dot-online")).toBeVisible();
-    await expect(rail.getByRole("link")).toHaveCount(5);
-    const vector = (await icon.locator("svg").boundingBox())!;
+    await expect(rail.getByRole("link")).toHaveCount(4);
+    const vector = (await icon.boundingBox())!;
     expect(vector.width).toBe(24);
     expect(vector.height).toBe(24);
     const box = (await account.boundingBox())!;
