@@ -81,6 +81,7 @@ fn keypackage_claim_request_carries_required_capabilities() {
         group_id.as_str(),
         None,
         Some(&arkret_sdk::RealmCommitId::from_digest([7; 32])),
+        None,
     )
     .expect("claim request builds");
 
@@ -149,6 +150,7 @@ fn keypackage_claim_request_carries_required_capabilities() {
         group_id.as_str(),
         Some(&endpoint),
         None,
+        None,
     )
     .unwrap();
     assert!(agent_body.target_account_id.is_none());
@@ -200,6 +202,7 @@ fn keypackage_claim_request_rejects_cross_principal_signer() {
         "AAAAAAAAAAAAAAAAAAAAAA",
         Some("ak:device:0196419b-0000-7000-8000-000000000001"),
         "mls-group-1",
+        None,
         None,
         None,
     )
@@ -257,6 +260,7 @@ fn keypackage_claim_preserves_subscope_and_rejects_mismatched_group() {
             group,
             None,
             None,
+            None,
         )
     };
     let key = ed25519_dalek::SigningKey::from_bytes(&seed).verifying_key();
@@ -299,4 +303,101 @@ fn keypackage_claim_preserves_subscope_and_rejects_mismatched_group() {
         assert!(build(&scope, realm_group.as_str()).is_err());
     }
     assert!(build(&arkret_sdk::ScopeRef::RealmGenesis, realm_group.as_str()).is_err());
+}
+
+#[test]
+fn ordinary_claim_signs_and_carries_the_complete_private_authority() {
+    use crate::mls::private_admission::ClaimAuthority;
+    let fixture =
+        arkret_schema_conformance::spec_json_artifact("fixtures/mls-roster-authority-fixture.json")
+            .unwrap();
+    for original in [
+        &fixture["post_join_allocation"]["claim"],
+        &fixture["existing_member_leaf_allocation"]["first_claim"],
+    ] {
+        let model: arkret_sdk::KeyPackagesClaimRequestBody =
+            serde_json::from_value(original.clone()).unwrap();
+        let arkret_sdk::PeerKeyPackageRequesterAuthorization::Device {
+            verification_method,
+            requester_device_id,
+            device_authorize_event_id,
+            ..
+        } = &model.requester_authorization
+        else {
+            panic!("expected fixture device")
+        };
+        let did = arkret_sdk::verification_method_did(verification_method.as_str()).unwrap();
+        let signer = std::sync::Arc::new(
+            crate::event_signer::build_ed25519_signer_with_verification_method(
+                [37; 32],
+                did.to_string(),
+                verification_method.to_string(),
+            ),
+        );
+        let _guard = crate::event_signer::ActiveSignerTestGuard::replace(Some(signer));
+        let authority = match (&model.mls_join_admission_receipt, &model.leaf_allocation) {
+            (Some(r), None) => ClaimAuthority::Join(r.clone()),
+            (None, Some(g)) => ClaimAuthority::Leaf(g.clone()),
+            _ => panic!("fixture needs one authority"),
+        };
+        let request = mls_api_helpers::build_mls_keypackage_claim_request(
+            model
+                .target_account_id
+                .as_ref()
+                .unwrap()
+                .principal_id
+                .as_str(),
+            &model.effective_scope,
+            model
+                .requester_account_id
+                .as_ref()
+                .unwrap()
+                .principal_id
+                .as_str(),
+            requester_device_id.as_str(),
+            device_authorize_event_id,
+            model.service_binding.source_id.as_str(),
+            model.service_binding.destination_id.as_str(),
+            model.claim_request_id.as_str(),
+            Some(model.target_device_ids[0].as_str()),
+            model.mls_group_id.as_str(),
+            None,
+            model.target_membership_commit_id.as_ref(),
+            Some(&authority),
+        )
+        .unwrap();
+        assert_eq!(
+            request.mls_join_admission_receipt,
+            model.mls_join_admission_receipt
+        );
+        assert_eq!(request.leaf_allocation, model.leaf_allocation);
+        assert_eq!(
+            request.unsigned_request().leaf_allocation_digest,
+            model.leaf_allocation_digest
+        );
+        assert_eq!(
+            request.unsigned_request().join_admission_receipt_digest,
+            model.join_admission_receipt_digest
+        );
+        let bytes = arkret_sdk::keypackage_claim_authorization_signing_bytes(
+            &request.unsigned_request(),
+            &request.service_binding,
+            &request.requester_authorization,
+        )
+        .unwrap();
+        let arkret_sdk::PeerKeyPackageRequesterAuthorization::Device { signature, .. } =
+            &request.requester_authorization
+        else {
+            panic!("expected signed device claim")
+        };
+        arkret_signatures::keypackages::verify_keypackage_signing_input(
+            &ed25519_dalek::SigningKey::from_bytes(&[37; 32])
+                .verifying_key()
+                .to_bytes(),
+            verification_method.as_str(),
+            &bytes,
+            signature,
+        )
+        .unwrap();
+    }
 }

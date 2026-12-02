@@ -26,6 +26,7 @@ mod controller;
 mod effects;
 mod model;
 mod owned_authority;
+pub(crate) mod private_admission;
 
 use controller::*;
 use model::*;
@@ -802,6 +803,7 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, realm: String) -> 
         vec![
             status(state.controller.status_msg),
             roster,
+            private_admission::panel(scope, state.context.clone(), Some(state.realm.clone())),
             invite_modal(scope, &state),
             add_agent_modal(scope, &state),
             block_modal(scope, &state),

@@ -2859,6 +2859,57 @@ pub fn english_translations() -> TranslationDict {
         "Act on my behalf",
     );
     dict.set(
+        "mls.private.delegate",
+        "Sign author compensation delegation",
+    );
+    dict.set(
+        "mls.private.custody",
+        "Take executor custody and prepare acknowledgement",
+    );
+    dict.set(
+        "mls.private.publish",
+        "Publish membership with Station and executor acknowledgements",
+    );
+    dict.set("mls.private.accepted", "Membership accepted");
+    dict.set(
+        "mls.private.settings",
+        "Export my committer device and verified group state",
+    );
+    dict.set("mls.private.realm", "Realm ID");
+    dict.set(
+        "mls.private.prepare_event",
+        "Prepare the next join for private admission",
+    );
+    dict.set(
+        "mls.private.load_event",
+        "Load the saved signed membership Event",
+    );
+    dict.set("mls.private.original_ready","Signed membership Event saved on this device. Open private MLS admission to load the Event and complete the handoff.");
+    dict.set("mls.private.open_event", "Open original JSON file");
+    dict.set("mls.private.open_material", "Open handoff JSON file");
+    dict.set(
+        "mls.private.sign_leaf",
+        "Sign first or replacement leaf allocation",
+    );
+    dict.set("mls.private.title", "Private MLS admission");
+    dict.set(
+        "mls.private.event",
+        "Original signed membership Event (JSON)",
+    );
+    dict.set("mls.private.material", "Paste reservation, leaf allocation, or signing settings (group, governance_generation, committer, successor)");
+    dict.set("mls.private.sign", "Sign reservation with this device");
+    dict.set(
+        "mls.private.issue",
+        "Import reservation and request Station receipt",
+    );
+    dict.set("mls.private.leaf", "Import leaf allocation");
+    dict.set("mls.private.export", "Export signed JSON");
+    dict.set("mls.private.saved", "Saved to private device storage");
+    dict.set(
+        "mls.private.failed",
+        "Request failed. Check the Realm, active device, original JSON and Station status.",
+    );
+    dict.set(
         "realm_admin.roster.load_more",
         "Load more — showing {visible} of {total} groups",
     );

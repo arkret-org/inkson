@@ -2568,6 +2568,39 @@ pub fn chinese_translations() -> TranslationDict {
         "realm_admin.roster.acting_on_behalf_allowed",
         "代表我执行操作",
     );
+    dict.set("mls.private.delegate", "签署并导出作者的补偿委托");
+    dict.set("mls.private.custody", "接收执行者私有委托并生成确认");
+    dict.set(
+        "mls.private.publish",
+        "凭 Station 和执行者的确认提交成员事件",
+    );
+    dict.set("mls.private.accepted", "成员事件已接纳");
+    dict.set("mls.private.settings", "导出我的提交设备和已验证群状态");
+    dict.set("mls.private.realm", "Realm 标识");
+    dict.set("mls.private.prepare_event", "为下一次入群操作保留签名原件");
+    dict.set("mls.private.load_event", "读取已保存的成员 Event");
+    dict.set(
+        "mls.private.original_ready",
+        "已将签名原件保存在本设备。请在私有准入面板读取成员 Event 并完成交接。",
+    );
+    dict.set("mls.private.open_event", "从 JSON 文件读取原件");
+    dict.set("mls.private.open_material", "从 JSON 文件读取交接材料");
+    dict.set("mls.private.sign_leaf", "签署首叶或替换叶授权");
+    dict.set("mls.private.title", "MLS 私有准入");
+    dict.set("mls.private.event", "已签成员 Event（JSON 原件）");
+    dict.set(
+        "mls.private.material",
+        "粘贴预约、叶授权，或签署参数（group、governance_generation、committer、successor）",
+    );
+    dict.set("mls.private.sign", "用本设备签署预约");
+    dict.set("mls.private.issue", "导入预约并向本站申请回执");
+    dict.set("mls.private.leaf", "导入首叶或替换叶授权");
+    dict.set("mls.private.export", "导出签名 JSON");
+    dict.set("mls.private.saved", "已保存到本账号的设备私有存储");
+    dict.set(
+        "mls.private.failed",
+        "处理失败，请核对 Realm、当前设备、JSON 原件与 Station 状态。",
+    );
     dict.set(
         "realm_admin.roster.load_more",
         "加载更多 — 已显示 {visible}/{total} 组",

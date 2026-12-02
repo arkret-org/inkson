@@ -243,6 +243,7 @@ pub(crate) fn build_mls_keypackage_claim_request(
     mls_group_id: &str,
     target_agent: Option<&arkret_sdk::MlsEndpointIdentity>,
     target_membership_commit_id: Option<&arkret_sdk::RealmCommitId>,
+    authority: Option<&crate::mls::private_admission::ClaimAuthority>,
 ) -> anyhow::Result<arkret_sdk::KeyPackagesClaimRequestBody> {
     let requester_core_id = principal_core_id(requester)?;
     let signer = crate::event_signer::active_signer()
@@ -270,6 +271,7 @@ pub(crate) fn build_mls_keypackage_claim_request(
         mls_group_id,
         target_agent,
         target_membership_commit_id,
+        authority,
     )
 }
 
@@ -295,6 +297,7 @@ fn build_mls_keypackage_claim_request_with_requester(
     mls_group_id: &str,
     target_agent: Option<&arkret_sdk::MlsEndpointIdentity>,
     target_membership_commit_id: Option<&arkret_sdk::RealmCommitId>,
+    authority: Option<&crate::mls::private_admission::ClaimAuthority>,
 ) -> anyhow::Result<arkret_sdk::KeyPackagesClaimRequestBody> {
     let target_device_ids = target_device_id
         .map(str::trim)
@@ -334,9 +337,25 @@ fn build_mls_keypackage_claim_request_with_requester(
         source_id.clone(),
     ));
     let signed_at = crate::clock::now_utc();
+    use crate::mls::private_admission::ClaimAuthority;
+    let (receipt, allocation) = match authority {
+        Some(ClaimAuthority::Join(value)) => (Some(value.clone()), None),
+        Some(ClaimAuthority::Leaf(value)) => (None, Some(value.clone())),
+        None => (None, None),
+    };
     let unsigned = arkret_sdk::PeerKeyPackagesClaimFields {
-        leaf_allocation_digest: None,
-        join_admission_receipt_digest: None,
+        leaf_allocation_digest: allocation
+            .as_deref()
+            .map(arkret_sdk::canonical::canonical_sha256)
+            .transpose()?
+            .map(arkret_sdk::Hash::new)
+            .transpose()?,
+        join_admission_receipt_digest: receipt
+            .as_deref()
+            .map(arkret_sdk::canonical::canonical_sha256)
+            .transpose()?
+            .map(arkret_sdk::Hash::new)
+            .transpose()?,
         target_membership_commit_id: target_membership_commit_id.cloned(),
         target_actor_id: None,
         requester_actor_id: None,
@@ -408,9 +427,9 @@ fn build_mls_keypackage_claim_request_with_requester(
         }
     }
     let body = arkret_sdk::KeyPackagesClaimRequestBody {
-        leaf_allocation_digest: None,
-        leaf_allocation: None,
-        mls_join_admission_receipt: None,
+        leaf_allocation_digest: unsigned.leaf_allocation_digest,
+        leaf_allocation: allocation,
+        mls_join_admission_receipt: receipt,
         join_admission_receipt_digest: unsigned.join_admission_receipt_digest,
         target_membership_commit_id: unsigned.target_membership_commit_id,
         target_actor_id: unsigned.target_actor_id,
@@ -441,7 +460,7 @@ fn build_mls_keypackage_claim_request_with_requester(
     Ok(body)
 }
 
-fn placeholder_key_operation_signature(
+pub(crate) fn placeholder_key_operation_signature(
     verification_method: &arkret_sdk::DidUrl,
     signer: &crate::event_signer::InksonEventSigner,
 ) -> anyhow::Result<arkret_sdk::KeyOperationSignature> {

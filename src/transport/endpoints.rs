@@ -369,6 +369,7 @@ impl MlsEndpoints<'_> {
         mls_group_id: &str,
         target_agent: Option<&arkret_sdk::MlsEndpointIdentity>,
         target_membership_commit_id: Option<&arkret_sdk::RealmCommitId>,
+        authority: Option<&crate::mls::private_admission::ClaimAuthority>,
     ) -> anyhow::Result<arkret_sdk::KeyPackagesClaimResponseBody> {
         let destination_id = destination_id
             .map(str::trim)
@@ -399,7 +400,13 @@ impl MlsEndpoints<'_> {
             mls_group_id,
             target_agent,
             target_membership_commit_id,
+            authority,
         )?;
+        let body = if authority.is_some() {
+            crate::mls::private_admission::freeze_claim(body).await?
+        } else {
+            body
+        };
         let expected_request = body.unsigned_request();
         let expected_service_binding = body.service_binding.clone();
         let expected_request_digest =

@@ -1895,6 +1895,14 @@ impl EventSubmitter {
             event_id = %event.event_id,
             "producer Event authored; enqueueing durable submission"
         );
+        if crate::mls::private_admission::capture_prepared_original(
+            event.event(),
+            self.authority()?,
+        )
+        .await?
+        {
+            anyhow::bail!("{}", crate::i18n::tr("mls.private.original_ready"));
+        }
         let submission = event_submission(&event)?;
         let outbound = self.outbound(OutboundLane::Standard)?;
         let continue_card_placement = card_placement.is_some();

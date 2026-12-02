@@ -977,6 +977,7 @@ async fn reconcile_sidecar_mls_attempt(
                 group_id.as_str(),
                 target_device.is_none().then_some(&endpoint),
                 None,
+                None,
             )
             .await?;
         trace_preparation_stage("endpoint_claim_finished");

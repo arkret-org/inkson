@@ -74,6 +74,11 @@ async fn submit_mls_admission_for_invitee(
     } else {
         None
     };
+    let device_scope = crate::secure_key_store::ActiveDeviceSeedScope {
+        authority: account.authority.clone(),
+        device_id: account.device_id.clone(),
+    };
+    let mut private_claim = None;
     let claim_route = if target_agent.is_some() {
         MemberJoinKeyPackageRoute {
             destination_id: invitee_actor
@@ -96,7 +101,38 @@ async fn submit_mls_admission_for_invitee(
     {
         direct_contact_claim_route(&api.sdk_http_client()?, &invitee_actor).await?
     } else if let Some(source) = membership_source.as_ref() {
-        current_member_join_route(api, &realm_id, &invitee_actor, source).await?
+        let realm = arkret_sdk::RealmId::new(realm_id.clone())?;
+        let page = current_member_original(api, &realm, source).await?;
+        let event = exact_member_original(&page, &realm, source)?;
+        private_claim = super::private_admission::selected_leaf(
+            &device_scope,
+            &source.commit_id,
+            &invitee_actor,
+        )?;
+        if private_claim.is_none() {
+            private_claim = super::private_admission::load_join(&device_scope, event)?;
+        }
+        if let Some(claim) = &private_claim {
+            let target = claim.target();
+            anyhow::ensure!(
+                target.actor_id == invitee_actor,
+                "receipt names another member"
+            );
+            let arkret_wire::MlsWelcomeRecipientEndpoint::Device { device_id } = &target.endpoint
+            else {
+                anyhow::bail!("receipt has no human device endpoint")
+            };
+            MemberJoinKeyPackageRoute {
+                destination_id: invitee_actor
+                    .as_account_id()
+                    .context("receipt target has no Station")?
+                    .station_id
+                    .to_string(),
+                target_device_id: Some(device_id.to_string()),
+            }
+        } else {
+            member_join_route_from_current_original(&page, &realm, &invitee_actor, source)?
+        }
     } else {
         anyhow::bail!("MLS admission requires the exact current member revision")
     };
@@ -113,7 +149,20 @@ async fn submit_mls_admission_for_invitee(
                 )
             })?;
     let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
-    let claim_request_id = crate::mls_api_helpers::generate_mls_claim_request_id()?;
+    if private_claim.is_none()
+        && let (Some(source), Some(target_device)) = (&membership_source, target_device_id)
+    {
+        private_claim = super::private_admission::load_leaf(
+            &device_scope,
+            &source.commit_id,
+            &invitee_actor,
+            &arkret_sdk::DeviceId::new(target_device)?,
+        )?;
+    }
+    let claim_request_id = match private_claim.as_ref() {
+        Some(claim) => claim.request_id.clone(),
+        None => crate::mls_api_helpers::generate_mls_claim_request_id()?,
+    };
     let mls_clients = crate::transport::EndpointClients::from_http(api.sdk_http_client()?);
     let claim_scope = arkret_sdk::ScopeRef::Realm {
         realm_id: arkret_sdk::RealmId::new(realm_id.clone())?,
@@ -133,6 +182,7 @@ async fn submit_mls_admission_for_invitee(
             membership_source
                 .as_ref()
                 .map(|revision| &revision.commit_id),
+            private_claim.as_ref().map(|claim| &claim.authority),
         )
         .await?;
     claim_outcome
@@ -295,29 +345,27 @@ async fn direct_contact_claim_route(
 
 /// Only the current join's accepted original can select the accepting human
 /// endpoint. Its exact one-row stream coordinate avoids replaying the Realm.
-async fn current_member_join_route(
+async fn current_member_original(
     api: &crate::transport::TransportClient,
-    realm_id: &str,
-    invitee: &arkret_sdk::ActorId,
+    realm: &arkret_sdk::RealmId,
     source: &arkret_wire::CurrentRevision,
-) -> anyhow::Result<MemberJoinKeyPackageRoute> {
-    let realm = arkret_sdk::RealmId::new(realm_id.to_owned())?;
-    let stream = arkret_sdk::CommitStreamRef::Realm {
-        realm_id: realm.clone(),
-    };
-    let page = api
-        .event_submitter()?
-        .scan_stream(&stream, source.stream_position.checked_sub(1), 1)
-        .await?;
-    member_join_route_from_current_original(&page, &realm, invitee, source)
+) -> anyhow::Result<crate::models::BackfillView> {
+    api.event_submitter()?
+        .scan_stream(
+            &arkret_sdk::CommitStreamRef::Realm {
+                realm_id: realm.clone(),
+            },
+            source.stream_position.checked_sub(1),
+            1,
+        )
+        .await
 }
 
-fn member_join_route_from_current_original(
-    page: &crate::models::BackfillView,
+fn exact_member_original<'a>(
+    page: &'a crate::models::BackfillView,
     realm: &arkret_sdk::RealmId,
-    invitee: &arkret_sdk::ActorId,
     source: &arkret_wire::CurrentRevision,
-) -> anyhow::Result<MemberJoinKeyPackageRoute> {
+) -> anyhow::Result<&'a arkret_wire::Event> {
     let stream = arkret_sdk::CommitStreamRef::Realm {
         realm_id: realm.clone(),
     };
@@ -332,9 +380,17 @@ fn member_join_route_from_current_original(
             && item.commit().commit_id == source.commit_id,
         "MLS admission join original differs from its exact current revision"
     );
-    let event = item
-        .reducer_input()
-        .context("MLS admission current join original is withheld")?;
+    item.reducer_input()
+        .context("MLS admission current join original is withheld")
+}
+
+fn member_join_route_from_current_original(
+    page: &crate::models::BackfillView,
+    realm: &arkret_sdk::RealmId,
+    invitee: &arkret_sdk::ActorId,
+    source: &arkret_wire::CurrentRevision,
+) -> anyhow::Result<MemberJoinKeyPackageRoute> {
+    let event = exact_member_original(page, realm, source)?;
     anyhow::ensure!(
         event.realm_id == *realm
             && matches!(&event.scope_ref, arkret_sdk::ScopeRef::Realm { realm_id } if realm_id == realm)
@@ -473,7 +529,7 @@ pub(crate) struct MlsAdmissionReconcileOutcome {
     pub deferred: usize,
 }
 
-async fn read_admission_membership(
+pub(super) async fn read_admission_membership(
     state_store: &crate::runtime::input::StateStoreHandle,
     realm_id: &str,
     account: &arkret_sdk::AccountId,

@@ -10,7 +10,7 @@ mod capabilities;
 mod chats;
 pub(crate) mod invite_links;
 mod members_panel;
-pub(crate) use members_panel::{compact_roster, invite_dialog};
+pub(crate) use members_panel::{compact_roster, invite_dialog, private_admission};
 mod metadata;
 mod organization;
 mod policy;

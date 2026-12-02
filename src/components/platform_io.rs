@@ -56,7 +56,11 @@ pub fn download_text_as_file(filename: &str, value: &str) {
         let parts = js_sys::Array::new();
         parts.push(&wasm_bindgen::JsValue::from_str(value));
         let options = web_sys::BlobPropertyBag::new();
-        options.set_type("text/plain;charset=utf-8");
+        options.set_type(if filename.ends_with(".json") {
+            "application/json;charset=utf-8"
+        } else {
+            "text/plain;charset=utf-8"
+        });
         let blob = web_sys::Blob::new_with_str_sequence_and_options(&parts, &options)?;
         let url = web_sys::Url::create_object_url_with_blob(&blob)?;
         let anchor = document
@@ -85,10 +89,13 @@ pub fn download_text_as_file(filename: &str, value: &str) {
 }
 #[cfg(not(target_arch = "wasm32"))]
 pub fn download_text_as_file(filename: &str, value: &str) {
-    if let Some(path) = rfd::FileDialog::new()
-        .set_file_name(filename)
-        .add_filter("Text", &["txt"])
-        .save_file()
+    let dialog = rfd::FileDialog::new().set_file_name(filename);
+    let dialog = if filename.ends_with(".json") {
+        dialog.add_filter("JSON", &["json"])
+    } else {
+        dialog.add_filter("Text", &["txt"])
+    };
+    if let Some(path) = dialog.save_file()
         && let Err(error) = std::fs::write(path, value)
     {
         tracing::warn!(%error,"download failed");
@@ -124,4 +131,25 @@ pub async fn choose_image() -> Result<Option<(Vec<u8>, String, String)>, String>
     receiver
         .await
         .map_err(|_| "Image picker stopped".to_owned())?
+}
+
+/// Read the user's explicitly selected private handoff as strict UTF-8.
+pub async fn choose_json() -> anyhow::Result<Option<String>> {
+    let Some(file) = rfd::AsyncFileDialog::new()
+        .add_filter("JSON", &["json"])
+        .pick_file()
+        .await
+    else {
+        return Ok(None);
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    let bytes = tokio::fs::read(file.path()).await?;
+    #[cfg(target_arch = "wasm32")]
+    let bytes = {
+        let data = wasm_bindgen_futures::JsFuture::from(file.inner().array_buffer())
+            .await
+            .map_err(|_| anyhow::anyhow!("could not read JSON file"))?;
+        js_sys::Uint8Array::new(&data).to_vec()
+    };
+    Ok(Some(String::from_utf8(bytes)?))
 }

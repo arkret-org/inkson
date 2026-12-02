@@ -255,6 +255,7 @@ tokio-tungstenite = { workspace = true, features = ["rustls-tls-webpki-roots"] }
 tracing-subscriber = { workspace = true, optional = true, features = ["env-filter", "fmt"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+rfd = { version = "0.17.2", default-features = false, features = ["file-handle-inner"] }
 # wasm32 uses the same protocol/MLS surface as native while platform crypto
 # capabilities are selected on their owner crates.
 #

@@ -134,7 +134,13 @@ pub(crate) fn page(
 ) -> crate::presentation::View {
     let controller = super::controller::SettingsController::new(scope, context.clone());
     controller.clone().change_invite_locator(false);
-    super::widgets::stack("account-invite-page", vec![panel(context, controller)])
+    super::widgets::stack(
+        "account-invite-page",
+        vec![
+            panel(context.clone(), controller),
+            crate::views::realm_admin::private_admission::panel(scope, context, None),
+        ],
+    )
 }
 
 pub(super) fn panel(
