@@ -219,6 +219,8 @@ async fn admission_current_requires_complete_account_cut_and_pages_full_actor_id
         let result = read_admission_membership(&handle, realm, &requested_account).await;
         if scenario == "complete" {
             let (joined, current) = result.unwrap();
+            assert_eq!(current.governance_generation, 1);
+            assert_ne!(current.generation, current.governance_generation);
             assert_eq!(joined, members);
             assert_eq!(current.joined.len(), 137);
             assert!(

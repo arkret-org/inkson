@@ -271,6 +271,7 @@ pub(crate) struct CurrentRealmProgress {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RealmAdmissionCurrent {
     pub generation: u64,
+    pub governance_generation: u64,
     pub joined: std::collections::BTreeMap<String, arkret_wire::CurrentRevision>,
     pub mls_group: Option<arkret_wire::MlsGroupValue>,
     pub direct_binding:
@@ -1707,6 +1708,9 @@ impl CurrentIndex {
         };
         Ok(RealmAdmissionCurrent {
             generation,
+            governance_generation: progress.governance_generation.ok_or_else(|| {
+                anyhow::anyhow!("verified Realm current lacks its governance generation")
+            })?,
             joined,
             mls_group,
             direct_binding,

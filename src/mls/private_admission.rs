@@ -176,7 +176,7 @@ pub async fn prepare_settings(
     let (committer, _) = participant(http, account).await?;
     Ok(serde_json::to_string_pretty(&ReservationSettings {
         group,
-        governance_generation: current.generation,
+        governance_generation: current.governance_generation,
         successor: designated_endpoint(successor, &committer)?,
         committer,
     })?)
@@ -414,10 +414,10 @@ pub(crate) async fn sign_leaf(
         .context("verified group state is unavailable")?;
     let revision = current
         .joined
-        .get(&serde_json::to_string(&target.actor_id)?)
+        .get(&target.actor_id.canonical_key()?)
         .context("target is not an accepted member")?;
     ensure!(
-        settings.group == group && current.generation == settings.governance_generation,
+        settings.group == group && current.governance_generation == settings.governance_generation,
         "committer settings differ from the current group"
     );
     let replaced_leaf: Option<arkret_wire::MlsReplacedLeaf> = if previous.trim().is_empty() {
