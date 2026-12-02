@@ -692,7 +692,7 @@ pub async fn prepare_original(scope: &ActiveDeviceSeedScope, realm: &str) -> any
     Ok(())
 }
 
-pub(crate) async fn end_preparation(
+pub async fn end_preparation(
     scope: &ActiveDeviceSeedScope,
     realm: &str,
     original: &str,

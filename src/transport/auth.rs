@@ -417,7 +417,7 @@ fn authenticated_transport(
     Ok(crate::transport::TransportClient::from_http(http, context))
 }
 
-async fn classify_api_call_error(err: anyhow::Error) -> ApiCallError {
+pub(crate) async fn classify_api_call_error(err: anyhow::Error) -> ApiCallError {
     if is_terminal_session_grant_error(&err) || is_auth_expired_error(&err) {
         ApiCallError::AuthExpired(err)
     } else {

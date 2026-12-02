@@ -20,8 +20,7 @@ async fn submit_mls_admission_for_invitee(
     api: &crate::transport::TransportClient,
     state_store: &crate::runtime::input::StateStoreHandle,
     realm_id: String,
-    actor_id: String,
-    device_id: String,
+    account: &crate::config::ActiveAccountContext,
     invitee_id: String,
     target_device_id_override: Option<String>,
     membership_source: Option<arkret_wire::CurrentRevision>,
@@ -30,14 +29,16 @@ async fn submit_mls_admission_for_invitee(
     let _authoring_guard = authoring_lock.lock().await;
     let invitee_actor: arkret_sdk::ActorId = serde_json::from_str(&invitee_id)?;
     let invitee_principal = invitee_actor.signing_principal_id().as_str();
-    let account = crate::presentation::require_current_context()?
-        .active_account
-        .get_untracked()
-        .ok_or_else(|| anyhow::anyhow!("active account context is unavailable"))?;
+    let session = crate::transport::auth::AuthoringSessionFence::capture()?;
     anyhow::ensure!(
-        account.principal_id().as_str() == actor_id && account.device_id.as_str() == device_id,
-        "MLS admission identity does not match the active account"
+        session.belongs_to_account(&account.authority)
+            && session.signer.device_id() == Some(account.device_id.as_str())
+            && state_store
+                .read(|store| store.active_authority().as_ref() == Some(&account.authority)),
+        "MLS admission identity does not match the active account and device"
     );
+    let actor_id = account.principal_id().as_str();
+    let device_id = account.device_id.as_str();
     anyhow::ensure!(
         !state_store
             .read(|store| store.realm_projection_has_retired_minimal_metadata_marker(&realm_id)),
@@ -50,7 +51,10 @@ async fn submit_mls_admission_for_invitee(
     if !needs_mls_admission {
         return Ok(None);
     }
-    let admission_submitter = api.event_submitter()?.with_state_store(state_store.clone());
+    let admission_submitter = api
+        .event_submitter()?
+        .with_authority(account.authority.clone())
+        .with_state_store(state_store.clone());
     if admission_submitter
         .has_pending_mls_admission_for_realm(&realm_id)
         .await?
@@ -65,7 +69,6 @@ async fn submit_mls_admission_for_invitee(
         );
         anyhow::bail!("an exact durable MLS admission unit is still converging for this Realm");
     }
-    let mls_actor_id = actor_id.clone();
     // An owned Agent is a runtime endpoint in ordinary Realms as well as
     // Direct Conversations; it has no human invite-accepting device route.
     let target_agent = if target_device_id_override.is_none() {
@@ -182,8 +185,8 @@ async fn submit_mls_admission_for_invitee(
         .claim_key_package(
             invitee_principal,
             &claim_scope,
-            &actor_id,
-            &device_id,
+            actor_id,
+            device_id,
             Some(&claim_route.destination_id),
             &claim_request_id,
             target_device_id,
@@ -237,13 +240,14 @@ async fn submit_mls_admission_for_invitee(
     // membership update. Pin one verified cut for the handshake and Event.
     let binding = crate::mls::governance_proof::binding_for_current_transition(&current)
         .map_err(anyhow::Error::msg)?;
+    session.check_session_identity()?;
     let local_state = state_store.read(|store| store.clone());
     let admission = crate::mls::admission::build_admission_events_with_binding(
         &local_state,
         secure_store.as_ref(),
         &scope,
         &account.authority,
-        &mls_actor_id,
+        actor_id,
         &account.device_id,
         &claim,
         &claim_request_id,
@@ -253,13 +257,13 @@ async fn submit_mls_admission_for_invitee(
     .map_err(|err| anyhow::anyhow!(err))?;
     let next_epoch = admission.staged_checkpoint.epoch;
     let invitee_device_id = claim.device_id.clone();
-    let submitter = api.event_submitter()?;
-    let authored_commit = submitter
+    let authored_commit = admission_submitter
         .author_for_direct_submission(&admission.commit)
         .await?;
+    session.check_session_identity()?;
     let welcomes = (admission.welcomes)(authored_commit.event()).map_err(anyhow::Error::msg)?;
     boxed_future(|| {
-        submitter.submit_mls_commit(
+        admission_submitter.submit_mls_commit(
             authored_commit,
             welcomes,
             account.device_id.clone(),
@@ -588,10 +592,24 @@ pub(crate) async fn reconcile_mls_admissions_for_realm(
         account.principal_id().as_str() == actor_id && account.device_id.as_str() == device_id,
         "MLS admission reconcile identity does not match the active account"
     );
+    reconcile_account_mls_admissions(api, state_store, realm_id, &account).await
+}
+
+pub(crate) async fn reconcile_account_mls_admissions(
+    api: &crate::transport::TransportClient,
+    state_store: &crate::runtime::input::StateStoreHandle,
+    realm_id: String,
+    account: &crate::config::ActiveAccountContext,
+) -> anyhow::Result<MlsAdmissionReconcileOutcome> {
+    let actor_id = account.principal_id().as_str();
+    let device_id = account.device_id.as_str();
     // A locally staged Add may already contain the peer while its durable
     // Commit/Welcome delivery is still pending. Resume that exact unit before
     // using the roster to decide there is no admission work left.
-    let submitter = api.event_submitter()?;
+    let submitter = api
+        .event_submitter()?
+        .with_authority(account.authority.clone())
+        .with_state_store(state_store.clone());
     if submitter
         .has_pending_mls_admission_for_realm(&realm_id)
         .await?
@@ -639,8 +657,8 @@ pub(crate) async fn reconcile_mls_admissions_for_realm(
             tracing::warn!(
                 target: "mls_admission",
                 realm = %short_protocol_id(&realm_id),
-                actor = %short_protocol_id(&actor_id),
-                device = %short_protocol_id(&device_id),
+                actor = %short_protocol_id(actor_id),
+                device = %short_protocol_id(device_id),
                 has_snapshot = store.mls_checkpoint_for(&realm_id).is_some(),
                 "admission aborted: cannot read local MLS group roster (snapshot/secret/decrypt) — no member can be admitted"
             );
@@ -830,8 +848,7 @@ pub(crate) async fn reconcile_mls_admissions_for_realm(
                 api,
                 state_store,
                 realm_id.clone(),
-                actor_id.clone(),
-                device_id.clone(),
+                account,
                 invitee_id.clone(),
                 target_device_id.clone(),
                 membership_current.joined.get(&invitee_id).cloned(),

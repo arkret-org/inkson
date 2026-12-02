@@ -1517,6 +1517,7 @@ impl InksonAccountProjector {
         {
             crate::runtime::boxed_future_from(|| {
                 run_realm_membership_removal_pass(
+                    self.transport.http().http(),
                     self.start_generation,
                     self.generation.clone(),
                     &self.ctx,
@@ -2711,6 +2712,7 @@ fn removal_schedule_lock(
 }
 
 async fn run_realm_membership_removal_pass(
+    http: &arkret_sdk::http_client::Client,
     start_generation: u64,
     generation: crate::runtime::input::ValueReader<u64>,
     ctx: &SyncEngineContext,
@@ -2720,8 +2722,10 @@ async fn run_realm_membership_removal_pass(
     if !removal_session_current(start_generation, &generation, ctx) {
         return;
     }
-    let base = ctx.account.server_url.as_str().to_owned();
-    let token = ctx.token.get();
+    let api = TransportClient::from_http(
+        http.clone(),
+        crate::transport::RequestContext::new(ctx.token.get()),
+    );
     let authority = &ctx.account.authority;
     let device = &ctx.account.device_id;
     let actor = ctx.account.principal_id().to_string();
@@ -2837,63 +2841,48 @@ async fn run_realm_membership_removal_pass(
                     continue;
                 }
             };
-            let submitted = crate::transport::auth::with_authed_api(&base, token.clone(), |api| {
-                let frozen = &frozen;
-                let _scope = &scope;
-                let generation = &generation;
-                let actor = &actor;
-                async move {
-                    let fence = || -> anyhow::Result<()> {
-                        anyhow::ensure!(
-                            removal_session_current(start_generation, generation, ctx),
-                            "MLS removal account session changed"
-                        );
-                        ctx.state_store
-                            .read(|store| frozen.ensure_current(store))
-                            .map_err(anyhow::Error::msg)
-                    };
-                    fence()?;
-                    // The MLS governance frontier and its cached proof bundle
-                    // are gone with the Seal family: the Commit that removes
-                    // these leaves is submitted as one atomic
-                    // `MlsCommitSubmission`, and the authority validates it
-                    // against the group state it already holds.
-                    fence()?;
-                    let local = ctx.state_store.read(Clone::clone);
-                    let draft = crate::mls::membership_removal::build_remove_scope_rotate_draft(
-                        &local,
-                        secure.as_ref(),
-                        authority,
-                        actor,
-                        device,
-                        frozen,
-                    )
-                    .map_err(anyhow::Error::msg)?;
-                    fence()?;
-                    ctx.state_store
-                        .read(|store| frozen.ensure_current(store))
-                        .map_err(anyhow::Error::msg)?;
+            let submitted = async {
+                let fence = || -> anyhow::Result<()> {
                     anyhow::ensure!(
-                        removal_session_current(start_generation, generation, ctx),
+                        removal_session_current(start_generation, &generation, ctx),
                         "MLS removal account session changed"
                     );
-                    let submitter = api.event_submitter()?;
-                    let authored = submitter
-                        .author_for_direct_submission(&draft.commit_event)
-                        .await?;
-                    submitter
-                        .submit_mls_commit(
-                            authored,
-                            Vec::new(),
-                            device.clone(),
-                            Vec::new(),
-                            &ctx.state_store,
-                            draft.staged_checkpoint,
-                        )
-                        .await?;
-                    Ok::<_, anyhow::Error>(draft.removed_actors.len())
-                }
-            })
+                    ctx.state_store
+                        .read(|store| frozen.ensure_current(store))
+                        .map_err(anyhow::Error::msg)
+                };
+                fence()?;
+                let local = ctx.state_store.read(Clone::clone);
+                let draft = crate::mls::membership_removal::build_remove_scope_rotate_draft(
+                    &local,
+                    secure.as_ref(),
+                    authority,
+                    &actor,
+                    device,
+                    &frozen,
+                )
+                .map_err(anyhow::Error::msg)?;
+                fence()?;
+                let submitter = api
+                    .event_submitter()?
+                    .with_authority(authority.clone())
+                    .with_state_store(ctx.state_store.clone());
+                let authored = submitter
+                    .author_for_direct_submission(&draft.commit_event)
+                    .await?;
+                fence()?;
+                submitter
+                    .submit_mls_commit(
+                        authored,
+                        Vec::new(),
+                        device.clone(),
+                        Vec::new(),
+                        &ctx.state_store,
+                        draft.staged_checkpoint,
+                    )
+                    .await?;
+                Ok::<_, anyhow::Error>(draft.removed_actors.len())
+            }
             .await;
             match submitted {
                 Ok(removed_count) => {
@@ -2919,6 +2908,7 @@ async fn run_realm_membership_removal_pass(
                             None,
                         );
                     });
+                    let error = crate::transport::auth::classify_api_call_error(error).await;
                     tracing::debug!(%realm, error = %error.display_diagnostic(), "MLS removal remains pending");
                 }
             }
