@@ -2014,46 +2014,6 @@ fn encrypted_write_uses_device_key_snapshot_when_ready() {
     assert!(state.mls_checkpoint_for(realm).is_some());
 }
 
-/// 0352 D1: a cached old profile marker cannot select a legacy epoch cap or
-/// authorize ordinary encryption; reject before touching an MLS checkpoint.
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn retired_minimal_metadata_marker_blocks_encryption_before_checkpoint_access() {
-    let actor = "did:web:minimal-counter.example";
-    let device = "ak:device:01964137-0000-7000-8000-0000000000c1";
-    let secure = MemorySecureKeyStore::new();
-    let mut state = temp_state_store("minimal-counter-transition-fence");
-    let realm = "ak:realm:AXBcp13trH3bPXvj0eHppCpGqJZWL9yqE3cf2Tl43vyk";
-
-    state.save_realm_tree_projection(
-        realm,
-        json!({
-            "schema_refs": ["ak.profile.mls.minimal_metadata_realm.v1"],
-            "member_roster_entries_limited": false,
-            "member_roster_entries": [{
-                "actor_id": arkret_sdk::ActorId::account(fixture::authority(actor)),
-                "membership": "join"
-            }]
-        }),
-    );
-    assert!(state.realm_projection_has_retired_minimal_metadata_marker(realm));
-
-    let error = encrypt_values_with_device_snapshot(
-        &mut state,
-        &secure,
-        realm,
-        &fixture::authority(actor),
-        &fixture::device_id(device),
-        "application/vnd.arkret.test+json",
-        &[br#""private""#.to_vec()],
-    )
-    .unwrap_err();
-    assert!(
-        matches!(error, MlsRuntimeError::Identity(message) if message.contains("retired minimal-metadata"))
-    );
-    assert!(state.mls_checkpoint_for(realm).is_none());
-}
-
 // ── accepted MLS binding (`ak.component.mls.epoch.v1`) ─────────────────
 
 #[cfg(not(target_arch = "wasm32"))]

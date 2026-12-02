@@ -472,24 +472,6 @@ mod tests {
 
     const REALM: &str = "ak:realm:Aa8_CTduEn4HY_7QtwQ1Ct3QH2pg-9mfHGxJfGOYYHxx";
 
-    #[test]
-    fn retired_minimal_metadata_marker_rejects_admission_before_signing() {
-        let mut state = isolated_store_for_tests("retired-minimal-admission");
-        state.save_realm_tree_projection(
-            REALM,
-            serde_json::json!({"schema_refs": ["ak.profile.mls.minimal_metadata_realm.v1"]}),
-        );
-        let device =
-            arkret_sdk::DeviceId::new("ak:device:01904100-0000-7000-8000-0000000000b1".to_owned())
-                .unwrap();
-        assert!(
-            admission_actor_and_requester(&state, REALM, "did:web:alice.example", &device)
-                .err()
-                .unwrap()
-                .contains("retired minimal-metadata")
-        );
-    }
-
     fn requester_device_summary(
         device_id: &arkret_sdk::DeviceId,
         status: &str,

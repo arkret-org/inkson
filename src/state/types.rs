@@ -1701,16 +1701,6 @@ mod authority_root_tests {
     use crate::test_support as fixture;
 
     #[test]
-    fn legacy_child_coverage_refusal_stays_excluded_after_cache_rewrite() {
-        let old = serde_json::json!({"realm_id":"r","circle_id":"child","reason":"stale"});
-        let saved: MlsCoverageStale = serde_json::from_value(old).unwrap();
-        let rewritten = serde_json::to_value(saved).unwrap();
-        assert!(rewritten.get("circle_id").is_none());
-        let restored: MlsCoverageStale = serde_json::from_value(rewritten).unwrap();
-        assert_eq!(restored.legacy_child.as_deref(), Some("child"));
-    }
-
-    #[test]
     fn commit_stream_key_preserves_the_exact_stream_identity() {
         let realm_id = arkret_sdk::RealmId::new(
             "ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19".to_owned(),

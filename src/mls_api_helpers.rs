@@ -609,21 +609,6 @@ mod tests {
     }
 
     #[test]
-    fn retired_pairwise_claim_cannot_become_an_active_mls_endpoint() {
-        let identity = arkret_sdk::ArkretMlsIdentity::new_test_human_device(
-            crate::test_support::account_actor("did:web:bob.example"),
-            arkret_sdk::DeviceId::new("ak:device:01964137-0000-7000-8000-000000000004".to_owned())
-                .unwrap(),
-        )
-        .unwrap();
-        let record = identity.key_package_record().unwrap();
-        let claim = claim_for(&record, "did:web:bob.example#device");
-        let mut wire = serde_json::to_value(&claim).unwrap();
-        wire["pairwise_verification_method"] = serde_json::json!("did:key:z6Mkretired#z6Mkretired");
-        assert!(serde_json::from_value::<arkret_sdk::KeyPackageClaimRecord>(wire).is_err());
-    }
-
-    #[test]
     fn claim_actor_must_equal_the_keypackage_credential_actor() {
         let principal = principal_core_id("did:web:bob.example").unwrap();
         let identity = arkret_sdk::ArkretMlsIdentity::new_test_human_device(

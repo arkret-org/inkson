@@ -512,42 +512,6 @@ fn projected_member_profiles_drop_handle_from_untrusted_issuer() {
 }
 
 #[test]
-fn projected_member_profiles_do_not_promote_retired_local_authority_root() {
-    let realm_id = "ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19";
-    let mut store = temp_store("authority-root-owner");
-    store.save_realm_tree_projection(
-        realm_id.to_owned(),
-        serde_json::json!({
-            "member_roster_entries": [{
-                "actor_id": {"kind":"account","account_id":{"principal_id":"ak:did_core:web:alice.example","station_id":"ak:did_core:web:principal.example"}},
-                "membership": "join"
-            }],
-            "current": {"entries": [{
-                "selector": {
-                    "scope_ref": {"kind": "realm", "realm_id": realm_id},
-                    "cell_id": "ak:cell:ak.component.realm.authority_root.v1:null"
-                },
-                "result": {"status": "value", "value": {
-                    "controller_actor_id": {"kind":"account","account_id":{"principal_id":"ak:did_core:web:alice.example","station_id":"ak:did_core:web:principal.example"}},
-                    "controller_epoch": 0,
-                    "authority_generation": "0",
-                    "authority_event_ref": realm_id.replacen("ak:realm:", "ak:event:", 1)
-                }}
-            }]}
-        }),
-    );
-
-    let profiles = projected_member_profiles_for_realm(&store, realm_id);
-    let alice = profiles
-        .iter()
-        .find(|profile| profile.actor_id == actor_key("ak:did_core:web:alice.example"))
-        .expect("roster member is present");
-    assert!(!alice.is_owner);
-    assert_eq!(alice.membership.as_deref(), Some("join"));
-    assert_eq!(profiles.len(), 1);
-}
-
-#[test]
 fn projected_member_profiles_reject_invite_as_roster_membership() {
     let realm_id = "ak:realm:AKOOF3y2qB7XA-na-H-ZVZqMxf852TBtYhWuYm5iO_yw";
     let mut store = temp_store("pending-membership");

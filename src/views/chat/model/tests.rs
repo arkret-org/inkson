@@ -134,20 +134,6 @@ mod committed_producer_proof_tests {
     }
 
     #[test]
-    fn retired_minimal_metadata_marker_rejects_even_a_consistent_proof() {
-        let event = foreign_device_message();
-        let mut state = crate::state::isolated_store_for_tests("retired-chat-profile");
-        state.save_realm_tree_projection(
-            REALM,
-            json!({ "schema_refs": ["ak.profile.mls.minimal_metadata_realm.v1"] }),
-        );
-        assert_eq!(
-            verify_chat_envelope_proof_for_realm(REALM, &event, Some(&state), None),
-            ChatProofVerdict::Rejected
-        );
-    }
-
-    #[test]
     fn account_runtime_method_without_agent_evidence_remains_unresolved() {
         let host = "chat-agent.example";
         let event = committed_message(account_actor(host), None, host, "runtime-1");

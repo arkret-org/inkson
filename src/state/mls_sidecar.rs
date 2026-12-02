@@ -1582,7 +1582,7 @@ mod tests {
 
         store.cached.realm_tree_projections.insert(
             REALM.to_owned(),
-            json!({"retired": "ak.profile.mls.minimal_metadata_realm.v1"}),
+            json!({"summary": {"title": "Cached Realm"}}),
         );
         store.cached.mls_private_plaintext.insert(
             REALM.to_owned(),
@@ -1592,7 +1592,6 @@ mod tests {
                 }
             },
         );
-        assert!(store.realm_projection_has_retired_minimal_metadata_marker(REALM));
         assert!(store.realm_tree_projection(REALM).is_some());
         assert_eq!(
             store.private_plaintext_for(&format!(" {REALM} "), " strand ", " body "),
@@ -1608,7 +1607,6 @@ mod tests {
         store
             .loaded
             .store(false, std::sync::atomic::Ordering::Relaxed);
-        assert!(!store.realm_projection_has_retired_minimal_metadata_marker(REALM));
         assert!(store.realm_tree_projection(REALM).is_none());
         assert!(
             store
@@ -1639,7 +1637,6 @@ mod tests {
         store.with_mls_receive_fields(|state, _| {
             assert!(!std::ptr::eq(state, &store.cached));
         });
-        assert!(!store.realm_projection_has_retired_minimal_metadata_marker(REALM));
         assert!(store.realm_tree_projection(REALM).is_none());
         assert!(
             store

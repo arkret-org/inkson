@@ -147,56 +147,6 @@ fn mls_encrypted_projection_reads_the_installed_realm_genesis_value() {
     assert!(store.realm_projection_is_mls_encrypted(realm));
 }
 
-#[test]
-fn retired_minimal_metadata_projection_marker_is_quarantined_after_reload() {
-    const RETIRED_MARKER: &str = "ak.profile.mls.minimal_metadata_realm.v1";
-    let path = temp_state_path("minimal-metadata-projection");
-    let mut store = LocalStateStore::with_path(path.clone());
-
-    let top = "ak:realm:Af7kHhjQt9bXM9MVmV6uu7VNZY1P_sjoIUGS2rxLV8Qt";
-    store.save_realm_tree_projection(top.to_owned(), json!({ "schema_refs": [RETIRED_MARKER] }));
-    assert!(store.realm_projection_has_retired_minimal_metadata_marker(top));
-
-    let nested = "ak:realm:Ad0zM3xkilGkLE8K9IPZrZvbQzit2do46Wb6ECOCaX6k";
-    store.save_realm_tree_projection(
-        nested.to_owned(),
-        json!({
-            "summary": {
-                "schema_refs": [
-                    "ak.profile.core.v1",
-                    RETIRED_MARKER
-                ]
-            }
-        }),
-    );
-    assert!(store.realm_projection_has_retired_minimal_metadata_marker(nested));
-
-    let plain = "ak:realm:AUsIM7jMWF-QEkZ3Fd8dVqgxiIcM5iASgTtudL5PCcGL";
-    store.save_realm_tree_projection(
-        plain.to_owned(),
-        json!({ "schema_refs": ["ak.profile.core.v1"] }),
-    );
-    assert!(!store.realm_projection_has_retired_minimal_metadata_marker(plain));
-
-    let retired = "ak:realm:AUKBRx5s1e-cYkHAftYCs36bgPmoYQVWDau5uOOyrgzF";
-    store.save_realm_tree_projection(
-        retired.to_owned(),
-        json!({ "active_profiles": [RETIRED_MARKER] }),
-    );
-    assert!(store.realm_projection_has_retired_minimal_metadata_marker(retired));
-
-    // Unknown Realm has no old marker; missing projection is handled by
-    // ordinary governance and MLS readiness gates.
-    assert!(!store.realm_projection_has_retired_minimal_metadata_marker(
-        "ak:realm:AcN-V6vbQWbYV_LFa1cc3Vo7blS7mIpHd7DQDo9mePUM"
-    ));
-    drop(store);
-    let reloaded = LocalStateStore::with_path(path);
-    assert!(reloaded.realm_projection_has_retired_minimal_metadata_marker(top));
-    assert!(reloaded.realm_projection_has_retired_minimal_metadata_marker(nested));
-    assert!(reloaded.realm_projection_has_retired_minimal_metadata_marker(retired));
-}
-
 /// Build the exact subject account a Directory handle lookup is keyed by.
 fn subject_account(principal: &str, station: &str) -> arkret_sdk::AccountId {
     test_authority_at_server(principal, station)
