@@ -69,7 +69,7 @@ mod tests {
                 .unwrap();
         let source: arkret_models_crypto::ContentContext =
             serde_json::from_value(fixture["kat"]["content_context"].clone()).unwrap();
-        let context = ContentRootContext {
+        let context = arkret_models_crypto::AttachmentContentKeyContext {
             effective_scope: source.root_context.effective_scope.clone(),
             genesis_event_ref: source.root_context.genesis_event_ref.clone(),
             epoch: source.root_context.epoch,

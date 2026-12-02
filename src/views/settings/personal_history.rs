@@ -244,8 +244,7 @@ mod tests {
     fn missing_root_names_its_original_and_preserves_only_current_session_progress() {
         crate::i18n::with_test_locale(crate::i18n::UiLocale::En, || {
             let root = arkret_sdk::Hash::new(format!("sha256:{}", "35".repeat(32))).unwrap();
-            let event =
-                arkret_sdk::EventId::from_digest(arkret_canonical::DigestSuite::Sha256, [19; 32]);
+            let event = arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [19; 32]);
             let error = ApiCallError::Unavailable(anyhow::anyhow!("backup not readable").context(
                 UnavailableHistoryItem::Root {
                     root: root.clone(),
