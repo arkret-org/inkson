@@ -370,6 +370,9 @@ fn ordinary_claim_signs_and_carries_the_complete_private_authority() {
             request.mls_join_admission_receipt,
             model.mls_join_admission_receipt
         );
+        let on_wire: arkret_sdk::KeyPackagesClaimRequestBody =
+            serde_json::from_slice(&serde_json::to_vec(&request).unwrap()).unwrap();
+        assert_eq!(on_wire.unsigned_request(), request.unsigned_request());
         assert_eq!(request.leaf_allocation, model.leaf_allocation);
         assert_eq!(
             request.unsigned_request().leaf_allocation_digest,

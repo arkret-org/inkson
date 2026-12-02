@@ -330,6 +330,7 @@ fn form(
         },
     ));
     let session_generation = context.session_generation;
+    let export_context = context.clone();
     rows.push(action(
         scope,
         context.clone(),
@@ -345,7 +346,13 @@ fn form(
             if let Some((generation, name, json)) = exported.get_untracked()
                 && generation == session_generation.get_untracked()
             {
-                crate::components::platform_io::download_text_as_file(name, &json);
+                match crate::components::platform_io::try_download_text_as_file(name, &json) {
+                    Ok(true) => message.revise(|v| *v = export_context.tr("mls.private.exported")),
+                    Ok(false) => {}
+                    Err(_) => {
+                        message.revise(|v| *v = export_context.tr("mls.private.export_failed"))
+                    }
+                }
             }
         },
     ));

@@ -15,7 +15,7 @@ struct Delivery {
     author_public_key_base64url: Base64UrlString,
 }
 
-pub(crate) async fn delegate(
+pub async fn delegate(
     http: &Client,
     scope: &ActiveDeviceSeedScope,
     realm: &str,
@@ -138,7 +138,7 @@ fn author_key(input: &Delivery) -> anyhow::Result<[u8; 32]> {
         .map_err(|_| anyhow::anyhow!("invalid author verification key"))
 }
 
-pub(crate) async fn accept(
+pub async fn accept(
     http: &Client,
     scope: &ActiveDeviceSeedScope,
     realm: &str,
@@ -189,7 +189,7 @@ pub(crate) async fn accept(
     Ok(serde_json::to_string_pretty(&ack)?)
 }
 
-pub(crate) async fn publish(
+pub async fn publish(
     http: &Client,
     scope: &ActiveDeviceSeedScope,
     realm: &str,
@@ -200,26 +200,76 @@ pub(crate) async fn publish(
     let input: Delivery = serde_json::from_str(json)?;
     let station: Ack = serde_json::from_str(station_ack)?;
     let executor: Ack = serde_json::from_str(executor_ack)?;
-    let submission = input.submission;
+    let submission = &input.submission;
     let receipt = submission
         .mls_join_admission_receipt
         .as_deref()
         .context("missing receipt")?;
-    let saved = read::<Delivery>(&local(scope)?, &slot("author-delegation", receipt)?)?
-        .context("no matching local author delegation")?;
+    let event = &submission.event;
+    let (author, _) = participant(http, scope).await?;
     ensure!(
-        submission.event.realm_id.as_str() == realm
-            && arkret_sdk::canonical::canonical_json_bytes(&submission)?
-                == arkret_sdk::canonical::canonical_json_bytes(&saved.submission)?,
-        "different signed submission"
+        event.realm_id.as_str() == realm && author.actor_id == event.actor_id,
+        "different Realm or membership author"
     );
-    let (author, signer) = participant(http, scope).await?;
-    ensure!(
-        author.actor_id == submission.event.actor_id,
-        "different membership author"
-    );
-    let context = signer.publication_context(&author.actor_id)?;
-    let verified = arkret_sdk::VerifiedSubmission::verify(submission, |_| Ok(context.clone()))?;
+    let method = &event
+        .producer_proof
+        .as_ref()
+        .context("missing original producer proof")?
+        .verification_method;
+    let public_key = author_key(&input)?;
+    let local = local(scope)?;
+    let key = slot("author-delegation", receipt)?;
+    if let Some(saved) = read::<Delivery>(&local, &key)? {
+        ensure!(
+            arkret_sdk::canonical::canonical_json_bytes(&input)?
+                == arkret_sdk::canonical::canonical_json_bytes(&saved)?,
+            "different signed submission"
+        );
+    } else {
+        // A replacement device can carry the same original. Authenticate the
+        // issuer and original signing device before creating its own local slot.
+        let issuer = http
+            .open_service_resolution(&receipt.commitment.reservation.issuer_station_id)
+            .await?;
+        arkret_sdk::verify_mls_join_receipt_signature(receipt, &issuer)?;
+        let producer = event
+            .account_device_producer()?
+            .context("missing original account device")?;
+        ensure!(
+            producer.account_id == scope.authority,
+            "different original device owner"
+        );
+        ensure!(
+            authorized_device_key(
+                http,
+                &producer.account_id,
+                &producer.device_id,
+                method,
+                event.created_at,
+                None
+            )
+            .await?
+                == public_key,
+            "original does not match the authorized signing device"
+        );
+        arkret_sdk::verify_mls_join_delegation_author(
+            submission,
+            &public_key,
+            crate::clock::now_utc(),
+        )?;
+        arkret_sdk::confirm_join_delegation_custody(submission, &station, &executor)?;
+        save(&local, &key, &input).await?;
+    }
+    let context = arkret_sdk::ProducerVerificationContext {
+        actor: author.actor_id,
+        verification_method: method.clone(),
+        public_key: arkret_signatures::PublicKeyMaterial::Ed25519Raw {
+            bytes: public_key.to_vec(),
+        },
+        digest_suite: event.realm_id.digest_suite_code().digest_suite(),
+    };
+    let verified =
+        arkret_sdk::VerifiedSubmission::verify(input.submission, |_| Ok(context.clone()))?;
     let result =
         arkret_sdk::submit_reserved_membership(http, &verified, &station, &executor).await?;
     ensure!(

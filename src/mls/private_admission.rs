@@ -131,7 +131,7 @@ async fn participant(
     ))
 }
 
-pub(crate) async fn export_endpoint(
+pub async fn export_endpoint(
     http: &Client,
     scope: &ActiveDeviceSeedScope,
 ) -> anyhow::Result<String> {
@@ -162,7 +162,7 @@ fn designated_endpoint(json: &str, default: &MlsJoinSigner) -> anyhow::Result<Ml
 }
 
 /// The designated committer supplies the accepted group head and its own authorized endpoint.
-pub(crate) async fn prepare_settings(
+pub async fn prepare_settings(
     http: &Client,
     account: &ActiveDeviceSeedScope,
     realm: &str,
@@ -182,7 +182,7 @@ pub(crate) async fn prepare_settings(
     })?)
 }
 
-pub(crate) async fn sign_reservation(
+pub async fn sign_reservation(
     http: &Client,
     scope: &ActiveDeviceSeedScope,
     realm: &str,
@@ -255,7 +255,7 @@ pub(crate) async fn sign_reservation(
     Ok(serde_json::to_string_pretty(&reservation)?)
 }
 
-pub(crate) async fn issue(
+pub async fn issue(
     http: &Client,
     scope: &ActiveDeviceSeedScope,
     realm: &str,
@@ -296,10 +296,7 @@ pub(crate) async fn issue(
         claim_request_id: Base64UrlString::new(id.clone()).map_err(anyhow::Error::msg)?,
     };
     save(&local, &slot("reserve", &reservation)?, &request).await?;
-    ensure!(
-        matches!(http.self_mls_issue_join_receipt(&request).await?, Response::Reserved { reservation: saved } if saved == reservation),
-        "Station returned a different reservation"
-    );
+    http.self_mls_issue_join_receipt(&request).await?;
     let mut commitment = MlsJoinCommitment {
         reservation: *reservation,
         claim_attestation: None,
@@ -381,10 +378,7 @@ pub(crate) async fn renew_join_claim(
         reservation: Box::new(reservation.clone()),
         claim_request_id: Base64UrlString::new(id.clone()).map_err(anyhow::Error::msg)?,
     };
-    ensure!(
-        matches!(http.self_mls_issue_join_receipt(&command).await?, Response::Reserved { reservation: saved } if saved.as_ref() == reservation),
-        "Station returned a different reservation"
-    );
+    http.self_mls_issue_join_receipt(&command).await?;
     claim.request_id = id;
     let updated = serde_json::to_vec(&claim)?;
     if !store
@@ -478,6 +472,43 @@ pub(crate) async fn sign_leaf(
     Ok(serde_json::to_string_pretty(&grant)?)
 }
 
+async fn authorized_device_key(
+    http: &Client,
+    account: &arkret_sdk::AccountId,
+    device: &arkret_sdk::DeviceId,
+    method: &arkret_sdk::DidUrl,
+    signed_at: chrono::DateTime<chrono::Utc>,
+    authorization: Option<&arkret_sdk::EventId>,
+) -> anyhow::Result<[u8; 32]> {
+    let query = crate::transport::keys::query_keys(http, account, device.as_str()).await?;
+    let row = query
+        .devices_for(account)
+        .and_then(|devices| devices.get(device))
+        .context("signing device projection unavailable")?;
+    row.validate_projection()?;
+    let projection = &row.device_projection;
+    let window = &projection.authorization_window;
+    let now = crate::clock::now_utc();
+    ensure!(
+        row.is_usable_in_generation(query.generation_for(account))
+            && authorization.is_none_or(|id| id == &projection.device_authorize_event_id)
+            && method.binds_device(&account.principal_id, device)
+            && projection.attested_at <= now
+            && now < projection.expires_at
+            && signed_at >= window.not_before
+            && window
+                .expires_at
+                .is_none_or(|end| signed_at < end && now < end),
+        "signature differs from the current device authorization"
+    );
+    let key = projection
+        .device_signing_key_did
+        .as_str()
+        .strip_prefix("did:key:")
+        .context("invalid device key")?;
+    Ok(arkret_sdk::canonical::decode_ed25519_multibase(key)?)
+}
+
 pub(crate) async fn import_leaf(
     http: &Client,
     scope: &ActiveDeviceSeedScope,
@@ -508,35 +539,17 @@ pub(crate) async fn import_leaf(
         let MlsWelcomeRecipientEndpoint::Device { device_id } = &grant.target.endpoint else {
             anyhow::bail!("leaf target is not a device")
         };
-        let query = crate::transport::keys::query_keys(http, account, device_id.as_str()).await?;
-        let row = query
-            .devices_for(account)
-            .and_then(|devices| devices.get(device_id))
-            .context("target device projection is unavailable")?;
-        row.validate_projection()?;
-        let projection = &row.device_projection;
-        let window = &projection.authorization_window;
-        let now = crate::clock::now_utc();
-        ensure!(
-            row.is_usable_in_generation(query.generation_for(account))
-                && projection.device_authorize_event_id == grant.target.authorization_event_ref
-                && grant
-                    .target
-                    .verification_method
-                    .binds_device(&account.principal_id, device_id)
-                && projection.attested_at <= now
-                && now < projection.expires_at
-                && grant.issued_at >= window.not_before
-                && window.expires_at.is_none_or(|end| grant.issued_at < end),
-            "leaf signature differs from its target device authorization"
-        );
-        let key = projection
-            .device_signing_key_did
-            .as_str()
-            .strip_prefix("did:key:")
-            .context("invalid device key")?;
+        let key = authorized_device_key(
+            http,
+            account,
+            device_id,
+            &grant.target.verification_method,
+            grant.issued_at,
+            Some(&grant.target.authorization_event_ref),
+        )
+        .await?;
         arkret_signatures::keypackages::verify_keypackage_signing_input(
-            &arkret_sdk::canonical::decode_ed25519_multibase(key)?,
+            &key,
             grant.target.verification_method.as_str(),
             &grant.signing_bytes()?,
             signature,
@@ -652,10 +665,7 @@ enum PreparedOriginal {
     Ready(Box<Event>),
 }
 
-pub(crate) async fn prepare_original(
-    scope: &ActiveDeviceSeedScope,
-    realm: &str,
-) -> anyhow::Result<()> {
+pub async fn prepare_original(scope: &ActiveDeviceSeedScope, realm: &str) -> anyhow::Result<()> {
     let realm = arkret_wire::RealmId::new(realm)?;
     let store = default_secure_key_store("inkson");
     let key = local(scope)?.secret_key(&slot("prepare-original", &realm)?);
@@ -719,7 +729,7 @@ pub(crate) async fn end_preparation(
     Ok(())
 }
 
-pub(crate) async fn capture_prepared_original(
+pub async fn capture_prepared_original(
     event: &Event,
     account: &arkret_sdk::AccountId,
 ) -> anyhow::Result<bool> {
@@ -766,10 +776,7 @@ pub(crate) async fn capture_prepared_original(
     Ok(true)
 }
 
-pub(crate) fn export_original(
-    scope: &ActiveDeviceSeedScope,
-    realm: &str,
-) -> anyhow::Result<String> {
+pub fn export_original(scope: &ActiveDeviceSeedScope, realm: &str) -> anyhow::Result<String> {
     let realm = arkret_wire::RealmId::new(realm)?;
     let key = slot("prepare-original", &realm)?;
     let Some(PreparedOriginal::Ready(event)) = read(&local(scope)?, &key)? else {

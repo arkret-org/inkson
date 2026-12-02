@@ -336,7 +336,7 @@ fn build_mls_keypackage_claim_request_with_requester(
         requester.clone(),
         source_id.clone(),
     ));
-    let signed_at = crate::clock::now_utc();
+    let signed_at = crate::clock::now_utc_canonical();
     use crate::mls::private_admission::ClaimAuthority;
     let (receipt, allocation) = match authority {
         Some(ClaimAuthority::Join(value)) => (Some(value.clone()), None),

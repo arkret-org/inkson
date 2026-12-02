@@ -44,8 +44,14 @@ pub fn copy_text_to_clipboard(value: &str) {
         }
     }
 }
-#[cfg(target_arch = "wasm32")]
 pub fn download_text_as_file(filename: &str, value: &str) {
+    if let Err(error) = try_download_text_as_file(filename, value) {
+        tracing::warn!(%error, "download failed");
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn try_download_text_as_file(filename: &str, value: &str) -> Result<bool, String> {
     use wasm_bindgen::JsCast;
     let result = (|| -> Result<(), wasm_bindgen::JsValue> {
         let window = web_sys::window()
@@ -68,11 +74,12 @@ pub fn download_text_as_file(filename: &str, value: &str) {
             .dyn_into::<web_sys::HtmlAnchorElement>()?;
         anchor.set_href(&url);
         anchor.set_download(filename);
-        if let Some(body) = document.body() {
-            body.append_child(&anchor)?;
-            anchor.click();
-            anchor.remove();
-        }
+        let body = document
+            .body()
+            .ok_or_else(|| wasm_bindgen::JsValue::from_str("Browser document body unavailable"))?;
+        body.append_child(&anchor)?;
+        anchor.click();
+        anchor.remove();
         let revoke = url.clone();
         let callback = wasm_bindgen::closure::Closure::once_into_js(move || {
             let _ = web_sys::Url::revoke_object_url(&revoke);
@@ -83,23 +90,41 @@ pub fn download_text_as_file(filename: &str, value: &str) {
         )?;
         Ok(())
     })();
-    if let Err(error) = result {
-        tracing::warn!(?error, "download failed");
-    }
+    result.map(|()| true).map_err(|error| format!("{error:?}"))
 }
+
 #[cfg(not(target_arch = "wasm32"))]
-pub fn download_text_as_file(filename: &str, value: &str) {
+pub fn write_private_json(path: &std::path::Path, value: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let directory = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let mut file = tempfile::NamedTempFile::new_in(directory)?;
+    file.write_all(value.as_bytes())?;
+    file.as_file().sync_all()?;
+    file.persist(path)?;
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn try_download_text_as_file(filename: &str, value: &str) -> Result<bool, String> {
     let dialog = rfd::FileDialog::new().set_file_name(filename);
     let dialog = if filename.ends_with(".json") {
         dialog.add_filter("JSON", &["json"])
     } else {
         dialog.add_filter("Text", &["txt"])
     };
-    if let Some(path) = dialog.save_file()
-        && let Err(error) = std::fs::write(path, value)
-    {
-        tracing::warn!(%error,"download failed");
+    let Some(path) = dialog.save_file() else {
+        return Ok(false);
+    };
+    if filename.ends_with(".json") {
+        write_private_json(&path, value)
+    } else {
+        std::fs::write(&path, value)
     }
+    .map(|()| true)
+    .map_err(|error| error.to_string())
 }
 #[cfg(not(target_arch = "wasm32"))]
 pub async fn choose_image() -> Result<Option<(Vec<u8>, String, String)>, String> {

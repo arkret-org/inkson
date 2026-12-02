@@ -10,6 +10,55 @@ mod message_send;
 #[cfg(all(not(target_arch = "wasm32"), feature = "spec-conformance"))]
 pub use message_send::*;
 
+/// Native-client acceptance uses the same private JSON operations as the interactive form.
+#[cfg(all(not(target_arch = "wasm32"), feature = "spec-conformance"))]
+pub mod private_join {
+    pub use crate::components::platform_io::write_private_json;
+    pub use crate::mls::private_admission::custody::{accept, delegate, publish};
+    pub use crate::mls::private_admission::{
+        capture_prepared_original, export_endpoint, export_original, issue, prepare_original,
+        prepare_settings, sign_reservation,
+    };
+
+    /// Claim through the ordinary endpoint with the saved original and its preregistered ID.
+    pub async fn claim(
+        http: arkret_sdk::http_client::Client,
+        device: &crate::secure_key_store::ActiveDeviceSeedScope,
+        original: &arkret_wire::Event,
+        join: &arkret_wire::RealmCommit,
+    ) -> anyhow::Result<arkret_sdk::KeyPackagesClaimResponseBody> {
+        use anyhow::Context as _;
+        anyhow::ensure!(join.event_ref == original.event_id && join.realm_id == original.realm_id);
+        let claim = crate::mls::private_admission::load_join(device, original)?
+            .context("committer lacks its issued receipt")?;
+        let target = claim.target();
+        let account = target
+            .actor_id
+            .as_account_id()
+            .context("expected the target account")?;
+        let arkret_wire::MlsWelcomeRecipientEndpoint::Device { device_id } = &target.endpoint
+        else {
+            anyhow::bail!("expected a target device")
+        };
+        crate::transport::EndpointClients::from_http(http)
+            .mls()
+            .claim_key_package(
+                account.principal_id.as_str(),
+                &original.scope_ref,
+                device.authority.principal_id.as_str(),
+                device.device_id.as_str(),
+                Some(account.station_id.as_str()),
+                &claim.request_id,
+                Some(device_id.as_str()),
+                original.scope_ref.canonical_mls_group_id()?.as_str(),
+                None,
+                Some(&join.commit_id),
+                Some(&claim.authority),
+            )
+            .await
+    }
+}
+
 /// Inspect the ordinary Account frame's admitted own-Station pages. Audit
 /// proof pages remain separate; every row access retains the live session fence.
 #[cfg(all(not(target_arch = "wasm32"), feature = "spec-conformance"))]

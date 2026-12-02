@@ -2906,6 +2906,11 @@ pub fn english_translations() -> TranslationDict {
         "mls.private.end_original",
         "Previously exported membership event (leave blank if still awaiting an event)",
     );
+    dict.set("mls.private.exported", "JSON original exported");
+    dict.set(
+        "mls.private.export_failed",
+        "Export failed. Choose a destination and try again.",
+    );
     dict.set("mls.private.operation", "Admission step");
     dict.set("mls.private.open_json", "Open JSON file");
     dict.set(

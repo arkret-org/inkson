@@ -2592,6 +2592,8 @@ pub fn chinese_translations() -> TranslationDict {
         "mls.private.end_original",
         "已导出的成员事件原件（尚未生成时留空）",
     );
+    dict.set("mls.private.exported", "已导出 JSON 原件");
+    dict.set("mls.private.export_failed", "导出失败，请重新选择保存位置");
     dict.set("mls.private.operation", "本次操作");
     dict.set("mls.private.open_json", "选择 JSON 文件");
     dict.set("mls.private.input_settings", "提交设备提供的群状态和端点");
