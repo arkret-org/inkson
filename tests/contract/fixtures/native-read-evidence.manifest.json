@@ -5,7 +5,7 @@
     "failed": 0,
     "ignored": 0
   },
-  "corpus_sha256": "a805da374074c8f039561d481b7968a8af896b3375840727d7921c8b329d1886",
+  "corpus_sha256": "9aa7f13c166fa8469bd79152f6d714055dac4a39d824637e2ae4d84d3a6ac773",
   "source_sha256": {
     "arkret-rust-sdk/Cargo.lock": "cd8a1d9a72314e43b3cf712175543979b638a6251bfe2de2eff69ec5e73a8edf",
     "arkret-rust-sdk/Cargo.toml": "bf52dd2d0c1d5e0e2a439288377940fc878e92af0a2aa7e7bce0095cf73b8391",
@@ -18,7 +18,7 @@
     "arkret-rust-sdk/crates/canonical/Cargo.toml": "91685f1fbd72a94de61c66be7fea0b81987df80acb4637cc602588bb78daf3f6",
     "arkret-rust-sdk/crates/canonical/src/base64url.rs": "30529deafdc253c55c84ae40da54f5649ec2f3f566bc9b3f5461ee2600e753a5",
     "arkret-rust-sdk/crates/canonical/src/binding_contexts.rs": "354b41ff4dfa5dca4b952b8675e3cdddaf7ab5dbc943bc6c53f5dfabbd449f1b",
-    "arkret-rust-sdk/crates/canonical/src/canonical.rs": "a40f78b48fe089854e218b58e312b945cd801b39b98d3a96002346f018019793",
+    "arkret-rust-sdk/crates/canonical/src/canonical.rs": "d4c2b0f169d5ef03232c4cfae1f22b32a48f3d695dc42323e72ee0a04af60ca5",
     "arkret-rust-sdk/crates/canonical/src/error.rs": "cf999b5fb94daa0fda172cb064c1c5054712629e46a63a913dd2da5c386e5e03",
     "arkret-rust-sdk/crates/canonical/src/generated/binding_prefixes.rs": "08dafabdc2bdc43071a9f28c98100f0f56bdb6b0350dbf32898bebce71e1fff4",
     "arkret-rust-sdk/crates/canonical/src/lib.rs": "0f91c6d80481f35288154c269de4e9bb752402502e3f3da50627317680575052",
