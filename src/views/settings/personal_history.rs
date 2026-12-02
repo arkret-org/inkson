@@ -10,7 +10,7 @@ use crate::mls::account_recovery::{
     restore_replacement_pcr,
 };
 use crate::presentation::{InksonContext, View};
-use crate::transport::auth::with_authed_api;
+use crate::transport::auth::{ApiCallError, with_authed_api};
 
 #[derive(Clone)]
 struct HistoryPanel {
@@ -21,6 +21,44 @@ struct HistoryPanel {
     busy: Cage<bool>,
     status: Cage<String>,
     last_verified: Cage<Option<(u64, String)>>,
+}
+
+fn history_failure_message(
+    error: &ApiCallError,
+    pending: &str,
+    generation: u64,
+    last_verified: Option<(u64, String)>,
+) -> String {
+    let item = error.inner().downcast_ref::<UnavailableHistoryItem>();
+    let missing = match item {
+        Some(UnavailableHistoryItem::Original(event)) => crate::i18n::tr_args(
+            "settings.personal_history.unavailable_original",
+            &[("event", event.to_string())],
+        ),
+        Some(UnavailableHistoryItem::Blob { reference, event }) => crate::i18n::tr_args(
+            "settings.personal_history.unavailable_blob",
+            &[
+                ("blob", reference.to_string()),
+                ("event", event.to_string()),
+            ],
+        ),
+        Some(UnavailableHistoryItem::Root { root, event }) => crate::i18n::tr_args(
+            "settings.personal_history.unavailable_root",
+            &[("root", root.to_string()), ("event", event.to_string())],
+        ),
+        None => error.display(),
+    };
+    let reason = format!("{pending} {missing}");
+    match last_verified.filter(|(checked, _)| *checked == generation) {
+        Some((_, progress)) => format!(
+            "{reason} {}",
+            crate::i18n::tr_args(
+                "settings.personal_history.last_verified",
+                &[("progress", progress)]
+            ),
+        ),
+        None => reason,
+    }
 }
 
 impl HistoryPanel {
@@ -102,50 +140,15 @@ impl HistoryPanel {
                             .tr("settings.personal_history.cleanup_pending")
                     }
                 )),
-                Err(error) => {
-                    let pending = panel.context.tr("mls_unlock.history.pending");
-                    let detail = error.display();
-                    let item = error.inner().downcast_ref::<UnavailableHistoryItem>();
-                    let missing = match item {
-                        Some(UnavailableHistoryItem::Original(event)) => crate::i18n::tr_args(
-                            "settings.personal_history.unavailable_original",
-                            &[("event", event.to_string())],
-                        ),
-                        Some(UnavailableHistoryItem::Blob { reference, event }) => {
-                            crate::i18n::tr_args(
-                                "settings.personal_history.unavailable_blob",
-                                &[
-                                    ("blob", reference.to_string()),
-                                    ("event", event.to_string()),
-                                ],
-                            )
-                        }
-                        Some(UnavailableHistoryItem::Root { root, event }) => crate::i18n::tr_args(
-                            "settings.personal_history.unavailable_root",
-                            &[("root", root.to_string()), ("event", event.to_string())],
-                        ),
-                        None => detail,
-                    };
-                    Some(format!("{pending} {missing}"))
-                }
+                Err(error) => Some(history_failure_message(
+                    &error,
+                    &panel.context.tr("mls_unlock.history.pending"),
+                    generation,
+                    panel.last_verified.get(),
+                )),
             };
             let message = if failed {
-                message.map(|reason| {
-                    match panel
-                        .last_verified
-                        .get()
-                        .filter(|(checked, _)| *checked == generation)
-                    {
-                        Some((_, progress)) => format!(
-                            "{reason} {}",
-                            crate::i18n::tr_args(
-                                "settings.personal_history.last_verified",
-                                &[("progress", progress)]
-                            ),
-                        ),
-                        None => reason,
-                    }
-                })
+                message
             } else {
                 panel.last_verified.revise(|previous| {
                     *previous = message.as_ref().map(|text| (generation, text.clone()));
@@ -231,4 +234,39 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>) -> View {
             ],
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_root_names_its_original_and_preserves_only_current_session_progress() {
+        crate::i18n::with_test_locale(crate::i18n::UiLocale::En, || {
+            let root = arkret_sdk::Hash::new(format!("sha256:{}", "35".repeat(32))).unwrap();
+            let event =
+                arkret_sdk::EventId::from_digest(arkret_canonical::DigestSuite::Sha256, [19; 32]);
+            let error = ApiCallError::Unavailable(anyhow::anyhow!("backup not readable").context(
+                UnavailableHistoryItem::Root {
+                    root: root.clone(),
+                    event: event.clone(),
+                },
+            ));
+            let pending = crate::i18n::tr("mls_unlock.history.pending");
+            let reason =
+                format!("{pending} Could not recover root {root} for personal original {event}.");
+            let progress =
+                "Opened and saved 4/9 personal originals. Group security cleanup is pending.";
+            let previous = Some((7, progress.to_owned()));
+            assert_eq!(
+                history_failure_message(&error, &pending, 7, previous.clone()),
+                format!("{reason} Last verified progress: {progress}")
+            );
+            assert_eq!(
+                history_failure_message(&error, &pending, 8, previous),
+                reason
+            );
+            assert_eq!(history_failure_message(&error, &pending, 7, None), reason);
+        });
+    }
 }
