@@ -346,9 +346,7 @@
     linear-gradient(180deg,
       color-mix(in srgb, var(--accent-soft) 82%, var(--surface)),
       color-mix(in srgb, var(--accent-soft) 68%, var(--surface)));
-  box-shadow:
-    inset -3px 0 0 color-mix(in srgb, var(--accent) 82%, var(--accent-2)),
-    var(--shadow-xs);
+  box-shadow: var(--shadow-xs);
 }
 
 .discussion-message.is-failed .msg-body,

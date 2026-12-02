@@ -130,11 +130,8 @@
 .discussion-message.is-private-sidecar:not(.is-failed) .msg-body {
   border-color: color-mix(in srgb, var(--info) 45%, var(--border));
   background: color-mix(in srgb, var(--info) 8%, var(--surface));
-  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--info) 78%, var(--border));
 }
 
-.discussion-message.is-private-sidecar.is-own:not(.is-failed) .msg-body {
-  box-shadow:
-    inset -3px 0 0 color-mix(in srgb, var(--info) 78%, var(--border)),
-    var(--shadow-xs);
+.discussion-message.is-private-sidecar:not(.is-own):not(.is-failed) .msg-body {
+  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--info) 78%, var(--border));
 }
