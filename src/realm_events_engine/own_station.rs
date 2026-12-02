@@ -212,12 +212,16 @@ pub(super) async fn account_frame(
         // Reading that Realm's snapshot here can stop the Account rail before
         // it reaches the list removal for a former member.
         if entry.unavailable.is_some() {
-            recovery.current_by_realm.retain(|id, _| id.as_str() != realm);
+            recovery
+                .current_by_realm
+                .retain(|id, _| id.as_str() != realm);
             continue;
         }
         let realm_id = arkret_sdk::RealmId::new(realm.clone()).map_err(protocol)?;
         let response = client.snapshot_head(&realm_id).await?;
-        let mut current_replica = recovery.current_by_realm.get(&realm_id)
+        let mut current_replica = recovery
+            .current_by_realm
+            .get(&realm_id)
             .filter(|(session, _)| session == response.session())
             .map(|(_, replica)| replica.clone())
             .unwrap_or_else(|| OwnStationReplica::new(realm_id.clone()));
@@ -378,8 +382,19 @@ pub(super) async fn account_frame(
             if let Some(transition) = transition {
                 accepted.pin_disclosures.insert(realm.clone(), transition);
             }
-            if snapshot.current_state_entries.iter().any(|row| matches!(row, arkret_wire::CurrentState::Value { selector: arkret_wire::CurrentSelector::Pin { .. }, .. })) {
-                recovery.current_by_realm.insert(realm_id.clone(), (response.session().clone(), current_replica));
+            if snapshot.current_state_entries.iter().any(|row| {
+                matches!(
+                    row,
+                    arkret_wire::CurrentState::Value {
+                        selector: arkret_wire::CurrentSelector::Pin { .. },
+                        ..
+                    }
+                )
+            }) {
+                recovery.current_by_realm.insert(
+                    realm_id.clone(),
+                    (response.session().clone(), current_replica),
+                );
             } else {
                 recovery.current_by_realm.remove(&realm_id);
             }

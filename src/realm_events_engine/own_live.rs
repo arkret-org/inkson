@@ -613,15 +613,9 @@ async fn drain_from_snapshot<F: Fn() -> bool>(
         .state_store
         .read(|s| s.verified_commit_stream_cursor(stream))
         .map_err(protocol)?;
-    let (replica, pages) = replay_with_admitted_replica(
-        client,
-        realm,
-        stream,
-        snapshot,
-        saved.as_ref(),
-        candidate,
-    )
-    .await?;
+    let (replica, pages) =
+        replay_with_admitted_replica(client, realm, stream, snapshot, saved.as_ref(), candidate)
+            .await?;
     let mut rows = Vec::new();
     let originals = admitted_hint_originals(&pages)?;
     for page in &pages {
@@ -3105,7 +3099,8 @@ pub(super) mod tests {
             value: serde_json::json!({"entries": entries}),
         };
         let target = arkret_sdk::MessageId::from_event_id(&arkret_sdk::EventId::from_digest(
-            arkret_sdk::DigestSuite::Sha256, [30; 32],
+            arkret_sdk::DigestSuite::Sha256,
+            [30; 32],
         ));
         let mut old = current_snapshot(&[first.clone(), second.clone()], 0);
         old.current_state_entries.push(pin(serde_json::json!([{

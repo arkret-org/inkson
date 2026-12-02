@@ -1271,8 +1271,8 @@ pub(crate) fn chat_messages_from_events_with_sidecar(
 /// tombstones, which reuse the same kind + `event_id`) are kept.
 /// Shared `ak.pin.*` control events are kept in the same discussion log so the
 /// history view can retain their original Events. The pinned-message bar reads
-/// the effective roster in authorized typed current. Poll responses have their own projection and are deliberately
-/// excluded. The FULL event is stored as the record
+/// the effective roster in authorized typed current. Poll responses have their own projection and
+/// are deliberately excluded. The FULL event is stored as the record
 /// payload so the receiver-proof gate, the `encrypted_content` ciphertext, and
 /// the tombstone markers all survive into the local-first render path — the
 /// decrypted plaintext is NEVER stored here (it stays in the author sidecar /
@@ -1668,8 +1668,7 @@ pub(crate) fn shared_message_pins_from_current(
     else {
         return Some(Vec::new());
     };
-    let roster: PinCurrentValue =
-        serde_json::from_value(value.clone()).ok()?;
+    let roster: PinCurrentValue = serde_json::from_value(value.clone()).ok()?;
     if source_stream_ref.realm_id().as_str() != realm_id {
         return None;
     }

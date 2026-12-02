@@ -533,9 +533,15 @@ fn cached_typed_value_valid(entry: &CurrentState) -> bool {
                 .is_ok_and(|group| group.effective_scope == *scope_ref)
         }
         CurrentSelector::Pin { .. } => {
-            let CurrentState::Value { source_stream_ref, revision, .. } = entry;
-            serde_json::from_value::<arkret_models_collaboration::objects::productivity::PinCurrentValue>(value.clone())
-                .is_ok_and(|current| current.validate_at(source_stream_ref, revision).is_ok())
+            let CurrentState::Value {
+                source_stream_ref,
+                revision,
+                ..
+            } = entry;
+            serde_json::from_value::<
+                arkret_models_collaboration::objects::productivity::PinCurrentValue,
+            >(value.clone())
+            .is_ok_and(|current| current.validate_at(source_stream_ref, revision).is_ok())
         }
         _ => true,
     }
@@ -2766,10 +2772,15 @@ impl CurrentIndex {
                 let pin_predecessor = bound
                     .as_ref()
                     .and_then(|(_, proof)| proof.as_ref())
-                    .or_else(|| verified_history.and_then(|history| history.pin_disclosures.get(realm)))
+                    .or_else(|| {
+                        verified_history.and_then(|history| history.pin_disclosures.get(realm))
+                    })
                     .filter(|proof| {
                         snapshot.is_some_and(|incoming| incoming.snapshot_id == proof.incoming)
-                            && previous.signed_snapshot.as_ref().is_some_and(|cut| cut.snapshot_id == proof.previous)
+                            && previous
+                                .signed_snapshot
+                                .as_ref()
+                                .is_some_and(|cut| cut.snapshot_id == proof.previous)
                     });
                 let frozen_baseline_page = snapshot.is_none() && incoming.baseline.is_some();
                 if let Some(baseline) = &incoming.baseline {
@@ -3075,7 +3086,8 @@ impl CurrentIndex {
                     {
                         anyhow::bail!("signed current Snapshot predates an installed current row");
                     }
-                    let pin_view_change = if let (Some(proof), Some(old)) = (pin_predecessor, old.as_ref())
+                    let pin_view_change = if let (Some(proof), Some(old)) =
+                        (pin_predecessor, old.as_ref())
                         && matches!(selector, CurrentSelector::Pin { .. })
                         && revision_of(old) == revision
                         && old != entry
@@ -3083,9 +3095,15 @@ impl CurrentIndex {
                         // The Garth comparison covered these exact snapshots. A later delta may
                         // have replaced the durable row, so match its certified preimage as well.
                         let retained = self
-                            .seen_digest(&proof.previous.to_string(), realm, selector, expected_generation)
+                            .seen_digest(
+                                &proof.previous.to_string(),
+                                realm,
+                                selector,
+                                expected_generation,
+                            )
                             .await?;
-                        let old_digest = arkret_wire::Hash::new(arkret_sdk::canonical::canonical_sha256(old)?)?;
+                        let old_digest =
+                            arkret_wire::Hash::new(arkret_sdk::canonical::canonical_sha256(old)?)?;
                         retained.as_ref() == Some(&old_digest)
                     } else {
                         false
