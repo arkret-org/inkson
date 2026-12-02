@@ -39,7 +39,7 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/arkret-rust-sdk
           path: arkret-rust-sdk
-          ref: 5b95a6c57605e601a699a11068d30b9c528561bb
+          ref: 8a5bb5893c57e5e179b19cd953c579ef26f12fde
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
 
       - name: Checkout garth
@@ -47,7 +47,7 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/garth
           path: garth
-          ref: 5e73ce767773400b878812579c7980c1c03aceec
+          ref: dd11740011645f035437a3af6650b7cf4d40579c
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
 
       - name: Checkout chime
@@ -55,7 +55,7 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/chime
           path: chime
-          ref: 4af4c0e45e317aa048b11df7d22582b5e52d9656
+          ref: 5296e2c3ba6fd0d483e121aa8467f2a62fead222
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
 
       - name: Checkout arkret-spec
@@ -63,7 +63,7 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/arkret-spec
           path: arkret-spec
-          ref: b32b973f9845c77b076f0671d443857ba1c72834
+          ref: ffc1b3208037ea2e30dd4768a51a824001d03290
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
 
       - name: Checkout Glory and Sapid
