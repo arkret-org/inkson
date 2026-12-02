@@ -135,8 +135,15 @@ fn production_rail_routes_and_account_link_remain_mounted() {
     app.dispatch(invite, glory::render::Event::Activate)
         .unwrap();
     app.flush().unwrap();
-    assert_eq!(context.route.get_untracked(), Route::AccountInviteLocator);
-    assert!(nodes(&app, "account-page").is_empty());
+    assert_eq!(context.route.get_untracked(), Route::Dashboard);
+    assert_eq!(nodes(&app, "account-invite-dialog").len(), 1);
+    app.dispatch(
+        nodes(&app, "account-invite-close")[0],
+        glory::render::Event::Activate,
+    )
+    .unwrap();
+    app.flush().unwrap();
+    assert!(nodes(&app, "account-invite-dialog").is_empty());
     context
         .workspace_navigation
         .layout

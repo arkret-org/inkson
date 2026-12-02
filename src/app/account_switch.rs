@@ -317,7 +317,11 @@ pub(crate) enum AccountListMode {
     Manage,
 }
 
-pub fn account_switcher(scope: &Scope, context: Rc<InksonContext>, mode: AccountListMode) -> View {
+pub(crate) fn account_switcher(
+    scope: &Scope,
+    context: Rc<InksonContext>,
+    mode: AccountListMode,
+) -> View {
     let root = AccountSessionRoot::from_context(context.clone());
     let source = scope.bond({
         let context = context.clone();
