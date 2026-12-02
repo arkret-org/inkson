@@ -8,8 +8,7 @@
 //!   poll_response: {poll_ref: id:message, selections: [answer_id]}}` records a response.
 //!
 //! Closing a poll has NO carrier in spec v1 (the content-block schema's
-//! `oneOf` registers only the two blocks above, and no `poll` Morph type or
-//! close event kind is registered) — "closed" is therefore a local UI state
+//! `oneOf` registers only the two blocks above) — "closed" is therefore a local UI state
 //! only and is never written to the wire.
 //!
 //! Poll composer controls are available only in plaintext scopes. The v1

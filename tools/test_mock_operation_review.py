@@ -46,7 +46,7 @@ class ReviewGateTests(unittest.TestCase):
              patch.object(gate, "validate_native") as producer:
             result = gate.validate(self.document)
         producer.assert_called_once_with({}, {}, "fixture-digest")
-        self.assertEqual(result, {"operations": 137, "mock_behavior": 28,
+        self.assertEqual(result, {"operations": 135, "mock_behavior": 26,
                                   "native_fixture_replay": 14, "uncovered": 95})
 
     def test_render_counts_remaining_native_obligations(self):

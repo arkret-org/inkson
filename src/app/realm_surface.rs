@@ -4,8 +4,7 @@
 //! out of `app.rs` (move only); re-exported from the parent so
 //! inline call sites and `app/tests.rs` `use super::*` resolve unchanged.
 //!
-//! The `Document` surface (Board/Document toggle + `/document` routes + morph
-//! editor) was removed; `Board` is now the only per-Realm surface.
+//! Board is the only per-Realm surface.
 
 use super::*;
 

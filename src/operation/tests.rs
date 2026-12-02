@@ -570,21 +570,12 @@ fn object_patch_family_builders_match_registered_payload_schema() {
     let realm_id = "ak:realm:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-";
     let actor = "did:web:alice.example";
     let strand_id = "ak:strand:AQM8rE4gp8l4axkSbbb9_dkqwWE8ZPYHwFsC24o2mrIL";
-    let morph_id = "ak:morph:AV624IkuHj3HmxAYE6uyYmBa4Est3gGGdnOsjn71z5L2";
     let space_id = "ak:space:ASc_XP_IqOBAY6GgbPMLFCeZmi0uBNaWvHazHgmn-B8K";
 
     let events = [
         ak_ops::strand_tracks_update_set_primary(realm_id, actor, strand_id, "discussion")
             .expect("builds")
             .build("node"),
-        ak_ops::morph_update_patch(
-            realm_id,
-            actor,
-            morph_id,
-            json!({ "title": { "$op": "set", "value": "Spec note" } }),
-        )
-        .expect("builds")
-        .build("node"),
         ak_ops::space_update_patch(
             realm_id,
             actor,
@@ -599,7 +590,6 @@ fn object_patch_family_builders_match_registered_payload_schema() {
         assert!(event.payload().contains_key("patch"), "{}", event.kind());
         let (field, target) = match event.kind().as_str() {
             "ak.space.update" => ("space_id", space_id),
-            "ak.morph.update" => ("morph_id", morph_id),
             "ak.strand.tracks.update" => ("strand_id", strand_id),
             kind => panic!("unexpected patch kind: {kind}"),
         };

@@ -6,7 +6,6 @@ import { gateLogoutRequest } from "./gateLogoutProbe";
 type Handler = Parameters<typeof driveOnce>[0];
 type Request = Parameters<typeof driveOnce>[1];
 export const BLOCKLIST_KEY = "ak.account.blocklist";
-export const MORPH_ID = "ak:morph:AQUeFABQK9MQb8JmkZyP7wD2QfYOSDaCH1LDepfyMD-G";
 export const AVATAR = "ak:blob:sha256:431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460";
 export const DEVICE_ID = "ak:device:01964137-0000-7000-8000-0000000000a1";
 let fixture: any;
@@ -23,7 +22,7 @@ export const IMPLEMENTED_REMAINING_OPERATIONS = new Set([
   "ak.self.account_data.read.list.v1", "ak.self.account_data.resource.replace.v1", "ak.self.account_data.resource.delete.v1",
   "ak.self.blob.resource.head.v1", "ak.self.events.read.delivery_status.v1",
   "ak.self.realm.resource.get.v1", "ak.self.realm.read.export.v1", "ak.self.realm_link.read.list.v1",
-  "ak.self.realm_organization.read.list.v1", "ak.self.morph.read.list.v1", "ak.self.morph.resource.get.v1",
+  "ak.self.realm_organization.read.list.v1",
   "ak.self.read_cursor.read.list.v1", "ak.self.read_cursor.command.advance.v1", "ak.self.agent.participation.resource.replace.v1",
 ]);
 
@@ -128,7 +127,7 @@ export async function additionalOperationProbe(operation: MockOperation, handler
   if (id === "ak.open.realm_authority.read.bundle.v1") {
     request.postData = { realm_id: DEMO_REALM, nonce: Buffer.alloc(32, 2).toString("base64url") }; return request;
   }
-  request.url = request.url.replace("{realm_id}", encodeURIComponent(DEMO_REALM)).replace("{morph_id}", encodeURIComponent(MORPH_ID));
+  request.url = request.url.replace("{realm_id}", encodeURIComponent(DEMO_REALM));
   return request;
 }
 

@@ -30,14 +30,6 @@ export function remainingOperationMock(context: Context) {
   const revisions = new Map<string, number>();
   const markers = new Map<string, any>();
   const participation = new Map<string, Map<string, any>>();
-  const morphs = new Map<string, any>();
-  const stamp = "2026-09-19T00:00:00.000Z";
-  // A UI projection fixture is not asserted to be signed native history.
-  const morphId = "ak:morph:AQUeFABQK9MQb8JmkZyP7wD2QfYOSDaCH1LDepfyMD-G";
-  const morph = { morph_id: morphId, realm_id: context.realmId, morph_kind: "document",
-    title: "Contract document", state: "active", created_by: context.actor, created_at: stamp,
-    updated_by: context.actor, updated_at: stamp };
-  morphs.set(morphId, { document: { ...morph, body: { blocks: [] } }, versions: [], relations: [], comments: [] });
   const verify = (event: any) => context.native("mock-operation-verify", {
     event, controller_account_id: context.accountId, controller_did: context.did,
     device_id: context.deviceId, seed_b64url: context.seed,
@@ -223,7 +215,7 @@ export function remainingOperationMock(context: Context) {
     }
 
     if (["ak.self.realm.resource.get.v1", "ak.self.realm.read.export.v1", "ak.self.realm_link.read.list.v1",
-      "ak.self.realm_organization.read.list.v1", "ak.self.morph.read.list.v1", "ak.self.morph.resource.get.v1"].includes(operation)) {
+      "ak.self.realm_organization.read.list.v1"].includes(operation)) {
       const realmId = decodeURIComponent(url.pathname.split("/")[4]);
       const fixture = knownRealm(realmId);
       if (!fixture) return fail("not_found", "Realm not found");
@@ -247,12 +239,6 @@ export function remainingOperationMock(context: Context) {
         return respond({ realm_id: realmId, direction, links: [] });
       }
       if (operation === "ak.self.realm_organization.read.list.v1") return respond({ realm_id: realmId, relationships: [], declared_organization_hint_ids: [] });
-      const current = [...morphs.values()].filter(item => item.document.realm_id === realmId);
-      if (operation === "ak.self.morph.read.list.v1") return respond({ realm_id: realmId, morphs: current.map(item => {
-        const { body: _body, updated_by: _updatedBy, ...projection } = item.document; return projection;
-      }), total_count: current.length, has_more: false });
-      const found = morphs.get(decodeURIComponent(url.pathname.split("/").at(-1)!));
-      return found?.document.realm_id === realmId ? respond(found) : fail("not_found", "Morph not found");
     }
     if (operation === "ak.self.events.read.delivery_status.v1") {
       const request = body(); context.validate("schemas/service-operation-dtos.schema.json#/$defs/EventDeliveryStatusRequestBody", request);

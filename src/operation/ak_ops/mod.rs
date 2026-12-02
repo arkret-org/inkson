@@ -19,7 +19,7 @@ pub(super) use crate::payload::strand_id_value;
 // instead of panicking. The ids these helpers parse ultimately come from
 // server sync data (bare `String` fields in `models.rs` strand into local
 // UI state), so a non-canonical id from a buggy or malicious server must
-// surface as a recoverable error — on wasm a panic kills the whole page.
+// surface as a recoverable error â€” on wasm a panic kills the whole page.
 
 mod account_profile;
 mod calendar;
@@ -30,7 +30,6 @@ mod discussion;
 mod incident_kanban;
 mod invite;
 mod moderation;
-mod morph;
 mod realm;
 mod relation;
 mod space;
@@ -45,8 +44,6 @@ pub use discussion::*;
 pub use incident_kanban::*;
 pub use invite::*;
 pub use moderation::*;
-#[cfg(test)]
-pub use morph::*;
 pub use realm::*;
 pub(crate) use relation::*;
 pub use space::*;
@@ -70,12 +67,6 @@ pub(super) fn realm_id_value(value: &str) -> anyhow::Result<arkret_sdk::RealmId>
 pub(super) fn space_id_value(value: &str) -> anyhow::Result<arkret_sdk::SpaceId> {
     arkret_sdk::SpaceId::new(value.to_owned())
         .map_err(|err| anyhow::anyhow!("invalid space id {value:?}: {err:?}"))
-}
-
-#[cfg(test)]
-pub(super) fn morph_id_value(value: &str) -> anyhow::Result<arkret_sdk::MorphId> {
-    arkret_sdk::MorphId::new(value.to_owned())
-        .map_err(|err| anyhow::anyhow!("invalid morph id {value:?}: {err:?}"))
 }
 
 pub(crate) fn strand_create_payload(
@@ -148,7 +139,7 @@ pub(super) fn strand_tracks_update_payload(
 }
 
 /// Build the canonical `strand_move_payload` body via the SDK strong type.
-/// `additionalProperties:false` — the destination is single-sourced by
+/// `additionalProperties:false` â€” the destination is single-sourced by
 /// `target_space_id`; the optional `from_space_id` / `expected_position`
 /// carry the complete observed current value and request an explicit CAS.
 /// Omission leaves concurrent writes serialized by the Station without a CAS.
@@ -205,10 +196,10 @@ pub(super) fn strand_reorder_payload(
 
 /// Decode and fully validate an outbound `ak.schema.patch.v1` map.
 ///
-/// Every Strand / Space / Morph patch this client authors goes through here, so
+/// Every Strand / Space patch this client authors goes through here, so
 /// this is where the cross-object patch safety rules of
-/// `event-and-patch.md` §4.2.4 (no `unset` / `remove` on redactable content
-/// fields) and §4.2.5 (no reducer-managed paths) are enforced. The SDK owns
+/// `event-and-patch.md` Â§4.2.4 (no `unset` / `remove` on redactable content
+/// fields) and Â§4.2.5 (no reducer-managed paths) are enforced. The SDK owns
 /// both path lists; failing here keeps a patch a compliant reducer would reject
 /// with `patch_unset_redactable_field` / `patch_path_reducer_managed` off the
 /// wire in the first place.

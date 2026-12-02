@@ -23,7 +23,6 @@ for (const [index, install] of MOCK_INSTALLS.entries()) {
         expect(() => validateMockTransportResponse(operation, { status: 200, headers: response?.headers, contentType: "application/json",
           json: { ...(response?.body as any), obsolete_result: {} } })).toThrow();
       }
-      if (id === "ak.self.morph.read.list.v1") expect((response?.body as any).morphs).toHaveLength(1);
       if (id === "ak.self.read_cursor.read.list.v1") expect((response?.body as any).markers).toHaveLength(1);
       if (id === "ak.self.account_data.read.list.v1") expect((response?.body as any).account_data_entries.some((entry: any) => entry.account_data_key === BLOCKLIST_KEY)).toBe(true);
       if (id === "ak.self.realm.read.export.v1") expect((response?.body as any).events.length).toBeGreaterThan(1);

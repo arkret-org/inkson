@@ -126,8 +126,6 @@ export const UNIMPLEMENTED_OPERATIONS = new Set<string>(
   "ak.self.realm.resource.get.v1",
   "ak.self.realm.read.export.v1",
   "ak.self.realm_link.read.list.v1",
-  "ak.self.morph.read.list.v1",
-  "ak.self.morph.resource.get.v1",
   "ak.self.realm_organization.read.list.v1",
   "ak.self.call.invitation.command.send.v1",
   "ak.self.call.media.exchange.issue_token.v1",

@@ -2660,7 +2660,7 @@ mod tests {
         );
         forged.push(event_with_message_payload);
         let mut unsupported_subject = event_subject;
-        let target = arkret_wire::MorphId::from_event_id(&items[5].event.event_id).to_string();
+        let target = arkret_wire::SpaceId::from_event_id(&items[5].event.event_id).to_string();
         unsupported_subject[redaction_index] = redaction(
             &target,
             json!({"assertions":[{
