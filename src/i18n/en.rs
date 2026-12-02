@@ -467,7 +467,10 @@ pub fn english_translations() -> TranslationDict {
     dict.set("nav.private_chats", "Chats");
     dict.set("direct.start_chat", "Start a chat");
     dict.set("direct.first_title", "Your conversations start here");
-    dict.set("direct.first_hint", "Start a private conversation with a person or agent.");
+    dict.set(
+        "direct.first_hint",
+        "Start a private conversation with a person or agent.",
+    );
     dict.set("direct.select_title", "Choose a conversation");
     dict.set("direct.new_chat", "New direct chat");
     dict.set("direct.search_chats", "Search direct chats");
@@ -1068,7 +1071,10 @@ pub fn english_translations() -> TranslationDict {
         "Unread items, approvals, and alerts appear here",
     );
     dict.set("chat.empty_discussions", "No discussion tracks available.");
-    dict.set("chat.empty_messages_hint", "Messages in this conversation will appear here.");
+    dict.set(
+        "chat.empty_messages_hint",
+        "Messages in this conversation will appear here.",
+    );
     dict.set("chat.empty_messages", "No messages yet.");
     dict.set("chat.loading_messages", "Loading discussion...");
     // F-CHAT-DEAD-UI-1: discussion settings panel.
@@ -2963,19 +2969,34 @@ pub fn english_translations() -> TranslationDict {
     dict.set("onboarding.stage.identity", "Prepare identity");
     dict.set("onboarding.stage.material", "Save recovery material");
     dict.set("onboarding.stage.ready", "Start using Arkret");
-    dict.set("onboarding.refresh_failed_help", "Try loading this step again. If it still won’t load, sign in again.");
+    dict.set(
+        "onboarding.refresh_failed_help",
+        "Try loading this step again. If it still won’t load, sign in again.",
+    );
     dict.set("onboarding.device.instructions", "To finish signing in, approve this browser from an authorized device. Scan the pairing QR code or open the pairing link on that device.");
     dict.set("onboarding.device.generate", "Generate pairing QR code");
     dict.set("onboarding.device.preparing", "Preparing…");
     dict.set("onboarding.device.sign_in", "Sign in again after approval");
-    dict.set("onboarding.device.no_device", "No authorized device available?");
+    dict.set(
+        "onboarding.device.no_device",
+        "No authorized device available?",
+    );
     dict.set("onboarding.device.use_key", "Use Recovery Key instead");
-    dict.set("onboarding.device.incomplete", "Sign in again to restart device authorization.");
-    dict.set("onboarding.device.help_title", "How device authorization works");
+    dict.set(
+        "onboarding.device.incomplete",
+        "Sign in again to restart device authorization.",
+    );
+    dict.set(
+        "onboarding.device.help_title",
+        "How device authorization works",
+    );
     dict.set("onboarding.device.help_pairing", "Your other device won’t receive a notification. Open the link or scan the QR code there, then check that the codes match before approving.");
     dict.set("onboarding.device.help_recovery", "Your password or passkey verifies your account. If you can’t use an authorized device, your 24-word Recovery Key can authorize this browser when your account’s recovery policy allows it.");
     dict.set("onboarding.device.help_history", "Encrypted conversations have their own keys. Recovering your identity alone does not restore past messages or grant access to other conversations.");
-    dict.set("onboarding.refresh_failed_title", "Couldn’t load identity setup");
+    dict.set(
+        "onboarding.refresh_failed_title",
+        "Couldn’t load identity setup",
+    );
     dict.set("onboarding.sign_in_again", "Sign in again");
     dict.set("onboarding.retry_current", "Try again");
     dict.set("onboarding.technical_details", "Technical details");
@@ -3149,8 +3170,14 @@ fn add_contacts_keys(dict: &mut TranslationDict) {
     dict.set("contacts.retry", "Retry");
     dict.set("contacts.loading", "Loading contacts…");
     dict.set("contacts.first_title", "Build your contact list");
-    dict.set("contacts.first_hint", "Add someone to view their profile and start a conversation.");
-    dict.set("kanban.ui.first_list_hint", "Add your first list to organize cards on this board.");
+    dict.set(
+        "contacts.first_hint",
+        "Add someone to view their profile and start a conversation.",
+    );
+    dict.set(
+        "kanban.ui.first_list_hint",
+        "Add your first list to organize cards on this board.",
+    );
     dict.set("contacts.empty_title", "No contacts yet");
     dict.set("contacts.empty_add", "Add a contact");
 
@@ -4661,7 +4688,10 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("app.account.edit_profile", "Edit profile");
     dict.set("app.account.current", "Current");
     dict.set("settings.account.session_title", "Session on this device");
-    dict.set("settings.account.sign_out_hint", "Signing out here keeps your other accounts signed in.");
+    dict.set(
+        "settings.account.sign_out_hint",
+        "Signing out here keeps your other accounts signed in.",
+    );
     dict.set("app.account.sign_out_current", "Sign out of this account");
     dict.set("app.account.sign_out_all", "Sign out of all accounts");
     dict.set("app.account.signing_out", "Signing out…");
@@ -4672,13 +4702,22 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("app.account.switching", "Switching account…");
     dict.set("app.account.switch", "Switch account");
     dict.set("app.account.unnamed", "Unnamed account");
-    dict.set("login.cancel_previous", "Cancel and return to previous account");
+    dict.set(
+        "login.cancel_previous",
+        "Cancel and return to previous account",
+    );
     dict.set("login.device_revocation_pending", "This device has a pending revocation. Check its status on an authorized device before retrying.");
     dict.set("login.device_revoked", "This device has been revoked. Use an authorized device or your recovery material to set up a new one.");
     dict.set("login.device_generation_fenced", "This device belongs to an earlier recovery generation. Check your account recovery status before trying again.");
-    dict.set("login.superseded", "This sign-in was superseded. Return to the current account or start sign-in again.");
+    dict.set(
+        "login.superseded",
+        "This sign-in was superseded. Return to the current account or start sign-in again.",
+    );
     dict.set("login.restart_sign_in", "Start sign-in again.");
-    dict.set("login.device_store_retry", "Could not read saved device security data. Reopen browser storage and retry sign-in.");
+    dict.set(
+        "login.device_store_retry",
+        "Could not read saved device security data. Reopen browser storage and retry sign-in.",
+    );
     dict.set("login.saved_device_key_missing", "This browser remembers the account, but its device key is missing. Use another authorized device to approve this one, or choose account recovery.");
     dict.set("app.account.return_previous", "Back to previous account");
     dict.set("app.account.choose", "Choose a saved account");

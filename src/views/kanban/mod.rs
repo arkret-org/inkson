@@ -49,12 +49,12 @@ pub(crate) fn decrypt_rsvp_original_for_test(
 
 mod assignment;
 mod board_select;
-pub(crate) mod search;
 mod card_detail;
 mod card_patch;
 mod members;
 mod mls_encrypt;
 mod plaintext_guard;
+pub(crate) mod search;
 use assignment::*;
 use board_select::*;
 use card_detail::*;
@@ -426,8 +426,17 @@ pub fn page(scope: &Scope, app: Rc<InksonContext>, route: Route) -> View {
                     );
                 }
                 let entries = decrypt_store.realm_current_state_entries(&seed_realm_id);
-                presented_columns(&raw_operations, &fallback_containers, &fallback_strands, &board_id,
-                    &seed_realm_id, decrypt_ctx.as_ref(), &self_actor_id, &entries, inventory.as_ref())
+                presented_columns(
+                    &raw_operations,
+                    &fallback_containers,
+                    &fallback_strands,
+                    &board_id,
+                    &seed_realm_id,
+                    decrypt_ctx.as_ref(),
+                    &self_actor_id,
+                    &entries,
+                    inventory.as_ref(),
+                )
             })
         })
     };

@@ -104,8 +104,12 @@ async fn complete_callback(context: Rc<InksonContext>, state: LoginState) {
     let callback_device = pending_device_id.get_untracked();
     let resume_url = returning_callback_resume_url(&callback_url, &returned_state).ok();
     let result = finish_oidc_callback(
-        callback_url, callback_device, config_store, state_store_write.clone(),
-    ).await;
+        callback_url,
+        callback_device,
+        config_store,
+        state_store_write.clone(),
+    )
+    .await;
     if session_generation.get_untracked() != callback_generation {
         return;
     }
@@ -118,9 +122,11 @@ async fn complete_callback(context: Rc<InksonContext>, state: LoginState) {
             if session_generation.get_untracked() != callback_generation {
                 return;
             }
-            let owns_callback = || state_store_write.read(|store| {
-                store.owns_login_redirect(completed.pending_device_id.as_str(), &returned_state)
-            });
+            let owns_callback = || {
+                state_store_write.read(|store| {
+                    store.owns_login_redirect(completed.pending_device_id.as_str(), &returned_state)
+                })
+            };
             if !owns_callback() {
                 auth_status.revise(|status| *status = context.tr("login.superseded"));
                 is_busy.revise(|busy| *busy = false);
@@ -555,7 +561,12 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, route: Route) -> View {
     let return_previous = if callback {
         empty()
     } else {
-        crate::app::account_switch::return_to_previous_account(scope, context.clone(), ready.into(), "app.account.return_previous")
+        crate::app::account_switch::return_to_previous_account(
+            scope,
+            context.clone(),
+            ready.into(),
+            "app.account.return_previous",
+        )
     };
     let footer = if callback {
         empty()

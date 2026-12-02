@@ -131,7 +131,11 @@ pub(super) fn realms_page(scope: &Scope, context: Rc<InksonContext>, ui: Rc<Shel
                 rows.push(block(
                     "members-empty",
                     vec![
-                        crate::components::empty_state::symbol(if data.is_empty() { "folder" } else { "search" }),
+                        crate::components::empty_state::symbol(if data.is_empty() {
+                            "folder"
+                        } else {
+                            "search"
+                        }),
                         paragraph(
                             "members-empty-title",
                             context.translated(
@@ -422,7 +426,11 @@ pub(super) fn contacts_page(scope: &Scope, context: Rc<InksonContext>, ui: Rc<Sh
                 rows.push(block(
                     "members-empty",
                     vec![
-                        crate::components::empty_state::symbol(if contacts.is_empty() { "users" } else { "search" }),
+                        crate::components::empty_state::symbol(if contacts.is_empty() {
+                            "users"
+                        } else {
+                            "search"
+                        }),
                         paragraph(
                             "members-empty-title",
                             context.translated(

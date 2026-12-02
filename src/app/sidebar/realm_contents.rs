@@ -125,28 +125,26 @@ fn content_menu(
         .expect("content routes belong to a Realm")
         .to_owned();
     let nav = app.clone();
-    let mut menu = sapid::dropdown_menu(format!(
-        "content-{}-{kind:?}-{index}",
-        scope.id().slot()
-    ))
-    .unstyled()
-    .class("board-action-menu sidebar-content-menu")
-    .label(
-        app.translated_args(scope, "realm.content_actions", move || {
-            vec![("title", title.clone())]
-        }),
-    )
-    .trigger_content(crate::components::ui_icon("more-horizontal"))
-    .width(208.0)
-    .position(
-        sapid::AnchorPlacement::new(sapid::AnchorSide::Bottom, sapid::AnchorAlign::End).gap(4.0),
-    )
-    .item(
-        sapid::menu_item("details")
-            .class("board-menu-item")
-            .label(app.translated(scope, action))
-            .on_activate(move || nav.navigate_to_panel(target.clone(), panel)),
-    );
+    let mut menu = sapid::dropdown_menu(format!("content-{}-{kind:?}-{index}", scope.id().slot()))
+        .unstyled()
+        .class("board-action-menu sidebar-content-menu")
+        .label(
+            app.translated_args(scope, "realm.content_actions", move || {
+                vec![("title", title.clone())]
+            }),
+        )
+        .trigger_content(crate::components::ui_icon("more-horizontal"))
+        .width(208.0)
+        .position(
+            sapid::AnchorPlacement::new(sapid::AnchorSide::Bottom, sapid::AnchorAlign::End)
+                .gap(4.0),
+        )
+        .item(
+            sapid::menu_item("details")
+                .class("board-menu-item")
+                .label(app.translated(scope, action))
+                .on_activate(move || nav.navigate_to_panel(target.clone(), panel)),
+        );
     for (key, neighbor, after) in [
         ("realm.move_up_personal", index.checked_sub(1), false),
         (

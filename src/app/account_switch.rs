@@ -311,13 +311,13 @@ impl AccountSessionRoot {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub(crate) enum AccountListMode { Login, Switch, Manage }
+pub(crate) enum AccountListMode {
+    Login,
+    Switch,
+    Manage,
+}
 
-pub fn account_switcher(
-    scope: &Scope,
-    context: Rc<InksonContext>,
-    mode: AccountListMode,
-) -> View {
+pub fn account_switcher(scope: &Scope, context: Rc<InksonContext>, mode: AccountListMode) -> View {
     let root = AccountSessionRoot::from_context(context.clone());
     let source = scope.bond({
         let context = context.clone();
@@ -463,7 +463,9 @@ pub(crate) fn return_to_previous_account(
     label_key: &'static str,
 ) -> View {
     if context.active_account.get_untracked().is_some()
-        && context.state_store.read(|store| store.pending_login().is_none())
+        && context
+            .state_store
+            .read(|store| store.pending_login().is_none())
     {
         return empty();
     }

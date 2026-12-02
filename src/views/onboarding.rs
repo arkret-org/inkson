@@ -502,10 +502,7 @@ fn device_setup(scope: &Scope, context: Rc<InksonContext>) -> View {
             "event onboarding-card device-setup-required",
             vec![
                 heading(2, "", ctx.translated(scope, "device_authorization.title")),
-                paragraph(
-                    "muted",
-                    ctx.translated(scope, instructions),
-                ),
+                paragraph("muted", ctx.translated(scope, instructions)),
                 line(
                     "device-setup-actions",
                     vec![
@@ -519,7 +516,10 @@ fn device_setup(scope: &Scope, context: Rc<InksonContext>) -> View {
                         },
                         sign_in,
                         crate::app::account_switch::return_to_previous_account(
-                            scope, ctx.clone(), enabled.into(), "login.cancel_previous",
+                            scope,
+                            ctx.clone(),
+                            enabled.into(),
+                            "login.cancel_previous",
                         ),
                     ],
                 ),

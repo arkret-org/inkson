@@ -184,13 +184,25 @@ pub(super) fn surface(
                     ("direct.first_title", "direct.first_hint")
                 };
                 let mut content = vec![
-                    stack("direct-empty-symbol", vec![crate::components::ui_icon(if picking { "users" } else { "message" })]),
-                    heading(2, "direct-empty-title", ctx.translated(scope,title)),
-                    paragraph("direct-empty-hint", ctx.translated(scope,hint)),
+                    stack(
+                        "direct-empty-symbol",
+                        vec![crate::components::ui_icon(if picking {
+                            "users"
+                        } else {
+                            "message"
+                        })],
+                    ),
+                    heading(2, "direct-empty-title", ctx.translated(scope, title)),
+                    paragraph("direct-empty-hint", ctx.translated(scope, hint)),
                 ];
                 if !picking {
-                    content.push(super::session_shell::nav(ctx.clone(),Route::NewPrivateChat,
-                        "direct-empty-start",ctx.translated(scope,"direct.start_chat"),"plus"));
+                    content.push(super::session_shell::nav(
+                        ctx.clone(),
+                        Route::NewPrivateChat,
+                        "direct-empty-start",
+                        ctx.translated(scope, "direct.start_chat"),
+                        "plus",
+                    ));
                 }
                 stack("private-chats-selection", content)
             })

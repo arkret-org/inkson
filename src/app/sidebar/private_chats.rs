@@ -365,22 +365,34 @@ pub(super) fn list(
                 }
             }
             if items.is_empty() {
-                let mut hint = vec![crate::components::ui_icon(if query.is_empty() { "message" } else { "search" }), paragraph(
-                    "muted private-chats-empty",
-                    context.translated(
-                        scope,
-                        if query.is_empty() {
-                            "direct.empty_chats"
-                        } else {
-                            "direct.no_matches"
-                        },
+                let mut hint = vec![
+                    crate::components::ui_icon(if query.is_empty() {
+                        "message"
+                    } else {
+                        "search"
+                    }),
+                    paragraph(
+                        "muted private-chats-empty",
+                        context.translated(
+                            scope,
+                            if query.is_empty() {
+                                "direct.empty_chats"
+                            } else {
+                                "direct.no_matches"
+                            },
+                        ),
                     ),
-                )];
+                ];
                 if query.is_empty() {
-                    hint.push(super::super::session_shell::nav(context.clone(), Route::NewPrivateChat,
-                        "direct-empty-mobile-action", context.translated(scope,"direct.start_chat"), ""));
+                    hint.push(super::super::session_shell::nav(
+                        context.clone(),
+                        Route::NewPrivateChat,
+                        "direct-empty-mobile-action",
+                        context.translated(scope, "direct.start_chat"),
+                        "",
+                    ));
                 }
-                items.push(block("direct-list-empty",hint));
+                items.push(block("direct-list-empty", hint));
             }
             block("contact-sidebar-list private-chat-list", items)
         },

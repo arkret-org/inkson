@@ -841,7 +841,10 @@ fn board_grid(scope: &Scope, board: Board, add_list: View) -> View {
                     vec![
                         crate::components::empty_state::symbol("board"),
                         heading(2, "", board.app.translated(scope, "kanban.ui.no_lists_yet")),
-                        paragraph("muted", board.app.translated(scope, "kanban.ui.first_list_hint")),
+                        paragraph(
+                            "muted",
+                            board.app.translated(scope, "kanban.ui.first_list_hint"),
+                        ),
                     ],
                 );
             }

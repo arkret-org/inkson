@@ -618,7 +618,9 @@ fn topbar(
             reactive_distinct(realm_navigation_target, {
                 let context = context.clone();
                 move |scope, realm| match realm {
-                    Some(realm) => crate::views::kanban::search::header(scope, context.clone(), realm),
+                    Some(realm) => {
+                        crate::views::kanban::search::header(scope, context.clone(), realm)
+                    }
                     None => empty(),
                 }
             }),
@@ -887,7 +889,7 @@ pub(super) fn account_page(scope: &Scope, context: Rc<InksonContext>, ui: Rc<She
                             glory::ui::widget(move |scope| {
                                 let current = reactive_distinct(identity, {
                                     let ctx = ctx.clone();
-                                    move |scope, (principal, blob, name, _, _, _)| {
+                                    move |scope, (principal, blob, name, ..)| {
                                         block(
                                             "account-list-current",
                                             vec![
@@ -1008,7 +1010,7 @@ pub(super) fn account_page(scope: &Scope, context: Rc<InksonContext>, ui: Rc<She
                 children: Rc::new(move |scope| {
                     let active = reactive_distinct(identity, {
                         let ctx = ctx.clone();
-                        move |scope, (principal, blob, name, _, _, _)| {
+                        move |scope, (principal, blob, name, ..)| {
                             block(
                                 "account-list-current",
                                 vec![
