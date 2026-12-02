@@ -3096,7 +3096,7 @@ impl CurrentIndex {
                         // have replaced the durable row, so match its certified preimage as well.
                         let retained = self
                             .seen_digest(
-                                &proof.previous.to_string(),
+                                proof.previous.as_ref(),
                                 realm,
                                 selector,
                                 expected_generation,
