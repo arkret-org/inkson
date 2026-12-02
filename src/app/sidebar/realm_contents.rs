@@ -68,6 +68,7 @@ pub(super) fn contents(scope: &Scope, app: Rc<InksonContext>, realm: String) -> 
                     scope,
                     app.clone(),
                     target.clone(),
+                    realm.clone(),
                     kind,
                     entries.clone(),
                     index,
@@ -110,6 +111,7 @@ fn content_menu(
     scope: &Scope,
     app: Rc<InksonContext>,
     target: Route,
+    realm: String,
     kind: NavigationKind,
     entries: Rc<Vec<NavigationEntry>>,
     index: usize,
@@ -120,10 +122,6 @@ fn content_menu(
         NavigationKind::Boards => ("kanban.archive.open", NavigationPanel::BoardArchive),
         NavigationKind::Chats => ("chat.settings_header", NavigationPanel::ChatSettings),
     };
-    let realm = target
-        .realm_id()
-        .expect("content routes belong to a Realm")
-        .to_owned();
     let nav = app.clone();
     let mut menu = sapid::dropdown_menu(format!("content-{}-{kind:?}-{index}", scope.id().slot()))
         .unstyled()

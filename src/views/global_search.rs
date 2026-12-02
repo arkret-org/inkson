@@ -911,12 +911,14 @@ fn visible_rows(ctx: &InksonContext, rows: ResultRows, deadline: SearchDeadline)
         .collect()
 }
 
+type MessageSuggestions = (Vec<(String, Route)>, Option<&'static str>);
+
 pub(super) fn message_suggestions(
     scope: &Scope,
     context: Rc<InksonContext>,
     query: String,
     realms: Vec<String>,
-) -> glory::Bond<(Vec<(String, Route)>, Option<&'static str>)> {
+) -> glory::Bond<MessageSuggestions> {
     let state = local_search_with_clock(scope, context.clone(), query, SearchClock::System, realms);
     scope.bond(move || {
         context.state_revision.get();
