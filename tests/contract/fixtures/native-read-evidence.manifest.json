@@ -5,7 +5,7 @@
     "failed": 0,
     "ignored": 0
   },
-  "corpus_sha256": "dfb11259b65b91e7301588ffc46215d69598564b95b31b346f9aad5081a2f9b0",
+  "corpus_sha256": "ef4c25977deaa87f48a41ddd08d41b3959237bcbb5ad46f8dda81f54526761a5",
   "source_sha256": {
     "arkret-rust-sdk/Cargo.lock": "cd8a1d9a72314e43b3cf712175543979b638a6251bfe2de2eff69ec5e73a8edf",
     "arkret-rust-sdk/Cargo.toml": "bf52dd2d0c1d5e0e2a439288377940fc878e92af0a2aa7e7bce0095cf73b8391",
@@ -1519,7 +1519,7 @@
     "coland/crates/http/src/state/authority_port.rs": "fc1ca1557449e6a1dcf5ea312b2dd1b3932b210dd8e84d4bc4b33ba4602fba94",
     "coland/crates/http/src/state/authority_producer_validation.rs": "8674f6e0ef74b0a5259db34d2398fb53f242034a0c29b6ae3f87a4347e2a1057",
     "coland/crates/http/src/state/authority_resolution.rs": "d4fbcb6152b9b87434fc0995e7ee90a746cb1fb33f56309ab853f36539fdb9a3",
-    "coland/crates/http/src/state/authority_self_event_unit.rs": "ee48a9e6f51588e1f0b5657858b83bccaaebb2d1c680de9ebd87fd663e14384e",
+    "coland/crates/http/src/state/authority_self_event_unit.rs": "59a389f2ac3e9738df45dfb672a3d05c1cc5aee274c228d4b48e0696e612065f",
     "coland/crates/http/src/state/authority_sidecar_unit.rs": "9d7206d9f5220fb40931557635a65b58df7dc6e95a51ab0f266f32be7d428f2d",
     "coland/crates/http/src/state/committed_replication.rs": "587a36e7f8d6a6d18728616303b5d81decaf8aad98bb76a40a654384d3f6906b",
     "coland/crates/http/src/state/did_resolver_chain.rs": "e7c042618308780f10e38c3ee0ec2136400226f0ed96c28a281485936805ce1d",
