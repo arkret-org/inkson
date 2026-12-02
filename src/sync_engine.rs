@@ -1882,6 +1882,8 @@ impl InksonAccountProjector {
                     .checked_add(1)
                     .ok_or_else(|| garth::Error::Protocol("current generation exhausted".into()))?;
             }
+            recovery.retain_complete_cuts();
+            *self.recovery_history.lock().await = Some((generation, recovery));
             Ok(())
         })
     }

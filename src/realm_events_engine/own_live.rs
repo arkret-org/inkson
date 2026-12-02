@@ -606,7 +606,8 @@ async fn drain_from_snapshot<F: Fn() -> bool>(
     current: &mut OwnStationReplica,
     list_fence: Option<&crate::state::RealmListReadFence>,
 ) -> garth::Result<HintAdmission> {
-    current.install_bound_snapshot(snapshot)?;
+    let mut candidate = current.clone();
+    let transition = super::PinDisclosureTransition::install(&mut candidate, snapshot)?;
     own_station::validate_current_product(snapshot.value()?, realm)?;
     let saved = projector
         .state_store
@@ -618,7 +619,7 @@ async fn drain_from_snapshot<F: Fn() -> bool>(
         stream,
         snapshot,
         saved.as_ref(),
-        current.clone(),
+        candidate,
     )
     .await?;
     let mut rows = Vec::new();
@@ -638,6 +639,7 @@ async fn drain_from_snapshot<F: Fn() -> bool>(
         std::slice::from_ref(stream),
         projector,
         &replica,
+        transition,
         &pages,
         &batch,
         is_active,
@@ -713,6 +715,7 @@ async fn install_live_current_snapshot<F: Fn() -> bool>(
         std::slice::from_ref(stream),
         projector,
         replica,
+        None,
         pages,
         batch,
         is_active,
@@ -735,6 +738,7 @@ async fn install_live_cut<F: Fn() -> bool>(
     streams: &[CommitStreamRef],
     projector: &RealmIngestProjector,
     replica: &OwnStationReplica,
+    transition: Option<super::PinDisclosureTransition>,
     pages: &[OwnStationScanPage],
     batch: &[ClientEvent],
     is_active: &F,
@@ -789,6 +793,7 @@ async fn install_live_cut<F: Fn() -> bool>(
                     .read(|store| store.current_generation()))
             },
             snapshot,
+            transition,
             pages,
             &guard,
         )
@@ -1020,7 +1025,7 @@ async fn refresh_sidecars_from_snapshot<F: Fn() -> bool>(
     list_fence: &crate::state::RealmListReadFence,
 ) -> garth::Result<HintAdmission> {
     let mut candidate = current.clone();
-    candidate.install_bound_snapshot(snapshot)?;
+    let transition = super::PinDisclosureTransition::install(&mut candidate, snapshot)?;
     own_station::validate_current_product(snapshot.value()?, realm)?;
     let mut pages = Vec::new();
     let mut retained_bytes = 0usize;
@@ -1110,6 +1115,7 @@ async fn refresh_sidecars_from_snapshot<F: Fn() -> bool>(
         &streams,
         projector,
         &candidate,
+        transition,
         &pages,
         &[],
         is_active,
@@ -3077,6 +3083,95 @@ pub(super) mod tests {
                 .chats
                 .len(),
             2
+        );
+    }
+
+    #[tokio::test]
+    async fn shared_pin_disclosure_advances_only_with_the_same_readers_verified_cut() {
+        let first = withheld(0, None);
+        let second = withheld(1, Some(first.commit().commit_id.clone()));
+        let third = withheld(2, Some(second.commit().commit_id.clone()));
+        let realm = first.commit().realm_id.clone();
+        let selector = arkret_wire::CurrentSelector::Pin {
+            pin_scope: arkret_wire::PinScope::Realm { id: realm.clone() },
+        };
+        let pin = |entries| arkret_wire::CurrentState::Value {
+            selector: selector.clone(),
+            source_stream_ref: second.commit().stream_ref.clone(),
+            revision: arkret_wire::CurrentRevision {
+                commit_id: second.commit().commit_id.clone(),
+                stream_position: second.commit().stream_position,
+            },
+            value: serde_json::json!({"entries": entries}),
+        };
+        let target = arkret_sdk::MessageId::from_event_id(&arkret_sdk::EventId::from_digest(
+            arkret_sdk::DigestSuite::Sha256, [30; 32],
+        ));
+        let mut old = current_snapshot(&[first.clone(), second.clone()], 0);
+        old.current_state_entries.push(pin(serde_json::json!([{
+            "target_ref":target,"rank":"A"
+        }])));
+        seal_current_snapshot(&mut old);
+        let mut new = current_snapshot(&[first, second.clone(), third], 0);
+        let narrowed = pin(serde_json::json!([]));
+        new.current_state_entries.push(narrowed.clone());
+        seal_current_snapshot(&mut new);
+        let (client, _, server) = http(vec![
+            serde_json::to_value(old).unwrap(),
+            serde_json::to_value(new).unwrap(),
+        ]);
+        let before = client.snapshot_head(&realm).await.unwrap();
+        let after = client.snapshot_head(&realm).await.unwrap();
+        server.join().unwrap();
+        let mut replica = OwnStationReplica::new(realm.clone());
+        let mut previous =
+            super::super::PinDisclosureTransition::install(&mut replica, &before).unwrap();
+        assert!(previous.is_none());
+        let directory = tempfile::tempdir().unwrap();
+        let store = crate::state::LocalStateStore::with_path(directory.path().join("pin.json"));
+        let index = crate::state::CurrentIndex::open_committed(
+            before.session().account_id(),
+            store.current_index_location(),
+            || Ok(0),
+        )
+        .await
+        .unwrap();
+        index
+            .stage_committed_own_station_snapshot_with_history(
+                || Ok(0),
+                &before,
+                previous,
+                &[],
+                &|| Ok(()),
+            )
+            .await
+            .unwrap()
+            .finish();
+        assert!(
+            index
+                .stage_own_station_snapshot(1, &after, &|| Ok(()))
+                .await
+                .is_err()
+        );
+        previous = super::super::PinDisclosureTransition::install(&mut replica, &after).unwrap();
+        assert!(previous.is_some());
+        index
+            .stage_committed_own_station_snapshot_with_history(
+                || Ok(1),
+                &after,
+                previous,
+                &[],
+                &|| Ok(()),
+            )
+            .await
+            .unwrap()
+            .finish();
+        assert_eq!(
+            index
+                .read_selector(realm.as_str(), &selector)
+                .await
+                .unwrap(),
+            Some(narrowed)
         );
     }
 

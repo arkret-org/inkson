@@ -501,8 +501,8 @@ fn plan_current_entry(
                 // Only a fresh verified complete cut may rebuild a malformed
                 // local typed value. Valid evidence still rejects contradictions.
                 if verified_snapshot
-                    && !cached_mls_value_valid(old)
-                    && cached_mls_value_valid(entry)
+                    && !cached_typed_value_valid(old)
+                    && cached_typed_value_valid(entry)
                 {
                     return Ok((true, seen));
                 }
@@ -522,7 +522,7 @@ fn plan_current_entry(
     Ok((!complete, seen))
 }
 
-fn cached_mls_value_valid(entry: &CurrentState) -> bool {
+fn cached_typed_value_valid(entry: &CurrentState) -> bool {
     let CurrentState::Value {
         selector, value, ..
     } = entry;
@@ -530,6 +530,11 @@ fn cached_mls_value_valid(entry: &CurrentState) -> bool {
         CurrentSelector::MlsGroup { scope_ref } => {
             serde_json::from_value::<arkret_wire::MlsGroupValue>(value.clone())
                 .is_ok_and(|group| group.effective_scope == *scope_ref)
+        }
+        CurrentSelector::Pin { .. } => {
+            let CurrentState::Value { source_stream_ref, revision, .. } = entry;
+            serde_json::from_value::<arkret_models_collaboration::objects::productivity::PinCurrentValue>(value.clone())
+                .is_ok_and(|current| current.validate_at(source_stream_ref, revision).is_ok())
         }
         _ => true,
     }
@@ -1393,7 +1398,7 @@ impl CurrentIndex {
         let Some(entry) = self.raw_selector(realm, selector, generation).await? else {
             return Ok(None);
         };
-        if !cached_mls_value_valid(&entry) {
+        if !cached_typed_value_valid(&entry) {
             anyhow::bail!("cached MLS current value does not match its closed schema");
         }
         if let Some(mark) = self.strongest_mark(realm, generation).await? {
@@ -2405,6 +2410,7 @@ impl CurrentIndex {
         self.stage_committed_own_station_snapshot_with_history(
             committed_generation,
             response,
+            None,
             &[],
             guard,
         )
@@ -2418,6 +2424,7 @@ impl CurrentIndex {
             arkret_sdk::RealmId,
             arkret_sdk::RealmStateSnapshot,
         >,
+        transition: Option<crate::realm_events_engine::PinDisclosureTransition>,
         pages: &[garth::own_station_results::OwnStationScanPage],
         guard: &dyn Fn() -> anyhow::Result<()>,
     ) -> anyhow::Result<CurrentStage> {
@@ -2462,7 +2469,7 @@ impl CurrentIndex {
             &Default::default(),
             &snapshots,
             &check,
-            Some(response.clone()),
+            Some((response.clone(), transition)),
             None,
             None,
         )
@@ -2531,12 +2538,10 @@ impl CurrentIndex {
         resolved_preview_streams: &std::collections::BTreeSet<arkret_sdk::CommitStreamRef>,
         snapshots: &BTreeMap<String, &arkret_sdk::RealmStateSnapshot>,
         guard: &dyn Fn() -> anyhow::Result<()>,
-        bound: Option<
-            arkret_sdk::http_client::own_station_results::BoundOwnStationResponse<
-                arkret_sdk::RealmId,
-                arkret_sdk::RealmStateSnapshot,
-            >,
-        >,
+        bound: Option<(
+            crate::realm_events_engine::CreatorOwnSnapshot,
+            Option<crate::realm_events_engine::PinDisclosureTransition>,
+        )>,
         targeted_consent: Option<
             arkret_sdk::http_client::own_station_results::BoundOwnStationResponse<
                 arkret_sdk::ConsentCurrentReadRequestBody,
@@ -2568,12 +2573,10 @@ impl CurrentIndex {
         resolved_preview_streams: &std::collections::BTreeSet<arkret_sdk::CommitStreamRef>,
         snapshots: &BTreeMap<String, &arkret_sdk::RealmStateSnapshot>,
         guard: &dyn Fn() -> anyhow::Result<()>,
-        bound: Option<
-            arkret_sdk::http_client::own_station_results::BoundOwnStationResponse<
-                arkret_sdk::RealmId,
-                arkret_sdk::RealmStateSnapshot,
-            >,
-        >,
+        bound: Option<(
+            crate::realm_events_engine::CreatorOwnSnapshot,
+            Option<crate::realm_events_engine::PinDisclosureTransition>,
+        )>,
         targeted_consent: Option<
             arkret_sdk::http_client::own_station_results::BoundOwnStationResponse<
                 arkret_sdk::ConsentCurrentReadRequestBody,
@@ -2756,6 +2759,14 @@ impl CurrentIndex {
                     Some(progress) => progress,
                     None => self.progress_at(realm, expected_generation).await?,
                 };
+                let pin_predecessor = bound
+                    .as_ref()
+                    .and_then(|(_, proof)| proof.as_ref())
+                    .or_else(|| verified_history.and_then(|history| history.pin_disclosures.get(realm)))
+                    .filter(|proof| {
+                        snapshot.is_some_and(|incoming| incoming.snapshot_id == proof.incoming)
+                            && previous.signed_snapshot.as_ref().is_some_and(|cut| cut.snapshot_id == proof.previous)
+                    });
                 let frozen_baseline_page = snapshot.is_none() && incoming.baseline.is_some();
                 if let Some(baseline) = &incoming.baseline {
                     if previous
@@ -3060,13 +3071,32 @@ impl CurrentIndex {
                     {
                         anyhow::bail!("signed current Snapshot predates an installed current row");
                     }
-                    let (write, seen) = plan_current_entry(
-                        &previous,
-                        baseline.as_ref(),
-                        entry,
-                        old.as_ref(),
-                        snapshot.is_some(),
-                    )?;
+                    let pin_view_change = if let (Some(proof), Some(old)) = (pin_predecessor, old.as_ref())
+                        && matches!(selector, CurrentSelector::Pin { .. })
+                        && revision_of(old) == revision
+                        && old != entry
+                    {
+                        // The Garth comparison covered these exact snapshots. A later delta may
+                        // have replaced the durable row, so match its certified preimage as well.
+                        let retained = self
+                            .seen_digest(&proof.previous.to_string(), realm, selector, expected_generation)
+                            .await?;
+                        let old_digest = arkret_wire::Hash::new(arkret_sdk::canonical::canonical_sha256(old)?)?;
+                        retained.as_ref() == Some(&old_digest)
+                    } else {
+                        false
+                    };
+                    let (write, seen) = if pin_view_change {
+                        (true, false)
+                    } else {
+                        plan_current_entry(
+                            &previous,
+                            baseline.as_ref(),
+                            entry,
+                            old.as_ref(),
+                            snapshot.is_some(),
+                        )?
+                    };
                     if seen || snapshot.is_some() {
                         plan.seen_selectors.push((
                             key,
@@ -3094,7 +3124,7 @@ impl CurrentIndex {
                                 "retired current forked at the same stream position"
                             );
                             anyhow::ensure!(
-                                retired.digest == hash(entry)?,
+                                pin_view_change || retired.digest == hash(entry)?,
                                 "retired current changed at same revision"
                             );
                         }
@@ -3297,7 +3327,7 @@ impl CurrentIndex {
             if let Some(bound) = &targeted_consent {
                 bound.value()?;
             }
-            if let Some(bound) = &bound {
+            if let Some((bound, _)) = &bound {
                 bound.value()?;
             }
             Ok(stage)

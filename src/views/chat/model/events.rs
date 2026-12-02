@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use arkret_models_collaboration::objects::productivity::PinCurrentValue;
 use arkret_wire::event_kind_str;
 
 use super::*;
@@ -1269,8 +1270,8 @@ pub(crate) fn chat_messages_from_events_with_sidecar(
 /// Canonical `ak.message.create` events (including server-folded redaction
 /// tombstones, which reuse the same kind + `event_id`) are kept.
 /// Shared `ak.pin.*` control events are kept in the same discussion log so the
-/// pinned-message bar and reaction summary project from the same local-first
-/// source. Poll responses have their own projection and are deliberately
+/// history view can retain their original Events. The pinned-message bar reads
+/// the effective roster in authorized typed current. Poll responses have their own projection and are deliberately
 /// excluded. The FULL event is stored as the record
 /// payload so the receiver-proof gate, the `encrypted_content` ciphertext, and
 /// the tombstone markers all survive into the local-first render path — the
@@ -1652,93 +1653,34 @@ pub(crate) fn poll_cards_from_events_with_sidecar(
     cards
 }
 
-pub(crate) fn shared_message_pins_from_raw_operations(
-    records: &[crate::state::RawOperationRecord],
-    active_pin_scope: &SharedPinScope,
-) -> Vec<SharedMessagePin> {
-    let mut pins = Vec::<SharedMessagePin>::new();
-    for record in records {
-        apply_shared_pin_event(&mut pins, &record.payload, active_pin_scope);
-    }
-    pins.sort_by(|left, right| {
-        left.rank
-            .cmp(&right.rank)
-            .then_with(|| left.target_ref.cmp(&right.target_ref))
-    });
-    pins
-}
-
-pub(crate) fn apply_shared_pin_event(
-    pins: &mut Vec<SharedMessagePin>,
-    event: &Value,
-    active_pin_scope: &SharedPinScope,
-) {
-    let Some(kind) = event
-        .get("kind")
-        .or_else(|| event.get("event_kind"))
-        .and_then(Value::as_str)
+pub(crate) fn shared_message_pins_from_current(
+    store: &LocalStateStore,
+    realm_id: &str,
+    scope: &SharedPinScope,
+) -> Option<Vec<SharedMessagePin>> {
+    store.current_product_cut_generation(realm_id)?;
+    let view = store.current_product_view()?;
+    let entries = view.entries_for(realm_id)?;
+    let Some(arkret_wire::CurrentState::Value { value, revision, source_stream_ref, .. }) =
+        entries.iter().find(|arkret_wire::CurrentState::Value { selector, .. }| {
+            matches!(selector, arkret_wire::CurrentSelector::Pin { pin_scope } if scope.matches_wire(pin_scope))
+        })
     else {
-        return;
+        return Some(Vec::new());
     };
-    if !matches!(
-        kind,
-        event_kind_str::PIN_ADD | event_kind_str::PIN_REMOVE | event_kind_str::PIN_REORDER
-    ) {
-        return;
+    let roster: PinCurrentValue =
+        serde_json::from_value(value.clone()).ok()?;
+    if source_stream_ref.realm_id().as_str() != realm_id {
+        return None;
     }
-    let payload = event
-        .get("payload")
-        .or_else(|| event.get("content"))
-        .or_else(|| event.get("body"))
-        .unwrap_or(event);
-    let Some(pin_scope) = payload.get("pin_scope") else {
-        return;
-    };
-    let Some(scope_kind) = pin_scope.get("kind").and_then(Value::as_str) else {
-        return;
-    };
-    let Some(scope_id) = pin_scope.get("id").and_then(Value::as_str) else {
-        return;
-    };
-    let Some(scope) = SharedPinScope::from_wire(scope_kind, scope_id) else {
-        return;
-    };
-    if &scope != active_pin_scope {
-        return;
-    }
-    let Some(target_ref) = payload.get("target_ref").and_then(Value::as_str) else {
-        return;
-    };
-    match kind {
-        event_kind_str::PIN_ADD => {
-            let rank = payload
-                .get("rank")
-                .and_then(Value::as_str)
-                .unwrap_or("U")
-                .to_owned();
-            if let Some(existing) = pins
-                .iter_mut()
-                .find(|pin| pin.matches_scope(&scope) && pin.target_ref == target_ref)
-            {
-                existing.rank = rank;
-            } else {
-                pins.push(SharedMessagePin::new(&scope, target_ref.to_owned(), rank));
-            }
-        }
-        event_kind_str::PIN_REMOVE => {
-            pins.retain(|pin| !(pin.matches_scope(&scope) && pin.target_ref == target_ref));
-        }
-        event_kind_str::PIN_REORDER => {
-            if let Some(rank) = payload.get("rank").and_then(Value::as_str)
-                && let Some(existing) = pins
-                    .iter_mut()
-                    .find(|pin| pin.matches_scope(&scope) && pin.target_ref == target_ref)
-            {
-                existing.rank = rank.to_owned();
-            }
-        }
-        _ => {}
-    }
+    roster.validate_at(source_stream_ref, revision).ok()?;
+    Some(
+        roster
+            .entries()
+            .iter()
+            .map(|entry| SharedMessagePin::new(scope, entry.target_ref.clone(), entry.rank.clone()))
+            .collect(),
+    )
 }
 
 pub(crate) fn chat_messages_from_sync_realms_with_sidecar(

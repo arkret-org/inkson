@@ -212,12 +212,16 @@ pub(super) async fn account_frame(
         // Reading that Realm's snapshot here can stop the Account rail before
         // it reaches the list removal for a former member.
         if entry.unavailable.is_some() {
+            recovery.current_by_realm.retain(|id, _| id.as_str() != realm);
             continue;
         }
         let realm_id = arkret_sdk::RealmId::new(realm.clone()).map_err(protocol)?;
         let response = client.snapshot_head(&realm_id).await?;
-        let mut current_replica = OwnStationReplica::new(realm_id.clone());
-        current_replica.install_bound_snapshot(&response)?;
+        let mut current_replica = recovery.current_by_realm.get(&realm_id)
+            .filter(|(session, _)| session == response.session())
+            .map(|(_, replica)| replica.clone())
+            .unwrap_or_else(|| OwnStationReplica::new(realm_id.clone()));
+        let transition = super::PinDisclosureTransition::install(&mut current_replica, &response)?;
         let snapshot = response.value()?;
         let session = client.session()?;
         validate_current_product(snapshot, &realm_id)?;
@@ -370,6 +374,14 @@ pub(super) async fn account_frame(
                         return Err(protocol("own Station MLS selector has another scope"));
                     }
                 }
+            }
+            if let Some(transition) = transition {
+                accepted.pin_disclosures.insert(realm.clone(), transition);
+            }
+            if snapshot.current_state_entries.iter().any(|row| matches!(row, arkret_wire::CurrentState::Value { selector: arkret_wire::CurrentSelector::Pin { .. }, .. })) {
+                recovery.current_by_realm.insert(realm_id.clone(), (response.session().clone(), current_replica));
+            } else {
+                recovery.current_by_realm.remove(&realm_id);
             }
             accepted.current_snapshots.insert(
                 realm.clone(),

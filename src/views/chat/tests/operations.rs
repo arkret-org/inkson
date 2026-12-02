@@ -451,81 +451,68 @@ fn private_saved_item_uses_saved_account_data_not_pin_event() {
 }
 
 #[test]
-fn shared_pin_projection_ignores_private_saved_account_data() {
-    use chrono::Utc;
-
-    let strand_id = "ak:strand:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19";
-    let pin_scope = SharedPinScope::strand(strand_id);
-    let other_strand_id = "ak:strand:AXBcp13trH3bPXvj0eHppCpGqJZWL9yqE3cf2Tl43vyk";
-    let target_ref = "ak:message:ASeIBHNVQyeIcU4aBIt2t2BF_ikuVMH0kNru_HgO_gG1";
-    let other_target = "ak:message:AcsFZ3o2tOdN3EFpNceeLV-aI3jZkB9S34_4YIwJ5DLy";
-    let records = vec![
-        crate::state::RawOperationRecord {
-            operation_id: "ak:operation:pin-add".to_owned(),
-            realm_id: Some("ak:realm:A_UALC69_WeDbu3WQ3suidUfmxa1MAW5tIIxjRS1C9yE".to_owned()),
-            received_at: Utc::now(),
-            payload: json!({
-                "kind": "ak.pin.add",
-                "payload": {
-                    "pin_scope": {"kind": "strand", "id": strand_id},
-                    "target_ref": target_ref,
-                    "rank": "r200"
-                }
-            }),
-        },
-        crate::state::RawOperationRecord {
-            operation_id: "ak:operation:saved-private".to_owned(),
-            realm_id: Some("ak:realm:A_UALC69_WeDbu3WQ3suidUfmxa1MAW5tIIxjRS1C9yE".to_owned()),
-            received_at: Utc::now(),
-            payload: json!({
-                "kind": "ak.account_data.set",
-                "payload": {
-                    "key": "ak.saved.v1:collection:target",
-                    "encrypted_payload": {
-                        "kind": "saved_item",
-                        "collection_title": "Saved",
-                        "target_ref": other_target,
-                        "updated_hlc": "01970e589d21-0000-a13f9c2e"
-                    }
-                }
-            }),
-        },
-        crate::state::RawOperationRecord {
-            operation_id: "ak:operation:other-pin".to_owned(),
-            realm_id: Some("ak:realm:A_UALC69_WeDbu3WQ3suidUfmxa1MAW5tIIxjRS1C9yE".to_owned()),
-            received_at: Utc::now(),
-            payload: json!({
-                "kind": "ak.pin.add",
-                "payload": {
-                    "pin_scope": {"kind": "strand", "id": other_strand_id},
-                    "target_ref": other_target,
-                    "rank": "r100"
-                }
-            }),
-        },
-        crate::state::RawOperationRecord {
-            operation_id: "ak:operation:pin-reorder".to_owned(),
-            realm_id: Some("ak:realm:A_UALC69_WeDbu3WQ3suidUfmxa1MAW5tIIxjRS1C9yE".to_owned()),
-            received_at: Utc::now(),
-            payload: json!({
-                "kind": "ak.pin.reorder",
-                "payload": {
-                    "pin_scope": {"kind": "strand", "id": strand_id},
-                    "target_ref": target_ref,
-                    "rank": "r050"
-                }
-            }),
-        },
-    ];
-
-    let pins = shared_message_pins_from_raw_operations(&records, &pin_scope);
+fn shared_pin_projection_reads_the_authorized_current_without_event_history() {
+    let event = arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [41; 32]);
+    let realm = arkret_sdk::RealmId::from_event_id(&event);
+    let scope = SharedPinScope::strand(arkret_sdk::StrandId::from_event_id(&event).to_string());
+    let target = arkret_sdk::MessageId::from_event_id(&event).to_string();
+    let directory = tempfile::tempdir().unwrap();
+    let mut store = LocalStateStore::with_path(directory.path().join("state.json"));
+    store
+        .switch_active_account(
+            &crate::test_support::AccountFixture::new("did:web:reader.example").build(),
+        )
+        .unwrap();
+    let row = |pin_scope: arkret_sdk::PinScope, position: u64, entries: Value| {
+        arkret_wire::CurrentState::Value {
+            selector: arkret_wire::CurrentSelector::Pin { pin_scope },
+            source_stream_ref: arkret_sdk::CommitStreamRef::Realm {
+                realm_id: realm.clone(),
+            },
+            revision: arkret_wire::CurrentRevision {
+                commit_id: arkret_sdk::RealmCommitId::from_digest([position as u8; 32]),
+                stream_position: position,
+            },
+            value: json!({"entries": entries}),
+        }
+    };
+    let selected = arkret_sdk::PinScope::Strand {
+        id: arkret_sdk::StrandId::new(scope.id.clone()).unwrap(),
+    };
+    crate::test_support::install_current_entries(
+        &mut store,
+        realm.as_str(),
+        vec![
+            row(
+                selected.clone(),
+                10,
+                json!([{"target_ref":target,"rank":"r050"}]),
+            ),
+            row(
+                arkret_sdk::PinScope::Realm { id: realm.clone() },
+                11,
+                json!([{"target_ref":target,"rank":"z"}]),
+            ),
+        ],
+    );
     assert_eq!(
-        pins,
+        shared_message_pins_from_current(&store, realm.as_str(), &scope).unwrap(),
         vec![SharedMessagePin::new(
-            &pin_scope,
-            target_ref.to_owned(),
-            "r050".to_owned(),
+            &scope,
+            target.to_owned(),
+            "r050".to_owned()
         )]
+    );
+    assert!(shared_message_pins_from_current(&store, "another-realm", &scope).is_none());
+    crate::test_support::install_current_entries(
+        &mut store,
+        realm.as_str(),
+        vec![row(selected, 12, json!([]))],
+    );
+    assert!(
+        shared_message_pins_from_current(&store, realm.as_str(), &scope)
+            .unwrap()
+            .is_empty()
     );
 }
 

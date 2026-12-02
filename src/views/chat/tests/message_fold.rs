@@ -1322,9 +1322,8 @@ fn committed_create_revision_redaction_folds_in_any_arrival_order() {
 }
 
 #[test]
-fn message_operations_from_events_folds_shared_pin_control_events() {
+fn message_operations_from_events_retains_pin_history() {
     let strand_id = "ak:strand:ARJxD7BSUwmnyinQVd_KxLCG7gwfyIFlTzeJk7F_phHE";
-    let pin_scope = SharedPinScope::strand(strand_id);
     let target_ref = "ak:message:AT8ObsRsspa-eB4BB9XHU491RECO-qv_y2FbDrDKRo74";
     let pin = json!({
         "event_id": "ak:event:Ad7uZHFkaOZeWWKBxVQkHwbJkLtnGHpMCcZYcFcswPgc",
@@ -1351,16 +1350,6 @@ fn message_operations_from_events_folds_shared_pin_control_events() {
     assert_eq!(
         records[0].realm_id.as_deref(),
         Some("ak:realm:ARqX99K03QXK2MTH4KkLKdcUAjZEYYcxENCdxK3f6nN0")
-    );
-
-    let pins = shared_message_pins_from_raw_operations(&records, &pin_scope);
-    assert_eq!(
-        pins,
-        vec![SharedMessagePin::new(
-            &pin_scope,
-            target_ref.to_owned(),
-            "r001".to_owned(),
-        )]
     );
 }
 

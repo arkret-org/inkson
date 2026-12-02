@@ -49,13 +49,6 @@ pub(crate) struct SharedPinScope {
 }
 
 impl SharedPinScope {
-    pub(crate) fn realm(id: impl Into<String>) -> Self {
-        Self {
-            kind: SharedPinScopeKind::Realm,
-            id: id.into(),
-        }
-    }
-
     pub(crate) fn strand(id: impl Into<String>) -> Self {
         Self {
             kind: SharedPinScopeKind::Strand,
@@ -63,12 +56,13 @@ impl SharedPinScope {
         }
     }
 
-    pub(crate) fn from_wire(kind: &str, id: &str) -> Option<Self> {
-        match kind {
-            "realm" => Some(Self::realm(id.to_owned())),
-            "strand" => Some(Self::strand(id.to_owned())),
-            _ => None,
-        }
+    pub(crate) fn matches_wire(&self, scope: &arkret_wire::PinScope) -> bool {
+        let (kind, id) = match scope {
+            arkret_wire::PinScope::Realm { id } => (SharedPinScopeKind::Realm, id.as_str()),
+            arkret_wire::PinScope::Strand { id } => (SharedPinScopeKind::Strand, id.as_str()),
+            arkret_wire::PinScope::Space { .. } => return false,
+        };
+        self.kind == kind && self.id == id
     }
 }
 
@@ -217,10 +211,6 @@ impl SharedMessagePin {
             target_ref,
             rank,
         }
-    }
-
-    pub(crate) fn matches_scope(&self, pin_scope: &SharedPinScope) -> bool {
-        self.pin_scope_kind == pin_scope.kind && self.pin_scope_id == pin_scope.id
     }
 }
 

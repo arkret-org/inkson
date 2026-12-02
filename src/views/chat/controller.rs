@@ -2,24 +2,6 @@ use arkret_wire::event_kind_str;
 
 use super::*;
 
-/// Closed set of shared-pin bodies, read back through their typed marker
-/// payloads so the recorded `payload` stays a closed discriminated shape.
-#[derive(serde::Serialize)]
-#[serde(untagged)]
-enum SharedPinOperationBody {
-    Add(Box<arkret_sdk::PinAddPayload>),
-    Remove(arkret_sdk::PinRemovePayload),
-}
-
-/// Op-log record appended once a shared-pin write is accepted; field order
-/// matches the wire layout the previous `json!` literal produced.
-#[derive(serde::Serialize)]
-struct SharedPinOperationRecord<'a> {
-    event_id: &'a str,
-    kind: &'a str,
-    payload: SharedPinOperationBody,
-}
-
 #[derive(Clone)]
 pub(super) struct WatchRefreshTarget {
     base_url: String,
@@ -179,20 +161,6 @@ fn watch_read_retry_delay(
                 .map(std::time::Duration::from_millis),
         ),
     )
-}
-
-fn shared_pin_operation_body(
-    operation: &crate::operation::LocalOperation,
-) -> anyhow::Result<SharedPinOperationBody> {
-    Ok(match operation.kind() {
-        arkret_sdk::EventKind::PinAdd => SharedPinOperationBody::Add(Box::new(
-            operation.typed_payload::<arkret_wire::event_spec::PinAdd>()?,
-        )),
-        arkret_sdk::EventKind::PinRemove => SharedPinOperationBody::Remove(
-            operation.typed_payload::<arkret_wire::event_spec::PinRemove>()?,
-        ),
-        other => anyhow::bail!("unsupported shared pin kind {}", other.as_str()),
-    })
 }
 
 #[derive(Clone)]
@@ -971,11 +939,17 @@ impl ChatController {
         target_ref: String,
     ) {
         let pin_scope = shared_pin_scope_for_message(&realm_id, &strand_id);
-        let existing = self
-            .shared_pins
-            .get()
-            .into_iter()
-            .find(|pin| pin.matches_scope(&pin_scope) && pin.target_ref == target_ref);
+        let Some(store) = self.command_store() else {
+            return;
+        };
+        let Some(pins) =
+            store.read(|store| shared_message_pins_from_current(store, &realm_id, &pin_scope))
+        else {
+            self.status_msg
+                .revise(|value| *value = crate::i18n::tr("message.shared_pins_syncing"));
+            return;
+        };
+        let existing = pins.into_iter().find(|pin| pin.target_ref == target_ref);
         let removing = existing.is_some();
         let rank = existing
             .as_ref()
@@ -1012,30 +986,6 @@ impl ChatController {
                 return;
             }
         };
-        let body = match shared_pin_operation_body(&operation) {
-            Ok(body) => body,
-            Err(error) => {
-                {
-                    let next_value = format!("Shared pin failed: {error:#}");
-                    self.status_msg.revise(|value| *value = next_value);
-                };
-                {
-                    let next_value = None;
-                    self.message_context_menu
-                        .revise(|value| *value = next_value);
-                };
-                return;
-            }
-        };
-        if removing {
-            self.shared_pins.revise(|value| {
-                value.retain(|pin| !(pin.matches_scope(&pin_scope) && pin.target_ref == target_ref))
-            });
-        } else {
-            self.shared_pins.revise(|value| {
-                value.push(SharedMessagePin::new(&pin_scope, target_ref.clone(), rank))
-            });
-        }
         {
             let next_value = None;
             self.message_context_menu
@@ -1050,16 +1000,11 @@ impl ChatController {
             self.status_msg.revise(|value| *value = next_value);
         };
 
-        let Some(state_store) = self.command_store() else {
-            return;
-        };
         let base_url = context.base_url;
         let api_token = context.token.get();
         let wait_for = None;
         let frontier_state = context.frontier_state;
-        let shared_pins = self.shared_pins;
         let status_msg = self.status_msg;
-        let rollback = existing;
         super::task::dispatch(async move {
             let result = match authed_api_with_sync(&base_url, api_token, wait_for) {
                 Ok(api) => match api.event_submitter() {
@@ -1070,27 +1015,6 @@ impl ChatController {
             };
             match result {
                 Ok(submitted) => {
-                    let record = match serde_json::to_value(SharedPinOperationRecord {
-                        event_id: &submitted.event_id,
-                        kind: operation.kind().as_str(),
-                        payload: body,
-                    }) {
-                        Ok(record) => record,
-                        Err(error) => {
-                            {
-                                let next_value = format!("Shared pin failed: {error}");
-                                status_msg.revise(|value| *value = next_value);
-                            };
-                            return;
-                        }
-                    };
-                    state_store.write(|value| {
-                        value.append_raw_operation(
-                            operation.local_operation_id().to_string(),
-                            Some(realm_id),
-                            record,
-                        )
-                    });
                     {
                         let next_value = submitted.event_id;
                         frontier_state.revise(|value| *value = next_value);
@@ -1105,15 +1029,6 @@ impl ChatController {
                     };
                 }
                 Err(error) => {
-                    if let Some(pin) = rollback {
-                        shared_pins.revise(|value| value.push(pin));
-                    } else {
-                        shared_pins.revise(|value| {
-                            value.retain(|pin| {
-                                !(pin.matches_scope(&pin_scope) && pin.target_ref == target_ref)
-                            })
-                        });
-                    }
                     {
                         let next_value = format!(
                             "Shared pin failed: {}",

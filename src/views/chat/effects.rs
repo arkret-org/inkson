@@ -623,8 +623,9 @@ async move {
                     let strand = selected_channel.get();
                     let snapshot = state_store.read(|value| value.load());
                     let scope = shared_pin_scope_for_message(&realm, &strand);
-                    let next_shared =
-                        shared_message_pins_from_raw_operations(&snapshot.raw_operations, &scope);
+                    let next_shared = state_store.read(|store| {
+                        shared_message_pins_from_current(store, &realm, &scope).unwrap_or_default()
+                    });
                     if shared_pins.get_untracked() != next_shared {
                         event_sink.emit(ChatProjectionEvent::SharedPins(next_shared));
                     }

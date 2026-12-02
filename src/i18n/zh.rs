@@ -1856,6 +1856,7 @@ pub fn chinese_translations() -> TranslationDict {
         "本条消息被会话规则拒绝，未发送。",
     );
     // Message shared pin and holder-private saved item actions.
+    dict.set("message.shared_pins_syncing", "正在同步共享置顶列表。");
     dict.set("message.shared_pin", "共享钉选");
     dict.set("message.shared_unpin", "取消共享钉选");
     dict.set("message.shared_pin_pending", "正在共享钉选…");

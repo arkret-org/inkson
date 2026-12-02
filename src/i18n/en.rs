@@ -1980,6 +1980,10 @@ pub fn english_translations() -> TranslationDict {
         "This message was refused by the conversation's rules and was not sent.",
     );
     // Message shared pin and holder-private saved item actions.
+    dict.set(
+        "message.shared_pins_syncing",
+        "Waiting for the shared pin list to sync.",
+    );
     dict.set("message.shared_pin", "Pin for everyone");
     dict.set("message.shared_unpin", "Unpin for everyone");
     dict.set("message.shared_pin_pending", "Sharing pin...");

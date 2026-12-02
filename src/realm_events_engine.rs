@@ -661,6 +661,7 @@ pub struct VerifiedAccountFrame {
         usize,
     )>,
     current_snapshots: BTreeMap<String, VerifiedCurrentSnapshot>,
+    pub(crate) pin_disclosures: BTreeMap<String, PinDisclosureTransition>,
     genesis_roles: BTreeMap<String, Option<arkret_sdk::CollaborationRealmRole>>,
     /// `preview_only` windows whose whole readable prefix this client
     /// replayed from genesis through a verified scan: exact from here on.
@@ -669,10 +670,17 @@ pub struct VerifiedAccountFrame {
     preview_streams: BTreeSet<CommitStreamRef>,
 }
 
-/// In-memory capabilities retained only after an interrupted batch durably
-/// projected its independent public history. Never serialized as wire evidence.
+/// Live reader cuts for Pin disclosure continuity and independently admitted
+/// history windows for interrupted batches. Neither is serialized as wire evidence.
 #[derive(Default)]
 pub(crate) struct AccountRecoveryHistory {
+    current_by_realm: BTreeMap<
+        arkret_sdk::RealmId,
+        (
+            arkret_sdk::http_client::own_station_results::OwnStationSessionSnapshot,
+            garth::own_station_results::OwnStationReplica,
+        ),
+    >,
     windows: BTreeMap<CommitStreamRef, RecoveredAccountWindow>,
 }
 
@@ -684,6 +692,10 @@ struct RecoveredAccountWindow {
 }
 
 impl AccountRecoveryHistory {
+    /// Only committed reader cuts carry over to the next independent Account batch.
+    pub(crate) fn retain_complete_cuts(&mut self) {
+        self.windows.clear();
+    }
     pub(crate) fn retain(&mut self, proof: &mut VerifiedAccountFrame) -> garth::Result<()> {
         proof.check_session()?;
         let Some(client) = &proof.own_client else {
@@ -730,6 +742,32 @@ impl AccountRecoveryHistory {
             self.windows.clear();
         }
         Ok(())
+    }
+}
+
+/// A successful Garth continuity check between complete head snapshots in one live reader session.
+#[derive(Clone)]
+pub(crate) struct PinDisclosureTransition {
+    pub(crate) previous: arkret_wire::RealmSnapshotId,
+    pub(crate) incoming: arkret_wire::RealmSnapshotId,
+}
+
+impl PinDisclosureTransition {
+    fn install(
+        replica: &mut garth::own_station_results::OwnStationReplica,
+        response: &CreatorOwnSnapshot,
+    ) -> garth::Result<Option<Self>> {
+        let previous = replica
+            .snapshot()
+            .map(|snapshot| snapshot.snapshot_id.clone());
+        replica.install_bound_snapshot(response)?;
+        let incoming = &response.value()?.snapshot_id;
+        Ok(previous
+            .filter(|previous| previous != incoming)
+            .map(|previous| Self {
+                previous,
+                incoming: incoming.clone(),
+            }))
     }
 }
 
@@ -2411,7 +2449,7 @@ mod tests {
     }
 
     #[test]
-    fn signed_floor_pins_admit_the_closed_set_and_reject_scope_or_dot_drift() {
+    fn signed_floor_pins_install_the_effective_roster_without_old_events() {
         let realm_id = collaboration_fixture_realm_id();
         let creator = arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
             arkret_sdk::DidCoreId::new(ACTOR_ID).unwrap(),
@@ -2468,10 +2506,7 @@ mod tests {
                 commit_id: head.commit_id.clone(),
                 stream_position: head.stream_position,
             },
-            value: json!({"assertions":[{
-                "tag_id":format!("{}:0", accepted.event.event_id),
-                "value":{"pin_scope":{"kind":"realm","id":realm_id},"target_ref":message,"rank":"m"}
-            }]}),
+            value: json!({"entries":[{"target_ref":message,"rank":"m"}]}),
         });
         validate_signed_floor_rows(
             &realm_id,
@@ -2482,11 +2517,9 @@ mod tests {
         )
         .unwrap();
         for invalid in [
-            json!({"assertions":[{"tag_id":format!("{}:1", accepted.event.event_id),
-                "value":{"pin_scope":{"kind":"realm","id":realm_id},"target_ref":message,"rank":"m"}}]}),
-            json!({"assertions":[{"tag_id":format!("{}:0", accepted.event.event_id),
-                "value":{"pin_scope":{"kind":"strand","id":strand_id},"target_ref":message,"rank":"m"}}]}),
-            json!({"assertions":[],"count":1}),
+            json!({"assertions":[]}),
+            json!({"entries":[{"target_ref":message,"rank":"m","pin_scope":{"kind":"strand","id":strand_id}}]}),
+            json!({"entries":[],"count":1}),
         ] {
             let mut forged = rows.clone();
             let CurrentState::Value { value, .. } = forged.last_mut().unwrap();
@@ -2734,7 +2767,7 @@ mod tests {
     }
 
     #[test]
-    fn signed_floor_pin_assertions_are_closed_and_scope_bound() {
+    fn signed_floor_pin_entries_are_closed_and_scope_bound() {
         let realm_id = arkret_sdk::RealmId::new(REALM_ID).unwrap();
         let creator = arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
             arkret_sdk::DidCoreId::new(ACTOR_ID).unwrap(),
@@ -2758,7 +2791,6 @@ mod tests {
         };
         let event_id = &items[2].event.event_id;
         let target = arkret_sdk::MessageId::from_event_id(&items[1].event.event_id);
-        let tag = format!("{event_id}:0");
         let validate = |rows: &[CurrentState]| {
             validate_signed_floor_rows(
                 &realm_id,
@@ -2768,9 +2800,36 @@ mod tests {
                 rows,
             )
         };
-        for scope in [
+        let scope = arkret_wire::PinScope::Realm {
+            id: realm_id.clone(),
+        };
+        let entry = json!({"target_ref":target,"rank":"a0"});
+        let mut rows = coland_bootstrap_rows(&bundle, &items);
+        rows.push(CurrentState::Value {
+            selector: arkret_wire::CurrentSelector::Pin { pin_scope: scope },
+            source_stream_ref: head.stream_ref.clone(),
+            revision: arkret_wire::CurrentRevision {
+                commit_id: head.commit_id.clone(),
+                stream_position: head.stream_position,
+            },
+            value: json!({"entries":[entry]}),
+        });
+        validate(&rows).unwrap();
+        for bad in [
+            json!({"entries":[entry,entry]}),
+            json!({"entries":[{"target_ref":target}]}),
+            json!({"entries":[{"target_ref":target,"rank":"!"}]}),
+            json!({"entries":[{"target_ref":"hidden","rank":"a0"}]}),
+            json!({"entries":[{"target_ref":target,"rank":"a0","note":"plaintext"}]}),
+            json!({"assertions":[{"tag_id":format!("{event_id}:0"),"value":entry}]}),
+        ] {
+            let mut forged = rows.clone();
+            set_row_value(forged.last_mut().unwrap(), bad);
+            assert!(validate(&forged).is_err());
+        }
+        for hidden_scope in [
             arkret_wire::PinScope::Realm {
-                id: realm_id.clone(),
+                id: arkret_sdk::RealmId::from_event_id(event_id),
             },
             arkret_wire::PinScope::Strand {
                 id: arkret_sdk::StrandId::from_event_id(event_id),
@@ -2779,59 +2838,16 @@ mod tests {
                 id: arkret_sdk::SpaceId::from_event_id(event_id),
             },
         ] {
-            let assertion = json!({"tag_id": tag, "value": {
-                "pin_scope": scope, "target_ref": target, "rank": "a0"
-            }});
-            let mut rows = coland_bootstrap_rows(&bundle, &items);
-            rows.push(CurrentState::Value {
-                selector: arkret_wire::CurrentSelector::Pin {
-                    pin_scope: scope.clone(),
-                },
-                source_stream_ref: head.stream_ref.clone(),
-                revision: arkret_wire::CurrentRevision {
-                    commit_id: head.commit_id.clone(),
-                    stream_position: head.stream_position,
-                },
-                value: json!({"assertions": [assertion]}),
-            });
-            validate(&rows).unwrap();
-            for payload in [
-                json!({"pin_scope": scope, "target_ref": target}),
-                json!({"pin_scope": scope, "target_ref": target, "rank": "b0", "expected_rank": "a0"}),
-            ] {
-                let mut accepted = rows.clone();
-                set_row_value(
-                    accepted.last_mut().unwrap(),
-                    json!({"assertions": [{"tag_id": tag, "value": payload}]}),
-                );
-                validate(&accepted).unwrap();
-            }
-            for bad in [
-                json!({"assertions": [assertion], "roster": [target]}),
-                json!({"assertions": [assertion, assertion]}),
-                json!({"assertions": [{"tag_id": format!("{event_id}:1"), "value": assertion["value"]}]}),
-                json!({"assertions": [{"tag_id": tag, "actor_id": creator, "value": assertion["value"]}]}),
-                json!({"assertions": [{"tag_id": tag, "kind": "ak.pin.add", "value": assertion["value"]}]}),
-                json!({"assertions": [{"tag_id": tag, "value": {"pin_scope": scope, "target_ref": target, "rank": "!"}}]}),
-                json!({"assertions": [{"tag_id": tag, "value": {"pin_scope": scope, "target_ref": "hidden", "rank": "a0"}}]}),
-                json!({"assertions": [{"tag_id": tag, "value": {"pin_scope": scope, "target_ref": target, "rank": "a0", "note": "plaintext"}}]}),
-            ] {
-                let mut forged = rows.clone();
-                set_row_value(forged.last_mut().unwrap(), bad);
-                assert!(validate(&forged).is_err());
-            }
-            let mut foreign = rows.clone();
-            let CurrentState::Value { selector, .. } = foreign.last_mut().unwrap();
+            let mut hidden = rows.clone();
+            let CurrentState::Value { selector, .. } = hidden.last_mut().unwrap();
             *selector = arkret_wire::CurrentSelector::Pin {
-                pin_scope: arkret_wire::PinScope::Realm {
-                    id: arkret_sdk::RealmId::from_event_id(&items[3].event.event_id),
-                },
+                pin_scope: hidden_scope,
             };
-            assert!(validate(&foreign).is_err());
-            let mut empty = rows.clone();
-            set_row_value(empty.last_mut().unwrap(), json!({"assertions": []}));
-            validate(&empty).unwrap();
+            assert!(validate(&hidden).is_err());
         }
+        let mut empty = rows;
+        set_row_value(empty.last_mut().unwrap(), json!({"entries": []}));
+        validate(&empty).unwrap();
     }
 
     /// A restricted founder Realm: the Station evaluated the join policy at
