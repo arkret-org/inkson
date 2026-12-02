@@ -543,7 +543,7 @@ pub(crate) struct MlsAdmissionReconcileOutcome {
     pub deferred: usize,
 }
 
-pub(super) async fn read_admission_membership(
+pub(crate) async fn read_admission_membership(
     state_store: &crate::runtime::input::StateStoreHandle,
     realm_id: &str,
     account: &arkret_sdk::AccountId,

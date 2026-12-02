@@ -2,6 +2,25 @@
 
 use arkret_wire::MlsWelcomeDelivery;
 
+/// Persist the complete recipient batch before trying a Welcome or acknowledging the page.
+pub(crate) async fn journal_recipient_batch(
+    state: &crate::runtime::input::StateStoreHandle,
+    deliveries: &[arkret_models_collaboration::device_messages::RecipientDelivery],
+) -> Result<usize, String> {
+    if deliveries.is_empty() {
+        return Ok(0);
+    }
+    let count = state.write(|store| store.ingest_recipient_deliveries(deliveries))?;
+    let barrier = state
+        .read(crate::state::LocalStateStore::begin_durable_flush)
+        .map_err(|error| format!("begin durable to-device journal: {error}"))?;
+    barrier
+        .wait()
+        .await
+        .map_err(|error| format!("persist the to-device Welcome journal: {error}"))?;
+    Ok(count)
+}
+
 /// Every producer-signed Welcome delivery this device has journalled but not
 /// consumed yet.
 ///

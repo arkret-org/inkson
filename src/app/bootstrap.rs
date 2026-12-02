@@ -786,20 +786,9 @@ pub(crate) async fn bootstrap_mls_welcome_for_scope(
 
     // The durable inbox is the only source the Welcome installer reads, so the
     // batch is journalled before anything is installed or acknowledged.
-    let journalled = if messages.deliveries.is_empty() {
-        0
-    } else {
-        state_store.write(|store| store.ingest_recipient_deliveries(&messages.deliveries))?
-    };
-    if journalled > 0 {
-        let barrier = state_store
-            .read(crate::state::LocalStateStore::begin_durable_flush)
-            .map_err(|error| format!("begin durable to-device journal: {error}"))?;
-        barrier
-            .wait()
-            .await
-            .map_err(|error| format!("persist the to-device Welcome journal: {error}"))?;
-    }
+    let journalled =
+        crate::mls::welcome_delivery::journal_recipient_batch(state_store, &messages.deliveries)
+            .await?;
 
     let installed_before =
         state_store.read(|store| store.mls_checkpoint_for_scope(&scope).is_some());

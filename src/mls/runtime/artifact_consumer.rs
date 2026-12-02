@@ -826,7 +826,7 @@ async fn own_recovery_tail(
     let candidate = client
         .committed_event_get(base_ref)
         .await
-        .map_err(describe)?;
+        .map_err(|error| format!("read the accepted MLS recovery base {base_ref} from the recipient's Station: {error}"))?;
     let CommittedEventView::Full(base) = candidate.value().map_err(describe)? else {
         return Err("MLS recovery installed base is withheld".into());
     };
