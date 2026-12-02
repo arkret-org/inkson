@@ -236,7 +236,6 @@ pub(super) async fn submit_call_state_participant(
         transcript_transition: None,
         roster_delta,
         moderation_delta: None,
-        mute_override: None,
     };
     submit_call_payload(base, api_token, realm_id, actor, payload)
         .await
@@ -281,7 +280,6 @@ pub(super) async fn submit_peer_leg(
         recording_transition: None,
         transcript_transition: None,
         moderation_delta: None,
-        mute_override: None,
     };
     submit_call_payload(base, token, &join.realm_id, &join.actor_id, payload).await
 }
@@ -458,7 +456,6 @@ pub(super) async fn finish_peer_answer(
         recording_transition: None,
         transcript_transition: None,
         moderation_delta: None,
-        mute_override: None,
     };
     submit_call_payload(base, token, &join.realm_id, &join.actor_id, payload)
         .await

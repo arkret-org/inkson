@@ -85,7 +85,6 @@ pub(crate) fn build_call_capture_stop(
         focus: None,
         roster_delta: None,
         moderation_delta: None,
-        mute_override: None,
         recording_transition: recording.then(|| arkret_sdk::CallRecordingTransition {
             recording_id: recording_id.clone(),
             from: arkret_sdk::CallRecordingState::Recording,
