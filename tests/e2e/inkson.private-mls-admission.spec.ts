@@ -5,7 +5,7 @@ import {
   byClass, CURRENT_ACCOUNT_ACTOR_ID, gotoAndDismissRecovery, registerStrandsBeforeEach,
 } from "./strandsHarness";
 
-registerStrandsBeforeEach({ invitePreview: "disclosed" });
+registerStrandsBeforeEach({ invitePreview: "disclosed", preseedRecoveryMaterial: true });
 
 async function openAdmission(page: Page, realm: string) {
   await gotoAndDismissRecovery(page, "/account/invite-locator");
@@ -20,7 +20,7 @@ test("private admission exports and reimports the same device-signed invitation 
   await byClass(page, "rail-realms").click();
   const invitation = byClass(page, "realm-invitation");
   await byClass(invitation, "notice-title").click();
-  const realm = await invitation.getByText(/^ak:realm:/).innerText();
+  const realm = await byClass(invitation, "notice-identity").filter({ hasText: /^ak:realm:/ }).innerText();
 
   let panel = await openAdmission(page, realm);
   await panel.getByRole("button", { name: "Prepare the next join for private admission" }).click();
@@ -58,9 +58,11 @@ test("private admission exports and reimports the same device-signed invitation 
   const finish = "End local preparation";
   await step.click();
   await page.getByRole("option", { name: finish, exact: true }).click();
+  const openFile = panel.getByRole("button", { name: "Open JSON file" });
+  await expect(openFile).toBeVisible();
   const [chooser] = await Promise.all([
     page.waitForEvent("filechooser"),
-    panel.getByRole("button", { name: "Open JSON file" }).click(),
+    openFile.click(),
   ]);
   await chooser.setFiles(path);
   await expect(panel.getByRole("textbox", { name: /^Previously exported membership event/ })).toHaveValue(original);

@@ -92,13 +92,14 @@ fn json_input(
 ) -> View {
     let owner = scope.downgrade();
     let ctx = context.clone();
+    let field_key = label.replace('.', "-");
     stack(
         "private-json-input",
         vec![
             field(
                 scope,
                 context.clone(),
-                label,
+                &field_key,
                 label,
                 destination,
                 scope.bond(move || !busy.get()),
@@ -108,7 +109,7 @@ fn json_input(
             action(
                 scope,
                 context,
-                label,
+                &field_key,
                 "mls.private.open_json",
                 "secondary",
                 scope.bond(move || !busy.get()),
