@@ -91,7 +91,6 @@ pub(crate) fn build_remove_scope_rotate_draft(
     state_store: &LocalStateStore,
     secure_store: &dyn SecureKeyStore,
     authority: &arkret_sdk::AccountId,
-    actor_id: &str,
     device_id: &arkret_sdk::DeviceId,
     frozen: &MembershipRemovalSnapshot,
 ) -> Result<MembershipRemovalDraft, String> {
@@ -122,7 +121,7 @@ pub(crate) fn build_remove_scope_rotate_draft(
     let commit_event = crate::mls::group_events::mls_commit_event_from_store_for_effective_scope(
         state_store,
         &realm_id,
-        actor_id,
+        authority,
         &staged,
     )?;
     Ok(MembershipRemovalDraft {

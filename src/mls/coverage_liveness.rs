@@ -134,7 +134,6 @@ pub(crate) async fn ensure_mls_governance_coverage(
     authority: &arkret_sdk::AccountId,
     device_id: &arkret_sdk::DeviceId,
 ) -> Result<bool, String> {
-    let actor_id = authority.principal_id.as_str();
     let realm_id = realm_id.trim();
     if realm_id.is_empty() {
         return Err("realm_id is required for MLS coverage repair".to_owned());
@@ -203,7 +202,7 @@ pub(crate) async fn ensure_mls_governance_coverage(
     })?;
     let commit_event = crate::mls::group_events::mls_commit_event_with_binding(
         &local_state,
-        actor_id,
+        authority,
         &staged,
         &binding,
     )

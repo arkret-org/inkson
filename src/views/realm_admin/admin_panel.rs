@@ -452,15 +452,7 @@ impl AdminPage {
                     });
                     return;
                 }
-                controller.rotate_mls_epoch(
-                    base,
-                    api_token,
-                    realm,
-                    actor_id,
-                    device,
-                    account,
-                    secure_store,
-                );
+                controller.rotate_mls_epoch(base, api_token, realm, device, account, secure_store);
             }
         };
         action(());

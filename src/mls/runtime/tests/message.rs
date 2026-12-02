@@ -149,9 +149,10 @@ fn coverage_commit_pins_durable_revision_when_product_view_lags() {
     let staged =
         force_epoch_rotation_commit_with_binding(&state, &secure, &binding, &authority, &device)
             .unwrap();
-    let operation =
-        crate::mls::group_events::mls_commit_event_with_binding(&state, actor, &staged, &binding)
-            .unwrap();
+    let operation = crate::mls::group_events::mls_commit_event_with_binding(
+        &state, &authority, &staged, &binding,
+    )
+    .unwrap();
     assert_eq!(
         operation.payload()["governance_binding"],
         serde_json::to_value(&binding).unwrap()

@@ -151,8 +151,7 @@ fn effective_scope_for(
 /// boundary.
 #[derive(Clone)]
 pub(crate) struct MlsCommitBasis {
-    realm_id: String,
-    actor_id: String,
+    actor_id: arkret_sdk::ActorId,
     effective_scope: arkret_sdk::ScopeRef,
     base_group_state_ref: arkret_sdk::EventId,
     governance_binding: arkret_sdk::MlsGovernanceBindingPayload,
@@ -174,13 +173,12 @@ impl MlsCommitBasis {
             self.public_refs.1,
         )
         .map_err(|err| format!("MLS commit payload failed: {err}"))?;
-        crate::operation::ak_ops::mls_commit_with_governance(
-            &self.realm_id,
-            &self.actor_id,
-            &payload,
+        crate::operation::TypedOperationBuilder::new_for_actor::<arkret_sdk::event_spec::MlsCommit>(
+            self.effective_scope,
+            self.actor_id,
+            payload,
         )
-        .map_err(|err| format!("MLS commit payload failed: {err}"))?
-        .effective_scope(self.effective_scope)
+        .target_ref(self.commit_envelope.group_id.as_str())
         .build_sdk_event("inkson")
         .map_err(|err| format!("MLS commit SDK Event conversion failed: {err}"))
     }
@@ -190,7 +188,7 @@ pub(crate) fn mls_commit_basis_from_store(
     state_store: &LocalStateStore,
     realm_id: &str,
 
-    actor_id: &str,
+    account: &arkret_sdk::AccountId,
     staged: &crate::mls::runtime::StagedMlsCommit,
     sidecar_id: Option<&arkret_sdk::SidecarId>,
 ) -> Result<MlsCommitBasis, String> {
@@ -216,8 +214,7 @@ pub(crate) fn mls_commit_basis_from_store(
         commit_envelope.epoch,
     )?;
     Ok(MlsCommitBasis {
-        realm_id: realm_id.to_owned(),
-        actor_id: actor_id.to_owned(),
+        actor_id: arkret_sdk::ActorId::account(account.clone()),
         effective_scope,
         base_group_state_ref,
         covers_key_access_revision: governance_binding.key_access_revision(),
@@ -230,25 +227,25 @@ pub(crate) fn mls_commit_basis_from_store(
 pub(crate) fn mls_commit_event_from_store(
     state_store: &LocalStateStore,
     realm_id: &str,
-    actor_id: &str,
+    account: &arkret_sdk::AccountId,
     staged: &crate::mls::runtime::StagedMlsCommit,
 ) -> Result<crate::operation::LocalOperation, String> {
-    mls_commit_event_from_store_for_effective_scope(state_store, realm_id, actor_id, staged)
+    mls_commit_event_from_store_for_effective_scope(state_store, realm_id, account, staged)
 }
 
 pub(crate) fn mls_commit_event_from_store_for_effective_scope(
     state_store: &LocalStateStore,
     realm_id: &str,
 
-    actor_id: &str,
+    account: &arkret_sdk::AccountId,
     staged: &crate::mls::runtime::StagedMlsCommit,
 ) -> Result<crate::operation::LocalOperation, String> {
-    mls_commit_basis_from_store(state_store, realm_id, actor_id, staged, None)?.build()
+    mls_commit_basis_from_store(state_store, realm_id, account, staged, None)?.build()
 }
 
 pub(crate) fn mls_commit_event_with_binding(
     state: &LocalStateStore,
-    actor_id: &str,
+    account: &arkret_sdk::AccountId,
     staged: &crate::mls::runtime::StagedMlsCommit,
     binding: &arkret_sdk::MlsGovernanceBindingPayload,
 ) -> Result<crate::operation::LocalOperation, String> {
@@ -266,8 +263,7 @@ pub(crate) fn mls_commit_event_with_binding(
         return Err("MLS Commit binding differs from the exact staged transition".into());
     }
     MlsCommitBasis {
-        realm_id: binding.effective_scope().realm_id().to_string(),
-        actor_id: actor_id.to_owned(),
+        actor_id: arkret_sdk::ActorId::account(account.clone()),
         effective_scope: binding.effective_scope().clone(),
         base_group_state_ref: base,
         governance_binding: binding.clone(),

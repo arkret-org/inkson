@@ -209,10 +209,7 @@ fn sidecar_add_keeps_exact_binding_and_stages_private_state_until_acceptance() {
     assert_eq!(staged.staged_checkpoint.epoch, 0);
     assert_eq!(state.mls_checkpoint_for_scope(&scope).unwrap(), before);
     let operation = crate::mls::group_events::mls_commit_event_with_binding(
-        &state,
-        authority.principal_id.as_str(),
-        &staged,
-        &binding,
+        &state, &authority, &staged, &binding,
     )
     .unwrap();
     assert_eq!(operation.intent().scope_ref(), &scope);

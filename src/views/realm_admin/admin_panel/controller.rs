@@ -222,7 +222,6 @@ impl RealmAdminController {
         base_url: String,
         api_token: String,
         realm_id: String,
-        actor_id: String,
         device_id: String,
         account: crate::config::ActiveAccountContext,
         secure_store: std::sync::Arc<dyn crate::secure_key_store::SecureKeyStore + Send + Sync>,
@@ -253,7 +252,10 @@ impl RealmAdminController {
                 };
                 let commit_event = match self.state_store.read(|store| {
                     crate::mls::group_events::mls_commit_event_from_store(
-                        store, &realm_id, &actor_id, &staged,
+                        store,
+                        &realm_id,
+                        &account.authority,
+                        &staged,
                     )
                 }) {
                     Ok(event) => event,
@@ -302,7 +304,7 @@ impl RealmAdminController {
                                 store,
                                 secure_store.as_ref(),
                                 &realm_id,
-                                &actor_id,
+                                account.principal_id().as_str(),
                                 &device_id,
                             )
                         });

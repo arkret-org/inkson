@@ -2728,7 +2728,6 @@ async fn run_realm_membership_removal_pass(
     );
     let authority = &ctx.account.authority;
     let device = &ctx.account.device_id;
-    let actor = ctx.account.principal_id().to_string();
     let Some(realm) =
         removal_schedule_lock(schedule).and_then(|mut schedule| schedule.next_realm(realm_ids))
     else {
@@ -2857,7 +2856,6 @@ async fn run_realm_membership_removal_pass(
                     &local,
                     secure.as_ref(),
                     authority,
-                    &actor,
                     device,
                     &frozen,
                 )
@@ -2988,7 +2986,7 @@ async fn run_idle_self_update_pass(
                 crate::mls::group_events::mls_commit_event_from_store(
                     &local_state,
                     &realm_id,
-                    &actor_id,
+                    &ctx.account.authority,
                     &staged,
                 )
                 .map(|event| Some((event, staged.envelope.epoch, staged.staged_checkpoint)))

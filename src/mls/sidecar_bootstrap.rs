@@ -635,10 +635,7 @@ async fn reconcile_existing_sidecar_leaves(
     let operation = state
         .read(|store| {
             crate::mls::group_events::mls_commit_event_with_binding(
-                store,
-                authority.principal_id.as_str(),
-                &staged,
-                &binding,
+                store, authority, &staged, &binding,
             )
         })
         .map_err(anyhow::Error::msg)?;
