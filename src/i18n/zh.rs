@@ -2583,15 +2583,28 @@ pub fn chinese_translations() -> TranslationDict {
         "mls.private.original_ready",
         "已将签名原件保存在本设备。请在私有准入面板读取成员 Event 并完成交接。",
     );
-    dict.set("mls.private.open_event", "从 JSON 文件读取原件");
-    dict.set("mls.private.open_material", "从 JSON 文件读取交接材料");
     dict.set("mls.private.sign_leaf", "签署首叶或替换叶授权");
+    dict.set("mls.private.endpoint", "导出本设备的授权端点");
+    dict.set("mls.private.successor", "接手设备端点（留空使用提交设备）");
+    dict.set("mls.private.executor", "补偿执行者端点（留空使用提交设备）");
+    dict.set("mls.private.end", "结束本设备上的入群准备");
+    dict.set(
+        "mls.private.end_original",
+        "已导出的成员事件原件（尚未生成时留空）",
+    );
+    dict.set("mls.private.operation", "本次操作");
+    dict.set("mls.private.open_json", "选择 JSON 文件");
+    dict.set("mls.private.input_settings", "提交设备提供的群状态和端点");
+    dict.set("mls.private.replaced", "要替换的原叶（分配首叶时留空）");
+    dict.set("mls.private.input_reservation", "目标设备已签预约");
+    dict.set("mls.private.input_receipt", "Station 已签入群回执");
+    dict.set("mls.private.input_delegation", "原作者的私有委托文件");
+    dict.set("mls.private.station_ack", "从签发 Station 收到的保管确认");
+    dict.set("mls.private.executor_ack", "从指定执行者收到的保管确认");
+    dict.set("mls.private.input_leaf", "首叶或替换叶授权");
+    dict.set("mls.private.renew", "向签发 Station 申请在零分配终局后重试");
     dict.set("mls.private.title", "MLS 私有准入");
     dict.set("mls.private.event", "已签成员 Event（JSON 原件）");
-    dict.set(
-        "mls.private.material",
-        "粘贴预约、叶授权，或签署参数（group、governance_generation、committer、successor）",
-    );
     dict.set("mls.private.sign", "用本设备签署预约");
     dict.set("mls.private.issue", "导入预约并向本站申请回执");
     dict.set("mls.private.leaf", "导入首叶或替换叶授权");

@@ -21,6 +21,7 @@ pub(crate) async fn delegate(
     realm: &str,
     event: &str,
     receipt: &str,
+    executor: &str,
 ) -> anyhow::Result<String> {
     let event: Event = serde_json::from_str(event)?;
     let receipt: Box<MlsJoinAdmissionReceipt> = serde_json::from_str(receipt)?;
@@ -55,9 +56,25 @@ pub(crate) async fn delegate(
     );
     let resolution = http.open_service_resolution(issuer).await?;
     arkret_sdk::verify_mls_join_receipt_signature(&receipt, &resolution)?;
+    let executor = designated_endpoint(executor, &r.committer)?;
+    let executor_station = &executor
+        .actor_id
+        .as_account_id()
+        .context("expected an executor device")?
+        .station_id;
     let local = local(scope)?;
     let key = slot("author-delegation", &receipt)?;
     if let Some(saved) = read::<Delivery>(&local, &key)? {
+        ensure!(
+            saved
+                .submission
+                .membership_compensation_delegation
+                .as_ref()
+                .is_some_and(|d| d.core.executor_id == executor.actor_id
+                    && &d.core.executor_service_id == executor_station
+                    && d.core.verification_method == executor.verification_method),
+            "another executor already holds this reservation"
+        );
         return Ok(serde_json::to_string_pretty(&saved)?);
     }
     let now = crate::clock::now_utc();
@@ -69,9 +86,9 @@ pub(crate) async fn delegate(
             arkret_sdk::canonical::canonical_sha256(r)?,
         )?),
         subject_id: r.target.actor_id.clone(),
-        executor_id: r.committer.actor_id.clone(),
-        executor_service_id: issuer.clone(),
-        verification_method: r.committer.verification_method.clone(),
+        executor_id: executor.actor_id.clone(),
+        executor_service_id: executor_station.clone(),
+        verification_method: executor.verification_method,
         resource_realm_id: event.realm_id.clone(),
         expires_at: r.expires_at,
         action: if author.actor_id == r.target.actor_id {
@@ -130,12 +147,11 @@ pub(crate) async fn accept(
     let input: Delivery = serde_json::from_str(json)?;
     let submission = &input.submission;
     submission.validate()?;
-    let r = &submission
+    let receipt = submission
         .mls_join_admission_receipt
         .as_deref()
-        .context("missing receipt")?
-        .commitment
-        .reservation;
+        .context("missing receipt")?;
+    let r = &receipt.commitment.reservation;
     let delegation = submission
         .membership_compensation_delegation
         .as_deref()
@@ -143,8 +159,6 @@ pub(crate) async fn accept(
     let (me, _) = participant(http, scope).await?;
     ensure!(
         r.realm_id.as_str() == realm
-            && r.committer == me
-            && r.issuer_station_id == scope.authority.station_id
             && delegation.core.executor_id == me.actor_id
             && delegation.core.executor_service_id == scope.authority.station_id
             && delegation.core.verification_method == me.verification_method,
@@ -153,14 +167,6 @@ pub(crate) async fn accept(
     let local = local(scope)?;
     let lock = super::super::admission::mls_admission_authoring_lock(realm);
     let _guard = lock.lock().await;
-    // This device issued the commitment. Pin the received author key to the exact
-    // original envelope and receipt already checked by its authenticated Station.
-    let original = load_join(scope, &submission.event)?
-        .context("no locally issued commitment for this membership original")?;
-    ensure!(
-        matches!(original.authority,ClaimAuthority::Join(receipt) if Some(receipt.as_ref()) == submission.mls_join_admission_receipt.as_deref()),
-        "receipt differs from the local issue journal"
-    );
     let key = slot("executor", &(&r.issuer_station_id, &r.admission_id))?;
     let ack = Ack::for_original(delegation)?;
     if let Some(saved) = read::<Delivery>(&local, &key)? {
@@ -170,6 +176,9 @@ pub(crate) async fn accept(
             "another original occupies this admission"
         );
     } else {
+        let issuer = http.open_service_resolution(&r.issuer_station_id).await?;
+        arkret_sdk::verify_mls_join_receipt_signature(receipt, &issuer)?;
+        r.verify_member_event(&submission.event)?;
         arkret_sdk::verify_mls_join_delegation_author(
             submission,
             &author_key(&input)?,
@@ -180,22 +189,17 @@ pub(crate) async fn accept(
     Ok(serde_json::to_string_pretty(&ack)?)
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Acknowledgements {
-    station: Ack,
-    executor: Ack,
-}
-
 pub(crate) async fn publish(
     http: &Client,
     scope: &ActiveDeviceSeedScope,
     realm: &str,
     json: &str,
-    acknowledgements: &str,
+    station_ack: &str,
+    executor_ack: &str,
 ) -> anyhow::Result<()> {
     let input: Delivery = serde_json::from_str(json)?;
-    let acknowledgements: Acknowledgements = serde_json::from_str(acknowledgements)?;
+    let station: Ack = serde_json::from_str(station_ack)?;
+    let executor: Ack = serde_json::from_str(executor_ack)?;
     let submission = input.submission;
     let receipt = submission
         .mls_join_admission_receipt
@@ -216,13 +220,8 @@ pub(crate) async fn publish(
     );
     let context = signer.publication_context(&author.actor_id)?;
     let verified = arkret_sdk::VerifiedSubmission::verify(submission, |_| Ok(context.clone()))?;
-    let result = arkret_sdk::submit_reserved_membership(
-        http,
-        &verified,
-        &acknowledgements.station,
-        &acknowledgements.executor,
-    )
-    .await?;
+    let result =
+        arkret_sdk::submit_reserved_membership(http, &verified, &station, &executor).await?;
     ensure!(
         matches!(
             result,

@@ -159,6 +159,16 @@ async fn submit_mls_admission_for_invitee(
             &arkret_sdk::DeviceId::new(target_device)?,
         )?;
     }
+    if target_agent.is_none()
+        && membership_source.is_some()
+        && state_store.read(|s| s.realm_collaboration_role(&realm_id))
+            != Some(arkret_sdk::CollaborationRealmRole::DirectConversation)
+    {
+        anyhow::ensure!(
+            private_claim.is_some(),
+            "ordinary Realm member needs its private admission receipt or leaf allocation"
+        );
+    }
     let claim_request_id = match private_claim.as_ref() {
         Some(claim) => claim.request_id.clone(),
         None => crate::mls_api_helpers::generate_mls_claim_request_id()?,

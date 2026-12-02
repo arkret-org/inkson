@@ -803,7 +803,7 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, realm: String) -> 
         vec![
             status(state.controller.status_msg),
             roster,
-            private_admission::panel(scope, state.context.clone(), Some(state.realm.clone())),
+            private_admission::panel(state.context.clone(), Some(state.realm.clone())),
             invite_modal(scope, &state),
             add_agent_modal(scope, &state),
             block_modal(scope, &state),

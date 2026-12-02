@@ -138,7 +138,7 @@ pub(crate) fn page(
         "account-invite-page",
         vec![
             panel(context.clone(), controller),
-            crate::views::realm_admin::private_admission::panel(scope, context, None),
+            crate::views::realm_admin::private_admission::panel(context, None),
         ],
     )
 }

@@ -2885,18 +2885,70 @@ pub fn english_translations() -> TranslationDict {
         "Load the saved signed membership Event",
     );
     dict.set("mls.private.original_ready","Signed membership Event saved on this device. Open private MLS admission to load the Event and complete the handoff.");
-    dict.set("mls.private.open_event", "Open original JSON file");
-    dict.set("mls.private.open_material", "Open handoff JSON file");
     dict.set(
         "mls.private.sign_leaf",
         "Sign first or replacement leaf allocation",
+    );
+    dict.set(
+        "mls.private.endpoint",
+        "Export my authorized device endpoint",
+    );
+    dict.set(
+        "mls.private.successor",
+        "Successor device endpoint (optional, defaults to the committer)",
+    );
+    dict.set(
+        "mls.private.executor",
+        "Compensation executor endpoint (optional, defaults to the committer)",
+    );
+    dict.set("mls.private.end", "End local preparation");
+    dict.set(
+        "mls.private.end_original",
+        "Previously exported membership event (leave blank if still awaiting an event)",
+    );
+    dict.set("mls.private.operation", "Admission step");
+    dict.set("mls.private.open_json", "Open JSON file");
+    dict.set(
+        "mls.private.input_settings",
+        "Group and endpoint settings from the committer",
+    );
+    dict.set(
+        "mls.private.replaced",
+        "Original leaf to replace (leave empty for the first leaf)",
+    );
+    dict.set(
+        "mls.private.input_reservation",
+        "Reservation signed by the target",
+    );
+    dict.set(
+        "mls.private.input_receipt",
+        "Admission receipt signed by the Station",
+    );
+    dict.set(
+        "mls.private.input_delegation",
+        "Private delegation file from the original author",
+    );
+    dict.set(
+        "mls.private.station_ack",
+        "Custody acknowledgement received from the issuing Station",
+    );
+    dict.set(
+        "mls.private.executor_ack",
+        "Custody acknowledgement received from the designated executor",
+    );
+    dict.set(
+        "mls.private.input_leaf",
+        "First or replacement leaf allocation",
+    );
+    dict.set(
+        "mls.private.renew",
+        "Request another claim after confirmed zero allocation",
     );
     dict.set("mls.private.title", "Private MLS admission");
     dict.set(
         "mls.private.event",
         "Original signed membership Event (JSON)",
     );
-    dict.set("mls.private.material", "Paste reservation, leaf allocation, or signing settings (group, governance_generation, committer, successor)");
     dict.set("mls.private.sign", "Sign reservation with this device");
     dict.set(
         "mls.private.issue",

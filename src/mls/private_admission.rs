@@ -131,37 +131,53 @@ async fn participant(
     ))
 }
 
+pub(crate) async fn export_endpoint(
+    http: &Client,
+    scope: &ActiveDeviceSeedScope,
+) -> anyhow::Result<String> {
+    Ok(serde_json::to_string_pretty(
+        &participant(http, scope).await?.0,
+    )?)
+}
+
+fn designated_endpoint(json: &str, default: &MlsJoinSigner) -> anyhow::Result<MlsJoinSigner> {
+    if json.trim().is_empty() {
+        return Ok(default.clone());
+    }
+    let signer: MlsJoinSigner = serde_json::from_str(json)?;
+    let account = signer
+        .actor_id
+        .as_account_id()
+        .context("expected an account device")?;
+    let MlsWelcomeRecipientEndpoint::Device { device_id } = &signer.endpoint else {
+        anyhow::bail!("expected a device endpoint")
+    };
+    ensure!(
+        signer
+            .verification_method
+            .binds_device(&account.principal_id, device_id),
+        "endpoint method differs from its account device"
+    );
+    Ok(signer)
+}
+
 /// The designated committer supplies the accepted group head and its own authorized endpoint.
 pub(crate) async fn prepare_settings(
     http: &Client,
     account: &ActiveDeviceSeedScope,
     realm: &str,
+    successor: &str,
     state: &crate::runtime::input::StateStoreHandle,
 ) -> anyhow::Result<String> {
-    let scope = arkret_sdk::ScopeRef::Realm {
-        realm_id: arkret_sdk::RealmId::new(realm)?,
-    };
-    let input = super::send_gate::MlsSendGateInput::capture(state, &scope);
-    let group = super::send_gate::read_durable_mls_current(&input, &scope)
-        .await?
-        .context("no verified MLS group")?;
-    let head = http
-        .committed_event_get(&group.current_mls_commit_event_ref)
-        .await?;
-    head.validate_shape()?;
-    ensure!(
-        head.commit().event_ref == group.current_mls_commit_event_ref
-            && head.commit().stream_ref
-                == arkret_wire::CommitStreamRef::Realm {
-                    realm_id: arkret_sdk::RealmId::new(realm)?
-                },
-        "MLS head differs from the Realm"
-    );
+    let (_, current) =
+        super::admission_reconcile::read_admission_membership(state, realm, &account.authority)
+            .await?;
+    let group = current.mls_group.context("no verified MLS group")?;
     let (committer, _) = participant(http, account).await?;
     Ok(serde_json::to_string_pretty(&ReservationSettings {
         group,
-        governance_generation: head.commit().governance_generation,
-        successor: committer.clone(),
+        governance_generation: current.generation,
+        successor: designated_endpoint(successor, &committer)?,
         committer,
     })?)
 }
@@ -263,6 +279,16 @@ pub(crate) async fn issue(
         "reservation names another committer"
     );
     let local = local(scope)?;
+    if let Some(saved) = load_join(scope, &event)? {
+        let ClaimAuthority::Join(receipt) = saved.authority else {
+            anyhow::bail!("missing saved receipt")
+        };
+        ensure!(
+            receipt.commitment.reservation == *reservation,
+            "a different reservation owns this membership original"
+        );
+        return Ok(serde_json::to_string_pretty(&receipt)?);
+    }
     let id = request_id(&local, &slot("request", &reservation)?).await?;
     let request = Request::Reserve {
         event: event.clone(),
@@ -270,7 +296,10 @@ pub(crate) async fn issue(
         claim_request_id: Base64UrlString::new(id.clone()).map_err(anyhow::Error::msg)?,
     };
     save(&local, &slot("reserve", &reservation)?, &request).await?;
-    http.self_mls_issue_join_receipt(&request).await?;
+    ensure!(
+        matches!(http.self_mls_issue_join_receipt(&request).await?, Response::Reserved { reservation: saved } if saved == reservation),
+        "Station returned a different reservation"
+    );
     let mut commitment = MlsJoinCommitment {
         reservation: *reservation,
         claim_attestation: None,
@@ -307,6 +336,70 @@ pub(crate) async fn issue(
     )
     .await?;
     Ok(output)
+}
+
+/// C verifies H's signed zero-allocation result and rate limit before accepting
+/// another request number. A lost preregistration response reuses the same candidate.
+pub(crate) async fn renew_join_claim(
+    http: &Client,
+    scope: &ActiveDeviceSeedScope,
+    realm: &str,
+    event_json: &str,
+) -> anyhow::Result<()> {
+    let event: Event = serde_json::from_str(event_json)?;
+    ensure!(
+        event.realm_id.as_str() == realm,
+        "original belongs to another Realm"
+    );
+    let guard = super::admission::mls_admission_authoring_lock(realm);
+    let _guard = guard.lock().await;
+    let (me, _) = participant(http, scope).await?;
+    let local = local(scope)?;
+    let key = local.secret_key(&slot("join", &event)?);
+    let store = default_secure_key_store("inkson");
+    let current = store
+        .read_secret_bytes_durable(&key)
+        .await?
+        .context("no private claim for this membership original")?;
+    let mut claim: PrivateClaim = serde_json::from_slice(current.as_slice())?;
+    let ClaimAuthority::Join(receipt) = &claim.authority else {
+        anyhow::bail!("missing join receipt")
+    };
+    let reservation = &receipt.commitment.reservation;
+    reservation.verify_member_event(&event)?;
+    ensure!(
+        reservation.committer == me && reservation.issuer_station_id == scope.authority.station_id,
+        "another device owns this claim"
+    );
+    let id = request_id(
+        &local,
+        &slot("next-request", &(reservation, &claim.request_id))?,
+    )
+    .await?;
+    let command = Request::Reserve {
+        event,
+        reservation: Box::new(reservation.clone()),
+        claim_request_id: Base64UrlString::new(id.clone()).map_err(anyhow::Error::msg)?,
+    };
+    ensure!(
+        matches!(http.self_mls_issue_join_receipt(&command).await?, Response::Reserved { reservation: saved } if saved.as_ref() == reservation),
+        "Station returned a different reservation"
+    );
+    claim.request_id = id;
+    let updated = serde_json::to_vec(&claim)?;
+    if !store
+        .compare_exchange_secret_bytes_durable(&key, Some(current.as_slice()), &updated)
+        .await?
+    {
+        ensure!(
+            store
+                .read_secret_bytes_durable(&key)
+                .await?
+                .is_some_and(|v| v.as_slice() == updated),
+            "claim changed while renewing its reservation"
+        );
+    }
+    Ok(())
 }
 
 pub(crate) async fn sign_leaf(
@@ -406,6 +499,49 @@ pub(crate) async fn import_leaf(
         grant.committer == participant(http, scope).await?.0,
         "grant names another committer"
     );
+    if let Some(signature) = &grant.signature {
+        let account = grant
+            .target
+            .actor_id
+            .as_account_id()
+            .context("leaf target is not an account")?;
+        let MlsWelcomeRecipientEndpoint::Device { device_id } = &grant.target.endpoint else {
+            anyhow::bail!("leaf target is not a device")
+        };
+        let query = crate::transport::keys::query_keys(http, account, device_id.as_str()).await?;
+        let row = query
+            .devices_for(account)
+            .and_then(|devices| devices.get(device_id))
+            .context("target device projection is unavailable")?;
+        row.validate_projection()?;
+        let projection = &row.device_projection;
+        let window = &projection.authorization_window;
+        let now = crate::clock::now_utc();
+        ensure!(
+            row.is_usable_in_generation(query.generation_for(account))
+                && projection.device_authorize_event_id == grant.target.authorization_event_ref
+                && grant
+                    .target
+                    .verification_method
+                    .binds_device(&account.principal_id, device_id)
+                && projection.attested_at <= now
+                && now < projection.expires_at
+                && grant.issued_at >= window.not_before
+                && window.expires_at.is_none_or(|end| grant.issued_at < end),
+            "leaf signature differs from its target device authorization"
+        );
+        let key = projection
+            .device_signing_key_did
+            .as_str()
+            .strip_prefix("did:key:")
+            .context("invalid device key")?;
+        arkret_signatures::keypackages::verify_keypackage_signing_input(
+            &arkret_sdk::canonical::decode_ed25519_multibase(key)?,
+            grant.target.verification_method.as_str(),
+            &grant.signing_bytes()?,
+            signature,
+        )?;
+    }
     let local = local(scope)?;
     let key = slot(
         "leaf",
@@ -546,6 +682,43 @@ pub(crate) async fn prepare_original(
     Ok(())
 }
 
+pub(crate) async fn end_preparation(
+    scope: &ActiveDeviceSeedScope,
+    realm: &str,
+    original: &str,
+) -> anyhow::Result<()> {
+    let realm = arkret_wire::RealmId::new(realm)?;
+    let store = default_secure_key_store("inkson");
+    let key = local(scope)?.secret_key(&slot("prepare-original", &realm)?);
+    let Some(old) = store.read_secret_bytes_durable(&key).await? else {
+        return Ok(());
+    };
+    match serde_json::from_slice::<PreparedOriginal>(old.as_slice())? {
+        PreparedOriginal::Idle => return Ok(()),
+        PreparedOriginal::Awaiting => {
+            ensure!(original.trim().is_empty(), "no signed original is ready")
+        }
+        PreparedOriginal::Ready(saved) => {
+            let supplied: Event = serde_json::from_str(original)?;
+            ensure!(
+                supplied == *saved,
+                "the exported original differs from the pending preparation"
+            );
+        }
+    }
+    ensure!(
+        store
+            .compare_exchange_secret_bytes_durable(
+                &key,
+                Some(old.as_slice()),
+                &serde_json::to_vec(&PreparedOriginal::Idle)?
+            )
+            .await?,
+        "membership preparation changed"
+    );
+    Ok(())
+}
+
 pub(crate) async fn capture_prepared_original(
     event: &Event,
     account: &arkret_sdk::AccountId,
@@ -576,7 +749,10 @@ pub(crate) async fn capture_prepared_original(
     };
     match serde_json::from_slice::<PreparedOriginal>(value.as_slice())? {
         PreparedOriginal::Idle => return Ok(false),
-        PreparedOriginal::Ready(_) => {}
+        PreparedOriginal::Ready(saved) => ensure!(
+            saved.as_ref() == event,
+            "another signed membership original awaits private handoff"
+        ),
         PreparedOriginal::Awaiting => {
             let bytes = serde_json::to_vec(&PreparedOriginal::Ready(Box::new(event.clone())))?;
             ensure!(
@@ -613,4 +789,125 @@ async fn complete_original(scope: &ActiveDeviceSeedScope, event: &Event) -> anyh
         )
         .await?;
     Ok(())
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use crate::secure_key_store::{
+        DefaultSecureKeyStoreTestGuard, DeviceSeedScopeTestGuard, MemorySecureKeyStore,
+    };
+
+    #[test]
+    fn alternate_endpoint_must_bind_its_own_device() {
+        let fixture = arkret_schema_conformance::spec_json_artifact(
+            "fixtures/mls-roster-authority-fixture.json",
+        )
+        .unwrap();
+        let receipt: MlsJoinAdmissionReceipt = serde_json::from_value(
+            fixture["post_join_allocation"]["claim"]["mls_join_admission_receipt"].clone(),
+        )
+        .unwrap();
+        let reservation = receipt.commitment.reservation;
+        let alternate = reservation.target;
+        let committer = reservation.committer;
+        assert_ne!(alternate, committer);
+        assert_eq!(designated_endpoint("", &committer).unwrap(), committer);
+        assert_eq!(
+            designated_endpoint(&serde_json::to_string(&alternate).unwrap(), &committer).unwrap(),
+            alternate
+        );
+        let mut mismatched = alternate;
+        mismatched.verification_method = committer.verification_method.clone();
+        assert!(
+            designated_endpoint(&serde_json::to_string(&mismatched).unwrap(), &committer).is_err()
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn prepared_membership_and_signed_claim_survive_retries() {
+        let _keys = DefaultSecureKeyStoreTestGuard::replace(std::sync::Arc::new(
+            MemorySecureKeyStore::new(),
+        ));
+        let fixture = arkret_schema_conformance::spec_json_artifact(
+            "fixtures/mls-roster-authority-fixture.json",
+        )
+        .unwrap();
+        let event: Event =
+            serde_json::from_value(fixture["reserved_member_event"].clone()).unwrap();
+        let producer = event.account_device_producer().unwrap().unwrap();
+        let owner = ActiveDeviceSeedScope {
+            authority: producer.account_id,
+            device_id: producer.device_id,
+        };
+        {
+            let _scope =
+                DeviceSeedScopeTestGuard::replace(Some((&owner.authority, &owner.device_id)));
+            assert!(
+                !capture_prepared_original(&event, &owner.authority)
+                    .await
+                    .unwrap()
+            );
+            prepare_original(&owner, event.realm_id.as_str())
+                .await
+                .unwrap();
+            assert!(
+                capture_prepared_original(&event, &owner.authority)
+                    .await
+                    .unwrap()
+            );
+            assert!(
+                capture_prepared_original(&event, &owner.authority)
+                    .await
+                    .unwrap()
+            );
+            let restored: Event =
+                serde_json::from_str(&export_original(&owner, event.realm_id.as_str()).unwrap())
+                    .unwrap();
+            assert_eq!(
+                arkret_sdk::canonical::canonical_sha256(&restored).unwrap(),
+                arkret_sdk::canonical::canonical_sha256(&event).unwrap()
+            );
+            assert!(
+                end_preparation(&owner, event.realm_id.as_str(), "{}")
+                    .await
+                    .is_err()
+            );
+            end_preparation(
+                &owner,
+                event.realm_id.as_str(),
+                &serde_json::to_string(&restored).unwrap(),
+            )
+            .await
+            .unwrap();
+            assert!(
+                !capture_prepared_original(&event, &owner.authority)
+                    .await
+                    .unwrap()
+            );
+        }
+        let claim: arkret_sdk::KeyPackagesClaimRequestBody =
+            serde_json::from_value(fixture["post_join_allocation"]["claim"].clone()).unwrap();
+        let arkret_sdk::PeerKeyPackageRequesterAuthorization::Device {
+            requester_device_id,
+            ..
+        } = &claim.requester_authorization
+        else {
+            panic!("expected a device")
+        };
+        let _scope = DeviceSeedScopeTestGuard::replace(Some((
+            claim.requester_account_id.as_ref().unwrap(),
+            requester_device_id,
+        )));
+        let first = freeze_claim(claim.clone()).await.unwrap();
+        let mut retry = claim;
+        retry.expires_at += chrono::Duration::seconds(1);
+        let replay = freeze_claim(retry.clone()).await.unwrap();
+        assert_eq!(
+            arkret_sdk::canonical::canonical_json_bytes(&first).unwrap(),
+            arkret_sdk::canonical::canonical_json_bytes(&replay).unwrap()
+        );
+        retry.target_membership_commit_id = Some(RealmCommitId::from_digest([9; 32]));
+        assert!(freeze_claim(retry).await.is_err());
+    }
 }
