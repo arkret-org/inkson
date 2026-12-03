@@ -156,7 +156,7 @@ impl RealmNavigation {
             // The selected Realm already has the account owner's admitted inventory.
             // The paginated bootstrap below also serves expanded, unselected Realms.
             let selected = app.selected_realm_id.get() == realm;
-            if allowed && selected && app.state_store.read(|store| {
+            let published = allowed && selected && app.state_store.read(|store| {
                 if store.current_product_cut_generation(&realm).is_none() {
                     return false;
                 }
@@ -169,7 +169,8 @@ impl RealmNavigation {
                         | arkret_sdk::CurrentSelector::Strand { .. })
                         .then(|| (selector.clone(), revision.clone()))
                 }).collect();
-                if current_rows.borrow().as_ref() != Some(&revisions) {
+                if current_rows.borrow().as_ref() != Some(&revisions)
+                    || state.data.with_untracked(Option::is_none) {
                     *current_rows.borrow_mut() = Some(revisions);
                     let result = contents_from_current(store, &realm, &account, entries)
                         .map_err(|error| error.to_string());
@@ -178,7 +179,13 @@ impl RealmNavigation {
                     }
                 }
                 true
-            }) {
+            });
+            // Once the selected Realm has published its inventory, its next
+            // generation belongs to the same owner. Hide rows during the gap.
+            if allowed && selected && (published || current_rows.borrow().is_some()) {
+                if !published && state.data.with_untracked(Option::is_some) {
+                    state.data.revise(|data| *data = None);
+                }
                 if let Some(previous) = task.borrow_mut().take() { previous.cancel(); }
                 seen.borrow_mut().take();
                 return;
@@ -434,14 +441,12 @@ pub(crate) fn displayed_contents(
         {
             return RealmContents::default();
         }
+        let rows = store.realm_current_state_entries(realm);
+        let current_title = crate::views::metadata::current_title_lookup(
+            store, realm, &account.authority, &account.device_id, &rows,
+        );
         for entry in contents.boards.iter_mut().chain(contents.chats.iter_mut()) {
-            if let Some(title) = crate::views::metadata::current_title(
-                store,
-                realm,
-                &entry.id,
-                &account.authority,
-                &account.device_id,
-            ) {
+            if let Some(title) = current_title(&entry.id) {
                 entry.title = title;
             }
         }
