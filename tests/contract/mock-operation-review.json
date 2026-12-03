@@ -811,28 +811,32 @@
     {
       "operation_id": "ak.peer.realm_authority.command.handoff.v1",
       "verification_need": "native_authority",
-      "reason": "Requires eligible immutable genesis purpose, both old and new governance authorities, complete imported snapshot/stream heads and original dual-signed handoff transaction. Human and user-managed Agent PCRs must reject before any effects. A public bundle or standalone DID is not handoff permission. Management-private transfer of accepted OwnerTransfer successor evidence must preserve exact Event/Commit-bound W1 without exposing it in ordinary Full/current snapshots; import and historical verification do not grant fresh current permission.",
+      "reason": "Requires eligible immutable genesis purpose, both old and new governance authorities, complete imported snapshot/stream heads and original dual-signed handoff transaction. Human and user-managed Agent PCRs must reject before any effects. A public bundle or standalone DID is not handoff permission. Management-private transfer of accepted OwnerTransfer successor evidence must preserve exact Event/Commit-bound W1 without exposing it in ordinary Full/current snapshots; import and historical verification do not grant fresh current permission. The shared snapshot schema also represents recipient-bound personal Sidecar history. Its creation dependency establishes no eligibility to transfer the controller PCR.",
       "normative_documents": [
-        "zh/sync/authority-commit-log.md"
+        "zh/sync/authority-commit-log.md",
+        "zh/conformance/realm-state-snapshot-schema.md",
+        "zh/models/sidecar.md"
       ],
       "source_references": [
         "coland/crates/http/src/routing/events/peer.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:a186f02d83ac2c4b9aa5f6caaa7588ccb335c97c6f407bbcd97526fd29904ab5"
+      "contract_digest": "sha256:3851dec124adfca3db598a3cf70c20391a1c5342bda7404550f9afd5ce37f07a"
     },
     {
       "operation_id": "ak.peer.realm_join.read.bootstrap.v1",
       "verification_need": "native_authority",
-      "reason": "Requires independently authenticated source/destination Stations and the current governor's accepted exact invite/audience or current member opening Commit. Preview must implement private non-enumeration and policy; bootstrap must bind original qualified signed snapshot/history and fresh nonce. Self UI join preview is a separate carrier and not proof of these peer contracts.",
+      "reason": "Requires independently authenticated source/destination Stations and the current governor's accepted exact invite/audience or current member opening Commit. Preview must implement private non-enumeration and policy; bootstrap must bind original qualified signed snapshot/history and fresh nonce. Self UI join preview is a separate carrier and not proof of these peer contracts. Personal Sidecar enrollment and its signed creation dependency stay at the controller’s home Station. A source project’s peer bootstrap cannot deliver that private history.",
       "normative_documents": [
-        "zh/sync/authority-commit-log.md"
+        "zh/sync/authority-commit-log.md",
+        "zh/conformance/realm-state-snapshot-schema.md",
+        "zh/models/sidecar.md"
       ],
       "source_references": [
         "coland/crates/http/src/routing/events/peer.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:fbc6d750ed61abc2db50eb9d07a33b2382b4954bc97ee07a1b4a76a6148263e2"
+      "contract_digest": "sha256:2036ec8e1d144231ccdb74e27ae24eba732f2f95119dd5863f2cfda8c70e460f"
     },
     {
       "operation_id": "ak.peer.realm_join.read.preview.v1",
