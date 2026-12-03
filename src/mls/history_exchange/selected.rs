@@ -255,15 +255,21 @@ pub(super) async fn paths(
             );
         }
     }
-    for (path, block) in arkret_event_draft::event_plain_content_blocks(&full.event)? {
+    paths.extend(plain_attachment_paths(&full.event)?);
+    paths.sort();
+    paths.dedup();
+    Ok(paths)
+}
+
+pub(super) fn plain_attachment_paths(event: &Event) -> anyhow::Result<Vec<String>> {
+    let mut paths = Vec::new();
+    for (path, block) in arkret_event_draft::event_plain_content_blocks(event)? {
         paths.extend(
             arkret_event_draft::history_attachment_slots(&block, &path)?
                 .into_iter()
                 .map(|(path, _)| path),
         );
     }
-    paths.sort();
-    paths.dedup();
     Ok(paths)
 }
 

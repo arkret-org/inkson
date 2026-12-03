@@ -172,7 +172,16 @@ pub(crate) async fn reconcile(
     observe_exchange("accepted_controls_loaded", controls.len(), None);
     let mut missing = false;
     let mut cut = None::<CommittedEventRef>;
+    let mut key_originals = Vec::new();
     for event in originals.iter().filter(|event| event.scope_ref == scope) {
+        // Plain text is retained for presentation. Only an encrypted carrier
+        // or an attachment key slot can participate in a history exchange.
+        if event.event_content_envelopes()?.is_empty()
+            && selected::plain_attachment_paths(event)?.is_empty()
+        {
+            continue;
+        }
+        key_originals.push(event);
         let dependency =
             garth::own_station_results::read_window_dependency_by_event_id(source, &event.event_id)
                 .await?;
@@ -403,7 +412,7 @@ pub(crate) async fn reconcile(
                     }
                     continue;
                 }
-                for event in originals.iter().filter(|event| event.scope_ref == scope) {
+                for &event in &key_originals {
                     let original = garth::own_station_results::read_window_dependency_by_event_id(
                         source,
                         &event.event_id,
