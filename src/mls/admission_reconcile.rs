@@ -6,7 +6,7 @@
 //! Exact accepted join originals select human endpoints only when an Add is
 //! needed; a bounded history window never stands in for current membership.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::Context as _;
 
@@ -481,46 +481,18 @@ pub(crate) fn realm_mls_roster_matches_complete_membership_hint(
     .unwrap_or(false)
 }
 
-pub(crate) fn admission_joined_member_signature_for_realm(
-    store: &LocalStateStore,
-    realm_id: &str,
-) -> String {
-    admission_joined_members_for_realm(store, realm_id)
-        .into_iter()
-        .collect::<Vec<_>>()
-        .join(",")
-}
+pub(crate) type CheckpointCoordinates = (String, u64, Option<arkret_sdk::EventId>);
 
 pub(crate) fn mls_admission_candidate_realms_for_actor(
     store: &LocalStateStore,
     actor_id: &str,
-) -> Vec<(String, String)> {
+) -> BTreeMap<String, CheckpointCoordinates> {
     if principal_core_key(actor_id).is_none() {
-        return Vec::new();
+        return BTreeMap::new();
     }
-    let state = store.load();
-    let mut realm_ids = BTreeSet::<String>::new();
-    for realm_id in state.realm_tree_projections.keys() {
-        if realm_id.starts_with("ak:realm:") {
-            realm_ids.insert(realm_id.clone());
-        }
-    }
-    for realm_id in store.mls_local_checkpoints().keys() {
-        if realm_id.starts_with("ak:realm:") {
-            realm_ids.insert(realm_id.clone());
-        }
-    }
-    realm_ids
-        .into_iter()
-        .filter(|realm_id| {
-            store.mls_checkpoint_for(realm_id).is_some()
-                && store.realm_projection_is_mls_encrypted(realm_id)
-        })
-        .map(|realm_id| {
-            let joined_sig = admission_joined_member_signature_for_realm(store, &realm_id);
-            (realm_id, joined_sig)
-        })
-        .collect()
+    let mut checkpoints = store.realm_mls_checkpoint_coordinates();
+    checkpoints.retain(|realm, _| store.realm_projection_is_mls_encrypted(realm));
+    checkpoints
 }
 
 /// Admin-side admission reconciliation — closes the invite-time race.
@@ -577,30 +549,99 @@ pub(crate) async fn read_admission_membership(
     Ok((current.joined.keys().cloned().collect(), current))
 }
 
-pub(crate) async fn reconcile_mls_admissions_for_realm(
-    api: &crate::transport::TransportClient,
-    state_store: &crate::runtime::input::StateStoreHandle,
-    realm_id: String,
-    actor_id: String,
-    device_id: String,
-) -> anyhow::Result<MlsAdmissionReconcileOutcome> {
-    let account = crate::presentation::require_current_context()?
-        .active_account
-        .get_untracked()
-        .ok_or_else(|| anyhow::anyhow!("active account context is unavailable"))?;
-    anyhow::ensure!(
-        account.principal_id().as_str() == actor_id && account.device_id.as_str() == device_id,
-        "MLS admission reconcile identity does not match the active account"
-    );
-    reconcile_account_mls_admissions(api, state_store, realm_id, &account).await
+/// Only suppress repeated idle work after rereading the installed, complete
+/// membership current. No authoring operation consumes this value as evidence.
+#[derive(Clone, PartialEq)]
+struct SettledAdmission {
+    governance: u64,
+    joined: BTreeMap<String, arkret_wire::CurrentRevision>,
+    group: Option<arkret_wire::MlsGroupValue>,
+    local: CheckpointCoordinates,
 }
 
+#[derive(Default)]
+pub(crate) struct AdmissionSchedule {
+    // Session generation, device list revision, directory reset and controller updates.
+    scope: Option<(u64, u64, u64, u64)>,
+    realms: BTreeMap<String, SettledAdmission>,
+}
+
+impl AdmissionSchedule {
+    pub(crate) fn begin(
+        &mut self,
+        scope: (u64, u64, u64, u64),
+        candidates: &BTreeMap<String, CheckpointCoordinates>,
+    ) {
+        if self.scope != Some(scope) {
+            self.realms.clear();
+            self.scope = Some(scope);
+        }
+        self.realms
+            .retain(|realm, _| candidates.contains_key(realm));
+    }
+}
+
+/// Device rows may be shared only within this reconciliation pass. The host
+/// invalidates the pass when its account or device-directory revision changes.
+pub(crate) struct AdmissionDevices<'a> {
+    account: &'a crate::config::ActiveAccountContext,
+    current: &'a dyn Fn() -> bool,
+    rows: Option<Vec<arkret_sdk::AccountDeviceSummary>>,
+    schedule: &'a mut AdmissionSchedule,
+}
+
+impl<'a> AdmissionDevices<'a> {
+    pub(crate) fn new(
+        account: &'a crate::config::ActiveAccountContext,
+        current: &'a dyn Fn() -> bool,
+        schedule: &'a mut AdmissionSchedule,
+    ) -> Self {
+        Self {
+            account,
+            current,
+            rows: None,
+            schedule,
+        }
+    }
+
+    async fn read(
+        &mut self,
+        http: &arkret_sdk::http_client::Client,
+    ) -> anyhow::Result<&[arkret_sdk::AccountDeviceSummary]> {
+        anyhow::ensure!((self.current)(), "MLS reconciliation session changed");
+        if self.rows.is_none() {
+            let viewer = crate::transport::keys::list_devices(http).await?;
+            anyhow::ensure!(
+                (self.current)() && &viewer.principal_id == self.account.principal_id(),
+                "MLS device viewer changed during reconciliation"
+            );
+            self.rows = Some(viewer.devices);
+        }
+        Ok(self.rows.as_deref().unwrap_or_default())
+    }
+}
+
+#[cfg(feature = "spec-conformance")]
 pub(crate) async fn reconcile_account_mls_admissions(
     api: &crate::transport::TransportClient,
     state_store: &crate::runtime::input::StateStoreHandle,
     realm_id: String,
     account: &crate::config::ActiveAccountContext,
 ) -> anyhow::Result<MlsAdmissionReconcileOutcome> {
+    let mut schedule = AdmissionSchedule::default();
+    let mut devices = AdmissionDevices::new(account, &|| true, &mut schedule);
+    reconcile_mls_admissions_for_realm(api, state_store, realm_id, None, &mut devices).await
+}
+
+pub(crate) async fn reconcile_mls_admissions_for_realm(
+    api: &crate::transport::TransportClient,
+    state_store: &crate::runtime::input::StateStoreHandle,
+    realm_id: String,
+    checkpoint: Option<CheckpointCoordinates>,
+    devices: &mut AdmissionDevices<'_>,
+) -> anyhow::Result<MlsAdmissionReconcileOutcome> {
+    anyhow::ensure!((devices.current)(), "MLS reconciliation session changed");
+    let account = devices.account;
     let actor_id = account.principal_id().as_str();
     let device_id = account.device_id.as_str();
     // A locally staged Add may already contain the peer while its durable
@@ -629,6 +670,27 @@ pub(crate) async fn reconcile_account_mls_admissions(
     // rather than its bounded display/history window, supplies joined members.
     let (joined_members, membership_current) =
         read_admission_membership(state_store, &realm_id, &account.authority).await?;
+    let ordinary = state_store.read(|store| {
+        store.realm_collaboration_role(&realm_id).is_none()
+            && store.direct_conversation_peer(&realm_id).is_none()
+    });
+    let basis = checkpoint
+        .filter(|_| {
+            ordinary
+                && membership_current.direct_binding.is_none()
+                && membership_current.mls_group.is_some()
+        })
+        .map(|local| SettledAdmission {
+            governance: membership_current.governance_generation,
+            joined: membership_current.joined.clone(),
+            group: membership_current.mls_group.clone(),
+            local,
+        });
+    if basis.is_some() && devices.schedule.realms.get(&realm_id) == basis.as_ref() {
+        anyhow::ensure!((devices.current)(), "MLS reconciliation session changed");
+        return Ok(MlsAdmissionReconcileOutcome::default());
+    }
+    devices.schedule.realms.remove(&realm_id);
     let self_actor = arkret_sdk::ActorId::account(account.authority.clone()).to_string();
     if !joined_members.contains(&self_actor) {
         return Ok(MlsAdmissionReconcileOutcome::default());
@@ -774,16 +836,20 @@ pub(crate) async fn reconcile_account_mls_admissions(
             }
         }
     }
-    let active_devices = crate::transport::keys::list_devices(&http).await?.devices;
-    pending.extend(active_devices.into_iter().filter_map(|device| {
+    let active_devices = devices.read(&http).await?;
+    pending.extend(active_devices.iter().filter_map(|device| {
         (device.status == arkret_sdk::DeviceSummaryStatus::Active
             && device.device_id != account.device_id
             && !group_device_ids.contains(device.device_id.as_str()))
         .then(|| (self_actor.clone(), Some(device.device_id.to_string())))
     }));
     if pending.is_empty() {
-        let local_state = state_store.read(|store| store.clone());
-        if local_state.realm_collaboration_role(&realm_id)
+        if let Some(basis) = basis {
+            anyhow::ensure!((devices.current)(), "MLS reconciliation session changed");
+            devices.schedule.realms.insert(realm_id, basis);
+            return Ok(MlsAdmissionReconcileOutcome::default());
+        }
+        if state_store.read(|store| store.realm_collaboration_role(&realm_id))
             != Some(arkret_sdk::CollaborationRealmRole::DirectConversation)
         {
             return Ok(MlsAdmissionReconcileOutcome::default());
@@ -799,6 +865,7 @@ pub(crate) async fn reconcile_account_mls_admissions(
         let backfill = api.event_submitter()?.backfill(&realm_id).await?;
         let accepted_events = backfill.events();
         crate::mls::direct_binding::diagnostic_stage("admission_binding", "entered");
+        let local_state = state_store.read(|store| store.clone());
         let result = crate::mls::direct_binding::ensure_binding(
             api,
             &local_state,
@@ -843,6 +910,7 @@ pub(crate) async fn reconcile_account_mls_admissions(
     );
     let mut outcome = MlsAdmissionReconcileOutcome::default();
     for (invitee_id, target_device_id) in pending {
+        anyhow::ensure!((devices.current)(), "MLS reconciliation session changed");
         match boxed_future(|| {
             submit_mls_admission_for_invitee(
                 api,

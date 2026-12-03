@@ -213,39 +213,42 @@ pub(crate) fn projected_realm_membership_hint(
     store: &LocalStateStore,
     realm_id: &str,
 ) -> ProjectedRealmMembershipHint {
-    garth::mls::membership::projected_membership_hint(
-        store.load().realm_tree_projections.get(realm_id),
-    )
+    store.with_unoverlaid_account_fields(|state| {
+        garth::mls::membership::projected_membership_hint(
+            state.realm_tree_projections.get(realm_id),
+        )
+    })
 }
 
 pub(crate) fn accepted_membership_facts_for_realm(
     store: &LocalStateStore,
     realm_id: &str,
 ) -> Vec<MembershipFact> {
-    let state = store.load();
-    let invitee_by_invite_id =
-        local_invitee_by_invite_id_for_realm(&state.raw_operations, realm_id);
-    let mut rows =
-        BTreeMap::<String, (chrono::DateTime<chrono::Utc>, String, MembershipFact)>::new();
-    for record in &state.raw_operations {
-        if let Some(profile) =
-            local_membership_fact_from_raw_operation(record, realm_id, &invitee_by_invite_id)
-        {
-            let actor_id = profile.actor_id.clone();
-            let event_time = raw_operation_event_time(record);
-            let operation_id = record.operation_id.clone();
-            match rows.get(&actor_id) {
-                Some((current_time, current_operation_id, _))
-                    if event_time < *current_time
-                        || (event_time == *current_time
-                            && operation_id.as_str() <= current_operation_id.as_str()) => {}
-                _ => {
-                    rows.insert(actor_id, (event_time, operation_id, profile));
+    store.with_unoverlaid_account_fields(|state| {
+        let invitee_by_invite_id =
+            local_invitee_by_invite_id_for_realm(&state.raw_operations, realm_id);
+        let mut rows =
+            BTreeMap::<String, (chrono::DateTime<chrono::Utc>, String, MembershipFact)>::new();
+        for record in &state.raw_operations {
+            if let Some(profile) =
+                local_membership_fact_from_raw_operation(record, realm_id, &invitee_by_invite_id)
+            {
+                let actor_id = profile.actor_id.clone();
+                let event_time = raw_operation_event_time(record);
+                let operation_id = record.operation_id.clone();
+                match rows.get(&actor_id) {
+                    Some((current_time, current_operation_id, _))
+                        if event_time < *current_time
+                            || (event_time == *current_time
+                                && operation_id.as_str() <= current_operation_id.as_str()) => {}
+                    _ => {
+                        rows.insert(actor_id, (event_time, operation_id, profile));
+                    }
                 }
             }
         }
-    }
-    rows.into_values().map(|(_, _, profile)| profile).collect()
+        rows.into_values().map(|(_, _, profile)| profile).collect()
+    })
 }
 
 pub(crate) fn raw_operation_event_time(

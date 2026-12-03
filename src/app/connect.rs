@@ -771,9 +771,6 @@ pub(super) fn connect(
                             crate::operation::set_authoring_station_id(Some(
                                 description.service_id.clone(),
                             ));
-                            if let Err(error) = crate::identity::account_auth::AuthorityResolver::remember_description(&base, &description) {
-                                tracing::warn!(%error, "Station account authority metadata is unavailable");
-                            }
                             server_description
                                 .revise(|current| *current = Some(description.clone()));
                             Some(description)

@@ -792,10 +792,10 @@ fn queued_invite_accept_does_not_promote_join_but_realm_remains_reconcilable() {
     }));
     let candidates = mls_admission_candidate_realms_for_actor(&store, "did:web:alice.example");
     assert_eq!(candidates.len(), 1);
-    assert_eq!(candidates[0].0, realm_id);
+    assert!(candidates.contains_key(realm_id));
     assert_eq!(
-        candidates[0].1,
-        actor_key("ak:did_core:web:alice.example"),
+        crate::state::realm_membership::admission_joined_members_for_realm(&store, realm_id),
+        std::collections::BTreeSet::from([actor_key("ak:did_core:web:alice.example")]),
         "queued local intent is not accepted membership, while the Realm is still inspected so canonical history can close the gap"
     );
 }
@@ -908,7 +908,7 @@ fn admission_candidates_include_direct_conversation_with_local_group() {
 
     let candidates = mls_admission_candidate_realms_for_actor(&store, "did:web:alice.example");
     assert_eq!(candidates.len(), 1);
-    assert_eq!(candidates[0].0, realm_id);
+    assert!(candidates.contains_key(realm_id));
 }
 
 #[test]
