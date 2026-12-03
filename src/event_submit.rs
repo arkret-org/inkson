@@ -24,13 +24,12 @@ use garth::{
     SendQueueStatus,
 };
 use serde_json::Value;
-use tokio::sync::OnceCell;
 
 use crate::ephemeral::ensure_authority_accepted;
 use crate::identity::authoring_generation::{
     GenerationFenceDecision, ResolvedQueueGenerationFence,
 };
-use crate::models::{BackfillView, EventSubmissionProgress, ServiceDescribe};
+use crate::models::{BackfillView, EventSubmissionProgress};
 use crate::operation::{EventIntent, LocalOperation};
 use crate::outbound_store::{InksonOutboundStore, OutboundLane};
 
@@ -1004,7 +1003,6 @@ pub struct EventSubmitter {
     /// Exact account authority captured when this submitter is constructed.
     /// Durable queue operations never re-read the process-global active scope.
     authority: Option<arkret_sdk::AccountId>,
-    describe_cache: OnceCell<ServiceDescribe>,
     state_store: Option<crate::runtime::input::StateStoreHandle>,
     /// A freshly committed Realm has no complete local projection yet, but its
     /// setup flow must still append the deterministic default-Strand
@@ -1137,7 +1135,6 @@ impl EventSubmitter {
             http,
             authority: crate::secure_key_store::active_device_seed_scope()
                 .map(|scope| scope.authority),
-            describe_cache: OnceCell::new(),
             state_store: None,
             founding_realm: None,
         }
@@ -1309,19 +1306,9 @@ impl EventSubmitter {
         ))
     }
 
-    /// Lazily fetch + cache the service describe for this submitter.
-    async fn describe_cached(&self) -> anyhow::Result<&ServiceDescribe> {
-        crate::transport::describe_cache::cached_service_describe(&self.http, &self.describe_cache)
-            .await
-    }
-
     pub(crate) async fn service_did(&self) -> anyhow::Result<String> {
-        Ok(self
-            .describe_cached()
-            .await?
-            .service_resolution
-            .did
-            .to_string())
+        Ok(crate::station_connection::accepted_description(self.http.base_url().as_str())
+            .await?.service_resolution.did.to_string())
     }
 
     /// Current server metadata.

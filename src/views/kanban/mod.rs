@@ -31,8 +31,10 @@ use controller::{
     BoardNotice, BoardStatus, KanbanCommand, KanbanController, new_kanban_controller,
 };
 use due_calendar::*;
-pub(crate) use model::strand_views_from_ops;
 use model::*;
+pub(crate) use model::{
+    board_space_options_from_projection, space_container_views_from_current, strand_views_from_ops,
+};
 #[cfg(test)]
 pub(crate) fn decrypt_rsvp_original_for_test(
     store: &LocalStateStore,
