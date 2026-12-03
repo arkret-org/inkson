@@ -42,7 +42,7 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/arkret-rust-sdk
           path: arkret-rust-sdk
-          ref: 920ee8afb28890676bbadf8f2e25fd9b047715c5
+          ref: bf24c486dd2aee930c79af328d24488b664cd652
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
 
       - name: Checkout arkret-spec fixtures
@@ -50,7 +50,7 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/arkret-spec
           path: arkret-spec
-          ref: 8dc1c0c21ea3634223223c552aa29f20310dd90e
+          ref: d32142be16eada59f46a06a0aaee8ddb675fbe66
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
 
       - name: Checkout garth

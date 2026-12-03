@@ -61,7 +61,7 @@
         "file": "tests/contract/remaining-operations.spec.ts",
         "name": "remaining valid request and response contract: ak.edge.applet.read.describe.v1"
       },
-      "contract_digest": "sha256:33fb191d490c8b5d16ac3c74739e76f1e5f9202f3b988434c5949024ffe719a6"
+      "contract_digest": "sha256:e4cc38a1546ec0002732aff604dd59f8df0d929df0a145ae42af0e3f0ffa54b2"
     },
     {
       "operation_id": "ak.edge.applet.read.ping.v1",
