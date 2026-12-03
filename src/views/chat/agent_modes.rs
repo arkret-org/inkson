@@ -8,7 +8,11 @@ use super::*;
 
 pub(crate) type Modes =
     std::collections::BTreeMap<arkret_sdk::AccountId, arkret_sdk::AgentInteractionMode>;
-type ModeRead<K> = Rc<dyn Fn(K, Modes) -> Pin<Box<dyn Future<Output = Modes>>>>;
+pub(crate) type ModeProofs = std::collections::BTreeMap<
+    arkret_sdk::AccountId,
+    garth::own_station_results::OwnStationAgentInteraction,
+>;
+type ModeRead<K> = Rc<dyn Fn(K, Rc<RefCell<ModeProofs>>) -> Pin<Box<dyn Future<Output = Modes>>>>;
 type RetryWait = Rc<dyn Fn(u64) -> Pin<Box<dyn Future<Output = ()>>>>;
 
 #[derive(Clone, PartialEq)]
@@ -96,6 +100,7 @@ fn mode_reads<K: Clone + PartialEq + 'static>(
                     && glory::core::untracked(|| source.get()) == key
                     && external(&key)
             };
+            let proofs = Rc::new(RefCell::new(ModeProofs::new()));
             for attempt in 0..8 {
                 if !current() {
                     return;
@@ -103,7 +108,7 @@ fn mode_reads<K: Clone + PartialEq + 'static>(
                 if expected == 0 {
                     return;
                 }
-                let result = read(key.clone(), modes.get_untracked().1).await;
+                let result = read(key.clone(), proofs.clone()).await;
                 if !current() {
                     return;
                 }
@@ -142,19 +147,11 @@ pub(crate) fn agent_modes(
 ) -> Bond<Modes> {
     let generation = context.session_generation.get_untracked();
     let account = context.active_account.get_untracked();
-    let proofs = Rc::new(RefCell::new(std::collections::BTreeMap::<
-        arkret_sdk::AccountId,
-        garth::own_station_results::OwnStationAgentInteraction,
-    >::new()));
     mode_reads(
         scope,
         key,
         Rc::new(|key| key.accounts.len()),
-        Rc::new(move |request: AgentModeReadKey, previous| {
-            let proofs = proofs.clone();
-            proofs
-                .borrow_mut()
-                .retain(|account, _| previous.contains_key(account));
+        Rc::new(move |request: AgentModeReadKey, proofs| {
             Box::pin(async move {
                 crate::transport::auth::with_authed_sdk_client(
                     &request.base,
@@ -163,48 +160,7 @@ pub(crate) fn agent_modes(
                         let realm = arkret_sdk::RealmId::new(request.realm)?;
                         let client =
                             crate::transport::own_station_results::client_for_http(&http).await?;
-                        let before = std::sync::Arc::new(client.snapshot_head(&realm).await?);
-                        garth::own_station_results::consume_bound_snapshot(&before, &realm)?;
-                        let stream = arkret_sdk::CommitStreamRef::Realm {
-                            realm_id: realm.clone(),
-                        };
-                        let actual = before
-                            .value()?
-                            .visible_stream_heads
-                            .iter()
-                            .find(|entry| entry.stream_ref == stream)
-                            .ok_or_else(|| {
-                                anyhow::anyhow!("Agent mode snapshot omits Realm head")
-                            })?;
-                        let generation = before.value()?.governance_generation;
-                        // Only original, still-authorized evidence at this governing head
-                        // can survive a retry of another Agent in the same batch.
-                        proofs.borrow_mut().retain(|_, proof| proof.value().is_ok_and(|value| {
-                            use arkret_sdk::exact_current_state::ExactCurrentStateReadResponseBody::*;
-                            match value {
-                                Present { governance_generation, effective_stream_head, .. }
-                                | NeverWritten { governance_generation, effective_stream_head, .. } =>
-                                    *governance_generation == generation && effective_stream_head == actual,
-                            }
-                        }));
-                        let mut modes = Modes::new();
-                        for account in &request.accounts {
-                            let missing = !proofs.borrow().contains_key(account);
-                            if missing
-                                && let Ok(Some(value)) = garth::own_station_results::read_agent_interaction_at_cut(
-                                    &client, &realm, account, before.clone()).await {
-                                proofs.borrow_mut().insert(account.clone(), value);
-                            }
-                        }
-                        for (account, proof) in proofs.borrow().iter() {
-                            if let Ok(value) = proof.value()
-                                && let Ok((mode, ..)) = crate::transport::agent_interaction::mode_from_current(value.clone()) {
-                                modes.insert(account.clone(), mode);
-                            }
-                        }
-                        if modes.len() == request.accounts.len() { proofs.borrow_mut().clear(); }
-                        before.value()?;
-                        Ok::<_, anyhow::Error>(modes)
+                        read_modes_at_head(&client, &realm, &request.accounts, &proofs).await
                     },
                 )
                 .await
@@ -222,6 +178,72 @@ pub(crate) fn agent_modes(
         }),
         read_origin,
     )
+}
+
+/// One verified starting snapshot serves this batch. The owner drops its proofs
+/// on every key change or unmount, including leaving and returning to the same Realm.
+pub(crate) async fn read_modes_at_head(
+    client: &arkret_sdk::http_client::own_station_results::OwnStationStateClient,
+    realm: &arkret_sdk::RealmId,
+    accounts: &[arkret_sdk::AccountId],
+    proofs: &RefCell<ModeProofs>,
+) -> anyhow::Result<Modes> {
+    let before = std::sync::Arc::new(client.snapshot_head(realm).await?);
+    garth::own_station_results::consume_bound_snapshot(&before, realm)?;
+    let stream = arkret_sdk::CommitStreamRef::Realm {
+        realm_id: realm.clone(),
+    };
+    let actual = before
+        .value()?
+        .visible_stream_heads
+        .iter()
+        .find(|entry| entry.stream_ref == stream)
+        .ok_or_else(|| anyhow::anyhow!("Agent mode snapshot omits Realm head"))?;
+    let generation = before.value()?.governance_generation;
+    // Only original, still-authorized evidence at this governing head
+    // can survive a retry of another Agent in the same batch.
+    proofs.borrow_mut().retain(|_, proof| {
+        proof.value().is_ok_and(|value| {
+            use arkret_sdk::exact_current_state::ExactCurrentStateReadResponseBody::*;
+            match value {
+                Present {
+                    governance_generation,
+                    effective_stream_head,
+                    ..
+                }
+                | NeverWritten {
+                    governance_generation,
+                    effective_stream_head,
+                    ..
+                } => *governance_generation == generation && effective_stream_head == actual,
+            }
+        })
+    });
+    let mut modes = Modes::new();
+    for account in accounts {
+        let missing = !proofs.borrow().contains_key(account);
+        if missing
+            && let Ok(Some(value)) = garth::own_station_results::read_agent_interaction_at_cut(
+                client,
+                realm,
+                account,
+                before.clone(),
+            )
+            .await
+        {
+            proofs.borrow_mut().insert(account.clone(), value);
+        }
+    }
+    for (account, proof) in proofs.borrow().iter() {
+        if let Ok(value) = proof.value()
+            && let Ok((mode, ..)) =
+                crate::transport::agent_interaction::mode_from_current(value.clone())
+        {
+            modes.insert(account.clone(), mode);
+        }
+    }
+    before.value()?;
+    Ok(modes)
 }
 
 #[cfg(test)]

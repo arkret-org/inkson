@@ -3881,6 +3881,94 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[tokio::test]
+    async fn five_agent_mode_reads_retry_only_the_failed_target_after_a_snapshot_outage() {
+        use crate::test_support::committed_event::FixtureStation;
+        use crate::views::chat::agent_modes::read_modes_at_head;
+        use arkret_models_collaboration::agent_interaction::AgentInteractionExactCurrentSelector;
+        use arkret_sdk::exact_current_state::{
+            ExactCurrentStateReadResponseBody, NeverWrittenExactCurrentSelector,
+        };
+
+        let reader = crate::test_support::authority("did:web:alice.example");
+        let station = FixtureStation::did_web();
+        let (bundle, _, items) =
+            crate::test_support::committed_event::verified_realm_fixture_signed_by(
+                &station,
+                collaboration_fixture_realm_id(),
+                json!({"object": collaboration_genesis(GENESIS_SALT)}),
+                ordinary_bootstrap_entries(&arkret_sdk::ActorId::account(reader.clone())),
+                "alice.example",
+                DEVICE_ID,
+            );
+        let realm = &bundle.realm_id;
+        let mut snapshot = snapshot_at(&bundle, &items, bundle.bundle_issued_at);
+        station.sign_snapshot(&mut snapshot);
+        let head = (200, json!(snapshot));
+        let agents: Vec<_> = (0..5)
+            .map(|i| crate::test_support::authority(&format!("did:web:agent-{i}.example")))
+            .collect();
+        let exact = |index: usize| {
+            (
+                200,
+                json!(ExactCurrentStateReadResponseBody::NeverWritten {
+                    realm_id: realm.clone(),
+                    governance_generation: snapshot.governance_generation,
+                    effective_stream_head: snapshot.visible_stream_heads[0].clone(),
+                    selector: NeverWrittenExactCurrentSelector::AgentInteraction(
+                        AgentInteractionExactCurrentSelector::new(agents[index].clone())
+                    ),
+                }),
+            )
+        };
+        let unavailable = (
+            503,
+            json!(arkret_sdk::Problem::new(
+                "temporarily_unavailable",
+                503,
+                "test outage"
+            )),
+        );
+        let mut replies = vec![head.clone()];
+        for i in 0..4 {
+            replies.extend([exact(i), head.clone()]);
+        }
+        // Fifth exact read fails. The next starting snapshot also fails.
+        // Recovery has exactly one exact response left, bound to the fifth Agent.
+        replies.extend([
+            unavailable.clone(),
+            unavailable,
+            head.clone(),
+            exact(4),
+            head,
+        ]);
+        let (client, server) =
+            crate::transport::own_station_results::test_http::client_with_status(&reader, replies);
+        let proofs = Default::default();
+        let first = read_modes_at_head(&client, realm, &agents, &proofs)
+            .await
+            .unwrap();
+        assert_eq!(first.len(), 4);
+        assert!(!first.contains_key(&agents[4]));
+        assert!(
+            read_modes_at_head(&client, realm, &agents, &proofs)
+                .await
+                .is_err()
+        );
+        let recovered = read_modes_at_head(&client, realm, &agents, &proofs)
+            .await
+            .unwrap();
+        assert_eq!(recovered.len(), 5);
+        assert!(
+            agents
+                .iter()
+                .all(|agent| recovered.get(agent)
+                    == Some(&arkret_sdk::AgentInteractionMode::Private))
+        );
+        server.join().unwrap();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
     async fn signed_snapshot_current_staging_is_atomic_and_cut_bound() {
         use crate::test_support::committed_event::FixtureStation;
         let realm_id = collaboration_fixture_realm_id();
