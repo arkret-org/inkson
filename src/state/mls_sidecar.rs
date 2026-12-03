@@ -455,6 +455,32 @@ impl LocalStateStore {
         self.mls_checkpoint_for_effective_scope(realm_id)
     }
 
+    /// Public receipt coordinates for scheduling ordinary Realm admission.
+    pub(crate) fn realm_mls_checkpoint_coordinates(
+        &self,
+    ) -> BTreeMap<String, (String, u64, Option<arkret_sdk::EventId>)> {
+        self.with_mls_receive_fields(|state, overlay| {
+            state
+                .mls_local_checkpoints
+                .iter()
+                .chain(overlay.snapshots.iter())
+                .filter_map(|(key, checkpoint)| {
+                    let scope = mls_realm_scope(&checkpoint.realm_id).ok()?;
+                    (mls_scope_checkpoint_key(&scope).ok().as_ref() == Some(key)).then(|| {
+                        (
+                            checkpoint.realm_id.clone(),
+                            (
+                                checkpoint.group_id.clone(),
+                                checkpoint.epoch,
+                                checkpoint.group_state_event_id.clone(),
+                            ),
+                        )
+                    })
+                })
+                .collect()
+        })
+    }
+
     pub fn mls_checkpoint_for_effective_scope(
         &self,
         realm_id: &str,

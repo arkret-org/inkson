@@ -12,14 +12,22 @@
 //! Contact with no shared Realm yet has no reachable profile, which is the same
 //! `unknown` a UI must not read as "this peer has not renamed".
 
-use std::sync::{LazyLock, RwLock};
+use std::collections::BTreeMap;
+use std::sync::{Arc, LazyLock, RwLock};
 
 use arkret_models_collaboration::actor_profile_resolution::ConfirmedDisplayNameState;
 
 use crate::account_data::ContactRemark;
 
-static DIRECTORY: LazyLock<RwLock<garth::ActorProfileDirectory>> =
-    LazyLock::new(|| RwLock::new(garth::ActorProfileDirectory::new()));
+type RealmReads = tokio::sync::Mutex<BTreeMap<arkret_sdk::ActorId, chrono::DateTime<chrono::Utc>>>;
+
+#[derive(Default)]
+struct ProfileDirectory {
+    rows: garth::ActorProfileDirectory,
+    readers: BTreeMap<arkret_sdk::RealmId, Arc<RealmReads>>,
+}
+
+static DIRECTORY: LazyLock<RwLock<ProfileDirectory>> = LazyLock::new(Default::default);
 
 /// Forget every cached row on logout or account switch.
 ///
@@ -28,15 +36,16 @@ static DIRECTORY: LazyLock<RwLock<garth::ActorProfileDirectory>> =
 pub(crate) fn reset_session_cache() {
     *DIRECTORY
         .write()
-        .unwrap_or_else(|poison| poison.into_inner()) = garth::ActorProfileDirectory::new();
+        .unwrap_or_else(|poison| poison.into_inner()) = ProfileDirectory::default();
 }
 
 /// Drop the rows a Realm membership authorized, after leaving or suspension.
 pub(crate) fn forget_realm(realm_id: &arkret_sdk::RealmId) {
-    DIRECTORY
+    let mut directory = DIRECTORY
         .write()
-        .unwrap_or_else(|poison| poison.into_inner())
-        .forget_realm(realm_id);
+        .unwrap_or_else(|poison| poison.into_inner());
+    directory.rows.forget_realm(realm_id);
+    directory.readers.remove(realm_id);
 }
 
 /// Current verified profile display for a peer, fresh or stale.
@@ -50,6 +59,7 @@ pub(crate) fn current_display_name(
     DIRECTORY
         .read()
         .unwrap_or_else(|poison| poison.into_inner())
+        .rows
         .view(realm_id, actor_id, chrono::Utc::now())
         .displayable()
         .map(|profile| profile.display_name.clone())
@@ -64,6 +74,7 @@ pub(crate) fn confirmed_display_name_state(
     DIRECTORY
         .read()
         .unwrap_or_else(|poison| poison.into_inner())
+        .rows
         .confirmed_display_name_state(realm_id, actor_id, remark, chrono::Utc::now())
 }
 
@@ -81,31 +92,87 @@ pub(crate) async fn refresh(
     realm_id: arkret_sdk::RealmId,
     actor_ids: Vec<arkret_sdk::ActorId>,
 ) -> anyhow::Result<()> {
-    let now = chrono::Utc::now();
-    let pending = DIRECTORY
-        .read()
-        .unwrap_or_else(|poison| poison.into_inner())
-        .pending_refresh(&realm_id, &actor_ids, now);
-    if pending.is_empty() {
-        return Ok(());
-    }
-    let outcome = crate::transport::auth::with_authed_sdk_client(base_url, api_token, {
-        let realm_id = realm_id.clone();
-        let pending = pending.clone();
-        move |http| async move {
-            let request = arkret_sdk::ActorProfileResolveRequestBody::new(realm_id, pending);
-            http.actor_profile_resolve(&request)
-                .await
-                .map_err(anyhow::Error::from)
-        }
-    })
-    .await
-    .map_err(|error| anyhow::anyhow!("{}", error.display()))?;
-    DIRECTORY
+    let gate = DIRECTORY
         .write()
         .unwrap_or_else(|poison| poison.into_inner())
-        .record(&realm_id, &pending, outcome, chrono::Utc::now());
-    Ok(())
+        .readers
+        .entry(realm_id.clone())
+        .or_default()
+        .clone();
+    let mut retry_at = gate.lock().await;
+    let current = |directory: &ProfileDirectory| {
+        directory
+            .readers
+            .get(&realm_id)
+            .is_some_and(|entry| Arc::ptr_eq(entry, &gate))
+    };
+    let now = chrono::Utc::now();
+    retry_at.retain(|_, deadline| *deadline > now);
+    let pending = {
+        let directory = DIRECTORY
+            .read()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if !current(&directory) {
+            return Ok(());
+        }
+        directory.rows.pending_refresh(&realm_id, &actor_ids, now)
+    };
+    let targets: Vec<_> = pending
+        .into_iter()
+        .filter(|peer| !retry_at.contains_key(peer))
+        .collect();
+    let mut first_error = None;
+    for chunk in targets
+        .chunks(arkret_models_identity::actor_profile_operations::ACTOR_PROFILE_RESOLVE_MAX_ACTORS)
+    {
+        let request =
+            arkret_sdk::ActorProfileResolveRequestBody::new(realm_id.clone(), chunk.to_vec());
+        let outcome =
+            crate::transport::auth::with_authed_sdk_client(base_url, api_token.clone(), |http| {
+                let request = request.clone();
+                async move {
+                    http.actor_profile_resolve(&request)
+                        .await
+                        .map_err(anyhow::Error::from)
+                }
+            })
+            .await;
+        let mut directory = DIRECTORY
+            .write()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if !current(&directory) {
+            return Ok(());
+        }
+        match outcome {
+            Ok(response) => directory
+                .rows
+                .record(&realm_id, chunk, response, chrono::Utc::now()),
+            Err(error) => {
+                let wire = crate::api_error::api_error_status_and_envelope(error.inner());
+                if error.is_auth_expired()
+                    || wire
+                        .as_ref()
+                        .is_some_and(|(status, _)| matches!(status.as_u16(), 401 | 403))
+                {
+                    directory.rows.forget_realm(&realm_id);
+                }
+                let delay = wire
+                    .and_then(|(_, problem)| problem.retry_after_ms())
+                    .unwrap_or(0)
+                    .max(30_000);
+                let deadline = chrono::Utc::now()
+                    .checked_add_signed(chrono::TimeDelta::milliseconds(
+                        delay.min(i64::MAX as u64 / 2) as i64,
+                    ))
+                    .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC);
+                for peer in chunk {
+                    retry_at.insert(peer.clone(), deadline);
+                }
+                first_error.get_or_insert_with(|| anyhow::anyhow!("{}", error.display()));
+            }
+        }
+    }
+    first_error.map_or(Ok(()), Err)
 }
 
 /// The display name a fresh, validated row carries, if any.
@@ -120,6 +187,7 @@ pub(crate) fn current_verified_display_name(
     DIRECTORY
         .read()
         .unwrap_or_else(|poison| poison.into_inner())
+        .rows
         .view(realm_id, actor_id, chrono::Utc::now())
         .current_evidence()
         .map(|evidence| evidence.actor_profile.display_name.clone())

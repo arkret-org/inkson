@@ -918,7 +918,8 @@ async fn ensure_owned_agent_direct_reply(
         .map(|entry| entry.selection)
         .unwrap_or_default();
     selection.message_creation_allowed = true;
-    let updated = replace_agent_participation(http, agent_id, scope.clone(), selection).await?;
+    let updated =
+        replace_agent_participation_at(http, agent_id, scope.clone(), selection, &existing).await?;
     if !participation_reply_is_effective(&updated, &scope) {
         anyhow::bail!("owned-Agent Direct Conversation reply participation remains disabled");
     }
@@ -932,6 +933,16 @@ pub(crate) async fn replace_agent_participation(
     selection: arkret_sdk::ParticipationBits,
 ) -> anyhow::Result<arkret_sdk::AgentParticipationResponseBody> {
     let current = http.agent_participation_get(agent_id).await?;
+    replace_agent_participation_at(http, agent_id, scope, selection, &current).await
+}
+
+async fn replace_agent_participation_at(
+    http: &arkret_sdk::http_client::Client,
+    agent_id: &str,
+    scope: arkret_sdk::ParticipationScope,
+    selection: arkret_sdk::ParticipationBits,
+    current: &arkret_sdk::AgentParticipationResponseBody,
+) -> anyhow::Result<arkret_sdk::AgentParticipationResponseBody> {
     let expected_version = current
         .participation_entries
         .iter()

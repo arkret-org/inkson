@@ -1,6 +1,39 @@
 //! Durable client-selected Station trust, separate from account/session caches.
 
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
+
 use arkret_sdk::{ServiceDescribe, StationConnectionBinding};
+use tokio::sync::OnceCell;
+
+type Description = Arc<OnceCell<ServiceDescribe>>;
+static DISCOVERY: LazyLock<Mutex<HashMap<String, Description>>> = LazyLock::new(Default::default);
+
+pub(crate) fn reset_discovery() {
+    DISCOVERY
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .clear();
+}
+
+fn slot(base: &str, fresh: bool) -> Description {
+    let mut entries = DISCOVERY
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let entry = entries.entry(base.to_owned()).or_default();
+    if fresh && entry.get().is_some() {
+        *entry = Description::default();
+    }
+    entry.clone()
+}
+
+fn current(base: &str, entry: &Description) -> bool {
+    DISCOVERY
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .get(base)
+        .is_some_and(|held| Arc::ptr_eq(held, entry))
+}
 
 mod review;
 pub(crate) use review::connection_changes;
@@ -19,18 +52,41 @@ impl std::fmt::Display for ConnectionTrustChange {
 impl std::error::Error for ConnectionTrustChange {}
 
 pub(crate) async fn discover(base_url: &str) -> anyhow::Result<ServiceDescribe> {
+    description(base_url, true).await
+}
+
+pub(crate) async fn accepted_description(base_url: &str) -> anyhow::Result<ServiceDescribe> {
+    description(base_url, false).await
+}
+
+async fn description(base_url: &str, fresh: bool) -> anyhow::Result<ServiceDescribe> {
     let base = crate::config::validate_server_url(base_url)?;
-    let description =
-        arkret_sdk::http_client::station_connection::fetch_station_description(&base, true).await?;
-    let binding = StationConnectionBinding::from_description(&base, &description, true)?;
-    if let Err(error) = compare_and_store(&binding, None).await {
-        // A discovered mismatch or unavailable trust store must not leave an
-        // earlier authentication route reusable by a later credential refresh.
-        crate::identity::session_refresh::reset_session_grant_runtime();
-        crate::identity::account_auth::clear_authority_resolver_cache();
-        return Err(error);
-    }
-    Ok(description)
+    let entry = slot(base.as_str(), fresh);
+    let result = entry
+        .get_or_try_init(|| async {
+            let descriptor =
+                arkret_sdk::http_client::station_connection::fetch_station_description(&base, true)
+                    .await?;
+            let binding = StationConnectionBinding::from_description(&base, &descriptor, true)?;
+            anyhow::ensure!(
+                current(base.as_str(), &entry),
+                "Station connection changed during discovery"
+            );
+            if let Err(error) = compare_and_store(&binding, None).await {
+                if current(base.as_str(), &entry) {
+                    crate::identity::session_refresh::reset_session_grant_runtime();
+                    reset_discovery();
+                }
+                return Err(error);
+            }
+            Ok::<_, anyhow::Error>(descriptor)
+        })
+        .await?;
+    anyhow::ensure!(
+        current(base.as_str(), &entry),
+        "Station connection changed during discovery"
+    );
+    Ok(result.clone())
 }
 
 /// Read the connection previously accepted by the host. Reading a result must
@@ -306,6 +362,44 @@ extern "C" {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn discovery_joins_an_inflight_read_retries_failure_and_isolates_origins() {
+        let origin = "https://discovery-single-flight.example/";
+        let other = "https://discovery-other-station.example/";
+        let first = slot(origin, true);
+        let concurrent = slot(origin, true);
+        assert!(Arc::ptr_eq(&first, &concurrent));
+        assert!(!Arc::ptr_eq(&first, &slot(other, false)));
+        assert!(
+            first
+                .get_or_try_init(|| async { Err::<ServiceDescribe, _>("offline") })
+                .await
+                .is_err()
+        );
+        let reads = std::cell::Cell::new(0);
+        let fetch = || async {
+            reads.set(reads.get() + 1);
+            tokio::task::yield_now().await;
+            Ok::<_, anyhow::Error>(ServiceDescribe::development(
+                arkret_sdk::Did::new("did:webvh:z6mkfixture:principal.example")?,
+                arkret_sdk::TrustDomainId::new("ak:trust_domain:principal.example")?,
+                arkret_sdk::ServiceKind::Station,
+                vec![],
+                vec![],
+            ))
+        };
+        let (one, two) = tokio::join!(
+            first.get_or_try_init(fetch),
+            concurrent.get_or_try_init(fetch)
+        );
+        assert!(std::ptr::eq(one.unwrap(), two.unwrap()));
+        assert_eq!(reads.get(), 1);
+        assert!(Arc::ptr_eq(&first, &slot(origin, false)));
+        let next = slot(origin, true);
+        assert!(!current(origin, &first));
+        assert!(current(origin, &next));
+    }
 
     fn binding() -> StationConnectionBinding {
         StationConnectionBinding {

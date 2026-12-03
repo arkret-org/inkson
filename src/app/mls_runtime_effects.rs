@@ -32,7 +32,9 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
     let mls_admission_reconcile_in_flight = scope.cage(false);
     let mls_admission_reconcile_pending = scope.cage(false);
     let last_error = context.last_error;
-    let mls_admission_diag_last = scope.cage(String::new());
+    let admission_schedule = Rc::new(std::cell::RefCell::new(
+        crate::mls::admission_reconcile::AdmissionSchedule::default(),
+    ));
     let selected_realm_id = context.selected_realm_id;
     let device_queue = context.device_queue;
     let mls_welcome_bootstrap_key_seen = scope.cage(None::<String>);
@@ -143,8 +145,8 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
         let task_scope = scope.clone();
         scope.effect(move || {
         let state_store = context.state_store.clone();
-        let _ = creator_resume_revision.get();
-        let _ = sync_cursor.get();
+        let revision = creator_resume_revision.get();
+        let generation = context.session_generation.get();
         let ready = secure_store_bootstrap_ready.get() && sync_bootstrap_complete.get();
         let account = active_account.get();
         let credential = token.get();
@@ -154,6 +156,8 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
         let Some(account) = account else {
             return;
         };
+        let worker_context = context.clone();
+        let expected_account = Some(account.clone());
         { let next_value = true; creator_resume_in_flight.revise(|current| *current = next_value) };
         // A resource would observe checkpoint writes inside its future and
         // cancel itself at every install. Spawn the serial worker outside the
@@ -165,6 +169,9 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
                 let records = submitter.creator_bootstrap_records().await?;
                 let mut pending = false;
                 for record in records {
+                    if !worker_context.session_matches(generation, &expected_account) {
+                        break;
+                    }
                     if !matches!(record.intent().effective_scope(), arkret_sdk::ScopeRef::Realm { .. })
                         || record.intent().creator_device_id() != &account.device_id
                         || record.ready_receipt().is_some() || record.rejection().is_some()
@@ -195,11 +202,11 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
             {
                 { let next_value = None; creator_resume_error.revise(|current| *current = next_value) };
             }
-            if retry {
+            if retry && worker_context.session_matches(generation, &expected_account) {
                 crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(5)).await;
             }
             { let next_value = false; creator_resume_in_flight.revise(|current| *current = next_value) };
-            if retry {
+            if retry || creator_resume_revision.get_untracked() != revision || !worker_context.session_matches(generation, &expected_account) {
                 let next = (creator_resume_revision.get_untracked()).wrapping_add(1);
                 { let next_value = next; creator_resume_revision.revise(|current| *current = next_value) };
             }
@@ -450,7 +457,6 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
         let admit_pending = mls_admission_reconcile_pending;
         let admit_retry_attempt = mls_admission_retry_attempt;
         let admit_last_error = last_error;
-        let admit_diag_last = mls_admission_diag_last;
         let secure_store_ready_for_admit = secure_store_bootstrap_ready;
         {
             let context = context.clone();
@@ -473,7 +479,6 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
                 }
                 let session = token.get();
                 let actor = account.principal_id().to_string();
-                let device = account.device_id.clone();
                 if base.trim().is_empty() || session.trim().is_empty() || actor.trim().is_empty() {
                     return;
                 }
@@ -482,73 +487,17 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
                 // scheduling hints: reconciliation independently verifies accepted
                 // history and current endpoint authority before authoring anything.
                 let _ = admit_pending.get();
+                let generation = context.session_generation.get();
+                let agent_revision = owned_agents_rev.get();
                 let candidate_realms = admit_state_store.read(|store| {
                     // The durable Realm epoch is the projection trigger.
                     crate::mls::admission_reconcile::mls_admission_candidate_realms_for_actor(
                         store, &actor,
                     )
                 });
-                if candidate_realms.is_empty() {
-                    // Make a stuck admin observable. wasm tracing is capped at
-                    // WARN, so INFO/DEBUG here would be invisible — emit a
-                    // throttled WARN naming the blocking cause.
-                    let Some(diag) = admit_state_store.read(|store| {
-                    let encrypted_local_realms = store
-                        .load()
-                        .realm_tree_projections
-                        .keys()
-                        .filter(|realm_id| {
-                            realm_id.starts_with("ak:realm:")
-                                && store.realm_projection_is_mls_encrypted(realm_id)
-                        })
-                        .count();
-                    if encrypted_local_realms == 0 {
-                        None
-                    } else {
-                        let encrypted_snapshot_realms = store
-                            .mls_local_checkpoints()
-                            .keys()
-                            .filter(|realm_id| {
-                                realm_id.starts_with("ak:realm:")
-                                    && store.realm_projection_is_mls_encrypted(realm_id)
-                            })
-                            .count();
-                        Some(format!(
-                            "candidate_realms=0 encrypted_local_realms={encrypted_local_realms} encrypted_snapshot_realms={encrypted_snapshot_realms}"
-                        ))
-                    }
-                }) else {
+                if candidate_realms.is_empty() && !admit_in_flight.get_untracked() {
+                    *admission_schedule.borrow_mut() = Default::default();
                     return;
-                };
-                    if admit_diag_last.get() != diag {
-                        {
-                            let next_value = diag.clone();
-                            admit_diag_last.revise(|current| *current = next_value)
-                        };
-                        tracing::warn!(
-                            target: "mls_admission",
-                            %diag,
-                            "admission pre-filter blocked: no local encrypted Realm has an admission-capable MLS snapshot"
-                        );
-                    }
-                    return;
-                }
-                let candidate_diag = candidate_realms
-                    .iter()
-                    .map(|(realm_id, joined_sig)| format!("{realm_id}:joined=[{joined_sig}]"))
-                    .collect::<Vec<_>>()
-                    .join("|");
-                if admit_diag_last.get() != candidate_diag {
-                    {
-                        let next_value = candidate_diag.clone();
-                        admit_diag_last.revise(|current| *current = next_value)
-                    };
-                    tracing::warn!(
-                        target: "mls_admission",
-                        candidate_count = candidate_realms.len(),
-                        diag = %candidate_diag,
-                        "admission pre-filter passed: reconciling local encrypted Realm candidates"
-                    );
                 }
                 // Read in-flight with `peek()` (NOT `()`) so this effect does not
                 // subscribe to the guard and self-spin on set(true)/set(false).
@@ -584,20 +533,36 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
                     let next_value = true;
                     admit_in_flight.revise(|current| *current = next_value)
                 };
+                let schedule = admission_schedule.clone();
+                let device_revision = context.device_directory_revision.get_untracked();
+                let directory_epoch = crate::identity::device_directory::session_cache_epoch();
+                let read_context = context.clone();
                 if let Err(error) = crate::runtime_helpers::spawn_owned(&task_scope, async move {
+                    let mut round_schedule = std::mem::take(&mut *schedule.borrow_mut());
+                    round_schedule.begin(
+                        (generation, device_revision, directory_epoch, agent_revision),
+                        &candidate_realms,
+                    );
+                    let round_schedule_ref = &mut round_schedule;
                     let outcome =
                     crate::transport::auth::with_authed_api(&base, session, |api| async move {
                         let mut admitted_total = 0_usize;
                         let mut deferred_total = 0_usize;
                         let mut failures = Vec::<String>::new();
                         let state_handle = admit_state_store.handle();
-                        for (realm_id, _) in candidate_realms {
+                        let expected_account = Some(account.clone());
+                        let current = || read_context.session_matches(generation, &expected_account)
+                            && read_context.device_directory_revision.get_untracked() == device_revision
+                            && crate::identity::device_directory::session_cache_epoch() == directory_epoch
+                            && owned_agents_rev.get_untracked() == agent_revision;
+                        let mut devices = crate::mls::admission_reconcile::AdmissionDevices::new(&account, &current, round_schedule_ref);
+                        for (realm_id, checkpoint) in candidate_realms {
                             match crate::runtime_helpers::boxed_future(|| crate::mls::admission_reconcile::reconcile_mls_admissions_for_realm(
                                 &api,
                                 &state_handle,
                                 realm_id.clone(),
-                                actor.clone(),
-                                device.to_string(),
+                                Some(checkpoint),
+                                &mut devices,
                             ))
                             .await
                             {
@@ -612,6 +577,7 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
                         Ok::<_, anyhow::Error>((admitted_total, deferred_total, failures))
                     })
                     .await;
+                    *schedule.borrow_mut() = round_schedule;
                     let retry_needed = outcome
                         .as_ref()
                         .map(|(_, deferred, failures)| *deferred > 0 || !failures.is_empty())

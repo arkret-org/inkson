@@ -1,30 +1,10 @@
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::sync::Arc;
-
-use tokio::sync::OnceCell;
 use url::Url;
-
-use crate::transport::TransportClient;
-
-thread_local! {
-    /// Process-wide cache of resolved account authorities, keyed by principal
-    /// server URL. The `/_arkret/describe` `authentication_metadata` this is derived from
-    /// is pinned durably before entering this connection-local cache.
-    /// Without it, every session-grant rotation rebuilds a fresh `TransportClient`
-    /// and re-fetches describe (the per-instance `describe_cached` OnceCell is
-    /// useless across instances), so any upstream refresh loop becomes a
-    /// `describe` request storm. Cleared on reconnect via
-    /// [`clear_authority_resolver_cache`].
-    static AUTHORITY_RESOLVER_CACHE: RefCell<HashMap<String, Arc<OnceCell<AuthorityResolver>>>> =
-        RefCell::new(HashMap::new());
-}
 
 /// Drop the cached authority resolution(s). Called on an explicit reconnect /
 /// server switch (`connect()`), so a genuinely re-pointed Account Authority is
 /// re-probed instead of served from a stale cache.
 pub fn clear_authority_resolver_cache() {
-    AUTHORITY_RESOLVER_CACHE.with(|cache| cache.borrow_mut().clear());
+    crate::station_connection::reset_discovery();
 }
 
 pub async fn resolve_principal_gate_account_base_url(station_url: &str) -> anyhow::Result<String> {
@@ -59,39 +39,8 @@ impl AuthorityResolver {
     /// Discover the Account Authority from the Station's root
     /// `/_arkret/describe` and its strongly-typed `authentication_metadata`.
     pub async fn discover(station_url: &str) -> anyhow::Result<Self> {
-        let key = crate::config::validate_server_url(station_url)?.to_string();
-        let slot = AUTHORITY_RESOLVER_CACHE
-            .with(|cache| cache.borrow_mut().entry(key.clone()).or_default().clone());
-        let resolver = slot
-            .get_or_try_init(|| async {
-                let principal = TransportClient::unauthenticated(&key)?;
-                let description = principal.describe().await?;
-                Self::from_description(&key, &description)
-            })
-            .await?;
-        anyhow::ensure!(
-            AUTHORITY_RESOLVER_CACHE.with(|cache| cache
-                .borrow()
-                .get(&key)
-                .is_some_and(|live| Arc::ptr_eq(live, &slot))),
-            "Station connection changed during discovery"
-        );
-        Ok(resolver.clone())
-    }
-
-    /// Bootstrap has already verified and pinned this Station description.
-    pub(crate) fn remember_description(
-        station_url: &str,
-        description: &arkret_sdk::ServiceDescribe,
-    ) -> anyhow::Result<()> {
-        let key = crate::config::validate_server_url(station_url)?.to_string();
-        let resolver = Self::from_description(&key, description)?;
-        AUTHORITY_RESOLVER_CACHE.with(|cache| {
-            cache
-                .borrow_mut()
-                .insert(key, Arc::new(OnceCell::new_with(Some(resolver))));
-        });
-        Ok(())
+        let description = crate::station_connection::accepted_description(station_url).await?;
+        Self::from_description(station_url, &description)
     }
 
     pub(crate) fn from_description(
