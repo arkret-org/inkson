@@ -218,26 +218,56 @@ pub(super) async fn account_frame(
             continue;
         }
         let realm_id = arkret_sdk::RealmId::new(realm.clone()).map_err(protocol)?;
-        let response = client.snapshot_head(&realm_id).await?;
+        let private_history_only = entry.current.is_none()
+            && entry.baseline.is_none()
+            && entry.streams.as_ref().is_some_and(|windows| {
+                !windows.is_empty()
+                    && windows.iter().all(|window| {
+                        matches!(window.stream_ref, CommitStreamRef::Sidecar { .. })
+                            && (window.preview_only == Some(true)
+                                || snapshot_window_basis(window).is_some())
+                    })
+            });
+        let response = if private_history_only {
+            None
+        } else {
+            Some(client.snapshot_head(&realm_id).await?)
+        };
+        let session = client.session()?;
         let mut current_replica = recovery
             .current_by_realm
             .get(&realm_id)
-            .filter(|(session, _)| session == response.session())
+            .filter(|(saved, _)| saved == session)
             .map(|(_, replica)| replica.clone())
             .unwrap_or_else(|| OwnStationReplica::new(realm_id.clone()));
-        let transition = super::PinDisclosureTransition::install(&mut current_replica, &response)?;
-        let snapshot = response.value()?;
-        let session = client.session()?;
-        validate_current_product(snapshot, &realm_id)?;
+        let transition = if let Some(response) = &response {
+            let transition =
+                super::PinDisclosureTransition::install(&mut current_replica, response)?;
+            validate_current_product(response.value()?, &realm_id)?;
+            transition
+        } else {
+            None
+        };
+        let snapshot = response
+            .as_ref()
+            .map(|response| response.value())
+            .transpose()?;
         let mut claimed = claimed_rows_by_stream(&realm_id, entry)?;
         for window in entry.streams.iter().flatten() {
             let rows = claimed.remove(&window.stream_ref).unwrap_or_default();
             // Exact frozen windows may reuse their already admitted capabilities.
             // A different local provider/grant or window requires fresh self reads.
+            if private_history_only && window.preview_only == Some(true) {
+                accepted.preview_streams.insert(window.stream_ref.clone());
+                continue;
+            }
             let cached = recovery.windows.remove(&window.stream_ref).filter(|saved| {
-                saved.window == *window
+                // Retrying private history must recheck the exact basis at H even when a
+                // later current cut or local session happens to look identical.
+                !matches!(window.stream_ref, CommitStreamRef::Sidecar { .. })
+                    && saved.window == *window
                     && &saved.session == session
-                    && saved.replica.snapshot() == Some(snapshot)
+                    && saved.replica.snapshot() == snapshot
                     && saved.pages.iter().all(|page| page.session() == session)
             });
             let (mut replica, cached_pages) = match cached {
@@ -246,12 +276,14 @@ pub(super) async fn account_frame(
             };
             // Fresh current disclosure must still cover the admitted history;
             // install_bound_snapshot rejects a changed session, rollback or fork.
-            replica.install_bound_snapshot(&response)?;
+            if let Some(response) = &response {
+                replica.install_bound_snapshot(response)?;
+            }
             let pages = match cached_pages {
                 Some(pages) => Some(pages),
                 None => {
                     match crate::runtime::boxed_future_from(|| {
-                        window_pages(&client, &realm_id, &response, &mut replica, window)
+                        window_pages(&client, &realm_id, response.as_ref(), &mut replica, window)
                     })
                     .await
                     {
@@ -292,10 +324,12 @@ pub(super) async fn account_frame(
                 if replica.head(&window.stream_ref).is_some_and(|head| {
                     head.stream_position < expected
                         && (head.commit_id == window.head_commit_ref
-                            || snapshot.visible_stream_heads.iter().any(|signed| {
-                                signed.stream_ref == window.stream_ref
-                                    && signed.stream_position == expected
-                                    && signed.commit_id == window.head_commit_ref
+                            || snapshot.is_some_and(|snapshot| {
+                                snapshot.visible_stream_heads.iter().any(|signed| {
+                                    signed.stream_ref == window.stream_ref
+                                        && signed.stream_position == expected
+                                        && signed.commit_id == window.head_commit_ref
+                                })
                             }))
                 }) {
                     accepted.stream_interruption.get_or_insert(
@@ -330,6 +364,8 @@ pub(super) async fn account_frame(
             return Err(protocol("Account originals have no independent window"));
         }
         if let Some(current) = &entry.current {
+            let snapshot = snapshot
+                .ok_or_else(|| protocol("Account current has no verified current snapshot"))?;
             if !snapshot_covers_account_cut(snapshot, current) {
                 return Err(protocol(
                     "own Station current snapshot does not cover the Account cut",
@@ -391,10 +427,9 @@ pub(super) async fn account_frame(
                     }
                 )
             }) {
-                recovery.current_by_realm.insert(
-                    realm_id.clone(),
-                    (response.session().clone(), current_replica),
-                );
+                recovery
+                    .current_by_realm
+                    .insert(realm_id.clone(), (session.clone(), current_replica));
             } else {
                 recovery.current_by_realm.remove(&realm_id);
             }

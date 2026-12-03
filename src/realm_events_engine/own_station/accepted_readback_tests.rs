@@ -43,6 +43,37 @@ async fn unavailable_realm_detail_does_not_read_an_inaccessible_snapshot() {
         if reason.contains("unavailable Realm detail cannot carry projection data")));
 }
 
+#[tokio::test]
+async fn personal_sidecar_preview_has_no_full_current_or_pcr_reads() {
+    let account = crate::test_support::authority_at_station(
+        "did:web:agent.example",
+        "ak:did_core:web:test-server.example",
+    );
+    let (client, server) =
+        crate::transport::own_station_results::test_http::client(&account, vec![]);
+    server.join().unwrap();
+    let (realm, sidecar_id, _) = readback_ids();
+    let target = CommitStreamRef::Sidecar {
+        realm_id: realm.clone(),
+        sidecar_id,
+    };
+    let frame = serde_json::from_value(json!({
+        "kind": "delta", "cursor": "ak:cursor:Yg",
+        "realms": { (realm.as_str()): { "streams": [{
+            "stream_ref": target, "head_commit_ref": arkret_wire::RealmCommitId::from_digest([42;32]),
+            "next_position": 8, "limited": true, "max_window_event_count": 2,
+            "complete": true, "preview_only": true
+        }]}}
+    })).unwrap();
+    let proof = account_frame(client, &frame, &mut Default::default())
+        .await
+        .unwrap();
+    assert!(proof.preview_streams().contains(&target));
+    assert!(proof.own_pages().is_empty());
+    assert!(proof.current_snapshots().is_empty());
+    assert!(proof.own_replicas.is_empty());
+}
+
 #[test]
 fn bound_readback_session_guard_is_safe_inside_the_store_write_callback() {
     let account = crate::test_support::authority_at_station(
