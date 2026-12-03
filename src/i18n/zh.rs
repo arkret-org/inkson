@@ -977,7 +977,10 @@ pub fn chinese_translations() -> TranslationDict {
         "加密 Realm 始终启用端到端加密。可在下方管理你的恢复密钥。",
     );
     dict.set("settings.key_backup.title", "恢复选项");
-    dict.set("settings.key_backup.body", "设置加密历史恢复后，系统会自动创建备份。你可以前往恢复设置管理恢复方式。");
+    dict.set(
+        "settings.key_backup.body",
+        "设置加密历史恢复后，系统会自动创建备份。你可以前往恢复设置管理恢复方式。",
+    );
     dict.set("settings.key_backup.open_recovery", "恢复与备份");
     dict.set("settings.mimi.title", "MIMI 互操作检查");
     dict.set("settings.mimi.refresh_directory", "刷新目录");
