@@ -959,3 +959,41 @@ async fn native_search_holder_samples_expiry_inside_the_acquired_store_read() {
     );
     assert_eq!(timer.now(), deadline);
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn native_search_applies_sensitive_body_rules_before_query_matching() {
+    use crate::state::current_index::search::tests::install_search_field_rule;
+    for handling in ["redact", "hash", "omit"] {
+        let (_directory, mut store, account, _) = authorized_store().await;
+        install_search_field_rule(&mut store, handling).await;
+        let original = local_decrypted_index_search(
+            &store,
+            &account.authority,
+            &account.device_id,
+            "needle",
+            &[],
+            None,
+            10,
+        )
+        .await
+        .unwrap();
+        assert!(original.results.is_empty());
+        let masked = local_decrypted_index_search(
+            &store,
+            &account.authority,
+            &account.device_id,
+            "redacted",
+            &[],
+            None,
+            10,
+        )
+        .await
+        .unwrap();
+        if handling == "redact" {
+            assert_eq!(masked.results.len(), 1);
+            assert_eq!(masked.results[0]["content"]["body"], "[redacted]");
+        } else {
+            assert!(masked.results.is_empty());
+        }
+    }
+}

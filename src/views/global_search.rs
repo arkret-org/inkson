@@ -360,7 +360,6 @@ async fn search_local_with_clock(
                 &message.strand_id,
             ) || !privacy
                 .allows_serialized(crate::sidecar::SidecarDisclosureSurface::Search, &probe)
-                || !body.to_lowercase().contains(&needle)
             {
                 continue;
             }
@@ -373,7 +372,7 @@ async fn search_local_with_clock(
                         .find(|row| row.event.event_id == content.source)
                 })
                 .unwrap_or(original);
-            response.results.push(json!({
+            let mut result = json!({
                 "realm_id": message.realm_id, "strand_id": message.strand_id,
                 "kind": "message", "surface": "message", "event_id": message.id,
                 "message_id": message.id, "actor_id": original.event.actor_id,
@@ -381,7 +380,29 @@ async fn search_local_with_clock(
                 "source_event_id": body_source.event.event_id, "source_commit": body_source.commit,
                 "index_profile": arkret_sdk::ProfileId::SEARCH_CLIENT_INDEX_V1,
                 "index_source": "local_decrypted_client_index"
-            }));
+            });
+            let mut publish = true;
+            for source_id in [&original.event.event_id, &body_source.event.event_id] {
+                if let Some(fields) = page.sensitive.get(source_id) {
+                    // A rich preview may incorporate several distinct source fields.
+                    // Only native text has a proved one-to-one body mapping here.
+                    publish &= message.protocol_content.as_ref().is_some_and(|c| {
+                        c.content.kind == arkret_sdk::ContentBlockKind::Text
+                            && c.content.parts.is_empty()
+                            && c.content.body.trim() == body
+                    });
+                    publish &= project_search_result(fields, &mut result);
+                }
+            }
+            if !publish
+                || !result
+                    .pointer("/content/body")
+                    .and_then(Value::as_str)
+                    .is_some_and(|visible| visible.to_lowercase().contains(&needle))
+            {
+                continue;
+            }
+            response.results.push(result);
             if response.results.len() >= limit.min(100) {
                 break;
             }
@@ -401,6 +422,42 @@ async fn search_local_with_clock(
         response.results.clear()
     }
     Ok((response, recheck_at))
+}
+
+fn project_search_result(
+    fields: &arkret_policy::grant_evaluation::SensitiveReadFields,
+    result: &mut Value,
+) -> bool {
+    let Some(object) = result.as_object_mut() else {
+        return false;
+    };
+    for (name, value) in object {
+        if name == "content" {
+            for path in ["content", "encrypted_content", "new_content"] {
+                if !fields.project(path, value) {
+                    return false;
+                }
+            }
+            if let Some(body) = value.get_mut("body")
+                && !fields.project("body", body)
+            {
+                return false;
+            }
+        } else {
+            // Commit coordinates and the navigation/sender aliases are returned
+            // together. A partially rewritten proof cannot be safely displayed.
+            let before = value.clone();
+            let alias = match name.as_str() {
+                "actor_id" => "created_by",
+                "message_id" | "event_id" => "id",
+                _ => name,
+            };
+            if !fields.project(name, value) || !fields.project(alias, value) || *value != before {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 fn searchable_message_body(body: &str, redacted: bool) -> Option<&str> {
