@@ -1344,11 +1344,12 @@ pub(super) mod tests {
         arkret_sdk::RealmStateSnapshot,
         serde_json::Value,
     ) {
-        content_burst_fixture_with_membership(false)
+        content_burst_fixture_with(false, None)
     }
 
-    fn content_burst_fixture_with_membership(
+    fn content_burst_fixture_with(
         member: bool,
+        last_content: Option<serde_json::Value>,
     ) -> (
         Vec<CommittedEventView>,
         arkret_sdk::RealmStateSnapshot,
@@ -1399,12 +1400,14 @@ pub(super) mod tests {
                 }),
             ));
         }
-        for number in 0..20 {
+        let text = |number| serde_json::json!({"kind":"ak.content.text","body":format!("Content {number}")});
+        let last = last_content.unwrap_or_else(|| text(19));
+        for content in (0..19).map(text).chain(std::iter::once(last)) {
             entries.push((
                 "ak.message.create".to_owned(),
                 serde_json::json!({
                     "strand_id":strand_id,"track_name":"discussion",
-                    "content":{"kind":"ak.content.text","body":format!("Content {number}")}
+                    "content":content
                 }),
             ));
         }
@@ -1476,9 +1479,16 @@ pub(super) mod tests {
         let _secure = crate::secure_key_store::DefaultSecureKeyStoreTestGuard::replace(Arc::new(
             garth::MemorySecureKeyStore::default(),
         ));
-        let (rows, snapshot, key) = content_burst_fixture();
+        let fixture =
+            arkret_schema_conformance::spec_json_artifact("fixtures/content-history-fixture.json")
+                .unwrap();
+        let attachment = fixture["attachment_key_receive"]["parent_plaintext"].clone();
+        let (rows, snapshot, key) = content_burst_fixture_with(false, Some(attachment));
         let realm = snapshot.realm_id.clone();
-        let original = rows[2].clone();
+        let CommittedEventView::Full(plain) = &rows[2] else {
+            panic!("fixture requires a text message");
+        };
+        let original = rows.last().unwrap().clone();
         let original_event = match &original {
             CommittedEventView::Full(full) => full.event.clone(),
             _ => panic!("fixture requires an original"),
@@ -1515,15 +1525,12 @@ pub(super) mod tests {
         let mut local =
             crate::state::LocalStateStore::with_path(directory.path().join("idle.json"));
         local.switch_active_account(&account).unwrap();
-        local.retain_encrypted_original(&original_event);
+        local.retain_encrypted_original(&plain.event);
         let store = Arc::new(Mutex::new(local));
         let projector = test_projector(store.clone(), &realm);
         crate::mls::history_exchange::reconcile(&client, &projector.state_store, &realm, &snapshot)
             .await
             .unwrap();
-        server.join().unwrap();
-        // The real HTTP source is now closed. Repeating native GET/scan would
-        // fail; successful no-work passes cannot hide any extra requests.
         for _ in 0..20 {
             crate::mls::history_exchange::reconcile(
                 &client,
@@ -1534,6 +1541,24 @@ pub(super) mod tests {
             .await
             .unwrap();
         }
+        assert_eq!(
+            observed.lock().unwrap().len(),
+            1,
+            "only the initial snapshot for plain text"
+        );
+        store
+            .lock()
+            .unwrap()
+            .retain_encrypted_original(&original_event);
+        let error = crate::mls::history_exchange::reconcile(
+            &client,
+            &projector.state_store,
+            &realm,
+            &snapshot,
+        )
+        .await
+        .expect_err("an attachment cannot recover a key without a durable MLS baseline");
+        assert!(error.to_string().contains("requires an installed Realm baseline"));
         {
             let requests = observed.lock().unwrap();
             assert_eq!(requests.len(), 4);
@@ -1545,6 +1570,7 @@ pub(super) mod tests {
                 1
             );
         }
+        server.join().unwrap();
         store
             .lock()
             .unwrap()
@@ -2821,7 +2847,7 @@ pub(super) mod tests {
     #[tokio::test]
     async fn recovered_account_history_is_searchable_without_repeating_frame_rows() {
         let (_directory, index, ..) = crate::state::current_index::search::tests::setup().await;
-        let (rows, snapshot, key) = content_burst_fixture_with_membership(true);
+        let (rows, snapshot, key) = content_burst_fixture_with(true, None);
         let originals = rows
             .iter()
             .filter_map(|row| match row {
