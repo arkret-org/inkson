@@ -21,6 +21,65 @@ pub(crate) struct RealmContents {
     pub chats: Vec<NavigationEntry>,
     pub chat_current: BTreeMap<String, arkret_sdk::CurrentState>,
 }
+
+fn contents_from_current(
+    store: &crate::state::LocalStateStore,
+    realm: &str,
+    account: &crate::config::ActiveAccountContext,
+    rows: &[arkret_sdk::CurrentState],
+) -> anyhow::Result<RealmContents> {
+    use crate::views::kanban::{
+        board_space_options_from_projection, space_container_views_from_current,
+    };
+    let mut spaces = space_container_views_from_current(rows, realm);
+    spaces.retain(|space| space.state == arkret_sdk::SpaceState::Active);
+    let mut contents = RealmContents {
+        boards: board_space_options_from_projection(&spaces)
+            .into_iter()
+            .map(|board| {
+                let id = board.id.to_string();
+                let title = if board.title == id {
+                    String::new()
+                } else {
+                    board.title
+                };
+                NavigationEntry { id, title }
+            })
+            .collect(),
+        ..Default::default()
+    };
+    for row in rows {
+        let arkret_sdk::CurrentState::Value {
+            selector: arkret_sdk::CurrentSelector::Strand { strand_id },
+            source_stream_ref,
+            value,
+            ..
+        } = row
+        else {
+            continue;
+        };
+        let strand: arkret_sdk::Strand = serde_json::from_value(value.clone())?;
+        anyhow::ensure!(
+            matches!(source_stream_ref, arkret_sdk::CommitStreamRef::Realm { realm_id } if realm_id.as_str() == realm)
+                && strand.realm_id.as_str() == realm
+                && strand.id.as_ref() == Some(strand_id),
+            "navigation Strand differs from its current selector"
+        );
+        if strand.is_active_chat() {
+            let id = strand_id.to_string();
+            let title = crate::views::metadata::strand_title(
+                store,
+                &strand,
+                &account.authority,
+                &account.device_id,
+            )
+            .unwrap_or_default();
+            contents.chat_current.insert(id.clone(), row.clone());
+            contents.chats.push(NavigationEntry { id, title });
+        }
+    }
+    Ok(contents)
+}
 #[derive(Clone, Copy)]
 pub(crate) struct ContentsState {
     pub data: Cage<Option<Result<RealmContents, String>>>,
@@ -71,7 +130,7 @@ impl RealmNavigation {
         let seen = Rc::new(RefCell::new(None));
         let task = Rc::new(RefCell::new(None::<glory::core::TaskToken>));
         let weak = scope.downgrade();
-        let current_rows = RefCell::new(Vec::<String>::new());
+        let current_rows = RefCell::new(None);
         let snapshots = Rc::new(RefCell::new(
             garth::own_station_results::OwnStationReplica::new(
                 arkret_sdk::RealmId::new(realm.clone()).ok()?,
@@ -93,32 +152,37 @@ impl RealmNavigation {
                 && !app
                     .state_store
                     .read(|store| store.account_scope_read_denied(&realm));
-            app.state_store.read(|store| {
-                if app.selected_realm_id.get_untracked() != realm {
-                    return;
+            // The selected Realm already has the account owner's admitted inventory.
+            // The paginated bootstrap below also serves expanded, unselected Realms.
+            let selected = app.selected_realm_id.get() == realm;
+            if allowed && selected && app.state_store.read(|store| {
+                if store.current_product_cut_generation(&realm).is_none() {
+                    return false;
                 }
-                if let Some(view) = store.current_product_view()
-                    && let Some(entries) = view.entries_for(&realm)
-                {
-                    let mut revisions: Vec<_> = entries
-                        .iter()
-                        .filter_map(|entry| {
-                            let arkret_sdk::CurrentState::Value {
-                                selector, revision, ..
-                            } = entry;
-                            matches!(
-                                selector,
-                                arkret_sdk::CurrentSelector::Space { .. }
-                                    | arkret_sdk::CurrentSelector::Strand { .. }
-                            )
-                            .then(|| serde_json::to_string(&(selector, revision)).ok())
-                            .flatten()
-                        })
-                        .collect();
-                    revisions.sort();
-                    *current_rows.borrow_mut() = revisions;
+                let Some(view) = store.current_product_view() else { return false };
+                let Some(entries) = view.entries_for(&realm) else { return false };
+                let revisions: Vec<_> = entries.iter().filter_map(|row| {
+                    let arkret_sdk::CurrentState::Value { selector, revision, .. } = row;
+                    matches!(selector, arkret_sdk::CurrentSelector::Space { .. }
+                        | arkret_sdk::CurrentSelector::SpaceParent { .. }
+                        | arkret_sdk::CurrentSelector::Strand { .. })
+                        .then(|| (selector.clone(), revision.clone()))
+                }).collect();
+                if current_rows.borrow().as_ref() != Some(&revisions) {
+                    *current_rows.borrow_mut() = Some(revisions);
+                    let result = contents_from_current(store, &realm, &account, entries)
+                        .map_err(|error| error.to_string());
+                    if state.data.get_untracked().as_ref() != Some(&result) {
+                        state.data.revise(|data| *data = Some(result));
+                    }
                 }
-            });
+                true
+            }) {
+                if let Some(previous) = task.borrow_mut().take() { previous.cancel(); }
+                seen.borrow_mut().take();
+                return;
+            }
+            current_rows.borrow_mut().take();
             let stamp = app.state_store.read(|store| {
                 store.with_unoverlaid_account_fields(|snapshot| {
                     let operations = snapshot
@@ -179,7 +243,6 @@ impl RealmNavigation {
                 revision,
                 allowed,
                 stamp,
-                current_rows.borrow().clone(),
             );
             if seen.borrow().as_ref() == Some(&request) {
                 return;
