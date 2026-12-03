@@ -181,7 +181,7 @@ struct MessageMergeIndex {
 
 #[cfg(test)]
 thread_local! {
-    static MERGE_INDEX_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static MERGE_INDEX_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl MessageMergeIndex {

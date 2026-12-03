@@ -295,6 +295,13 @@ mod tests {
         settle(&dom);
         {
             assert_eq!(signals.messages.get().len(), 1);
+            let steps = super::super::model::MERGE_INDEX_STEPS.with(Cell::get);
+            signals.epoch.revise(|epoch| *epoch += 1);
+            settle(&dom);
+            assert_eq!(
+                super::super::model::MERGE_INDEX_STEPS.with(Cell::get),
+                steps
+            );
             {
                 let next_value = "next".to_owned();
                 signals.realm.revise(|value| *value = next_value);
@@ -318,30 +325,37 @@ fn local_ordinary_timeline(
     sync_cursor: Cage<String>,
     realm_live_epoch: Cage<u64>,
 ) {
-    let account_sync_ready = scope.bond(move || crate::app::account_sync_ready(&sync_cursor.get()));
+    let timeline_ready = scope.cage(false);
+    scope.effect(move || {
+        let ready =
+            crate::app::account_sync_ready(&sync_cursor.get()) || realm_live_epoch.get() != 0;
+        if timeline_ready.get_untracked() != ready {
+            timeline_ready.revise(|value| *value = ready);
+        }
+    });
     scope.effect(move || {
         let realm = selected_realm_id.get();
-        let ready = account_sync_ready.get();
-        let live_epoch = realm_live_epoch.get();
-        let projected = ordinary_timeline.get();
-        if (!ready && live_epoch == 0) || realm.trim().is_empty() {
+        let realm = realm.trim();
+        if !timeline_ready.get() || realm.is_empty() {
             return;
         }
-        // This Memo has already verified and folded the complete history,
-        // including revisions and control Events. Never fold/decrypt it again.
-        let incoming = projected
-            .iter()
-            .filter(|message| message.realm_id == realm.trim())
-            .cloned()
-            .collect();
-        let current = messages.get_untracked();
-        let mut next = current.clone();
-        merge_chat_messages(&mut next, incoming);
-        if current != next {
-            {
-                let next_value = next;
-                messages.revise(|value| *value = next_value);
-            };
+        let updated = ordinary_timeline.with(|projected| {
+            messages.with_untracked(|current| {
+                let incoming: Vec<_> = projected
+                    .iter()
+                    .filter(|message| message.realm_id == realm)
+                    .cloned()
+                    .collect();
+                if incoming.is_empty() {
+                    return None;
+                }
+                let mut next = current.clone();
+                merge_chat_messages(&mut next, incoming);
+                (next != *current).then_some(next)
+            })
+        });
+        if let Some(next) = updated {
+            messages.revise(|value| *value = next);
         }
     });
 }
