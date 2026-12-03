@@ -82,7 +82,7 @@ gate *args:
 # the wasm-bindgen-test-runner matching Cargo.lock and a WebDriver-compatible Chrome install.
 [env("CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER", "wasm-bindgen-test-runner")]
 test-wasm:
-    cargo test --locked --target wasm32-unknown-unknown --test mls_data_plane_wasm --test wasm_indexed_db_capacity
+    cargo test --locked --target wasm32-unknown-unknown --features web --test mls_data_plane_wasm --test wasm_indexed_db_capacity --test wasm_hosted_station
 
 # Run Playwright e2e tests.
 e2e:

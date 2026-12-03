@@ -3990,12 +3990,6 @@ export async function mockArkretApi(
       // A closed service-unavailable result is not an unlock challenge or proof.
       return mockProblem(route, "temporarily_unavailable", "The explicitly preseeded backup unlock service is temporarily unavailable in this fixture.");
     }
-    if (url.pathname === "/_arkret/self/actor-profiles/query" && route.request().method() === "POST") {
-      expect(route.request().headers()["arkret-operation"]).toBe("ak.self.actor_profile.read.resolve.v1");
-      validateMockSchema("schemas/actor-profile-operations.schema.json#/$defs/resolve_request_body", await contractRequestBody(route));
-      // Native archival responses cannot authorize the ordinary mock account.
-      return mockProblem(route, "not_implemented", "Native Actor Profile resolution is not implemented by this fixture.");
-    }
 
     if (
       /^\/_arkret\/self\/keys\/backups\/[^/]+\/unlock-challenge$/.test(url.pathname) &&
@@ -4069,6 +4063,16 @@ export async function mockArkretApi(
     }
 
     if (url.pathname === new URL(ACTOR_PROFILE_UNAVAILABLE_FIXTURE.url).pathname) {
+      // Only the ordinary bearer fixture receives the deployment-level refusal.
+      // Signed callers must pass the live fixture's holder and membership checks.
+      const request = route.request();
+      if (request.headers().authorization === "Bearer sx:e2e-token") {
+        expect(request.url()).toBe(ACTOR_PROFILE_UNAVAILABLE_FIXTURE.url);
+        expect(request.method()).toBe("POST");
+        expect(request.headers()["arkret-operation"]).toBe(ACTOR_PROFILE_UNAVAILABLE_FIXTURE.operation);
+        validateMockSchema(ACTOR_PROFILE_UNAVAILABLE_FIXTURE.requestSchema, await contractRequestBody(route));
+        return mockProblem(route, "not_implemented", "Native Actor Profile resolution is not implemented by this fixture.");
+      }
       const body = validateFixtureDpopRequest(route, ACTOR_PROFILE_UNAVAILABLE_FIXTURE) as {
         realm_id: string; actor_ids: unknown[];
       };

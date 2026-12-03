@@ -9,6 +9,8 @@ import { NATIVE_READ_OPERATIONS } from "./nativeReadEvidence";
 import { UNIMPLEMENTED_OPERATIONS, UNIMPLEMENTED_PROBLEM_OPERATIONS } from "./mockOperationCoverage";
 
 type Request = Parameters<typeof driveOnce>[1];
+const OPERATION = PRESEEDED_BACKUP_UNLOCK_FIXTURE.operation;
+const BACKUPS = "https://local.host/_arkret/self/keys/backups";
 let seeded: Parameters<typeof driveOnce>[0];
 let ordinary: Parameters<typeof driveOnce>[0];
 const request = () => gateLogoutRequest({ target: PRESEEDED_BACKUP_UNLOCK_FIXTURE, body: { request_id: Buffer.alloc(16, 7).toString("base64url") } });
@@ -22,6 +24,10 @@ test.beforeAll(async () => {
 });
 
 test("explicit preseeded recovery backup terminates its canonical signed challenge request with a closed unavailable Problem", async () => {
+  const before = await driveOnce(seeded, { method: "GET", url: BACKUPS });
+  expect(before?.body).toMatchObject({
+    backups: expect.arrayContaining([expect.objectContaining({ backup_id: PRESEEDED_BACKUP_UNLOCK_FIXTURE.backupId })]),
+  });
   let emitted = 0;
   const response = await driveOnce(seeded, { ...request(), onFulfill: () => { emitted += 1; } });
   expect(emitted).toBe(1);
@@ -33,13 +39,16 @@ test("explicit preseeded recovery backup terminates its canonical signed challen
   });
   expect(response?.body).not.toHaveProperty("challenge");
   expect(response?.body).not.toHaveProperty("challenge_id");
+  expect(await driveOnce(seeded, { method: "GET", url: BACKUPS })).toEqual(before);
 });
 
 test("ordinary scenarios retain their unimplemented native unlock authority boundary", async () => {
   expect(UNIMPLEMENTED_OPERATIONS.has(PRESEEDED_BACKUP_UNLOCK_FIXTURE.operation)).toBe(true);
   let emitted = 0;
-  await expect(driveOnce(ordinary, { ...request(), onFulfill: () => { emitted += 1; } })).rejects.toThrow(`mock operation is not implemented: ${PRESEEDED_BACKUP_UNLOCK_FIXTURE.operation}`);
-  expect(emitted).toBe(0);
+  const response = await driveOnce(ordinary, { ...request(), onFulfill: () => { emitted += 1; } });
+  expect(emitted).toBe(1);
+  expect(response?.status).toBe(501);
+  expect(response?.body).toMatchObject({ type: "https://arkret.org/problems/not_implemented" });
 });
 
 const invalid: Array<[string, () => Request]> = [
@@ -64,30 +73,18 @@ for (const [name, build] of invalid) test(`preseeded unlock rejects ${name} with
   expect(emitted).toBe(0);
 });
 
-test("review credits only the explicit unavailable transport scenario, never native unlock authority", () => {
+test("review keeps the native unlock challenge uncovered", () => {
   const review = JSON.parse(readFileSync(new URL("./mock-operation-review.json", import.meta.url), "utf8"));
   const operation = review.operations.find((row: any) => row.operation_id === PRESEEDED_BACKUP_UNLOCK_FIXTURE.operation);
-  expect(operation.mock_implementation).toBe("missing");
-  expect(operation.native_authority_contract).toBe("not_run");
-  expect(operation.conditional_mock_transport_fixture).toEqual({
-    scenario: "preseedRecoveryMaterial", outcome: "temporarily_unavailable", http_status: 503,
-    mock_test: "tests/contract/backup-unlock-unavailable.spec.ts", native_authority_contract: "not_run",
-  });
+  expect(operation).toMatchObject({ verification_need: "native_authority", mock_test: null });
 });
 
-const OPERATION = "ak.self.keys.backups.command.issue_unlock_challenge.v1";
-const BACKUPS = "https://local.host/_arkret/self/keys/backups";
-
-test("unimplemented native backup challenges refuse without minting authority or changing summaries", async () => {
-  const captured = captureRouteHandler();
-  await mockArkretApi(captured.page as any, { preseedRecoveryMaterial: true });
-  const handler = captured.handler();
-  const before = await driveOnce(handler, { method: "GET", url: BACKUPS });
-  const backupId = (before!.body as any).backups[0].backup_id;
-  const response = await driveOnce(handler, {
-    method: "POST", url: `${BACKUPS}/${backupId}/unlock-challenge`,
-    postData: { request_id: Buffer.alloc(16, 1).toString("base64url") },
-  });
+test("a different backup in the seeded scenario refuses without minting authority or changing summaries", async () => {
+  const before = await driveOnce(seeded, { method: "GET", url: BACKUPS });
+  const response = await driveOnce(seeded, gateLogoutRequest({
+    target: { operation: OPERATION, url: `${BACKUPS}/ak:backup:01964137-0000-7000-8000-0000000000b1/unlock-challenge` },
+    body: { request_id: Buffer.alloc(16, 1).toString("base64url") },
+  }));
   expect(response!.status).toBe(501);
   expect(response!.contentType).toBe("application/problem+json");
   expect(response!.body).toMatchObject({ type: "https://arkret.org/problems/not_implemented", title: "Not implemented", status: 501 });
@@ -97,7 +94,7 @@ test("unimplemented native backup challenges refuse without minting authority or
   }
   const operation = mockOperations().find(row => row.operation_id === OPERATION)!;
   expect(() => validateMockResponseForOperation(operation, 200, response!.body, "application/json")).toThrow();
-  expect(await driveOnce(handler, { method: "GET", url: BACKUPS })).toEqual(before);
+  expect(await driveOnce(seeded, { method: "GET", url: BACKUPS })).toEqual(before);
 });
 
 test("a refusal does not grant native backup coverage or suppress other missing operations", async () => {

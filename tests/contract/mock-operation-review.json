@@ -1811,6 +1811,19 @@
       "contract_digest": "sha256:7e6f6aa43a510f7e99f1bcac24d1b9cbd822c0f3371f238ce8837c7b06df75c7"
     },
     {
+      "operation_id": "ak.peer.call.media.exchange.issue_token.v1",
+      "verification_need": "native_authority",
+      "reason": "The designated media issuer must verify the signed forwarding Station and the originating device authorization before issuing a participant-bound token. The browser fixture has no peer identity or issuer credentials.",
+      "normative_documents": [
+        "zh/crypto-media/media-service-binding.md"
+      ],
+      "source_references": [
+        "coland/crates/http/src/routing/interop/webrtc.rs"
+      ],
+      "mock_test": null,
+      "contract_digest": "sha256:87acfd1d37319695babbef278cedf5f69cd65053f98b21ca7752fad9aa56c432"
+    },
+    {
       "operation_id": "ak.peer.call.invitation.read.admission.v1",
       "verification_need": "native_authority",
       "reason": "Requires the producer-signed exact invitation and authorized consumer-only current holder PCR verdict; public Consent or a sender-side success cannot substitute. Sender send/relay always stays deferred, and admission must verify actual invitation/recipient binding and privacy. No qualified recipient admission fixture is present.",

@@ -60,6 +60,7 @@ export const UNIMPLEMENTED_OPERATIONS = new Set<string>(
   "ak.peer.realm_join.read.preview.v1",
   "ak.peer.call.invitation.command.relay.v1",
   "ak.peer.call.invitation.read.admission.v1",
+  "ak.peer.call.media.exchange.issue_token.v1",
   "ak.peer.signal.command.relay.v1",
   "ak.peer.strand.watch.command.audit_read.v1",
   "ak.peer.strand.watch.read.current.v1",
