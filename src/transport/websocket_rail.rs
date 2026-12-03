@@ -19,6 +19,8 @@ const CHANNEL_BYTES: usize = 8 * 1024 * 1024;
 const CONNECTION_FRAMES: usize = 128;
 const CONNECTION_BYTES: usize = 16 * 1024 * 1024;
 const USED_CHANNELS: usize = 4096;
+const OPEN_CHANNELS: usize = 16;
+const RETIREMENT_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct InksonPacer;
@@ -55,6 +57,7 @@ struct RailQueues {
     commands: VecDeque<WebSocketClientFrame>,
     refused: BTreeSet<Vec<u8>>,
     used: usize,
+    channel_limit: Option<usize>,
     pending_bytes: usize,
     pending_frames: usize,
     ready: bool,
@@ -64,12 +67,28 @@ struct RailQueues {
 impl RailQueues {
     fn has_channel_capacity(&self) -> bool {
         self.used < USED_CHANNELS
-            && self
-                .channels
-                .values()
-                .filter(|c| !c.closed && !c.abandoned)
-                .count()
-                < 16
+            && self.channels.values().filter(|c| !c.closed).count()
+                < self.channel_limit.unwrap_or(OPEN_CHANNELS)
+    }
+
+    fn has_owner(&self, operation: WebSocketOperationId, selector: &[u8]) -> bool {
+        self.channels.values().any(|channel| {
+            !channel.closed
+                && !channel.abandoned
+                && channel.operation == operation
+                && (operation != WebSocketOperationId::CommittedEventStreamSubscribe
+                    || channel.selector == selector)
+        })
+    }
+
+    fn has_retiring_owner(&self, operation: WebSocketOperationId, selector: &[u8]) -> bool {
+        self.channels.values().any(|channel| {
+            !channel.closed
+                && channel.abandoned
+                && channel.operation == operation
+                && (operation != WebSocketOperationId::CommittedEventStreamSubscribe
+                    || channel.selector == selector)
+        })
     }
 }
 #[derive(Clone, Debug, Default)]
@@ -108,11 +127,23 @@ impl SharedConnection {
     pub fn set_ready(&self, ready: bool) {
         self.with(|q| q.ready = ready);
     }
+    pub(crate) fn set_channel_limit(&self, advertised: u32, welcomed: u32) {
+        self.with(|q| {
+            q.channel_limit = Some((advertised.min(welcomed) as usize).min(OPEN_CHANNELS));
+        });
+    }
     pub fn can_open(&self, parameters: &WebSocketOpenParameters) -> bool {
         let Ok(key) = selector_key(parameters) else {
             return false;
         };
-        self.with(|q| q.ready && !q.closed && !q.refused.contains(&key) && q.has_channel_capacity())
+        self.with(|q| {
+            q.ready
+                && !q.closed
+                && !q.refused.contains(&key)
+                && !q.has_owner(operation(parameters), &key)
+                && !q.has_retiring_owner(operation(parameters), &key)
+                && q.has_channel_capacity()
+        })
     }
     pub fn open(
         &self,
@@ -121,21 +152,20 @@ impl SharedConnection {
         let key = selector_key(&parameters)?;
         parameters.validate_for(operation(&parameters))?;
         self.with(|q| {
+            let operation = operation(&parameters);
+            if q.has_owner(operation, &key) {
+                return Err(garth::Error::Protocol(
+                    "another consumer owns this socket selector".to_owned(),
+                ));
+            }
             if !q.ready || q.closed || q.refused.contains(&key) {
+                return Ok(None);
+            }
+            if q.has_retiring_owner(operation, &key) {
                 return Ok(None);
             }
             if !q.has_channel_capacity() {
                 return Ok(None);
-            }
-            let operation = operation(&parameters);
-            if operation != WebSocketOperationId::CommittedEventStreamSubscribe
-                && q.channels
-                    .values()
-                    .any(|c| c.operation == operation && !c.closed && !c.abandoned)
-            {
-                return Err(garth::Error::Protocol(
-                    "another consumer owns this socket operation".to_owned(),
-                ));
             }
             let id = crate::operation::uuid_v7();
             let open = WebSocketClientFrame::Open {
@@ -417,6 +447,14 @@ impl WebSocketRail {
                 .map(|v| v.max_frame_bytes)
         })
     }
+    pub fn max_channel_count(&self) -> Option<u32> {
+        self.with(|s| {
+            s.selector
+                .as_ref()
+                .and_then(|v| v.descriptor())
+                .map(|v| v.max_channel_count)
+        })
+    }
     pub fn attach(&self, connection: SharedConnection) {
         self.with(|s| s.connection = Some(connection));
     }
@@ -453,6 +491,40 @@ impl WebSocketRail {
         match self.connection() {
             Some(c) => c.open(parameters),
             None => Ok(None),
+        }
+    }
+    /// A normal batch rollover must not start HTTP while its previous socket
+    /// channel is awaiting the server's close acknowledgement. A missing ACK
+    /// gets only a bounded grace period before the retired consumer's HTTP
+    /// replacement may proceed.
+    async fn open_preferred(
+        &self,
+        parameters: WebSocketOpenParameters,
+    ) -> garth::Result<Option<SocketChannel>> {
+        use futures_util::future::{Either, select};
+        parameters.validate_for(operation(&parameters))?;
+        let key = selector_key(&parameters)?;
+        let wait = async {
+            loop {
+                let retiring = self.connection().is_some_and(|connection| {
+                    connection.with(|q| {
+                        q.ready && !q.closed && q.has_retiring_owner(operation(&parameters), &key)
+                    })
+                });
+                if !retiring {
+                    return self.open(parameters.clone());
+                }
+                InksonPacer.pace().await?;
+            }
+        };
+        match select(
+            Box::pin(wait),
+            Box::pin(crate::runtime_helpers::sleep_for(RETIREMENT_GRACE)),
+        )
+        .await
+        {
+            Either::Left((result, _)) => result,
+            Either::Right(_) => Ok(None),
         }
     }
     pub fn on_close(
@@ -521,7 +593,7 @@ impl<H: garth::AccountSubscribeTransport> garth::AccountSubscribeTransport for S
             replace_filter: request.replace_filter,
         });
         loop {
-            if let Some(mut channel) = self.rail.open(parameters.clone())? {
+            if let Some(mut channel) = self.rail.open_preferred(parameters.clone()).await? {
                 let mut folder =
                     arkret_sdk::http_client::AccountSubscribeFolder::for_request(request);
                 loop {
@@ -609,7 +681,7 @@ impl CommittedRailSource {
             catchup: after.as_ref().map(|_| true),
             after: after.clone(),
         });
-        if let Some(channel) = rail.open(parameters.clone())? {
+        if let Some(channel) = rail.open_preferred(parameters.clone()).await? {
             return Ok(Self::Socket { channel, trace: arkret_models_collaboration::sync_frames::committed_event_subscribe::CommittedEventStreamTrace::new(after.is_some(), after) });
         }
         let mut options =
@@ -666,9 +738,12 @@ impl SignalRailSource {
         http: &arkret_sdk::http_client::Client,
         rail: &WebSocketRail,
     ) -> garth::Result<Self> {
-        if let Some(channel) = rail.open(WebSocketOpenParameters::Signal(
-            WebSocketSignalOpenParameters {},
-        ))? {
+        if let Some(channel) = rail
+            .open_preferred(WebSocketOpenParameters::Signal(
+                WebSocketSignalOpenParameters {},
+            ))
+            .await?
+        {
             return Ok(Self::Socket(channel));
         }
         Ok(Self::Http {
@@ -731,6 +806,154 @@ mod tests {
             after: None,
             catchup: None,
         })
+    }
+    fn other_events() -> WebSocketOpenParameters {
+        let WebSocketOpenParameters::Events(mut parameters) = events() else {
+            unreachable!()
+        };
+        parameters.realm_ids = Some(vec![arkret_sdk::RealmId::from_event_id(
+            &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [8; 32]),
+        )]);
+        WebSocketOpenParameters::Events(parameters)
+    }
+    #[test]
+    fn one_event_selector_has_one_owner_even_when_resume_parameters_change() {
+        let connection = SharedConnection::new();
+        connection.set_ready(true);
+        let event = connection.open(events()).unwrap().unwrap();
+        let WebSocketOpenParameters::Events(mut resumed) = events() else {
+            unreachable!()
+        };
+        resumed.after = Some("ak:cursor:resumed".into());
+        resumed.catchup = Some(true);
+        let resumed = WebSocketOpenParameters::Events(resumed);
+        assert!(!connection.can_open(&resumed));
+        assert!(connection.open(resumed.clone()).is_err());
+        connection.set_ready(false);
+        assert!(connection.open(resumed.clone()).is_err());
+        connection.set_ready(true);
+        assert!(connection.can_open(&other_events()));
+        let other = connection.open(other_events()).unwrap().unwrap();
+        let signal = connection.open(signal()).unwrap().unwrap();
+        assert!(!connection.can_open(&self::signal()));
+        drop(event);
+        // An unsent open has no remote consumer to retire.
+        assert!(connection.can_open(&resumed));
+        let replacement = connection.open(resumed).unwrap().unwrap();
+        assert!(connection.pop(&other.id).unwrap().is_none());
+        assert!(connection.pop(&signal.id).unwrap().is_none());
+        assert!(connection.pop(&replacement.id).unwrap().is_none());
+    }
+
+    #[test]
+    fn negotiated_capacity_and_sent_owner_wait_for_remote_retirement() {
+        for (advertised, welcomed) in [(1, 16), (16, 1), (1, 1)] {
+            let connection = SharedConnection::new();
+            connection.set_channel_limit(advertised, welcomed);
+            connection.set_ready(true);
+            let event = connection.open(events()).unwrap().unwrap();
+            let id = event.id.clone();
+            assert!(matches!(
+                connection.next_command(),
+                Some(WebSocketClientFrame::Open { .. })
+            ));
+            drop(event);
+            assert!(!connection.can_open(&events()));
+            assert!(connection.open(events()).unwrap().is_none());
+            assert!(!connection.can_open(&signal()));
+            assert!(connection.open(signal()).unwrap().is_none());
+            assert!(matches!(
+                connection.next_command(),
+                Some(WebSocketClientFrame::Close { .. })
+            ));
+            // Sending close does not itself release the server's channel quota.
+            assert!(!connection.can_open(&signal()));
+            connection
+                .publish(WebSocketServerFrame::Closed {
+                    channel_id: id,
+                    reason: WebSocketClosedReason::ClientRequest,
+                })
+                .unwrap();
+            assert!(connection.can_open(&signal()));
+            assert!(connection.can_open(&events()));
+            let signal = connection.open(signal()).unwrap().unwrap();
+            assert!(!connection.can_open(&events()));
+            assert!(connection.pop(&signal.id).unwrap().is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn all_three_rails_wait_for_close_ack_before_healthy_rollover() {
+        use futures_util::FutureExt;
+        for parameters in [
+            WebSocketOpenParameters::Account(WebSocketAccountOpenParameters::default()),
+            events(),
+            signal(),
+        ] {
+            let connection = SharedConnection::new();
+            connection.set_channel_limit(1, 1);
+            connection.set_ready(true);
+            let channel = connection.open(parameters.clone()).unwrap().unwrap();
+            let id = channel.id.clone();
+            connection.next_command().unwrap();
+            drop(channel);
+            assert!(matches!(
+                connection.next_command(),
+                Some(WebSocketClientFrame::Close { .. })
+            ));
+            let rail = WebSocketRail::default();
+            rail.attach(connection.clone());
+            let mut rollover = Box::pin(rail.open_preferred(parameters.clone()));
+            assert!(rollover.as_mut().now_or_never().is_none());
+            assert!(connection.next_command().is_none());
+            connection
+                .publish(WebSocketServerFrame::Closed {
+                    channel_id: id,
+                    reason: WebSocketClosedReason::ClientRequest,
+                })
+                .unwrap();
+            let replacement = tokio::time::timeout(std::time::Duration::from_secs(1), rollover)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            let Some(WebSocketClientFrame::Open {
+                parameters: actual, ..
+            }) = connection.next_command()
+            else {
+                panic!("replacement must use the socket after the close ACK")
+            };
+            assert_eq!(actual, parameters);
+            assert!(connection.pop(&replacement.id).unwrap().is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_missing_close_ack_has_a_bounded_wait_and_cancellation_opens_nothing() {
+        use futures_util::FutureExt;
+        let connection = SharedConnection::new();
+        connection.set_ready(true);
+        let channel = connection.open(signal()).unwrap().unwrap();
+        connection.next_command().unwrap();
+        drop(channel);
+        connection.next_command().unwrap();
+        let rail = WebSocketRail::default();
+        rail.attach(connection.clone());
+        let mut cancelled = Box::pin(rail.open_preferred(signal()));
+        assert!(cancelled.as_mut().now_or_never().is_none());
+        drop(cancelled);
+        assert!(connection.next_command().is_none());
+        assert!(
+            tokio::time::timeout(
+                RETIREMENT_GRACE + std::time::Duration::from_secs(1),
+                rail.open_preferred(signal()),
+            )
+            .await
+            .unwrap()
+            .unwrap()
+            .is_none()
+        );
+        assert!(connection.next_command().is_none());
     }
     #[test]
     fn unpublished_and_unadvertised_rail_keeps_http_available() {
@@ -798,7 +1021,8 @@ mod tests {
         let _ = c.next_command();
         c.refuse(&s.id, "denied");
         assert!(!c.can_open(&signal()));
-        assert!(c.can_open(&events()));
+        assert!(!c.can_open(&events()));
+        assert!(c.can_open(&other_events()));
         assert!(c.pop(&s.id).is_err());
         assert!(c.pop(&e.id).unwrap().is_none());
         assert!(c.with(|q| q.pending_bytes == 0 && q.pending_frames == 0));

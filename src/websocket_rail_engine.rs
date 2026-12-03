@@ -358,6 +358,10 @@ where
                     advertised_max_frame_bytes,
                     Some(limits.max_frame_bytes),
                 );
+                connection.set_channel_limit(
+                    ctx.rail.max_channel_count().unwrap_or(0),
+                    limits.max_channel_count,
+                );
                 connection.set_ready(state.phase() == WebSocketConnectionPhase::Ready);
                 ctx.rail.welcomed();
                 ctx.rail.attach(connection.clone());
