@@ -631,30 +631,6 @@ pub(crate) async fn prepare_oidc_authorization(
     })
 }
 
-/// Standard OIDC discovery URL for an auth method: the explicit
-/// `openid_configuration` when present, else `{issuer}/.well-known/openid-configuration`.
-pub(super) fn oidc_discovery_url(method: &arkret_sdk::AuthenticationMethod) -> Option<String> {
-    if let Some(config) = method
-        .openid_configuration_url
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        return Some(config.to_owned());
-    }
-    method
-        .issuer_uri
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(|issuer| {
-            format!(
-                "{}/.well-known/openid-configuration",
-                issuer.trim_end_matches('/')
-            )
-        })
-}
-
 pub(crate) fn format_sign_in_discovery_error(station_url: &str, error: &anyhow::Error) -> String {
     if let Some(change) = error.downcast_ref::<crate::station_connection::ConnectionTrustChange>() {
         return change.to_string();

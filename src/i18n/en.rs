@@ -4768,6 +4768,23 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("app.account.manage", "Manage accounts");
     dict.set("app.account.edit_profile", "Edit profile");
     dict.set("app.account.current", "Current");
+    dict.set("settings.app_sessions.title", "App logins");
+    dict.set(
+        "settings.app_sessions.loading",
+        "Checking your sign-in provider…",
+    );
+    dict.set(
+        "settings.app_sessions.unavailable",
+        "Your sign-in provider does not offer app login management for this account.",
+    );
+    dict.set(
+        "settings.app_sessions.failed",
+        "Could not check the sign-in provider. Reopen account settings to retry.",
+    );
+    dict.set(
+        "settings.app_sessions.open",
+        "Manage app logins at the provider",
+    );
     dict.set("settings.account.session_title", "Session on this device");
     dict.set(
         "settings.account.sign_out_hint",

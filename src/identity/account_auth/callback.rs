@@ -6,7 +6,7 @@ use url::Url;
 /// navigates the current window - the matching `/auth/callback` handler on
 /// the same origin reads `?code=` and exchanges it through the SDK session
 /// engine. On native desktop builds this best-effort opens the system browser
-/// via the platform shell (`cmd /c start`, `xdg-open`, or `open`); production
+/// via the platform URL handler; production
 /// deploys SHOULD swap in a webview crate so the callback URL can be intercepted
 /// in-process.
 pub fn open_oidc_authorize_url(authorize_url: &str) -> anyhow::Result<()> {
@@ -25,45 +25,13 @@ fn open_authorize_url_impl(authorize_url: &str) -> anyhow::Result<()> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-#[allow(clippy::needless_return)] // `return` required: target-cfg blocks below are not always present.
 fn open_authorize_url_impl(authorize_url: &str) -> anyhow::Result<()> {
-    // Validate the URL up front so we never feed an unparsed string to
-    // the system shell (defence in depth — the caller should already
-    // have validated, but a stray `;` in a hand-edited URL would
-    // otherwise compose into a shell injection on Windows `cmd`).
-    let parsed = Url::parse(authorize_url)
-        .with_context(|| format!("invalid authorize URL: {authorize_url}"))?;
-    if !matches!(parsed.scheme(), "http" | "https") {
-        anyhow::bail!("refusing to open non-http(s) authorize URL: {authorize_url}");
-    }
-    #[cfg(target_os = "windows")]
-    {
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", authorize_url])
-            .spawn()
-            .with_context(|| "failed to spawn `cmd /C start` for OIDC authorize URL")?;
-        return Ok(());
-    }
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open")
-            .arg(authorize_url)
-            .spawn()
-            .with_context(|| "failed to spawn `open` for OIDC authorize URL")?;
-        return Ok(());
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        std::process::Command::new("xdg-open")
-            .arg(authorize_url)
-            .spawn()
-            .with_context(|| "failed to spawn `xdg-open` for OIDC authorize URL")?;
-        return Ok(());
-    }
-    #[cfg(not(any(target_os = "windows", target_os = "macos", unix)))]
-    {
-        anyhow::bail!("no browser-open implementation for this target");
-    }
+    let parsed = Url::parse(authorize_url).context("invalid browser URL")?;
+    anyhow::ensure!(
+        matches!(parsed.scheme(), "http" | "https"),
+        "expected a web URL"
+    );
+    opener::open(parsed.as_str()).context("could not launch the system browser")
 }
 
 pub fn extract_authorization_code_from_callback(callback_url: &str) -> anyhow::Result<String> {

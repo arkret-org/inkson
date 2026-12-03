@@ -348,6 +348,7 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>) -> View {
     let cache_status = controller.avatar_cache_status;
     let identity = identity_grid(scope, context.clone());
     let session = session_panel(scope, context.clone());
+    let applications = application_sessions(scope, context.clone());
     let invite = invite_locator::panel(context.clone(), controller.clone());
 
     stack(
@@ -453,8 +454,75 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>) -> View {
                 ],
             ),
             invite,
+            applications,
             session,
         ],
+    )
+}
+
+fn application_sessions(scope: &Scope, context: Rc<InksonContext>) -> View {
+    let active = context.active_account;
+    let generation = context.session_generation;
+    let token = context.token;
+    reactive(
+        scope.bond(move || (generation.get(), active.get(), !token.get().is_empty())),
+        move |scope, (epoch, account, signed_in)| {
+            let Some(owner) = account.as_ref().filter(|_| signed_in) else {
+                return empty();
+            };
+            let station = owner.server_url.to_string();
+            let principal = owner.principal_id().clone();
+            let state = scope.cage(None);
+            let reader = context.clone();
+            let expected = account.clone();
+            spawn(scope, async move {
+                let result =
+                    crate::identity::account_auth::provider_sessions_url(&station, &principal)
+                        .await;
+                if state.is_alive() && reader.session_matches(epoch, &expected) {
+                    state.revise(|value| *value = Some(result.map_err(|error| error.to_string())));
+                }
+            });
+            let actions = context.clone();
+            stack(
+                "event settings-card",
+                vec![
+                    paragraph(
+                        "event-head",
+                        context.translated(scope, "settings.app_sessions.title"),
+                    ),
+                    reactive(state, move |scope, result| {
+                        let key = match result {
+                            None => "settings.app_sessions.loading",
+                            Some(Ok(None)) => "settings.app_sessions.unavailable",
+                            Some(Err(_)) => "settings.app_sessions.failed",
+                            Some(Ok(Some(url))) => {
+                                let ctx = actions.clone();
+                                let account = account.clone();
+                                return action(
+                                    scope,
+                                    actions.clone(),
+                                    "settings-app-sessions-open",
+                                    "settings.app_sessions.open",
+                                    "secondary",
+                                    true,
+                                    move || {
+                                        if ctx.session_matches(epoch, &account)
+                                            && !ctx.token.get_untracked().is_empty()
+                                        {
+                                            if let Err(error) = crate::identity::account_auth::open_oidc_authorize_url(url.as_str()) {
+                                    crate::components::feedback::toast_error("feedback.external_link_failed", vec![], Some(error.to_string()));
+                                }
+                                        }
+                                    },
+                                );
+                            }
+                        };
+                        paragraph("muted", actions.translated(scope, key))
+                    }),
+                ],
+            )
+        },
     )
 }
 

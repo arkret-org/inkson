@@ -13,7 +13,7 @@ mod util;
 #[cfg(test)]
 mod tests;
 
-pub use api::fetch_oidc_discovery;
+pub use api::{fetch_oidc_discovery, oidc_discovery_url, provider_sessions_url};
 pub use authority::*;
 pub use authorize::*;
 pub use callback::*;
@@ -30,6 +30,9 @@ const INKSON_OIDC_CLIENT_ID: &str = "inkson";
 pub struct OidcDiscoveryDocument {
     pub issuer: String,
     pub authorization_endpoint: String,
+    // Ignore malformed optional provider metadata during ordinary sign-in.
+    #[serde(default, rename = "org.coauth.bound_sessions_uri")]
+    pub bound_sessions_uri: serde_json::Value,
     #[serde(default)]
     pub code_challenge_methods_supported: Vec<String>,
     #[serde(default)]

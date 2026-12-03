@@ -20,7 +20,7 @@ use crate::identity::account_auth::{
     build_persisted_oidc_scaffold, capture_current_browser_callback_url,
     clear_persisted_oidc_scaffold, extract_authorization_code_from_callback,
     extract_error_description_from_callback, extract_error_from_callback,
-    extract_state_from_callback, fetch_oidc_discovery, open_oidc_authorize_url,
+    extract_state_from_callback, fetch_oidc_discovery, oidc_discovery_url, open_oidc_authorize_url,
     persist_oidc_scaffold, restore_oidc_scaffold,
 };
 use crate::presentation::widgets::*;

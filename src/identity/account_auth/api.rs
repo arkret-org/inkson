@@ -31,6 +31,77 @@ fn discovery_retry_delay(
     )
 }
 
+/// Standard OIDC discovery URL for an auth method: the explicit
+/// `openid_configuration` when present, else `{issuer}/.well-known/openid-configuration`.
+pub fn oidc_discovery_url(method: &arkret_sdk::AuthenticationMethod) -> Option<String> {
+    if let Some(config) = method
+        .openid_configuration_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        return Some(config.to_owned());
+    }
+    method
+        .issuer_uri
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|issuer| {
+            format!(
+                "{}/.well-known/openid-configuration",
+                issuer.trim_end_matches('/')
+            )
+        })
+}
+
+pub async fn provider_sessions_url(
+    station: &str,
+    principal: &arkret_sdk::DidCoreId,
+) -> anyhow::Result<Option<Url>> {
+    let authority = super::AuthorityResolver::discover(station).await?;
+    let Ok(method) = authority.oidc_method() else {
+        return Ok(None);
+    };
+    let Some(discovery_url) = oidc_discovery_url(&method) else {
+        return Ok(None);
+    };
+    let document = fetch_oidc_discovery(&discovery_url).await?;
+    Ok(bound_sessions_url(
+        &document,
+        method.issuer_uri.as_deref(),
+        principal.as_str(),
+    ))
+}
+
+fn bound_sessions_url(
+    document: &OidcDiscoveryDocument,
+    issuer: Option<&str>,
+    principal: &str,
+) -> Option<Url> {
+    if issuer != Some(document.issuer.as_str()) {
+        return None;
+    }
+    let mut target = Url::parse(document.bound_sessions_uri.as_str()?).ok()?;
+    let authorization = Url::parse(&document.authorization_endpoint).ok()?;
+    let loopback = matches!(target.host(), Some(url::Host::Domain("localhost")))
+        || matches!(target.host(), Some(url::Host::Ipv4(ip)) if ip.is_loopback())
+        || matches!(target.host(), Some(url::Host::Ipv6(ip)) if ip.is_loopback());
+    if target.origin() != authorization.origin()
+        || !(target.scheme() == "https" || target.scheme() == "http" && loopback)
+        || !target.username().is_empty()
+        || target.password().is_some()
+        || target.fragment().is_some()
+        || target.query_pairs().any(|(key, _)| key == "principal_id")
+    {
+        return None;
+    }
+    target
+        .query_pairs_mut()
+        .append_pair("principal_id", principal);
+    Some(target)
+}
+
 /// Standard OIDC discovery (`/.well-known/openid-configuration`) for the
 /// chosen `methods[].oidc`. `openid_configuration` is taken verbatim from
 /// the auth method when present; otherwise it is derived from the issuer.
@@ -98,6 +169,32 @@ pub async fn fetch_oidc_discovery(discovery_url: &str) -> anyhow::Result<OidcDis
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_portal_requires_pinned_issuer_and_explicit_safe_destination() {
+        let mut document: OidcDiscoveryDocument = serde_json::from_value(serde_json::json!({
+            "issuer": "https://id.example/", "authorization_endpoint": "https://accounts.example/authorize"
+        })).unwrap();
+        let resolve = |doc: &OidcDiscoveryDocument| {
+            bound_sessions_url(doc, Some("https://id.example/"), "user:a")
+        };
+        assert!(resolve(&document).is_none());
+        for invalid in [
+            "https://elsewhere.example/sessions",
+            "http://accounts.example/sessions",
+            "file:///sessions",
+            "https://accounts.example/?principal_id=x",
+        ] {
+            document.bound_sessions_uri = invalid.into();
+            assert!(resolve(&document).is_none());
+        }
+        document.bound_sessions_uri = "https://accounts.example/prefix/sessions".into();
+        assert!(bound_sessions_url(&document, Some("https://other.example/"), "user:a").is_none());
+        assert_eq!(
+            resolve(&document).unwrap().as_str(),
+            "https://accounts.example/prefix/sessions?principal_id=user%3Aa"
+        );
+    }
 
     #[test]
     fn transient_gateway_errors_honor_retry_after_seconds() {

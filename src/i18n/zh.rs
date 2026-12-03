@@ -4033,6 +4033,17 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("app.account.manage", "管理账号");
     dict.set("app.account.edit_profile", "编辑个人资料");
     dict.set("app.account.current", "当前账号");
+    dict.set("settings.app_sessions.title", "应用登录会话");
+    dict.set("settings.app_sessions.loading", "正在检查登录提供方…");
+    dict.set(
+        "settings.app_sessions.unavailable",
+        "当前登录提供方未提供此账号的应用会话管理入口。",
+    );
+    dict.set(
+        "settings.app_sessions.failed",
+        "暂时无法读取登录提供方信息。重新打开账号设置可重试。",
+    );
+    dict.set("settings.app_sessions.open", "前往登录提供方管理应用会话");
     dict.set("settings.account.session_title", "此设备上的会话");
     dict.set(
         "settings.account.sign_out_hint",

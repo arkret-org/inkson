@@ -94,6 +94,7 @@ fn test_discovery() -> OidcDiscoveryDocument {
     OidcDiscoveryDocument {
         issuer: "https://issuer.example".to_owned(),
         authorization_endpoint: "https://issuer.example/auth".to_owned(),
+        bound_sessions_uri: serde_json::Value::Null,
         code_challenge_methods_supported: vec!["S256".to_owned()],
         scopes_supported: vec!["openid".to_owned(), "profile".to_owned()],
     }
