@@ -116,21 +116,22 @@ export function mountVirtualTimeline(config, publish, savePosition = () => {}) {
     followed = feed.scrollHeight - feed.clientHeight - feed.scrollTop <= 32;
     const window = layout.window(Math.max(0, feed.scrollTop - origin()), feed.clientHeight);
     const bounds = feed.getBoundingClientRect();
-    let visibleEnd = null;
+    let visibleStart = null, visibleEnd = null;
     if (!document.hidden && bounds.height > 0 && bounds.width > 0) {
       for (const node of nodes) {
         const rect = node.getBoundingClientRect();
         const index = indices.get(node.id.slice('chat-message-'.length));
         if (index !== undefined && index >= window.start && index < window.end && rect.height > 0 && rect.bottom > bounds.top && rect.top < bounds.bottom) {
+          visibleStart ??= index;
           visibleEnd = index + 1;
         }
       }
     }
-    const signature = [generation, visibleEnd, window.start, window.end, window.top, window.total].join(':');
+    const signature = [generation, visibleStart, visibleEnd, window.start, window.end, window.top, window.total].join(':');
     if (signature !== last && !awaiting) {
       last = signature;
       awaiting = true;
-      publish({ generation, visible_end: visibleEnd, ...window });
+      publish({ generation, visible_start: visibleStart, visible_end: visibleEnd, ...window });
     }
   }
   function updateRows(next) {

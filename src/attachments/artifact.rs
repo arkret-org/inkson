@@ -98,6 +98,36 @@ impl Builder {
         Ok(())
     }
 
+    /// Read a bounded slice of staging storage without publishing a URL.
+    pub(super) async fn read_range(&self, start: u64, length: usize) -> anyhow::Result<Vec<u8>> {
+        let end = start
+            .checked_add(length as u64)
+            .filter(|end| *end <= self.size)
+            .ok_or_else(|| anyhow::anyhow!("attachment staging range exceeds its size"))?;
+        #[cfg(target_arch = "wasm32")]
+        {
+            let slice = self
+                .blob
+                .slice_with_f64_and_f64(start as f64, end as f64)
+                .map_err(|error| anyhow::anyhow!("attachment Blob slice: {error:?}"))?;
+            let value = wasm_bindgen_futures::JsFuture::from(slice.array_buffer())
+                .await
+                .map_err(|error| anyhow::anyhow!("attachment Blob read: {error:?}"))?;
+            let data = js_sys::Uint8Array::new(&value).to_vec();
+            anyhow::ensure!(data.len() == length, "truncated staged attachment");
+            Ok(data)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use tokio::io::{AsyncReadExt, AsyncSeekExt};
+            let mut file = tokio::fs::File::open(self.file.path()).await?;
+            file.seek(std::io::SeekFrom::Start(start)).await?;
+            let mut data = vec![0; usize::try_from(end - start)?];
+            file.read_exact(&mut data).await?;
+            Ok(data)
+        }
+    }
+
     pub(crate) async fn finish(self) -> anyhow::Result<Rc<Artifact>> {
         #[cfg(target_arch = "wasm32")]
         {

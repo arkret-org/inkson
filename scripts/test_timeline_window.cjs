@@ -121,15 +121,18 @@ test('bridge settles after scrolling ten thousand rows, tracks follow intent, an
   assert.equal(savedPositions.at(-1).followed, false);
   await settle();
   assert.ok(sent.at(-1).start <= 5000 && sent.at(-1).end > 5000);
+  assert.equal(sent.at(-1).visible_start, 5000);
   assert.equal(sent.at(-1).visible_end, 5007);
   assert.ok(sent.at(-1).visible_end < sent.at(-1).end, 'overscan must not advance a read cursor');
   document.hidden = true;
   document.listeners.get('visibilitychange')();
   await settle();
+  assert.equal(sent.at(-1).visible_start, null);
   assert.equal(sent.at(-1).visible_end, null);
   document.hidden = false;
   document.listeners.get('visibilitychange')();
   await settle();
+  assert.equal(sent.at(-1).visible_start, 5000);
   assert.equal(sent.at(-1).visible_end, 5007);
   const readerTop = feed.scrollTop;
   prefix += 1000;

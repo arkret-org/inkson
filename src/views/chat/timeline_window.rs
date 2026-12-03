@@ -5,6 +5,7 @@ use super::*;
 #[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize)]
 pub(super) struct TimelineWindow {
     pub generation: u64,
+    pub visible_start: Option<usize>,
     pub visible_end: Option<usize>,
     pub start: usize,
     pub end: usize,
@@ -20,6 +21,7 @@ impl TimelineWindow {
         );
         Self {
             generation: 0,
+            visible_start: None,
             visible_end: None,
             start,
             end: (start + 32).min(count),
@@ -29,9 +31,11 @@ impl TimelineWindow {
     }
     pub fn valid_for(&self, generation: u64, count: usize) -> bool {
         self.generation == generation
-            && self
-                .visible_end
-                .is_none_or(|end| self.start < end && end <= self.end)
+            && match (self.visible_start, self.visible_end) {
+                (None, None) => true,
+                (Some(start), Some(end)) => self.start <= start && start < end && end <= self.end,
+                _ => false,
+            }
             && self.start <= self.end
             && self.end <= count
             && self.end - self.start <= 120

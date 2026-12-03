@@ -579,3 +579,58 @@ async fn native_composer_formats_the_live_selection_without_opening_the_menu() {
             >= bounds("compose-upload-progress").y + bounds("compose-upload-progress").height
     );
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn attachment_reader_mounts_on_image_visibility_or_explicit_long_text_demand() {
+    let _secure = isolated_secure_store();
+    let directory = tempfile::tempdir().unwrap();
+    let (app, executor) = host();
+    let context = fixture(app.scope(), directory.path());
+    let visible = app.scope().cage(false);
+    app.mount(widget(move |scope| {
+        let mut views = Vec::new();
+        for kind in [
+            arkret_sdk::ContentBlockKind::Image,
+            arkret_sdk::ContentBlockKind::LongText,
+        ] {
+            let block = arkret_sdk::ContentBlock {
+                kind,
+                body: "signed prefix".into(),
+                parts: Vec::new(),
+                extra: Default::default(),
+            };
+            views.push(super::super::attachment_renderer::attachment_on_demand(
+                scope,
+                context.clone(),
+                &block,
+                scope.bond(move || visible.get()),
+                move |_, requested| {
+                    super::super::native::button("Close", "mounted-reader", true, move || {
+                        requested.revise(|value| *value = false)
+                    })
+                },
+            ));
+        }
+        super::super::native::block("attachments", views).build(scope)
+    }))
+    .unwrap();
+    pump(&app, &executor);
+    assert!(nodes(&app, "mounted-reader").is_empty());
+    assert_eq!(nodes(&app, "attachment-text-prefix").len(), 1);
+    visible.revise(|value| *value = true);
+    pump(&app, &executor);
+    assert_eq!(nodes(&app, "mounted-reader").len(), 1);
+    let open = nodes(&app, "attachment-open")[0];
+    app.dispatch(open, glory::render::Event::Activate).unwrap();
+    pump(&app, &executor);
+    assert_eq!(nodes(&app, "mounted-reader").len(), 2);
+    visible.revise(|value| *value = false);
+    pump(&app, &executor);
+    let readers = nodes(&app, "mounted-reader");
+    assert_eq!(readers.len(), 1);
+    app.dispatch(readers[0], glory::render::Event::Activate)
+        .unwrap();
+    pump(&app, &executor);
+    assert!(nodes(&app, "mounted-reader").is_empty());
+    assert_eq!(nodes(&app, "attachment-text-prefix").len(), 1);
+}

@@ -54,6 +54,7 @@ pub struct InksonContext {
     pub message_stream_hub: crate::views::message_streams::MessageStreamHub,
     pub read_receipt_hub: crate::views::read_receipts::ReadReceiptHub,
     pub hosted_sidecar: Cage<Option<crate::sidecar::HostedSidecarState>>,
+    pub(crate) received_attachments: crate::attachments::received::Downloads,
     pub chat_state: crate::views::chat::ChatStatePool,
     pub(crate) creator_retry_state: crate::components::mls_creator_retry::CreatorRetryState,
     pub(crate) realm_navigation: super::realm_navigation::RealmNavigation,
@@ -224,6 +225,7 @@ impl InksonContext {
             message_stream_hub: crate::views::message_streams::MessageStreamHub::new(scope),
             read_receipt_hub: crate::views::read_receipts::ReadReceiptHub::new(scope),
             hosted_sidecar: scope.cage(None),
+            received_attachments: Default::default(),
             chat_state: crate::views::chat::ChatStatePool::new(scope),
             creator_retry_state: crate::components::mls_creator_retry::CreatorRetryState::new(
                 scope,
@@ -374,6 +376,7 @@ impl InksonContext {
         if let Some(images) = self.native_images.borrow().as_ref() {
             images.retire();
         }
+        self.received_attachments.clear();
         self.chat_state.retire_session();
         self.creator_retry_state.retire_session();
         self.kanban_state.retire_session();

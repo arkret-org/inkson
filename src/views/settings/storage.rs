@@ -497,6 +497,9 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>) -> View {
                                         Ok(None) => Ok(None),
                                         Err(error) => Err(error),
                                     };
+                                    if result.is_ok() {
+                                        context.received_attachments.clear();
+                                    }
                                     let feedback = match result {
                                         Ok(Some(())) => {
                                             StorageFeedback::Message("settings.storage.cleared")

@@ -8,6 +8,7 @@ use crate::presentation::widgets::{empty, line, paragraph, reactive_distinct};
 #[derive(Clone)]
 pub(super) struct ChatTimelineContext {
     pub embedded: bool,
+    pub available: Cage<bool>,
     pub visible_messages: Bond<Vec<ChatMessage>>,
     pub private_sidecar_event_ids: std::collections::BTreeSet<String>,
     pub authority: arkret_sdk::AccountId,
@@ -199,6 +200,7 @@ pub(super) fn chat_timeline(
                 .key(|row| row.id.clone())
                 .children(move |each_row| {
                     let row = each_row.value;
+                    let index = each_row.index;
                     let app = row_app.clone();
                     widget(move |scope| {
                         message_row::message_row(
@@ -207,6 +209,14 @@ pub(super) fn chat_timeline(
                             controller,
                             row,
                             context,
+                            scope.bond(move || {
+                                let slice = window.get();
+                                let index = slice.start + index.get();
+                                slice
+                                    .visible_start
+                                    .zip(slice.visible_end)
+                                    .is_some_and(|(start, end)| (start..end).contains(&index))
+                            }),
                             boundary,
                         )
                         .build(scope)
@@ -240,6 +250,7 @@ pub(super) fn chat_timeline(
             let following = scope.cage(saved.follows_latest);
             let total = scope.cage(0.0);
             let viewport_height = scope.cage(600.0);
+            let visible_rows = scope.cage(0..0);
             let native = glory::ui::list(
                 count,
                 move |index| rows.get_untracked()[index].id.clone(),
@@ -261,6 +272,7 @@ pub(super) fn chat_timeline(
                             controller,
                             row,
                             context,
+                            scope.bond(move || visible_rows.get().contains(&index.get())),
                             boundary,
                         )
                         .build(scope)
@@ -282,6 +294,14 @@ pub(super) fn chat_timeline(
                 store_position(&saved_key, top, following.get_untracked());
             })
             .inspect(move |stats| {
+                let visible = if stats.viewport.height > 0.0 {
+                    stats.range.clone()
+                } else {
+                    0..0
+                };
+                if visible_rows.get_untracked() != visible {
+                    visible_rows.revise(|rows| *rows = visible);
+                }
                 let id = stats
                     .range
                     .clone()

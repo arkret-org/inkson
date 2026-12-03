@@ -10,6 +10,7 @@ pub(super) fn render_protocol_content(
     source_committed: bool,
     mentions: &[MentionNode],
     base_url: &str,
+    image_visible: Bond<bool>,
 ) -> View {
     let content = &source.content;
     if content.kind == arkret_sdk::ContentBlockKind::Composite {
@@ -29,6 +30,7 @@ pub(super) fn render_protocol_content(
                         source_committed,
                         mentions,
                         base_url,
+                        image_visible,
                     )
                 })
                 .collect(),
@@ -42,7 +44,23 @@ pub(super) fn render_protocol_content(
                     "Waiting for message acceptance…",
                 );
             }
-            return verified_attachment(scope, context, source.clone(), descriptor);
+            let reader_source = source.clone();
+            let reader = context.clone();
+            return attachment_on_demand(
+                scope,
+                context,
+                content,
+                image_visible,
+                move |scope, requested| {
+                    verified_attachment(
+                        scope,
+                        reader.clone(),
+                        reader_source.clone(),
+                        descriptor.clone(),
+                        requested,
+                    )
+                },
+            );
         }
         Err(error) => {
             return Box::new(
@@ -87,6 +105,28 @@ pub(super) fn render_protocol_content(
                 media_type: Some(mime),
             },
         };
+        if matches!(
+            content.kind,
+            arkret_sdk::ContentBlockKind::Image
+                | arkret_sdk::ContentBlockKind::Video
+                | arkret_sdk::ContentBlockKind::Audio
+                | arkret_sdk::ContentBlockKind::LongText
+        ) {
+            let renderer = context.clone();
+            return attachment_on_demand(
+                scope,
+                context,
+                content,
+                image_visible,
+                move |scope, _| {
+                    crate::content::render_blocks(
+                        scope,
+                        renderer.clone(),
+                        std::slice::from_ref(&block),
+                    )
+                },
+            );
+        }
         return crate::content::render_blocks(scope, context, &[block]);
     }
     render_message_body(
@@ -118,16 +158,15 @@ async fn load_verified_attachment(
         .clone()
         .ok_or_else(|| anyhow::anyhow!("no attachment account"))?;
     let fence = crate::transport::auth::AuthoringSessionFence::capture()?;
-    let active = || {
-        fence.check_session_identity().is_ok()
-            && session.session_generation.get_untracked() == generation
-            && session
-                .active_account
-                .get_untracked()
-                .as_ref()
-                .is_some_and(|a| {
-                    a.authority == account.authority && a.device_id == account.device_id
-                })
+    let cache_epoch = session.received_attachments.epoch();
+    let active = {
+        let session = session.clone();
+        let account = Some(account.clone());
+        move || {
+            fence.check_session_identity().is_ok()
+                && session.received_attachments.epoch() == cache_epoch
+                && session.session_matches(generation, &account)
+        }
     };
     let store = session.state_store.handle();
     let base = session.base_url.get_untracked();
@@ -166,106 +205,125 @@ async fn load_verified_attachment(
             }
         })
     };
-    let mut decryptor =
-        arkret_crypto::blob_aead::StreamDecryptor::new(descriptor, &key, &resolver)?;
     let EncryptedAttachment::Stream(stream) = descriptor else {
         anyhow::bail!("unsupported_attachment_scheme");
     };
-    anyhow::ensure!(
-        stream.size_bytes <= 64 * 1024 * 1024,
-        "attachment exceeds client limit"
-    );
-    let count = arkret_models_crypto::stream_segment_count(
-        stream.size_bytes,
-        u32::try_from(stream.segment_bytes)?,
-    )?;
-    let download_id = format!(
-        "received:{}",
-        arkret_crypto::blob_aead::fresh_content_key_salt()?.as_str()
-    );
-    let chunks = crate::state::current_index::AttachmentChunkStore::open(
-        store.read(|s| s.current_index_location()),
+    let segments =
+        crate::attachments::received::Segments::new(stream.size_bytes, stream.segment_bytes)?;
+    let cache_key = arkret_sdk::canonical::canonical_sha256(&(
+        generation,
+        &base,
         &account.authority,
         &account.device_id,
-        &download_id,
-    )
-    .await?;
-    let result = async {
-        let mut text = (source.content.kind == arkret_sdk::ContentBlockKind::LongText)
-            .then(TextIntegrity::new);
-        let mut offset = 0;
-        for index in 0..count {
-            anyhow::ensure!(active(), "attachment session changed");
-            let plaintext_len = stream
-                .size_bytes
-                .saturating_sub(u64::from(index) * stream.segment_bytes)
-                .min(stream.segment_bytes);
-            let length = usize::try_from(plaintext_len)?
-                .checked_add(16)
-                .ok_or_else(|| anyhow::anyhow!("attachment size overflow"))?;
-            let ciphertext = clients
-                .blob()
-                .download_attachment_segment(&stream.blob_ref, offset, length)
-                .await?;
-            anyhow::ensure!(active(), "attachment session changed");
-            let plaintext = zeroize::Zeroizing::new(decryptor.push_segment(index, &ciphertext)?);
-            if let Some(text) = &mut text {
-                text.push(&plaintext)?;
+        &source.scope,
+        &source.source,
+        &source.content,
+        descriptor,
+        &context,
+    ))?;
+    let mut verifier = arkret_crypto::blob_aead::StreamDecryptor::new(descriptor, &key, &resolver)?;
+    let reference = stream.blob_ref.clone();
+    let current = active.clone();
+    let block = source.content.clone();
+    let staged = session
+        .received_attachments
+        .get(cache_key.clone(), async move {
+            let mut staged =
+                crate::attachments::artifact::Builder::new("application/octet-stream", false)?;
+            let mut text =
+                (block.kind == arkret_sdk::ContentBlockKind::LongText).then(TextIntegrity::new);
+            for batch in segments.batches() {
+                anyhow::ensure!(current(), "attachment session changed");
+                let bytes = clients
+                    .blob()
+                    .download_attachment_range(
+                        &reference,
+                        segments.offset(batch.start),
+                        segments.length(&batch),
+                        segments.total(),
+                    )
+                    .await?;
+                anyhow::ensure!(current(), "attachment session changed");
+                for (index, part) in segments.parts(batch, &bytes) {
+                    let plaintext = zeroize::Zeroizing::new(verifier.push_segment(index, part)?);
+                    if let Some(text) = &mut text {
+                        text.push(&plaintext)?;
+                    }
+                }
+                staged.push(&bytes)?;
             }
-            chunks.write_part("ciphertext", index, &ciphertext).await?;
-            offset += length as u64;
-        }
-        decryptor.finish()?;
-        if let Some(text) = text {
-            text.finish(&source.content)?;
-        }
-        anyhow::ensure!(active(), "attachment session changed");
-        // No plaintext sink or URL existed before the entire commitment passed.
-        let inline = match source.content.kind {
-            arkret_sdk::ContentBlockKind::Image => matches!(
-                stream.media_type.as_str(),
-                "image/png"
-                    | "image/jpeg"
-                    | "image/gif"
-                    | "image/webp"
-                    | "image/avif"
-                    | "image/bmp"
-                    | "image/x-icon"
-            ),
-            arkret_sdk::ContentBlockKind::Audio => stream.media_type.starts_with("audio/"),
-            arkret_sdk::ContentBlockKind::Video => stream.media_type.starts_with("video/"),
-            _ => false,
-        };
-        let mut builder = crate::attachments::artifact::Builder::new(&stream.media_type, inline)?;
-        let mut verified =
-            arkret_crypto::blob_aead::StreamDecryptor::new(descriptor, &key, &resolver)?;
-        for index in 0..count {
+            verifier.finish()?;
+            if let Some(text) = text {
+                text.finish(&block)?;
+            }
+            Ok(staged)
+        })
+        .await?;
+    anyhow::ensure!(active(), "attachment session changed");
+    let inline = match source.content.kind {
+        arkret_sdk::ContentBlockKind::Image => matches!(
+            stream.media_type.as_str(),
+            "image/png"
+                | "image/jpeg"
+                | "image/gif"
+                | "image/webp"
+                | "image/avif"
+                | "image/bmp"
+                | "image/x-icon"
+        ),
+        arkret_sdk::ContentBlockKind::Audio => stream.media_type.starts_with("audio/"),
+        arkret_sdk::ContentBlockKind::Video => stream.media_type.starts_with("video/"),
+        _ => false,
+    };
+    let mut builder = crate::attachments::artifact::Builder::new(&stream.media_type, inline)?;
+    let mut verified = arkret_crypto::blob_aead::StreamDecryptor::new(descriptor, &key, &resolver)?;
+    let replay = async {
+        for batch in segments.batches() {
             anyhow::ensure!(active(), "attachment session changed");
-            let ciphertext = chunks.read_part("ciphertext", index).await?;
-            let plaintext = zeroize::Zeroizing::new(verified.push_segment(index, &ciphertext)?);
-            builder.push(&plaintext)?;
+            let bytes = segments.read(&staged, &batch).await?;
+            for (index, part) in segments.parts(batch, &bytes) {
+                let plaintext = zeroize::Zeroizing::new(verified.push_segment(index, part)?);
+                builder.push(&plaintext)?;
+            }
         }
         verified.finish()?;
         anyhow::ensure!(
-            builder.size() == stream.size_bytes && active(),
+            builder.size() == stream.size_bytes,
             "attachment result changed"
         );
-        let artifact = builder.finish().await?;
-        anyhow::ensure!(active(), "attachment session changed");
-        Ok::<_, anyhow::Error>(artifact)
+        Ok::<_, anyhow::Error>(())
     }
     .await;
-    let cleanup = chunks.clear("ciphertext").await;
-    match result {
-        Ok(artifact) => {
-            cleanup?;
-            Ok(artifact)
-        }
-        Err(error) => {
-            let _ = cleanup;
-            Err(error)
-        }
+    if let Err(error) = replay {
+        session.received_attachments.discard(&cache_key, &staged);
+        return Err(error);
     }
+    // Re-read authority at release: a transfer or local replay may span revocation.
+    let current_original =
+        garth::own_station_results::read_window_dependency_by_event_id(&own, &source.source)
+            .await?;
+    anyhow::ensure!(
+        current_original.full()?.event.scope_ref == source.scope,
+        "attachment original scope differs"
+    );
+    let (current_context, current_key) = crate::attachments::read_attachment_key(
+        &own,
+        &store,
+        &account.authority,
+        &account.device_id,
+        &current_original,
+        &source.content,
+        descriptor,
+    )
+    .await?;
+    anyhow::ensure!(
+        active() && current_context == context && *current_key == *key,
+        "attachment authorization changed"
+    );
+    let artifact = builder.finish().await?;
+    current_original.full()?;
+    anyhow::ensure!(active(), "attachment session changed");
+    Ok(artifact)
 }
 
 struct TextIntegrity {
@@ -337,11 +395,70 @@ fn observe_history_key_revision(
     revision
 }
 
+pub(super) fn attachment_on_demand(
+    scope: &Scope,
+    context: Rc<crate::presentation::InksonContext>,
+    content: &arkret_sdk::ContentBlock,
+    image_visible: Bond<bool>,
+    render: impl Fn(&Scope, Cage<bool>) -> View + 'static,
+) -> View {
+    use arkret_sdk::ContentBlockKind;
+
+    use crate::presentation::widgets::{paragraph, reactive_distinct};
+    let kind = content.kind;
+    let requested = scope.cage(false);
+    let name = content
+        .extra
+        .get("filename")
+        .and_then(Value::as_str)
+        .unwrap_or("attachment")
+        .to_owned();
+    let prefix = (kind == ContentBlockKind::LongText).then(|| content.body.clone());
+    let demand = scope
+        .bond(move || requested.get() || (kind == ContentBlockKind::Image && image_visible.get()));
+    reactive_distinct(demand, move |scope, loading| {
+        if loading {
+            return render(scope, requested);
+        }
+        let mut children = Vec::new();
+        if let Some(prefix) = &prefix {
+            children.push(paragraph("attachment-text-prefix", prefix.clone()));
+        }
+        let label: Vary<String> = match kind {
+            ContentBlockKind::LongText => context
+                .translated(scope, "content.attachment.full_text")
+                .into(),
+            ContentBlockKind::Audio | ContentBlockKind::Video | ContentBlockKind::Image => {
+                let key = match kind {
+                    ContentBlockKind::Audio => "content.attachment.load_audio",
+                    ContentBlockKind::Video => "content.attachment.load_video",
+                    _ => "content.attachment.load_image",
+                };
+                let name = name.clone();
+                context
+                    .translated_args(scope, key, move || vec![("name", name.clone())])
+                    .into()
+            }
+            _ => name.clone().into(),
+        };
+        children.push(super::native::button(
+            label,
+            "secondary attachment-open",
+            true,
+            move || {
+                requested.revise(|value| *value = true);
+            },
+        ));
+        super::native::block("attachment-preview", children)
+    })
+}
+
 fn verified_attachment(
     scope: &Scope,
     context: Rc<crate::presentation::InksonContext>,
     source: AuthenticatedMessageContent,
     descriptor: EncryptedAttachment,
+    requested: Cage<bool>,
 ) -> View {
     use crate::presentation::widgets::{paragraph, reactive_distinct, resource};
     let request_context = context.clone();
@@ -382,18 +499,52 @@ fn verified_attachment(
         .and_then(Value::as_str)
         .unwrap_or("attachment")
         .to_owned();
+    let retry = loaded.clone();
+    let file_requested = std::cell::Cell::new(
+        requested.get_untracked()
+            && !matches!(
+                source.content.kind,
+                arkret_sdk::ContentBlockKind::Image
+                    | arkret_sdk::ContentBlockKind::Video
+                    | arkret_sdk::ContentBlockKind::Audio
+                    | arkret_sdk::ContentBlockKind::LongText
+            ),
+    );
     let content = reactive_distinct(loaded.data, move |scope, result| {
         let Some(result) = result else {
-            return paragraph("attachment-loading", "Verifying attachment…");
+            let mut views = vec![paragraph("attachment-loading", "Verifying attachment…")];
+            if requested.get_untracked() {
+                views.push(super::native::button(
+                    context.translated(scope, "common.cancel"),
+                    "secondary attachment-cancel",
+                    true,
+                    move || {
+                        requested.revise(|value| *value = false);
+                    },
+                ));
+            }
+            return super::native::block("attachment-progress", views);
         };
         let artifact = match result {
             Ok(artifact) => artifact,
             Err(error) => {
-                return Box::new(
-                    view()
-                        .class("attachment-error")
-                        .role(glory::render::Role::Alert)
-                        .fill(text().content(error)),
+                let retry = retry.clone();
+                return super::native::block(
+                    "attachment-failure",
+                    vec![
+                        Box::new(
+                            view()
+                                .class("attachment-error")
+                                .role(glory::render::Role::Alert)
+                                .fill(text().content(error)),
+                        ),
+                        super::native::button(
+                            context.translated(scope, "common.retry"),
+                            "secondary attachment-retry",
+                            true,
+                            move || retry.reload(),
+                        ),
+                    ],
                 );
             }
         };
@@ -427,7 +578,15 @@ fn verified_attachment(
                 descriptor.media_type(),
                 false,
             ),
-            _ => artifact_download(scope, context.clone(), artifact, name.clone()),
+            _ => artifact_save_control(
+                scope,
+                context.clone(),
+                artifact,
+                name.clone(),
+                false,
+                name.clone(),
+                file_requested.replace(false),
+            ),
         }
     });
     super::native::block("verified-attachment", vec![content])
@@ -547,6 +706,7 @@ fn verified_media(
             } else {
                 "Save and open audio".into()
             },
+            false,
         )
     }
 }
@@ -696,7 +856,7 @@ fn artifact_download(
     artifact: Rc<crate::attachments::artifact::Artifact>,
     name: String,
 ) -> View {
-    artifact_save_control(scope, context, artifact, name.clone(), false, name)
+    artifact_save_control(scope, context, artifact, name.clone(), false, name, false)
 }
 
 #[derive(Clone)]
@@ -728,6 +888,7 @@ fn artifact_save_control(
     name: String,
     open_media: bool,
     label: String,
+    start_now: bool,
 ) -> View {
     let busy = scope.cage(false);
     let status = scope.cage(String::new());
@@ -739,6 +900,49 @@ fn artifact_save_control(
         context,
     };
     let active = Rc::new(std::cell::RefCell::new(None::<glory::core::TaskToken>));
+    let save = move || {
+        if busy.get_untracked() {
+            return;
+        }
+        if let Err(error) = fence.current() {
+            status.revise(|value| *value = error.to_string());
+            return;
+        }
+        let Some(scope) = fence.owner.upgrade() else {
+            return;
+        };
+        busy.revise(|value| *value = true);
+        status.revise(String::clear);
+        let artifact = artifact.clone();
+        let name = filename.clone();
+        let current = fence.clone();
+        let task = scope.spawn(async move {
+            let result = save_artifact(artifact, name, &current, open_media).await;
+            if current.current().is_ok() {
+                let _ = status.try_revise(|value| {
+                    *value = result
+                        .err()
+                        .map(|error| error.to_string())
+                        .unwrap_or_default()
+                });
+                let _ = busy.try_revise(|value| *value = false);
+            }
+        });
+        match task {
+            Ok(task) => {
+                if let Some(previous) = active.borrow_mut().replace(task) {
+                    previous.cancel();
+                }
+            }
+            Err(error) => {
+                busy.revise(|value| *value = false);
+                status.revise(|value| *value = error.to_string());
+            }
+        }
+    };
+    if start_now {
+        save();
+    }
     let action = super::native::button(
         label,
         if open_media {
@@ -747,46 +951,7 @@ fn artifact_save_control(
             "secondary verified-attachment-download"
         },
         scope.bond(move || !busy.get()),
-        move || {
-            if busy.get_untracked() {
-                return;
-            }
-            if let Err(error) = fence.current() {
-                status.revise(|value| *value = error.to_string());
-                return;
-            }
-            let Some(scope) = fence.owner.upgrade() else {
-                return;
-            };
-            busy.revise(|value| *value = true);
-            status.revise(String::clear);
-            let artifact = artifact.clone();
-            let name = filename.clone();
-            let current = fence.clone();
-            let task = scope.spawn(async move {
-                let result = save_artifact(artifact, name, &current, open_media).await;
-                if current.current().is_ok() {
-                    let _ = status.try_revise(|value| {
-                        *value = result
-                            .err()
-                            .map(|error| error.to_string())
-                            .unwrap_or_default()
-                    });
-                    let _ = busy.try_revise(|value| *value = false);
-                }
-            });
-            match task {
-                Ok(task) => {
-                    if let Some(previous) = active.borrow_mut().replace(task) {
-                        previous.cancel();
-                    }
-                }
-                Err(error) => {
-                    busy.revise(|value| *value = false);
-                    status.revise(|value| *value = error.to_string());
-                }
-            }
-        },
+        save,
     );
     super::native::block(
         "verified-attachment-download-row",

@@ -130,11 +130,12 @@ impl<'a> BlobEndpoints<'a> {
         Ok(())
     }
 
-    pub(crate) async fn download_attachment_segment(
+    pub(crate) async fn download_attachment_range(
         &self,
         blob_ref: &arkret_sdk::BlobRef,
         offset: u64,
         length: usize,
+        total: u64,
     ) -> anyhow::Result<Vec<u8>> {
         let end = offset
             .checked_add(length as u64)
@@ -157,13 +158,13 @@ impl<'a> BlobEndpoints<'a> {
             response.status() == reqwest::StatusCode::PARTIAL_CONTENT,
             "attachment range was not honored"
         );
-        let expected_range = format!("bytes {offset}-{end}/");
+        let expected_range = format!("bytes {offset}-{end}/{total}");
         anyhow::ensure!(
             response
                 .headers()
                 .get(reqwest::header::CONTENT_RANGE)
                 .and_then(|v| v.to_str().ok())
-                .is_some_and(|v| v.starts_with(&expected_range)),
+                .is_some_and(|v| v == expected_range),
             "attachment response range differs"
         );
         use futures_util::StreamExt;

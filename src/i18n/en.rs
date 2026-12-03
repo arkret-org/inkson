@@ -952,6 +952,10 @@ pub fn english_translations() -> TranslationDict {
     dict.set("settings.session_diagnostics.title", "Session diagnostics");
 
     // Common
+    dict.set("content.attachment.full_text", "Read full text");
+    dict.set("content.attachment.load_audio", "Load audio: {name}");
+    dict.set("content.attachment.load_video", "Load video: {name}");
+    dict.set("content.attachment.load_image", "Load image: {name}");
     dict.set("common.retry", "Retry");
     dict.set("common.close", "Close");
     dict.set("common.cancel", "Cancel");

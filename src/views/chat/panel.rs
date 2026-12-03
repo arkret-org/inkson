@@ -268,6 +268,7 @@ pub(super) fn target(
         );
         timeline_surface::ChatTimelineContext {
             embedded: timeline_props.embedded,
+            available,
             visible_messages: visible,
             private_sidecar_event_ids: private.private_event_ids,
             authority: timeline_account.authority.clone(),

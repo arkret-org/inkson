@@ -4,6 +4,7 @@ use super::*;
 
 #[derive(Clone, PartialEq)]
 struct BodyState {
+    suspended: bool,
     redacted: bool,
     blocked: bool,
     protocol: Option<AuthenticatedMessageContent>,
@@ -177,6 +178,7 @@ pub(super) fn message_row(
     controller: ChatController,
     row: Cage<ChatMessage>,
     context: Bond<timeline_surface::ChatTimelineContext>,
+    image_visible: Bond<bool>,
     boundary: MessageMenuBoundary,
 ) -> View {
     let phase = scope.bond(move || {
@@ -193,6 +195,7 @@ pub(super) fn message_row(
             context,
             private,
             redacted,
+            image_visible,
             boundary,
         )
     })
@@ -206,6 +209,7 @@ fn row_surface(
     context: Bond<timeline_surface::ChatTimelineContext>,
     private: bool,
     redacted: bool,
+    image_visible: Bond<bool>,
     boundary: MessageMenuBoundary,
 ) -> View {
     use super::native::{block, button};
@@ -500,6 +504,7 @@ fn row_surface(
             crate::account_data::message_actor_is_blocked(actor, &context.blocked_actor_ids)
         }) && !controller.blocked_show_anyway.get().contains(&message.id);
         BodyState {
+            suspended: message.protocol_content.is_some() && !context.available.get(),
             redacted: message.redacted,
             blocked,
             protocol: message.protocol_content,
@@ -512,6 +517,9 @@ fn row_surface(
     });
     let body_app = app.clone();
     let body = reactive_distinct(body_state, move |scope, state: BodyState| {
+        if state.suspended {
+            return empty();
+        }
         if state.redacted {
             return paragraph(
                 "msg-content redacted chat-redacted-tombstone",
@@ -540,6 +548,7 @@ fn row_surface(
                 state.source_committed,
                 &state.mentions,
                 &state.base,
+                image_visible,
             )
         } else {
             render_message_body(

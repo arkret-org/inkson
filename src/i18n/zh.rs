@@ -592,6 +592,10 @@ pub fn chinese_translations() -> TranslationDict {
         "mls_backup.status.confirm_mismatch",
         "两次输入的恢复密钥不一致",
     );
+    dict.set("content.attachment.full_text", "阅读全文");
+    dict.set("content.attachment.load_audio", "加载音频：{name}");
+    dict.set("content.attachment.load_video", "加载视频：{name}");
+    dict.set("content.attachment.load_image", "加载图片：{name}");
     dict.set("common.retry", "重试");
     dict.set("common.close", "关闭");
     dict.set("common.cancel", "取消");
