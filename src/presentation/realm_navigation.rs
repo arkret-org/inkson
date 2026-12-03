@@ -149,9 +149,10 @@ impl RealmNavigation {
                         && active.profile_id == account.profile_id
                 })
                 && !credential.is_empty()
-                && !app
-                    .state_store
-                    .read(|store| store.account_scope_read_denied(&realm));
+                && app.state_store.read(|store| {
+                    store.active_authority().as_ref() == Some(&account.authority)
+                        && !store.account_scope_read_denied(&realm)
+                });
             // The selected Realm already has the account owner's admitted inventory.
             // The paginated bootstrap below also serves expanded, unselected Realms.
             let selected = app.selected_realm_id.get() == realm;
