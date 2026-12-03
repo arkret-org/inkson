@@ -1,5 +1,6 @@
 pub(crate) mod account_auth;
 pub(crate) mod active_account;
+pub(crate) mod agent_participation;
 pub(crate) mod agent_signer_evidence;
 pub(crate) mod authoring_generation;
 pub(crate) mod committed_sender;

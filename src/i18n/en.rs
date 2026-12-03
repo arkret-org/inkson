@@ -4481,7 +4481,7 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
         "did_health.title.service_unavailable",
         "Identity service unavailable",
     );
-    dict.set("did_health.detail.metadata_mismatch", "The identity service responded, but this app cannot read its response format. Refresh or update the app. Identity checks will retry automatically.");
+    dict.set("did_health.detail.metadata_mismatch", "The identity service responded, but this app cannot read its response format. Reconnect after updating the app or the identity service.");
     dict.set(
         "did_health.detail.partial",
         "Some identity checks are unavailable right now. Actions that need trust remain paused.",

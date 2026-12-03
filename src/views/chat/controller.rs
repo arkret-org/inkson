@@ -287,12 +287,10 @@ impl ChatProjectionSink {
                 self.0.owned_agent_slugs.revise(|value| *value = next_value);
             }
             ChatProjectionEvent::AgentParticipation(visibility) => {
-                {
-                    let next_value = visibility;
-                    self.0
-                        .agent_participation_visibility
-                        .revise(|value| *value = next_value);
-                };
+                let rows = self.0.agent_participation_visibility;
+                if rows.with_untracked(|current| current != &visibility) {
+                    rows.revise(|current| *current = visibility);
+                }
             }
             ChatProjectionEvent::Presence {
                 states,

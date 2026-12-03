@@ -911,19 +911,37 @@ async fn ensure_owned_agent_direct_reply(
     if !owned_agent_reply_update_needed(&existing, &scope) {
         return Ok(());
     }
-    let mut selection = existing
+    let entry = existing
         .participation_entries
         .iter()
-        .find(|entry| entry.target_scope == scope)
-        .map(|entry| entry.selection)
-        .unwrap_or_default();
+        .find(|entry| entry.target_scope == scope);
+    let (mut selection, expected_version) = participation_edit_state(entry);
     selection.message_creation_allowed = true;
+    let expected_version = expected_version
+        .ok_or_else(|| anyhow::anyhow!("Agent reply preference has no next version"))?;
     let updated =
-        replace_agent_participation_at(http, agent_id, scope.clone(), selection, &existing).await?;
+        replace_agent_participation(http, agent_id, scope.clone(), selection, expected_version)
+            .await?;
     if !participation_reply_is_effective(&updated, &scope) {
         anyhow::bail!("owned-Agent Direct Conversation reply participation remains disabled");
     }
     Ok(())
+}
+
+/// Keep editable bits and the server's corresponding compare-and-swap input together.
+pub(crate) fn participation_edit_state(
+    entry: Option<&arkret_sdk::AgentParticipationView>,
+) -> (arkret_sdk::ParticipationBits, Option<u64>) {
+    match entry {
+        Some(entry) => (
+            entry.selection,
+            entry
+                .next_replace_input
+                .as_ref()
+                .map(|input| input.expected_version),
+        ),
+        None => (arkret_sdk::ParticipationBits::NONE, Some(0)),
+    }
 }
 
 pub(crate) async fn replace_agent_participation(
@@ -931,32 +949,16 @@ pub(crate) async fn replace_agent_participation(
     agent_id: &str,
     scope: arkret_sdk::ParticipationScope,
     selection: arkret_sdk::ParticipationBits,
+    expected_version: u64,
 ) -> anyhow::Result<arkret_sdk::AgentParticipationResponseBody> {
-    let current = http.agent_participation_get(agent_id).await?;
-    replace_agent_participation_at(http, agent_id, scope, selection, &current).await
-}
-
-async fn replace_agent_participation_at(
-    http: &arkret_sdk::http_client::Client,
-    agent_id: &str,
-    scope: arkret_sdk::ParticipationScope,
-    selection: arkret_sdk::ParticipationBits,
-    current: &arkret_sdk::AgentParticipationResponseBody,
-) -> anyhow::Result<arkret_sdk::AgentParticipationResponseBody> {
-    let expected_version = current
-        .participation_entries
-        .iter()
-        .find(|entry| entry.target_scope == scope)
-        .map(|entry| entry.version)
-        .unwrap_or(0);
     let request = arkret_sdk::ParticipationReplaceRequestBody {
         target_scope: scope,
         selection,
         expected_version,
     };
-    http.agent_participation_replace(agent_id, &request)
-        .await
-        .map_err(Into::into)
+    let result = http.agent_participation_replace(agent_id, &request).await;
+    crate::identity::agent_participation::forget(http.base_url().as_str(), agent_id);
+    Ok(result?)
 }
 
 fn participation_reply_is_effective(

@@ -614,16 +614,19 @@ async fn save_agent_reply(
             .participation_entries
             .iter()
             .find(|entry| entry.target_scope == target);
-        let mut selection = entry.map(|entry| entry.selection).unwrap_or_default();
+        let (mut selection, expected_version) =
+            crate::transport::account::participation_edit_state(entry);
         selection.message_creation_allowed = true;
-        let request = arkret_sdk::ParticipationReplaceRequestBody {
-            target_scope: target.clone(),
+        let expected_version = expected_version
+            .ok_or_else(|| anyhow::anyhow!("Reply preference has no next version"))?;
+        let accepted = crate::transport::account::replace_agent_participation(
+            &http,
+            agent.principal_id.as_str(),
+            target.clone(),
             selection,
-            expected_version: entry.map(|entry| entry.version).unwrap_or(0),
-        };
-        let accepted = http
-            .agent_participation_replace(agent.principal_id.as_str(), &request)
-            .await?;
+            expected_version,
+        )
+        .await?;
         fence.check()?;
         anyhow::ensure!(
             accepted.agent_id == agent.principal_id
@@ -707,6 +710,7 @@ fn agent_reply_preference(
                                     let next_value = "Reply preference saved for this Chat".into();
                                     status.revise(|current| *current = next_value)
                                 };
+                                context.participation_revision.revise(|value| *value = value.wrapping_add(1));
                                 live_epoch.revise(|value| *value = value.wrapping_add(1));
                             }
                             Err(error) => {

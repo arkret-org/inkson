@@ -166,7 +166,7 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
                 {
                     return Ok(());
                 }
-                let mut delay = std::time::Duration::from_secs(15);
+                let mut retry_after = None;
                 let status = match result {
                     Ok(response) => {
                         failures = 0;
@@ -181,7 +181,6 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
                     }
                     Err(error) => {
                         failures = (failures + 1).min(3);
-                        delay *= 1 << failures;
                         let problem =
                             crate::api_error::api_error_status_and_envelope(error.inner());
                         if error.is_auth_expired()
@@ -192,10 +191,7 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
                             direct_contact_rows.revise(Vec::clear);
                             state_store.write(|store| store.replace_accepted_human_contacts(&[]));
                         }
-                        if let Some(ms) = problem.and_then(|(_, problem)| problem.retry_after_ms())
-                        {
-                            delay = delay.max(std::time::Duration::from_millis(ms));
-                        }
+                        retry_after = problem.and_then(|(_, problem)| problem.retry_after_ms());
                         Err(error.display())
                     }
                 };
@@ -207,13 +203,13 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
                     contact_context.contact_status.revise(|value| *value = next);
                 }
                 #[cfg(target_arch = "wasm32")]
-                if web_sys::window().is_some_and(|window| {
+                let background = web_sys::window().is_some_and(|window| {
                     !window.navigator().on_line()
                         || window.document().is_some_and(|document| document.hidden())
-                }) {
-                    delay = delay.max(std::time::Duration::from_secs(60));
-                }
-                crate::runtime_helpers::sleep_for(delay).await;
+                });
+                #[cfg(not(target_arch = "wasm32"))]
+                let background = false;
+                crate::runtime_helpers::sleep_for(contact_poll_delay(failures, background, retry_after)).await;
             }
             #[allow(unreachable_code)]
             Ok(())
@@ -431,4 +427,25 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
             context.replace_route(Route::SettingsRecovery);
         }
     });
+}
+
+
+fn contact_poll_delay(failures: u32, background: bool, retry_after_ms: Option<u64>) -> std::time::Duration {
+    let normal_ms = 15_000u64 << failures.min(3);
+    let minimum_ms = if background { 60_000 } else { 0 };
+    std::time::Duration::from_millis(normal_ms.max(minimum_ms).max(retry_after_ms.unwrap_or(0)))
+}
+
+#[cfg(test)]
+mod contact_schedule_tests {
+    use super::contact_poll_delay;
+
+    #[test]
+    fn contact_poll_bounds_visibility_failure_recovery_and_server_delay() {
+        let schedule: Vec<_> = (0..5).map(|failures| contact_poll_delay(failures, false, None).as_secs()).collect();
+        assert_eq!(schedule, [15, 30, 60, 120, 120]);
+        assert_eq!(contact_poll_delay(0, true, None).as_secs(), 60);
+        assert_eq!(contact_poll_delay(3, true, Some(300_000)).as_secs(), 300);
+        assert_eq!(contact_poll_delay(0, false, None).as_secs(), 15);
+    }
 }

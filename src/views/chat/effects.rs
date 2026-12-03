@@ -958,80 +958,51 @@ async move {
     }
 
     {
-        let base = base_url.clone();
         let realm = selected_realm_id.clone();
-        {
-            let effect_owner = scope.downgrade();
-            scope.effect(move || {
-                let live = live_snapshot.get();
-                let strand = selected_channel.get();
-
-                let agent_ids = live.readable_participation_agent_ids;
-                let agent_participation_sync_key = live.agent_participation_sync_key;
-                if token.get().trim().is_empty()
-                    || realm.trim().is_empty()
-                    || strand.trim().is_empty()
-                    || agent_participation_sync_key_seen.get_untracked().as_str()
-                        == agent_participation_sync_key
-                {
-                    return;
-                }
-                {
-                    let next_value = agent_participation_sync_key.clone();
-                    agent_participation_sync_key_seen.revise(|value| *value = next_value);
-                };
-                // A scope change must fail closed while the new participation
-                // snapshot is loading; never reuse the previous Strand's
-                // visibility decision for this agent list.
-                event_sink.emit(ChatProjectionEvent::AgentParticipation(
-                    std::collections::BTreeMap::new(),
-                ));
-                if agent_ids.is_empty() {
-                    return;
-                }
-                let base = base.clone();
-                let realm = realm.clone();
-                let strand = strand.clone();
-
-                let agent_ids = agent_ids.clone();
-                let api_token = token.get();
-                let request_key = agent_participation_sync_key.clone();
-                spawn_effect(&effect_owner, {
-                    let mut claim = PendingStringClaim::new(agent_participation_sync_key_seen);
-                    async move {
-                        let result = crate::transport::auth::with_authed_sdk_client(
-                            &base,
-                            api_token,
-                            move |http| async move {
-                                let mut visible = std::collections::BTreeMap::new();
-                                for agent_id in agent_ids {
-                                    if let Ok(outcome) =
-                                        http.agent_participation_get(&agent_id).await
-                                    {
-                                        visible.insert(
-                                            agent_id,
-                                            participation_allows_public_reply(
-                                                &outcome.participation_entries,
-                                                &realm,
-                                                &strand,
-                                            ),
-                                        );
-                                    }
+        let base = base_url.clone();
+        scope.effect(move || {
+            let key = live_snapshot.get().agent_participation_sync_key;
+            if agent_participation_sync_key_seen.get_untracked() != key {
+                agent_participation_sync_key_seen.revise(|value| *value = key);
+            }
+        });
+        crate::presentation::widgets::resource(scope, move || {
+            let key = agent_participation_sync_key_seen.get();
+            let version = agent_participation_sync_key_seen.try_version().ok();
+            let session = crate::identity::device_directory::session_cache_epoch();
+            let ids = glory::core::untracked(|| live_snapshot.get().readable_participation_agent_ids);
+            let strand = selected_channel.get_untracked();
+            let realm = realm.clone();
+            let base = base.clone();
+            event_sink.emit(ChatProjectionEvent::AgentParticipation(Default::default()));
+            async move {
+                if key.is_empty() || strand.is_empty() { return Ok(()); }
+                loop {
+                    let readers = ids.clone();
+                    let result = crate::transport::auth::with_authed_sdk_client(&base, token.get_untracked(), |http| {
+                        let realm = realm.clone();
+                        let strand = strand.clone();
+                        let readers = readers.clone();
+                        async move {
+                            let mut visible = std::collections::BTreeMap::new();
+                            for id in readers {
+                                if let Some(view) = crate::identity::agent_participation::view(&http, &id, session).await {
+                                    visible.insert(id, participation_allows_public_reply(&view.participation_entries, &realm, &strand));
                                 }
-                                Ok::<_, anyhow::Error>(visible)
-                            },
-                        )
-                        .await;
-                        if agent_participation_sync_key_seen.get_untracked().as_str() == request_key
-                            && let Ok(visible) = result
-                        {
-                            claim.complete();
-                            event_sink.emit(ChatProjectionEvent::AgentParticipation(visible));
+                            }
+                            Ok(visible)
                         }
-                    }
-                });
-            })
-        };
+                    }).await;
+                    if agent_participation_sync_key_seen.try_version().ok() != version
+                        || crate::identity::device_directory::session_cache_epoch() != session { return Ok(()); }
+                    let visible = result.unwrap_or_default();
+                    let complete = visible.len() == ids.len();
+                    event_sink.emit(ChatProjectionEvent::AgentParticipation(visible));
+                    // Other devices can edit Account Data without producing a Realm Event.
+                    crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(if complete { 60 } else { 30 })).await;
+                }
+            }
+        });
     }
 
     {

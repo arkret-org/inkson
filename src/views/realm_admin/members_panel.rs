@@ -1202,6 +1202,8 @@ fn owned_agent(scope: &Scope, state: &MembersPage, agent: MemberAgentRow) -> Vie
             },
         ));
     }
+    let replaceable = agent.expected_version.is_some();
+    let behavior_enabled = scope.bond(move || replaceable && enabled.get());
     let mut behavior = Vec::new();
     for (index, label) in [
         "realm_admin.roster.reply",
@@ -1224,7 +1226,7 @@ fn owned_agent(scope: &Scope, state: &MembersPage, agent: MemberAgentRow) -> Vie
             &format!("member-agent-behavior-toggle member-agent-behavior-{index}"),
             label,
             checked,
-            enabled,
+            behavior_enabled,
             move |checked| {
                 let Some(current) = command
                     .controller
@@ -1233,6 +1235,9 @@ fn owned_agent(scope: &Scope, state: &MembersPage, agent: MemberAgentRow) -> Vie
                     .into_iter()
                     .find(|agent| agent.agent_id == id)
                 else {
+                    return;
+                };
+                let Some(expected_version) = current.expected_version else {
                     return;
                 };
                 let mut selection = current.selection;
@@ -1249,6 +1254,7 @@ fn owned_agent(scope: &Scope, state: &MembersPage, agent: MemberAgentRow) -> Vie
                     command.realm.clone(),
                     id.clone(),
                     selection,
+                    expected_version,
                     command.controller.owned_agents,
                     command.controller.status_msg,
                     command.agent_pending,

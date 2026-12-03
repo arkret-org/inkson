@@ -3774,7 +3774,7 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("did_health.title.service_unavailable", "身份服务不可用");
     dict.set(
         "did_health.detail.metadata_mismatch",
-        "身份服务已响应，但当前应用无法读取其数据格式。请刷新或更新应用；身份检查会自动重试。",
+        "身份服务已响应，但当前应用无法读取其数据格式。请在更新应用或身份服务后重新连接。",
     );
     dict.set(
         "did_health.detail.partial",

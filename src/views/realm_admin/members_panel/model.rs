@@ -134,6 +134,7 @@ pub(super) struct MemberAgentRow {
     pub(super) runtime_state: String,
     pub(super) mention_policy: AgentMentionPolicy,
     pub(super) selection: ParticipationBits,
+    pub(super) expected_version: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -287,34 +288,27 @@ pub(super) fn member_agent_row_from_value(
         .to_owned(),
         mention_policy: AgentMentionPolicy::Unknown,
         selection: ParticipationBits::NONE,
+        expected_version: None,
     })
 }
 
 pub(super) fn mention_state_from_entries(
     entries: &[AgentParticipationView],
     realm_id: &str,
-) -> (AgentMentionPolicy, ParticipationBits) {
-    let mut selection = ParticipationBits::NONE;
-    let mut matched = false;
-    for entry in entries {
-        match &entry.target_scope {
-            ParticipationScope::Realm {
-                realm_id: entry_realm,
-            } if entry_realm.as_str() == realm_id => {
-                matched = true;
-                selection = entry.selection;
-                if entry.selection.third_party_mention_delivery_allowed {
-                    return (AgentMentionPolicy::Allowed, selection);
-                }
-            }
-            _ => {}
-        }
-    }
-    if matched {
-        (AgentMentionPolicy::OwnerOnly, selection)
+) -> (AgentMentionPolicy, ParticipationBits, Option<u64>) {
+    let entry = entries.iter().find(|entry| {
+        matches!(
+            &entry.target_scope,
+            ParticipationScope::Realm { realm_id: target } if target.as_str() == realm_id
+        )
+    });
+    let (selection, version) = crate::transport::account::participation_edit_state(entry);
+    let policy = if selection.third_party_mention_delivery_allowed {
+        AgentMentionPolicy::Allowed
     } else {
-        (AgentMentionPolicy::OwnerOnly, ParticipationBits::NONE)
-    }
+        AgentMentionPolicy::OwnerOnly
+    };
+    (policy, selection, version)
 }
 
 pub(super) use crate::state::realm_membership::{is_local_account_actor, trimmed_string};

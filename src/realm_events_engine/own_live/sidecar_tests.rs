@@ -12,6 +12,7 @@ use crate::test_support::committed_event::{
 };
 
 struct PrivateFixture {
+    realm_create: arkret_sdk::CommittedEventFullView,
     base: arkret_sdk::RealmStateSnapshot,
     rows: Vec<arkret_sdk::CommittedEventFullView>,
     key: serde_json::Value,
@@ -87,16 +88,20 @@ impl PrivateFixture {
 }
 
 fn fixture(seed: u8, key: &serde_json::Value) -> PrivateFixture {
+    fixture_at_host(seed, seed ^ 0x55, key)
+}
+
+fn fixture_at_host(host_seed: u8, source_seed: u8, key: &serde_json::Value) -> PrivateFixture {
     use arkret_test_kit::signed_event::SignedEventFixtureBuilder;
     let station = FixtureStation::did_web();
     let device = "ak:device:0196419b-0000-7000-8000-000000000001";
     let source_realm = arkret_sdk::RealmId::from_event_id(&arkret_sdk::EventId::from_digest(
         arkret_sdk::DigestSuite::Sha256,
-        [seed ^ 0x55; 32],
+        [source_seed; 32],
     ));
     let seed = arkret_sdk::RealmId::from_event_id(&arkret_sdk::EventId::from_digest(
         arkret_sdk::DigestSuite::Sha256,
-        [seed; 32],
+        [host_seed; 32],
     ));
     let (bundle, ..) = verified_realm_fixture_as(seed, vec![], "alice.example", device);
     let signer = arkret_test_kit::keys::seeded_signer(
@@ -203,6 +208,7 @@ fn fixture(seed: u8, key: &serde_json::Value) -> PrivateFixture {
         });
     }
     PrivateFixture {
+        realm_create: realm_items[0].clone(),
         base,
         rows,
         key: key.clone(),
@@ -318,6 +324,147 @@ async fn ten_legal_sidecars_only_the_changed_stream_reads_one_tail_row() {
             .count(),
         1
     );
+}
+
+// One controller may attach one private Sidecar to each distinct source Realm
+// under the same host PCR. Build a contiguous host stream as well as each
+// independently signed Sidecar stream.
+fn host_snapshot(
+    fixtures: &[PrivateFixture],
+    ends: &[usize],
+    host_seed: u8,
+) -> arkret_sdk::RealmStateSnapshot {
+    assert_eq!(fixtures.len(), ends.len());
+    let seed = arkret_sdk::RealmId::from_event_id(&arkret_sdk::EventId::from_digest(
+        arkret_sdk::DigestSuite::Sha256,
+        [host_seed; 32],
+    ));
+    let (bundle, ..) = verified_realm_fixture_as(
+        seed,
+        vec![],
+        "alice.example",
+        "ak:device:0196419b-0000-7000-8000-000000000001",
+    );
+    let station = FixtureStation::did_web();
+    let mut previous = bundle.genesis_commit.commit_id.clone();
+    let creates: Vec<_> = fixtures
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            let mut row = f.realm_create.clone();
+            row.commit.stream_position = i as u64 + 1;
+            row.commit.previous_commit_ref = Some(previous.clone());
+            row.commit.committed_at = fixture_time(51 + i as i64);
+            row.commit = station.seal_commit(row.commit);
+            previous = row.commit.commit_id.clone();
+            row
+        })
+        .collect();
+    let mut snapshot = frozen(&[CommittedEventView::Full(creates.last().unwrap().clone())]);
+    snapshot.current_state_entries = super::super::tests::coland_bootstrap_rows(&bundle, &creates);
+    for (f, &end) in fixtures.iter().zip(ends) {
+        let mut cut = f.snapshot(end);
+        snapshot
+            .visible_stream_heads
+            .push(cut.visible_stream_heads.pop().unwrap());
+        snapshot
+            .retention_and_history_floor
+            .stream_floors
+            .push(cut.retention_and_history_floor.stream_floors.pop().unwrap());
+        snapshot
+            .current_state_entries
+            .push(cut.current_state_entries.pop().unwrap());
+    }
+    snapshot.created_at = fixture_time(200 + fixtures.len() as i64);
+    seal_current_snapshot(&mut snapshot);
+    snapshot
+}
+
+#[tokio::test]
+async fn same_host_discovery_catches_busy_sixty_fifth_and_new_private_streams() {
+    let _scope = DeviceSeedScopeTestGuard::replace(None);
+    let (_, _, key) = content_burst_fixture();
+    let host_seed = 180;
+    let mut fixtures: Vec<_> = (0..65)
+        .map(|source| fixture_at_host(host_seed, source, &key))
+        .collect();
+    fixtures.sort_by(|left, right| {
+        left.rows[0]
+            .commit
+            .stream_ref
+            .cmp(&right.rows[0].commit.stream_ref)
+    });
+    let before = host_snapshot(&fixtures[..64], &[0; 64], host_seed);
+    let mut ends = [0; 65];
+    ends[0] = 2;
+    ends[63] = 1;
+    let after = host_snapshot(&fixtures, &ends, host_seed);
+    assert_eq!(before.visible_stream_heads.len(), 65);
+    assert_eq!(after.visible_stream_heads.len(), 66);
+    let account = fixtures[0].rows[0]
+        .event
+        .actor_id
+        .as_account_id()
+        .unwrap()
+        .clone();
+    let realm = before.realm_id.clone();
+    let mut bodies = vec![serde_json::to_value(&before).unwrap()];
+    let key_response = serde_json::json!({"__signer_key":key});
+    for fixture in &fixtures[..64] {
+        bodies.extend([fixture.scan(None, 0, false), key_response.clone()]);
+    }
+    bodies.push(serde_json::to_value(&after).unwrap());
+    for (i, cursor) in [(0, Some(0)), (63, Some(0)), (64, None)] {
+        bodies.extend([
+            fixtures[i].scan(cursor, ends[i], false),
+            key_response.clone(),
+        ]);
+    }
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    let (client, _, server) =
+        http_for_account_observed(bodies, account, None, Some(observed.clone()));
+    let directory = tempfile::tempdir().unwrap();
+    let store = local_store(&directory.path().join("private-streams.json"));
+    let projector = test_projector(store.clone(), &realm);
+    let mut replica = OwnStationReplica::new(realm.clone());
+    let mut phases = Vec::new();
+    for _ in 0..2 {
+        refresh_sidecars(
+            &client,
+            &client.http_client().unwrap(),
+            &realm,
+            &projector,
+            &|| true,
+            &mut replica,
+        )
+        .await
+        .unwrap();
+        phases.push(observed.lock().unwrap().len());
+    }
+    server.join().unwrap();
+    let reads = observed.lock().unwrap();
+    let followup = &reads[phases[0]..phases[1]];
+    assert_eq!(followup.iter().filter(|r| r.starts_with("get ")).count(), 1);
+    assert_eq!(
+        followup
+            .iter()
+            .filter(|r| r.contains("/streams/scan"))
+            .count(),
+        3
+    );
+    for head in &after.visible_stream_heads[1..] {
+        assert_eq!(replica.head(&head.stream_ref).unwrap(), head);
+        assert_eq!(
+            store
+                .lock()
+                .unwrap()
+                .verified_commit_stream_cursor(&head.stream_ref)
+                .unwrap()
+                .unwrap()
+                .commit_id,
+            head.commit_id
+        );
+    }
 }
 
 #[tokio::test]

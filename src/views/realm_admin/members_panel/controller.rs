@@ -74,6 +74,7 @@ pub(super) async fn fetch_owned_agent_rows(
     http: &arkret_sdk::http_client::Client,
     realm: &str,
     fallback_controller_principal_id: &str,
+    session: u64,
 ) -> anyhow::Result<Vec<MemberAgentRow>> {
     let list = http.agent_page().await?;
     let mut rows = Vec::<MemberAgentRow>::new();
@@ -90,14 +91,15 @@ pub(super) async fn fetch_owned_agent_rows(
         if row.status == "deactivated" || row.runtime_state == "pairing_expired" {
             continue;
         }
-        match http.agent_participation_get(&row.agent_id).await {
-            Ok(outcome) => {
-                let (policy, selection) =
+        match crate::identity::agent_participation::view(http, &row.agent_id, session).await {
+            Some(outcome) => {
+                let (policy, selection, expected_version) =
                     mention_state_from_entries(&outcome.participation_entries, realm);
                 row.mention_policy = policy;
                 row.selection = selection;
+                row.expected_version = expected_version;
             }
-            Err(_) => {
+            None => {
                 row.mention_policy = AgentMentionPolicy::Unknown;
             }
         }
@@ -171,12 +173,13 @@ pub(super) fn spawn_set_agent_interaction(
 
 pub(super) fn spawn_set_agent_realm_behavior(
     owner: glory::ui::WeakScope,
-    _presentation: Rc<InksonContext>,
+    presentation: Rc<InksonContext>,
     base: String,
     api_token: String,
     realm: String,
     agent_id: String,
     selection: ParticipationBits,
+    expected_version: u64,
     owned_agents: Cage<Vec<MemberAgentRow>>,
     status_msg: Cage<String>,
     pending: Cage<BTreeSet<String>>,
@@ -201,44 +204,90 @@ pub(super) fn spawn_set_agent_realm_behavior(
     status_msg.revise(|value| {
         *value = "Updating Agent behavior…".to_owned();
     });
+    let generation = presentation.session_generation.get_untracked();
+    let session = crate::identity::device_directory::session_cache_epoch();
+    let account = presentation.active_account.get_untracked();
     if let Some(scope) = owner.upgrade() {
         crate::views::settings::widgets::spawn(&scope, async move {
-            let scope = ParticipationScope::Realm { realm_id };
-            match crate::transport::auth::with_authed_sdk_client(&base, api_token, |http| {
-                let scope = scope.clone();
-                let agent_id = agent_id.clone();
-                async move {
-                    crate::transport::account::replace_agent_participation(
-                        &http, &agent_id, scope, selection,
-                    )
-                    .await
-                }
-            })
-            .await
-            {
-                Ok(outcome) => {
-                    let (mention_policy, selection) =
-                        mention_state_from_entries(&outcome.participation_entries, &realm);
-                    owned_agents.revise(|rows| {
-                        if let Some(row) = rows
-                            .iter_mut()
-                            .find(|row| row.agent_id == outcome.agent_id.as_str())
-                        {
-                            row.mention_policy = mention_policy;
-                            row.selection = selection;
-                        }
-                    });
-                    status_msg.revise(|value| {
-                        *value = format!(
-                            "Realm behavior updated for {}",
-                            short_protocol_id(&outcome.agent_id)
-                        );
-                    });
-                }
-                Err(err) => status_msg.revise(|value| {
-                    *value = format!("Realm behavior update failed: {}", err.display());
-                }),
+            let current = || {
+                presentation.session_matches(generation, &account)
+                    && crate::identity::device_directory::session_cache_epoch() == session
+            };
+            if !current() {
+                return;
             }
+            let scope = ParticipationScope::Realm { realm_id };
+            let result =
+                crate::transport::auth::with_authed_sdk_client(&base, api_token.clone(), |http| {
+                    let scope = scope.clone();
+                    let agent_id = agent_id.clone();
+                    async move {
+                        crate::transport::account::replace_agent_participation(
+                            &http,
+                            &agent_id,
+                            scope,
+                            selection,
+                            expected_version,
+                        )
+                        .await
+                    }
+                })
+                .await;
+            if !current() {
+                return;
+            }
+            let (view, message) = match result {
+                Ok(outcome) => {
+                    let message = format!(
+                        "Realm behavior updated for {}",
+                        short_protocol_id(&outcome.agent_id)
+                    );
+                    (Some(std::sync::Arc::new(outcome)), message)
+                }
+                Err(error) => {
+                    let message = format!("Realm behavior update failed: {}", error.display());
+                    let conflict = crate::api_error::api_error_status_and_envelope(error.inner())
+                        .is_some_and(|(status, _)| status.as_u16() == 409);
+                    let refreshed = if conflict {
+                        crate::transport::auth::with_authed_sdk_client(&base, api_token, |http| {
+                            let agent_id = agent_id.clone();
+                            async move {
+                                Ok(crate::identity::agent_participation::view(
+                                    &http, &agent_id, session,
+                                )
+                                .await)
+                            }
+                        })
+                        .await
+                        .ok()
+                        .flatten()
+                    } else {
+                        None
+                    };
+                    (refreshed, message)
+                }
+            };
+            if !current() {
+                return;
+            }
+            if let Some(view) = view {
+                let (policy, bits, version) =
+                    mention_state_from_entries(&view.participation_entries, &realm);
+                owned_agents.revise(|rows| {
+                    if let Some(row) = rows
+                        .iter_mut()
+                        .find(|row| row.agent_id == view.agent_id.as_str())
+                    {
+                        row.mention_policy = policy;
+                        row.selection = bits;
+                        row.expected_version = version;
+                    }
+                });
+            }
+            presentation
+                .participation_revision
+                .revise(|revision| *revision = revision.wrapping_add(1));
+            status_msg.revise(|value| *value = message);
             pending.revise(|agents| {
                 agents.remove(&agent_id);
             });

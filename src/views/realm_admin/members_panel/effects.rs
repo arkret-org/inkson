@@ -34,12 +34,13 @@ pub(super) fn mount(
             .unwrap_or_default();
         let _ = load_context.session_generation.get();
         let _ = load_context.owned_agents_rev.get();
+        let epoch = crate::identity::device_directory::session_cache_epoch();
         async move {
             if token.trim().is_empty() {
                 return Ok(Vec::new());
             }
             crate::transport::auth::with_authed_sdk_client(&base, token, |http| async move {
-                fetch_owned_agent_rows(&http, &realm, &actor).await
+                fetch_owned_agent_rows(&http, &realm, &actor, epoch).await
             })
             .await
             .map_err(|error| error.display())

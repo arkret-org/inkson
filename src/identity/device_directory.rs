@@ -70,6 +70,8 @@ pub(crate) fn reset_session_cache() {
     cache.epoch = cache.epoch.wrapping_add(1);
     cache.session_epoch = cache.session_epoch.wrapping_add(1);
     cache.entries.clear();
+    drop(cache);
+    super::agent_participation::reset();
 }
 
 pub(crate) fn session_cache_epoch() -> u64 {

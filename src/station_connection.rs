@@ -64,6 +64,10 @@ async fn description(base_url: &str, fresh: bool) -> anyhow::Result<ServiceDescr
     let entry = slot(base.as_str(), fresh);
     let result = entry
         .get_or_try_init(|| async {
+            anyhow::ensure!(
+                current(base.as_str(), &entry),
+                "Station connection changed during discovery"
+            );
             let descriptor =
                 arkret_sdk::http_client::station_connection::fetch_station_description(&base, true)
                     .await?;

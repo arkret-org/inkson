@@ -44,6 +44,7 @@ pub struct InksonContext {
     pub config_store: Cage<LocalConfigStore>,
     pub session_generation: Cage<u64>,
     pub owned_agents_rev: Cage<u64>,
+    pub(crate) participation_revision: Cage<u64>,
     pub state_store: SharedStateStore,
     pub state_revision: Cage<u64>,
     pub(crate) avatar_projection:
@@ -224,6 +225,7 @@ impl InksonContext {
             config_store: scope.cage(config_store.clone()),
             session_generation: scope.cage(0),
             owned_agents_rev: scope.cage(0),
+            participation_revision: scope.cage(0),
             state_revision: scope.cage(state_store.revision()),
             avatar_projection: scope.cage(crate::account_avatar::AvatarProjection::default()),
             state_store,

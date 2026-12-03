@@ -107,6 +107,7 @@ fn agent(id: &str, controller: &str, name: &str) -> MemberAgentRow {
         status: "active".to_owned(),
         runtime_state: "ready".to_owned(),
         mention_policy: AgentMentionPolicy::Allowed,
+        expected_version: Some(1),
         selection: ParticipationBits {
             message_creation_allowed: false,
             reaction_addition_allowed: false,
@@ -955,10 +956,11 @@ fn mention_policy_reads_realm_effective_bit() {
         }),
     }];
 
-    let (policy, selection) = mention_state_from_entries(
+    let (policy, selection, version) = mention_state_from_entries(
         &entries,
         "ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
     );
+    assert_eq!(version, Some(1));
     assert_eq!(policy, AgentMentionPolicy::Allowed);
     assert!(selection.third_party_mention_delivery_allowed);
 }
@@ -982,8 +984,17 @@ fn mention_state_uses_realm_participation_entry() {
         }),
     };
 
-    let (policy, selection) = mention_state_from_entries(&[entry], realm);
+    let (policy, selection, version) =
+        mention_state_from_entries(std::slice::from_ref(&entry), realm);
+    let exhausted = AgentParticipationView {
+        version: i64::MAX as u64,
+        next_replace_input: None,
+        ..entry
+    };
+    assert_eq!(mention_state_from_entries(&[exhausted], realm).2, None);
+    assert_eq!(mention_state_from_entries(&[], realm).2, Some(0));
 
+    assert_eq!(version, Some(1));
     assert_eq!(policy, AgentMentionPolicy::Allowed);
     assert!(selection.third_party_mention_delivery_allowed);
 }

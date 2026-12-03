@@ -80,7 +80,6 @@ pub(super) fn snapshot(
     let base_url = app.base_url.get();
     let token = app.token;
     let sync_cursor = app.sync_cursor;
-    let realm_live_epoch = app.realm_live_epoch;
     let account_display_name = controller.account_display_name;
     let owned_agent_slugs = controller.owned_agent_slugs;
     let initial_sync_finished = controller.initial_sync_finished;
@@ -338,19 +337,15 @@ pub(super) fn snapshot(
                     )
                 })
         };
-    // Participation is a durable Realm projection. The account cursor is an
-    // opaque resume checkpoint and can be re-minted for typing/receipts/calls;
-    // reduce it to the one useful transition (bootstrap is ready) and use the
-    // Realm epoch for subsequent durable invalidation.
+    // The controller selection lives in private Account Data. A Realm message
+    // or new cursor does not change it.
     let account_sync_ready = crate::app::account_sync_ready(&sync_cursor.get());
-    let agent_participation_sync_key = format!(
-        "{}|{}|{}|{}|{}",
-        selected_realm_id,
-        selected_channel_value,
-        account_sync_ready as u8,
-        realm_live_epoch.get(),
-        readable_participation_agent_ids.join(",")
-    );
+    let agent_participation_sync_key = if account_sync_ready && !token.get().trim().is_empty()
+        && !store.current_reset_required() && !readable_participation_agent_ids.is_empty() {
+        format!("{}|{}|{}|{}|{}|{}|{}|{}", base_url, arkret_sdk::ActorId::account(authority.clone()),
+            app.session_generation.get(), app.participation_revision.get(), app.owned_agents_rev.get(),
+            selected_realm_id, selected_channel_value, readable_participation_agent_ids.join(","))
+    } else { String::new() };
     let mode_accounts = participants_for_messages
         .iter()
         .filter(|p| p.is_agent)

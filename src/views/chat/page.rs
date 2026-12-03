@@ -45,6 +45,8 @@ fn probe_default_strand(
         if let Err(error) = scope.spawn(async move {
             let needed = || {
                 context.session_matches(generation, &account)
+                    && context.base_url.get_untracked() == base
+                    && feature.ready(context.server_description.get_untracked().as_ref())
                     && context.route.get_untracked() == route
                     && context.selected_realm_id.get_untracked() == realm
                     && default_strand_missing(&context, &realm)
@@ -52,7 +54,7 @@ fn probe_default_strand(
             for attempt in 0..20u32 {
                 if !needed() { return; }
                 let result = crate::transport::auth::with_authed_sdk_client(
-                    &base, credential.clone(), |http| {
+                    &base, context.token.get_untracked(), |http| {
                         let realm = realm.clone();
                         async move { crate::transport::realm_read::list_realm_strands(&http, &realm).await }
                     },
