@@ -1336,9 +1336,7 @@ mod tests {
     #[test]
     fn dashboard_invite_and_runtime_approval_copy_retranslates_retained_summaries() {
         use super::dashboard_notification_summaries;
-        use crate::state::projection::notifications::{
-            raw_notifications_from_sources, test_invite,
-        };
+        use crate::state::projection::notifications::{display_notification, test_invite};
         use crate::state::{ClientLocalState, StoredInviteNotification, StoredNotification};
 
         let realm = "ak:realm:ASeIBHNVQyeIcU4aBIt2t2BF_ikuVMH0kNru_HgO_gG1";
@@ -1370,7 +1368,15 @@ mod tests {
         )
         .unwrap();
         let mut snapshot = ClientLocalState {
-            notification_projection: raw_notifications_from_sources(Some(&[delta]), &[]).into(),
+            notification_projection: vec![
+                display_notification(
+                    &delta,
+                    &crate::mls_api_helpers::local_account_actor_id("did:web:alice.example")
+                        .unwrap(),
+                )
+                .unwrap(),
+            ]
+            .into(),
             ..Default::default()
         };
         snapshot

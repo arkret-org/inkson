@@ -118,23 +118,27 @@ fn discovery_trust_is_outcome(policy: &InviteReceivePolicy) -> bool {
         .unwrap_or(false)
 }
 
-fn list_to_text(list: &[String]) -> String {
-    list.join(", ")
+fn list_to_text(list: &[arkret_wire::CanonicalDomain]) -> String {
+    list.iter()
+        .map(|domain| domain.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
-fn parse_list(value: &str) -> Vec<String> {
+fn parse_list(value: &str) -> anyhow::Result<Vec<arkret_wire::CanonicalDomain>> {
     let mut list = Vec::new();
     for item in value
         .split([',', '\n', ';'])
         .map(str::trim)
         .filter(|item| !item.is_empty())
     {
-        let item = item.to_ascii_lowercase();
+        let item = arkret_wire::CanonicalDomain::new(arkret_wire::prepare_idna_domain(item)?)
+            .map_err(anyhow::Error::msg)?;
         if !list.iter().any(|existing| existing == &item) {
             list.push(item);
         }
     }
-    list
+    Ok(list)
 }
 
 fn introduction_kind_label(kind: &str) -> String {
@@ -190,7 +194,7 @@ fn constraints_lines(constraints: &arkret_wire::ReceivePolicyConstraints) -> Vec
         );
     }
     if let Some(domains) = constraints.allowed_handle_domains.as_ref() {
-        push("invite_policy.constraints.domains", domains.join(", "));
+        push("invite_policy.constraints.domains", list_to_text(domains));
     }
     if let Some(services) = constraints.trusted_directory_ids.as_ref() {
         push(
@@ -441,8 +445,23 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>) -> View {
             let mut to_save = policy.get();
             to_save.schema = SchemaId::INVITE_RECEIVE_POLICY_V1.to_owned();
             to_save.account_id = account.authority.clone();
-            to_save.allowed_handle_domains = parse_list(&allowed.get());
-            to_save.denied_handle_domains = parse_list(&denied.get());
+            match parse_list(&allowed.get())
+                .and_then(|allow| Ok((allow, parse_list(&denied.get())?)))
+            {
+                Ok((allow, deny)) => {
+                    to_save.allowed_handle_domains = allow;
+                    to_save.denied_handle_domains = deny;
+                }
+                Err(error) => {
+                    feedback.revise(|value| {
+                        *value = (
+                            "invite_policy.save_failed",
+                            vec![("error", error.to_string())],
+                        );
+                    });
+                    return;
+                }
+            }
             let generation = context.session_generation.get();
             let session = Some(account.clone());
             let token = context.token.get();

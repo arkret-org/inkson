@@ -193,6 +193,8 @@ pub(crate) struct DemandSyncState {
     summary_removals: imbl::OrdMap<String, u64>,
     global_snapshot: Option<String>,
     channels: imbl::OrdMap<Channel, BaselineChannelState>,
+    #[serde(default)]
+    notification_baseline: garth::NotificationBaseline,
     account_events: imbl::OrdMap<String, Box<Event>>,
     device_ids: imbl::OrdSet<String>,
     #[serde(default)]
@@ -440,6 +442,7 @@ impl LocalStateStore {
         state.list_complete = false;
         state.list_seen.clear();
         state.global_snapshot = None;
+        state.notification_baseline = Default::default();
         state.channels.clear();
         state.agent_draft_pending_projection_position = None;
         state.agent_draft_pending_delta_fingerprint = None;
@@ -701,7 +704,6 @@ impl LocalStateStore {
                 Channel::AccountDataEvents,
                 Channel::StationCas,
                 Channel::DeviceLists,
-                Channel::Notifications,
                 Channel::AgentDraftPendingIntents,
             ]
             .into_iter()
@@ -830,15 +832,6 @@ impl LocalStateStore {
                     )
                 });
             }
-        }
-        if let Some(notifications) = &mut accepted.notifications {
-            notifications.items.retain(|item| {
-                self.cached.demand_sync.accepts(
-                    Channel::Notifications,
-                    item.id.as_str(),
-                    baseline(Channel::Notifications),
-                )
-            });
         }
         self.apply_agent_draft_pending_intent_channel(&mut accepted, &views)?;
         if let Some(devices) = &mut accepted.device_lists {
@@ -1010,6 +1003,54 @@ impl LocalStateStore {
         Ok(())
     }
 
+    pub(crate) fn apply_notification_frame(
+        &mut self,
+        frame: &AccountSubscribeFrame,
+        actor: &arkret_sdk::ActorId,
+        joined: &super::projection::notifications::JoinedRealmIds,
+    ) -> anyhow::Result<()> {
+        use super::projection::notifications::display_notification;
+        if frame.baseline.is_none() && frame.notifications.is_none() && joined.is_empty() {
+            return Ok(());
+        }
+        let recipient = actor
+            .as_account_id()
+            .ok_or_else(|| anyhow::anyhow!("expected an account recipient"))?;
+        self.ensure_cached_loaded();
+        let changes = self
+            .cached
+            .demand_sync
+            .notification_baseline
+            .apply_frame(recipient, frame)?;
+        if !changes.replace && changes.rows.is_empty() && joined.is_empty() {
+            return Ok(());
+        }
+        let mut incoming = BTreeMap::new();
+        for (id, row) in changes.rows {
+            incoming.insert(
+                id,
+                row.map(|delta| display_notification(&delta, actor))
+                    .transpose()?,
+            );
+        }
+        let current = &mut self.cached.notification_projection;
+        current.retain_mut(|item| {
+            if let StoredNotification::Invite { invite } = item {
+                return !joined.contains(invite.realm_id.as_str());
+            }
+            match incoming.remove(&item.notification_id()) {
+                Some(Some(replacement)) => {
+                    *item = replacement;
+                    true
+                }
+                Some(None) => false,
+                None => !changes.replace,
+            }
+        });
+        current.extend(incoming.into_values().flatten());
+        Ok(())
+    }
+
     pub(crate) fn finish_account_demand_frame(
         &mut self,
         frame: &AccountSubscribeFrame,
@@ -1092,15 +1133,7 @@ impl LocalStateStore {
                         }
                     }
                 }
-                Channel::Notifications => {
-                    self.cached.notification_projection.retain(|item| {
-                        item.agent_runtime_approval().is_none()
-                            || self
-                                .cached
-                                .demand_sync
-                                .retained(*channel, &item.notification_id())
-                    });
-                }
+                Channel::Notifications => continue, // Garth installs this channel atomically.
                 Channel::DeviceLists => {
                     let retained = self
                         .cached
@@ -1283,6 +1316,11 @@ impl DemandSyncState {
             Some(&old.global_snapshot),
             Some(&self.global_snapshot),
         )?;
+        changes.scalar(
+            vec!["demand_sync".into(), "notification_baseline".into()],
+            Some(&old.notification_baseline),
+            Some(&self.notification_baseline),
+        )?;
         changes.map(
             vec!["demand_sync".into(), "channels".into()],
             Some(&old.channels),
@@ -1393,6 +1431,67 @@ mod tests {
                     .as_nanos()
             )))
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn notification_baseline_resumes_after_restart_and_preserves_local_read() {
+        let mut first = Box::new(store());
+        let actor =
+            arkret_sdk::ActorId::account(crate::test_support::authority("did:web:alice.example"));
+        let id = arkret_sdk::derive_notification_projection_id(
+            actor.as_account_id().unwrap(),
+            &REALM.parse().unwrap(),
+            &EVENT.parse().unwrap(),
+            arkret_sdk::OrdinaryNotificationKind::Message,
+        )
+        .unwrap();
+        let data = json!({"realm_id":REALM,"source_event_id":EVENT,"notification_kind":"message",
+                         "priority":"normal","created_at":"2026-09-10T10:00:00.000Z"});
+        let row = json!({"id":id,"action":"upsert","data":data});
+        let page = |items: Vec<Value>, complete: bool| {
+            frame(json!({
+                "kind":"delta","cursor":"ak:cursor:YQ","notifications":{"items":items},
+                "baseline":{"snapshot_cursor":"ak:cursor:cw","channels":["notifications"],
+                            "completed_channels":if complete {json!(["notifications"])} else {json!([])}}
+            }))
+        };
+        let joined = super::super::projection::notifications::JoinedRealmIds::default();
+        first
+            .apply_notification_frame(&page(vec![row.clone()], false), &actor, &joined)
+            .unwrap();
+        first.set_notification_read(id.to_string(), true);
+        first.flush().unwrap();
+        let path = first.path.clone();
+        assert!(first.notification_projection().is_empty());
+        drop(first);
+        let mut reopened = Box::new(LocalStateStore::with_path(path));
+        reopened
+            .apply_notification_frame(&page(vec![], true), &actor, &joined)
+            .unwrap();
+        assert_eq!(
+            reopened.notification_projection()[0].notification_id(),
+            id.as_str()
+        );
+        let mut wrong = row;
+        wrong["data"]["notification_kind"] = json!("mention");
+        let live = |items: Vec<Value>| {
+            frame(json!({
+                "kind":"delta","cursor":"ak:cursor:Yg","notifications":{"items":items}
+            }))
+        };
+        let remove = json!({"id":id,"action":"remove","data":{"reason":"source_removed"}});
+        assert!(
+            reopened
+                .apply_notification_frame(&live(vec![remove.clone(), wrong]), &actor, &joined)
+                .is_err()
+        );
+        assert_eq!(reopened.notification_projection().len(), 1);
+        reopened
+            .apply_notification_frame(&live(vec![remove]), &actor, &joined)
+            .unwrap();
+        assert!(reopened.notification_projection().is_empty());
+        assert!(reopened.load().notification_client_state[id.as_str()].read);
+    }
+
     #[test]
     fn unrecognized_saved_filter_is_replaced_at_the_existing_cursor() {
         for saved_filter in [

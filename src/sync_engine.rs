@@ -3553,27 +3553,12 @@ fn apply_notification_projection(
     store: &mut LocalStateStore,
     response: &AccountFrameStep,
     account_actor: &arkret_sdk::ActorId,
-) {
-    let should_save_notification_projection = !response.notifications().is_empty()
-        || !response.account_data().is_empty()
-        // Realm membership is itself a notification transition: a live
-        // `join` delta must retire the pending invite even when this frame
-        // carries neither wire notifications nor notification account-data.
-        || !response.step.realm_entries.is_empty();
-    let mut notification_projection = store.notification_projection();
-    let joined_realms = crate::state::projection::notifications::JoinedRealmIds::from_realm_entries(
+) -> anyhow::Result<()> {
+    let joined = crate::state::projection::notifications::JoinedRealmIds::from_realm_entries(
         &response.step.realm_entries,
         account_actor,
     );
-    crate::state::projection::notifications::apply_notification_projection(
-        &mut notification_projection,
-        response.notifications(),
-        account_actor,
-        &joined_realms,
-    );
-    if should_save_notification_projection {
-        store.save_notification_projection(notification_projection);
-    }
+    store.apply_notification_frame(&response.frame, account_actor, &joined)
 }
 
 fn apply_account_data(
@@ -5117,7 +5102,7 @@ mod tests {
         // roster. `knock` is therefore the roster's real "present but not
         // joined" row, and it is what must leave a pending invite standing.
         let account_actor = crate::test_support::account_actor(actor_id);
-        apply_notification_projection(&mut store, &response("knock"), &account_actor);
+        apply_notification_projection(&mut store, &response("knock"), &account_actor).unwrap();
         assert!(
             store
                 .notification_projection()
@@ -5126,7 +5111,7 @@ mod tests {
             "a non-join roster membership must preserve the pending invite"
         );
 
-        apply_notification_projection(&mut store, &response("join"), &account_actor);
+        apply_notification_projection(&mut store, &response("join"), &account_actor).unwrap();
         assert!(
             store
                 .notification_projection()
@@ -5324,7 +5309,7 @@ fn apply_account_frame_payload(
         store,
         response,
         &arkret_sdk::ActorId::account(ctx.account.authority.clone()),
-    );
+    )?;
 
     Ok((synced_theme, realm_projection_changed))
 }

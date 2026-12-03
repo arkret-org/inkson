@@ -396,7 +396,7 @@ fn navigation_notifications_update_on_processing_without_remounting_the_rail() {
 
 #[test]
 fn navigation_notifications_agent_withdrawal_and_resolved_device_actions_update_independently() {
-    use crate::state::projection::notifications::{JoinedRealmIds, apply_notification_projection};
+    use crate::state::projection::notifications::JoinedRealmIds;
     let app = glory::App::memory();
     let dir = tempfile::tempdir().unwrap();
     let context = fixture(&app, dir.path());
@@ -436,9 +436,14 @@ fn navigation_notifications_agent_withdrawal_and_resolved_device_actions_update_
     let id = delta.id.clone();
     let apply = |delta| {
         context.state_store.write(|store| {
-            let mut items = store.notification_projection();
-            apply_notification_projection(&mut items, &[delta], &actor, &JoinedRealmIds::default());
-            store.save_notification_projection(items);
+            let frame = serde_json::from_value(serde_json::json!({
+                "kind": "delta", "cursor": "ak:cursor:YQ", "notifications": {"items": [delta]}
+            }))
+            .unwrap();
+            store
+                .apply_notification_frame(&frame, &actor, &JoinedRealmIds::default())
+                .unwrap();
+            store.flush().unwrap();
         });
         context.state_revision.revise(|revision| *revision += 1);
         app.flush().unwrap();

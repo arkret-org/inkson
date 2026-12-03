@@ -1889,28 +1889,41 @@ async fn one_mls_commit_and_its_welcomes_are_a_single_atomic_submission() {
     let mut sorted = welcomes.clone();
     sorted.sort_by(|left, right| left.welcome_id.cmp(&right.welcome_id));
 
-    let submission = QueuedSubmission::new(arkret_wire::AuthoritySubmitRequestBody::MlsCommit(
-        arkret_wire::MlsCommitSubmission {
-            commit_event: commit_event.event().clone(),
-            approval_signatures: None,
-            recovery_source: None,
-            welcomes: sorted.clone(),
-            idempotency_key: arkret_wire::UuidV7::new(arkret_sdk::identifiers::uuid_v7_at(
-                1_760_000_000_000,
-            ))
-            .unwrap(),
-        },
-    ))
-    .expect("a commit plus its sorted Welcome deliveries is one valid submission");
-
-    assert_eq!(&submission.event_id, commit_event.event_id());
+    let encode_ciphertext = |size| {
+        arkret_wire::Base64UrlString::new(arkret_sdk::canonical::base64url_encode(vec![1; size]))
+            .unwrap()
+    };
+    sorted[0].ciphertext_base64url = encode_ciphertext(1024 * 1024);
+    let mut request = arkret_wire::MlsCommitSubmission {
+        commit_event: commit_event.event().clone(),
+        approval_signatures: None,
+        recovery_source: None,
+        welcomes: sorted.clone(),
+        idempotency_key: arkret_wire::UuidV7::new(arkret_sdk::identifiers::uuid_v7_at(
+            1_760_000_000_000,
+        ))
+        .unwrap(),
+    };
 
     let commit = commit_for(commit_event.event(), 1);
-    let (engine, authority, _) =
+    let (engine, authority, submits) =
         scripted_engine(arkret_wire::AuthoritySubmitResponseBody::Accepted {
             status: arkret_wire::AuthorityCommitStatus::Committed,
             commit,
         });
+    request.welcomes[0].ciphertext_base64url = encode_ciphertext(1024 * 1024 + 1);
+    assert!(
+        QueuedSubmission::new(arkret_wire::AuthoritySubmitRequestBody::MlsCommit(
+            request.clone()
+        ))
+        .is_err()
+    );
+    assert!(engine.snapshot().await.unwrap().items.is_empty());
+    assert_eq!(submits.load(std::sync::atomic::Ordering::SeqCst), 0);
+    request.welcomes[0] = sorted[0].clone();
+    let submission =
+        QueuedSubmission::new(arkret_wire::AuthoritySubmitRequestBody::MlsCommit(request)).unwrap();
+    assert_eq!(&submission.event_id, commit_event.event_id());
     engine.enqueue(submission).await.unwrap();
 
     // The frozen queue item still carries every Welcome: nothing delivers

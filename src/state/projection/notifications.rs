@@ -2,17 +2,14 @@
 //!
 //! Wire `NotificationDelta` values are never persisted as current
 //! notifications. Event notifications, open Agent approvals, and pending
-//! invites are represented by separate enum branches and folded by the single
-//! reducer in this module.
+//! invites are displayed here after Garth folds the account notification channel.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use arkret_models_collaboration::governance::invite_addressing::InviteDeliveryEntry;
 #[cfg(test)]
 use arkret_models_collaboration::governance::operation_wire::Invite;
-use arkret_sdk::sync::{
-    NotificationData, NotificationDelta, NotificationDeltaAction, RealmSyncEntry,
-};
+use arkret_sdk::sync::{NotificationData, NotificationDelta, RealmSyncEntry};
 use arkret_sdk::{MembershipState, Notification, NotificationKind, RealmId};
 use serde::Deserialize;
 #[cfg(test)]
@@ -68,6 +65,10 @@ impl JoinedRealmIds {
                 .map(|(realm_id, _)| realm_id.as_str().to_owned())
                 .collect(),
         )
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 
     pub(crate) fn contains(&self, realm_id: &str) -> bool {
@@ -142,11 +143,10 @@ pub(crate) fn upsert_invite_delivery_notification(
 /// account-private artifact coordinate. Re-serializing either branch and
 /// guessing the old full-Notification shape would reintroduce wire fields the
 /// current protocol removed.
-fn notification_from_upsert(
+pub(crate) fn display_notification(
     delta: &NotificationDelta,
     recipient_actor: &arkret_sdk::ActorId,
-) -> arkret_sdk::Result<(Notification, Option<arkret_sdk::DidCoreId>)> {
-    delta.validate_shape()?;
+) -> arkret_sdk::Result<StoredNotification> {
     let recipient = recipient_actor.as_account_id().ok_or_else(|| {
         arkret_sdk::Error::Protocol(
             "notification recipient must be a complete account ActorId".to_owned(),
@@ -167,9 +167,8 @@ fn notification_from_upsert(
         (
             arkret_sdk::NotificationIdentity::AgentApproval(_),
             Some(NotificationData::AgentRuntimeApproval(data)),
-        ) => {
-            data.validate()?;
-            (Notification {
+        ) => (
+            Notification {
                 id: delta.id.clone(),
                 schema: arkret_sdk::NotificationSchema::V1,
                 actor_id: recipient_actor.clone(),
@@ -190,8 +189,9 @@ fn notification_from_upsert(
                 preview: None,
                 created_at: data.requested_at,
                 updated_at: None,
-            }, Some(data.agent_id.clone()))
-        }
+            },
+            Some(data.agent_id.clone()),
+        ),
         _ => {
             return Err(arkret_sdk::Error::Protocol(
                 "notification upsert does not match its typed identity branch".to_owned(),
@@ -199,81 +199,12 @@ fn notification_from_upsert(
         }
     };
     notification.validate()?;
-    Ok((notification, agent_id))
-}
-
-/// Fold all notification sources into one current projection.
-///
-/// Frames upsert individual identities. Completed baseline cleanup belongs
-/// to the durable demand-sync reducer, never to a partial frame.
-pub(crate) fn apply_notification_projection(
-    current: &mut Vec<StoredNotification>,
-    deltas: &[NotificationDelta],
-    recipient_actor: &arkret_sdk::ActorId,
-    joined_realms: &JoinedRealmIds,
-) {
-    for delta in deltas {
-        let id = delta.id.as_str();
-        match delta.action {
-            NotificationDeltaAction::Upsert => {
-                let (notification, agent_id) = match notification_from_upsert(
-                    delta,
-                    recipient_actor,
-                ) {
-                    Ok(notification) => notification,
-                    Err(error) => {
-                        tracing::error!(
-                            notification_id = id,
-                            %error,
-                            "discarding a notification delta that does not match its typed branch"
-                        );
-                        continue;
-                    }
-                };
-                let approval_expires_at = match delta.data.as_ref() {
-                    Some(NotificationData::AgentRuntimeApproval(data)) => Some(data.expires_at),
-                    _ => None,
-                };
-                let replacement = StoredNotification::Event {
-                    approval_expires_at,
-                    notification: Box::new(notification),
-                    agent_id,
-                };
-                if let Some(existing) = current
-                    .iter_mut()
-                    .find(|candidate| candidate.notification_id() == id)
-                {
-                    *existing = replacement;
-                } else {
-                    current.push(replacement);
-                }
-            }
-            NotificationDeltaAction::Remove => {
-                current.retain(|candidate| candidate.notification_id() != id);
-            }
-        }
-    }
-    current.retain(|item| {
-        item.invite()
-            .is_none_or(|invite| !joined_realms.contains(invite.realm_id.as_str()))
-    });
-}
-
-#[cfg(test)]
-pub(crate) fn raw_notifications_from_sources(
-    notification_response: Option<&[NotificationDelta]>,
-    _account_data: &[arkret_sdk::Event],
-) -> Vec<StoredNotification> {
-    let mut projection = Vec::new();
-    let recipient = crate::mls_api_helpers::local_account_actor_id("did:web:alice.example")
-        .expect("valid test account actor");
-    apply_notification_projection(
-        &mut projection,
-        notification_response.unwrap_or_default(),
-        &recipient,
-        &JoinedRealmIds::default(),
-    );
-    projection
+    let approval_expires_at = delta.agent_runtime_approval().map(|data| data.expires_at);
+    Ok(StoredNotification::Event {
+        notification: Box::new(notification),
+        agent_id,
+        approval_expires_at,
+    })
 }
 
 /// i18n key for the default notification title.
