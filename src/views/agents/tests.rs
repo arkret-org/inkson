@@ -126,6 +126,13 @@ mod agent_tests {
                 .any(|action| action == "ak.object.read")
         );
         assert!(encrypted.constraints.is_empty());
+        for operation in [
+            arkret_sdk::ServiceOperationId::SELF_MLS_CONTENT_RECOVERY_RESOURCE_GET_V1,
+            arkret_sdk::ServiceOperationId::SELF_BLOB_RESOURCE_GET_V1,
+        ] {
+            assert!(encrypted.actions.iter().any(|action| action == operation));
+            assert!(!stream_only.actions.iter().any(|action| action == operation));
+        }
         assert!(
             encrypted.actions.iter().any(|action| action
                 == arkret_sdk::ServiceOperationId::SELF_COMMITTED_EVENT_RESOURCE_GET_V1)

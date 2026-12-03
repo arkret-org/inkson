@@ -204,7 +204,7 @@ impl AgentServiceScopePreset {
                 "Submit approved durable Events for governing Station acceptance."
             }
             Self::SecureMessaging => {
-                "Read authorized conversation metadata and original encryption declarations, publish and consume MLS key packages, verify encrypted conversation membership, receive encrypted messages, and send encrypted live presence. Read the agent's backup series and publish its signed encrypted Sidecar recovery data."
+                "Read authorized conversation metadata and original encryption declarations, publish and consume MLS key packages, verify encrypted conversation membership, receive encrypted messages, and send encrypted live presence. Read the agent's backup series and authorized replacement recovery materials, and publish its signed encrypted Sidecar recovery data."
             }
             Self::ResolveResources => "Fetch event resources referenced by allowed payloads.",
         }
@@ -232,6 +232,8 @@ impl AgentServiceScopePreset {
                 ServiceOperationId::SELF_KEYS_KEYPACKAGES_READ_CLAIM_V1,
                 ServiceOperationId::SELF_KEYS_BACKUPS_READ_LIST_V1,
                 ServiceOperationId::SELF_KEYS_BACKUPS_RESOURCE_REPLACE_V1,
+                ServiceOperationId::SELF_MLS_CONTENT_RECOVERY_RESOURCE_GET_V1,
+                ServiceOperationId::SELF_BLOB_RESOURCE_GET_V1,
                 ServiceOperationId::SELF_MLS_READ_GROUP_STATE_MATERIAL_V1,
                 ServiceOperationId::SELF_MLS_READ_ROSTER_AUTHORITY_V1,
                 ServiceOperationId::SELF_REALM_STATE_SNAPSHOT_READ_MANIFEST_HEAD_V1,
