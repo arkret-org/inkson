@@ -1,7 +1,4 @@
-use std::sync::Arc;
-
 use arkret_sdk::http_client::{Auth, ClientBuilder, ClientRequestOptions};
-use tokio::sync::OnceCell;
 use url::Url;
 
 #[derive(Clone)]
@@ -62,7 +59,6 @@ pub struct TransportClient {
     base_url: Url,
     http: arkret_sdk::http_client::Client,
     context: RequestContext,
-    describe_cache: Arc<OnceCell<crate::models::ServiceDescribe>>,
 }
 
 impl TransportClient {
@@ -79,7 +75,6 @@ impl TransportClient {
             base_url,
             http,
             context,
-            describe_cache: Arc::new(OnceCell::new()),
         })
     }
 
@@ -92,7 +87,6 @@ impl TransportClient {
             base_url,
             http,
             context,
-            describe_cache: Arc::new(OnceCell::new()),
         }
     }
 
@@ -147,15 +141,15 @@ impl TransportClient {
     }
 
     pub async fn describe(&self) -> anyhow::Result<crate::models::ServiceDescribe> {
-        super::describe_cache::fetch_service_describe(&self.http).await
+        crate::station_connection::discover(self.http.base_url().as_str()).await
     }
 
     pub fn context(&self) -> &RequestContext {
         &self.context
     }
 
-    pub async fn describe_cached(&self) -> anyhow::Result<&crate::models::ServiceDescribe> {
-        super::describe_cache::cached_service_describe(&self.http, &self.describe_cache).await
+    pub async fn describe_cached(&self) -> anyhow::Result<crate::models::ServiceDescribe> {
+        crate::station_connection::accepted_description(self.http.base_url().as_str()).await
     }
 }
 

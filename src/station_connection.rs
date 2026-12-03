@@ -6,7 +6,12 @@ use std::sync::{Arc, LazyLock, Mutex};
 use arkret_sdk::{ServiceDescribe, StationConnectionBinding};
 use tokio::sync::OnceCell;
 
-type Description = Arc<OnceCell<ServiceDescribe>>;
+const DESCRIBE_REUSE_MS: u64 = 60_000;
+struct CachedDescription {
+    checked_at: u64,
+    description: ServiceDescribe,
+}
+type Description = Arc<OnceCell<CachedDescription>>;
 static DISCOVERY: LazyLock<Mutex<HashMap<String, Description>>> = LazyLock::new(Default::default);
 
 pub(crate) fn reset_discovery() {
@@ -16,12 +21,17 @@ pub(crate) fn reset_discovery() {
         .clear();
 }
 
-fn slot(base: &str, fresh: bool) -> Description {
+fn slot(base: &str, fresh: bool, now: u64) -> Description {
     let mut entries = DISCOVERY
         .lock()
         .unwrap_or_else(|poison| poison.into_inner());
     let entry = entries.entry(base.to_owned()).or_default();
-    if fresh && entry.get().is_some() {
+    if entry.get().is_some_and(|cached| {
+        fresh
+            || now
+                .checked_sub(cached.checked_at)
+                .is_none_or(|age| age >= DESCRIBE_REUSE_MS)
+    }) {
         *entry = Description::default();
     }
     entry.clone()
@@ -61,7 +71,7 @@ pub(crate) async fn accepted_description(base_url: &str) -> anyhow::Result<Servi
 
 async fn description(base_url: &str, fresh: bool) -> anyhow::Result<ServiceDescribe> {
     let base = crate::config::validate_server_url(base_url)?;
-    let entry = slot(base.as_str(), fresh);
+    let entry = slot(base.as_str(), fresh, crate::clock::now_unix_ms());
     let result = entry
         .get_or_try_init(|| async {
             anyhow::ensure!(
@@ -83,14 +93,17 @@ async fn description(base_url: &str, fresh: bool) -> anyhow::Result<ServiceDescr
                 }
                 return Err(error);
             }
-            Ok::<_, anyhow::Error>(descriptor)
+            Ok::<_, anyhow::Error>(CachedDescription {
+                checked_at: crate::clock::now_unix_ms(),
+                description: descriptor,
+            })
         })
         .await?;
     anyhow::ensure!(
         current(base.as_str(), &entry),
         "Station connection changed during discovery"
     );
-    Ok(result.clone())
+    Ok(result.description.clone())
 }
 
 /// Read the connection previously accepted by the host. Reading a result must
@@ -371,13 +384,13 @@ mod tests {
     async fn discovery_joins_an_inflight_read_retries_failure_and_isolates_origins() {
         let origin = "https://discovery-single-flight.example/";
         let other = "https://discovery-other-station.example/";
-        let first = slot(origin, true);
-        let concurrent = slot(origin, true);
+        let first = slot(origin, true, 10);
+        let concurrent = slot(origin, true, 10);
         assert!(Arc::ptr_eq(&first, &concurrent));
-        assert!(!Arc::ptr_eq(&first, &slot(other, false)));
+        assert!(!Arc::ptr_eq(&first, &slot(other, false, 10)));
         assert!(
             first
-                .get_or_try_init(|| async { Err::<ServiceDescribe, _>("offline") })
+                .get_or_try_init(|| async { Err::<CachedDescription, _>("offline") })
                 .await
                 .is_err()
         );
@@ -385,13 +398,16 @@ mod tests {
         let fetch = || async {
             reads.set(reads.get() + 1);
             tokio::task::yield_now().await;
-            Ok::<_, anyhow::Error>(ServiceDescribe::development(
-                arkret_sdk::Did::new("did:webvh:z6mkfixture:principal.example")?,
-                arkret_sdk::TrustDomainId::new("ak:trust_domain:principal.example")?,
-                arkret_sdk::ServiceKind::Station,
-                vec![],
-                vec![],
-            ))
+            Ok::<_, anyhow::Error>(CachedDescription {
+                checked_at: 10,
+                description: ServiceDescribe::development(
+                    arkret_sdk::Did::new("did:webvh:z6mkfixture:principal.example")?,
+                    arkret_sdk::TrustDomainId::new("ak:trust_domain:principal.example")?,
+                    arkret_sdk::ServiceKind::Station,
+                    vec![],
+                    vec![],
+                ),
+            })
         };
         let (one, two) = tokio::join!(
             first.get_or_try_init(fetch),
@@ -399,8 +415,12 @@ mod tests {
         );
         assert!(std::ptr::eq(one.unwrap(), two.unwrap()));
         assert_eq!(reads.get(), 1);
-        assert!(Arc::ptr_eq(&first, &slot(origin, false)));
-        let next = slot(origin, true);
+        assert!(Arc::ptr_eq(&first, &slot(origin, false, 10)));
+        let expired = slot(origin, false, 10 + DESCRIBE_REUSE_MS);
+        assert!(!current(origin, &first));
+        expired.get_or_try_init(fetch).await.unwrap();
+        let next = slot(origin, true, 10 + DESCRIBE_REUSE_MS);
+        assert!(!current(origin, &expired));
         assert!(!current(origin, &first));
         assert!(current(origin, &next));
     }
