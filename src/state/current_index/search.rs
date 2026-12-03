@@ -90,9 +90,104 @@ enum SearchDisclosure {
 
 pub(crate) struct SearchPage {
     pub rows: Vec<CommittedEventFullView>,
+    pub sensitive:
+        BTreeMap<arkret_wire::EventId, arkret_policy::grant_evaluation::SensitiveReadFields>,
     pub next: Option<String>,
     pub generation: u64,
     pub recheck_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+struct SearchGrantCut {
+    grants: BTreeMap<arkret_wire::GrantId, arkret_sdk::CapabilityGrant>,
+    root: Option<arkret_wire::RealmAuthorityRootValue>,
+}
+
+impl SearchGrantCut {
+    fn fields(
+        &self,
+        actor: &arkret_wire::ActorId,
+        full: &CommittedEventFullView,
+        now: chrono::DateTime<chrono::Utc>,
+        recheck_at: &mut Option<chrono::DateTime<chrono::Utc>>,
+    ) -> anyhow::Result<arkret_policy::grant_evaluation::SensitiveReadFields> {
+        use arkret_models_collaboration::governance::grant_constraint::IssuerAuthorityRef;
+        use arkret_policy::grant_authority::{current_candidate_sources, current_subject_grants};
+        use arkret_policy::grant_evaluation::{
+            AuthorizationOperation, OperationFacts, SensitiveReadFields,
+        };
+        use arkret_wire::{CapabilityActionId, ResourceSelectorKind, WireResourceSelector};
+        let mut fields = SensitiveReadFields::default();
+        if !self
+            .grants
+            .values()
+            .any(|g| g.constraints.iter().any(|c| !c.sensitive_fields.is_empty()))
+        {
+            return Ok(fields);
+        }
+        let realm = &full.event.realm_id;
+        let root = self
+            .root
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("search grant authority root is missing"))?;
+        let current = |source: &IssuerAuthorityRef| {
+            matches!(source,
+            IssuerAuthorityRef::RealmRoot { realm_id, authority_event_ref, authority_generation }
+            if realm_id == realm && *authority_event_ref == root.authority_event_ref && *authority_generation == root.authority_generation)
+        };
+        for rule in self.grants.values().flat_map(|g| &g.constraints) {
+            for at in [rule.not_before, rule.expires_at]
+                .into_iter()
+                .flatten()
+                .filter(|at| *at > now)
+            {
+                *recheck_at = Some(recheck_at.map_or(at, |previous| previous.min(at)));
+            }
+        }
+        let mut message = WireResourceSelector::realm(realm.clone());
+        message.kind = ResourceSelectorKind::Message;
+        message.message_id = target(full)?;
+        let mut event = WireResourceSelector::realm(realm.clone());
+        event.kind = ResourceSelectorKind::Event;
+        event.event_id = Some(full.event.event_id.clone());
+        let mut targets = vec![event, message];
+        if let Some(strand) = full.event.payload.get("strand_id").and_then(Value::as_str) {
+            targets.push(WireResourceSelector::strand(realm.clone(), strand.parse()?));
+        }
+        let facts = OperationFacts::default();
+        for target in targets {
+            for action in [
+                CapabilityActionId::EventRead,
+                CapabilityActionId::ObjectReadContent,
+                CapabilityActionId::ObjectReadMetadata,
+                CapabilityActionId::StrandRead,
+            ] {
+                let action = action.as_str();
+                let op = AuthorizationOperation {
+                    actor,
+                    actions: &[action],
+                    target: &target,
+                    at: now,
+                    facts: &facts,
+                };
+                for grant in
+                    current_subject_grants(actor, action, &target, &self.grants, now, current)?
+                {
+                    fields.include(grant, &op, action);
+                    for parent in current_candidate_sources(
+                        grant,
+                        action,
+                        &target,
+                        &self.grants,
+                        now,
+                        current,
+                    )? {
+                        fields.include(parent, &op, action);
+                    }
+                }
+            }
+        }
+        Ok(fields)
+    }
 }
 
 fn target(full: &CommittedEventFullView) -> anyhow::Result<Option<MessageId>> {
@@ -500,12 +595,76 @@ impl CurrentIndex {
         #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
         tracing::warn!(phase = "index_search_gates", scanned_entries, returned_rows = rows.len(), rejected = ?rejected,
             "local search lifecycle");
+        let mut cuts = BTreeMap::new();
+        let mut sensitive = BTreeMap::new();
+        for full in &rows {
+            let realm = &full.event.realm_id;
+            if !cuts.contains_key(realm) {
+                cuts.insert(
+                    realm.clone(),
+                    self.search_grant_cut(realm, generation).await?,
+                );
+            }
+            let fields = cuts[realm].fields(actor, full, now, &mut recheck_at)?;
+            if !fields.is_empty() {
+                sensitive.insert(full.event.event_id.clone(), fields);
+            }
+        }
         Ok(SearchPage {
+            sensitive,
             rows,
             next,
             generation,
             recheck_at,
         })
+    }
+
+    async fn search_grant_cut(
+        &self,
+        realm: &arkret_wire::RealmId,
+        generation: u64,
+    ) -> anyhow::Result<SearchGrantCut> {
+        let progress = self.progress_at(realm.as_str(), generation).await?;
+        let cut = progress
+            .signed_snapshot
+            .ok_or_else(|| anyhow::anyhow!("search requires a verified snapshot"))?;
+        let ids = cut
+            .search_grants
+            .ok_or_else(|| anyhow::anyhow!("search requires a signed grant inventory"))?;
+        let mut grants = BTreeMap::new();
+        for id in ids {
+            let Some(CurrentState::Value { value, .. }) = self
+                .ready_selector(
+                    realm.as_str(),
+                    &CurrentSelector::CapabilityGrant {
+                        grant_id: id.clone(),
+                    },
+                    generation,
+                )
+                .await?
+            else {
+                anyhow::bail!("search grant coverage is incomplete");
+            };
+            let grant: arkret_sdk::CapabilityGrant = serde_json::from_value(value)?;
+            anyhow::ensure!(
+                grant.id == id && grant.realm_id.as_ref() == Some(realm),
+                "search grant differs from its selector"
+            );
+            grants.insert(id, grant);
+        }
+        let root = if grants.is_empty() {
+            None
+        } else {
+            self.ready_selector(
+                realm.as_str(),
+                &CurrentSelector::RealmAuthorityRoot,
+                generation,
+            )
+            .await?
+            .map(|CurrentState::Value { value, .. }| serde_json::from_value(value))
+            .transpose()?
+        };
+        Ok(SearchGrantCut { grants, root })
     }
 
     async fn search_revision_is_current(
@@ -609,7 +768,11 @@ impl CurrentIndex {
                 reject_search_candidate!(4);
             }
         }
-        let (Some(floors), Some(policies)) = (&cut.search_floor, &cut.search_policies) else {
+        // Older installed snapshots do not prove which grants were visible.
+        // The next verified snapshot restores search for this Realm.
+        let (Some(floors), Some(policies), Some(_)) =
+            (&cut.search_floor, &cut.search_policies, &cut.search_grants)
+        else {
             reject_search_candidate!(5);
         };
         let Some(head) = cut
@@ -1785,6 +1948,83 @@ pub(crate) mod tests {
             })).unwrap();
         policy.validate().unwrap();
         policy
+    }
+
+    pub(crate) async fn install_search_field_rule(
+        store: &mut crate::state::LocalStateStore,
+        handling: &str,
+    ) {
+        let (_directory, _unused, mut snapshot, originals, actor) = setup().await;
+        let original = &originals[0];
+        let arkret_wire::RealmCommitAuthorityRef::GenesisOrChangeEvent(root_event) =
+            &original.commit.authority_ref
+        else {
+            panic!("fixture must have a genesis authority")
+        };
+        let root = json!({"kind":"realm_root","realm_id":snapshot.realm_id,
+            "authority_event_ref":root_event,"authority_generation":"0"});
+        let mut grant = json!({"schema":"ak.schema.capability.v1","realm_id":snapshot.realm_id,
+            "issuer_id":actor,"subject":actor,"actions":["ak.object.read_content"],
+            "resources":[{"kind":"realm","realm_id":snapshot.realm_id}],
+            "constraints":[{"constraint_kind":"field_access","effect":"allow","sensitive_fields":["content.body"],"sensitive_handling":handling}],
+            "issuer_authority_refs":[root],"issued_at":arkret_sdk::canonical::format_timestamp_canonical(original.event.created_at)});
+        let (_, _, later) = verified_realm_fixture_as(
+            "ak:realm:AY789mrKRCQEVlbVgiTgLdjVO5oCMJiUCrF-D-JlRNxI"
+                .parse()
+                .unwrap(),
+            vec![
+                ("ak.message.create".into(), json!(original.event.payload)),
+                ("ak.capability.grant".into(), json!({"grant":grant})),
+            ],
+            "alice.example",
+            "ak:device:0196419b-0000-7000-8000-000000000001",
+        );
+        assert_eq!(&later[0], original);
+        let full = &later[1];
+        let id = arkret_wire::GrantId::from_event_id(&full.event.event_id);
+        grant["id"] = json!(id);
+        grant["authority_root_ref"] = root;
+        grant["authority_depth"] = json!(1);
+        grant["status"] = json!("active");
+        let row = |selector, value| CurrentState::Value {
+            selector,
+            value,
+            source_stream_ref: full.commit.stream_ref.clone(),
+            revision: CurrentRevision {
+                commit_id: full.commit.commit_id.clone(),
+                stream_position: full.commit.stream_position,
+            },
+        };
+        let index = CurrentIndex::open(
+            &store.active_authority().unwrap(),
+            store.current_generation(),
+            store.current_index_location(),
+        )
+        .await
+        .unwrap();
+        for entry in &mut snapshot.current_state_entries {
+            *entry = index
+                .ready_selector(
+                    snapshot.realm_id.as_str(),
+                    selector_of(entry),
+                    store.current_generation(),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+        }
+        snapshot
+            .current_state_entries
+            .retain(|r| !matches!(selector_of(r), CurrentSelector::RealmAuthorityRoot));
+        snapshot.current_state_entries.extend([
+            row(CurrentSelector::RealmAuthorityRoot,json!({"controller_actor_id":actor,"controller_epoch":0,"authority_generation":"0","authority_event_ref":root_event})),
+            row(CurrentSelector::CapabilityGrant {grant_id:id}, grant)
+        ]);
+        snapshot.visible_stream_heads[0].stream_position = full.commit.stream_position;
+        snapshot.visible_stream_heads[0].commit_id = full.commit.commit_id.clone();
+        FixtureStation::did_web().sign_snapshot(&mut snapshot);
+        let staged = stage(&index, &snapshot, vec![], store.current_generation()).await;
+        store.commit_current_stage_for_test(staged).unwrap();
     }
 
     pub(crate) async fn install_search_policies(

@@ -288,6 +288,8 @@ pub(crate) struct SignedSnapshotCoverage {
     search_floor: Option<arkret_sdk::RetentionAndHistoryFloor>,
     #[serde(default)]
     search_policies: Option<Vec<arkret_sdk::PolicyId>>,
+    #[serde(default)]
+    search_grants: Option<Vec<arkret_wire::GrantId>>,
 }
 
 /// A concurrent own-Station read can install a newer cut while an Account
@@ -2966,6 +2968,18 @@ impl CurrentIndex {
                         stream_heads: snapshot.visible_stream_heads.clone(),
                         original_digest: Some(hash(snapshot)?),
                         search_floor: Some(snapshot.retention_and_history_floor.clone()),
+                        search_grants: Some(
+                            snapshot
+                                .current_state_entries
+                                .iter()
+                                .filter_map(|row| match selector_of(row) {
+                                    CurrentSelector::CapabilityGrant { grant_id } => {
+                                        Some(grant_id.clone())
+                                    }
+                                    _ => None,
+                                })
+                                .collect(),
+                        ),
                         search_policies: Some(
                             snapshot
                                 .current_state_entries
@@ -4108,6 +4122,7 @@ mod tests {
                 original_digest: None,
                 search_floor: None,
                 search_policies: None,
+                search_grants: None,
                 snapshot_id: arkret_wire::RealmSnapshotId::from_digest([7; 32]),
                 stream_heads: vec![arkret_wire::CommitStreamHead {
                     stream_ref: arkret_wire::CommitStreamRef::Realm {
