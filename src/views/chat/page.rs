@@ -20,34 +20,87 @@ fn probe_default_strand(
     context: Rc<crate::presentation::InksonContext>,
     realm: String,
 ) {
-    let attempted = scope.cage(false);
-    scope.effect(move||{
-        let _=context.realm_live_epoch.get();let _=context.state_revision.get();
-        let feature=crate::conformance::StationFeature::Discussion;
-        let credential=context.token.get();
-        let missing=context.state_store.read(|store|store.load().realm_tree_projections.get(&realm).and_then(default_discussion_strand_id).is_none());
-        if attempted.get_untracked()||!missing||realm.is_empty()||credential.trim().is_empty()||!feature.ready(context.server_description.get().as_ref()){return;}
-        attempted.revise(|value|*value=true);
-        let context=context.clone();let worker=context.clone();let realm=realm.clone();let base=context.base_url.get_untracked();let generation=context.session_generation.get_untracked();let account=context.active_account.get_untracked();
-        super::task::chat_task(context,async move {
+    let attempted = scope.cage(None);
+    let owner = scope.downgrade();
+    scope.effect(move || {
+        let _ = context.realm_live_epoch.get();
+        let _ = context.state_revision.get();
+        let generation = context.session_generation.get();
+        let credential = context.token.get();
+        let feature = crate::conformance::StationFeature::Discussion;
+        if realm.is_empty() || credential.trim().is_empty()
+            || !feature.ready(context.server_description.get().as_ref())
+            || attempted.get_untracked() == Some(generation)
+            || !default_strand_missing(&context, &realm)
+        {
+            return;
+        }
+        let Some(scope) = owner.upgrade() else { return };
+        let route = context.route.get_untracked();
+        let account = context.active_account.get_untracked();
+        let base = context.base_url.get_untracked();
+        let context = context.clone();
+        let realm = realm.clone();
+        attempted.revise(|value| *value = Some(generation));
+        if let Err(error) = scope.spawn(async move {
+            let needed = || {
+                context.session_matches(generation, &account)
+                    && context.route.get_untracked() == route
+                    && context.selected_realm_id.get_untracked() == realm
+                    && default_strand_missing(&context, &realm)
+            };
             for attempt in 0..20u32 {
-                if !worker.session_matches(generation,&account){return;}
-                let result=crate::transport::auth::with_authed_sdk_client(&base,credential.clone(),|http|{let realm=realm.clone();async move {crate::transport::realm_read::list_realm_strands(&http,&realm).await}}).await;
-                if !worker.session_matches(generation,&account){return;}
-                let default=match result {Ok(strands)=>strands.iter().find(|strand|strand.is_default).map(|strand|strand.strand_id.to_string()),Err(error)=>{tracing::warn!(realm_id=%realm,attempt,error=%error.display_diagnostic(),"default Strand projection hydration failed");None}};
-                if let Some(default)=default {
-                    let changed=worker.state_store.write(|store|{
-                        let mut projection=store.load().realm_tree_projections.get(&realm).and_then(Value::as_object).cloned().unwrap_or_default();
-                        if projection.get("default_strand_id").and_then(Value::as_str)==Some(default.as_str()){return false;}
-                        projection.insert("default_strand_id".into(),Value::String(default));store.save_realm_tree_projection(realm.clone(),Value::Object(projection));true
-                    });
-                    if changed {worker.realm_live_epoch.revise(|value|*value=value.wrapping_add(1));}return;
+                if !needed() { return; }
+                let result = crate::transport::auth::with_authed_sdk_client(
+                    &base, credential.clone(), |http| {
+                        let realm = realm.clone();
+                        async move { crate::transport::realm_read::list_realm_strands(&http, &realm).await }
+                    },
+                ).await;
+                if !needed() { return; }
+                let hint = match result {
+                    Ok(strands) => {
+                        if let Some(default) = strands.iter().find(|strand| strand.is_default) {
+                            context.state_store.write(|store| {
+                                let mut projection = store.load().realm_tree_projections.get(&realm)
+                                    .and_then(Value::as_object).cloned().unwrap_or_default();
+                                projection.insert("default_strand_id".into(), Value::String(default.strand_id.to_string()));
+                                store.save_realm_tree_projection(realm.clone(), Value::Object(projection));
+                            });
+                            context.realm_live_epoch.revise(|value| *value = value.wrapping_add(1));
+                            return;
+                        }
+                        None
+                    }
+                    Err(error) => {
+                        tracing::warn!(realm_id=%realm, attempt, error=%error.display_diagnostic(),
+                            "default Strand projection hydration failed");
+                        let Some(delay) = crate::transport::auth::read_retry_hint(error.inner()) else {
+                            return;
+                        };
+                        delay
+                    }
+                };
+                if attempt < 19 {
+                    let delay = std::time::Duration::from_millis(250 << attempt.min(3));
+                    crate::runtime_helpers::sleep_for(delay.max(hint.unwrap_or_default())).await;
                 }
-                if attempt<19 {crate::runtime_helpers::sleep_for(std::time::Duration::from_millis(250u64.saturating_mul(1u64<<attempt.min(3)))).await;}
             }
-            tracing::warn!(realm_id=%realm,"default Strand projection hydration exhausted retries");
-        });
+            tracing::warn!(realm_id=%realm, "default Strand projection hydration exhausted retries");
+        }) {
+            scope.report_error(error);
+        }
     });
+}
+
+fn default_strand_missing(context: &crate::presentation::InksonContext, realm: &str) -> bool {
+    context.state_store.read(|store| {
+        store
+            .realm_tree_projection(realm)
+            .as_ref()
+            .and_then(default_discussion_strand_id)
+            .is_none()
+    })
 }
 
 pub fn page(scope: &Scope, context: Rc<crate::presentation::InksonContext>, route: Route) -> View {

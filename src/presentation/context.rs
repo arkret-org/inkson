@@ -74,6 +74,8 @@ pub struct InksonContext {
     pub(crate) notification_focus: Cage<Option<(Route, String)>>,
     pub(crate) notification_source: Cage<Option<(Route, String)>>,
     pub contact_rows: Cage<Vec<ContactView>>,
+    pub(crate) contact_refresh: Cage<u64>,
+    pub(crate) contact_status: Cage<Option<std::result::Result<(), String>>>,
     pub selected_realm_id: Cage<String>,
     pub new_space_context_node: Cage<String>,
     requested_panel: Cage<Option<(Route, NavigationPanel)>>,
@@ -96,6 +98,12 @@ pub struct InksonContext {
     pub device_directory_revision: Cage<u64>,
     pub last_error: Cage<Option<String>>,
     pub is_server_admin: Cage<bool>,
+    pub(crate) bootstrap_viewer: RefCell<
+        Option<(
+            crate::account_avatar::AvatarReadTicket<crate::account_avatar::SettingsSessionStamp>,
+            crate::transport::account::ViewerLabels,
+        )>,
+    >,
     pub needs_device_authorization: Cage<bool>,
     pub device_authorization_check_complete: Cage<bool>,
     pub(crate) secure_store_bootstrap: Cage<crate::app::SecureStoreBootstrap>,
@@ -250,6 +258,8 @@ impl InksonContext {
             notification_focus: scope.cage(None),
             notification_source: scope.cage(None),
             contact_rows: scope.cage(Vec::new()),
+            contact_refresh: scope.cage(0),
+            contact_status: scope.cage(None),
             selected_realm_id: scope.cage(selected_realm_id),
             new_space_context_node: scope.cage(String::new()),
             requested_panel: scope.cage(None),
@@ -271,6 +281,7 @@ impl InksonContext {
             device_directory_revision: scope.cage(0),
             last_error: scope.cage(None),
             is_server_admin: scope.cage(false),
+            bootstrap_viewer: RefCell::new(None),
             needs_device_authorization: scope.cage(false),
             device_authorization_check_complete: scope.cage(false),
             secure_store_bootstrap,
@@ -389,6 +400,7 @@ impl InksonContext {
         self.sync_cursor.revise(String::clear);
         self.realm_tree_nodes.revise(Vec::clear);
         self.contact_rows.revise(Vec::clear);
+        self.contact_status.revise(|value| *value = None);
         self.projection_events.revise(Vec::clear);
         self.selected_realm_id.revise(String::clear);
         self.new_space_context_node.revise(String::clear);
@@ -399,6 +411,7 @@ impl InksonContext {
             .revise(|value| *value = "Not published".into());
         self.device_queue.revise(|value| *value = 0);
         self.device_directory_revision.revise(|value| *value = 0);
+        self.bootstrap_viewer.borrow_mut().take();
         self.is_server_admin.revise(|value| *value = false);
         self.needs_device_authorization
             .revise(|value| *value = false);
@@ -593,6 +606,24 @@ impl InksonContext {
                 == account
                     .as_ref()
                     .map(|value| (&value.authority, &value.device_id))
+    }
+
+    /// The connection bootstrap verifies and installs this description before
+    /// enabling synchronization. Bind reuse to the selected origin and account.
+    pub(crate) fn connected_station_description(&self, base: &str) -> Option<ServiceDescribe> {
+        if !self.sync_bootstrap_complete.get() {
+            return None;
+        }
+        let account = self.active_account.get()?;
+        let base = crate::config::validate_server_url(base).ok()?;
+        let description = self.server_description.get()?;
+        if description.service_id != account.authority.station_id
+            || !crate::config::same_server_url(account.server_url.as_str(), base.as_str())
+        {
+            return None;
+        }
+        arkret_sdk::StationConnectionBinding::from_description(&base, &description, true).ok()?;
+        Some(description)
     }
 
     pub fn value_reader<T: Clone + 'static>(

@@ -18,10 +18,7 @@ where
         tokio::select! {
             result = future => result,
             _ = crate::runtime_helpers::sleep_for(BOOTSTRAP_NETWORK_TIMEOUT) => {
-                Err(anyhow::anyhow!(
-                    "{label} timed out after {}s",
-                    BOOTSTRAP_NETWORK_TIMEOUT.as_secs()
-                ))
+                Err(std::io::Error::new(std::io::ErrorKind::TimedOut, format!("{label} timed out after {}s", BOOTSTRAP_NETWORK_TIMEOUT.as_secs())).into())
             }
         }
     }
@@ -202,14 +199,6 @@ async fn accepted_account_context(
         );
     }
     Ok(refreshed)
-}
-
-async fn client_core_server_describe(
-    authed: &crate::transport::TransportClient,
-    _state_store: &crate::presentation::SharedStateStore,
-) -> anyhow::Result<arkret_sdk::ServiceDescribe> {
-    let http = authed.sdk_http_client()?;
-    http.describe().await.map_err(Into::into)
 }
 
 /// The single source of truth for restoring or rotating the current session credential.
@@ -553,18 +542,21 @@ pub(super) async fn probe_device_authorization(
     device: &str,
     principal_api: &TransportClient,
     state_store: &crate::presentation::SharedStateStore,
-) -> anyhow::Result<(bool, bool)> {
+) -> anyhow::Result<(bool, bool, crate::transport::account::ViewerLabels)> {
     let viewer = crate::transport::keys::list_devices(&principal_api.sdk_http_client()?).await?;
+    anyhow::ensure!(
+        &viewer.principal_id == account.principal_id(),
+        "device viewer principal changed"
+    );
+    let labels = crate::transport::account::ViewerLabels::from_viewer(&viewer);
     let signer_matches_directory =
         current_event_signer_matches_directory(principal_api, account, device, state_store).await?;
     // The account-viewer helpers read `devices[]` leniently via `Value`
     // accessors; serialize the already-validated typed response for them.
     let viewer = serde_json::to_value(viewer)?;
-    Ok(device_authorization_probe_from_account_viewer(
-        &viewer,
-        device,
-        signer_matches_directory,
-    ))
+    let (needs_authorization, has_other) =
+        device_authorization_probe_from_account_viewer(&viewer, device, signer_matches_directory);
+    Ok((needs_authorization, has_other, labels))
 }
 
 /// An `active` account-viewer row is not sufficient authorization for
@@ -678,6 +670,7 @@ pub(super) fn connect(
             let account_has_other_devices = ctx.account_has_other_devices;
             let did_resolution_health = ctx.did_resolution_health;
             let bootstrap_pending = ctx.bootstrap_pending;
+            ctx.application.bootstrap_viewer.borrow_mut().take();
 
             // A (re)connect may point at a different / re-provisioned Account
             // Authority, so drop the cached authority resolution and let the first
@@ -707,9 +700,11 @@ pub(super) fn connect(
                 Ok(api) => {
                     // A connection must validate durable Station/authentication trust
                     // before any credential refresh or private synchronization.
-                    let description = match bootstrap_request("server describe", api.describe())
-                        .await
-                    {
+                    let station_result = bootstrap_request("server describe", api.describe()).await;
+                    if session.generation() != bootstrap_session_generation {
+                        return;
+                    }
+                    let description = match station_result {
                         Ok(description) => {
                             let missing = missing_v1_station_requirements(&description);
                             if !missing.is_empty() {
@@ -776,6 +771,9 @@ pub(super) fn connect(
                             crate::operation::set_authoring_station_id(Some(
                                 description.service_id.clone(),
                             ));
+                            if let Err(error) = crate::identity::account_auth::AuthorityResolver::remember_description(&base, &description) {
+                                tracing::warn!(%error, "Station account authority metadata is unavailable");
+                            }
                             server_description
                                 .revise(|current| *current = Some(description.clone()));
                             Some(description)
@@ -816,11 +814,10 @@ pub(super) fn connect(
                             crate::components::DidResolutionHealth::from_probe_error(&error)
                         }
                     };
-                    did_resolution_health.revise(|current| *current = identity_health);
-
                     if session.generation() != bootstrap_session_generation {
                         return;
                     }
+                    did_resolution_health.revise(|current| *current = identity_health);
                     let session_refresh = bootstrap_session_refresh(&session).await;
                     if session.generation() != bootstrap_session_generation {
                         return;
@@ -1356,6 +1353,8 @@ pub(super) fn connect(
                         &mut session_credential,
                         &mut authed,
                     );
+                    let avatar = ctx.application.account_avatar();
+                    let presentation_ticket = avatar.begin_read();
                     let Some(current_device_authorization) = session_scoped_bootstrap_request(
                         "device authorization check",
                         &session,
@@ -1372,7 +1371,14 @@ pub(super) fn connect(
                         return;
                     };
                     match current_device_authorization {
-                        Ok((needs_authorization, has_other)) => {
+                        Ok((needs_authorization, has_other, labels)) => {
+                            if let Some(ticket) =
+                                presentation_ticket.filter(|ticket| avatar.is_current(ticket))
+                            {
+                                ctx.application
+                                    .bootstrap_viewer
+                                    .replace(Some((ticket, labels)));
+                            }
                             account_has_other_devices.revise(|current| *current = has_other);
                             needs_device_authorization
                                 .revise(|current| *current = needs_authorization);
@@ -1402,6 +1408,7 @@ pub(super) fn connect(
                                     return;
                                 };
                                 authed = rebound;
+                                let presentation_ticket = avatar.begin_read();
                                 let Some(device_authorization_retry_result) =
                                     session_scoped_bootstrap_request(
                                         "device authorization retry",
@@ -1419,7 +1426,10 @@ pub(super) fn connect(
                                     return;
                                 };
                                 match device_authorization_retry_result {
-                                    Ok((needs_authorization, has_other)) => {
+                                    Ok((needs_authorization, has_other, labels)) => {
+                                        if let Some(ticket) = presentation_ticket.filter(|ticket| avatar.is_current(ticket)) {
+                                            ctx.application.bootstrap_viewer.replace(Some((ticket, labels)));
+                                        }
                                         account_has_other_devices.revise(|current| *current = has_other);
                                         needs_device_authorization.revise(|current| *current = needs_authorization);
                                     }
@@ -1528,130 +1538,6 @@ pub(super) fn connect(
                     // The single account engine durably installs each summary page
                     // and demanded Realm detail as soon as its frame arrives.
                     sync_bootstrap_complete.revise(|current| *current = true);
-                    tracing::debug!(target: "session_boot", "connect: post-sync, awaiting events_describe");
-                    let Some(events_describe_result) = session_scoped_bootstrap_request(
-                        "events describe",
-                        &session,
-                        bootstrap_session_generation,
-                        client_core_server_describe(&authed, state_store),
-                    )
-                    .await
-                    else {
-                        return;
-                    };
-                    let events_result = match events_describe_result {
-                    Ok(events) => {
-                        tracing::debug!(target: "session_boot", "connect: events_describe returned Ok");
-                        Ok(events)
-                    }
-                    Err(error) if is_auth_expired_error(&error) => {
-                        match bootstrap_session_refresh(&session).await {
-                            crate::runtime::session::CurrentSessionRefresh::Credential(
-                                refreshed,
-                            ) => {
-                                session_credential = refreshed;
-                                let Ok(rebound) =
-                                    current_authed_api(&base, &session_credential, state_store)
-                                else {
-                                    defer_bootstrap_retry(
-                    ctx.owner.clone(),
-                                        session.clone(),
-                                        "refreshed session transport is not initialized yet"
-                                            .to_owned(),
-                                        status,
-                                        network_state,
-                                        last_error,
-                                        sync_bootstrap_complete,
-                                        bootstrap_pending,
-                                        session_boot_state,
-                                    );
-                                    return;
-                                };
-                                authed = rebound;
-                                let Some(events_retry_result) = session_scoped_bootstrap_request(
-                                    "events describe retry",
-                                    &session,
-                                    bootstrap_session_generation,
-                                    client_core_server_describe(&authed, state_store),
-                                )
-                                .await
-                                else {
-                                    return;
-                                };
-                                events_retry_result
-                            }
-                            crate::runtime::session::CurrentSessionRefresh::SignInRequired {
-                                reason,
-                            } => {
-                                invalidate_bootstrap_session(
-                                    &session,
-                                    format!(
-                                        "session refresh cannot continue locally: {reason}; events_describe: {error}"
-                                    ),
-                                    session_boot_state,
-                                    sync_bootstrap_complete,
-                                );
-                                return;
-                            }
-                            crate::runtime::session::CurrentSessionRefresh::LoginRequired {
-                                ..
-                            } => return,
-                            crate::runtime::session::CurrentSessionRefresh::RetryLater {
-                                reason,
-                            } => {
-                                defer_bootstrap_retry(
-                    ctx.owner.clone(),
-                                    session.clone(),
-                                    format!(
-                                        "events_describe rejected current session and refresh could not complete: {reason}; events_describe: {error}"
-                                    ),
-                                    status,
-                                    network_state,
-                                    last_error,
-                                    sync_bootstrap_complete,
-                                    bootstrap_pending,
-                                    session_boot_state,
-                                );
-                                return;
-                            }
-                        }
-                    }
-                    Err(error) => Err(error),
-                };
-                    match events_result {
-                        Ok(_events) => {}
-                        Err(error) if is_terminal_session_grant_error(&error) => {
-                            tracing::warn!(target: "session_boot", ?error, "connect: events_describe returned terminal session-grant error; invalidating current session");
-                            invalidate_bootstrap_session(
-                                &session,
-                                "session grant is no longer active",
-                                session_boot_state,
-                                sync_bootstrap_complete,
-                            );
-                            return;
-                        }
-                        Err(error) if is_auth_expired_error(&error) => {
-                            defer_bootstrap_retry(
-                                ctx.owner.clone(),
-                                session.clone(),
-                                format!(
-                                    "events_describe temporarily rejected refreshed session: {error}"
-                                ),
-                                status,
-                                network_state,
-                                last_error,
-                                sync_bootstrap_complete,
-                                bootstrap_pending,
-                                session_boot_state,
-                            );
-                            return;
-                        }
-                        Err(error) => {
-                            last_error.revise(|current| {
-                                *current = Some(format!("events_describe: {error}"))
-                            });
-                        }
-                    }
                 }
                 Err(error) => {
                     status.revise(|current| {

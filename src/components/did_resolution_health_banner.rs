@@ -25,6 +25,7 @@ pub enum DidResolutionHealth {
     },
     Outage {
         reason: DidResolutionHealthReason,
+        retry_after: Option<std::time::Duration>,
     },
 }
 
@@ -45,6 +46,7 @@ impl DidResolutionHealth {
     pub fn unsupported_station() -> Self {
         Self::Outage {
             reason: DidResolutionHealthReason::UnsupportedStation,
+            retry_after: None,
         }
     }
 
@@ -64,9 +66,25 @@ impl DidResolutionHealth {
                 reason: DidResolutionHealthReason::UnsupportedIdentityProtocol,
             }
         } else {
+            let retry_after = crate::transport::auth::read_retry_hint(error)
+                .map(Option::unwrap_or_default)
+                .or_else(|| {
+                    error
+                        .downcast_ref::<std::io::Error>()
+                        .filter(|error| error.kind() == std::io::ErrorKind::TimedOut)
+                        .map(|_| std::time::Duration::ZERO)
+                });
             Self::Outage {
+                retry_after,
                 reason: DidResolutionHealthReason::IdentityDescribeFailed,
             }
+        }
+    }
+
+    pub(crate) fn retry_after(&self) -> Option<std::time::Duration> {
+        match self {
+            Self::Outage { retry_after, .. } => *retry_after,
+            _ => None,
         }
     }
 
@@ -92,7 +110,7 @@ impl DidResolutionHealth {
                     }
                 }
             }),
-            Self::Outage { reason } => Some(match reason {
+            Self::Outage { reason, .. } => Some(match reason {
                 DidResolutionHealthReason::IdentityDescribeFailed => {
                     DidResolutionHealthPresentation {
                         token: "outage",
@@ -218,7 +236,8 @@ mod tests {
         assert_eq!(
             DidResolutionHealth::from_probe_error(&error),
             DidResolutionHealth::Outage {
-                reason: DidResolutionHealthReason::IdentityDescribeFailed
+                reason: DidResolutionHealthReason::IdentityDescribeFailed,
+                retry_after: Some(std::time::Duration::ZERO),
             }
         );
     }

@@ -4,7 +4,7 @@ use std::rc::Rc;
 use glory::Scope;
 
 use super::*;
-use crate::presentation::widgets::{reactive_distinct, resource};
+use crate::presentation::widgets::reactive_distinct;
 use crate::presentation::{InksonContext, View};
 
 fn should_run_proactive_session_refresh(secure_store_ready: bool, credential: &str) -> bool {
@@ -65,30 +65,6 @@ fn install_authenticated(scope: &Scope, context: Rc<InksonContext>) {
     let token = context.token;
     let active_account = context.active_account;
     let last_error = context.last_error;
-    let admin_context = context.clone();
-    let viewer = resource(scope, move || {
-        let base = admin_context.base_url.get();
-        let credential = admin_context.token.get();
-        async move {
-            let admin = crate::transport::auth::with_endpoint_clients(
-                &base,
-                credential,
-                None,
-                |clients| async move { clients.account().viewer().await },
-            )
-            .await
-            .map(|viewer| viewer.is_server_admin)
-            .unwrap_or(false);
-            Ok::<_, String>(admin)
-        }
-    });
-    let is_server_admin = context.is_server_admin;
-    scope.effect(move || {
-        let admin = viewer.data.get().and_then(Result::ok).unwrap_or(false);
-        if is_server_admin.get_untracked() != admin {
-            is_server_admin.revise(|value| *value = admin);
-        }
-    });
     {
         let session = context.services.session.clone();
         if let Err(error) = scope.spawn(async move {

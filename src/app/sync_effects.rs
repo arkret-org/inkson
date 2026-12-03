@@ -34,7 +34,6 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
     let sync_engine_active_generation = scope.cage(None::<u64>);
     let realm_events_engine_active_key = scope.cage(None::<String>);
     let signal_receive_engine_active_generation = scope.cage(None::<u64>);
-    let websocket_rail_active_generation = scope.cage(None::<u64>);
     let sync_effects = runtime_services.effects.clone();
     let sync_session = runtime_services.session.clone();
     let sync_projection_sink = runtime_services.projection_sink.clone();
@@ -171,20 +170,41 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
     // mandatory HTTP binding, which is §2's default rather than a failure.
     let rail_effects = runtime_services.effects.clone();
     let rail_service = runtime_services.websocket_rail.clone();
-    let state_store = context.state_store.clone();
+    let station = context.clone();
+    let attempted = std::cell::RefCell::new(None);
     let owner = scope.downgrade();
     scope.effect(move || {
         let Some(scope) = owner.upgrade() else { return };
         let current_gen = sync_generation.get();
+        let session_gen = station.session_generation.get();
         let base = base_url.get();
-        let session = token.get();
-        if base.trim().is_empty() || session.trim().is_empty() || !sync_bootstrap_complete.get() {
+        let authenticated = !token.get().trim().is_empty();
+        let selector = station
+            .connected_station_description(&base)
+            .filter(|_| authenticated)
+            .map(|description| {
+                crate::transport::websocket::WebSocketTransportSelector::from_describe(&description)
+            });
+        let key = selector.as_ref().and_then(|selector| {
+            Some((
+                current_gen,
+                session_gen,
+                base.clone(),
+                selector.descriptor()?.clone(),
+            ))
+        });
+        let mut previous = attempted.borrow_mut();
+        if previous.as_ref().map(|(key, _)| key) == key.as_ref() {
             return;
         }
-        if websocket_rail_active_generation.get_untracked() == Some(current_gen) {
-            return;
+        if let Some((_, effect)) = previous.take() {
+            let effect: crate::runtime::effects::EffectHandle = effect;
+            effect.cancel();
         }
-        websocket_rail_active_generation.revise(|current| *current = Some(current_gen));
+        rail_service.reset_for_account_switch();
+        let (Some(key), Some(selector)) = (key, selector) else {
+            return;
+        };
         let effect = rail_effects.register(crate::runtime::effects::EffectKey {
             owner: crate::runtime::effects::EffectOwner::Account(crate::app::principal_id_owned(
                 principal_id.get(),
@@ -192,16 +212,16 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
             name: "websocket-rail".to_owned(),
             generation: current_gen,
         });
+        rail_service.set_selector(selector);
+        *previous = Some((key, effect.clone()));
         let completion_effects = rail_effects.clone();
         let ctx = crate::websocket_rail_engine::WebSocketRailContext {
             base_url: InksonContext::value_reader(base_url),
             token: InksonContext::value_reader(token),
             profiles: InksonContext::value_reader(profiles),
-            state_store: state_store.handle(),
             effect: effect.clone(),
             rail: rail_service.clone(),
         };
-        let active_generation = websocket_rail_active_generation;
         if let Err(error) = scope.spawn(async move {
             crate::websocket_rail_engine::run_websocket_rail_engine(
                 current_gen,
@@ -210,9 +230,7 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
             )
             .await;
             completion_effects.complete(&effect);
-            if active_generation.get_untracked() == Some(current_gen) {
-                active_generation.revise(|current| *current = None);
-            }
+            // A terminal fallback lasts until the descriptor or session changes.
         }) {
             scope.report_error(error);
         }

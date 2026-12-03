@@ -112,6 +112,7 @@ struct ApprovalController {
     owner: glory::ui::WeakScope,
     pending: Cage<Option<PendingAgentRuntimeApproval>>,
     handled: Cage<HashSet<OpaqueLocalId>>,
+    reviewing: Cage<Option<(u64, AgentRuntimeApprovalNotification)>>,
     status: Cage<String>,
     diagnostic: Cage<String>,
     prepared: Cage<Option<(OpaqueLocalId, arkret_sdk::AgentKeyPairRequestBody)>>,
@@ -389,6 +390,7 @@ pub fn agent_runtime_approval_prompt(
         owner: scope.downgrade(),
         pending: scope.cage(None),
         handled: scope.cage(HashSet::new()),
+        reviewing: scope.cage(None),
         status: scope.cage(String::new()),
         diagnostic: scope.cage(String::new()),
         prepared: scope.cage(None),
@@ -397,38 +399,58 @@ pub fn agent_runtime_approval_prompt(
     };
     let poll = state.clone();
     let owner = scope.downgrade();
-    let _=scope.owner().spawn(async move {
-        let mut last_generation=poll.context.session_generation.get();let mut next_fallback=0_u64;
-
+    let _ = scope.owner().spawn(async move {
+        let mut last_generation = poll.context.session_generation.get();
+        let mut next_fallback = 0;
+        let mut empty_polls = 0u32;
         loop {
-            if owner.upgrade().is_none(){return}
-            let generation=poll.context.session_generation.get();
-            if generation!=last_generation {
-                poll.dismiss();try_set_state(poll.handled,HashSet::new());last_generation=generation;
-                next_fallback=0;
+            if owner.upgrade().is_none() { return; }
+            let generation = poll.context.session_generation.get();
+            if generation != last_generation {
+                poll.dismiss();
+                try_set_state(poll.handled, HashSet::new());
+                try_set_state(poll.reviewing, None);
+                last_generation = generation;
+                next_fallback = 0;
+                empty_polls = 0;
             }
-            let notifications=poll.context.state_store.read(|store|store.notification_projection().iter().filter_map(agent_runtime_approval_notification).collect::<Vec<_>>());
-            if let Some(request)=poll.pending.get(){
-                let closed=request.notification_id.as_ref().is_some_and(|id|!notifications.iter().any(|notice|&notice.notification_id==id));
-                if closed||approval_has_expired(&request){poll.dismiss();}
+            let notifications = poll.context.state_store.read(|store| store.notification_projection()
+                .iter().filter_map(agent_runtime_approval_notification).collect::<Vec<_>>());
+            if let Some(request) = poll.pending.get() {
+                let closed = request.notification_id.as_ref().is_some_and(|id|
+                    !notifications.iter().any(|notice| &notice.notification_id == id));
+                if closed || approval_has_expired(&request) { poll.dismiss(); }
             }
-            if poll.pending.get().is_none() {
-                let now=crate::clock::now_unix_ms();
-                let active=poll.context.active_account.get();let token=poll.context.token.get();
-                if let Some(account)=active.as_ref().filter(|_|!token.trim().is_empty()) {
-                    let base=account.server_url.to_string();
-                    if poll.pending.get().is_none()&&notifications.is_empty()&&now>=next_fallback&&fallback_poll_environment_ready()&&approval_fallback_allowed(poll.context.server_description.get().as_ref()) {
-                        let result=fetch_pending_agent_runtime_approval(&base,token,poll.handled.get()).await;
-                        if owner.upgrade().is_none(){return}
-                        if !poll.context.session_matches(generation,&active){continue}
-                        let failed=result.is_err();
-                        match result {
-                            Ok(Some(request))=>poll.discover(request),Ok(None)=>{},
-                            Err(error)=>tracing::warn!(error=%error.display_diagnostic(),"Agent approval polling failed"),
+            let active = poll.context.active_account.get();
+            let token = poll.context.token.get();
+            if let Some(account) = active.as_ref().filter(|_| !token.trim().is_empty())
+                && poll.pending.get().is_none() && poll.reviewing.get().is_none() && notifications.is_empty()
+                && crate::clock::now_unix_ms() >= next_fallback && fallback_poll_environment_ready()
+                && approval_fallback_allowed(poll.context.server_description.get().as_ref())
+            {
+                let result = fetch_pending_agent_runtime_approval(account.server_url.as_str(), token, poll.handled.get()).await;
+                if owner.upgrade().is_none() { return; }
+                if !poll.context.session_matches(generation, &active) { continue; }
+                let delay = match result {
+                    Ok(Some(request)) => {
+                        empty_polls = 0;
+                        if poll.pending.get().is_none() && poll.reviewing.get().is_none() {
+                            poll.discover(request);
                         }
-                        next_fallback=now.saturating_add(approval_fallback_delay(failed).as_millis() as u64);
+                        APPROVAL_FALLBACK_POLL_INTERVAL
                     }
-                }
+                    Ok(None) => {
+                        let delay = (APPROVAL_FALLBACK_POLL_INTERVAL * (1 << empty_polls.min(2))).min(APPROVAL_FALLBACK_MAX_INTERVAL);
+                        empty_polls = empty_polls.saturating_add(1);
+                        delay
+                    }
+                    Err(error) => {
+                        tracing::warn!(error=%error.display_diagnostic(), "Agent approval polling failed");
+                        APPROVAL_FALLBACK_MAX_INTERVAL.max(crate::transport::auth::read_retry_hint(error.inner())
+                            .flatten().unwrap_or_default())
+                    }
+                };
+                next_fallback = crate::clock::now_unix_ms().saturating_add(delay.as_millis() as u64);
             }
             crate::runtime_helpers::sleep_for(Duration::from_millis(100)).await;
         }
@@ -493,12 +515,31 @@ pub fn agent_runtime_approval_prompt(
                             let base = state.context.base_url.get_untracked();
                             let token = state.context.token.get_untracked();
                             let notice = notice.clone();
+                            let key = (generation, notice.clone());
+                            if state.reviewing.get_untracked().as_ref() == Some(&key) {
+                                return;
+                            }
                             if let Some(owner) = state.owner.upgrade() {
-                                let _ = owner.spawn(async move {
+                                try_set_state(state.reviewing, Some(key.clone()));
+                                let reviewing = state.reviewing;
+                                if let Err(error) = owner.spawn(async move {
                                     let result =
-                                        fetch_agent_runtime_approval(&base, token, notice).await;
+                                        fetch_agent_runtime_approval(&base, token, notice.clone())
+                                            .await;
+                                    if !state.pending.is_alive()
+                                        || state.reviewing.get_untracked().as_ref() != Some(&key)
+                                    {
+                                        return;
+                                    }
+                                    try_set_state(state.reviewing, None);
                                     if !state.context.session_matches(generation, &active)
-                                        || !state.pending.is_alive()
+                                        || !state.context.state_store.read(|store| {
+                                            store
+                                                .notification_projection()
+                                                .iter()
+                                                .filter_map(agent_runtime_approval_notification)
+                                                .any(|current| current == notice)
+                                        })
                                     {
                                         return;
                                     }
@@ -512,7 +553,10 @@ pub fn agent_runtime_approval_prompt(
                                             try_set_state(state.status, error.display_diagnostic())
                                         }
                                     }
-                                });
+                                }) {
+                                    try_set_state(reviewing, None);
+                                    owner.report_error(error);
+                                }
                             }
                         }),
                 ) as View);
@@ -898,15 +942,6 @@ fn timestamp_has_expired(value: &str) -> bool {
     chrono::DateTime::parse_from_rfc3339(value)
         .map(|value| value.with_timezone(&chrono::Utc) <= chrono::Utc::now())
         .unwrap_or(true)
-}
-
-fn approval_fallback_delay(failed: bool) -> Duration {
-    let jitter = crate::clock::now_unix_ms() % 6;
-    if failed {
-        APPROVAL_FALLBACK_MAX_INTERVAL.saturating_sub(Duration::from_secs(jitter))
-    } else {
-        APPROVAL_FALLBACK_POLL_INTERVAL.saturating_add(Duration::from_secs(jitter))
-    }
 }
 
 fn approval_fallback_allowed(description: Option<&arkret_sdk::ServiceDescribe>) -> bool {

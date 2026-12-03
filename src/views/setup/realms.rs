@@ -163,12 +163,6 @@ impl super::SetupDraft {
         let _new_space_context_node = context.new_space_context_node;
         let state_store = context.state_store.clone();
         let base_url = context.base_url.get_untracked();
-        let plaintext_service_id = context
-            .server_description
-            .get_untracked()
-            .as_ref()
-            .map(|description| description.service_id.as_str().to_owned())
-            .unwrap_or_default();
         let create_step = self.create_step;
         let realm_title = self.realm_title;
         let realm_summary = self.realm_summary;
@@ -264,7 +258,7 @@ impl super::SetupDraft {
                     .get()
                     .map(|account| account.principal_id().to_string())
                     .unwrap_or_default();
-                let configured_plaintext_service_id = plaintext_service_id.clone();
+                let generation = context.session_generation.get_untracked();
                 {
                     let task_owner = context.clone();
                     let _ = task_owner.spawn(async move {
@@ -289,37 +283,23 @@ impl super::SetupDraft {
                                             }
                                             match authed_api_ready(&base, api_token.clone()).await {
                                                 Ok(api) => {
-                                                    let mut plaintext_services = plaintext_services_for_policy(
-                                                        &configured_plaintext_service_id,
-                                                    );
-                                                    if let Ok(description) = api.describe().await {
-                                                        let service_id = description.service_id.as_str().trim();
-                                                        if !service_id.is_empty()
-                                                            && !plaintext_services
-                                                                .iter()
-                                                                .any(|existing| existing == service_id)
-                                                        {
-                                                            plaintext_services.push(service_id.to_owned());
-                                                        }
-                                                    }
-                                                    // Spec realm.schema.json requires
-                                                    // trust_domain on the create event.
-                                                    // sync_engine caches the server's
-                                                    // advertised value in
-                                                    // state_store.server_trust_domain
-                                                    // after describe; if it isn't set
-                                                    // yet we ask the API to fall back
-                                                    // to the describe response.
-                                                    let cached_trust_domain = state_store.read(|store| store.load())
-                                                        .server_trust_domain
-                                                        .clone();
-                                                    let trust_domain = match cached_trust_domain {
-                                                        Some(value) if !value.trim().is_empty() => value,
-                                                        _ => match api.describe().await {
-                                                            Ok(desc) => desc.trust_domain.as_str().to_owned(),
-                                                            Err(_) => String::new(),
-                                                        },
+                                                    let description = match context.connected_station_description(&base) {
+                                                        Some(description) => Ok(description),
+                                                        None => api.describe().await,
                                                     };
+                                                    if !context.session_matches(generation, &Some(account.clone())) {
+                                                        return;
+                                                    }
+                                                    let description = match description {
+                                                        Ok(description) if description.service_id == authority.station_id => description,
+                                                        _ => {
+                                                            realm_create_busy.revise(|value| *value = false);
+                                                            realm_state.revise(|value| *value = tr("setup.blocker.account_context_unavailable"));
+                                                            return;
+                                                        }
+                                                    };
+                                                    let plaintext_services = plaintext_services_for_policy(description.service_id.as_str());
+                                                    let trust_domain = description.trust_domain.as_str();
                                                     let submitter = match api.event_submitter() {
                                                         Ok(submitter) => submitter,
                                                         Err(error) => {
@@ -348,7 +328,7 @@ impl super::SetupDraft {
                                                         &security_class,
                                                         &federation_policy,
                                                         &digest_algorithm,
-                                                        &trust_domain,
+                                                        trust_domain,
                                                         plaintext_services.clone(),
                                                         (!alias.trim().is_empty()).then(|| alias.trim()),
                                                         request_mls_genesis.then_some(&account_device_id),

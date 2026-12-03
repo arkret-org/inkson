@@ -27,6 +27,35 @@ use crate::event_submit::EventSubmitter;
 use crate::models::{ContactPage, CurrentAccount};
 use crate::state::LocalStateStore;
 
+/// Presentation-only fields from the authenticated account viewer.
+pub(crate) struct ViewerLabels {
+    pub display_name: String,
+    pub avatar: Option<String>,
+    pub primary_handle: String,
+    pub is_server_admin: bool,
+}
+
+impl ViewerLabels {
+    pub(crate) fn from_viewer(
+        viewer: &arkret_models_collaboration::account_operations::AccountView,
+    ) -> Self {
+        Self {
+            display_name: viewer
+                .profile
+                .as_ref()
+                .map(|profile| profile.display_name.trim().to_owned())
+                .unwrap_or_default(),
+            avatar: viewer
+                .profile
+                .as_ref()
+                .and_then(|profile| profile.avatar_blob_ref.as_ref())
+                .map(ToString::to_string),
+            primary_handle: primary_handle_from_viewer(viewer),
+            is_server_admin: viewer.is_server_admin,
+        }
+    }
+}
+
 pub async fn account_viewer(
     http: &arkret_sdk::http_client::Client,
 ) -> anyhow::Result<arkret_models_collaboration::account_operations::AccountView> {

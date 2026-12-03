@@ -18,7 +18,16 @@ pub(crate) async fn read(
     let response =
         garth::own_station_results::read_own_station_agent_interaction(&client, realm, agent)
             .await?;
-    let current = response.into_value()?;
+    mode_from_current(response.into_value()?)
+}
+
+pub(crate) fn mode_from_current(
+    current: ExactCurrentStateReadResponseBody,
+) -> anyhow::Result<(
+    AgentInteractionMode,
+    Option<CurrentRevision>,
+    Option<AccountId>,
+)> {
     match current {
         ExactCurrentStateReadResponseBody::NeverWritten { .. } => {
             Ok((AgentInteractionMode::Private, None, None))

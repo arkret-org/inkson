@@ -173,148 +173,6 @@ pub(super) fn load_own_agents_for_sidebar(
     }
 }
 
-pub(super) fn load_direct_contacts_and_agents_for_sidebar(
-    scope: &glory::Scope,
-    context: std::rc::Rc<crate::presentation::InksonContext>,
-    base: String,
-    api_token: String,
-    state_store: crate::presentation::SharedStateStore,
-    direct_contact_rows: glory::Cage<Vec<crate::models::ContactView>>,
-    direct_contacts_loaded: glory::Cage<bool>,
-    own_agent_rows: glory::Cage<Vec<arkret_sdk::AgentProjection>>,
-    own_agents_loaded: glory::Cage<bool>,
-) {
-    if api_token.trim().is_empty() {
-        state_store.write(|store| store.replace_accepted_human_contacts(&[]));
-        direct_contact_rows.revise(|current| *current = Vec::new());
-        direct_contacts_loaded.revise(|current| *current = false);
-        own_agent_rows.revise(|current| *current = Vec::new());
-        own_agents_loaded.revise(|current| *current = false);
-        return;
-    }
-
-    direct_contacts_loaded.revise(|current| *current = false);
-    own_agents_loaded.revise(|current| *current = true);
-    let generation = context.session_generation.get_untracked();
-    let account = context.active_account.get_untracked();
-    let owner = scope.downgrade();
-    if let Err(error) = scope.spawn(async move {
-        match crate::transport::auth::with_authed_sdk_client(&base, api_token, |http| async move {
-            let contacts = crate::transport::account::contacts(&http).await;
-            let agents = http.agent_page().await.map_err(anyhow::Error::from);
-            Ok((contacts, agents))
-        })
-        .await
-        {
-            _ if owner.upgrade().is_none() || !context.session_matches(generation, &account) => {}
-            Ok((contacts, agents)) => {
-                if owner.upgrade().is_none() || !context.session_matches(generation, &account) {
-                    return;
-                }
-                let contacts_ready = contacts.is_ok();
-                match contacts {
-                    Ok(response) => {
-                        if owner.upgrade().is_none()
-                            || !context.session_matches(generation, &account)
-                        {
-                            return;
-                        }
-                        state_store.write(|store| {
-                            store.replace_accepted_human_contacts(&response.contacts)
-                        });
-                        direct_contact_rows.revise(|current| *current = response.contacts);
-                    }
-                    Err(err) => {
-                        direct_contacts_loaded.revise(|current| *current = false);
-                        crate::components::feedback::toast_error(
-                            "feedback.contacts_load_failed",
-                            vec![],
-                            Some(err.to_string()),
-                        );
-                    }
-                }
-                match agents {
-                    Ok(response)
-                        if owner.upgrade().is_some()
-                            && context.session_matches(generation, &account) =>
-                    {
-                        own_agent_rows
-                            .revise(|current| *current = active_agents_only(response.agents))
-                    }
-                    Ok(_) => (),
-                    Err(err) => {
-                        own_agents_loaded.revise(|current| *current = false);
-                        tracing::warn!(error = %err, "failed to load Agents for Contacts sidebar");
-                    }
-                }
-                direct_contacts_loaded.revise(|current| *current = contacts_ready);
-            }
-            Err(err) => {
-                direct_contacts_loaded.revise(|current| *current = false);
-                own_agents_loaded.revise(|current| *current = false);
-                crate::components::feedback::toast_error(
-                    "feedback.contacts_load_failed",
-                    vec![],
-                    Some(err.display_diagnostic()),
-                );
-            }
-        }
-    }) {
-        scope.report_error(error);
-    }
-}
-
-pub(super) fn load_direct_contacts_for_sidebar(
-    scope: &glory::Scope,
-    context: std::rc::Rc<crate::presentation::InksonContext>,
-    base: String,
-    api_token: String,
-    state_store: crate::presentation::SharedStateStore,
-    direct_contact_rows: glory::Cage<Vec<crate::models::ContactView>>,
-    direct_contacts_loaded: glory::Cage<bool>,
-) {
-    if api_token.trim().is_empty() {
-        state_store.write(|store| store.replace_accepted_human_contacts(&[]));
-        direct_contact_rows.revise(|current| *current = Vec::new());
-        direct_contacts_loaded.revise(|current| *current = false);
-        return;
-    }
-    direct_contacts_loaded.revise(|current| *current = true);
-    let generation = context.session_generation.get_untracked();
-    let account = context.active_account.get_untracked();
-    let owner = scope.downgrade();
-    if let Err(error) = scope.spawn(async move {
-        match crate::transport::auth::with_endpoint_clients(
-            &base,
-            api_token,
-            None,
-            |clients| async move { clients.account().contacts().await },
-        )
-        .await
-        {
-            _ if owner.upgrade().is_none() || !context.session_matches(generation, &account) => {}
-            Ok(response) => {
-                if owner.upgrade().is_none() || !context.session_matches(generation, &account) {
-                    return;
-                }
-                state_store
-                    .write(|store| store.replace_accepted_human_contacts(&response.contacts));
-                direct_contact_rows.revise(|current| *current = response.contacts);
-            }
-            Err(err) => {
-                direct_contacts_loaded.revise(|current| *current = false);
-                crate::components::feedback::toast_error(
-                    "feedback.contacts_load_failed",
-                    vec![],
-                    Some(err.display_diagnostic()),
-                );
-            }
-        }
-    }) {
-        scope.report_error(error);
-    }
-}
-
 pub(super) fn toggle_sidebar_realm_pin(
     context: std::rc::Rc<crate::presentation::InksonContext>,
     realm_id: String,
@@ -573,6 +431,7 @@ pub(super) fn delete_sidebar_contact(
                     .collect();
                 state_store.write(|store| store.replace_accepted_human_contacts(&next_rows));
                 direct_contact_rows.revise(|current| *current = next_rows);
+                context.contact_refresh.revise(|revision| *revision = revision.wrapping_add(1));
                 direct_contacts_loaded.revise(|current| *current = true);
                 crate::components::feedback::toast_success(
                     "feedback.contact_deleted",
@@ -667,23 +526,6 @@ fn icon_link(
                 context.navigate(route.clone())
             }),
     )
-}
-
-fn load_sidebar_contacts(scope: &Scope, context: &Rc<InksonContext>, ui: &Rc<ShellState>) {
-    if context.token.get_untracked().trim().is_empty() {
-        return;
-    }
-    load_direct_contacts_and_agents_for_sidebar(
-        scope,
-        context.clone(),
-        context.base_url.get_untracked(),
-        context.token.get_untracked(),
-        context.state_store.clone(),
-        context.contact_rows,
-        ui.contacts_loaded,
-        ui.agents,
-        ui.agents_loaded,
-    );
 }
 
 pub(super) fn is_agents_route(route: &Route) -> bool {
@@ -943,9 +785,6 @@ pub(super) fn workspace_list(
         let Some(direct) = kind else {
             return empty();
         };
-        if direct {
-            load_sidebar_contacts(scope, &context, &ui);
-        }
         let (value, label, title) = if picking {
             (
                 ui.contact_query,

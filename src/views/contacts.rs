@@ -141,8 +141,12 @@ pub(crate) struct ContactSessionStamp {
 
 impl ContactSessionStamp {
     pub(crate) fn capture(context: &Rc<InksonContext>) -> Self {
+        glory::core::untracked(|| Self::read(context))
+    }
+
+    fn read(context: &InksonContext) -> Self {
         Self {
-            account: context.active_account.get_untracked().map(|account| {
+            account: context.active_account.get().map(|account| {
                 (
                     account.profile_id,
                     account.authority,
@@ -150,10 +154,21 @@ impl ContactSessionStamp {
                     account.server_url.to_string(),
                 )
             }),
-            base: context.base_url.get_untracked(),
-            credential_available: !context.token.get_untracked().trim().is_empty(),
-            generation: context.session_generation.get_untracked(),
+            base: context.base_url.get(),
+            credential_available: !context.token.get().trim().is_empty(),
+            generation: context.session_generation.get(),
         }
+    }
+
+    pub(crate) fn observe(scope: &Scope, context: Rc<InksonContext>) -> Cage<Self> {
+        let stamp = scope.cage(Self::capture(&context));
+        scope.effect(move || {
+            let current = Self::read(&context);
+            if stamp.get_untracked() != current {
+                stamp.revise(|value| *value = current);
+            }
+        });
+        stamp
     }
 
     pub(crate) fn is_current(&self, context: &Rc<InksonContext>) -> bool {
@@ -274,6 +289,11 @@ pub(crate) fn run_contact_action(
                     .map(|_| ())
                 }
             };
+            if stamp.is_current(&context) && result.is_ok() {
+                context
+                    .contact_refresh
+                    .revise(|revision| *revision = revision.wrapping_add(1));
+            }
             if !stamp.is_current(&context) || !busy.is_alive() || !row_status.is_alive() {
                 return;
             }
@@ -807,6 +827,9 @@ pub fn contact_new_panel(
                     }
                     match result {
                         Ok(_) => {
+                            context
+                                .contact_refresh
+                                .revise(|revision| *revision = revision.wrapping_add(1));
                             status.revise(|value| {
                                 *value = ContactFeedback::new("contacts.new.sent");
                             });
@@ -1625,6 +1648,7 @@ fn contacts_panel_with_header(
 ) -> View {
     let reload = scope.cage(0_u64);
     let all_requests = scope.cage(false);
+    let refresh = context.contact_refresh;
     let selected = scope.cage(String::new());
     let query = scope.cage(String::new());
     let modal = scope.cage(false);
@@ -1653,6 +1677,12 @@ fn contacts_panel_with_header(
                                     "sidebar.search_contacts",
                                     query,
                                     vec![Box::new(
+                                        sapid::button().unstyled()
+                                            .class("btn icon contacts-refresh-button")
+                                            .name(context.translated(scope, "common.refresh"))
+                                            .fill(crate::components::ui_icon("refresh"))
+                                            .on_press(move || refresh.revise(|value| *value = value.wrapping_add(1))),
+                                    ), Box::new(
                                         sapid::button()
                                             .unstyled()
                                             .class(
@@ -1678,40 +1708,40 @@ fn contacts_panel_with_header(
             )
         }
     };
-    let load = {
-        let ctx = context.clone();
-        crate::presentation::widgets::resource(scope, move || {
-            let _ = reload.get();
-            let base = ctx.base_url.get();
-            let token = ctx.token.get();
-            let stamp = ContactSessionStamp::capture(&ctx);
-            let ctx = ctx.clone();
-            async move {
-                let request_stamp = stamp.clone();
-                let request_context = ctx.clone();
-                let (response, agents) = with_authed_sdk_client(&base, token, |http| async move {
-                    request_stamp.require_current(&request_context)?;
-                    let contacts = crate::transport::account::contacts(&http).await?;
-                    let agents = if advanced {
-                        Vec::new()
-                    } else {
-                        http.agent_page().await?.agents
-                    };
-                    Ok((contacts, agents))
-                })
-                .await
-                .map_err(|e| e.display())?;
-                if stamp.is_current(&ctx) {
-                    ctx.state_store
-                        .write(|store| store.replace_accepted_human_contacts(&response.contacts));
-                    ctx.contact_rows.revise(|v| *v = response.contacts);
-                    Ok(agents)
-                } else {
-                    Err(tr("contacts.load_error"))
-                }
+    let session = ContactSessionStamp::observe(scope, context.clone());
+    let ctx = context.clone();
+    let agents = crate::presentation::widgets::resource(scope, move || {
+        let _ = reload.get();
+        let stamp = session.get();
+        let ctx = ctx.clone();
+        async move {
+            if advanced {
+                return Ok(Vec::new());
             }
-        })
-    };
+            let token = ctx.token.get_untracked();
+            let base = ctx.base_url.get_untracked();
+            let agents = with_authed_sdk_client(&base, token, |http| async move {
+                Ok(http.agent_page().await?.agents)
+            })
+            .await
+            .map_err(|error| error.display())?;
+            stamp
+                .require_current(&ctx)
+                .map_err(|_| tr("contacts.load_error"))?;
+            Ok(agents)
+        }
+    });
+    let status = context.contact_status;
+    let combined_load = scope.cage(None);
+    scope.effect(move || {
+        let agents = agents.data.get();
+        let combined = match status.get() {
+            Some(Ok(())) => agents,
+            Some(Err(error)) => Some(Err(error)),
+            None => None,
+        };
+        combined_load.revise(|value| *value = combined);
+    });
     let render = {
         let ctx = context.clone();
         Rc::new(move |scope: &Scope, result, rows, detail_side: bool| {
@@ -1735,7 +1765,10 @@ fn contacts_panel_with_header(
                                 "contacts.retry",
                                 "secondary",
                                 true,
-                                move || reload.revise(|v| *v += 1),
+                                move || {
+                                    refresh.revise(|v| *v = v.wrapping_add(1));
+                                    reload.revise(|v| *v += 1);
+                                },
                             ),
                         ],
                     );
@@ -2063,7 +2096,7 @@ fn contacts_panel_with_header(
     };
     let body = if advanced {
         live_contact_view(
-            load.data,
+            combined_load,
             context.contact_rows,
             move |scope, result, rows| render(scope, result, rows, true),
         )
@@ -2072,12 +2105,12 @@ fn contacts_panel_with_header(
         layout(
             scope,
             live_contact_view(
-                load.data,
+                combined_load,
                 context.contact_rows,
                 move |scope, result, rows| list_render(scope, result, rows, false),
             ),
             live_contact_view(
-                load.data,
+                combined_load,
                 context.contact_rows,
                 move |scope, result, rows| render(scope, result, rows, true),
             ),
@@ -2120,6 +2153,27 @@ fn contacts_panel_with_header(
 mod feedback_tests {
     use super::*;
     use crate::transport::auth::ApiCallError;
+
+    #[test]
+    fn contact_reader_survives_grant_rotation_and_restarts_for_a_new_session() {
+        let (app, context, _directory) = crate::views::settings::restored_surface_tests::harness();
+        context.token.revise(|token| *token = "first".into());
+        let stamp = ContactSessionStamp::observe(app.scope(), context.clone());
+        let wakes = Rc::new(std::cell::Cell::new(0));
+        let observed = wakes.clone();
+        app.scope().effect(move || {
+            let _ = stamp.get();
+            observed.set(observed.get() + 1);
+        });
+        app.flush().unwrap();
+        let initial = wakes.get();
+        context.token.revise(|token| *token = "rotated".into());
+        app.flush().unwrap();
+        assert_eq!(wakes.get(), initial);
+        context.session_generation.revise(|value| *value += 1);
+        app.flush().unwrap();
+        assert_eq!(wakes.get(), initial + 1);
+    }
 
     #[test]
     fn open_contact_detail_observes_acceptance_and_keeps_equal_refresh_mounted() {

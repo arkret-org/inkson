@@ -1,6 +1,8 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::Arc;
 
+use tokio::sync::OnceCell;
 use url::Url;
 
 use crate::transport::TransportClient;
@@ -14,7 +16,7 @@ thread_local! {
     /// useless across instances), so any upstream refresh loop becomes a
     /// `describe` request storm. Cleared on reconnect via
     /// [`clear_authority_resolver_cache`].
-    static AUTHORITY_RESOLVER_CACHE: RefCell<HashMap<String, AuthorityResolver>> =
+    static AUTHORITY_RESOLVER_CACHE: RefCell<HashMap<String, Arc<OnceCell<AuthorityResolver>>>> =
         RefCell::new(HashMap::new());
 }
 
@@ -57,21 +59,39 @@ impl AuthorityResolver {
     /// Discover the Account Authority from the Station's root
     /// `/_arkret/describe` and its strongly-typed `authentication_metadata`.
     pub async fn discover(station_url: &str) -> anyhow::Result<Self> {
-        // describe/`authentication_metadata` is deployment-stable, so resolve ONCE per
-        // Station and reuse it. This is the choke point every
-        // session-grant rotation flows through; caching it here is what stops
-        // an upstream refresh loop from storming `/_arkret/describe`.
-        let key = station_url.trim().to_owned();
-        if let Some(cached) =
-            AUTHORITY_RESOLVER_CACHE.with(|cache| cache.borrow().get(&key).cloned())
-        {
-            return Ok(cached);
-        }
-        let principal = TransportClient::unauthenticated(station_url)?;
-        let description = principal.describe().await?;
-        let resolver = Self::from_description(station_url, &description)?;
-        AUTHORITY_RESOLVER_CACHE.with(|cache| cache.borrow_mut().insert(key, resolver.clone()));
-        Ok(resolver)
+        let key = crate::config::validate_server_url(station_url)?.to_string();
+        let slot = AUTHORITY_RESOLVER_CACHE
+            .with(|cache| cache.borrow_mut().entry(key.clone()).or_default().clone());
+        let resolver = slot
+            .get_or_try_init(|| async {
+                let principal = TransportClient::unauthenticated(&key)?;
+                let description = principal.describe().await?;
+                Self::from_description(&key, &description)
+            })
+            .await?;
+        anyhow::ensure!(
+            AUTHORITY_RESOLVER_CACHE.with(|cache| cache
+                .borrow()
+                .get(&key)
+                .is_some_and(|live| Arc::ptr_eq(live, &slot))),
+            "Station connection changed during discovery"
+        );
+        Ok(resolver.clone())
+    }
+
+    /// Bootstrap has already verified and pinned this Station description.
+    pub(crate) fn remember_description(
+        station_url: &str,
+        description: &arkret_sdk::ServiceDescribe,
+    ) -> anyhow::Result<()> {
+        let key = crate::config::validate_server_url(station_url)?.to_string();
+        let resolver = Self::from_description(&key, description)?;
+        AUTHORITY_RESOLVER_CACHE.with(|cache| {
+            cache
+                .borrow_mut()
+                .insert(key, Arc::new(OnceCell::new_with(Some(resolver))));
+        });
+        Ok(())
     }
 
     pub(crate) fn from_description(

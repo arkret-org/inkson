@@ -8,7 +8,7 @@ use super::*;
 
 pub(crate) type Modes =
     std::collections::BTreeMap<arkret_sdk::AccountId, arkret_sdk::AgentInteractionMode>;
-type ModeRead<K> = Rc<dyn Fn(K) -> Pin<Box<dyn Future<Output = Modes>>>>;
+type ModeRead<K> = Rc<dyn Fn(K, Modes) -> Pin<Box<dyn Future<Output = Modes>>>>;
 type RetryWait = Rc<dyn Fn(u64) -> Pin<Box<dyn Future<Output = ()>>>>;
 
 #[derive(Clone, PartialEq)]
@@ -100,7 +100,10 @@ fn mode_reads<K: Clone + PartialEq + 'static>(
                 if !current() {
                     return;
                 }
-                let result = read(key.clone()).await;
+                if expected == 0 {
+                    return;
+                }
+                let result = read(key.clone(), modes.get_untracked().1).await;
                 if !current() {
                     return;
                 }
@@ -139,26 +142,68 @@ pub(crate) fn agent_modes(
 ) -> Bond<Modes> {
     let generation = context.session_generation.get_untracked();
     let account = context.active_account.get_untracked();
+    let proofs = Rc::new(RefCell::new(std::collections::BTreeMap::<
+        arkret_sdk::AccountId,
+        garth::own_station_results::OwnStationAgentInteraction,
+    >::new()));
     mode_reads(
         scope,
         key,
         Rc::new(|key| key.accounts.len()),
-        Rc::new(move |request: AgentModeReadKey| {
+        Rc::new(move |request: AgentModeReadKey, previous| {
+            let proofs = proofs.clone();
+            proofs
+                .borrow_mut()
+                .retain(|account, _| previous.contains_key(account));
             Box::pin(async move {
                 crate::transport::auth::with_authed_sdk_client(
                     &request.base,
                     request.credential,
                     |http| async move {
                         let realm = arkret_sdk::RealmId::new(request.realm)?;
+                        let client =
+                            crate::transport::own_station_results::client_for_http(&http).await?;
+                        let before = std::sync::Arc::new(client.snapshot_head(&realm).await?);
+                        garth::own_station_results::consume_bound_snapshot(&before, &realm)?;
+                        let stream = arkret_sdk::CommitStreamRef::Realm {
+                            realm_id: realm.clone(),
+                        };
+                        let actual = before
+                            .value()?
+                            .visible_stream_heads
+                            .iter()
+                            .find(|entry| entry.stream_ref == stream)
+                            .ok_or_else(|| {
+                                anyhow::anyhow!("Agent mode snapshot omits Realm head")
+                            })?;
+                        let generation = before.value()?.governance_generation;
+                        // Only original, still-authorized evidence at this governing head
+                        // can survive a retry of another Agent in the same batch.
+                        proofs.borrow_mut().retain(|_, proof| proof.value().is_ok_and(|value| {
+                            use arkret_sdk::exact_current_state::ExactCurrentStateReadResponseBody::*;
+                            match value {
+                                Present { governance_generation, effective_stream_head, .. }
+                                | NeverWritten { governance_generation, effective_stream_head, .. } =>
+                                    *governance_generation == generation && effective_stream_head == actual,
+                            }
+                        }));
                         let mut modes = Modes::new();
-                        for account in request.accounts {
-                            if let Ok((mode, ..)) =
-                                crate::transport::agent_interaction::read(&http, &realm, &account)
-                                    .await
-                            {
-                                modes.insert(account, mode);
+                        for account in &request.accounts {
+                            let missing = !proofs.borrow().contains_key(account);
+                            if missing
+                                && let Ok(Some(value)) = garth::own_station_results::read_agent_interaction_at_cut(
+                                    &client, &realm, account, before.clone()).await {
+                                proofs.borrow_mut().insert(account.clone(), value);
                             }
                         }
+                        for (account, proof) in proofs.borrow().iter() {
+                            if let Ok(value) = proof.value()
+                                && let Ok((mode, ..)) = crate::transport::agent_interaction::mode_from_current(value.clone()) {
+                                modes.insert(account.clone(), mode);
+                            }
+                        }
+                        if modes.len() == request.accounts.len() { proofs.borrow_mut().clear(); }
+                        before.value()?;
                         Ok::<_, anyhow::Error>(modes)
                     },
                 )
@@ -212,7 +257,7 @@ mod tests {
             scope,
             Vary::<u64>::from(key),
             Rc::new(|_| 1),
-            Rc::new(move |_| {
+            Rc::new(move |_, _| {
                 let response = response.borrow_mut().take();
                 Box::pin(async move {
                     match response {
@@ -255,7 +300,7 @@ mod tests {
             scope,
             Vary::<u64>::from(key),
             Rc::new(|_| 1),
-            Rc::new(move |_| {
+            Rc::new(move |_, _| {
                 read_calls.set(read_calls.get() + 1);
                 Box::pin(std::future::ready(Modes::new()))
             }),
@@ -290,7 +335,7 @@ mod tests {
                 scope,
                 Vary::<u64>::from(key),
                 Rc::new(|_| 1),
-                Rc::new(move |_| {
+                Rc::new(move |_, _| {
                     observed.set(observed.get() + 1);
                     let receiver = receiver.borrow_mut().take();
                     Box::pin(async move {

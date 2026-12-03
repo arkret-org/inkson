@@ -317,15 +317,6 @@ pub(super) fn principal_control_page(
     )
 }
 pub(super) fn contacts_page(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> View {
-    super::sidebar::load_direct_contacts_for_sidebar(
-        scope,
-        context.clone(),
-        context.base_url.get_untracked(),
-        context.token.get_untracked(),
-        context.state_store.clone(),
-        context.contact_rows,
-        scope.cage(false),
-    );
     let source = scope.bond({
         let context = context.clone();
         let ui = ui.clone();

@@ -217,7 +217,7 @@ pub(super) fn install(
                     return;
                 }
                 match result {
-                    Ok((needs_authorization, has_other)) => {
+                    Ok((needs_authorization, has_other, _)) => {
                         if device_authorization_recheck_attempt.get_untracked() != 0 {
                             device_authorization_recheck_attempt.revise(|current| *current = 0);
                         }

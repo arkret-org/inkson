@@ -27,7 +27,6 @@ use garth::websocket::{AuthProofRequest, WebSocketConnector, WebSocketInbound, W
 use crate::config::MultiProfileConfig;
 use crate::transport::websocket::{
     InksonWebSocketConnector, WebSocketHandshakeFailure, WebSocketTransportDecision,
-    WebSocketTransportSelector,
 };
 use crate::transport::websocket_rail::{SharedConnection, WebSocketRail};
 
@@ -42,7 +41,6 @@ pub struct WebSocketRailContext {
     /// Active multi-profile snapshot — the engine exits when the active profile
     /// rotates, like the other stream engines.
     pub profiles: crate::runtime::input::ValueReader<MultiProfileConfig>,
-    pub state_store: crate::runtime::input::StateStoreHandle,
     pub effect: crate::runtime::effects::EffectHandle,
     pub rail: WebSocketRail,
 }
@@ -63,32 +61,9 @@ pub async fn run_websocket_rail_engine(
             && !ctx.token.get().trim().is_empty()
     };
 
-    // Discovery decides whether this engine has anything to do at all. An
-    // absent, incomplete or non-canonical descriptor is a fallback condition,
-    // so a service that does not advertise the profile simply ends the engine.
-    let describe = match crate::identity::session_refresh::provide_authenticated_sdk_client(
-        &ctx.base_url.get(),
-    )
-    .await
-    {
-        Ok(client) => match client.describe().await {
-            Ok(describe) => describe,
-            Err(error) => {
-                tracing::debug!(%error, "no service description; the WebSocket rail stays off");
-                return;
-            }
-        },
-        Err(error) => {
-            tracing::debug!(%error, "no authenticated client; the WebSocket rail stays off");
-            return;
-        }
-    };
-    ctx.rail
-        .set_selector(WebSocketTransportSelector::from_describe(&describe));
-    if !ctx.rail.is_advertised() {
+    if !is_active() {
         return;
     }
-
     while is_active() {
         let Some(base_url) = ctx.rail.base_url() else {
             break;
@@ -100,7 +75,14 @@ pub async fn run_websocket_rail_engine(
             break;
         };
 
-        let socket = match connector.connect(&base_url).await {
+        if !is_active() {
+            return;
+        }
+        let upgrade = connector.connect(&base_url).await;
+        if !is_active() {
+            return;
+        }
+        let socket = match upgrade {
             Ok(socket) => socket,
             Err(error) => {
                 // An upgrade that never reached `101`, a subprotocol the
@@ -130,6 +112,9 @@ pub async fn run_websocket_rail_engine(
         )
         .await;
         connection.close();
+        if !is_active() {
+            return;
+        }
         match ctx.rail.on_close(code, drain_reconnect_after_ms) {
             WebSocketTransportDecision::RetryWebSocket { after_ms } => {
                 if code == WebSocketCloseCode::PolicyViolation
@@ -143,7 +128,9 @@ pub async fn run_websocket_rail_engine(
     }
     // Whatever ended the loop, the rail must not keep advertising a connection
     // the engines could still take delivery from.
-    ctx.rail.detach();
+    if is_active() {
+        ctx.rail.detach();
+    }
 }
 
 /// Drive one connection through the binding's handshake, then dispatch each
@@ -244,6 +231,9 @@ where
                 Either::Right(_) => continue,
             }
         };
+        if !is_active() {
+            return (WebSocketCloseCode::Normal, reconnect);
+        }
         let text = match inbound {
             Ok(Some(WebSocketInbound::Text(text))) => text,
             Ok(Some(WebSocketInbound::Closed(code))) => {
@@ -322,6 +312,9 @@ where
                 else {
                     return (WebSocketCloseCode::PolicyViolation, reconnect);
                 };
+                if !is_active() {
+                    return (WebSocketCloseCode::Normal, reconnect);
+                }
                 if state.observe_client(&auth).is_err()
                     || send_client_frame(socket, &auth).await.is_err()
                 {
@@ -347,6 +340,9 @@ where
                 else {
                     return (WebSocketCloseCode::PolicyViolation, reconnect);
                 };
+                if !is_active() {
+                    return (WebSocketCloseCode::Normal, reconnect);
+                }
                 if state.observe_client(&auth).is_err()
                     || send_client_frame(socket, &auth).await.is_err()
                 {

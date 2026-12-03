@@ -417,6 +417,52 @@ fn authenticated_transport(
     Ok(crate::transport::TransportClient::from_http(http, context))
 }
 
+fn reqwest_read_transient(error: &reqwest::Error) -> bool {
+    if error.is_timeout() {
+        return true;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        error.is_connect()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        // Fetch promise rejection is typed as Request; Builder, Decode and
+        // Status failures remain permanent rather than becoming transport retries.
+        error.is_request()
+    }
+}
+
+pub(crate) fn read_retry_hint(error: &anyhow::Error) -> Option<Option<std::time::Duration>> {
+    if let Some((status, problem)) = crate::api_error::api_error_status_and_envelope(error) {
+        if (status == reqwest::StatusCode::TOO_MANY_REQUESTS && problem.code() == "rate_limited")
+            || (status == reqwest::StatusCode::SERVICE_UNAVAILABLE
+                && problem.code() == "temporarily_unavailable")
+        {
+            return Some(
+                problem
+                    .retry_after_ms()
+                    .map(std::time::Duration::from_millis),
+            );
+        }
+        return None;
+    }
+    error
+        .chain()
+        .any(|cause| {
+            matches!(
+                cause.downcast_ref::<arkret_sdk::http_client::Error>(),
+                Some(arkret_sdk::http_client::Error::Http(_))
+            ) || matches!(
+                cause.downcast_ref::<arkret_sdk::Error>(),
+                Some(arkret_sdk::Error::Http(_))
+            ) || cause
+                .downcast_ref::<reqwest::Error>()
+                .is_some_and(reqwest_read_transient)
+        })
+        .then_some(None)
+}
+
 pub(crate) async fn classify_api_call_error(err: anyhow::Error) -> ApiCallError {
     if is_terminal_session_grant_error(&err) || is_auth_expired_error(&err) {
         ApiCallError::AuthExpired(err)

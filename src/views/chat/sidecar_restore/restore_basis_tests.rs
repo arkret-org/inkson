@@ -193,24 +193,25 @@ fn restore_retry_preserves_server_hint_and_rejects_permanent_failures() {
     assert!(
         matches!(book.claim(&account, now, false), RestoreAdmission::Wait(delay) if delay.as_secs() == 900)
     );
+    use crate::transport::auth::read_retry_hint;
     let problem = |status: u16, code| {
         anyhow::Error::new(arkret_sdk::http_client::Error::Api {
             status,
             error: Box::new(arkret_sdk::Problem::new(code, status, "fixture")),
         })
     };
-    assert!(restore_retry_hint(&problem(503, "temporarily_unavailable")).is_some());
-    assert!(restore_retry_hint(&problem(429, "rate_limited")).is_some());
-    assert!(restore_retry_hint(&problem(403, "forbidden")).is_none());
-    assert!(restore_retry_hint(&problem(503, "internal_error")).is_none());
+    assert!(read_retry_hint(&problem(503, "temporarily_unavailable")).is_some());
+    assert!(read_retry_hint(&problem(429, "rate_limited")).is_some());
+    assert!(read_retry_hint(&problem(403, "forbidden")).is_none());
+    assert!(read_retry_hint(&problem(503, "internal_error")).is_none());
     assert!(
-        restore_retry_hint(&anyhow::Error::new(
+        read_retry_hint(&anyhow::Error::new(
             arkret_sdk::http_client::Error::Protocol("invalid current".to_owned())
         ))
         .is_none()
     );
     assert!(
-        restore_retry_hint(&anyhow::Error::new(arkret_sdk::http_client::Error::Http(
+        read_retry_hint(&anyhow::Error::new(arkret_sdk::http_client::Error::Http(
             "disconnected".to_owned()
         )))
         .is_some()
@@ -220,6 +221,5 @@ fn restore_retry_preserves_server_hint_and_rejects_permanent_failures() {
         .build()
         .unwrap_err();
     assert!(invalid_request.is_builder());
-    assert!(!restore_reqwest_transient(&invalid_request));
-    assert!(restore_retry_hint(&anyhow::Error::new(invalid_request)).is_none());
+    assert!(read_retry_hint(&anyhow::Error::new(invalid_request)).is_none());
 }

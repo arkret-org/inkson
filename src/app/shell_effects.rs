@@ -44,18 +44,26 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
         source.revise(|value| *value = None);
         invite_realm.revise(|value| *value = None);
     });
-    // Recheck failed bootstrap probes independently of session refresh. A
-    // successful probe clears the banner without logging out or reloading.
+    // Bootstrap/manual reconnect publishes the initial health. A permanent
+    // metadata or capability mismatch has no timed retry.
     resource(scope, move || {
         let base = base_url.get();
         let generation = session_generation.get();
+        let health = did_resolution_health.get();
         async move {
+            let Some(hint) = health.retry_after() else {
+                return Ok(());
+            };
+            let mut delay = std::time::Duration::from_secs(15);
             loop {
-                crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(15)).await;
-                if did_resolution_health.get_untracked()
-                    == crate::components::DidResolutionHealth::Healthy
-                {
-                    continue;
+                crate::runtime_helpers::sleep_for(delay.max(hint)).await;
+                let current = || {
+                    base_url.get_untracked() == base
+                        && session_generation.get_untracked() == generation
+                        && did_resolution_health.get_untracked() == health
+                };
+                if !current() {
+                    return Ok(());
                 }
                 let probe = async {
                     let api = crate::transport::TransportClient::unauthenticated(&base)?;
@@ -64,28 +72,25 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
                 let result = tokio::select! {
                     result = probe => result,
                     _ = crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(12)) =>
-                        Err(anyhow::anyhow!("identity describe probe timed out")),
+                        Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "identity describe probe timed out").into()),
                 };
-                if base_url.get_untracked() != base
-                    || session_generation.get_untracked() != generation
-                {
+                if !current() {
                     return Ok(());
                 }
-                did_resolution_health.revise(|value| {
-                    *value = match result {
-                        Ok(description) => {
-                            crate::components::DidResolutionHealth::from_identity_description(
-                                &description,
-                            )
-                        }
-                        Err(error) => {
-                            crate::components::DidResolutionHealth::from_probe_error(&error)
-                        }
+                let next = match result {
+                    Ok(description) => {
+                        crate::components::DidResolutionHealth::from_identity_description(
+                            &description,
+                        )
                     }
-                });
+                    Err(error) => crate::components::DidResolutionHealth::from_probe_error(&error),
+                };
+                if next != health {
+                    did_resolution_health.revise(|value| *value = next);
+                    return Ok(());
+                }
+                delay = (delay * 2).min(std::time::Duration::from_secs(120));
             }
-            #[allow(unreachable_code)]
-            Ok(())
         }
     });
 
@@ -122,45 +127,93 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
     // Contacts sidebar has never been opened. A session change cancels the
     // resource and fences responses from the previous account.
     let contact_context = context.clone();
+    let contact_session =
+        crate::views::contacts::ContactSessionStamp::observe(scope, context.clone());
+    let contacts_loaded = ui.contacts_loaded;
+    let previous_contact_session = scope.cage(None);
     resource(scope, move || {
-        let account = active_account.get().map(|account| account.authority);
-        let api_token = token.get();
-        let base = base_url.get();
-        let stamp = crate::views::contacts::ContactSessionStamp::capture(&contact_context);
+        let stamp = contact_session.get();
+        let revision = contact_context.contact_refresh.get();
+        if previous_contact_session.get_untracked().as_ref() != Some(&stamp) {
+            previous_contact_session.revise(|previous| *previous = Some(stamp.clone()));
+            direct_contact_rows.revise(Vec::clear);
+            contacts_loaded.revise(|ready| *ready = false);
+            contact_context.contact_status.revise(|value| *value = None);
+        }
         let state_store = state_store.clone();
         let contact_context = contact_context.clone();
         async move {
-            direct_contact_rows.revise(|value| *value = Vec::new());
-            if account.is_none() || api_token.trim().is_empty() {
+            if stamp.require_current(&contact_context).is_err() {
                 return Ok(());
             }
+            let base = contact_context.base_url.get_untracked();
+            let mut failures = 0u32;
             loop {
+                let token = contact_context.token.get_untracked();
                 let request_stamp = stamp.clone();
                 let request_context = contact_context.clone();
                 let result = crate::transport::auth::with_authed_sdk_client(
                     &base,
-                    api_token.clone(),
+                    token,
                     |http| async move {
                         request_stamp.require_current(&request_context)?;
                         crate::transport::account::contacts(&http).await
                     },
                 )
                 .await;
-                if !stamp.is_current(&contact_context) {
+                if !stamp.is_current(&contact_context)
+                    || contact_context.contact_refresh.get_untracked() != revision
+                {
                     return Ok(());
                 }
-                match result {
+                let mut delay = std::time::Duration::from_secs(15);
+                let status = match result {
                     Ok(response) => {
-                        state_store.write(|store| {
-                            store.replace_accepted_human_contacts(&response.contacts)
-                        });
-                        direct_contact_rows.revise(|value| *value = response.contacts);
+                        failures = 0;
+                        let changed = direct_contact_rows.with_untracked(|rows| rows != &response.contacts);
+                        if changed || !contacts_loaded.get_untracked() {
+                            state_store.write(|store| store.replace_accepted_human_contacts(&response.contacts));
+                        }
+                        if changed {
+                            direct_contact_rows.revise(|rows| *rows = response.contacts);
+                        }
+                        Ok(())
                     }
                     Err(error) => {
-                        tracing::warn!(error = %error.display_diagnostic(), "contact inbox refresh failed")
+                        failures = (failures + 1).min(3);
+                        delay *= 1 << failures;
+                        let problem =
+                            crate::api_error::api_error_status_and_envelope(error.inner());
+                        if error.is_auth_expired()
+                            || problem
+                                .as_ref()
+                                .is_some_and(|(status, _)| matches!(status.as_u16(), 401 | 403))
+                        {
+                            direct_contact_rows.revise(Vec::clear);
+                            state_store.write(|store| store.replace_accepted_human_contacts(&[]));
+                        }
+                        if let Some(ms) = problem.and_then(|(_, problem)| problem.retry_after_ms())
+                        {
+                            delay = delay.max(std::time::Duration::from_millis(ms));
+                        }
+                        Err(error.display())
                     }
+                };
+                if contacts_loaded.get_untracked() != status.is_ok() {
+                    contacts_loaded.revise(|ready| *ready = status.is_ok());
                 }
-                crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(15)).await;
+                let next = Some(status);
+                if contact_context.contact_status.get_untracked() != next {
+                    contact_context.contact_status.revise(|value| *value = next);
+                }
+                #[cfg(target_arch = "wasm32")]
+                if web_sys::window().is_some_and(|window| {
+                    !window.navigator().on_line()
+                        || window.document().is_some_and(|document| document.hidden())
+                }) {
+                    delay = delay.max(std::time::Duration::from_secs(60));
+                }
+                crate::runtime_helpers::sleep_for(delay).await;
             }
             #[allow(unreachable_code)]
             Ok(())
@@ -174,6 +227,12 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
     // user-facing labels separate from protocol IDs and from the Account
     // Authority handoff's unsigned account_handle hint.
     scope.effect(move || {
+        let ready = identity_context.sync_bootstrap_complete.get();
+        if !ready {
+            previous_avatar_session.revise(|value| *value = None);
+            set_state(identity_context.is_server_admin, false);
+            return;
+        }
         let lookup_session = account_avatar.session.capture();
         let lookup_base_url = base_url.get();
         let lookup_actor = crate::app::principal_id_owned(principal_id.get());
@@ -193,6 +252,7 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
         }
         previous_avatar_session.revise(|value| *value = Some(lookup_session.clone()));
         account_identity_lookup_key.revise(|value| *value = key);
+        set_state(identity_context.is_server_admin, false);
         let Some(avatar_ticket) = account_avatar.begin_read() else {
             return;
         };
@@ -221,37 +281,46 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
         let Some(owner) = weak.upgrade() else {
             return;
         };
+        let labels = application
+            .bootstrap_viewer
+            .borrow_mut()
+            .take()
+            .filter(|(ticket, _)| account_avatar.is_current(ticket))
+            .map(|(_, labels)| labels);
         let _ = owner.spawn(async move {
-            let result = crate::transport::auth::with_authed_sdk_client(
-                &base,
-                lookup_token,
-                |http| async move { crate::transport::keys::list_devices(&http).await },
-            )
-            .await;
+            let labels = match labels {
+                Some(labels) => labels,
+                None => {
+                    let result =
+                            crate::transport::auth::with_authed_sdk_client(
+                                &base,
+                                lookup_token,
+                                |http| async move {
+                                    crate::transport::account::account_viewer(&http).await
+                                },
+                            )
+                            .await;
+                    let Ok(viewer) = result else { return };
+                    if viewer.principal_id.as_str() != actor.trim() {
+                        return;
+                    }
+                    crate::transport::account::ViewerLabels::from_viewer(&viewer)
+                }
+            };
             if weak.upgrade().is_none()
                 || !application.session_matches(generation, &account)
                 || !account_avatar.is_current(&avatar_ticket)
+                || crate::app::principal_id_text(&principal_id.get()) != actor.trim()
             {
                 return;
             }
-            let Ok(viewer) = result else {
-                return;
-            };
-            // Ignore a late response from the previous account.
-            if crate::app::principal_id_text(&principal_id.get()) != actor.trim() {
-                return;
-            }
-            let display_name = viewer
-                .profile
-                .as_ref()
-                .map(|profile| profile.display_name.trim().to_owned())
-                .unwrap_or_default();
-            let avatar_blob_ref = viewer
-                .profile
-                .as_ref()
-                .and_then(|profile| profile.avatar_blob_ref.as_ref())
-                .map(ToString::to_string);
-            let primary_handle = crate::transport::account::primary_handle_from_viewer(&viewer);
+            let crate::transport::account::ViewerLabels {
+                display_name,
+                avatar: avatar_blob_ref,
+                primary_handle,
+                is_server_admin,
+            } = labels;
+            set_state(application.is_server_admin, is_server_admin);
             handle_store
                 .write(|store| store.set_primary_handle_for_principal_id(&actor, &primary_handle));
             set_state(current_account_display_name, display_name);
