@@ -28,6 +28,7 @@ jobs:
           repository: ${{ gitea.repository_owner }}/arkret-rust-sdk
           path: arkret-rust-sdk
           token: ${{ secrets.CI_REPO_TOKEN }}
+          ref: c87b3f22ed6cd3058640be0ed41eddea980d1b04
 
       - name: Checkout garth
         uses: actions/checkout@v4
@@ -35,6 +36,7 @@ jobs:
           repository: ${{ gitea.repository_owner }}/garth
           path: garth
           token: ${{ secrets.CI_REPO_TOKEN }}
+          ref: f2c2409731fe25529372c10223e850e68b57a127
 
       - name: Checkout chime
         uses: actions/checkout@v4
@@ -50,6 +52,7 @@ jobs:
           repository: ${{ gitea.repository_owner }}/arkret-spec
           path: arkret-spec
           token: ${{ secrets.CI_REPO_TOKEN }}
+          ref: 729fce1ed59599dadda368fa4ed752c590fc0f23
 
       - name: Checkout Glory and Sapid
         shell: bash
@@ -110,6 +113,7 @@ jobs:
           repository: ${{ gitea.repository_owner }}/arkret-rust-sdk
           path: arkret-rust-sdk
           token: ${{ secrets.CI_REPO_TOKEN }}
+          ref: c87b3f22ed6cd3058640be0ed41eddea980d1b04
 
       - name: Checkout garth
         uses: actions/checkout@v4
@@ -117,6 +121,7 @@ jobs:
           repository: ${{ gitea.repository_owner }}/garth
           path: garth
           token: ${{ secrets.CI_REPO_TOKEN }}
+          ref: f2c2409731fe25529372c10223e850e68b57a127
 
       - name: Checkout chime
         uses: actions/checkout@v4
@@ -132,6 +137,7 @@ jobs:
           repository: ${{ gitea.repository_owner }}/arkret-spec
           path: arkret-spec
           token: ${{ secrets.CI_REPO_TOKEN }}
+          ref: 729fce1ed59599dadda368fa4ed752c590fc0f23
 
       - name: Checkout Glory and Sapid
         shell: bash
@@ -214,6 +220,7 @@ jobs:
           repository: ${{ gitea.repository_owner }}/arkret-rust-sdk
           path: arkret-rust-sdk
           token: ${{ secrets.CI_REPO_TOKEN }}
+          ref: c87b3f22ed6cd3058640be0ed41eddea980d1b04
 
       - name: Checkout garth
         uses: actions/checkout@v4
@@ -221,6 +228,7 @@ jobs:
           repository: ${{ gitea.repository_owner }}/garth
           path: garth
           token: ${{ secrets.CI_REPO_TOKEN }}
+          ref: f2c2409731fe25529372c10223e850e68b57a127
 
       - name: Checkout chime
         uses: actions/checkout@v4
@@ -236,6 +244,7 @@ jobs:
           repository: ${{ gitea.repository_owner }}/arkret-spec
           path: arkret-spec
           token: ${{ secrets.CI_REPO_TOKEN }}
+          ref: 729fce1ed59599dadda368fa4ed752c590fc0f23
 
       - name: Checkout Glory and Sapid
         shell: bash
