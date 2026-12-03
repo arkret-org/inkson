@@ -117,7 +117,8 @@ def run_owned_build(owner,stop,command,**options):
 def main():
     args=parse_args()
     try:
-        env=build_environment();env["INKSON_ASSET_DIR"]=str((PROJECT_ROOT/"assets").resolve());os.environ.update(env)
+        env=build_environment()
+        env["INKSON_ASSET_DIR"]=str((PROJECT_ROOT/"assets").resolve())
         if args.check:registry.require_registry_alignment()
         else:registry.ensure_registry_alignment()
         metadata=registry.cargo_metadata()
