@@ -196,9 +196,11 @@
   display: flex;
   justify-content: space-between;
   gap: 12px;
-  color: var(--ak-muted);
-  font-size: 11px;
-  font-weight: 650;
+  align-items: center;
+  min-height: var(--control-md);
+  color: var(--text);
+  font-size: var(--text-label);
+  font-weight: var(--weight-semibold);
   line-height: inherit;
   text-align: start;
   border: 0;
@@ -207,6 +209,23 @@
   padding: 0;
   width: 100%;
   cursor: pointer;
+}
+.storage-risks > [aria-expanded=true] .ui-icon { transform: rotate(180deg); }
+.e2ee-plaintext-cache .metric { background: transparent; border: 0; padding: 0; box-shadow: none; }
+.e2ee-plaintext-cache .e2ee-cache-realm-usage { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.e2ee-cache-realm-usage > .metric {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 12px;
+  padding-block: 10px;
+  border-block-end: 1px solid var(--border);
+}
+.e2ee-cache-realm-usage .actions { grid-area: 1 / 2 / span 2; }
+.storage-settings-grid .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 600px) {
+  .e2ee-cache-realm-usage > .metric { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .e2ee-cache-realm-usage .actions { grid-area: auto; }
 }
 .storage-risks > .sapid-collapsible-panel { display: grid; gap: 6px; }
 .storage-risks > .sapid-collapsible-panel[hidden] { display: none; }
@@ -241,7 +260,9 @@
   transition-duration: .15s;
   transition-timing-function: cubic-bezier(.4,0,.2,1);
 }
-.storage-action-sm { height: 32px; padding: 0 12px; gap: 6px; }
+.storage-action-clear { background: transparent; color: var(--danger-ink); border: 1px solid var(--border); }
+.storage-action-clear:enabled:hover { background: var(--danger-soft); }
+.storage-action-sm { min-height: 32px; max-width: 100%; white-space: normal; padding: 0 12px; gap: 6px; }
 .storage-action-default { height: 36px; padding: 8px 16px; }
 .storage-action-secondary { background-color: var(--storage-secondary-bg); color: var(--storage-secondary-ink); }
 .storage-action-secondary:not(:disabled):hover { background-color: color-mix(in oklab, var(--storage-secondary-bg) 80%, transparent); }

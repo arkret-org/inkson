@@ -553,10 +553,10 @@ pub(crate) fn page_with_header(
         return crate::views::agents::page_with_header(scope, context, route, header);
     }
     let active_section = SettingsSection::from_slug(route.settings_section());
-    let active_nav_section = if active_section == SettingsSection::Audit {
-        SettingsSection::Developer
-    } else {
-        active_section
+    let active_nav_section = match active_section {
+        SettingsSection::Audit => SettingsSection::Developer,
+        SettingsSection::Server => SettingsSection::About,
+        section => section,
     };
     let nav_filter = context.workspace_navigation.settings_query;
     let title = line(
@@ -645,7 +645,13 @@ pub(crate) fn page_with_header(
         },
     );
     let content = match active_section {
-        SettingsSection::About => about::page(scope, &context),
+        SettingsSection::About => stack(
+            "settings-content-stack",
+            vec![
+                about::page(scope, &context),
+                server_information(scope, &context),
+            ],
+        ),
         SettingsSection::Account => profile::page(scope, context.clone()),
         SettingsSection::Devices => devices::page(
             scope,
@@ -682,54 +688,7 @@ pub(crate) fn page_with_header(
         SettingsSection::Developer => {
             crate::views::developer::page(scope, context.clone(), Route::Developer)
         }
-        SettingsSection::Server => {
-            let push = context.state_store.read(|store| store.push_registration());
-            let metric = |title: &str, value: View| {
-                stack(
-                    "metric",
-                    vec![
-                        paragraph(
-                            "settings-server-metric-label",
-                            context.translated(scope, title),
-                        ),
-                        value,
-                    ],
-                )
-            };
-            stack(
-                "settings-card-grid",
-                vec![stack(
-                    "event settings-card-span-2 transport-invariant",
-                    vec![
-                        line(
-                            "event-head",
-                            vec![plain(context.translated(scope, "settings.server.context"))],
-                        ),
-                        line(
-                            "metric-grid",
-                            vec![
-                                metric("settings.server.station", plain(context.base_url)),
-                                metric(
-                                    "settings.server.session",
-                                    plain(context.translated(
-                                        scope,
-                                        if context.token.get().trim().is_empty() {
-                                            "account.not_signed_in"
-                                        } else {
-                                            "settings.server.session_authenticated"
-                                        },
-                                    )),
-                                ),
-                                metric(
-                                    "settings.server.push",
-                                    plain(crate::push::push_status_label(push.as_ref())),
-                                ),
-                            ],
-                        ),
-                    ],
-                )],
-            )
-        }
+        SettingsSection::Server => server_information(scope, &context),
     };
     stack(
         "settings settings-page",
@@ -806,9 +765,57 @@ pub(crate) fn page_with_header(
     )
 }
 
+fn server_information(scope: &Scope, context: &InksonContext) -> View {
+    let push = context.state_store.read(|store| store.push_registration());
+    let metric = |title: &str, value: View| {
+        stack(
+            "metric",
+            vec![
+                paragraph(
+                    "settings-server-metric-label",
+                    context.translated(scope, title),
+                ),
+                value,
+            ],
+        )
+    };
+    stack(
+        "settings-card-grid",
+        vec![stack(
+            "event settings-card-span-2 transport-invariant",
+            vec![
+                line(
+                    "event-head",
+                    vec![plain(context.translated(scope, "settings.server.context"))],
+                ),
+                line(
+                    "metric-grid",
+                    vec![
+                        metric("settings.server.station", plain(context.base_url)),
+                        metric(
+                            "settings.server.session",
+                            plain(context.translated(
+                                scope,
+                                if context.token.get().trim().is_empty() {
+                                    "account.not_signed_in"
+                                } else {
+                                    "settings.server.session_authenticated"
+                                },
+                            )),
+                        ),
+                        metric(
+                            "settings.server.push",
+                            plain(crate::push::push_status_label(push.as_ref())),
+                        ),
+                    ],
+                ),
+            ],
+        )],
+    )
+}
+
 fn key_backup_guidance(scope: &Scope, context: Rc<InksonContext>) -> View {
     let title = context.translated(scope, "settings.key_backup.title");
-    let badge = context.translated(scope, "settings.key_backup.badge");
     Box::new(
         sapid::collapsible("key-backup-guidance")
             .unstyled()
@@ -819,7 +826,7 @@ fn key_backup_guidance(scope: &Scope, context: Rc<InksonContext>) -> View {
             .trigger_content(move || {
                 glory::ui::group().fill(vec![
                     plain(title),
-                    Box::new(glory::ui::text().class("badge amber").content(badge)) as View,
+                    crate::components::ui_icon("chevron-down"),
                 ])
             })
             .content(move || {
@@ -833,10 +840,6 @@ fn key_backup_guidance(scope: &Scope, context: Rc<InksonContext>) -> View {
                             paragraph(
                                 "muted",
                                 context.translated(scope, "settings.key_backup.body"),
-                            ),
-                            paragraph(
-                                "muted",
-                                context.translated(scope, "settings.key_backup.open_recovery_hint"),
                             ),
                             line(
                                 "actions",
@@ -853,10 +856,6 @@ fn key_backup_guidance(scope: &Scope, context: Rc<InksonContext>) -> View {
                                             navigate_context.navigate(Route::SettingsRecovery);
                                         }),
                                 ) as View],
-                            ),
-                            paragraph(
-                                "muted",
-                                context.translated(scope, "settings.key_backup.contract"),
                             ),
                         ])
                         .build(scope)

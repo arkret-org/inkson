@@ -38,7 +38,7 @@ fn empty_nav_query_keeps_every_group() {
     let total: usize = groups.iter().map(|group| group.sections.len()).sum();
     let expected: usize = SETTINGS_NAV_GROUPS
         .iter()
-        .map(|(_, _, sections)| sections.len())
+        .map(|(_, sections)| sections.len())
         .sum();
     assert_eq!(total, expected);
 }

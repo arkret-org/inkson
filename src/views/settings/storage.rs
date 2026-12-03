@@ -100,73 +100,12 @@ fn warning(scope: &Scope, context: Rc<InksonContext>, title: &str, body: &str) -
 pub(super) fn settings(scope: &Scope, context: Rc<InksonContext>) -> View {
     stack(
         "settings-card-grid storage-settings-grid",
-        vec![
-            local_stores(scope, context.clone()),
-            page(scope, context.clone()),
-            diagnostics(scope, context),
-        ],
-    )
-}
-
-pub(super) fn local_stores(scope: &Scope, context: Rc<InksonContext>) -> View {
-    let config_store = context.config_store;
-    let locale = context.locale;
-    let config_bytes = scope.bond(move || {
-        let _ = locale.get();
-        let bytes = config_store
-            .get()
-            .load()
-            .server_url()
-            .map(|url| url.as_str().len())
-            .unwrap_or(0);
-        crate::i18n::tr_args(
-            "settings.local_stores.approx_bytes",
-            &[("bytes", bytes.to_string())],
-        )
-    });
-    let translated = |key| context.translated(scope, key);
-    stack(
-        "event storage-table",
-        vec![
-            line(
-                "event-head",
-                vec![
-                    plain(translated("settings.local_stores.title")),
-                    plain(translated("settings.local_stores.badge")),
-                ],
-            ),
-            stack(
-                "metric-grid",
-                vec![
-                    metric(
-                        metric_label(translated("settings.local_stores.config_store")),
-                        plain(translated("settings.local_stores.active")),
-                    ),
-                    metric(
-                        metric_label(translated("settings.local_stores.config_size")),
-                        plain(config_bytes),
-                    ),
-                    metric(
-                        metric_label(translated("settings.local_stores.state_store")),
-                        plain(translated("settings.local_stores.active")),
-                    ),
-                    metric(
-                        metric_label(translated("settings.local_stores.platform")),
-                        plain(translated(if cfg!(target_arch = "wasm32") {
-                            "settings.local_stores.platform_web"
-                        } else {
-                            "settings.local_stores.platform_native"
-                        })),
-                    ),
-                ],
-            ),
-        ],
+        vec![page(scope, context.clone()), diagnostics(scope, context)],
     )
 }
 
 pub(super) fn diagnostics(scope: &Scope, context: Rc<InksonContext>) -> View {
     let label = context.translated(scope, "settings.storage_risks.title");
-    let advanced = context.translated(scope, "settings.group.advanced");
     let content_context = context.clone();
     Box::new(
         sapid::collapsible("storage-risks")
@@ -175,7 +114,10 @@ pub(super) fn diagnostics(scope: &Scope, context: Rc<InksonContext>) -> View {
             .label(label)
             .default_open(false)
             .trigger_content(move || {
-                Box::new(group().fill(vec![plain(label), plain(advanced)])) as View
+                Box::new(group().fill(vec![
+                    plain(label),
+                    crate::components::ui_icon("chevron-down"),
+                ])) as View
             })
             .content(move || {
                 let context = content_context.clone();
@@ -285,54 +227,56 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>) -> View {
     let cache_status = scope.cage(StorageFeedback::default());
     let browser_quota = scope.cage(None::<BrowserStorageEstimate>);
     let browser_quota_status = scope.cage(StorageFeedback::default());
-    spawn(
-        scope,
-        refresh_browser_storage_quota(browser_quota, browser_quota_status),
-    );
-    let quota_context = context.clone();
-    let quota = reactive(browser_quota, move |scope, estimate| {
-        let context = quota_context.clone();
-        let mut children = vec![line(
-            "event-head",
-            vec![
-                plain(context.translated(scope, "settings.storage.quota_title")),
-                Box::new(
-                    text()
-                        .class(if estimate.is_some_and(|value| value.is_near_quota()) {
-                            "badge badge-warning browser-storage-quota-warning"
-                        } else {
-                            "badge badge-info"
-                        })
-                        .content(context.translated(
-                            scope,
-                            if estimate.is_some_and(|value| value.is_near_quota()) {
-                                "settings.storage.low_space"
+    let quota = cfg!(target_arch = "wasm32").then(|| {
+        spawn(
+            scope,
+            refresh_browser_storage_quota(browser_quota, browser_quota_status),
+        );
+        let quota_context = context.clone();
+        reactive(browser_quota, move |scope, estimate| {
+            let context = quota_context.clone();
+            let mut children = vec![line(
+                "event-head",
+                vec![
+                    plain(context.translated(scope, "settings.storage.quota_title")),
+                    Box::new(
+                        text()
+                            .class(if estimate.is_some_and(|value| value.is_near_quota()) {
+                                "badge badge-warning browser-storage-quota-warning"
                             } else {
-                                "settings.storage.origin_total"
-                            },
-                        )),
-                ),
-            ],
-        )];
-        if let Some(estimate) = estimate {
-            children.push(metric(
-                metric_label(context.translated(scope, "settings.storage.used_available")),
-                plain(browser_storage_summary(estimate)),
-            ));
-            if estimate.is_near_quota() {
-                children.push(warning(
-                    scope,
-                    context.clone(),
-                    "settings.storage.quota_warning",
-                    "settings.storage.quota_guidance",
+                                "badge badge-info"
+                            })
+                            .content(context.translated(
+                                scope,
+                                if estimate.is_some_and(|value| value.is_near_quota()) {
+                                    "settings.storage.low_space"
+                                } else {
+                                    "settings.storage.origin_total"
+                                },
+                            )),
+                    ),
+                ],
+            )];
+            if let Some(estimate) = estimate {
+                children.push(metric(
+                    metric_label(context.translated(scope, "settings.storage.used_available")),
+                    plain(browser_storage_summary(estimate)),
+                ));
+                if estimate.is_near_quota() {
+                    children.push(warning(
+                        scope,
+                        context.clone(),
+                        "settings.storage.quota_warning",
+                        "settings.storage.quota_guidance",
+                    ));
+                }
+            } else {
+                children.push(status(
+                    scope.bond(move || browser_quota_status.get().text()),
                 ));
             }
-        } else {
-            children.push(status(
-                scope.bond(move || browser_quota_status.get().text()),
-            ));
-        }
-        stack("event browser-storage-quota", children)
+            stack("event browser-storage-quota", children)
+        })
     });
     let usage_context = context.clone();
     let storage_owner = scope.downgrade();
@@ -341,10 +285,9 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>) -> View {
         let mut children = vec![
             line(
                 "event-head",
-                vec![
-                    plain(context.translated(scope, "settings.storage.cache_title")),
-                    plain(context.translated(scope, "settings.storage.manual_only")),
-                ],
+                vec![plain(
+                    context.translated(scope, "settings.storage.cache_title"),
+                )],
             ),
             line(
                 "metric-grid",
@@ -365,23 +308,33 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>) -> View {
                     ),
                 ],
             ),
-            warning(
+        ];
+        if usage.entry_count() > 0 {
+            children.push(warning(
                 scope,
                 context.clone(),
                 "settings.storage.eviction_disabled",
                 "settings.storage.cache_warning",
-            ),
-        ];
+            ));
+        }
         if usage.realms.is_empty() {
             children.push(paragraph(
                 "muted",
                 context.translated(scope, "settings.storage.empty"),
             ));
         }
+        let realm_names: std::collections::BTreeMap<_, _> = context
+            .state_store
+            .read(super::account_data::known_realm_options)
+            .into_iter()
+            .collect();
         let mut rows = Vec::new();
         for (realm_id, realm_usage) in &usage.realms {
             let realm_id = realm_id.clone();
-            let label = short_protocol_id(&realm_id);
+            let label = realm_names
+                .get(&realm_id)
+                .cloned()
+                .unwrap_or_else(|| short_protocol_id(&realm_id));
             rows.push(stack(
                 "metric",
                 vec![
@@ -405,7 +358,7 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>) -> View {
                             context.clone(),
                             "e2ee-cache-clear-realm",
                             "settings.storage.clear_realm",
-                            "storage-action storage-action-sm storage-action-destructive",
+                            "storage-action storage-action-sm storage-action-clear",
                             true,
                             move || {
                                 pending_clear.revise(|value| {
@@ -439,7 +392,9 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>) -> View {
                                 .state_store
                                 .read(|store| store.e2ee_plaintext_cache_usage())
                         });
-                        if let Some(scope) = weak.upgrade() {
+                        if cfg!(target_arch = "wasm32")
+                            && let Some(scope) = weak.upgrade()
+                        {
                             spawn(
                                 &scope,
                                 refresh_browser_storage_quota(browser_quota, browser_quota_status),
@@ -452,7 +407,7 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>) -> View {
                     context.clone(),
                     "e2ee-cache-clear-all",
                     "settings.storage.clear_all",
-                    "storage-action storage-action-sm storage-action-destructive",
+                    "storage-action storage-action-sm storage-action-clear",
                     usage.entry_count() > 0,
                     move || {
                         pending_clear.revise(|value| {
@@ -585,7 +540,9 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>) -> View {
             },
         )
     });
-    Box::new(group().fill(vec![quota, usage, confirmation]))
+    let mut cards: Vec<_> = quota.into_iter().collect();
+    cards.extend([usage, confirmation]);
+    Box::new(group().fill(cards))
 }
 
 #[cfg(test)]
@@ -600,7 +557,7 @@ mod tests {
 
     #[test]
     #[cfg(not(target_arch = "wasm32"))]
-    fn production_storage_retains_four_grid_cards_metrics_and_a_real_diagnostic_disclosure() {
+    fn native_storage_shows_cache_and_collapsed_diagnostics() {
         use glory::render::{Event, NodeId, Props};
         let directory = tempfile::Builder::new()
             .prefix("storage-layout-")
@@ -688,17 +645,11 @@ mod tests {
         }
         let grid = class(&app, "storage-settings-grid");
         let cards = boxed_children(&app, grid);
-        assert_eq!(
-            cards.len(),
-            4,
-            "quota/cache remain Fragment siblings of Local stores and diagnostics"
-        );
-        for (node, expected) in cards.into_iter().zip([
-            "storage-table",
-            "browser-storage-quota",
-            "e2ee-plaintext-cache",
-            "storage-risks",
-        ]) {
+        assert_eq!(cards.len(), 2);
+        for (node, expected) in cards
+            .into_iter()
+            .zip(["e2ee-plaintext-cache", "storage-risks"])
+        {
             assert!(
                 app.tree()
                     .node(node)
@@ -710,23 +661,6 @@ mod tests {
                     .any(|class| class == expected)
             );
         }
-        let local = class(&app, "storage-table");
-        let metrics = boxed_children(&app, local)
-            .into_iter()
-            .find(|id| {
-                app.tree()
-                    .node(*id)
-                    .unwrap()
-                    .descriptor
-                    .view()
-                    .classes
-                    .iter()
-                    .any(|class| class == "metric-grid")
-            })
-            .unwrap();
-        assert_eq!(boxed_children(&app, metrics).len(), 4);
-        assert!(nodes(&app).iter().any(|id| matches!(app.tree().node(*id).unwrap().descriptor.view().props, Props::Text(value) if value.content == crate::i18n::tr_args("settings.local_stores.approx_bytes", &[("bytes", "https://storage.example/".len().to_string())]))));
-        class(&app, "warn");
         let clear = class(&app, "e2ee-cache-clear-all");
         assert!(
             matches!(app.tree().node(clear).unwrap().descriptor.view().props, Props::Button(button) if !button.enabled)

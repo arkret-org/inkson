@@ -483,18 +483,12 @@ fn shell(
             ));
         }
     }
-    let title_context = context.clone();
     let title = reactive_distinct(
-        scope.bond(move || {
-            let current = snapshot.get();
-            (
-                current.sidecar_security_label,
-                current.selected_channel_security_encrypted,
-            )
-        }),
-        move |scope, (sidecar_label, encrypted)| {
+        scope.bond(move || snapshot.get().sidecar_security_label),
+        move |scope, sidecar_label| {
             let sidecar = sidecar_label.is_some();
-            let security = if let Some(label) = sidecar_label {
+            let mut row = Vec::new();
+            if let Some(label) = sidecar_label {
                 let class = if label == "E2EE" {
                     "badge success sidecar-security-state"
                 } else if label == "Private but not E2EE" {
@@ -502,21 +496,7 @@ fn shell(
                 } else {
                     "badge amber sidecar-security-state"
                 };
-                paragraph(class, label)
-            } else {
-                crate::components::security_state_badge(
-                    scope,
-                    title_context.clone(),
-                    crate::components::SecurityStateBadgeProps {
-                        encrypted,
-                        compact: true,
-                        test_id: Some("selected-strand-security-state".into()),
-                        ..Default::default()
-                    },
-                )
-            };
-            let mut row = vec![security];
-            if sidecar {
+                row.push(paragraph(class, label));
                 row.push(crate::components::ui_icon("bot"));
             }
             row.push(crate::presentation::widgets::heading(

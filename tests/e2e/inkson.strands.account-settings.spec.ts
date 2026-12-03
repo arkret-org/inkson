@@ -685,9 +685,9 @@ test("account settings split account/server info and surface Agents", async ({ p
     accountCardLayout!.labelLineHeight + 1,
   );
 
-  // Server information is a separate section (transport context).
-  await byClass(page, "settings-nav-item-server").click();
-  await expect(page).toHaveURL(/\/settings\/server(?:\?filter=)?$/);
+  // Read-only connection information lives with the client details.
+  await byClass(page, "settings-nav-item-about").click();
+  await expect(page).toHaveURL(/\/settings\/about(?:\?filter=)?$/);
   await expect(byClass(page, "transport-invariant")).toBeVisible();
 
   // My Agents has its own primary navigation entry and
@@ -1014,3 +1014,26 @@ test("diagnostic and preview surfaces stay behind clear user-facing states", asy
   await expect(byClass(page, "call-panel")).toBeVisible();
   await expect(byClass(page, "call-route-unavailable")).toHaveCount(0);
 });
+
+for (const width of [320, 1440]) {
+  test(`personal settings sections fit their detail pane at ${width}px`, async ({ page }) => {
+    await page.route("**/_arkret/self/consent/results", route => route.fulfill({ json: { consents: [] } }));
+    await page.setViewportSize({ width, height: 800 });
+    await gotoAndDismissRecovery(page, "/settings");
+    const nav = page.locator(".settings-nav-list");
+    await expect(nav).toBeVisible();
+    const links = nav.getByRole("link");
+    await expect(links.nth(1)).toHaveText("Appearance & language");
+    await expect(nav.getByRole("heading")).toHaveCount(0);
+    await expect(nav.locator(".settings-nav-cluster")).toHaveCount(4);
+    const urls = await links.evaluateAll(items => items.map(item => item.getAttribute("href")!));
+    for (const url of urls) {
+      await nav.locator(`a[href="${url}"]`).click();
+      await expect(page).toHaveURL(location => location.pathname === url);
+      const pane = page.locator(".settings-content-column");
+      await expect(pane, url).toBeVisible();
+      await expect.poll(() => pane.evaluate(el => el.scrollWidth - el.clientWidth), { message: url }).toBeLessThanOrEqual(1);
+      if (width === 320) await page.getByRole("button", { name: "Back to list", exact: true }).click();
+    }
+  });
+}

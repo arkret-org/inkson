@@ -501,7 +501,7 @@ pub fn english_translations() -> TranslationDict {
     dict.set("settings.section.agents", "Agents");
     dict.set("settings.section.server", "Server information");
     dict.set("settings.section.devices", "Devices & sessions");
-    dict.set("settings.section.storage", "Data & sync");
+    dict.set("settings.section.storage", "Device storage");
     dict.set(
         "settings.section.encryption",
         "Encrypted history & content keys",
@@ -514,12 +514,9 @@ pub fn english_translations() -> TranslationDict {
     dict.set("settings.section.notifications", "Notifications");
     dict.set("settings.section.privacy", "Privacy & sharing");
     dict.set("settings.section.invite_policy", "Who can invite me");
-    dict.set("settings.section.consent", "Review invites & consent");
+    dict.set("settings.section.consent", "Invites & consent");
     dict.set("settings.section.blocklist", "Block list");
-    dict.set(
-        "settings.section.capabilities",
-        "Review granted permissions",
-    );
+    dict.set("settings.section.capabilities", "Granted permissions");
     dict.set("settings.section.theme", "Appearance & language");
     dict.set("settings.section.release", "Release status");
     dict.set("settings.section.audit", "Audit log");
@@ -539,7 +536,7 @@ pub fn english_translations() -> TranslationDict {
     // Settings navigation — group labels + hints.
     dict.set("settings.group.account", "Account");
     dict.set("settings.group.account.hint", "Profile and account server.");
-    dict.set("settings.group.security", "Devices & recovery");
+    dict.set("settings.group.security", "Security & access");
     dict.set(
         "settings.group.security.hint",
         "Signed-in devices, recovery, and app authorizations.",
@@ -549,7 +546,7 @@ pub fn english_translations() -> TranslationDict {
         "settings.group.privacy.hint",
         "Profile visibility, invitations and your block list.",
     );
-    dict.set("settings.group.preferences", "Preferences");
+    dict.set("settings.group.preferences", "General");
     dict.set(
         "settings.group.preferences.hint",
         "Notifications, appearance and language.",
@@ -589,7 +586,7 @@ pub fn english_translations() -> TranslationDict {
     // server information, local stores, storage diagnostics, encryption,
     // MIMI interop, notifications, push, privacy/presence, read receipts,
     // remarks, handle, appearance and session diagnostics.
-    dict.set("settings.server.context", "Server context");
+    dict.set("settings.server.context", "Server information");
     dict.set("settings.server.station", "Station");
     dict.set("settings.server.session", "Session");
     dict.set("settings.server.session_authenticated", "Authenticated");
@@ -613,19 +610,6 @@ pub fn english_translations() -> TranslationDict {
         "settings.avatar.removed",
         "Avatar removed; syncing clear to other devices.",
     );
-    dict.set("settings.local_stores.title", "Local Stores");
-    dict.set("settings.local_stores.badge", "status");
-    dict.set("settings.local_stores.config_store", "Config Store");
-    dict.set("settings.local_stores.state_store", "State Store");
-    dict.set("settings.local_stores.active", "Active");
-    dict.set("settings.local_stores.config_size", "Config Size");
-    dict.set("settings.local_stores.approx_bytes", "~{bytes} bytes");
-    dict.set("settings.local_stores.platform", "Platform");
-    dict.set("settings.local_stores.platform_web", "Web (localStorage)");
-    dict.set(
-        "settings.local_stores.platform_native",
-        "Native (filesystem)",
-    );
     dict.set("settings.storage.quota_title", "Browser origin quota");
     dict.set("settings.storage.low_space", "Low space");
     dict.set("settings.storage.origin_total", "Origin total");
@@ -640,25 +624,21 @@ pub fn english_translations() -> TranslationDict {
     );
     dict.set(
         "settings.storage.cache_title",
-        "Protected E2EE plaintext cache",
+        "Encrypted message history on this device",
     );
-    dict.set("settings.storage.manual_only", "Manual cleanup only");
     dict.set("settings.storage.plaintext", "Protected plaintext");
     dict.set("settings.storage.entries", "Protected entries");
     dict.set(
         "settings.storage.eviction_disabled",
-        "Automatic eviction is disabled.",
+        "Clearing history can be permanent",
     );
-    dict.set("settings.storage.cache_warning", "A cached plaintext may be the only locally renderable copy after the MLS ratchet advances. Clear it only if you accept that affected content may no longer open on this device. MLS receive state is retained.");
+    dict.set("settings.storage.cache_warning", "This device may hold the only readable copy of older messages. After clearing the cache, you may be unable to open them again here.");
     dict.set(
         "settings.storage.empty",
         "No protected plaintext is cached for this account.",
     );
     dict.set("settings.storage.clear_realm", "Clear Realm cache");
-    dict.set(
-        "settings.storage.clear_all",
-        "Clear all protected plaintext",
-    );
+    dict.set("settings.storage.clear_all", "Clear all cached history");
     dict.set("settings.storage.irreversible", "May be irreversible");
     dict.set(
         "settings.storage.clear_confirm",
@@ -739,24 +719,9 @@ pub fn english_translations() -> TranslationDict {
         "settings.encryption.always_on",
         "End-to-end encryption is always on for encrypted Realms. Manage your recovery key below.",
     );
-    dict.set(
-        "settings.key_backup.title",
-        "Advanced key backup diagnostics",
-    );
-    dict.set("settings.key_backup.badge", "developer tools");
-    dict.set(
-        "settings.key_backup.body",
-        "Encrypted history recovery above creates key backup envelopes automatically. The recovery backup id is generated when a backup is created; it is not something to type by hand.",
-    );
-    dict.set(
-        "settings.key_backup.open_recovery_hint",
-        "Open Recovery when debugging a specific backup envelope.",
-    );
+    dict.set("settings.key_backup.title", "Recovery options");
+    dict.set("settings.key_backup.body", "Encrypted history backups are created automatically when you set up history recovery. Open recovery settings to manage your recovery methods.");
     dict.set("settings.key_backup.open_recovery", "Recovery & backups");
-    dict.set(
-        "settings.key_backup.contract",
-        "Contract: ak.schema.key_backup.v1 over /_arkret/self/keys/backups/*. This is not required for encrypted-history recovery setup.",
-    );
     dict.set("settings.mimi.title", "MIMI interop checks");
     dict.set("settings.mimi.refresh_directory", "Refresh Directory");
     dict.set("settings.mimi.identifier_query", "Identifier Query");
@@ -4479,7 +4444,7 @@ fn route_label_strings(dict: &mut TranslationDict) {
     dict.set("route.applets", "Applets");
 
     dict.set("route.settings.server", "Account & server");
-    dict.set("route.settings.storage", "Data & sync");
+    dict.set("route.settings.storage", "Device storage");
     dict.set("route.settings.encryption", "Security");
     dict.set("route.settings.mimi", "Integrations");
     dict.set("route.settings.privacy", "Privacy & sharing");

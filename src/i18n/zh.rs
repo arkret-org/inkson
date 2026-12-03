@@ -768,16 +768,16 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("settings.section.agents", "智能体");
     dict.set("settings.section.server", "服务器信息");
     dict.set("settings.section.devices", "设备与会话");
-    dict.set("settings.section.storage", "数据与同步");
+    dict.set("settings.section.storage", "设备存储");
     dict.set("settings.section.encryption", "加密历史与内容密钥");
     dict.set("settings.section.recovery", "恢复身份与换设备");
     dict.set("settings.section.mimi", "集成");
     dict.set("settings.section.notifications", "通知");
     dict.set("settings.section.privacy", "隐私与分享");
     dict.set("settings.section.invite_policy", "谁能邀请我");
-    dict.set("settings.section.consent", "处理邀请与同意");
+    dict.set("settings.section.consent", "邀请与同意");
     dict.set("settings.section.blocklist", "屏蔽名单");
-    dict.set("settings.section.capabilities", "查看权限授权");
+    dict.set("settings.section.capabilities", "已授予的权限");
     dict.set("settings.section.theme", "外观与语言");
     dict.set("settings.section.release", "发布状态");
     dict.set("settings.section.audit", "审计日志");
@@ -833,7 +833,7 @@ pub fn chinese_translations() -> TranslationDict {
     // Settings navigation - group labels + hints.
     dict.set("settings.group.account", "账号");
     dict.set("settings.group.account.hint", "个人资料与账号服务器。");
-    dict.set("settings.group.security", "设备与恢复");
+    dict.set("settings.group.security", "安全与访问权限");
     dict.set(
         "settings.group.security.hint",
         "已登录设备、恢复与应用授权。",
@@ -843,7 +843,7 @@ pub fn chinese_translations() -> TranslationDict {
         "settings.group.privacy.hint",
         "资料可见范围、邀请和屏蔽名单。",
     );
-    dict.set("settings.group.preferences", "使用偏好");
+    dict.set("settings.group.preferences", "常规");
     dict.set("settings.group.preferences.hint", "通知、外观与语言。");
     dict.set("settings.group.advanced", "高级");
     dict.set("settings.group.advanced.hint", "数据、连接与协议诊断。");
@@ -863,7 +863,7 @@ pub fn chinese_translations() -> TranslationDict {
     // server information, local stores, storage diagnostics, encryption,
     // MIMI interop, notifications, push, privacy/presence, read receipts,
     // remarks, handle, appearance and session diagnostics.
-    dict.set("settings.server.context", "服务器上下文");
+    dict.set("settings.server.context", "服务器信息");
     dict.set("settings.server.station", "Station");
     dict.set("settings.server.session", "会话");
     dict.set("settings.server.session_authenticated", "已认证");
@@ -878,16 +878,6 @@ pub fn chinese_translations() -> TranslationDict {
         "settings.avatar.removed",
         "头像已移除；正在向其他设备同步该清除。",
     );
-    dict.set("settings.local_stores.title", "本地存储");
-    dict.set("settings.local_stores.badge", "状态");
-    dict.set("settings.local_stores.config_store", "配置存储");
-    dict.set("settings.local_stores.state_store", "状态存储");
-    dict.set("settings.local_stores.active", "运行中");
-    dict.set("settings.local_stores.config_size", "配置大小");
-    dict.set("settings.local_stores.approx_bytes", "约 {bytes} 字节");
-    dict.set("settings.local_stores.platform", "平台");
-    dict.set("settings.local_stores.platform_web", "Web（localStorage）");
-    dict.set("settings.local_stores.platform_native", "原生（文件系统）");
     dict.set("settings.storage.quota_title", "浏览器站点存储配额");
     dict.set("settings.storage.low_space", "空间不足");
     dict.set("settings.storage.origin_total", "站点总量");
@@ -900,15 +890,17 @@ pub fn chinese_translations() -> TranslationDict {
         "settings.storage.quota_guidance",
         "请在浏览器开始拒绝写入前检查本地数据。",
     );
-    dict.set("settings.storage.cache_title", "受保护的 E2EE 明文缓存");
-    dict.set("settings.storage.manual_only", "仅手动清理");
+    dict.set("settings.storage.cache_title", "此设备上的加密消息历史");
     dict.set("settings.storage.plaintext", "受保护的明文");
     dict.set("settings.storage.entries", "受保护的条目");
-    dict.set("settings.storage.eviction_disabled", "自动清理已禁用。");
-    dict.set("settings.storage.cache_warning", "MLS 棘轮推进后，缓存的明文可能是本地唯一可显示的副本。仅在接受受影响内容可能无法再在此设备打开时清理。MLS 接收状态会保留。");
+    dict.set("settings.storage.eviction_disabled", "清理后可能无法恢复");
+    dict.set(
+        "settings.storage.cache_warning",
+        "此设备可能保存着旧消息唯一可读的副本。清理缓存后，这些消息可能无法再在此设备上打开。",
+    );
     dict.set("settings.storage.empty", "此账号没有缓存受保护的明文。");
     dict.set("settings.storage.clear_realm", "清理 Realm 缓存");
-    dict.set("settings.storage.clear_all", "清理全部受保护的明文");
+    dict.set("settings.storage.clear_all", "清理全部历史缓存");
     dict.set("settings.storage.irreversible", "可能无法恢复");
     dict.set("settings.storage.clear_confirm", "清理受保护的明文");
     dict.set(
@@ -980,21 +972,9 @@ pub fn chinese_translations() -> TranslationDict {
         "settings.encryption.always_on",
         "加密 Realm 始终启用端到端加密。可在下方管理你的恢复密钥。",
     );
-    dict.set("settings.key_backup.title", "高级密钥备份诊断");
-    dict.set("settings.key_backup.badge", "开发者工具");
-    dict.set(
-        "settings.key_backup.body",
-        "上方的加密历史恢复会自动创建密钥备份信封。恢复备份 id 在创建备份时生成，不需要手工输入。",
-    );
-    dict.set(
-        "settings.key_backup.open_recovery_hint",
-        "调试某个具体备份信封时请打开「恢复」页面。",
-    );
+    dict.set("settings.key_backup.title", "恢复选项");
+    dict.set("settings.key_backup.body", "设置加密历史恢复后，系统会自动创建备份。你可以前往恢复设置管理恢复方式。");
     dict.set("settings.key_backup.open_recovery", "恢复与备份");
-    dict.set(
-        "settings.key_backup.contract",
-        "契约：ak.schema.key_backup.v1，位于 /_arkret/self/keys/backups/*。加密历史恢复的设置不需要它。",
-    );
     dict.set("settings.mimi.title", "MIMI 互操作检查");
     dict.set("settings.mimi.refresh_directory", "刷新目录");
     dict.set("settings.mimi.identifier_query", "标识符查询");
@@ -3764,7 +3744,7 @@ fn route_label_strings(dict: &mut TranslationDict) {
     dict.set("route.applets", "小程序");
 
     dict.set("route.settings.server", "账号与服务器");
-    dict.set("route.settings.storage", "数据与同步");
+    dict.set("route.settings.storage", "设备存储");
     dict.set("route.settings.encryption", "安全");
     dict.set("route.settings.mimi", "集成");
     dict.set("route.settings.privacy", "隐私与分享");

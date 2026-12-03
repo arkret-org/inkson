@@ -104,7 +104,7 @@
   height: 22px;
   padding: 0 7px;
   border: 1px solid currentColor;
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   font-size: var(--text-caption);
   font-weight: var(--weight-semibold);
   line-height: 1;
@@ -144,7 +144,6 @@
   width: 20px;
   height: 20px;
   padding: 0;
-  border-radius: 6px;
   box-shadow: none;
 }
 .security-state-badge--compact .security-state-badge-label {
@@ -165,8 +164,7 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.card-detail-title-row > .security-state-badge--compact,
-.discussion-title-row > .security-state-badge--compact {
+.card-detail-title-row > .security-state-badge--compact {
   margin-top: 2px;
 }
 

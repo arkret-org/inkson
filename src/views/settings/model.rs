@@ -14,10 +14,6 @@ use crate::notification_rules::DndSettings;
 
 /// One rendered cluster of the settings sidebar: its group label key and the
 /// sections that survived the search filter.
-///
-/// `SETTINGS_NAV_GROUPS` also carries a `*.hint` key per group, but no surface
-/// renders it. It is left in the taxonomy rather than carried here, so this
-/// struct describes what is actually drawn.
 pub(super) struct SettingsNavGroup {
     pub label_key: &'static str,
     pub sections: Vec<SettingsSection>,
@@ -33,7 +29,7 @@ pub(super) fn visible_nav_groups(query: &str) -> Vec<SettingsNavGroup> {
     SETTINGS_NAV_GROUPS
         .iter()
         .copied()
-        .filter_map(|(label_key, _hint_key, sections)| {
+        .filter_map(|(label_key, sections)| {
             let sections: Vec<SettingsSection> = sections
                 .iter()
                 .copied()

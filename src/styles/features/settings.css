@@ -647,6 +647,8 @@ label.avatar-upload-button .ui-icon {
   box-sizing: border-box;
   min-inline-size: 0;
   inline-size: 100%;
+  max-inline-size: 60rem;
+  justify-self: start;
 }
 .settings-notification-kinds {
   display: flex;
@@ -745,7 +747,7 @@ label.avatar-upload-button .ui-icon {
   .settings-nav-item.active { border-color: Highlight; }
 }
 
-.settings-content-column > .settings-about { gap: 0; }
+.settings-content-stack > .settings-about { gap: 0; }
 .settings-about > .settings-content-title { margin-block-end: 6px; }
 .settings-about-row {
   display: grid;

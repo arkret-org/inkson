@@ -261,7 +261,7 @@ fn key_backup_guidance_retains_its_recovery_link_across_default_closed_reopen_an
     assert_eq!(class(&app, "key-backup-open-recovery"), recovery);
     assert!(nodes(&app).iter().any(|id| matches!(
         app.tree().node(*id).unwrap().descriptor.view().props,
-        Props::Text(value) if value.content == context.tr("settings.key_backup.contract")
+        Props::Text(value) if value.content == context.tr("settings.key_backup.body")
     )));
     app.dispatch(recovery, Event::Activate).unwrap();
     app.flush().unwrap();

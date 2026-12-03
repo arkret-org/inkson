@@ -149,6 +149,7 @@ impl SettingsSection {
                 "settings.theme.system",
             ],
             Self::About => &[
+                "settings.section.server",
                 "settings.about.client_version",
                 "settings.about.spec_version",
                 "settings.about.release_date",
@@ -184,61 +185,41 @@ impl SettingsSection {
     }
 }
 
-// The MIMI interop surface remains available only by direct route.
-pub(super) const SETTINGS_ACCOUNT_GROUP: &[SettingsSection] =
-    &[SettingsSection::Account, SettingsSection::Server];
-pub(super) const SETTINGS_SECURITY_GROUP: &[SettingsSection] = &[
-    SettingsSection::Devices,
-    SettingsSection::Recovery,
-    SettingsSection::Encryption,
-    // Capability authority ("App authorizations") is a device-scoped
-    // security control, so it sits with devices/recovery.
-    SettingsSection::Capabilities,
-];
-pub(super) const SETTINGS_PRIVACY_GROUP: &[SettingsSection] = &[
-    SettingsSection::Privacy,
-    SettingsSection::Contacts,
-    // G3.Y3 blocklist is an actor-private disclosure control
-    // (spec governance/content-moderation.md §4).
-    SettingsSection::Blocklist,
-    // U4 invite_receive_policy is an actor-private disclosure control.
-    SettingsSection::InvitePolicy,
-    // Holder-private consent decisions (spec identity/consent-model.md §2).
-    SettingsSection::Consent,
-];
-pub(super) const SETTINGS_PREFERENCES_GROUP: &[SettingsSection] =
-    &[SettingsSection::Notifications, SettingsSection::Theme];
-pub(super) const SETTINGS_ADVANCED_GROUP: &[SettingsSection] = &[
-    SettingsSection::Storage,
-    SettingsSection::Developer,
-    SettingsSection::About,
-];
-/// `(group_label_key, group_hint_key, sections)`. Both text slots are i18n
-/// keys resolved through [`crate::i18n::tr`] at render time.
-pub(super) const SETTINGS_NAV_GROUPS: &[(&str, &str, &[SettingsSection])] = &[
+// Read-only server information lives under About. Its existing URL remains valid.
+pub(super) const SETTINGS_NAV_GROUPS: &[(&str, &[SettingsSection])] = &[
     (
-        "settings.group.account",
-        "settings.group.account.hint",
-        SETTINGS_ACCOUNT_GROUP,
-    ),
-    (
-        "settings.group.security",
-        "settings.group.security.hint",
-        SETTINGS_SECURITY_GROUP,
+        "settings.group.preferences",
+        &[
+            SettingsSection::Account,
+            SettingsSection::Theme,
+            SettingsSection::Notifications,
+        ],
     ),
     (
         "settings.group.privacy",
-        "settings.group.privacy.hint",
-        SETTINGS_PRIVACY_GROUP,
+        &[
+            SettingsSection::Privacy,
+            SettingsSection::Contacts,
+            SettingsSection::Blocklist,
+            SettingsSection::InvitePolicy,
+            SettingsSection::Consent,
+        ],
     ),
     (
-        "settings.group.preferences",
-        "settings.group.preferences.hint",
-        SETTINGS_PREFERENCES_GROUP,
+        "settings.group.security",
+        &[
+            SettingsSection::Devices,
+            SettingsSection::Recovery,
+            SettingsSection::Encryption,
+            SettingsSection::Capabilities,
+        ],
     ),
     (
         "settings.group.advanced",
-        "settings.group.advanced.hint",
-        SETTINGS_ADVANCED_GROUP,
+        &[
+            SettingsSection::Storage,
+            SettingsSection::Developer,
+            SettingsSection::About,
+        ],
     ),
 ];

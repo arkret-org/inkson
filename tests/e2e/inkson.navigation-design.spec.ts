@@ -48,7 +48,7 @@ test('Settings sections use the detail pane width and notification switches refl
       const css = getComputedStyle(el);
       const width = el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
       return Array.from(el.children).filter(child => child.getBoundingClientRect().height > 0)
-        .map(child => Math.abs(child.getBoundingClientRect().width - width));
+        .map(child => Math.abs(child.getBoundingClientRect().width - Math.min(width, 60 * parseFloat(getComputedStyle(document.documentElement).fontSize))));
     });
     expect(widths.length, href).toBeGreaterThan(0);
     for (const difference of widths) expect(difference, href).toBeLessThanOrEqual(1);
