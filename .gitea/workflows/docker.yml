@@ -146,7 +146,7 @@ jobs:
         with:
           repository: ${{ gitea.repository_owner }}/arkret-rust-sdk
           path: arkret-rust-sdk
-          ref: c87b3f22ed6cd3058640be0ed41eddea980d1b04
+          ref: 638a5f540d418df162cd8233a7c83917f928d3d6
           token: ${{ secrets.CI_REPO_TOKEN }}
 
       - name: Check out garth
@@ -154,7 +154,7 @@ jobs:
         with:
           repository: ${{ gitea.repository_owner }}/garth
           path: garth
-          ref: f2c2409731fe25529372c10223e850e68b57a127
+          ref: 6c773e15fb01acf2da6f09056ba8bb6ee36a18e1
           token: ${{ secrets.CI_REPO_TOKEN }}
 
       - name: Check out chime
@@ -171,7 +171,7 @@ jobs:
           repository: ${{ gitea.repository_owner }}/arkret-spec
           path: arkret-spec
           token: ${{ secrets.CI_REPO_TOKEN }}
-          ref: 729fce1ed59599dadda368fa4ed752c590fc0f23
+          ref: 1ba95ff3a73e2d0715daf39ec8d737b9145589bf
 
       - name: Checkout Glory and Sapid
         working-directory: inkson
