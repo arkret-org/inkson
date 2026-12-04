@@ -554,6 +554,9 @@ mod tests {
 
     #[test]
     fn bound_server_projection_discards_foreign_device_or_account_checkpoint() {
+        let _secure = crate::secure_key_store::DefaultSecureKeyStoreTestGuard::replace(
+            std::sync::Arc::new(crate::secure_key_store::MemorySecureKeyStore::new()),
+        );
         for mismatch in ["device", "account"] {
             let (mut store, handoff, mut checkpoint) =
                 bound_continuation_fixture(PendingPrincipalRegistrationStage::Accepted);

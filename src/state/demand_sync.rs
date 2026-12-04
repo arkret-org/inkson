@@ -1618,6 +1618,9 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn notification_inbox_delete_recovers_two_devices_and_cold_restart_without_changing_read() {
+        let _secure = crate::secure_key_store::DefaultSecureKeyStoreTestGuard::replace(
+            std::sync::Arc::new(crate::secure_key_store::MemorySecureKeyStore::new()),
+        );
         let (authority, id, key) = inbox_fixture();
         let archive = inbox_event(&authority, &key, 1, false);
         let deletion = inbox_event(&authority, &key, 2, true);
@@ -1698,6 +1701,9 @@ mod tests {
     }
     #[test]
     fn notification_inbox_baseline_absence_only_clears_on_completion() {
+        let _secure = crate::secure_key_store::DefaultSecureKeyStoreTestGuard::replace(
+            std::sync::Arc::new(crate::secure_key_store::MemorySecureKeyStore::new()),
+        );
         let (authority, id, key) = inbox_fixture();
         let mut device = inbox_store();
         device.set_notification_read(id.clone(), true);
