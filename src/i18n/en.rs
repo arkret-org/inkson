@@ -4983,7 +4983,7 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("agent_runtime.approving", "Approving agent runtime…");
     dict.set(
         "agent_runtime.approved_current",
-        "Runtime key approved ({id}). The agent's recovery backup is up to date.",
+        "Runtime key approved ({id}).",
     );
     dict.set(
         "agent_runtime.err_approval_failed",

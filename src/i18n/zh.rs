@@ -4215,7 +4215,7 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("agent_runtime.approving", "正在批准代理运行时…");
     dict.set(
         "agent_runtime.approved_current",
-        "运行时密钥已批准({id})。代理的恢复备份已是最新。",
+        "运行时密钥已批准（{id}）。",
     );
     dict.set(
         "agent_runtime.err_approval_failed",
