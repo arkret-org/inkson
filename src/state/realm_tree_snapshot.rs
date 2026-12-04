@@ -81,6 +81,14 @@ impl LocalStateStore {
         &mut self,
         view: crate::current_projection::RealmCurrentView,
     ) -> anyhow::Result<()> {
+        self.install_product_view_with_read_grants(view, None)
+    }
+
+    pub(crate) fn install_product_view_with_read_grants(
+        &mut self,
+        view: crate::current_projection::RealmCurrentView,
+        read_grants: Option<Arc<current_index::search::MemberReadGrantCut>>,
+    ) -> anyhow::Result<()> {
         self.ensure_cached_loaded();
         let account_key = self.cached_account_key.clone();
         let required_ready = view.ready();
@@ -136,6 +144,7 @@ impl LocalStateStore {
         }
         *self.current_view.lock().unwrap_or_else(|p| p.into_inner()) =
             Some(super::CurrentProductView {
+                read_grants,
                 account_key,
                 generation: self.current_generation(),
                 view,
@@ -267,6 +276,24 @@ impl LocalStateStore {
             .map(|view| view.generation)
     }
 
+    pub(crate) fn member_read_grants(
+        &self,
+        account: &arkret_wire::AccountId,
+        realm: &str,
+    ) -> Option<Arc<current_index::search::MemberReadGrantCut>> {
+        let generation = self.current_product_cut_generation(realm)?;
+        if self.active_authority().as_ref() != Some(account) {
+            return None;
+        }
+        let current = self.current_view.lock().unwrap_or_else(|p| p.into_inner());
+        let view = current.as_ref()?;
+        (view.generation == generation
+            && view.view.realm_id == realm
+            && view.account_key == self.cached_account_key)
+            .then(|| view.read_grants.clone())
+            .flatten()
+    }
+
     /// The installed product view of the active account, if any.
     pub(crate) fn current_product_view(
         &self,
@@ -366,6 +393,7 @@ impl LocalStateStore {
         });
 
         *guard = Some(super::CurrentProductView {
+            read_grants: None,
             account_key: self.cached_account_key.clone(),
             generation: self.current_generation(),
             required_ready: true,

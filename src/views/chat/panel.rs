@@ -82,7 +82,10 @@ pub(super) fn target(
             )
         }
     });
-    let visible = scope.bond(move || {
+    let display_clock = scope.cage(0u64);
+    let projected = scope.bond(move || {
+        let _ = display_clock.get();
+        let _ = visible_context.state_revision.get();
         let private = private.get();
         let projections = private.current.clone().unwrap_or_default();
         let strand = controller.selected_channel.get();
@@ -102,6 +105,15 @@ pub(super) fn target(
             &projections,
             private.current.is_ok(),
         );
+        let deadline = visible_context.state_store.read(|store| {
+            timeline_projection::project_member_rows(
+                store,
+                &visible_authority,
+                &visible_props.selected_realm_id,
+                &mut rows,
+                chrono::Utc::now(),
+            )
+        });
         if let Some(root) = thread_target.get() {
             let snapshot = visible_context.snapshot();
             rows.retain(|row| {
@@ -117,7 +129,23 @@ pub(super) fn target(
                     || row.reply_to.as_deref() == Some(root.as_str())
             });
         }
-        rows
+        (rows, deadline)
+    });
+    let visible = scope.bond(move || projected.get().0);
+    let _expiry = crate::presentation::widgets::resource(scope, move || {
+        let deadline = projected.get().1;
+        async move {
+            if let Some(deadline) = deadline {
+                while let Ok(remaining) = (deadline - chrono::Utc::now()).to_std() {
+                    crate::runtime_helpers::sleep_for(
+                        remaining.min(std::time::Duration::from_secs(60)),
+                    )
+                    .await;
+                }
+                display_clock.revise(|tick| *tick = tick.wrapping_add(1));
+            }
+            Ok(())
+        }
     });
     let send_realm = props.selected_realm_id.clone();
     let send_scope = scope.bond(move || {

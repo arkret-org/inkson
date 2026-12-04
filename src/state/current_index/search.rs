@@ -97,16 +97,49 @@ pub(crate) struct SearchPage {
     pub recheck_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
-struct SearchGrantCut {
+#[derive(Debug)]
+pub(crate) struct MemberReadGrantCut {
     grants: BTreeMap<arkret_wire::GrantId, arkret_sdk::CapabilityGrant>,
     root: Option<arkret_wire::RealmAuthorityRootValue>,
 }
 
-impl SearchGrantCut {
+impl MemberReadGrantCut {
+    pub(crate) fn has_sensitive_rules(&self) -> bool {
+        self.grants.values().any(|grant| {
+            grant
+                .constraints
+                .iter()
+                .any(|rule| !rule.sensitive_fields.is_empty())
+        })
+    }
+
     fn fields(
         &self,
         actor: &arkret_wire::ActorId,
         full: &CommittedEventFullView,
+        now: chrono::DateTime<chrono::Utc>,
+        recheck_at: &mut Option<chrono::DateTime<chrono::Utc>>,
+    ) -> anyhow::Result<arkret_policy::grant_evaluation::SensitiveReadFields> {
+        use arkret_wire::{ResourceSelectorKind, WireResourceSelector};
+        let realm = &full.event.realm_id;
+        let mut message = WireResourceSelector::realm(realm.clone());
+        message.kind = ResourceSelectorKind::Message;
+        message.message_id = target(full)?;
+        let mut event = WireResourceSelector::realm(realm.clone());
+        event.kind = ResourceSelectorKind::Event;
+        event.event_id = Some(full.event.event_id.clone());
+        let mut targets = vec![event, message];
+        if let Some(strand) = full.event.payload.get("strand_id").and_then(Value::as_str) {
+            targets.push(WireResourceSelector::strand(realm.clone(), strand.parse()?));
+        }
+        self.fields_for_targets(actor, realm, targets, now, recheck_at)
+    }
+
+    pub(crate) fn fields_for_targets(
+        &self,
+        actor: &arkret_wire::ActorId,
+        realm: &arkret_wire::RealmId,
+        targets: Vec<arkret_wire::WireResourceSelector>,
         now: chrono::DateTime<chrono::Utc>,
         recheck_at: &mut Option<chrono::DateTime<chrono::Utc>>,
     ) -> anyhow::Result<arkret_policy::grant_evaluation::SensitiveReadFields> {
@@ -115,16 +148,11 @@ impl SearchGrantCut {
         use arkret_policy::grant_evaluation::{
             AuthorizationOperation, OperationFacts, SensitiveReadFields,
         };
-        use arkret_wire::{CapabilityActionId, ResourceSelectorKind, WireResourceSelector};
+        use arkret_wire::CapabilityActionId;
         let mut fields = SensitiveReadFields::default();
-        if !self
-            .grants
-            .values()
-            .any(|g| g.constraints.iter().any(|c| !c.sensitive_fields.is_empty()))
-        {
+        if !self.has_sensitive_rules() {
             return Ok(fields);
         }
-        let realm = &full.event.realm_id;
         let root = self
             .root
             .as_ref()
@@ -142,16 +170,6 @@ impl SearchGrantCut {
             {
                 *recheck_at = Some(recheck_at.map_or(at, |previous| previous.min(at)));
             }
-        }
-        let mut message = WireResourceSelector::realm(realm.clone());
-        message.kind = ResourceSelectorKind::Message;
-        message.message_id = target(full)?;
-        let mut event = WireResourceSelector::realm(realm.clone());
-        event.kind = ResourceSelectorKind::Event;
-        event.event_id = Some(full.event.event_id.clone());
-        let mut targets = vec![event, message];
-        if let Some(strand) = full.event.payload.get("strand_id").and_then(Value::as_str) {
-            targets.push(WireResourceSelector::strand(realm.clone(), strand.parse()?));
         }
         let facts = OperationFacts::default();
         for target in targets {
@@ -619,11 +637,11 @@ impl CurrentIndex {
         })
     }
 
-    async fn search_grant_cut(
+    pub(crate) async fn search_grant_cut(
         &self,
         realm: &arkret_wire::RealmId,
         generation: u64,
-    ) -> anyhow::Result<SearchGrantCut> {
+    ) -> anyhow::Result<MemberReadGrantCut> {
         let progress = self.progress_at(realm.as_str(), generation).await?;
         let cut = progress
             .signed_snapshot
@@ -645,6 +663,9 @@ impl CurrentIndex {
             else {
                 anyhow::bail!("search grant coverage is incomplete");
             };
+            if arkret_models_collaboration::governance::grant_constraint::has_retired_session_constraint(&value) {
+                continue;
+            }
             let grant: arkret_sdk::CapabilityGrant = serde_json::from_value(value)?;
             anyhow::ensure!(
                 grant.id == id && grant.realm_id.as_ref() == Some(realm),
@@ -664,7 +685,7 @@ impl CurrentIndex {
             .map(|CurrentState::Value { value, .. }| serde_json::from_value(value))
             .transpose()?
         };
-        Ok(SearchGrantCut { grants, root })
+        Ok(MemberReadGrantCut { grants, root })
     }
 
     async fn search_revision_is_current(

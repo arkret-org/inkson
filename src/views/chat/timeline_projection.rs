@@ -7,6 +7,116 @@ pub(super) struct TimelineProjectionBasis {
     historical_content_revision: u64,
 }
 
+/// Project the member's display copy after decryption and revision folding.
+pub(super) fn project_member_rows(
+    store: &LocalStateStore,
+    account: &arkret_sdk::AccountId,
+    realm: &str,
+    rows: &mut Vec<ChatMessage>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<chrono::DateTime<chrono::Utc>> {
+    let Some(cut) = store.member_read_grants(account, realm) else {
+        rows.clear();
+        return None;
+    };
+    if !cut.has_sensitive_rules() {
+        return None;
+    }
+    let actor = arkret_sdk::ActorId::account(account.clone());
+    let mut deadline = None;
+    rows.retain_mut(|row| {
+        if row.realm_id != realm {
+            return false;
+        }
+        let Ok(realm_id) = arkret_sdk::RealmId::new(realm) else {
+            return false;
+        };
+        let Some(message) = row
+            .protocol_message_id
+            .as_deref()
+            .and_then(|id| arkret_sdk::MessageId::new(id).ok())
+        else {
+            return false;
+        };
+        let Ok(strand) = arkret_sdk::StrandId::new(row.strand_id.as_str()) else {
+            return false;
+        };
+        let mut targets = vec![arkret_wire::WireResourceSelector::strand(
+            realm_id.clone(),
+            strand,
+        )];
+        let mut target = arkret_wire::WireResourceSelector::realm(realm_id.clone());
+        target.kind = arkret_wire::ResourceSelectorKind::Message;
+        target.message_id = Some(message.clone());
+        targets.push(target);
+        let mut events = vec![message.event_id()];
+        if let Some(source) = &row.revision_source {
+            let Ok(id) = arkret_sdk::EventId::from_event_digest(source) else {
+                return false;
+            };
+            events.push(id);
+        }
+        if let Some(original) = &row.protocol_content {
+            events.push(original.source.clone());
+        }
+        for id in events {
+            let mut target = arkret_wire::WireResourceSelector::realm(realm_id.clone());
+            target.kind = arkret_wire::ResourceSelectorKind::Event;
+            target.event_id = Some(id);
+            targets.push(target);
+        }
+        let Ok(fields) = cut.fields_for_targets(&actor, &realm_id, targets, now, &mut deadline)
+        else {
+            return false;
+        };
+        // The folded history retains plaintext but lacks per-version source IDs.
+        row.revisions.clear();
+        if fields.is_empty() {
+            return true;
+        }
+        // Polls and rich attachments have separate display assets. Suppress
+        // their row unless the protected display is provably a text block.
+        if row.protocol_content.as_ref().is_none_or(|source| {
+            source.content.kind.as_str() != "ak.content.text" || !source.content.parts.is_empty()
+        }) {
+            return false;
+        }
+        if !fields.paths().all(|path| {
+            matches!(
+                path,
+                "content"
+                    | "content.body"
+                    | "body"
+                    | "encrypted_content"
+                    | "new_content"
+                    | "new_content.body"
+            )
+        }) {
+            return false;
+        }
+        let mut body = Value::String(std::mem::take(&mut row.body));
+        let keep = [
+            "body",
+            "content.body",
+            "new_content.body",
+            "encrypted_content",
+        ]
+        .into_iter()
+        .all(|path| fields.project(path, &mut body));
+        row.body = if keep {
+            body.as_str().unwrap_or_default().to_owned()
+        } else {
+            String::new()
+        };
+        row.protocol_content = None;
+        row.content_format = None;
+        row.mentions.clear();
+        row.error = None;
+        true
+    });
+    deadline
+}
+
 #[cfg(test)]
 thread_local! {
     pub(super) static WEAVE_HEAD_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -195,4 +305,74 @@ pub(super) fn interleave_private_timeline_rows(
         }
     }
     merged
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn search_and_timeline_use_the_same_signed_plaintext_grant_inventory() {
+    use crate::state::current_index::search::tests::{authorized_store, install_search_field_rule};
+    for handling in ["redact", "hash", "omit"] {
+        let (_directory, mut store, account, original) = authorized_store().await;
+        install_search_field_rule(&mut store, handling).await;
+        let realm = &original.event.realm_id;
+        let index = crate::state::CurrentIndex::open(
+            &account.authority,
+            store.current_generation(),
+            store.current_index_location(),
+        )
+        .await
+        .unwrap();
+        let cut = index.read_realm_cut(realm.as_str()).await.unwrap();
+        let grants = index.search_grant_cut(realm, cut.generation).await.unwrap();
+        let view = crate::current_projection::RealmCurrentView::new(
+            realm.as_str(),
+            cut.entries.clone(),
+            cut.complete,
+        )
+        .unwrap();
+        drop(cut);
+        store
+            .install_product_view_with_read_grants(view, Some(std::sync::Arc::new(grants)))
+            .unwrap();
+        let mut rows = chat_messages_from_search_originals(
+            std::slice::from_ref(&original),
+            &store,
+            &account.authority,
+            &account.device_id,
+        );
+        assert_eq!(rows.len(), 1);
+        let cleartext = rows[0].body.clone();
+        assert!(!cleartext.is_empty());
+        rows[0].revisions.push(cleartext);
+        project_member_rows(
+            &store,
+            &account.authority,
+            realm.as_str(),
+            &mut rows,
+            chrono::Utc::now(),
+        );
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0].body,
+            if handling == "redact" {
+                "[redacted]"
+            } else {
+                ""
+            }
+        );
+        assert!(
+            rows[0].revisions.is_empty()
+                && rows[0].protocol_content.is_none()
+                && rows[0].mentions.is_empty()
+        );
+        store.set_current_reset_required(true);
+        project_member_rows(
+            &store,
+            &account.authority,
+            realm.as_str(),
+            &mut rows,
+            chrono::Utc::now(),
+        );
+        assert!(rows.is_empty());
+    }
 }
