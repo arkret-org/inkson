@@ -74,9 +74,7 @@ impl LocalStateStore {
         })
     }
 
-    /// Install the selected Realm's product view read from the durable
-    /// current index. The rows stay in memory; only the profile title and
-    /// summary are copied into the stored Realm projection.
+    #[cfg(test)]
     pub(crate) fn install_current_product_view(
         &mut self,
         view: crate::current_projection::RealmCurrentView,
@@ -84,6 +82,9 @@ impl LocalStateStore {
         self.install_product_view_with_read_grants(view, None)
     }
 
+    /// Install the selected Realm's product view read from the durable
+    /// current index. The rows stay in memory; only the profile title and
+    /// summary are copied into the stored Realm projection.
     pub(crate) fn install_product_view_with_read_grants(
         &mut self,
         view: crate::current_projection::RealmCurrentView,
