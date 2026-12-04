@@ -4,11 +4,55 @@ use arkret_event_draft::EventPayloadExt as _;
 use arkret_sdk::MlsWelcomeRecipientEndpoint;
 use garth::mls::content_roots::ContentRootVault;
 
-pub(super) async fn publish_empty_delivery(
+fn pending_prefix(
+    active: &crate::secure_key_store::ActiveDeviceSeedScope,
+) -> anyhow::Result<String> {
+    let hash = arkret_sdk::canonical::canonical_sha256(&(&active.authority, &active.device_id))?;
+    Ok(format!("agent-custody-pending/v1/{hash}/"))
+}
+
+pub(super) async fn remember(approval: &arkret_sdk::Event) -> anyhow::Result<()> {
+    let active =
+        crate::secure_key_store::active_device_seed_scope().context("missing approval device")?;
+    let key = format!("{}{}", pending_prefix(&active)?, approval.event_id);
+    let secure = crate::secure_key_store::default_secure_key_store("inkson");
+    secure
+        .store_secret_bytes_durable(&key, &serde_json::to_vec(approval)?)
+        .await?;
+    Ok(())
+}
+
+pub(super) fn pending_keys() -> anyhow::Result<Vec<String>> {
+    let Some(active) = crate::secure_key_store::active_device_seed_scope() else {
+        return Ok(vec![]);
+    };
+    let secure = crate::secure_key_store::default_secure_key_store("inkson");
+    Ok(secure.list_secret_keys(Some(&pending_prefix(&active)?))?)
+}
+
+pub(super) async fn resume(
+    http: &arkret_sdk::http_client::Client,
+    state: &crate::runtime::input::StateStoreHandle,
+    keys: Vec<String>,
+) -> anyhow::Result<()> {
+    let secure = crate::secure_key_store::default_secure_key_store("inkson");
+    for key in keys {
+        let Some(bytes) = secure.read_secret_bytes_durable(&key).await? else {
+            continue;
+        };
+        let approval = serde_json::from_slice(bytes.as_slice())?;
+        if publish_empty_delivery(http, state, &approval).await? {
+            secure.delete_secret_durable(&key).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn publish_empty_delivery(
     http: &arkret_sdk::http_client::Client,
     state: &crate::runtime::input::StateStoreHandle,
     approval: &arkret_sdk::Event,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
     let agent = approval
         .actor_id
         .as_account_id()
@@ -29,28 +73,24 @@ pub(super) async fn publish_empty_delivery(
     };
     let vault = ContentRootVault::new(secure.as_ref(), &actor, &endpoint);
     // Pair activation can precede the Station's asynchronous inventory freeze.
-    let mut schedule = arkret_retry::RetrySchedule::arkret_default();
-    let pages = loop {
-        if let Some(pages) = garth::own_station_results::read_agent_custody_coverage(
-            &source,
-            agent,
-            realm,
-            authorization,
-            async |full| {
-                crate::mls::history_exchange::verify_recovered_original(&source, state, full)
-                    .await
-                    .map_err(|error| garth::Error::Protocol(error.to_string()))?;
-                source.check_session()?;
-                vault.retain_recovery_original(full).await?;
-                source.check_session()?;
-                Ok::<(), garth::Error>(())
-            },
-        )
-        .await?
-        {
-            break pages;
-        }
-        crate::runtime_helpers::sleep_for(schedule.next_delay_with_hint(None)).await;
+    let Some(pages) = garth::own_station_results::read_agent_custody_coverage(
+        &source,
+        agent,
+        realm,
+        authorization,
+        async |full| {
+            crate::mls::history_exchange::verify_recovered_original(&source, state, full)
+                .await
+                .map_err(|error| garth::Error::Protocol(error.to_string()))?;
+            source.check_session()?;
+            vault.retain_recovery_original(full).await?;
+            source.check_session()?;
+            Ok::<(), garth::Error>(())
+        },
+    )
+    .await?
+    else {
+        return Ok(false);
     };
     for entry in pages.iter().flat_map(|page| &page.entries) {
         for reference in &entry.blob_refs {
@@ -66,7 +106,7 @@ pub(super) async fn publish_empty_delivery(
     let prep = http.self_mls_content_recovery(authorization).await?;
     source.check_session()?;
     if prep.agent_delivery.is_some() {
-        return Ok(());
+        return Ok(true);
     }
     let (_, inventory) =
         garth::own_station_results::read_prepared_recovery_inventory(&source, &prep).await?;
@@ -85,7 +125,7 @@ pub(super) async fn publish_empty_delivery(
                     .any(|entry| !entry.root_refs.is_empty() || !entry.blob_refs.is_empty())
         })
     {
-        return Ok(());
+        return Ok(true);
     }
     let catalog = http
         .list_key_backups(&arkret_sdk::KeyBackupsListQuery {
@@ -97,7 +137,7 @@ pub(super) async fn publish_empty_delivery(
     source.check_session()?;
     if catalog.active_series.account_id != *agent || !catalog.backups.is_empty() || catalog.has_more
     {
-        return Ok(());
+        return Ok(true);
     }
     let recipient = approval
         .as_agent_key_authorize()?
@@ -140,5 +180,5 @@ pub(super) async fn publish_empty_delivery(
         .with_authority(source.session()?.account_id().clone())
         .submit_sdk_event(&operation)
         .await?;
-    Ok(())
+    Ok(false) // Remove the local operation after GET exposes the accepted delivery.
 }

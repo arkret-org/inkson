@@ -307,6 +307,11 @@ impl ApprovalController {
                                             pair_request
                                         };
                                         let mut outcome = submitter.agent_key_pair(&pair_request).await.context("submit Agent runtime approval")?;
+                                        let original = &pair_request.authorize_event.event;
+                                        use arkret_event_draft::EventPayloadExt as _;
+                                        if !original.as_agent_key_authorize()?.supersedes.is_empty() {
+                                            custody::remember(original).await?;
+                                        }
                                         for _ in 0..30 {
                                             if owner.upgrade().is_none()||!fence_context.session_matches(generation,&active){anyhow::bail!("approval owner retired")}
                                             if matches!(outcome.activation_state, arkret_sdk::AgentKeyPairActivationState::Active) {
@@ -340,18 +345,6 @@ impl ApprovalController {
                                             anyhow::bail!(
                                                 "agent key pairing authorization commit could not be verified"
                                             );
-                                        }
-                                        let original = &pair_request.authorize_event.event;
-                                        use arkret_event_draft::EventPayloadExt as _;
-                                        if !original.as_agent_key_authorize()?.supersedes.is_empty() {
-                                            let approval = original.clone();
-                                            let http = submitter.http().clone();
-                                            let store = fence_context.state_store.handle();
-                                            let _ = fence_context.spawn(async move {
-                                                if let Err(error) = custody::publish_empty_delivery(&http, &store, &approval).await {
-                                                    tracing::debug!(error = %error, "Agent custody verification pending");
-                                                }
-                                            });
                                         }
                                         Ok::<_, anyhow::Error>(outcome)
                                     }
@@ -415,6 +408,8 @@ pub fn agent_runtime_approval_prompt(
     let owner = scope.downgrade();
     let _ = scope.owner().spawn(async move {
         let mut last_generation = poll.context.session_generation.get();
+        let custody_busy = Rc::new(std::cell::Cell::new(false));
+        let mut next_custody = 0;
         let mut next_fallback = 0;
         let mut empty_polls = 0u32;
         loop {
@@ -433,10 +428,31 @@ pub fn agent_runtime_approval_prompt(
             if let Some(request) = poll.pending.get() {
                 let closed = request.notification_id.as_ref().is_some_and(|id|
                     !notifications.iter().any(|notice| &notice.notification_id == id));
-                if closed || approval_has_expired(&request) { poll.dismiss(); }
+                if !poll.approving.get() && (closed || approval_has_expired(&request)) { poll.dismiss(); }
             }
             let active = poll.context.active_account.get();
             let token = poll.context.token.get();
+            let now = crate::clock::now_unix_ms();
+            if now >= next_custody && !custody_busy.get() {
+                next_custody = now.saturating_add(APPROVAL_FALLBACK_POLL_INTERVAL.as_millis() as u64);
+                if let Some(account) = active.as_ref().filter(|_| !token.trim().is_empty())
+                    && let Ok(keys) = custody::pending_keys() && !keys.is_empty() {
+                    let busy = custody_busy.clone();
+                    let url = account.server_url.to_string();
+                    let store = poll.context.state_store.handle();
+                    let token = token.clone();
+                    busy.set(true);
+                    if poll.context.spawn(async move {
+                        let result = with_authed_sdk_client(&url, token, move |http| async move {
+                            custody::resume(&http, &store, keys).await
+                        }).await;
+                        if let Err(error) = result {
+                            tracing::warn!(error = %error.display_diagnostic(), "Agent custody delivery pending");
+                        }
+                        busy.set(false);
+                    }).is_err() { custody_busy.set(false); }
+                }
+            }
             if let Some(account) = active.as_ref().filter(|_| !token.trim().is_empty())
                 && poll.pending.get().is_none() && poll.reviewing.get().is_none() && notifications.is_empty()
                 && crate::clock::now_unix_ms() >= next_fallback && fallback_poll_environment_ready()
