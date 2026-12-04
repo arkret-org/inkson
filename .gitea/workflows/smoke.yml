@@ -52,7 +52,7 @@ jobs:
           repository: ${{ gitea.repository_owner }}/arkret-spec
           path: arkret-spec
           token: ${{ secrets.CI_REPO_TOKEN }}
-          ref: 1ba95ff3a73e2d0715daf39ec8d737b9145589bf
+          ref: 8dece132addd59534ad4c3655595c730fba7cea0
 
       - name: Checkout Glory and Sapid
         shell: bash
@@ -137,7 +137,7 @@ jobs:
           repository: ${{ gitea.repository_owner }}/arkret-spec
           path: arkret-spec
           token: ${{ secrets.CI_REPO_TOKEN }}
-          ref: 1ba95ff3a73e2d0715daf39ec8d737b9145589bf
+          ref: 8dece132addd59534ad4c3655595c730fba7cea0
 
       - name: Checkout Glory and Sapid
         shell: bash
@@ -244,7 +244,7 @@ jobs:
           repository: ${{ gitea.repository_owner }}/arkret-spec
           path: arkret-spec
           token: ${{ secrets.CI_REPO_TOKEN }}
-          ref: 1ba95ff3a73e2d0715daf39ec8d737b9145589bf
+          ref: 8dece132addd59534ad4c3655595c730fba7cea0
 
       - name: Checkout Glory and Sapid
         shell: bash

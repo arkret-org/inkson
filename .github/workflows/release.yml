@@ -62,7 +62,7 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/arkret-spec
           path: arkret-org/arkret-spec
-          ref: 1ba95ff3a73e2d0715daf39ec8d737b9145589bf
+          ref: 8dece132addd59534ad4c3655595c730fba7cea0
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - name: Checkout garth
         uses: actions/checkout@v7
