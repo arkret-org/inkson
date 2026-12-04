@@ -372,6 +372,8 @@ pub(super) async fn subscription<F: Fn() -> bool>(
         }
         client.check_session()?;
         let terminal = frame.is_terminal();
+        #[cfg(feature = "spec-conformance")]
+        ctx.websocket_rail.record_applied_event_control(&frame);
         if let Some(cursor) = frame.cursor {
             resume.cursor = Some(cursor);
         }

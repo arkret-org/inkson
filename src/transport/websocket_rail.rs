@@ -310,12 +310,6 @@ impl SharedConnection {
         }
         Ok(())
     }
-    /// Observe the active consumer's queue without removing any frames.
-    #[cfg(feature = "spec-conformance")]
-    pub fn buffered_channel_frames(&self, id: &str) -> Option<usize> {
-        self.with(|q| q.channels.get(id).map(|channel| channel.frames.len()))
-    }
-
     fn pop(&self, id: &str) -> garth::Result<Option<WebSocketServerFrame>> {
         self.with(|q| {
             let c = q
@@ -422,11 +416,35 @@ pub struct WebSocketRail {
 struct RailState {
     connection: Option<SharedConnection>,
     selector: Option<WebSocketTransportSelector>,
+    #[cfg(feature = "spec-conformance")]
+    applied_checkpoint: Option<String>,
+    #[cfg(feature = "spec-conformance")]
+    applied_heartbeats: u64,
 }
 impl WebSocketRail {
     fn with<R>(&self, f: impl FnOnce(&mut RailState) -> R) -> R {
         f(&mut self.inner.lock().unwrap_or_else(|p| p.into_inner()))
     }
+    /// Native observers can correlate wire controls with completed follower processing.
+    #[cfg(feature = "spec-conformance")]
+    pub fn applied_event_controls(&self) -> (Option<String>, u64) {
+        self.with(|s| (s.applied_checkpoint.clone(), s.applied_heartbeats))
+    }
+
+    #[cfg(feature = "spec-conformance")]
+    pub(crate) fn record_applied_event_control(
+        &self,
+        frame: &arkret_models_collaboration::sync_frames::committed_event_subscribe::CommittedEventSubscribeFrame,
+    ) {
+        use arkret_models_collaboration::sync_frames::committed_event_subscribe::CommittedEventSubscribeFrameKind as Kind;
+
+        self.with(|s| match frame.kind {
+            Kind::Checkpoint => s.applied_checkpoint.clone_from(&frame.cursor),
+            Kind::Heartbeat => s.applied_heartbeats += 1,
+            _ => {}
+        });
+    }
+
     pub fn set_selector(&self, selector: WebSocketTransportSelector) {
         self.with(|s| s.selector = Some(selector));
     }
