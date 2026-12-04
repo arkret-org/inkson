@@ -667,7 +667,9 @@ async fn drain_from_snapshot<F: Fn() -> bool>(
     client.check_session()?;
     if is_active() {
         *current = replica;
-        let history_keys = projector.state_store.read(|store| store.historical_content_rosters.clone());
+        let history_keys = projector
+            .state_store
+            .read(|store| store.historical_content_rosters.clone());
         let previous_revision = history_keys.content_key_revision();
         if let Err(error) = crate::runtime_helpers::boxed_future(|| {
             crate::mls::history_exchange::reconcile(client, &projector.state_store, realm, snapshot)
