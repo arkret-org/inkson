@@ -431,7 +431,9 @@ pub(super) fn delete_sidebar_contact(
                     .collect();
                 state_store.write(|store| store.replace_accepted_human_contacts(&next_rows));
                 direct_contact_rows.revise(|current| *current = next_rows);
-                context.contact_refresh.revise(|revision| *revision = revision.wrapping_add(1));
+                context
+                    .contact_refresh
+                    .revise(|revision| *revision = revision.wrapping_add(1));
                 direct_contacts_loaded.revise(|current| *current = true);
                 crate::components::feedback::toast_success(
                     "feedback.contact_deleted",
