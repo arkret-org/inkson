@@ -373,21 +373,7 @@ async fn current_authority(
     http: &arkret_sdk::http_client::Client,
     realm: &arkret_sdk::RealmId,
 ) -> anyhow::Result<arkret_sdk::RealmAuthorityBundle> {
-    let mut nonce = [0_u8; 32];
-    getrandom::fill(&mut nonce).map_err(|error| anyhow::anyhow!("authority nonce: {error}"))?;
-    let request = arkret_sdk::RealmAuthorityBundleRequestBody {
-        realm_id: realm.clone(),
-        nonce: arkret_sdk::Base64UrlString::new(arkret_sdk::base64url_encode(nonce))
-            .map_err(|error| anyhow::anyhow!(error))?,
-    };
-    let bundle = garth::AuthorityClient::new(http.clone())
-        .resolve_authority(&request)
-        .await?;
-    let keys = garth::fetch_historical_station_key_directory(http, &bundle, None, None).await?;
-    let freshness =
-        arkret_identity::RealmAuthorityFreshness::new(chrono::Utc::now(), request.nonce);
-    arkret_identity::verify_realm_authority_bundle(&bundle, &freshness, &keys)?;
-    Ok(bundle)
+    crate::transport::own_station_results::current_realm_authority(http, realm).await
 }
 
 async fn retain_accepted_grant_locator(

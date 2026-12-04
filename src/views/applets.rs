@@ -1,3 +1,4 @@
+mod audit;
 mod configuration;
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -331,7 +332,6 @@ enum AppletInstallFeedback {
     InvalidManifest,
     PreviewAccountUnavailable,
     InvalidRealm(String),
-    AuthorityUnavailable,
     Previewing,
     InvalidScope(String),
     MissingPackageDigest,
@@ -353,7 +353,7 @@ enum AppletInstallFeedback {
     InstallFailed(std::sync::Arc<crate::transport::auth::ApiCallError>),
     RevokeAccountUnavailable,
     Revoking,
-    Revoked(usize),
+    RevokePrepared,
     RevokeFailed(std::sync::Arc<crate::transport::auth::ApiCallError>),
 }
 
@@ -369,7 +369,6 @@ impl AppletInstallFeedback {
                 "applets.feedback.invalid_realm",
                 &[("error", error.clone())],
             ),
-            AuthorityUnavailable => tr("applets.feedback.authority_unavailable"),
             Previewing => tr("applets.feedback.previewing"),
             // Existing local validation diagnostics remain literal parameters.
             InvalidScope(error) => error.clone(),
@@ -417,7 +416,7 @@ impl AppletInstallFeedback {
             ),
             RevokeAccountUnavailable => tr("applets.feedback.revoke_account_unavailable"),
             Revoking => tr("applets.feedback.revoking"),
-            Revoked(count) => tr_args("applets.feedback.revoked", &[("count", count.to_string())]),
+            RevokePrepared => tr("applets.audit.review_revoke"),
             RevokeFailed(error) => tr_args(
                 "applets.feedback.revoke_failed",
                 &[("error", error.display())],
@@ -453,7 +452,6 @@ impl AppletPage {
         let context = self.context.clone();
         let token = context.token;
         let active_account = context.active_account;
-        let state_store = context.state_store.clone();
         let base_url = context.base_url.get_untracked();
         let selected_realm_id = self.realm.clone();
         let _install_open = self.install_open;
@@ -501,16 +499,6 @@ impl AppletPage {
                         return;
                     }
                 };
-                let issuer_authority_basis = applet_capability_issuer_basis(
-                    state_store.read(|store| store.realm_authority_basis(realm_typed.as_str())),
-                    &realm_typed,
-                );
-                let Some(issuer_authority_basis) = issuer_authority_basis else {
-                    install_status.revise(|value| {
-                        *value = Some(AppletInstallFeedback::AuthorityUnavailable);
-                    });
-                    return;
-                };
                 let approve_actions = parse_applet_approval_actions(&install_approve_actions.get());
                 let ghost_actor_mode = if install_ghost_actors_allowed.get() {
                     AppletGhostActorMode::PolicyDeclared
@@ -550,6 +538,21 @@ impl AppletPage {
                                                let authored_package = package.clone();
                                                let authored_scope = effective_scope.clone();
                                                let result = with_event_submitter(&base, api_token, |submitter| async move {
+                                                   let authority = crate::transport::own_station_results::current_realm_authority(
+                                                       submitter.http(), &realm_typed,
+                                                   ).await?;
+                                                   let committed_ref = |event: &arkret_sdk::Event, commit: &arkret_sdk::RealmCommit| arkret_sdk::CommittedEventRef {
+                                                       event_id: event.event_id.clone(), commit_id: commit.commit_id.clone(),
+                                                       stream_ref: commit.stream_ref.clone(), stream_position: commit.stream_position,
+                                                   };
+                                                   let issuer_authority_basis = applet_capability_issuer_basis(Some(crate::state::PersistedRealmAuthorityBasis {
+                                                       realm_id: authority.realm_id.clone(),
+                                                       current_service_id: authority.current_service_id.clone(),
+                                                       current_generation: authority.current_generation,
+                                                       genesis_ref: committed_ref(&authority.genesis_event, &authority.genesis_commit),
+                                                       last_authority_change_ref: authority.authority_transitions.last().map(|transition| committed_ref(&transition.change_event, &transition.change_commit)),
+                                                       validated_at: crate::clock::now_utc_millis(),
+                                                   }), &realm_typed).ok_or_else(|| anyhow::anyhow!("fresh authority belongs to another Realm"))?;
                                                    use arkret_sdk::exact_current_state::{
                                                        AppletRegistrationExactCurrentSelector, AppletRegistrationExactCurrentSelectorKind,
                                                        ExactCurrentStateSelector, ExactCurrentState, ExactCurrentStateReadRequestBody,
@@ -664,8 +667,7 @@ impl AppletPage {
     fn install(self) {
         let context = self.context.clone();
         let token = context.token;
-        let _active_account = context.active_account;
-        let _state_store = context.state_store.clone();
+        let active_account = context.active_account;
         let base_url = context.base_url.get_untracked();
         let _selected_realm_id = self.realm.clone();
         let install_open = self.install_open;
@@ -684,6 +686,21 @@ impl AppletPage {
                     });
                     return;
                 };
+                let Some(account) = active_account
+                    .get_untracked()
+                    .map(|account| account.authority)
+                else {
+                    return;
+                };
+                if snapshot.basis.install_actor_id.as_account_id() != Some(&account)
+                    || snapshot.basis.effective_scope.realm_id().as_str()
+                        != crate::operation::trim_realm_id(&self.realm)
+                {
+                    install_status
+                        .revise(|value| *value = Some(AppletInstallFeedback::ScopeMismatch));
+                    return;
+                }
+                let audit_context = context.clone();
                 let base = base.clone();
                 let api_token = token.get();
                 install_status.revise(|value| {
@@ -692,18 +709,28 @@ impl AppletPage {
                 {
                     let task_owner = context.clone();
                     let _ = task_owner.spawn(async move {
-                                               let idem = snapshot.preview.plan.plan_digest.to_string();
-                                               let result = with_authed_sdk_client(&base, api_token, |http| async move {
+                                               let result = with_event_submitter(&base, api_token, |submitter| async move {
                                                    let body = AppletInstallRequestBody {
                                                        applet_package: snapshot.package,
                                                        authoring_request_basis: snapshot.basis,
                                                        plan_digest: snapshot.preview.plan.plan_digest,
                                                    };
-                                                   http.applet_install(&idem, &crate::transport::own_station_results::verify_local_publication(&http, body).await?)
-                                                       .await
-                                                       .map_err(anyhow::Error::from)
+                                                   anyhow::ensure!(submitter.authority()? == &account, "active Account changed before Applet installation");
+                                                   let record = audit::freeze(crate::outbound_store::applet_audit::AuditRecord {
+                                                       authority: account, applet_id: body.applet_package.applet_id.clone(), service_id: body.applet_package.service_id.clone(),
+                                                       effective_scope: body.authoring_request_basis.effective_scope.clone(),
+                                                       attempt: crate::outbound_store::applet_audit::AuditAttempt::Install { request: Box::new(body), outcome: None },
+                                                   }).await?;
+                                                   let crate::outbound_store::applet_audit::AuditAttempt::Install { request, .. } = &record.attempt else { anyhow::bail!("wrong Applet audit operation"); };
+                                                   let outcome = submitter.http().applet_install(request.plan_digest.as_str(), &submitter.verify_publication(request.as_ref().clone())?).await?;
+                                                   let mut record = record;
+                                                   if let crate::outbound_store::applet_audit::AuditAttempt::Install { outcome: saved, .. } = &mut record.attempt { *saved = Some(outcome.clone()); }
+                                                   let store = crate::outbound_store::InksonOutboundStore::open(&record.authority, crate::outbound_store::OutboundLane::Standard)?;
+                                                   store.retain_applet_audit(record).await?;
+                                                   Ok(outcome)
                                                })
                                                .await;
+                                               audit::changed(&audit_context);
                                                match result {
                                                    Ok(outcome) => {
                                                        use arkret_models_integration::AppletInstallEffectiveStatus as Status;
@@ -741,7 +768,6 @@ impl AppletPage {
         let context = self.context.clone();
         let token = context.token;
         let active_account = context.active_account;
-        let _state_store = context.state_store.clone();
         let base_url = context.base_url.get_untracked();
         let selected_realm_id = self.realm.clone();
         let _install_open = self.install_open;
@@ -777,7 +803,9 @@ impl AppletPage {
                     });
                     return;
                 };
-                let principal_id = account.authority.principal_id;
+                let authority = account.authority;
+                let principal_id = authority.principal_id.clone();
+                let audit_context = context.clone();
                 install_status.revise(|value| {
                     *value = Some(AppletInstallFeedback::Revoking);
                 });
@@ -787,7 +815,12 @@ impl AppletPage {
                                                            let reason_code = arkret_sdk::ReasonCode::PolicyRevoked;
                                                            let revoke_mode = AppletRevokeMode::RevokeRuntimeOnly;
                                                            let result = with_event_submitter(&base, api_token, |submitter| async move {
+                                                               anyhow::ensure!(submitter.authority()? == &authority, "active Account changed before Applet revoke preview");
                                                                let service_id: DidCoreId = service_id.parse()?;
+                                                               let store = crate::outbound_store::InksonOutboundStore::open(&authority, crate::outbound_store::OutboundLane::Standard)?;
+                                                               if let Some(original) = store.applet_audits(&authority).await?.into_iter().find(|record| record.applet_id.as_str() == aid && record.service_id == service_id && record.effective_scope == effective_scope && record.pending() && matches!(record.attempt, crate::outbound_store::applet_audit::AuditAttempt::Revoke { .. })) {
+                                                                   return Ok(original);
+                                                               }
                                                                let preview = submitter.http().applet_revoke_preview(
                                                                    &aid,
                                                                    &arkret_sdk::AppletRevokePreviewRequestBody {
@@ -797,7 +830,7 @@ impl AppletPage {
                                                                        revoke_mode,
                                                                    },
                                                                ).await.map_err(anyhow::Error::from)?;
-                                                               if preview.revoke_plan.effective_scope != effective_scope || preview.revoke_plan.service_id != service_id {
+                                                               if preview.revoke_plan.applet_id.as_str() != aid || preview.revoke_plan.effective_scope != effective_scope || preview.revoke_plan.service_id != service_id || preview.revoke_plan.reason_code != reason_code || preview.revoke_plan.revoke_mode != revoke_mode {
                                                                    anyhow::bail!("revoke preview changed the requested scope");
                                                                }
                                                                if !preview.revoke_plan.membership_removals.is_empty() {
@@ -838,15 +871,18 @@ impl AppletPage {
                                                                    membership_state_events: Vec::new(),
                                                                };
                                                                let idempotency_key = crate::operation::uuid_v7();
-                                                               submitter.http().applet_revoke(
-                                                                   &aid,
-                                                                   &idempotency_key,
-                                                                   &submitter.verify_publication(body)?,
-                                                               ).await.map_err(anyhow::Error::from)
+                                                               audit::freeze(crate::outbound_store::applet_audit::AuditRecord {
+                                                                   authority, applet_id: aid.parse()?, service_id,
+                                                                   effective_scope: body.effective_scope.clone(),
+                                                                   attempt: crate::outbound_store::applet_audit::AuditAttempt::Revoke {
+                                                                       idempotency_key, plan: preview.revoke_plan, request: Box::new(body), outcome: None,
+                                                                   },
+                                                               }).await
                                                            })
                                                            .await;
+                                                           audit::changed(&audit_context);
                                                            match result {
-                                                               Ok(outcome) => install_status.revise(|value|{*value=Some(AppletInstallFeedback::Revoked(outcome.revoked_refs.len()));}),
+                                                               Ok(_) => install_status.revise(|value|{*value=Some(AppletInstallFeedback::RevokePrepared);}),
                                                                Err(err) => install_status.revise(|value|{*value=Some(AppletInstallFeedback::RevokeFailed(std::sync::Arc::new(err)));}),
                                                            }
                                                        });
@@ -1377,6 +1413,7 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, _route: crate::routes::Ro
         move |_, selected_realm_id| applet_inventory_surface(state.clone(), selected_realm_id)
     });
     let services = applet_services_surface(scope, state.clone(), installed_count);
+    let audit = audit::page(scope, context.clone(), state.realm.clone());
     let trace = {
         let state = state.clone();
         reactive(state.trace_open_for, move |scope, target| {
@@ -1477,6 +1514,7 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, _route: crate::routes::Ro
                         ),
                         form,
                         services,
+                        audit,
                     ],
                 ),
                 trace,
@@ -1553,9 +1591,9 @@ mod tests {
                 "撤销失败：与服务器通信时出现问题。请重试。".to_owned(),
             ),
             (
-                Feedback::Revoked(0),
-                "revoked: 0 ref(s)".to_owned(),
-                "已撤销：0 个引用".to_owned(),
+                Feedback::RevokePrepared,
+                "Revoke plan ready. Review its details before submitting the original request.".to_owned(),
+                "撤销计划已就绪。请核对明细后提交原请求。".to_owned(),
             ),
             (
                 Feedback::PreviewFailed(Arc::new(ApiCallError::Unavailable(anyhow::anyhow!(server_detail)))),
