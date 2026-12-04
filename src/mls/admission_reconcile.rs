@@ -837,12 +837,16 @@ pub(crate) async fn reconcile_mls_admissions_for_realm(
         }
     }
     let active_devices = devices.read(&http).await?;
-    pending.extend(active_devices.iter().filter_map(|device| {
-        (device.status == arkret_sdk::DeviceSummaryStatus::Active
-            && device.device_id != account.device_id
-            && !group_device_ids.contains(device.device_id.as_str()))
-        .then(|| (self_actor.clone(), Some(device.device_id.to_string())))
-    }));
+    pending.extend(
+        active_devices
+            .iter()
+            .filter(|device| {
+                device.status == arkret_sdk::DeviceSummaryStatus::Active
+                    && device.device_id != account.device_id
+                    && !group_device_ids.contains(device.device_id.as_str())
+            })
+            .map(|device| (self_actor.clone(), Some(device.device_id.to_string()))),
+    );
     if pending.is_empty() {
         if let Some(basis) = basis {
             anyhow::ensure!((devices.current)(), "MLS reconciliation session changed");
