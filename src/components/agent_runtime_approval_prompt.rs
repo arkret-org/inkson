@@ -344,13 +344,11 @@ impl ApprovalController {
                                         let original = &pair_request.authorize_event.event;
                                         use arkret_event_draft::EventPayloadExt as _;
                                         if !original.as_agent_key_authorize()?.supersedes.is_empty() {
-                                            let agent = original.actor_id.as_account_id().context("missing Agent account")?.clone();
-                                            let realm = original.realm_id.clone();
-                                            let auth = original.event_id.clone();
+                                            let approval = original.clone();
                                             let http = submitter.http().clone();
                                             let store = fence_context.state_store.handle();
                                             let _ = fence_context.spawn(async move {
-                                                if let Err(error) = custody::retain_originals(&http, &store, &agent, &realm, &auth).await {
+                                                if let Err(error) = custody::publish_empty_delivery(&http, &store, &approval).await {
                                                     tracing::debug!(error = %error, "Agent custody verification pending");
                                                 }
                                             });

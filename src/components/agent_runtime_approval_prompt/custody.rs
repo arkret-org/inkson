@@ -1,14 +1,20 @@
 //! Verify the original Agent PCR under its current Human custodian device.
-use arkret_sdk::{AccountId, EventId, MlsWelcomeRecipientEndpoint, RealmId};
+use anyhow::Context as _;
+use arkret_event_draft::EventPayloadExt as _;
+use arkret_sdk::MlsWelcomeRecipientEndpoint;
 use garth::mls::content_roots::ContentRootVault;
 
-pub(super) async fn retain_originals(
+pub(super) async fn publish_empty_delivery(
     http: &arkret_sdk::http_client::Client,
     state: &crate::runtime::input::StateStoreHandle,
-    agent: &AccountId,
-    realm: &RealmId,
-    authorization: &EventId,
+    approval: &arkret_sdk::Event,
 ) -> anyhow::Result<()> {
+    let agent = approval
+        .actor_id
+        .as_account_id()
+        .context("missing Agent account")?;
+    let realm = &approval.realm_id;
+    let authorization = &approval.event_id;
     let source = crate::transport::own_station_results::client_for_http(http).await?;
     let active = crate::secure_key_store::active_device_seed_scope()
         .ok_or_else(|| anyhow::anyhow!("custodian device unavailable"))?;
@@ -57,5 +63,82 @@ pub(super) async fn retain_originals(
         }
     }
     source.check_session()?;
+    let prep = http.self_mls_content_recovery(authorization).await?;
+    source.check_session()?;
+    if prep.agent_delivery.is_some() {
+        return Ok(());
+    }
+    let (_, inventory) =
+        garth::own_station_results::read_prepared_recovery_inventory(&source, &prep).await?;
+    let head = pages
+        .last()
+        .context("missing Agent control history coverage")?;
+    anyhow::ensure!(head.cut == prep.pcr_cut, "replacement cut changed");
+    // This flow handles verified control-only history. Protected content must
+    // retain its existing pending state until it has actually been recovered.
+    if !inventory.entries.is_empty()
+        || pages.iter().any(|page| {
+            !page.backup_refs.is_empty()
+                || page
+                    .entries
+                    .iter()
+                    .any(|entry| !entry.root_refs.is_empty() || !entry.blob_refs.is_empty())
+        })
+    {
+        return Ok(());
+    }
+    let catalog = http
+        .list_key_backups(&arkret_sdk::KeyBackupsListQuery {
+            agent_id: Some(agent.principal_id.clone()),
+            backup_kind: Some(arkret_models_crypto::BackupKind::SecretStorage),
+            ..Default::default()
+        })
+        .await?;
+    source.check_session()?;
+    if catalog.active_series.account_id != *agent || !catalog.backups.is_empty() || catalog.has_more
+    {
+        return Ok(());
+    }
+    let recipient = approval
+        .as_agent_key_authorize()?
+        .runtime_attestation
+        .and_then(|a| a.recipient_hpke_key_base64url)
+        .context("approved replacement has no delivery key")?;
+    let sealed = arkret_crypto::content_history::seal_agent_recovery_manifest(
+        &prep,
+        &arkret_sdk::canonical::base64url_decode(recipient.as_str())?,
+        b"[]",
+    )?;
+    let sealed_manifest_ref = http
+        .stage_agent_recovery_manifest(authorization, &sealed)
+        .await?;
+    source.check_session()?;
+    let record = arkret_models_crypto::AgentCustodianRecovery {
+        replacement: prep.replacement,
+        pcr_cut: head.cut.clone(),
+        coverage_head_digest: head.page_digest.clone(),
+        verified_event_count: pages.iter().map(|p| p.entries.len() as u64).sum(),
+        sealed_manifest_ref,
+    };
+    let operation = crate::operation::TypedOperationBuilder::new_for_actor::<
+        arkret_sdk::event_spec::MlsHistoryRecovery,
+    >(
+        arkret_sdk::ScopeRef::realm(realm.clone()),
+        approval.actor_id.clone(),
+        arkret_models_crypto::HistoryRecoveryProgress::Custodian(record),
+    )
+    .build_sdk_event("inkson")?
+    .with_executed_by(actor)
+    .with_authorization_ref(
+        approval
+            .authorization_ref
+            .clone()
+            .context("missing controller delegation")?,
+    );
+    crate::event_submit::EventSubmitter::new(http.clone())
+        .with_state_store(state.clone())
+        .with_authority(source.session()?.account_id().clone())
+        .submit_sdk_event(&operation)
+        .await?;
     Ok(())
 }
