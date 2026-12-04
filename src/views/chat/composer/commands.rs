@@ -177,6 +177,7 @@ impl AttachmentUploadTarget {
 
 /// Prepare and recover exact attachment objects in the account's private vault.
 pub(super) fn upload_dropped_attachments(
+    owner: glory::ui::WeakScope,
     controller: ChatController,
     base_url: String,
     api_token: String,
@@ -234,7 +235,7 @@ pub(super) fn upload_dropped_attachments(
             let account = account.ok_or_else(|| anyhow::anyhow!("no active attachment account"))?;
             let strand = arkret_sdk::StrandId::new(selected.clone())?;
             let target = target.as_ref().ok_or_else(|| anyhow::anyhow!("no active attachment target"))?;
-            let active = || target.is_current(&session, controller);
+            let active = || owner.upgrade().is_some() && target.is_current(&session, controller);
             anyhow::ensure!(active(), "attachment session or target changed");
             let fence = crate::transport::auth::AuthoringSessionFence::capture()?;
             let vault = crate::outbound_store::InksonOutboundStore::open(
@@ -379,7 +380,8 @@ pub(super) fn upload_dropped_attachments(
             Ok::<_, anyhow::Error>(())
         }
         .await;
-        if session.session_generation.get_untracked() != generation
+        if owner.upgrade().is_none()
+            || session.session_generation.get_untracked() != generation
             || upload_revision.get_untracked() != run
             || controller.selected_channel.get_untracked() != selected
             || controller.selection_revision.get_untracked() != selection_revision

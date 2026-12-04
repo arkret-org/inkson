@@ -477,6 +477,7 @@ fn attachment_file_control(
                     .attachment_menu_open
                     .revise(|value| *value = false);
                 commands::upload_dropped_attachments(
+                    owner.downgrade(),
                     controller,
                     upload_app.base_url.get_untracked(),
                     context.get_untracked().token.get_untracked(),
@@ -588,6 +589,7 @@ pub(super) fn chat_composer(
         )
     });
     let upload_app = app.clone();
+    let upload_owner = scope.downgrade();
     scope.effect(move || {
         let preview = preview.get();
         let context = context.get();
@@ -607,6 +609,7 @@ pub(super) fn chat_composer(
                 .revise(|value| *value = value.wrapping_add(1));
             if preview.upload_scope.is_some() {
                 commands::upload_dropped_attachments(
+                    upload_owner.clone(),
                     controller,
                     upload_app.base_url.get_untracked(),
                     context.token.get_untracked(),
@@ -886,6 +889,7 @@ pub(super) fn chat_composer(
     #[cfg(not(target_arch = "wasm32"))]
     {
         let upload_app = app.clone();
+        let upload_owner = scope.downgrade();
         menu_items.push(button(
             app.translated(scope, "chat.composer.add_attachment"),
             "secondary attachment-menu-item attachment-file-picker",
@@ -897,11 +901,13 @@ pub(super) fn chat_composer(
                     .attachment_menu_open
                     .revise(|value| *value = false);
                 let app = upload_app.clone();
+                let upload_owner = upload_owner.clone();
                 let target = preview.get_untracked().upload_scope;
                 let context = context.get_untracked();
                 super::task::chat_task(app.clone(), async move {
                     match files::choose_files().await {
                         Ok(files) => commands::upload_dropped_attachments(
+                            upload_owner.clone(),
                             controller,
                             app.base_url.get_untracked(),
                             context.token.get_untracked(),
@@ -1108,11 +1114,13 @@ pub(super) fn chat_composer(
         )
     });
     let retry_app = app.clone();
+    let retry_owner = scope.downgrade();
     let retry = reactive_distinct(controller.compose_upload_failed, move |scope, failed| {
         if !failed {
             return empty();
         }
         let retry_app = retry_app.clone();
+        let upload_owner = retry_owner.clone();
         Box::new(
             sapid::button()
                 .unstyled()
@@ -1123,6 +1131,7 @@ pub(super) fn chat_composer(
                 )
                 .on(glory::render::EventKind::Activate, move |_| {
                     commands::upload_dropped_attachments(
+                        upload_owner.clone(),
                         controller,
                         retry_app.base_url.get_untracked(),
                         context.get_untracked().token.get_untracked(),

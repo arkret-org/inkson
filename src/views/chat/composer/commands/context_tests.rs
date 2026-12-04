@@ -480,8 +480,10 @@ fn upload_command_harness(scope: &Scope, control: UploadControl) {
     let path = control.path.with_extension("private-note.txt");
     std::fs::write(&path, b"private bytes!").unwrap();
     let file = super::super::files::AttachmentFile::open(&path).unwrap();
+    let upload_owner = scope.downgrade();
     let callback: Rc<dyn Fn()> = Rc::new(move || {
         upload_dropped_attachments(
+            upload_owner.clone(),
             controller,
             target.clone(),
             "fixture-session".into(),
