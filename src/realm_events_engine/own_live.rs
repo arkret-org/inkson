@@ -667,7 +667,9 @@ async fn drain_from_snapshot<F: Fn() -> bool>(
     client.check_session()?;
     if is_active() {
         *current = replica;
-        let history_keys = projector.state_store.read(|store| store.historical_content_rosters.clone());
+        let history_keys = projector
+            .state_store
+            .read(|store| store.historical_content_rosters.clone());
         let previous_revision = history_keys.content_key_revision();
         if let Err(error) = crate::runtime_helpers::boxed_future(|| {
             crate::mls::history_exchange::reconcile(client, &projector.state_store, realm, snapshot)
@@ -1558,7 +1560,11 @@ pub(super) mod tests {
         )
         .await
         .expect_err("an attachment cannot recover a key without a durable MLS baseline");
-        assert!(error.to_string().contains("requires an installed Realm baseline"));
+        assert!(
+            error
+                .to_string()
+                .contains("requires an installed Realm baseline")
+        );
         {
             let requests = observed.lock().unwrap();
             assert_eq!(requests.len(), 4);

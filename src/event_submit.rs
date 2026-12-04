@@ -1307,8 +1307,13 @@ impl EventSubmitter {
     }
 
     pub(crate) async fn service_did(&self) -> anyhow::Result<String> {
-        Ok(crate::station_connection::accepted_description(self.http.base_url().as_str())
-            .await?.service_resolution.did.to_string())
+        Ok(
+            crate::station_connection::accepted_description(self.http.base_url().as_str())
+                .await?
+                .service_resolution
+                .did
+                .to_string(),
+        )
     }
 
     /// Current server metadata.

@@ -710,7 +710,9 @@ fn agent_reply_preference(
                                     let next_value = "Reply preference saved for this Chat".into();
                                     status.revise(|current| *current = next_value)
                                 };
-                                context.participation_revision.revise(|value| *value = value.wrapping_add(1));
+                                context
+                                    .participation_revision
+                                    .revise(|value| *value = value.wrapping_add(1));
                                 live_epoch.revise(|value| *value = value.wrapping_add(1));
                             }
                             Err(error) => {

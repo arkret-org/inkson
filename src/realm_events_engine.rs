@@ -3882,12 +3882,13 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[tokio::test]
     async fn five_agent_mode_reads_retry_only_the_failed_target_after_a_snapshot_outage() {
-        use crate::test_support::committed_event::FixtureStation;
-        use crate::views::chat::agent_modes::read_modes_at_head;
         use arkret_models_collaboration::agent_interaction::AgentInteractionExactCurrentSelector;
         use arkret_sdk::exact_current_state::{
             ExactCurrentStateReadResponseBody, NeverWrittenExactCurrentSelector,
         };
+
+        use crate::test_support::committed_event::FixtureStation;
+        use crate::views::chat::agent_modes::read_modes_at_head;
 
         let reader = crate::test_support::authority("did:web:alice.example");
         let station = FixtureStation::did_web();
