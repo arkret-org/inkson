@@ -254,17 +254,15 @@ impl InksonOutboundStore {
                     outcome: Some(new), ..
                 },
             ) = (&saved.attempt, &next.attempt)
-            {
-                if old.operation_id != new.operation_id
+                && (old.operation_id != new.operation_id
                     || old
                         .revoked_refs
                         .iter()
-                        .any(|reference| !new.revoked_refs.contains(reference))
-                {
-                    return Err(garth::Error::Storage(
-                        "Applet revoke receipt regressed".into(),
-                    ));
-                }
+                        .any(|reference| !new.revoked_refs.contains(reference)))
+            {
+                return Err(garth::Error::Storage(
+                    "Applet revoke receipt regressed".into(),
+                ));
             }
             *saved = next.clone();
             Ok(next)
