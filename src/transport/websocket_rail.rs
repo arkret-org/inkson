@@ -310,6 +310,12 @@ impl SharedConnection {
         }
         Ok(())
     }
+    /// Observe the active consumer's queue without removing any frames.
+    #[cfg(feature = "spec-conformance")]
+    pub fn buffered_channel_frames(&self, id: &str) -> Option<usize> {
+        self.with(|q| q.channels.get(id).map(|channel| channel.frames.len()))
+    }
+
     fn pop(&self, id: &str) -> garth::Result<Option<WebSocketServerFrame>> {
         self.with(|q| {
             let c = q
