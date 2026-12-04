@@ -511,8 +511,11 @@ fn application_sessions(scope: &Scope, context: Rc<InksonContext>) -> View {
                                             && !ctx.token.get_untracked().is_empty()
                                             && let Err(error) = crate::identity::account_auth::open_oidc_authorize_url(url.as_str())
                                         {
-                                    crate::components::feedback::toast_error("feedback.external_link_failed", vec![], Some(error.to_string()));
-                                }
+                                            crate::components::feedback::toast_error(
+                                                "feedback.external_link_failed",
+                                                vec![],
+                                                Some(error.to_string()),
+                                            );
                                         }
                                     },
                                 );
