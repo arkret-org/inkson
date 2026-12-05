@@ -3,7 +3,35 @@
 use arkret_event_draft::EventContentEnvelopesExt as _;
 use arkret_sdk::EventPayloadExt as _;
 
+#[derive(Debug, thiserror::Error)]
+#[error("content current changed while making its roots durable")]
+struct ContentCurrentChanged;
+
 pub(crate) async fn prepare_material(
+    api: &crate::transport::TransportClient,
+    state: &crate::runtime::input::StateStoreHandle,
+    intent: &arkret_sdk::EventIntent,
+    path: &str,
+    content_type: &str,
+    plaintext: &[u8],
+) -> anyhow::Result<arkret_models_crypto::EventContentMaterial> {
+    let fence = crate::transport::auth::AuthoringSessionFence::capture()?;
+    let mut retries = 0;
+    loop {
+        fence.check()?;
+        let result =
+            prepare_material_at_current(api, state, intent, path, content_type, plaintext).await;
+        fence.check()?;
+        match result {
+            // Both current checks precede salt reservation and encryption.
+            // Rebuild against the new accepted cut without replacing any original.
+            Err(error) if retries < 2 && error.is::<ContentCurrentChanged>() => retries += 1,
+            result => return result,
+        }
+    }
+}
+
+async fn prepare_material_at_current(
     api: &crate::transport::TransportClient,
     state: &crate::runtime::input::StateStoreHandle,
     intent: &arkret_sdk::EventIntent,
@@ -103,10 +131,9 @@ pub(crate) async fn prepare_material(
             .as_ref()
             == Some(&current)
     });
-    anyhow::ensure!(
-        unchanged,
-        "content current changed while making its root durable"
-    );
+    if !unchanged {
+        return Err(ContentCurrentChanged.into());
+    }
     let blob_refs: Vec<arkret_sdk::BlobRef> = intent
         .payload()
         .get("blob_refs")
@@ -167,13 +194,14 @@ pub(crate) async fn prepare_material(
     protection.backup_refs.sort();
     protection.backup_refs.dedup();
     protection.validate()?;
-    anyhow::ensure!(
-        state.read(|state| state
+    if !state.read(|state| {
+        state
             .current_mls_group_for_scope(intent.scope_ref())
             .as_ref()
-            == Some(&current)),
-        "content current changed while making its attachment roots durable"
-    );
+            == Some(&current)
+    }) {
+        return Err(ContentCurrentChanged.into());
+    }
     let operation = arkret_sdk::canonical::canonical_sha256(&intent.pre_encryption_outer_event()?)?;
     let salt = vault
         .reserve_salt(

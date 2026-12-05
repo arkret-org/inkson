@@ -366,7 +366,7 @@ pub(crate) async fn ensure_local_mls_key_package_inventory(
         return Ok(None);
     }
     Ok(
-        maintain_local_mls_key_packages(&base_url, &session_credential, &authority, &device_id, 0)
+        maintain_local_mls_key_packages(&base_url, &session_credential, &authority, &device_id)
             .await?
             .latest_key_package_id,
     )
@@ -382,15 +382,11 @@ pub(crate) async fn manual_refill_local_mls_key_packages(
     if base_scope.is_empty() || session_credential.trim().is_empty() {
         return Ok(0);
     }
-    Ok(maintain_local_mls_key_packages(
-        &base_url,
-        &session_credential,
-        &authority,
-        &device_id,
-        KEYPACKAGE_MIN_AVAILABLE,
+    Ok(
+        maintain_local_mls_key_packages(&base_url, &session_credential, &authority, &device_id)
+            .await?
+            .published_count,
     )
-    .await?
-    .published_count)
 }
 
 struct LocalMlsKeyPackageMaintenanceOutcome {
@@ -405,7 +401,6 @@ async fn maintain_local_mls_key_packages(
     session_credential: &str,
     authority: &arkret_sdk::AccountId,
     device_id: &arkret_sdk::DeviceId,
-    minimum_batch: usize,
 ) -> Result<LocalMlsKeyPackageMaintenanceOutcome, String> {
     let Some(lease) = crate::keypackage_maintenance::acquire(base_url, authority, device_id)
         .await
@@ -418,7 +413,6 @@ async fn maintain_local_mls_key_packages(
         session_credential,
         authority,
         device_id,
-        minimum_batch,
     )
     .await;
     let release = lease
@@ -437,7 +431,6 @@ async fn run_local_mls_key_package_maintenance_cycle(
     session_credential: &str,
     authority: &arkret_sdk::AccountId,
     device_id: &arkret_sdk::DeviceId,
-    minimum_batch: usize,
 ) -> Result<LocalMlsKeyPackageMaintenanceOutcome, String> {
     let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
     let mut inventory = crate::mls::runtime::load_mls_key_package_inventory(
@@ -522,12 +515,9 @@ async fn run_local_mls_key_package_maintenance_cycle(
     )
     .map_err(|error| format!("store MLS KeyPackage availability: {error}"))?;
 
-    // A remote claim can reserve a package before its Welcome arrives. The
-    // holder's inventory cannot observe that reservation. An explicit refill
-    // therefore publishes a fresh bounded batch while retaining old init keys.
-    let deficit = inventory
-        .maintenance_deficit(now, KEYPACKAGE_MIN_AVAILABLE)
-        .max(minimum_batch);
+    // Both background and explicit maintenance publish only the observed
+    // local deficit. Unobserved remote claims do not authorize overfill.
+    let deficit = inventory.maintenance_deficit(now, KEYPACKAGE_MIN_AVAILABLE);
     let published = if deficit > 0 {
         publish_fresh_local_mls_key_package_batch(
             base_url,
@@ -984,7 +974,7 @@ mod tests {
             .unwrap()
             .unwrap();
         let result =
-            maintain_local_mls_key_packages(&endpoint, "unused", &authority, &device, 0).await;
+            maintain_local_mls_key_packages(&endpoint, "unused", &authority, &device).await;
         holder.release().await.unwrap();
         assert!(result.is_err_and(|error| error.contains("held by another runtime; retry")));
         let replacement = crate::keypackage_maintenance::acquire(&endpoint, &authority, &device)

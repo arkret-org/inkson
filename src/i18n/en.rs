@@ -2772,6 +2772,14 @@ pub fn english_translations() -> TranslationDict {
     dict.set("chat.composer.sending", "Sending…");
     dict.set("chat.composer.opening", "Opening…");
     dict.set(
+        "chat.composer.realm_scope",
+        "Send to this Realm discussion; visible to authorized readers of this scope",
+    );
+    dict.set(
+        "chat.composer.direct_scope",
+        "Visible to the two participants in this direct conversation",
+    );
+    dict.set(
         "chat.composer.private_scope",
         "Private · You and your authorized agents",
     );

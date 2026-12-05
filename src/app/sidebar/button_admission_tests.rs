@@ -60,10 +60,10 @@ fn realm_actions_survive_unrelated_sync_and_permission_updates() {
     app.mount(realm_rows(app.scope(), context.clone(), ui.clone()))
         .unwrap();
     app.flush().unwrap();
-    let trigger = nodes(&app, "sapid-popover-trigger")[0];
+    let trigger = nodes(&app, "realm-row-actions-trigger")[0];
     context.state_revision.revise(|revision| *revision += 1);
     app.flush().unwrap();
-    assert_eq!(nodes(&app, "sapid-popover-trigger"), vec![trigger]);
+    assert_eq!(nodes(&app, "realm-row-actions-trigger"), vec![trigger]);
     app.dispatch(trigger, glory::render::Event::Activate)
         .unwrap();
     app.flush().unwrap();
@@ -93,7 +93,44 @@ fn realm_actions_survive_unrelated_sync_and_permission_updates() {
         Some(context.tr("realm_admin.roster.invite_member").as_str())
     );
     assert!(before.iter().all(|action| after.contains(action)));
-    assert_eq!(nodes(&app, "sapid-popover-trigger"), vec![trigger]);
+    assert_eq!(nodes(&app, "realm-row-actions-trigger"), vec![trigger]);
+}
+
+#[test]
+fn a_thousand_realm_menus_retain_controls_and_share_the_live_layer_budget() {
+    let app = glory::App::memory();
+    let dir = tempfile::tempdir().unwrap();
+    let context = fixture(&app, dir.path());
+    let realms = (0_u64..1000)
+        .map(|index| {
+            let mut digest = [0_u8; 32];
+            digest[..8].copy_from_slice(&index.to_be_bytes());
+            let event = arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, digest);
+            serde_json::from_value(serde_json::json!({
+                "realm_id": event.to_string().replacen("ak:event:", "ak:realm:", 1),
+                "title": format!("Scale Realm {index:04}"), "public": true
+            }))
+            .unwrap()
+        })
+        .collect();
+    context.realm_tree_nodes.revise(|rows| *rows = realms);
+    let ui = ShellState::new(app.scope(), &context);
+    app.mount(realm_rows(app.scope(), context, ui.clone()))
+        .unwrap();
+    app.flush().unwrap();
+    let triggers = nodes(&app, "realm-row-actions-trigger");
+    assert_eq!(triggers.len(), 1000);
+    for index in [0, 999, 500, 0] {
+        app.dispatch(triggers[index], glory::render::Event::Activate)
+            .unwrap();
+        app.flush().unwrap();
+        assert!(!nodes(&app, "sidebar-row-menu-item").is_empty());
+        assert_eq!(nodes(&app, "realm-row-actions-trigger"), triggers);
+        ui.row_menu.revise(|menu| *menu = None);
+        app.flush().unwrap();
+        assert!(nodes(&app, "sidebar-row-menu-item").is_empty());
+        assert_eq!(nodes(&app, "realm-row-actions-trigger"), triggers);
+    }
 }
 
 #[test]

@@ -1175,7 +1175,7 @@ fn realm_rows(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> 
             let selected = ui.row_menu;
             let open_key = key.clone();
             let open = scope.bond(move || selected.get().as_ref() == Some(&open_key));
-            let change_open = move |open: bool| {
+            let change_open = Rc::new(move |open: bool| {
                 if !open {
                     selected.revise(|value| {
                         if value.as_ref() == Some(&key) {
@@ -1194,7 +1194,7 @@ fn realm_rows(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> 
                         permission_request,
                     );
                 }
-            };
+            });
             let menu_context = context.clone();
             let pending_leave = ui.pending_leave;
             let invite_realm = ui.invite_realm;
@@ -1346,26 +1346,70 @@ fn realm_rows(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> 
                 }
                 block("realm-row-actions-list", actions)
             };
-            let popover = sapid::popover(format!("{hint_key}-actions"))
-                .unstyled()
-                .class("realm-row-actions-panel")
-                .label(context.translated(scope, "app.sidebar.realm_actions"))
-                .open(open)
-                .on_open_change(change_open)
-                .show_close(false)
-                .width(sapid::PopoverWidth::Px(188.0))
-                .placement(
-                    glory::render::AnchorPlacement::new(
-                        glory::render::AnchorSide::Bottom,
-                        glory::render::AnchorAlign::End,
-                    )
-                    .gap(4.0),
-                )
-                .trigger_content(|| crate::components::ui_icon("more-horizontal"))
-                .content(move || {
-                    let build_menu = build_menu.clone();
-                    glory::ui::widget(move |scope| build_menu(scope).show_in(scope))
-                });
+            let menu_context = context.clone();
+            let popover = glory::ui::widget(move |scope| {
+                use glory::render::{
+                    AnchorAlign, AnchorPlacement, AnchorSide, FocusMode, Layer, LayerFocus,
+                    LayerPlacement, PopupKind,
+                };
+                let trigger_id = SemanticId::new(format!("{hint_key}-actions-trigger"))?;
+                let panel_id = SemanticId::new(format!("{hint_key}-actions-panel"))?;
+                let trigger_meta = trigger_id.clone();
+                let panel_meta = panel_id.clone();
+                let toggle = change_open.clone();
+                let dismiss = change_open.clone();
+                let label = menu_context.translated(scope, "app.sidebar.realm_actions");
+                let trigger = glory::ui::button()
+                    .class("realm-row-actions-trigger")
+                    .name(label)
+                    .semantics(scope.bond(move || {
+                        Some(Box::new(Semantics {
+                            id: Some(trigger_meta.clone()),
+                            popup: Some(PopupKind::Dialog),
+                            expanded: Some(open.get()),
+                            controls: Some(panel_meta.clone()),
+                            ..Default::default()
+                        }))
+                    }))
+                    .fill(crate::components::ui_icon("more-horizontal"))
+                    .on(EventKind::Activate, move |_| toggle(!open.get_untracked()));
+                let menu = build_menu.clone();
+                let panel = glory::ui::view()
+                    .class("realm-row-actions-panel")
+                    .name(label)
+                    .role(Role::Dialog)
+                    .focus(FocusMode::Programmatic)
+                    .semantics(scope.bond(move || {
+                        let visible = open.get();
+                        Some(Box::new(Semantics {
+                            id: Some(panel_id.clone()),
+                            hidden: !visible,
+                            // Retain the panel and trigger identities, but allocate
+                            // host Layer resources only for the one open row menu.
+                            layer: visible.then(|| Layer {
+                                modal: false,
+                                escape: true,
+                                outside: true,
+                                focus: LayerFocus::Manage,
+                                placement: LayerPlacement::Anchor(
+                                    AnchorPlacement::new(AnchorSide::Bottom, AnchorAlign::End)
+                                        .gap(4.0),
+                                ),
+                                anchor: Some(trigger_id.clone()),
+                                initial_focus: Some(panel_id.clone()),
+                                return_focus: Some(trigger_id.clone()),
+                                ..Default::default()
+                            }),
+                            ..Default::default()
+                        }))
+                    }))
+                    .on(EventKind::Dismiss, move |_| dismiss(false))
+                    .fill(reactive_distinct(open, move |scope, visible| {
+                        if visible { menu(scope) } else { empty() }
+                    }));
+                trigger.show_in(scope)?;
+                panel.show_in(scope)
+            });
             let realm_id = node.id.clone();
             let expanded = scope.bond(move || expanded_realms.get().contains(&realm_id));
             let mut row_controls = Vec::new();

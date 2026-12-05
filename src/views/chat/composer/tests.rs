@@ -4,6 +4,62 @@ use std::rc::Rc;
 use super::*;
 
 #[test]
+fn current_draft_audience_remains_visible_after_private_history_and_in_direct() {
+    use arkret_sdk::AgentMentionRoute;
+    let (app, context, _directory) = crate::views::settings::restored_surface_tests::harness();
+    context
+        .locale
+        .revise(|value| *value = crate::i18n::UiLocale::En);
+    let scope = app.scope();
+    let route = scope.cage(AgentMentionRoute::Sidecar);
+    app.mount(composer_audience_hint(
+        context.clone(),
+        scope.bond(move || route.get()),
+    ))
+    .unwrap();
+    let text = || {
+        let tree = app.tree();
+        let mut pending = tree.roots().to_vec();
+        let mut text = Vec::new();
+        while let Some(id) = pending.pop() {
+            let node = tree.node(id).unwrap();
+            pending.extend(node.children.iter().copied());
+            if let glory::render::Props::Text(value) = node.descriptor.view().props {
+                text.push(value.content.clone());
+            }
+        }
+        text.join("")
+    };
+    for (next, expected) in [
+        (
+            AgentMentionRoute::Sidecar,
+            "Private · You and your authorized agents",
+        ),
+        (
+            AgentMentionRoute::Shared,
+            "Send to this Realm discussion; visible to authorized readers of this scope",
+        ),
+        (
+            AgentMentionRoute::Direct,
+            "Visible to the two participants in this direct conversation",
+        ),
+        (
+            AgentMentionRoute::Shared,
+            "Send to this Realm discussion; visible to authorized readers of this scope",
+        ),
+    ] {
+        route.revise(|value| *value = next);
+        app.flush().unwrap();
+        assert_eq!(text(), expected);
+    }
+    context
+        .locale
+        .revise(|value| *value = crate::i18n::UiLocale::Zh);
+    app.flush().unwrap();
+    assert_eq!(text(), "发送到当前 Realm 讨论；仅此范围内获授权的读者可见");
+}
+
+#[test]
 fn semantic_keyboard_submit_preserves_original_chat_modifier_rules() {
     for key in ["Enter", "x"] {
         for shift in [false, true] {
