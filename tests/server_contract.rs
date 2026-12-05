@@ -644,7 +644,7 @@ fn inkson_accepts_v1_sync_buckets_and_subscribe_ndjson_contract() {
                 }
             },
             "device_lists": {"changed_ids": [], "left_ids": []},
-            "notifications": {"items": []}
+            "notifications": {"deltas": []}
         }))
         .unwrap();
     frame.validate().expect("formal account delta frame");

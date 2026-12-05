@@ -565,10 +565,10 @@ async move {
                                 &base,
                                 api_token.clone(),
                                 |http| async move {
-                                    let list = http.agent_page().await?;
+                                    let list = http.agent_list().await?;
                                     Ok::<_, anyhow::Error>(
                                         crate::views::agents::mentionable_owned_agent_slugs(
-                                            list.agents,
+                                            list,
                                         ),
                                     )
                                 },

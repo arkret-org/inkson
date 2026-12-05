@@ -314,7 +314,7 @@ export function remainingOperationMock(context: Context) {
       if (operation === "ak.root.identity.document.resource.get.v1") return respond({ did_document: context.demo.identity.document });
       if (operation === "ak.root.identity.log.read.list.v1") return respond({ did: context.demo.identity.did, method: "did:webvh",
         native_history: true, entries: [context.demo.identity.inception_log_entry], has_more: false });
-      return respond({ receipts: [] });
+      return respond({ receipts: [], has_more: false });
     }
     if (operation === "ak.open.realm_authority.read.bundle.v1") {
       const request = body();

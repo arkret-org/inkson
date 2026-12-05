@@ -1789,6 +1789,7 @@ impl EventSubmitter {
         for event in events {
             validate_signed_sdk_event_for_submit(event.event(), event.digest_suite())?;
             submissions.push(arkret_wire::EventAdmissionSubmission {
+                recovery_policy_approval: None,
                 mls_group_state_material: None,
                 mls_join_admission_receipt: None,
                 membership_compensation_delegation: None,
@@ -1818,6 +1819,7 @@ impl EventSubmitter {
         );
         validate_signed_sdk_event_for_submit(event.event(), event.digest_suite())?;
         Ok(arkret_wire::EventAdmissionSubmission {
+            recovery_policy_approval: None,
             mls_group_state_material: None,
             mls_join_admission_receipt: None,
             membership_compensation_delegation: None,
@@ -2109,6 +2111,7 @@ impl EventSubmitter {
         // Unknown delivery retries this queue item; it never reauthors intent.
         let submission = QueuedSubmission::new(arkret_wire::AuthoritySubmitRequestBody::Event(
             arkret_wire::EventAdmissionSubmission {
+                recovery_policy_approval: None,
                 mls_group_state_material: None,
                 mls_join_admission_receipt: None,
                 membership_compensation_delegation: None,

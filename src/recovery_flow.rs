@@ -422,7 +422,7 @@ async fn publish_recovery_policy(
     principal_control_realm_id: &arkret_sdk::RealmId,
     _accepted_pcr_genesis_unit: &arkret_wire::PcrGenesisUnit,
     policy_value: Value,
-) -> anyhow::Result<arkret_sdk::RecoveryPolicyPublishResponseBody> {
+) -> anyhow::Result<arkret_sdk::RealmCommit> {
     if arkret_sdk::project_did_to_core_id(principal_did)? != account_id.principal_id {
         anyhow::bail!("recovery policy principal projection does not match account authority");
     }
@@ -455,8 +455,7 @@ async fn publish_recovery_policy(
         .into_iter()
         .next()
         .ok_or_else(|| anyhow::anyhow!("recovery policy authoring produced no submission"))?;
-    let request = arkret_sdk::RecoveryPolicyPublishRequestBody::new(submission)?;
-    api.put_recovery_policy(request.submission()).await
+    api.put_recovery_policy(&submission).await
 }
 
 fn validate_policy_key_material_at(

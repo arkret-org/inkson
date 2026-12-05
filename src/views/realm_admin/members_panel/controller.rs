@@ -54,9 +54,9 @@ pub(super) async fn fetch_owned_agent_rows(
     fallback_controller_principal_id: &str,
     session: u64,
 ) -> anyhow::Result<Vec<MemberAgentRow>> {
-    let list = http.agent_page().await?;
+    let list = http.agent_list().await?;
     let mut rows = Vec::<MemberAgentRow>::new();
-    for value in list.agents {
+    for value in list {
         let Some(mut row) = member_agent_row_from_value(value, fallback_controller_principal_id)
         else {
             continue;

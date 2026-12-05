@@ -126,24 +126,29 @@ impl crate::transport::TransportClient {
 
     /// Publish or rotate the principal's signed recovery policy.
     ///
-    /// The request is the canonical `ak.policy.set` single-Event commit
-    /// submission required by
-    /// `ak.root.identity.recovery_policy.command.publish.v1`
-    /// (`recovery-policy.schema.json#/$defs/recovery_policy_publish_request_body`).
+    /// Obtain one approval from the discovered Account Authority and submit
+    /// the exact signed `ak.policy.set` Event to its Station.
     pub async fn put_recovery_policy(
         &self,
         body: &arkret_wire::EventAdmissionSubmission,
-    ) -> anyhow::Result<arkret_sdk::RecoveryPolicyPublishResponseBody> {
-        self.sdk_http_client()?
-            .publish_recovery_policy(
-                &super::own_station_results::verify_local_publication(
-                    &self.sdk_http_client()?,
-                    body.clone(),
-                )
-                .await?,
-            )
-            .await
-            .map_err(anyhow::Error::from)
+    ) -> anyhow::Result<arkret_sdk::RealmCommit> {
+        let http = self.sdk_http_client()?;
+        let gate = crate::identity::account_auth::resolve_principal_gate_account_base_url(
+            self.base_url().as_str(),
+        )
+        .await?;
+        let base =
+            crate::identity::session_refresh::sdk_base_url_from_gate_account_base_url(&gate)?;
+        let mut submission = body.clone();
+        let target = arkret_sdk::RecoveryPolicyApprovalRequestBody::for_event(&submission.event)?;
+        let approval = http
+            .with_base_url(base)?
+            .issue_recovery_policy_approval(&target)
+            .await?;
+        submission.recovery_policy_approval = Some(Box::new(approval));
+        let verified =
+            super::own_station_results::verify_local_publication(&http, submission).await?;
+        Ok(http.submit_recovery_policy(&verified).await?)
     }
 
     /// 6.3 — open a recovery session bound to the active policy. `body` is the

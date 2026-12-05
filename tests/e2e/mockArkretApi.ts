@@ -1427,7 +1427,7 @@ export async function mockArkretApi(
     "ak:policy:019a6aa0-0000-7000-8000-0000000000bb";
   const seededBackupHpkeKey =
     "z6LSbsw3xDCtsMcRWf8HqYViCDXmadAiioEcZCiefbnKxNjt";
-  let recoveryPolicy: Record<string, unknown> | null =
+  const recoveryPolicy: Record<string, unknown> | null =
     options.preseedRecoveryMaterial === true
       ? {
           policy_id: seededRecoveryPolicyId,
@@ -2015,6 +2015,10 @@ export async function mockArkretApi(
     ) {
       const body = await route.request().postDataJSON();
       const lifecycle = body.event;
+      if (lifecycle?.kind === "ak.policy.set" && lifecycle?.payload?.value?.schema === "ak.schema.recovery_policy.v1") {
+        validateMockSchema("schemas/authority-commit-operations.schema.json#/$defs/self_submit_request_body", body);
+        return mockProblem(route, "not_implemented", "This fixture does not admit recovery policy Events.");
+      }
       if (["ak.self.agent.pause", "ak.self.agent.resume", "ak.self.agent.deactivate"].includes(lifecycle?.kind)) {
         validateMockSchema("schemas/authority-commit-operations.schema.json#/$defs/self_submit_request_body", body);
         const id = lifecycle.actor_id?.account_id?.principal_id;
@@ -3379,7 +3383,7 @@ export async function mockArkretApi(
       url.pathname === "/_arkret/self/agent-sidecars" &&
       route.request().method() === "GET"
     ) {
-      return json(route, { sidecars: ownsSidecar ? [sidecarView()] : [] });
+      return json(route, { sidecars: ownsSidecar ? [sidecarView()] : [], has_more: false });
     }
 
     if (
@@ -3798,53 +3802,14 @@ export async function mockArkretApi(
       return route.fulfill({ status: 200, contentType: "image/png", body: Buffer.from(DEMO_AVATAR_PNG_BASE64, "base64") });
     }
 
-    // Recovery bootstrap publishes a signed policy and then uploads an
-    // encrypted secret_storage backup. The server mock stores only the public
-    // policy summary plus opaque backup bodies.
+    // Preseeded policy projections have no underlying Authority authentication
+    // session. Only the live Authority can issue a publication approval.
     if (url.pathname === "/_arkret/self/recovery-policy" && route.request().method() === "GET") {
       return json(route, { active_policy: recoveryPolicy });
     }
-    if (url.pathname === "/_arkret/root/identity/recovery-policy") {
-      if (route.request().method() === "POST") {
-        const body = ((await contractRequestBody(route)) ?? {}) as Record<
-          string,
-          unknown
-        >;
-        const event =
-          typeof body.event === "object" && body.event !== null
-            ? (body.event as Record<string, any>)
-            : {};
-        const policy =
-          typeof event.payload?.value === "object" &&
-          event.payload.value !== null
-            ? (event.payload.value as Record<string, any>)
-            : {};
-        const acceptedAt = new Date().toISOString();
-        const policyId = policy.policy_id ?? seededRecoveryPolicyId;
-        const acceptanceBasisRef = mockCommitId({ policy_id: policyId, version: policy.version ?? 1 });
-        recoveryPolicy = {
-          policy_id: policyId,
-          account_id: accountId,
-          version: policy.version ?? 1,
-          acceptance_basis_ref: acceptanceBasisRef,
-          trust_domain: policy.trust_domain ?? "ak:trust_domain:coland.local",
-          methods: Array.isArray(policy.methods)
-            ? policy.methods
-            : [],
-          policy,
-          supersedes_id: policy.supersedes_id ?? null,
-          expires_at: policy.expires_at ?? null,
-          issued_at: policy.issued_at ?? acceptedAt,
-          accepted_at: acceptedAt,
-        };
-        return json(route, {
-          policy_id: policyId,
-          account_id: accountId,
-          version: policy.version ?? 1,
-          acceptance_basis_ref: acceptanceBasisRef,
-          accepted_at: acceptedAt,
-        });
-      }
+    if (url.pathname === "/_arkret/gate/account/recovery-policy-approvals" && route.request().method() === "POST") {
+      validateMockSchema("schemas/recovery-policy.schema.json#/$defs/recovery_policy_approval_request_body", route.request().postDataJSON());
+      return mockProblem(route, "not_implemented", "This fixture does not issue Account Authority approvals.");
     }
 
     if (options.preseedRecoveryMaterial === true && url.pathname === new URL(PRESEEDED_BACKUP_UNLOCK_FIXTURE.url).pathname) {

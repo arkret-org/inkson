@@ -475,7 +475,7 @@ fn navigation_notifications_agent_withdrawal_and_resolved_device_actions_update_
     let apply = |delta| {
         context.state_store.write(|store| {
             let frame = serde_json::from_value(serde_json::json!({
-                "kind": "delta", "cursor": "ak:cursor:YQ", "notifications": {"items": [delta]}
+                "kind": "delta", "cursor": "ak:cursor:YQ", "notifications": {"deltas": [delta]}
             }))
             .unwrap();
             store

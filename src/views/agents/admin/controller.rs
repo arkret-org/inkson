@@ -229,7 +229,7 @@ impl AgentAdminController {
                         return;
                     }
                     match with_authed_sdk_client(&base, api_token, |http| async move {
-                        http.agent_page().await.map_err(anyhow::Error::from)
+                        http.agent_list().await.map_err(anyhow::Error::from)
                     })
                     .await
                     {
@@ -237,9 +237,8 @@ impl AgentAdminController {
                             if refresh_epoch.get_untracked() != request_epoch {
                                 return;
                             }
-                            let total = resp.agents.len();
+                            let total = resp.len();
                             let rows: Vec<AgentView> = resp
-                                .agents
                                 .into_iter()
                                 .filter_map(agent_view_from_directory_row)
                                 .collect();

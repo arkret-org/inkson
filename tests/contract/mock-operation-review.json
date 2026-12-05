@@ -1207,6 +1207,20 @@
       }
     },
     {
+      "operation_id": "ak.self.events.command.submit.v1",
+      "verification_need": "native_authority",
+      "reason": "Native Consent replacement and recovery policy publication must return the Station's exact signed RealmCommit for the submitted Event. The recovery policy branch independently verifies and consumes a one-time Account Authority approval.",
+      "normative_documents": [
+        "zh/sync/authority-commit-log.md",
+        "zh/identity/key-management.md"
+      ],
+      "source_references": [
+        "coland/crates/http/src/state/authority_pcr.rs",
+        "coland/crates/http/src/routing/identity/recovery/policy_endpoints.rs"
+      ],
+      "mock_test": null
+    },
+    {
       "operation_id": "ak.self.events.read.delivery_status.v1",
       "verification_need": "mock_behavior",
       "reason": "A concrete known-object request and positive mock response are available. Tests validate canonical schema and observable fixture behavior; this does not certify native authorization, persistence or all domain branches.",
@@ -1273,7 +1287,7 @@
       "mock_test": null
     },
     {
-      "operation_id": "ak.self.keys.backups.resource.delete.v1",
+      "operation_id": "ak.self.keys.backups.command.delete.v1",
       "verification_need": "native_authority",
       "reason": "Existing UI fixtures contain backup summaries, not the durable current-device/high-risk challenge and unlock ledger. A positive case needs the real signed challenge/proof, opaque encrypted backup and one-use/replay transaction; a guessed nonce or empty acknowledgement would skip that contract.",
       "normative_documents": [

@@ -1449,7 +1449,7 @@ mod tests {
         let row = json!({"id":id,"action":"upsert","data":data});
         let page = |items: Vec<Value>, complete: bool| {
             frame(json!({
-                "kind":"delta","cursor":"ak:cursor:YQ","notifications":{"items":items},
+                "kind":"delta","cursor":"ak:cursor:YQ","notifications":{"deltas":items},
                 "baseline":{"snapshot_cursor":"ak:cursor:cw","channels":["notifications"],
                             "completed_channels":if complete {json!(["notifications"])} else {json!([])}}
             }))
@@ -1475,7 +1475,7 @@ mod tests {
         wrong["data"]["notification_kind"] = json!("mention");
         let live = |items: Vec<Value>| {
             frame(json!({
-                "kind":"delta","cursor":"ak:cursor:Yg","notifications":{"items":items}
+                "kind":"delta","cursor":"ak:cursor:Yg","notifications":{"deltas":items}
             }))
         };
         let remove = json!({"id":id,"action":"remove","data":{"reason":"source_removed"}});
@@ -2223,7 +2223,7 @@ mod tests {
             &frame(json!({
                 "kind":"delta",
                 "cursor":"ak:cursor:other-carriers",
-                "notifications":{"items":[]},
+                "notifications":{"deltas":[]},
                 "to_device":{"deliveries":[]}
             })),
         );

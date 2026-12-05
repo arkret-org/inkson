@@ -1721,7 +1721,7 @@ fn contacts_panel_with_header(
             let token = ctx.token.get_untracked();
             let base = ctx.base_url.get_untracked();
             let agents = with_authed_sdk_client(&base, token, |http| async move {
-                Ok(http.agent_page().await?.agents)
+                Ok(http.agent_list().await?)
             })
             .await
             .map_err(|error| error.display())?;

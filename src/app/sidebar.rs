@@ -150,7 +150,7 @@ pub(super) fn load_own_agents_for_sidebar(
     let owner = scope.downgrade();
     if let Err(error) = scope.spawn(async move {
         match crate::transport::auth::with_authed_sdk_client(&base, api_token, |http| async move {
-            http.agent_page().await.map_err(anyhow::Error::from)
+            http.agent_list().await.map_err(anyhow::Error::from)
         })
         .await
         {
@@ -158,7 +158,7 @@ pub(super) fn load_own_agents_for_sidebar(
             Ok(response)
                 if owner.upgrade().is_some() && context.session_matches(generation, &account) =>
             {
-                own_agent_rows.revise(|current| *current = active_agents_only(response.agents))
+                own_agent_rows.revise(|current| *current = active_agents_only(response))
             }
             Ok(_) => {}
             Err(err) => {
