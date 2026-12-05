@@ -83,6 +83,7 @@ impl MembershipRemovalSnapshot {
 /// will install once the Station accepts it.
 pub struct MembershipRemovalDraft {
     pub commit_event: crate::operation::LocalOperation,
+    pub public_material: (Vec<u8>, Vec<u8>),
     pub staged_checkpoint: garth::mls::checkpoint::MlsLocalCheckpointEnvelope,
     pub removed_actors: Vec<arkret_sdk::ActorId>,
 }
@@ -126,6 +127,7 @@ pub(crate) fn build_remove_scope_rotate_draft(
     )?;
     Ok(MembershipRemovalDraft {
         commit_event,
+        public_material: staged.public_material,
         staged_checkpoint: staged.staged_checkpoint,
         removed_actors: remove.removed_actors,
     })

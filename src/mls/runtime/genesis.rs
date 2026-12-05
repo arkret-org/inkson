@@ -10,8 +10,7 @@ pub struct InitialMlsCheckpointSummary {
     pub realm_id: String,
     pub group_id: String,
     pub epoch: u64,
-    /// Exact RFC 9420 MLSMessage(GroupInfo) bytes published as a durable,
-    /// content-addressed blob before `ak.mls.genesis` is submitted.
+    /// Exact RFC 9420 MLSMessage(GroupInfo) bytes submitted inline with Genesis.
     pub group_info_bytes: Vec<u8>,
     /// Exact TLS-serialized external ratchet-tree bytes published alongside
     /// [`Self::group_info_bytes`].
@@ -644,38 +643,11 @@ pub fn build_mls_genesis_payload(
     Ok(payload)
 }
 
-/// Publish the exact public epoch-0 MLS material referenced by a genesis
-/// payload. Both uploads are content-address checked before the Event may be
-/// submitted, so an accepted genesis can always service the standard
-/// group-state-material query.
-pub async fn upload_mls_genesis_public_material(
-    api: &crate::transport::TransportClient,
-    summary: &InitialMlsCheckpointSummary,
-) -> Result<(), MlsRuntimeError> {
-    for (label, bytes) in [
-        ("GroupInfo", &summary.group_info_bytes),
-        ("ratchet tree", &summary.ratchet_tree_bytes),
-    ] {
-        let digest = crate::canonical::sha256_digest(bytes);
-        let expected_ref = format!("ak:blob:{digest}");
-        let clients = crate::transport::EndpointClients::new(api.clone());
-        let outcome = clients
-            .blob()
-            .upload_bytes_scoped(
-                bytes.clone(),
-                "application/octet-stream",
-                Some(&summary.realm_id),
-                None,
-            )
-            .await
-            .map_err(|error| {
-                MlsRuntimeError::Genesis(format!("upload MLS {label} material: {error}"))
-            })?;
-        if outcome.blob_ref.as_str() != expected_ref || outcome.size_bytes != bytes.len() as u64 {
-            return Err(MlsRuntimeError::Genesis(format!(
-                "uploaded MLS {label} material does not match its content address"
-            )));
-        }
+impl InitialMlsCheckpointSummary {
+    pub(crate) fn public_material(&self) -> arkret_wire::MlsGroupStateMaterial {
+        arkret_wire::MlsGroupStateMaterial::from_bytes(
+            &self.group_info_bytes,
+            &self.ratchet_tree_bytes,
+        )
     }
-    Ok(())
 }

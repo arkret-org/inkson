@@ -278,12 +278,10 @@ async fn ensure_sidecar_mls_genesis(
         .map_err(anyhow::Error::msg)?
         .ok_or_else(|| anyhow::anyhow!("Sidecar Genesis authoring returned no original unit"))?;
     guard()?;
-    crate::mls::runtime::upload_mls_genesis_public_material(api, &summary)
-        .await
-        .map_err(|error| anyhow::anyhow!(error.user_message()))?;
-    guard()?;
     trace_preparation_stage("genesis_submit_started");
-    let result = submitter.submit_sdk_event(&operation).await?;
+    let result = submitter
+        .submit_genesis(&operation, summary.public_material())
+        .await?;
     trace_preparation_stage("genesis_submit_finished");
     guard()?;
     let accepted = arkret_sdk::EventId::new(result.event_id)?;
@@ -652,6 +650,7 @@ async fn reconcile_existing_sidecar_leaves(
             device.clone(),
             Vec::new(),
             state,
+            staged.public_material,
             staged.staged_checkpoint,
         )
         .await?;
@@ -1020,6 +1019,7 @@ async fn reconcile_sidecar_mls_attempt(
                 device.clone(),
                 draft.authority_hints,
                 state,
+                draft.public_material,
                 draft.staged_checkpoint,
             )
             .await?;

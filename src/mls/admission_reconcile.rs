@@ -269,6 +269,7 @@ async fn submit_mls_admission_for_invitee(
             account.device_id.clone(),
             admission.authority_hints,
             state_store,
+            admission.public_material,
             admission.staged_checkpoint,
         )
     })

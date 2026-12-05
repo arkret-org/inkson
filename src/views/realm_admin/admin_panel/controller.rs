@@ -284,6 +284,7 @@ impl RealmAdminController {
                                 submit_device_id,
                                 Vec::new(),
                                 &state_store_handle,
+                                staged.public_material,
                                 staged.staged_checkpoint,
                             )
                             .await

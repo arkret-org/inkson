@@ -725,7 +725,6 @@ pub fn english_translations() -> TranslationDict {
     dict.set("settings.mimi.title", "MIMI interop checks");
     dict.set("settings.mimi.refresh_directory", "Refresh Directory");
     dict.set("settings.mimi.identifier_query", "Identifier Query");
-    dict.set("settings.mimi.submit_message", "Submit Test Message");
     dict.set("settings.mimi.proxy_download", "Proxy Download");
     dict.set("settings.mimi.directory_badge", "features");
     dict.set("settings.mimi.receipt_title", "Receipt");

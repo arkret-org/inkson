@@ -491,7 +491,7 @@ impl EventSubmitter {
         let _trace = OutboundWriterTrace::acquired("creator_genesis");
         let vault = self.outbound(OutboundLane::Standard)?.store().clone();
         let submission = if let Some(queued) = record.queued_genesis() {
-            event_submission(queued.signed_genesis())?
+            super::creator_genesis_submission(&record, queued.signed_genesis())?
         } else {
             let mut signed = record
                 .epoch_zero()

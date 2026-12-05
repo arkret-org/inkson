@@ -551,6 +551,7 @@ test("settings reads its signed own Station directory and refuses provider-only 
   await expect(byClass(page, "mimi-interop-panel")).toBeVisible();
   await byClass(page, "mimi-refresh-directory").click();
   await expect(byClass(page, "mimi-directory-result")).toContainText("mimi://mimi.example.com");
+  await expect(byClass(page, "mimi-submit-message")).toHaveCount(0);
   for (const feature of ["submit_message", "identifier_query", "proxy_download"]) {
     await expect(byClass(page, "mimi-directory-result")).toContainText(feature);
   }
@@ -558,7 +559,6 @@ test("settings reads its signed own Station directory and refuses provider-only 
   // cannot substitute for it, even when the directory advertises the feature.
   for (const [button, receipt] of [
     ["mimi-identifier-query", "mimi-query-receipt"],
-    ["mimi-submit-message", "mimi-submit-receipt"],
     ["mimi-proxy-download", "mimi-proxy-receipt"],
   ]) {
     await byClass(page, button).click();
@@ -586,7 +586,6 @@ test("a pending directory read preserves independent provider refusals and ignor
     const receipts = new Map<string, string>();
     for (const [button, receipt] of [
       ["mimi-identifier-query", "mimi-query-receipt"],
-      ["mimi-submit-message", "mimi-submit-receipt"],
       ["mimi-proxy-download", "mimi-proxy-receipt"],
     ]) {
       await expect(byClass(page, button)).toBeEnabled();

@@ -985,7 +985,6 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("settings.mimi.title", "MIMI 互操作检查");
     dict.set("settings.mimi.refresh_directory", "刷新目录");
     dict.set("settings.mimi.identifier_query", "标识符查询");
-    dict.set("settings.mimi.submit_message", "提交测试消息");
     dict.set("settings.mimi.proxy_download", "代理下载");
     dict.set("settings.mimi.directory_badge", "能力");
     dict.set("settings.mimi.receipt_title", "回执");
