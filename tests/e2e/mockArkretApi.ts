@@ -822,7 +822,7 @@ export function validateMockResponseForOperation(
     const revisionMembers = ["account_data_key", "current_revision", "current_entry"];
     const accountReadMiss = operation.operation_id === "ak.self.account_data.resource.get.v1"
       && problem?.type === "https://arkret.org/problems/not_found";
-    const privateCasConflict = response?.schema_ref === "schemas/account-data-operations.schema.json#/$defs/actor_private_submit_conflict_problem"
+    const privateCasConflict = operation.operation_id === "ak.self.actor_private_events.command.submit.v1"
       && problem?.type === "https://arkret.org/problems/cas_conflict"
       && revisionMembers.some(key => Object.hasOwn(problem, key));
     const accountRevision = accountReadMiss || privateCasConflict;
@@ -1190,13 +1190,13 @@ export async function mockArkretApi(
     body: Record<string, unknown>,
   ) => {
     const operationId =
-      typeof body.operation_id === "string"
-        ? body.operation_id
+      typeof body.contact_operation_id === "string"
+        ? body.contact_operation_id
         : "ak:operation:01964137-0000-7000-8000-0000000000f2";
     const failed = (reason = "contact_round_conflict") => ({
         status: "failed",
         operation_kind: resultKind,
-        operation_id: operationId,
+        contact_operation_id: operationId,
         reason,
     });
     if (resultKind !== "request") {
@@ -1216,7 +1216,7 @@ export async function mockArkretApi(
           idempotencyKey: body.idempotency_key, prepared });
         return prepared;
       }
-      if (!existing || existing.kind !== resultKind || existing.idempotencyKey !== body.idempotency_key)
+      if (!existing || existing.kind !== resultKind || existing.idempotencyKey === body.idempotency_key)
         return failed("contact_idempotency_conflict");
       const commitBytes = canonicalJson(body);
       if (existing.commitBytes) return existing.commitBytes === commitBytes
@@ -1253,7 +1253,7 @@ export async function mockArkretApi(
       });
       return prepared;
     }
-    if (!existing || existing.idempotencyKey !== body.idempotency_key) {
+    if (!existing || existing.idempotencyKey === body.idempotency_key) {
       return failed("contact_idempotency_conflict");
     }
     const commitBytes = canonicalJson(body);
@@ -3132,7 +3132,7 @@ export async function mockArkretApi(
         url.pathname.endsWith("/reject") ? "reject" : "scope_update", body));
     }
 
-    // U1 — accept / reject an incoming contact request.
+    // Accept an incoming Contact request.
     if (
       url.pathname === "/_arkret/self/contacts/respond" &&
       route.request().method() === "POST"
@@ -3143,7 +3143,7 @@ export async function mockArkretApi(
       >;
       return json(
         route,
-        contactOutcome(body.action === "reject" ? "reject" : "response", body),
+        contactOutcome("response", body),
       );
     }
 

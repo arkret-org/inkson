@@ -51,9 +51,9 @@ async function install() {
   });
   const prepare = (kind: string, ordinal: number) => {
     const f = material.ceremony;
-    return { phase: "prepare", operation_id: `ak:operation:01964137-0000-7000-8000-0000000000${ordinal}`,
+    return { phase: "prepare", contact_operation_id: `ak:operation:01964137-0000-7000-8000-0000000000${ordinal}`,
       idempotency_key: `ceremony-${ordinal}`, peer: material.requester,
-      ...(kind === "response" || kind === "reject" ? { request_event_ref: f.request.signed_event.event_id, action: kind === "response" ? "accept" : "reject" }
+      ...(kind === "response" || kind === "reject" ? { request_event_ref: f.request.signed_event.event_id, ...(kind === "reject" ? { action: "reject" } : {}) }
         : { contact_round_id: f.round.contact_round_id, version: kind === "scope_update" ? 2 : 3,
           predecessor_event_ref: kind === "scope_update" ? f.response.signed_event.event_id : f.scope_update.signed_event.event_id }),
       ...(kind === "response" ? { granted_to_peer_scopes: ["invite", "direct_message"] } : {}),
@@ -68,7 +68,7 @@ async function install() {
     expect((await invoke(kind, body))?.body).toEqual(prepared);
     const signed_event = inksonWire("contact-request-sign", { prepared, seed_b64url: seed,
       holder_did: CURRENT_PRINCIPAL_DID, device_id: device });
-    const commit = { phase: "commit", operation_id: body.operation_id, idempotency_key: body.idempotency_key,
+    const commit = { phase: "commit", contact_operation_id: body.contact_operation_id, idempotency_key: `commit:${body.idempotency_key}`,
       reservation_handle: prepared.reservation_handle, signed_event };
     const accepted = (await invoke(kind, commit))?.body as Record<string, any>;
     expect(accepted).toMatchObject({ status: "accepted", operation_kind: kind });

@@ -414,7 +414,7 @@ async fn submit_contact_response(
 ) -> anyhow::Result<()> {
     let session = crate::transport::auth::AuthoringSessionFence::capture()?;
     use arkret_sdk::contact_operations::{
-        ContactAcceptAction, ContactAcceptPrepareRequestBody, ContactAcceptRequestBody,
+        ContactAcceptPrepareRequestBody, ContactAcceptRequestBody,
         ContactCommitPhase, ContactCommitRequestBody, ContactOperationResponseBody,
         ContactPreparePhase, ContactPreparedResponseBody, ContactRejectAction,
         ContactRejectPrepareRequestBody, ContactRejectRequestBody,
@@ -430,7 +430,6 @@ async fn submit_contact_response(
             idempotency_key: idempotency_key.clone(),
             peer: peer.clone(),
             request_event_ref: request_event_ref.clone(),
-            action: ContactAcceptAction::Accept,
             granted_to_peer_scopes: crate::transport::contacts::default_contact_scopes(),
         });
         let prepared = http
@@ -480,7 +479,7 @@ async fn submit_contact_response(
         let commit = ContactAcceptRequestBody::Commit(ContactCommitRequestBody {
             phase: ContactCommitPhase::Commit,
             operation_id: operation_id.clone(),
-            idempotency_key,
+            idempotency_key: ContactCommitRequestBody::idempotency_key_for(&operation_id)?,
             reservation_handle,
             signed_event: signed_event.event().clone(),
         });
@@ -551,7 +550,7 @@ async fn submit_contact_response(
         let commit = ContactRejectRequestBody::Commit(ContactCommitRequestBody {
             phase: ContactCommitPhase::Commit,
             operation_id: operation_id.clone(),
-            idempotency_key,
+            idempotency_key: ContactCommitRequestBody::idempotency_key_for(&operation_id)?,
             reservation_handle,
             signed_event: signed_event.event().clone(),
         });
@@ -1151,7 +1150,7 @@ pub async fn update_contact_scopes(
     let commit = ContactScopeUpdateRequestBody::Commit(ContactCommitRequestBody {
         phase: ContactCommitPhase::Commit,
         operation_id: operation_id.clone(),
-        idempotency_key,
+        idempotency_key: ContactCommitRequestBody::idempotency_key_for(&operation_id)?,
         reservation_handle,
         signed_event: signed_event.event().clone(),
     });
@@ -1259,7 +1258,7 @@ pub async fn tombstone_contact(
     let commit = ContactTombstoneRequestBody::Commit(ContactCommitRequestBody {
         phase: ContactCommitPhase::Commit,
         operation_id: operation_id.clone(),
-        idempotency_key,
+        idempotency_key: ContactCommitRequestBody::idempotency_key_for(&operation_id)?,
         reservation_handle,
         signed_event: signed_event.event().clone(),
     });

@@ -654,7 +654,7 @@ impl crate::transport::TransportClient {
         let commit = ContactOperationRequestBody::Commit(ContactCommitRequestBody {
             phase: ContactCommitPhase::Commit,
             operation_id: operation_id.clone(),
-            idempotency_key,
+            idempotency_key: ContactCommitRequestBody::idempotency_key_for(&operation_id)?,
             reservation_handle,
             signed_event: signed_event.event().clone(),
         });

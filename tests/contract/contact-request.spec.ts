@@ -11,7 +11,7 @@ const peerAnchor = inksonWire<Record<string, any>>("mock-realm-fixture", {
   salt: 10, title: "Contact peer anchor", seed_b64url: Buffer.alloc(32, 4).toString("base64url"),
 });
 const prepare = {
-  phase: "prepare", operation_id: "ak:operation:01964137-0000-7000-8000-0000000000f2",
+  phase: "prepare", contact_operation_id: "ak:operation:01964137-0000-7000-8000-0000000000f2",
   idempotency_key: "contact-request-contract",
   peer: { kind: "human", account_id: peerAnchor.identity.account_id },
   granted_to_peer_scopes: ["invite", "direct_message", "voice_call", "video_call", "presence"],
@@ -20,11 +20,11 @@ const prepare = {
 };
 
 test("Contact operation id preserves the current prefixed UUIDv7 contract", () => {
-  const schema = "schemas/principal-operations.schema.json#/$defs/operation_id";
-  expect(() => validateMockSchema(schema, prepare.operation_id)).not.toThrow();
+  const schema = "schemas/principal-operations.schema.json#/$defs/contact_operation_id";
+  expect(() => validateMockSchema(schema, prepare.contact_operation_id)).not.toThrow();
   for (const invalid of [
-    prepare.operation_id.replace("ak:operation:", ""),
-    prepare.operation_id.replace("ak:operation:", "ak:operation:contact.request."),
+    prepare.contact_operation_id.replace("ak:operation:", ""),
+    prepare.contact_operation_id.replace("ak:operation:", "ak:operation:contact.request."),
     "ak:operation:01964137-0000-4000-8000-0000000000f2",
   ]) expect(() => validateMockSchema(schema, invalid)).toThrow();
 });
@@ -41,7 +41,7 @@ async function fixture(options: Parameters<typeof mockArkretApi>[1] = {}) {
     prepared, seed_b64url: SEED, holder_did: CURRENT_PRINCIPAL_DID, device_id: DEVICE,
   });
   const commit = {
-    phase: "commit", operation_id: prepare.operation_id, idempotency_key: prepare.idempotency_key,
+    phase: "commit", contact_operation_id: prepare.contact_operation_id, idempotency_key: "contact-commit-1",
     reservation_handle: prepared.reservation_handle, signed_event: signed,
   };
   return { handler: handler(), prepared, signed, commit };
@@ -68,7 +68,7 @@ test("Contact request consumes a real SDK draft and signed receipt with exact re
   expect(rows[0].granted_by_peer_scopes).toEqual([]);
   expect(rows[0].bidirectional_scopes).toEqual([]);
   expect((await driveOnce(handler, { url: URL, method: "POST", postData: {
-    ...prepare, operation_id: "ak:operation:01964137-0000-7000-8000-0000000000f3", idempotency_key: "another-request",
+    ...prepare, contact_operation_id: "ak:operation:01964137-0000-7000-8000-0000000000f3", idempotency_key: "another-request",
   } }))?.body).toMatchObject({ status: "failed", reason: "contact_round_conflict" });
   const conflicting = { ...commit, idempotency_key: "different-idempotency" };
   expect((await driveOnce(handler, { url: URL, method: "POST", postData: conflicting }))?.body).toMatchObject({

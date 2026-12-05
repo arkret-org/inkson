@@ -478,7 +478,7 @@ pub fn operation(input: Value) -> Result<Value> {
         .context("Contact commit has no reservation")?;
     let prepared_value = serde_json::to_value(&prepared)?;
     ensure!(
-        prepared_value["operation_id"] == body.operation_id.as_str()
+        prepared_value["contact_operation_id"] == body.operation_id.as_str()
             && prepared_value["operation_kind"] == serde_json::to_value(input.operation_kind)?
             && prepared_value["reservation_handle"] == body.reservation_handle.as_str()
             && body.reservation_handle == reservation_handle,
