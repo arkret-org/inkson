@@ -1215,10 +1215,11 @@ pub(super) fn dispatch_board_archive_cascade(
         let result = with_authed_api(&base_url, credential, |api| async move {
             let (app, state_store, realm_id, board_space_id) = discovery;
             let http = api.sdk_http_client()?;
-            let (spaces, strands) = futures_util::try_join!(
+            let (spaces, strands) = futures_util::future::try_join(
                 crate::transport::realm_read::list_realm_spaces_scoped(&http, &realm_id, &fence),
                 crate::transport::realm_read::list_realm_strands_scoped(&http, &realm_id, &fence),
-            )?;
+            )
+            .await?;
             anyhow::ensure!(
                 app.session_generation.get_untracked() == generation
                     && app.active_account.get_untracked().map(|account| (
