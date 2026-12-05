@@ -191,7 +191,7 @@ mod tests {
             Did::new("did:web:identity.example".to_owned()).expect("valid did"),
             TrustDomainId::new("ak:trust_domain:identity.example").expect("valid trust domain"),
             ServiceKind::IdentityRegistry,
-            vec!["ak.operation_bundle.identity_registry.describe.v1".to_owned()],
+            Vec::new(),
             vec![TransportBinding::HttpJson {
                 base_url: "https://identity.example/".to_owned(),
                 extension_profile_required: (),

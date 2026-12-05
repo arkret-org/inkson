@@ -75,7 +75,6 @@ fn inkson_accepts_server_contract_payloads() {
         "protocol_version": "1.0",
         "supported_profiles": ["ak.profile.core_event_store.v1"],
         "supported_operation_bundles": [
-            "ak.operation_bundle.station.describe.v1",
             "ak.operation_bundle.station.http_core_current.v1"
         ],
         "transport_bindings": [{
@@ -104,7 +103,7 @@ fn inkson_accepts_server_contract_payloads() {
     let mut identity = describe.clone();
     identity.service_kind = arkret_sdk::ServiceKind::IdentityRegistry;
     identity.supported_operation_bundles =
-        vec!["ak.operation_bundle.identity_registry.describe.v1".to_owned()];
+        Vec::new();
     identity
         .validate()
         .expect("identity describe uses canonical ServiceDescribe");
@@ -132,7 +131,6 @@ fn inkson_accepts_server_contract_payloads() {
         "protocol_version": "1.0",
         "supported_profiles": ["ak.profile.minimal_client.v1"],
         "supported_operation_bundles": [
-            "ak.operation_bundle.station.describe.v1",
             "ak.operation_bundle.station.http_core_current.v1"
         ],
         "transport_bindings": [{
@@ -187,7 +185,6 @@ fn inkson_accepts_server_contract_payloads() {
         "protocol_version": "1.0",
         "supported_profiles": [],
         "supported_operation_bundles": [
-            "ak.operation_bundle.directory_service.describe.v1",
             "ak.operation_bundle.directory_service.public_read.v1"
         ],
         "transport_bindings": [{
@@ -486,7 +483,6 @@ fn server_description_gates_event_envelope_write_plane() {
             "ak.profile.station_events_api.v1"
         ],
         "supported_operation_bundles": [
-            "ak.operation_bundle.station.describe.v1",
             "ak.operation_bundle.station.http_core_current.v1"
         ],
         "transport_bindings": [{
@@ -529,7 +525,6 @@ fn server_description_gates_event_envelope_write_plane() {
             "ak.profile.station_events_api.v1"
         ],
         "supported_operation_bundles": [
-            "ak.operation_bundle.station.describe.v1",
             "ak.operation_bundle.station.http_core_current.v1"
         ],
         "transport_bindings": [{
@@ -573,7 +568,6 @@ fn server_description_gates_event_envelope_write_plane() {
             "protocol_version": "1.0",
             "supported_profiles": [],
             "supported_operation_bundles": [
-                "ak.operation_bundle.station.describe.v1",
                 "ak.operation_bundle.station.websocket.v1"
             ],
             "supported_features": []
@@ -592,7 +586,6 @@ fn server_description_gates_event_envelope_write_plane() {
         "supported_profiles": [],
         "supported_operation_bundles": [
             "ak.operation_bundle.station.agent_pairing_handoff.v1",
-            "ak.operation_bundle.station.describe.v1"
         ],
         "transport_bindings": [{
             "kind": "http_json",

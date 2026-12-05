@@ -31,13 +31,6 @@ fn effective_grants_path(
     Ok(format!("/_arkret/self/authz/effective-grants?{query}"))
 }
 
-fn realm_organizations_path(realm_id: &arkret_sdk::RealmId) -> String {
-    format!(
-        "/_arkret/self/realms/{}/organizations",
-        path_component(realm_id.as_str())
-    )
-}
-
 fn realm_projection_path(
     realm_id: &arkret_sdk::RealmId,
     collection: &'static str,
@@ -203,14 +196,14 @@ pub async fn list_realm_organizations(
     arkret_models_collaboration::governance::realm_governance::RealmOrganizationRelationshipList,
 > {
     let realm_id = arkret_sdk::RealmId::new(trim_realm_id(realm_id))?;
-    http.get(&realm_organizations_path(&realm_id))
+    http.realm_organizations_list(&realm_id)
         .await
         .map_err(anyhow::Error::from)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{effective_grants_path, realm_organizations_path, realm_projection_path};
+    use super::{effective_grants_path, realm_projection_path};
 
     #[test]
     fn effective_grants_uses_the_canonical_actor_query() {
@@ -235,18 +228,6 @@ mod tests {
         assert!(!path.contains("subject_station_id="));
     }
 
-    #[test]
-    fn realm_organization_path_encodes_the_typed_realm_id() {
-        let realm_id = arkret_sdk::RealmId::new(
-            "ak:realm:ASZ8VNF9qzH4Hcjd-1qOOKONYlZmfQOIRvMYdkQ0XXBH".to_owned(),
-        )
-        .unwrap();
-
-        assert_eq!(
-            realm_organizations_path(&realm_id),
-            "/_arkret/self/realms/ak%3Arealm%3AASZ8VNF9qzH4Hcjd-1qOOKONYlZmfQOIRvMYdkQ0XXBH/organizations"
-        );
-    }
 
     #[test]
     fn projection_page_path_encodes_opaque_continuation() {

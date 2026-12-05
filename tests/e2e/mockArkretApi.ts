@@ -11,9 +11,7 @@ import { remainingOperationMock } from "./mockRemainingOperations";
 import { nativeReadReplay } from "./mockNativeReadEvidence";
 import {
   currentHttpDescribeCapabilities,
-  DIRECTORY_DESCRIBE_BUNDLE,
   DIRECTORY_PUBLIC_READ_BUNDLE,
-  PRINCIPAL_DESCRIBE_BUNDLE,
   PRINCIPAL_HTTP_CORE_BUNDLE,
 } from "./currentDescribeCapabilities";
 
@@ -1864,7 +1862,7 @@ export async function mockArkretApi(
       service_resolution: { did: resolution.normalized_did_document.did,
         method_history_head: resolution.method_history_evidence.boundary.to_method_history_head,
         version_id: resolution.method_history_evidence.boundary.to_version_id },
-      ...currentHttpDescribeCapabilities(["ak.operation_bundle.applet_service.describe.v1"], "https://applet.example/"),
+      ...currentHttpDescribeCapabilities([], "https://applet.example/"),
     }),
   });
   const archivalReads = options.nativeReadEvidence ? nativeReadReplay(
@@ -3978,7 +3976,7 @@ function directoryServiceDescribe() {
     protocol_version: "1.0",
     supported_profiles: [],
     ...currentHttpDescribeCapabilities(
-      [DIRECTORY_DESCRIBE_BUNDLE, DIRECTORY_PUBLIC_READ_BUNDLE],
+      [DIRECTORY_PUBLIC_READ_BUNDLE],
       "https://directory.example/",
     ),
     supported_features: [],
@@ -4024,7 +4022,6 @@ function principalServiceDescribe(baseUrl = "https://local.host/") {
     ],
     supported_features: [],
     ...currentHttpDescribeCapabilities([
-      PRINCIPAL_DESCRIBE_BUNDLE,
       PRINCIPAL_HTTP_CORE_BUNDLE,
     ], baseUrl),
     authentication_metadata: {
@@ -4082,7 +4079,6 @@ function identityRegistryServiceDescribe() {
     service_kind: "identity_registry",
     supported_profiles: ["ak.profile.identity_registry.v1"],
     supported_operation_bundles: [
-      "ak.operation_bundle.identity_registry.describe.v1",
       "ak.operation_bundle.identity_registry.http_core.v1",
     ],
     transport_bindings: [

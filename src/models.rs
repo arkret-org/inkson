@@ -772,7 +772,6 @@ mod tests {
             arkret_sdk::TrustDomainId::new("ak:trust_domain:example.net").unwrap(),
             arkret_sdk::ServiceKind::Station,
             vec![
-                "ak.operation_bundle.station.describe.v1".to_owned(),
                 "ak.operation_bundle.station.http_core_current.v1".to_owned(),
             ],
             vec![arkret_sdk::TransportBinding::HttpJson {
@@ -791,7 +790,6 @@ mod tests {
             arkret_sdk::ServiceKind::Station,
             vec![
                 "ak.operation_bundle.station.agent_pairing_handoff.v1".to_owned(),
-                "ak.operation_bundle.station.describe.v1".to_owned(),
             ],
             vec![arkret_sdk::TransportBinding::HttpJson {
                 base_url: "https://service.example/_arkret".to_owned(),

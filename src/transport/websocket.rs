@@ -550,7 +550,6 @@ pub(crate) mod tests {
         binding: arkret_sdk::TransportBinding,
     ) -> arkret_sdk::ServiceDescribe {
         let mut bundles = vec![
-            "ak.operation_bundle.station.describe.v1".to_owned(),
             bundle_id.to_owned(),
         ];
         bundles.sort();

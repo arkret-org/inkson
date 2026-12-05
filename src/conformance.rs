@@ -910,7 +910,6 @@ mod tests {
     #[test]
     fn realm_creation_does_not_require_identity_resolver_or_upload_transport() {
         let description = station(&[
-            "ak.operation_bundle.station.describe.v1",
             "ak.operation_bundle.station.http_core_current.v1",
         ]);
         assert!(!description.supports_operation(ServiceOperationId::RootIdentityReadResolveV1));

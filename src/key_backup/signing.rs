@@ -372,9 +372,9 @@ async fn fetch_key_backup_with_unlock_proof(
                 subject_actor_id: None,
                 custody_authorization_ref: None,
                 content_history: None,
-                request_id: arkret_sdk::Base64UrlString::new(
-                    B64.encode(crate::operation::uuid_v7().as_bytes()),
-                )
+                request_id: arkret_sdk::RequestId::new(format!(
+                    "ak:request:{}", crate::operation::uuid_v7()
+                ))
                 .map_err(anyhow::Error::msg)?,
             };
             Some(
@@ -644,7 +644,7 @@ mod tests {
             ciphertext_digest: backup.ciphertext_digest.clone(),
             audience: arkret_sdk::NonEmptyString::new("https://station.example").unwrap(),
             service_id: account.station_id,
-            request_id: arkret_sdk::Base64UrlString::new(B64.encode([2u8; 16])).unwrap(),
+            request_id: arkret_sdk::RequestId::new("ak:request:01964137-0000-7000-8000-000000000002").unwrap(),
             issued_at: now,
             expires_at: now + chrono::Duration::seconds(300),
         };
