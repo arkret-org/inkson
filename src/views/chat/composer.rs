@@ -42,6 +42,23 @@ fn primary_send_action(
 #[cfg(test)]
 mod tests;
 
+fn composer_audience_hint(
+    app: Rc<crate::presentation::InksonContext>,
+    route: Bond<arkret_sdk::AgentMentionRoute>,
+) -> View {
+    crate::presentation::widgets::reactive_distinct(route, move |scope, route| {
+        let key = match route {
+            arkret_sdk::AgentMentionRoute::Shared => "chat.composer.realm_scope",
+            arkret_sdk::AgentMentionRoute::Direct => "chat.composer.direct_scope",
+            arkret_sdk::AgentMentionRoute::Sidecar => "chat.composer.private_scope",
+            arkret_sdk::AgentMentionRoute::BlockedMixedPrivateTargets => {
+                "chat.composer.mixed_targets"
+            }
+        };
+        crate::presentation::widgets::paragraph("composer-send-scope", app.translated(scope, key))
+    })
+}
+
 fn ordinary_composer_scope(realm: &str, channel: &ChannelEntity) -> Option<arkret_sdk::ScopeRef> {
     if channel.is_private_sidecar {
         return None;
@@ -953,20 +970,7 @@ pub(super) fn chat_composer(
             }))
             .fill(menu_items),
     ));
-    let private_label_app = app.clone();
-    let audience = reactive_distinct(
-        scope.bond(move || matches!(preview.get().route, arkret_sdk::AgentMentionRoute::Sidecar)),
-        move |scope, private| {
-            if private {
-                paragraph(
-                    "composer-send-scope",
-                    private_label_app.translated(scope, "chat.composer.private_scope"),
-                )
-            } else {
-                empty()
-            }
-        },
-    );
+    let audience = composer_audience_hint(app.clone(), scope.bond(move || preview.get().route));
     let reply_app = app.clone();
     let reply_source = scope.bond(move || {
         let current = context.get();

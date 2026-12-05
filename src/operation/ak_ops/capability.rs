@@ -352,6 +352,104 @@ mod tests {
     }
 
     #[test]
+    fn original_issuer_withdrawal_pins_current_and_rejects_foreign_or_terminal_rows() {
+        use arkret_sdk::exact_current_state::{
+            CapabilityGrantExactCurrentSelector, CapabilityGrantExactCurrentSelectorKind,
+            CurrentCapabilityGrant,
+        };
+
+        let realm =
+            arkret_sdk::RealmId::new("ak:realm:AV1bzsPGpTD74Cq12d9EOrCkieTddiSndS0kDtK1W2hM")
+                .unwrap();
+        let controller = crate::test_support::authority("did:web:issuer.example");
+        let agent = crate::test_support::authority("did:web:agent.example");
+        let join = arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [0x41; 32]);
+        let grant = capability_grant_owned_agent(
+            realm.as_str(),
+            controller.principal_id.as_str(),
+            &controller,
+            &agent,
+            &join,
+            &join,
+            &["ak.message.create"],
+            arkret_sdk::WireResourceSelector::strand(
+                realm.clone(),
+                arkret_sdk::StrandId::from_event_id(&join),
+            ),
+        )
+        .unwrap()
+        .build_sdk_event("inkson")
+        .unwrap();
+        let id = arkret_sdk::GrantId::from_event_id(&join);
+        let mut value = grant.payload_value()["grant"].clone();
+        value["id"] = json!(id);
+        value["status"] = json!("active");
+        value["authority_depth"] = json!(1);
+        value["authority_root_ref"] = value["issuer_authority_refs"][0].clone();
+        let row = CurrentCapabilityGrant {
+            selector: CapabilityGrantExactCurrentSelector {
+                kind: CapabilityGrantExactCurrentSelectorKind::CapabilityGrant,
+                grant_id: id.clone(),
+            },
+            source_stream_ref: arkret_sdk::CommitStreamRef::Realm {
+                realm_id: realm.clone(),
+            },
+            revision: arkret_sdk::CurrentRevision {
+                commit_id: arkret_sdk::RealmCommitId::from_digest([0x42; 32]),
+                stream_position: 9,
+            },
+            value: serde_json::from_value(value).unwrap(),
+        };
+        let revoke = capability_revoke_from_owned_current(
+            realm.as_str(),
+            controller.principal_id.as_str(),
+            &row,
+            Some("withdraw"),
+        )
+        .unwrap()
+        .build_sdk_event("inkson")
+        .unwrap();
+        let payload = revoke
+            .typed_payload::<arkret_sdk::event_spec::CapabilityRevoke>()
+            .unwrap();
+        assert_eq!(payload.grant_id, id);
+        assert_eq!(payload.expected_commit_id, row.revision.commit_id);
+        assert_eq!(
+            revoke.actor_id(),
+            &arkret_sdk::ActorId::account(controller.clone())
+        );
+        for mutation in 0..5 {
+            let mut wrong = row.clone();
+            match mutation {
+                0 => wrong.value.status = arkret_sdk::CapabilityGrantStatus::Revoked,
+                1 => wrong.value.issuer_id = arkret_sdk::ActorId::account(agent.clone()),
+                2 => wrong.value.realm_id = None,
+                3 => {
+                    wrong.selector.grant_id =
+                        arkret_sdk::GrantId::from_event_id(&arkret_sdk::EventId::from_digest(
+                            arkret_sdk::DigestSuite::Sha256,
+                            [0x44; 32],
+                        ))
+                }
+                _ => {
+                    wrong.source_stream_ref = arkret_sdk::CommitStreamRef::Realm {
+                        realm_id: arkret_sdk::RealmId::from_event_id(&join),
+                    }
+                }
+            }
+            assert!(
+                capability_revoke_from_owned_current(
+                    realm.as_str(),
+                    controller.principal_id.as_str(),
+                    &wrong,
+                    None,
+                )
+                .is_err()
+            );
+        }
+    }
+
+    #[test]
     fn owned_agent_confirmation_has_one_exact_source_and_cannot_regrant() {
         let realm =
             arkret_sdk::RealmId::new("ak:realm:AV1bzsPGpTD74Cq12d9EOrCkieTddiSndS0kDtK1W2hM")

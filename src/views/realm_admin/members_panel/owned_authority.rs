@@ -80,6 +80,14 @@ impl AuthorityInputs {
 pub(super) struct AuthorityInputPool {
     owner: glory::ui::WeakScope,
     entries: Cage<std::collections::HashMap<AuthorityInputKey, AuthorityInputs>>,
+    withdrawals: Cage<std::collections::HashMap<AuthorityInputKey, WithdrawalInputs>>,
+}
+
+#[derive(Clone, Copy)]
+struct WithdrawalInputs {
+    pending: Cage<bool>,
+    message: Cage<String>,
+    refresh: Cage<u64>,
 }
 
 impl AuthorityInputPool {
@@ -87,7 +95,30 @@ impl AuthorityInputPool {
         Self {
             owner: scope.downgrade(),
             entries: scope.cage(std::collections::HashMap::new()),
+            withdrawals: scope.cage(std::collections::HashMap::new()),
         }
+    }
+
+    fn withdrawal_inputs(&self, context: &InksonContext, realm: &str) -> Option<WithdrawalInputs> {
+        let owner = self.owner.upgrade()?;
+        // The empty Agent component identifies the Realm's issuer ledger in
+        // this UI-only pool; it is never a protocol selector or storage key.
+        let key = AuthorityInputKey::capture(context, realm, "")?;
+        if let Some(inputs) = self.withdrawals.get_untracked().get(&key).copied() {
+            return Some(inputs);
+        }
+        let inputs = WithdrawalInputs {
+            pending: owner.cage(false),
+            message: owner.cage(String::new()),
+            refresh: owner.cage(0),
+        };
+        self.withdrawals.revise(|entries| {
+            entries.retain(|other, _| {
+                other.generation == key.generation && other.holder == key.holder
+            });
+            entries.insert(key, inputs);
+        });
+        Some(inputs)
     }
 
     fn inputs(&self, context: &InksonContext, realm: &str, agent: &str) -> Option<AuthorityInputs> {
@@ -483,15 +514,8 @@ async fn withdraw_owned_grant(
         let realm = arkret_sdk::RealmId::new(send_realm)?;
         let current = exact_grant(&http, &realm, &send_id).await?;
         send_fence.check_session_identity()?;
-        let event = ak_ops::capability_revoke_from_owned_current(
-            realm.as_str(),
-            send_account.principal_id.as_str(),
-            &current,
-            Some("controller_withdrawal"),
-        )?
-        .build_sdk_event("inkson")?;
         let accepted = crate::app::runtime_adapter::event_submitter(http)
-            .submit_sdk_event(&event)
+            .submit_owned_agent_withdrawal(&realm, &current, Some("controller_withdrawal"))
             .await?;
         anyhow::ensure!(
             accepted.is_committed(),
@@ -522,6 +546,12 @@ async fn withdraw_owned_grant(
         Ok(current.value.status == arkret_sdk::CapabilityGrantStatus::Revoked)
     })
     .await;
+    #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
+    tracing::warn!(
+        confirmed = matches!(&revoked, Ok(true)),
+        failed = revoked.is_err(),
+        "owned grant withdrawal reconciliation"
+    );
     fence
         .check_session_identity()
         .map_err(ApiCallError::Failed)?;
@@ -1160,10 +1190,22 @@ fn withdraw_button(
         },
     )
 }
-pub(super) fn withdrawal(scope: &Scope, context: Rc<InksonContext>, realm: String) -> View {
-    let refresh = scope.cage(0_u64);
-    let pending = scope.cage(false);
-    let message = scope.cage(String::new());
+pub(super) fn withdrawal(
+    scope: &Scope,
+    context: Rc<InksonContext>,
+    realm: String,
+    inputs: AuthorityInputPool,
+) -> View {
+    // Roster invalidation may replace the rendered ledger while a withdrawal
+    // is unknown. Its command, pending flag and fresh read belong to the page.
+    let Some(WithdrawalInputs {
+        refresh,
+        pending,
+        message,
+    }) = inputs.withdrawal_inputs(&context, &realm)
+    else {
+        return empty();
+    };
     let load_context = context.clone();
     let load_realm = realm.clone();
     let resource = crate::presentation::widgets::resource(scope, move || {
@@ -1329,6 +1371,64 @@ mod input_lifetime_tests {
             pending.extend(node.children.iter().rev().copied());
         }
         found
+    }
+
+    #[test]
+    fn withdrawal_feedback_survives_ledger_replacement_and_is_separate_per_holder() {
+        let _secure = crate::secure_key_store::DefaultSecureKeyStoreTestGuard::replace(
+            std::sync::Arc::new(crate::secure_key_store::MemorySecureKeyStore::default()),
+        );
+        let (app, context, _directory) = crate::views::settings::restored_surface_tests::harness();
+        let account = crate::test_support::AccountFixture::new("did:web:alice.example").build();
+        context
+            .active_account
+            .revise(|value| *value = Some(account));
+        let pool = AuthorityInputPool::new(app.scope());
+        let repaint = app.scope().cage(0_u64);
+        let observed = Rc::new(RefCell::new(None::<WithdrawalInputs>));
+        app.mount(reactive(repaint, {
+            let pool = pool.clone();
+            let context = context.clone();
+            let observed = observed.clone();
+            move |_, _| {
+                *observed.borrow_mut() = pool.withdrawal_inputs(&context, "ledger-realm");
+                paragraph("withdrawal-input-fixture", "ledger")
+            }
+        }))
+        .unwrap();
+        app.flush().unwrap();
+        let first_node = nodes(&app, "withdrawal-input-fixture")[0];
+        let command = observed.borrow().unwrap();
+        command.pending.revise(|value| *value = true);
+        repaint.revise(|value| *value += 1);
+        app.flush().unwrap();
+        assert_ne!(first_node, nodes(&app, "withdrawal-input-fixture")[0]);
+        let current = observed.borrow().unwrap();
+        assert!(current.pending.get_untracked());
+        // The old command continuation updates the replacement ledger's read
+        // dependency; it cannot be lost with the row that initiated the write.
+        command
+            .message
+            .revise(|value| *value = "confirmed by exact current".into());
+        command.refresh.revise(|value| *value += 1);
+        command.pending.revise(|value| *value = false);
+        assert_eq!(current.refresh.get_untracked(), 1);
+        assert_eq!(
+            current.message.get_untracked(),
+            "confirmed by exact current"
+        );
+        assert!(!current.pending.get_untracked());
+        context.session_generation.revise(|value| *value += 1);
+        let replacement = pool.withdrawal_inputs(&context, "ledger-realm").unwrap();
+        assert_eq!(replacement.refresh.get_untracked(), 0);
+        assert!(replacement.message.get_untracked().is_empty());
+        context.active_account.revise(|value| {
+            value.as_mut().unwrap().authority.station_id =
+                crate::test_support::core_id("did:web:other.example");
+        });
+        let foreign = pool.withdrawal_inputs(&context, "ledger-realm").unwrap();
+        replacement.pending.revise(|value| *value = true);
+        assert!(!foreign.pending.get_untracked());
     }
 
     #[test]

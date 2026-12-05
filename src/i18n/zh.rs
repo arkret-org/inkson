@@ -2505,6 +2505,14 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("chat.composer.sending", "发送中…");
     dict.set("chat.composer.opening", "打开中…");
     dict.set(
+        "chat.composer.realm_scope",
+        "发送到当前 Realm 讨论；仅此范围内获授权的读者可见",
+    );
+    dict.set(
+        "chat.composer.direct_scope",
+        "仅此 Direct 对话的两名参与者可见",
+    );
+    dict.set(
         "chat.composer.private_scope",
         "私密 · 仅你和获授权的 Agent 可见",
     );
@@ -4319,7 +4327,7 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("agent_runtime.approving", "正在批准代理运行时…");
     dict.set(
         "agent_runtime.approved_current",
-        "运行时密钥已批准({id})。代理的恢复备份已是最新。",
+        "运行时密钥已批准（{id}）。",
     );
     dict.set(
         "agent_runtime.err_approval_failed",

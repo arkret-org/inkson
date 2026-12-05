@@ -524,7 +524,7 @@
   .realm-row-actions { opacity: 1; pointer-events: auto; }
 }
 .workspace-list-heading .realm-list-actions .sapid-menu-trigger,
-.realm-row-actions .sapid-popover-trigger {
+.realm-row-actions .realm-row-actions-trigger {
   display: grid;
   place-items: center;
   width: var(--realm-action-size, var(--control-md));
@@ -536,12 +536,12 @@
   color: var(--text-2);
 }
 .workspace-list-heading .realm-list-actions .sapid-menu-trigger:is(:hover, [aria-expanded="true"]),
-.realm-row-actions .sapid-popover-trigger:is(:hover, [aria-expanded="true"]) {
+.realm-row-actions .realm-row-actions-trigger:is(:hover, [aria-expanded="true"]) {
   background: var(--hover-strong);
   color: var(--text);
 }
 .realm-list-actions .sapid-menu-trigger .ui-icon path,
-.realm-row-actions .sapid-popover-trigger .ui-icon path { stroke-width: 3.5; }
+.realm-row-actions .realm-row-actions-trigger .ui-icon path { stroke-width: 3.5; }
 .realm-row-actions-panel {
   width: 188px;
   padding: 0;

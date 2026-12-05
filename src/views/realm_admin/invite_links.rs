@@ -564,6 +564,9 @@ pub(crate) fn page(
                             busy.revise(|value| *value = false);
                             match result {
                                 Ok(value) => message.revise(|current| *current = value),
+                                Err(error) if accept && error.inner().is::<crate::mls::private_admission::PreparedMembershipOriginal>() => message.revise(|value| {
+                                    *value = error.display()
+                                }),
                                 Err(_) if accept && accepted_join.get_untracked().is_some() => message.revise(|value| {
                                     *value = "Membership is accepted, but live synchronization is pending. Confirm again to retry synchronization without submitting another invitation.".into()
                                 }),

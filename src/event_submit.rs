@@ -1598,6 +1598,13 @@ impl EventSubmitter {
         intent: &EventIntent,
     ) -> anyhow::Result<arkret_sdk::AuthoredEvent> {
         let intent = self.prepare_authoring_intent(intent).await?;
+        self.author_prepared_intent(&intent).await
+    }
+
+    async fn author_prepared_intent(
+        &self,
+        intent: &EventIntent,
+    ) -> anyhow::Result<arkret_sdk::AuthoredEvent> {
         let digest_suite = self.digest_suite_for_intent(&intent)?;
         let proof_context = self.event_proof_context(digest_suite).await?;
         let mut event = intent
@@ -1821,6 +1828,52 @@ impl EventSubmitter {
 
     // ------------------------------------------------------------ submitting
 
+    /// The original issuer's withdrawal uses its exact Grant current, not a
+    /// member-only Realm projection (owned-agent-authority §4). Construct only
+    /// that validated operation here; ordinary writes keep their current gate.
+    /// Account/device signing fences, Station CAS and durable retries still apply.
+    pub(crate) async fn submit_owned_agent_withdrawal(
+        &self,
+        realm: &arkret_sdk::RealmId,
+        current: &arkret_sdk::exact_current_state::CurrentCapabilityGrant,
+        reason: Option<&str>,
+    ) -> anyhow::Result<EventSubmissionProgress> {
+        let authority = self.authority()?;
+        anyhow::ensure!(
+            current.value.owned_agent_issuer() == Some(authority),
+            "Withdrawal must belong to this complete authenticated AccountId"
+        );
+        let operation = crate::operation::ak_ops::capability_revoke_from_owned_current(
+            realm.as_str(),
+            authority.principal_id.as_str(),
+            current,
+            reason,
+        )?
+        .build_sdk_event("inkson")?;
+        let intent = operation.intent();
+        anyhow::ensure!(
+            intent.actor_id().as_account_id() == Some(authority),
+            "Withdrawal author differs from the authenticated original issuer"
+        );
+        self.ensure_recovery_material_ready(intent).await?;
+        self.verify_actor_authority(intent).await?;
+        let mut writer = OutboundWriter::acquire().await;
+        let event = self.author_prepared_intent(intent).await?;
+        let item = self
+            .enqueue_and_drive(
+                &mut writer,
+                QueuedWrite {
+                    lane: OutboundLane::Standard,
+                    submission: event_submission(&event)?,
+                    local_operation_id: operation.local_operation_id().to_string(),
+                    post_accept: PostAccept::None,
+                    retry_scope: InteractiveRetryScope::Ordinary,
+                },
+            )
+            .await?;
+        settled_outbound_result(&item)
+    }
+
     /// Submit one user write.
     pub(crate) async fn submit_sdk_event(
         &self,
@@ -1906,7 +1959,7 @@ impl EventSubmitter {
         )
         .await?
         {
-            anyhow::bail!("{}", crate::i18n::tr("mls.private.original_ready"));
+            return Err(crate::mls::private_admission::PreparedMembershipOriginal.into());
         }
         let submission = match genesis_material {
             Some(material) => garth::event_authoring::genesis_submission(&event, material)?,

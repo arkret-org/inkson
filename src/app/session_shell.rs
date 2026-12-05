@@ -166,6 +166,7 @@ fn route_boundary(
 }
 
 pub(super) fn shell(scope: &Scope, context: Rc<InksonContext>) -> View {
+    crate::components::agent_runtime_approval_prompt::resume_agent_custody(scope, context.clone());
     let ui = ShellState::new(scope, &context);
     let realm_members_open = ui.realm_members_open;
     super::shell_effects::install(scope, context.clone(), ui.clone());

@@ -1435,7 +1435,6 @@ impl Board {
                         .get()
                         .map(|board_id| board_id.to_string())
                         .unwrap_or_default(),
-                    columns.get(),
                     state_store.clone(),
                     board_status,
                 );

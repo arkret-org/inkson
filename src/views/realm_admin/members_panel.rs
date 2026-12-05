@@ -669,6 +669,7 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, realm: String) -> 
                     scope,
                     context.clone(),
                     state.realm.clone(),
+                    state.authority_inputs.clone(),
                 ));
             } else {
                 for group in view.visible_groups {

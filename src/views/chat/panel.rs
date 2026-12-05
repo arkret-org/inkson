@@ -494,23 +494,21 @@ fn shell(
                 })
             },
         ));
-        if props.direct_mode {
-            actions.push(icon_button(
-                "users",
-                "Members",
-                "secondary icon-button discussion-users-toggle",
-                true,
-                move || {
-                    right_panel.revise(|value| {
-                        *value = if *value == Some(DiscussionSidePanel::Users) {
-                            None
-                        } else {
-                            Some(DiscussionSidePanel::Users)
-                        }
-                    })
-                },
-            ));
-        }
+        actions.push(icon_button(
+            "users",
+            "Members",
+            "secondary icon-button discussion-users-toggle",
+            true,
+            move || {
+                right_panel.revise(|value| {
+                    *value = if *value == Some(DiscussionSidePanel::Users) {
+                        None
+                    } else {
+                        Some(DiscussionSidePanel::Users)
+                    }
+                })
+            },
+        ));
     }
     let title = reactive_distinct(
         scope.bond(move || snapshot.get().sidecar_security_label),

@@ -102,7 +102,7 @@ pub(crate) async fn restore_replacement_pcr(
             >(
                 arkret_sdk::ScopeRef::realm(pcr.realm()?.clone()),
                 actor.clone(),
-                checkpoint,
+                arkret_models_crypto::HistoryRecoveryProgress::Endpoint(checkpoint),
             )
             .build_sdk_event("inkson")?;
             let authored = crate::event_submit::EventSubmitter::new(http.clone())

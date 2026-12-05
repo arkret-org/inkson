@@ -2810,6 +2810,14 @@ pub fn english_translations() -> TranslationDict {
     dict.set("chat.composer.sending", "Sending…");
     dict.set("chat.composer.opening", "Opening…");
     dict.set(
+        "chat.composer.realm_scope",
+        "Send to this Realm discussion; visible to authorized readers of this scope",
+    );
+    dict.set(
+        "chat.composer.direct_scope",
+        "Visible to the two participants in this direct conversation",
+    );
+    dict.set(
         "chat.composer.private_scope",
         "Private · You and your authorized agents",
     );
@@ -5111,7 +5119,7 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("agent_runtime.approving", "Approving agent runtime…");
     dict.set(
         "agent_runtime.approved_current",
-        "Runtime key approved ({id}). The agent's recovery backup is up to date.",
+        "Runtime key approved ({id}).",
     );
     dict.set(
         "agent_runtime.err_approval_failed",
