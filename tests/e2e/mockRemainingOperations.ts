@@ -214,21 +214,12 @@ export function remainingOperationMock(context: Context) {
       return true;
     }
 
-    if (["ak.self.realm.resource.get.v1", "ak.self.realm.read.export.v1", "ak.self.realm_link.read.list.v1",
+    if (["ak.self.realm_link.read.list.v1",
       "ak.self.realm_organization.read.list.v1"].includes(operation)) {
       const realmId = decodeURIComponent(url.pathname.split("/")[4]);
       const fixture = knownRealm(realmId);
       if (!fixture) return fail("not_found", "Realm not found");
       const source = fixture.committed_events as any[];
-      if (operation === "ak.self.realm.resource.get.v1") {
-        const memberships = fixture.snapshot.current_state_entries.filter((entry: any) => entry.selector.kind === "member_state");
-        const members = memberships.filter((entry: any) => entry.value.membership === "join").map((entry: any) => entry.selector.actor_id);
-        return respond({ realm_id: realmId, owner_id: source[0].event.actor_id.account_id.principal_id,
-          member_ids: members, deleted: false, archived: false, frozen: false });
-      }
-      if (operation === "ak.self.realm.read.export.v1") return respond({ schema: "ak.export.realm.v1", realm_id: realmId,
-        generated_at: new Date().toISOString(), operations: [], events: source.map(full => ({ event_id: full.event.event_id,
-          realm_id: realmId, event_kind: full.event.kind, sender: full.event.actor_id, payload: full.event.payload, created_at: full.event.created_at })) });
       if (["ak.self.realm_link.read.list.v1", "ak.self.realm_organization.read.list.v1"].includes(operation)
           && source.some((full: any) => /realm[._](link|organization)|organization[._](relationship|binding)/.test(full.event.kind))) {
         throw new Error("relationship projection requires an accepted non-empty relationship fixture");

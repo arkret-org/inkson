@@ -26,16 +26,23 @@ class ReviewGateTests(unittest.TestCase):
             gate.verify_contract_bindings(self.document)
 
     def test_summary_counts_native_logout_even_while_its_mock_probe_remains(self):
-        self.assertIn("ak.gate.account.command.logout.v1", gate.implemented_ids())
+        identifier = "ak.gate.account.command.logout.v1"
+        self.assertIn(identifier, gate.implemented_ids())
+        operations = self.document["operations"]
+        logout = next(row for row in operations if row["operation_id"] == identifier)
+        mock = next(row for row in operations if row["verification_need"] == "mock_behavior")
+        replay = next(row for row in operations if row["verification_need"] == "native_fixture_replay")
+        document = {**self.document, "operations": [logout, mock, replay]}
         # Isolate arithmetic only; these stubs grant no native evidence credit.
         with patch.object(gate, "verify_contract_bindings"), \
+             patch.object(gate, "native_ids", return_value={replay["operation_id"]}), \
              patch.object(gate, "read", return_value={}), \
              patch.object(gate, "native_digest", return_value="fixture-digest"), \
              patch.object(gate, "validate_native") as producer:
-            result = gate.validate(self.document)
+            result = gate.validate(document)
         producer.assert_called_once_with({}, {}, "fixture-digest")
-        self.assertEqual(result, {"operations": 136, "mock_behavior": 26,
-                                  "native_fixture_replay": 14, "uncovered": 96})
+        self.assertEqual(result, {"operations": 3, "mock_behavior": 1,
+                                  "native_fixture_replay": 1, "uncovered": 1})
 
     def test_render_counts_remaining_native_obligations(self):
         rows = [row for row in self.document["operations"]

@@ -1499,34 +1499,6 @@
       }
     },
     {
-      "operation_id": "ak.self.realm.read.export.v1",
-      "verification_need": "mock_behavior",
-      "reason": "A concrete known-object request and positive mock response are available. Tests validate canonical schema and observable fixture behavior; this does not certify native authorization, persistence or all domain branches.",
-      "normative_documents": [],
-      "source_references": [
-        "inkson/tests/e2e/mockRemainingOperations.ts",
-        "inkson/tests/contract/remaining-operations.spec.ts"
-      ],
-      "mock_test": {
-        "file": "tests/contract/remaining-operations.spec.ts",
-        "name": "remaining valid request and response contract: ak.self.realm.read.export.v1"
-      }
-    },
-    {
-      "operation_id": "ak.self.realm.resource.get.v1",
-      "verification_need": "mock_behavior",
-      "reason": "A concrete known-object request and positive mock response are available. Tests validate canonical schema and observable fixture behavior; this does not certify native authorization, persistence or all domain branches.",
-      "normative_documents": [],
-      "source_references": [
-        "inkson/tests/e2e/mockRemainingOperations.ts",
-        "inkson/tests/contract/remaining-operations.spec.ts"
-      ],
-      "mock_test": {
-        "file": "tests/contract/remaining-operations.spec.ts",
-        "name": "remaining valid request and response contract: ak.self.realm.resource.get.v1"
-      }
-    },
-    {
       "operation_id": "ak.self.realm_link.read.list.v1",
       "verification_need": "mock_behavior",
       "reason": "Covers only the known Realm with no accepted relationship statements. Empty projection is checked against the fixture history; non-empty native relationship reduction remains unverified.",

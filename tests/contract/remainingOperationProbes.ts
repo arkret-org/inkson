@@ -21,7 +21,7 @@ export const IMPLEMENTED_REMAINING_OPERATIONS = new Set([
   "ak.root.identity.log.read.list.v1", "ak.root.identity.receipts.read.list.v1",
   "ak.self.account_data.read.list.v1", "ak.self.account_data.resource.replace.v1", "ak.self.account_data.resource.delete.v1",
   "ak.self.blob.resource.head.v1", "ak.self.events.read.delivery_status.v1",
-  "ak.self.realm.resource.get.v1", "ak.self.realm.read.export.v1", "ak.self.realm_link.read.list.v1",
+  "ak.self.realm_link.read.list.v1",
   "ak.self.realm_organization.read.list.v1",
   "ak.self.read_cursor.read.list.v1", "ak.self.read_cursor.command.advance.v1", "ak.self.agent.participation.resource.replace.v1",
 ]);
