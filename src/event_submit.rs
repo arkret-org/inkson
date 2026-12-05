@@ -1893,7 +1893,7 @@ impl EventSubmitter {
         )
         .await?
         {
-            anyhow::bail!("{}", crate::i18n::tr("mls.private.original_ready"));
+            return Err(crate::mls::private_admission::PreparedMembershipOriginal.into());
         }
         let submission = event_submission(&event)?;
         let outbound = self.outbound(OutboundLane::Standard)?;

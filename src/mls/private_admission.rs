@@ -13,6 +13,17 @@ use serde::{Deserialize, Serialize};
 
 use crate::secure_key_store::{ActiveDeviceSeedScope, UserLocalStore, default_secure_key_store};
 
+#[derive(Debug)]
+pub(crate) struct PreparedMembershipOriginal;
+
+impl std::fmt::Display for PreparedMembershipOriginal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&crate::i18n::tr("mls.private.original_ready"))
+    }
+}
+
+impl std::error::Error for PreparedMembershipOriginal {}
+
 #[derive(Serialize, Deserialize)]
 pub(crate) enum ClaimAuthority {
     Join(Box<MlsJoinAdmissionReceipt>),
