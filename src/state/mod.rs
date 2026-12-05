@@ -244,6 +244,7 @@ pub struct LocalStateStore {
 /// from the durable index for the account namespace that installed them.
 #[derive(Clone, Debug)]
 pub(crate) struct CurrentProductView {
+    read_grants: Option<Arc<current_index::search::MemberReadGrantCut>>,
     /// The account namespace of the store that installed the view; a clone
     /// hydrated for another account never reads it.
     account_key: Option<String>,

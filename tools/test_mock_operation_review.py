@@ -10,7 +10,7 @@ import check_mock_operation_review as gate
 class ReviewGateTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        sys.path.insert(0, str(gate.ROOT / "arkret-spec/tools"))
+        sys.path.insert(0, str(gate.ROOT / "arkret/tools"))
         import check_operation_closure_locks as closure
         cls.closure = closure
         catalog = gate.read(closure.CONTRACT)

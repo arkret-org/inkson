@@ -977,7 +977,10 @@ pub fn chinese_translations() -> TranslationDict {
         "加密 Realm 始终启用端到端加密。可在下方管理你的恢复密钥。",
     );
     dict.set("settings.key_backup.title", "恢复选项");
-    dict.set("settings.key_backup.body", "设置加密历史恢复后，系统会自动创建备份。你可以前往恢复设置管理恢复方式。");
+    dict.set(
+        "settings.key_backup.body",
+        "设置加密历史恢复后，系统会自动创建备份。你可以前往恢复设置管理恢复方式。",
+    );
     dict.set("settings.key_backup.open_recovery", "恢复与备份");
     dict.set("settings.mimi.title", "MIMI 互操作检查");
     dict.set("settings.mimi.refresh_directory", "刷新目录");
@@ -2313,6 +2316,79 @@ pub fn chinese_translations() -> TranslationDict {
     );
     dict.set("applets.bridge_errors", "桥接错误");
     dict.set("applets.bridge_errors_empty", "尚未观察到桥接错误。");
+    dict.set("applets.audit.title", "授权与撤销审计");
+    dict.set("applets.audit.applet", "小程序");
+    dict.set("applets.audit.service", "Service");
+    dict.set("applets.audit.scope", "精确范围");
+    dict.set("applets.audit.attempt", "请求标识");
+    dict.set("applets.audit.requested", "包请求的权限");
+    dict.set("applets.audit.approved", "管理员批准的操作");
+    dict.set("applets.audit.receipt", "服务器回执");
+    dict.set("applets.audit.install_id", "安装记录");
+    dict.set("applets.audit.registration", "注册原件引用");
+    dict.set("applets.audit.epoch", "注册周期");
+    dict.set("applets.audit.accepted_grant", "回执接纳的 Grant");
+    dict.set("applets.audit.not_accepted", "未获接纳的 Grant");
+    dict.set("applets.audit.rejection", "拒绝范围与原因");
+    dict.set("applets.audit.widget", "Widget 策略");
+    dict.set("applets.audit.no_policy", "未声明 Widget 策略");
+    dict.set(
+        "applets.audit.unconfirmed",
+        "尚无回执，结果不可确认；可恢复原请求",
+    );
+    dict.set("applets.audit.mode", "撤销模式");
+    dict.set("applets.audit.planned_revoke", "计划撤销的 Grant 与版本");
+    dict.set("applets.audit.affected_actor", "受影响主体");
+    dict.set("applets.audit.widget_ref", "计划失效的公开 Widget 引用");
+    dict.set("applets.audit.operation", "撤销操作");
+    dict.set("applets.audit.step", "逐项效果与状态");
+    dict.set(
+        "applets.audit.review_revoke",
+        "撤销计划已就绪。请核对明细后提交原请求。",
+    );
+    dict.set("applets.audit.read_cut", "已验证的读取基准");
+    dict.set("applets.audit.current_registration", "当前注册");
+    dict.set("applets.audit.original", "注册原 Event／Commit");
+    dict.set("applets.audit.original_grant", "Grant 原 Event／Commit");
+    dict.set("applets.audit.subject", "授权主体");
+    dict.set("applets.audit.actions", "原件授予的操作");
+    dict.set("applets.audit.resources", "原件资源范围");
+    dict.set("applets.audit.current_grant", "当前 Grant 生命周期");
+    dict.set("applets.audit.original_revoke", "撤销原 Event／Commit");
+    dict.set("applets.audit.disclosed", "ownStation 已披露匹配原件");
+    dict.set(
+        "applets.audit.unknown",
+        "不可确认：当前材料缺失、未披露或读取基准已变化",
+    );
+    dict.set("applets.audit.current", "当前状态与原件");
+    dict.set("applets.audit.refresh", "回读当前状态与原件");
+    dict.set("applets.audit.resume", "提交／恢复此原请求");
+    dict.set(
+        "applets.audit.remaining",
+        "操作尚未完成，请核对逐项状态；可恢复同一请求。",
+    );
+    dict.set(
+        "applets.audit.received",
+        "已收到完成回执；可回读当前状态及原件。",
+    );
+    dict.set(
+        "applets.audit.retryable",
+        "请求未取得可确认的结果，已保存原件；可恢复同一请求。",
+    );
+    dict.set(
+        "applets.audit.receipt_notice",
+        "回执与本地请求仅供追踪。当前权限以回读为准；Grant 生命周期不代表全部条件均允许操作。",
+    );
+    dict.set(
+        "applets.audit.empty",
+        "此账号在此精确范围暂无本地安装或撤销请求记录。",
+    );
+    dict.set(
+        "applets.audit.manager",
+        "已验证私有材料中的 Bot／Ghost 管理绑定",
+    );
+    dict.set("applets.audit.actor_registration", "主体注册依据");
+    dict.set("applets.audit.actor_gate", "主体状态门");
     dict.set("applets.installed", "已观察到的小程序 Service");
     dict.set("applets.close_install", "关闭安装表单");
     dict.set("applets.open_install", "+ 安装小程序");
@@ -2361,10 +2437,6 @@ pub fn chinese_translations() -> TranslationDict {
         "applets.feedback.invalid_realm",
         "无法预览安装：Realm 标识无效：{error}",
     );
-    dict.set(
-        "applets.feedback.authority_unavailable",
-        "无法预览安装：已验证的治理 Station 权威来源不可用",
-    );
     dict.set("applets.feedback.previewing", "正在预览安装计划…");
     dict.set(
         "applets.feedback.missing_package_digest",
@@ -2396,7 +2468,10 @@ pub fn chinese_translations() -> TranslationDict {
         "撤销失败：当前账号上下文不可用",
     );
     dict.set("applets.feedback.revoking", "正在撤销小程序…");
-    dict.set("applets.feedback.revoked", "已撤销：{count} 个引用");
+    dict.set(
+        "applets.audit.observed",
+        "已观察到此 Service；本地缺少安装回执，请回读原件与当前状态。",
+    );
     dict.set("applets.feedback.revoke_failed", "撤销失败：{error}");
     dict.set("chat.composer.sending", "发送中…");
     dict.set("chat.composer.opening", "打开中…");

@@ -1307,8 +1307,13 @@ impl EventSubmitter {
     }
 
     pub(crate) async fn service_did(&self) -> anyhow::Result<String> {
-        Ok(crate::station_connection::accepted_description(self.http.base_url().as_str())
-            .await?.service_resolution.did.to_string())
+        Ok(
+            crate::station_connection::accepted_description(self.http.base_url().as_str())
+                .await?
+                .service_resolution
+                .did
+                .to_string(),
+        )
     }
 
     /// Current server metadata.
@@ -1888,7 +1893,7 @@ impl EventSubmitter {
         )
         .await?
         {
-            anyhow::bail!("{}", crate::i18n::tr("mls.private.original_ready"));
+            return Err(crate::mls::private_admission::PreparedMembershipOriginal.into());
         }
         let submission = event_submission(&event)?;
         let outbound = self.outbound(OutboundLane::Standard)?;

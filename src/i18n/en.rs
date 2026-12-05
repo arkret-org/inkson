@@ -2425,7 +2425,7 @@ pub fn english_translations() -> TranslationDict {
     );
 
     // R3 spec sync (b47ff6ec) — new error toast strings surfaced by the
-    // arkret-spec error code expansion (media binding,
+    // arkret error code expansion (media binding,
     // agent FSM, handle homograph wire-level enforce, recovery
     // policy). The HTTP error reply carries a stable
     // `code` / `reason` field that the toast layer maps via these
@@ -2576,6 +2576,97 @@ pub fn english_translations() -> TranslationDict {
     dict.set("applets.registry_empty", "No applets registered yet. Use the signed Applet Package install flow below; registration is derived during commit.");
     dict.set("applets.bridge_errors", "Bridge errors");
     dict.set("applets.bridge_errors_empty", "No bridge errors observed.");
+    dict.set("applets.audit.title", "Installation and revoke audit");
+    dict.set("applets.audit.applet", "Applet");
+    dict.set("applets.audit.service", "Service");
+    dict.set("applets.audit.scope", "Exact scope");
+    dict.set("applets.audit.attempt", "Attempt identity");
+    dict.set("applets.audit.requested", "Package requested scopes");
+    dict.set("applets.audit.approved", "Administrator approved actions");
+    dict.set("applets.audit.receipt", "Server receipt");
+    dict.set("applets.audit.install_id", "Installation");
+    dict.set("applets.audit.registration", "Registration original ref");
+    dict.set("applets.audit.epoch", "Registration epoch");
+    dict.set("applets.audit.accepted_grant", "Receipt accepted grant");
+    dict.set("applets.audit.not_accepted", "Grant not accepted");
+    dict.set("applets.audit.rejection", "Rejected scope and reason");
+    dict.set("applets.audit.widget", "Widget policy");
+    dict.set("applets.audit.no_policy", "No Widget policy declared");
+    dict.set(
+        "applets.audit.unconfirmed",
+        "No receipt; outcome unconfirmed. The original request can be resumed.",
+    );
+    dict.set("applets.audit.mode", "Revoke mode");
+    dict.set(
+        "applets.audit.planned_revoke",
+        "Planned grant revoke and revision",
+    );
+    dict.set("applets.audit.affected_actor", "Affected actor");
+    dict.set(
+        "applets.audit.widget_ref",
+        "Public Widget ref to invalidate",
+    );
+    dict.set("applets.audit.operation", "Revoke operation");
+    dict.set("applets.audit.step", "Effect and status");
+    dict.set(
+        "applets.audit.review_revoke",
+        "Revoke plan ready. Review its details before submitting the original request.",
+    );
+    dict.set("applets.audit.read_cut", "Verified read cut");
+    dict.set("applets.audit.current_registration", "Current registration");
+    dict.set(
+        "applets.audit.original",
+        "Registration original Event / Commit",
+    );
+    dict.set(
+        "applets.audit.original_grant",
+        "Grant original Event / Commit",
+    );
+    dict.set("applets.audit.subject", "Grant subject");
+    dict.set("applets.audit.actions", "Actions in the original");
+    dict.set("applets.audit.resources", "Resources in the original");
+    dict.set("applets.audit.current_grant", "Current grant lifecycle");
+    dict.set(
+        "applets.audit.original_revoke",
+        "Revoke original Event / Commit",
+    );
+    dict.set(
+        "applets.audit.disclosed",
+        "Matching original disclosed by ownStation",
+    );
+    dict.set(
+        "applets.audit.unknown",
+        "Unconfirmed: material missing, withheld, or the read cut changed",
+    );
+    dict.set("applets.audit.current", "Current state and originals");
+    dict.set("applets.audit.refresh", "Read current state and originals");
+    dict.set("applets.audit.resume", "Submit / resume original request");
+    dict.set(
+        "applets.audit.remaining",
+        "Operation unfinished. Review each effect and resume the same request.",
+    );
+    dict.set(
+        "applets.audit.received",
+        "Completion receipt received. Read current state and originals for confirmation.",
+    );
+    dict.set(
+        "applets.audit.retryable",
+        "No confirmed outcome. The original request is retained for retry.",
+    );
+    dict.set("applets.audit.receipt_notice", "Receipts and local requests are tracking records. Read current state to confirm authority; grant lifecycle alone does not prove every operation condition.");
+    dict.set(
+        "applets.audit.empty",
+        "This Account has no local installation or revoke attempts in this exact scope.",
+    );
+    dict.set(
+        "applets.audit.manager",
+        "Bot / Ghost manager binding in verified private material",
+    );
+    dict.set(
+        "applets.audit.actor_registration",
+        "Actor registration basis",
+    );
+    dict.set("applets.audit.actor_gate", "Actor status gate");
     dict.set("applets.installed", "Observed Applet Services");
     dict.set("applets.close_install", "Close install");
     dict.set("applets.open_install", "+ Install applet");
@@ -2636,10 +2727,6 @@ pub fn english_translations() -> TranslationDict {
         "applets.feedback.invalid_realm",
         "cannot preview install: invalid Realm id: {error}",
     );
-    dict.set(
-        "applets.feedback.authority_unavailable",
-        "cannot preview install: verified governing Station authority lineage is unavailable",
-    );
     dict.set("applets.feedback.previewing", "previewing install plan…");
     dict.set(
         "applets.feedback.missing_package_digest",
@@ -2677,7 +2764,10 @@ pub fn english_translations() -> TranslationDict {
         "revoke failed: active account context is unavailable",
     );
     dict.set("applets.feedback.revoking", "revoking applet…");
-    dict.set("applets.feedback.revoked", "revoked: {count} ref(s)");
+    dict.set(
+        "applets.audit.observed",
+        "Service observed; no local installation receipt. Read originals and current state.",
+    );
     dict.set("applets.feedback.revoke_failed", "revoke failed: {error}");
     dict.set("chat.composer.sending", "Sending…");
     dict.set("chat.composer.opening", "Opening…");

@@ -5,7 +5,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends python3 && rm -
 RUN rustup target add wasm32-unknown-unknown
 WORKDIR /workspace
 COPY arkret-rust-sdk ./arkret-rust-sdk
-COPY arkret-spec ./arkret-spec
+COPY arkret ./arkret
 COPY garth ./garth
 COPY chime ./chime
 COPY inkson ./inkson

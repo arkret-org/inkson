@@ -1189,7 +1189,182 @@ pub(super) fn dispatch_board_archive_cascade(
     realm_id: String,
     actor_id: String,
     board_space_id: String,
-    projected_columns: Vec<KanbanColumn>,
+    state_store: SharedStateStore,
+    board_status: BoardStatus,
+) {
+    let task_context = app.clone();
+    let generation = app.session_generation.get_untracked();
+    let account = app.active_account.get_untracked().map(|account| {
+        (
+            account.profile_id,
+            account.authority,
+            account.device_id,
+            account.server_url,
+        )
+    });
+    let fence = state_store.read(|store| store.realm_list_read_fence(&realm_id));
+    let credential = token.get_untracked();
+    board_status.revise(|value| *value = crate::i18n::tr("kanban.archive_board_pending"));
+    spawn_write(task_context, async move {
+        let discovery = (
+            app.clone(),
+            state_store.clone(),
+            realm_id.clone(),
+            board_space_id.clone(),
+        );
+        let result = with_authed_api(&base_url, credential, |api| async move {
+            let (app, state_store, realm_id, board_space_id) = discovery;
+            let http = api.sdk_http_client()?;
+            let (spaces, strands) = futures_util::try_join!(
+                crate::transport::realm_read::list_realm_spaces_scoped(&http, &realm_id, &fence),
+                crate::transport::realm_read::list_realm_strands_scoped(&http, &realm_id, &fence),
+            )?;
+            anyhow::ensure!(
+                app.session_generation.get_untracked() == generation
+                    && app.active_account.get_untracked().map(|account| (
+                        account.profile_id,
+                        account.authority,
+                        account.device_id,
+                        account.server_url
+                    )) == account,
+                "Account changed while discovering the board archive inventory"
+            );
+            state_store
+                .read(|store| store.require_realm_list_read_fence(&realm_id, Some(&fence)))?;
+            let spaces: Vec<crate::state::projection_views::SpaceContainerProjectionView> =
+                spaces.into_iter().map(Into::into).collect();
+            let strands: Vec<crate::state::projection_views::StrandProjectionView> =
+                strands.into_iter().map(Into::into).collect();
+            let (cards, lists) = full_board_archive_children(&board_space_id, &spaces, &strands)?;
+            Ok((cards, lists))
+        })
+        .await;
+        match result {
+            Ok((cards, lists)) => dispatch_board_archive_selected(
+                app,
+                base_url,
+                token,
+                realm_id,
+                actor_id,
+                board_space_id,
+                cards,
+                lists,
+                state_store,
+                board_status,
+            ),
+            Err(error) => board_status
+                .revise(|value| *value = format!("cannot archive board: {}", error.display())),
+        }
+    });
+}
+
+fn full_board_archive_children(
+    board: &str,
+    spaces: &[crate::state::projection_views::SpaceContainerProjectionView],
+    strands: &[crate::state::projection_views::StrandProjectionView],
+) -> anyhow::Result<(Vec<String>, Vec<String>)> {
+    let container = spaces
+        .iter()
+        .find(|space| space.space_id == board)
+        .ok_or_else(|| anyhow::anyhow!("selected Board is absent from the complete inventory"))?;
+    anyhow::ensure!(
+        container.kind == "board" && container.state == arkret_wire::SpaceState::Active,
+        "selected Board is not active"
+    );
+    let all_lists: std::collections::BTreeSet<String> = spaces
+        .iter()
+        .filter(|space| {
+            space.kind == "list"
+                && space.parent_space_id.as_deref() == Some(board)
+                && space.realm_id == container.realm_id
+        })
+        .map(|space| space.space_id.clone())
+        .collect();
+    let lists: std::collections::BTreeSet<String> = spaces
+        .iter()
+        .filter(|space| {
+            all_lists.contains(&space.space_id) && space.state == arkret_wire::SpaceState::Active
+        })
+        .map(|space| space.space_id.clone())
+        .collect();
+    let mut cards = std::collections::BTreeSet::new();
+    for strand in strands.iter().filter(|strand| {
+        strand.board_space_id.as_deref() == Some(board)
+            && strand.state == arkret_wire::ObjectState::Active
+    }) {
+        anyhow::ensure!(
+            strand.realm_id == container.realm_id
+                && strand
+                    .list_space_id
+                    .as_ref()
+                    .is_some_and(|id| all_lists.contains(id)),
+            "active Board Card is outside the complete List inventory"
+        );
+        cards.insert(strand.strand_id.clone());
+    }
+    Ok((cards.into_iter().collect(), lists.into_iter().collect()))
+}
+
+#[cfg(test)]
+mod board_archive_inventory_tests {
+    use super::*;
+    #[test]
+    fn complete_inventory_includes_unrendered_cards_and_keeps_board_boundaries() {
+        use crate::state::projection_views::{SpaceContainerProjectionView, StrandProjectionView};
+        let space =
+            |id: &str, kind: &str, parent: Option<&str>, state| SpaceContainerProjectionView {
+                space_id: id.into(),
+                realm_id: "realm".into(),
+                kind: kind.into(),
+                title: id.into(),
+                state,
+                rank: None,
+                parent_space_id: parent.map(Into::into),
+            };
+        let spaces = vec![
+            space("board", "board", None, arkret_wire::SpaceState::Active),
+            space(
+                "active",
+                "list",
+                Some("board"),
+                arkret_wire::SpaceState::Active,
+            ),
+            space(
+                "archived",
+                "list",
+                Some("board"),
+                arkret_wire::SpaceState::Archived,
+            ),
+        ];
+        let card = |id: &str, board: &str, list: &str, state: &str| {
+            serde_json::from_value::<StrandProjectionView>(serde_json::json!({
+            "strand_id":id,"realm_id":"realm","board_space_id":board,"list_space_id":list,"state":state,
+        })).unwrap()
+        };
+        let mut cards = vec![
+            card("offscreen", "board", "active", "active"),
+            card("retained", "board", "archived", "active"),
+            card("already-archived", "board", "active", "archived"),
+            card("other-board", "elsewhere", "active", "active"),
+        ];
+        let (selected, lists) = full_board_archive_children("board", &spaces, &cards).unwrap();
+        assert_eq!(selected, vec!["offscreen", "retained"]);
+        assert_eq!(lists, vec!["active"]);
+        cards.push(card("orphan", "board", "missing-list", "active"));
+        assert!(full_board_archive_children("board", &spaces, &cards).is_err());
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dispatch_board_archive_selected(
+    app: Rc<InksonContext>,
+    base_url: String,
+    token: Cage<String>,
+    realm_id: String,
+    actor_id: String,
+    board_space_id: String,
+    active_cards: Vec<String>,
+    active_list_ids: Vec<String>,
     state_store: SharedStateStore,
     board_status: BoardStatus,
 ) {
@@ -1201,21 +1376,9 @@ pub(super) fn dispatch_board_archive_cascade(
         return;
     }
 
-    // Resolve children from the same merged current-object/Event projection
-    // the user is looking at. A later joiner may not possess the historical
-    // create Events, so consulting the raw Event log alone would omit visible
-    // pre-join cards and lists from the cascade.
-    let active_cards: Vec<String> = projected_columns
-        .iter()
-        .flat_map(|column| column.cards.iter())
-        .filter(|card| card.lifecycle == StrandLifecycleState::Active)
-        .map(|card| card.primary_strand_id.clone())
-        .collect();
-    let active_list_ids: Vec<String> = projected_columns
-        .iter()
-        .filter(|column| column.state == SpaceContainerLifecycleState::Active)
-        .map(|column| column.id.clone())
-        .collect();
+    // A visible/virtualized projection cannot prove complete bulk membership.
+    // Discovery is complete before any optimistic operation or signature; each
+    // ordinary lifecycle submission still needs its native current admission.
 
     // Build every archive event up front so a build error aborts before any
     // optimistic op is appended.

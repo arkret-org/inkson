@@ -379,21 +379,19 @@ pub(crate) async fn reconcile(
                 }
                 // Public current roster attribution is independent of the
                 // backend's current native read and disclosure qualification.
-                if let arkret_sdk::MlsWelcomeRecipientEndpoint::Device { device_id } =
-                    &request.recipient.endpoint
-                {
-                    if roster
-                        .content_endpoint_for_device(&request.recipient.actor_id, device_id)
-                        .ok()
-                        .as_ref()
-                        != Some(&request.recipient)
-                    {
-                        continue;
-                    }
-                } else {
+                if roster.content_endpoint(&full.event).ok().as_ref() != Some(&request.recipient) {
                     continue;
                 }
-                current_endpoint(source, &request.recipient).await?;
+                if matches!(
+                    request.recipient.endpoint,
+                    arkret_sdk::MlsWelcomeRecipientEndpoint::Device { .. }
+                ) {
+                    current_endpoint(source, &request.recipient).await?;
+                }
+                // The accepted request and exact public runtime leaf select
+                // the recipient without disclosing its private control PCR.
+                // Grant admission atomically rechecks its current native key,
+                // readable interval and every selected original before fanout.
                 if request.current_list_space_ids.is_some() {
                     if let Err(error) = list_titles::grant(
                         source,

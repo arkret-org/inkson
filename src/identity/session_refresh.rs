@@ -751,7 +751,7 @@ async fn authenticated_session(
         provider
             .refresh_after_unauthorized()
             .await
-            .map_err(&on_error)
+            .map_err(on_error)
             .context("session grant refresh")?;
     }
     let client = provider

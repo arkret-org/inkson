@@ -306,12 +306,12 @@ impl ApprovalController {
                                             prepared.revise(|value|*value=Some((prepared_key, pair_request.clone())));
                                             pair_request
                                         };
-                                        let mut outcome = submitter.agent_key_pair(&pair_request).await.context("submit Agent runtime approval")?;
                                         let original = &pair_request.authorize_event.event;
                                         use arkret_event_draft::EventPayloadExt as _;
                                         if !original.as_agent_key_authorize()?.supersedes.is_empty() {
                                             custody::remember(original).await?;
                                         }
+                                        let mut outcome = submitter.agent_key_pair(&pair_request).await.context("submit Agent runtime approval")?;
                                         for _ in 0..30 {
                                             if owner.upgrade().is_none()||!fence_context.session_matches(generation,&active){anyhow::bail!("approval owner retired")}
                                             if matches!(outcome.activation_state, arkret_sdk::AgentKeyPairActivationState::Active) {

@@ -2208,6 +2208,20 @@ pub(crate) async fn publish_current_product_view(
     let since_join_floor = cut.since_join_floor;
     // Product summary persistence takes the same cross-process publication
     // lock. Release the read lease first and retain its exact generation fence.
+    let read_grants = if complete_cut {
+        match index
+            .search_grant_cut(&arkret_sdk::RealmId::new(realm_id)?, read_generation)
+            .await
+        {
+            Ok(grants) => Some(std::sync::Arc::new(grants)),
+            Err(error) => {
+                tracing::debug!(%error, "member plaintext grant inventory unavailable");
+                None
+            }
+        }
+    } else {
+        None
+    };
     drop(cut);
     #[cfg(feature = "wasm-localstorage-secrets-test")]
     tracing::warn!(
@@ -2229,7 +2243,7 @@ pub(crate) async fn publish_current_product_view(
         if read_generation != store.current_generation() {
             anyhow::bail!("current product generation changed before publication");
         }
-        store.install_current_product_view(view)
+        store.install_product_view_with_read_grants(view, read_grants)
     })?;
     #[cfg(feature = "wasm-localstorage-secrets-test")]
     tracing::warn!(stage = "installed", "joint current product publication");

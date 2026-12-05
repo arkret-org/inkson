@@ -443,7 +443,11 @@ pub(crate) fn displayed_contents(
         }
         let rows = store.realm_current_state_entries(realm);
         let current_title = crate::views::metadata::current_title_lookup(
-            store, realm, &account.authority, &account.device_id, &rows,
+            store,
+            realm,
+            &account.authority,
+            &account.device_id,
+            &rows,
         );
         for entry in contents.boards.iter_mut().chain(contents.chats.iter_mut()) {
             if let Some(title) = current_title(&entry.id) {

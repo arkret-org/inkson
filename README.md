@@ -1,6 +1,6 @@
 # inkson
 
-> **Spec target**: the current Arkret v1 protocol in the sibling [arkret-spec](../arkret-spec) repository.
+> **Spec target**: the current Arkret v1 protocol in the sibling [arkret](../arkret) repository.
 
 Cross-platform Arkret client built with Glory and Sapid.
 
@@ -34,9 +34,9 @@ i18n keys in `src/i18n/` (`en.rs` / `zh.rs`); protocol-level identifiers stay re
 
 ## Round R4 (protocol review closures)
 
-Spec round 4 (`arkret-spec` range `2a4d39b..a77b995`, 8 commits) brings
+Spec round 4 (`arkret` range `2a4d39b..a77b995`, 8 commits) brings
 several client-visible changes. The canonical wire-breaking list is this
-section plus the protocol spec history in `../arkret-spec/spec/v1/`.
+section plus the protocol spec history in `../arkret/spec/v1/`.
 
 - **`ak.call.signal` v2** — 13 signal types, required device `proof`,
   per-`(realm, call, actor, device)` monotonic `sequence`. Seq rollback
@@ -57,7 +57,7 @@ section plus the protocol spec history in `../arkret-spec/spec/v1/`.
 
 ## User-facing protocol surfaces
 
-See the protocol spec tree (`../arkret-spec/spec/v1/`) for the normative source.
+See the protocol spec tree (`../arkret/spec/v1/`) for the normative source.
 
 - **Signal routing** — typing / receipts / presence / call-signal do not
   travel through the durable `ak.self.events.command.submit.v1` path. They are

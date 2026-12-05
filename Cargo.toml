@@ -243,7 +243,7 @@ arkret-egress-reqwest = { version = "0.3.0", path = "../arkret-rust-sdk/crates/e
 # selected directly on `arkret-crypto`.
 arkret-sdk = { workspace = true, features = ["client", "mls", "signer", "tls-rustls", "keystore-macos", "keystore-linux", "keystore-windows"] }
 fs2 = "0.4.3"
-garth = { path = "../garth", default-features = false, features = ["native"] }
+garth = { path = "../garth", default-features = false, features = ["native", "public-mls-history"] }
 reqwest = { workspace = true, default-features = false, features = ["json", "multipart", "rustls", "stream", "form"] }
 rusqlite = { version = "0.40.2", features = ["bundled"] }
 sentry = { workspace = true, default-features = false, features = ["backtrace", "contexts", "panic", "reqwest", "rustls"] }
@@ -277,7 +277,7 @@ rfd = { version = "0.17.2", default-features = false, features = ["file-handle-i
 # `sleep_for` uses for HTTP retry backoff in the wasm build.
 # See the non-wasm note above.
 arkret-sdk = { workspace = true, features = ["client", "mls", "signer"] }
-garth = { path = "../garth", default-features = false, features = ["wasm"] }
+garth = { path = "../garth", default-features = false, features = ["wasm", "public-mls-history"] }
 gloo-timers = { workspace = true, features = ["futures"] }
 js-sys = { workspace = true }
 reqwest = { workspace = true, default-features = false, features = ["json", "multipart", "stream", "form"] }
@@ -378,10 +378,10 @@ arkret-wire = { version = "0.3.0", path = "../arkret-rust-sdk/crates/wire", defa
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 # Deterministic signed service-route fixtures for the media route-evaluator
 # tests (`src/media/service_route.rs`, `src/media/rtc.rs`). Test builds only.
-garth = { path = "../garth", default-features = false, features = ["native", "route-material-test-support"] }
+garth = { path = "../garth", default-features = false, features = ["native", "route-material-test-support", "public-mls-history"] }
 # Stream J conformance gate (`tests/conformance_gates.rs`): JSON Schema
 # 2020-12 validation of envelopes produced by typed builders against
-# `arkret-spec/spec/v1/artifacts/schemas/event-envelope.schema.json`.
+# `arkret/spec/v1/artifacts/schemas/event-envelope.schema.json`.
 # Pinned to the same version cotest uses so a registry/resource bump
 # lands in one place.
 

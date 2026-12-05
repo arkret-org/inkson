@@ -140,11 +140,11 @@ impl Segments {
         (self.offset(batch.end) - self.offset(batch.start)) as usize
     }
 
-    pub(crate) fn parts<'a>(
+    pub(crate) fn parts(
         self,
         batch: std::ops::Range<u32>,
-        bytes: &'a [u8],
-    ) -> impl Iterator<Item = (u32, &'a [u8])> {
+        bytes: &[u8],
+    ) -> impl Iterator<Item = (u32, &[u8])> {
         let base = self.offset(batch.start);
         batch.map(move |i| {
             (

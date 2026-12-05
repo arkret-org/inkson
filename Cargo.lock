@@ -3027,6 +3027,7 @@ dependencies = [
 name = "garth"
 version = "0.3.0"
 dependencies = [
+ "arkret",
  "arkret-auth",
  "arkret-canonical",
  "arkret-crypto",

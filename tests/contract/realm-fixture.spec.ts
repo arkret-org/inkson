@@ -457,7 +457,7 @@ test("Watch read controls delay only the exact response and keep failures and ot
 });
 
 test("Watch CAS validation preserves other declared conflict responses without treating them as Watch failures", () => {
-  const registryPath = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "arkret-spec", "spec", "v1", "artifacts", "registry", "error-code-registry.json");
+  const registryPath = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "arkret", "spec", "v1", "artifacts", "registry", "error-code-registry.json");
   const registry = JSON.parse(readFileSync(registryPath, "utf8")) as {
     codes: Array<{ code: string; status: string; http_status: number; type_uri: string; title: string }>;
   };

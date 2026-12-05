@@ -22,7 +22,7 @@ function Copy-CleanDirectory {
         } else { Copy-Item -LiteralPath $item.FullName -Destination $Destination -Force }
     }
 }
-foreach ($name in @("inkson","arkret-rust-sdk","arkret-spec","garth","chime")) {
+foreach ($name in @("inkson","arkret-rust-sdk","arkret","garth","chime")) {
     $source = Join-Path $parent $name
     if (-not (Test-Path -LiteralPath $source)) { throw "Missing sibling dependency: $source" }
     Copy-CleanDirectory -Source $source -Destination (Join-Path $context $name)

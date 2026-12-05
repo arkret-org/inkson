@@ -1986,6 +1986,184 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires current native Station frames supplied by the draft suite"]
+    fn pending_intent_production_projection_evidence() {
+        let input_path =
+            std::env::var("COTEST_DRAFT_PROJECTION_INPUT").expect("native producer frames");
+        let output_path =
+            std::env::var("COTEST_DRAFT_PROJECTION_RESULT").expect("owned consumer result path");
+        assert!(
+            !std::path::Path::new(&output_path).exists(),
+            "consumer result must be fresh"
+        );
+        let bytes = std::fs::read(input_path).unwrap();
+        let input: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            input["entrypoint"],
+            "ak.suite.agent.draft_pending_intent.v1"
+        );
+        let frames = |name: &str| {
+            input[name]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|value| {
+                    let frame: AccountSubscribeFrame =
+                        serde_json::from_value(value.clone()).unwrap();
+                    frame.validate().unwrap();
+                    frame
+                })
+                .collect::<Vec<_>>()
+        };
+        let one = |name: &str| {
+            let frame: AccountSubscribeFrame = serde_json::from_value(input[name].clone()).unwrap();
+            frame.validate().unwrap();
+            frame
+        };
+        let event_id = input["consumed_event_id"].as_str().unwrap();
+        let expired_id = input["expired_event_id"].as_str().unwrap();
+        let find = |store: &LocalStateStore, event: &str| {
+            store
+                .agent_draft_pending_intents()
+                .into_iter()
+                .find(|value| value["accepted_event_id"] == event)
+                .expect("native pending intent installed")
+        };
+        let mut store = Box::new(store());
+        let pages = frames("baseline");
+        assert!(pages.len() >= 2);
+        apply(&mut store, &pages[0]);
+        assert!(!store.cached.demand_sync.channels[&Channel::AgentDraftPendingIntents].complete);
+        let first_values = store.agent_draft_pending_intents();
+        assert!(!first_values.is_empty());
+        for page in &pages[1..] {
+            apply(&mut store, page);
+        }
+        assert!(store.cached.demand_sync.channels[&Channel::AgentDraftPendingIntents].complete);
+        for value in first_values {
+            assert!(
+                store
+                    .agent_draft_pending_intents()
+                    .iter()
+                    .any(|held| held["accepted_event_id"] == value["accepted_event_id"])
+            );
+        }
+        let available = one("available");
+        apply(&mut store, &available);
+        let live = find(&store, event_id);
+        assert_eq!(live["state"], "available");
+        assert!(live["content_handoff"].is_object());
+        let consumed = one("consumed");
+        apply(&mut store, &consumed);
+        let terminal = find(&store, event_id);
+        assert_eq!(terminal["state"], "consumed");
+        assert!(terminal.get("content_handoff").is_none());
+        let previous = store.agent_draft_pending_intents();
+        match store.prepare_account_demand_frame(&available) {
+            Ok(frame) => assert!(match frame.agent_draft_pending_intents.unwrap() {
+                AgentDraftPendingIntentContainer::Delta { items, .. }
+                | AgentDraftPendingIntentContainer::Baseline { items, .. } => items.is_empty(),
+            }),
+            Err(error) => assert!(
+                error.to_string().contains("position"),
+                "stale delivery failed at another gate: {error}"
+            ),
+        }
+        assert_eq!(store.agent_draft_pending_intents(), previous);
+        apply(&mut store, &one("expiring_live"));
+        assert_eq!(find(&store, expired_id)["state"], "available");
+        let expired = one("expired");
+        apply(&mut store, &expired);
+        let expired_value = find(&store, expired_id);
+        assert_eq!(expired_value["state"], "expired");
+        assert!(expired_value.get("content_handoff").is_none());
+
+        let other_account_data = serde_json::to_value(store.current_account_data_events()).unwrap();
+        assert!(
+            !other_account_data.as_array().unwrap().is_empty(),
+            "resync control needs actual holder Account Data"
+        );
+        store.reset_account_demand_progress();
+        assert!(
+            store
+                .cached
+                .demand_sync
+                .agent_draft_pending_baseline
+                .is_none()
+        );
+        assert_eq!(
+            serde_json::to_value(store.current_account_data_events()).unwrap(),
+            other_account_data
+        );
+        for page in frames("rebuilt") {
+            apply(&mut store, &page);
+        }
+        assert!(store.cached.demand_sync.channels[&Channel::AgentDraftPendingIntents].complete);
+        assert_eq!(find(&store, event_id), terminal);
+        assert_eq!(find(&store, expired_id), expired_value);
+        assert_eq!(
+            serde_json::to_value(store.current_account_data_events()).unwrap(),
+            other_account_data
+        );
+
+        let removal = json!({
+            "key":{"controller_account_id":terminal["controller_account_id"],"agent_id":terminal["agent_id"],"draft_id":terminal["draft_id"]},
+            "accepted_event_id":terminal["accepted_event_id"],"canonical_event_digest":terminal["canonical_event_digest"],
+            "content_digest":terminal["content_digest"],"expires_at":terminal["expires_at"],"state":"consumed",
+            "consumption":terminal["consumption"],"removed_at":arkret_sdk::canonical::format_timestamp_canonical(chrono::Utc::now()),
+        });
+        let position = store
+            .cached
+            .demand_sync
+            .agent_draft_pending_projection_position
+            .unwrap();
+        apply(
+            &mut store,
+            &pending_delta(position + 1, "remove", removal.clone()),
+        );
+        assert!(
+            !store
+                .agent_draft_pending_intents()
+                .iter()
+                .any(|value| value["accepted_event_id"] == event_id)
+        );
+        let tombstone = store
+            .cached
+            .demand_sync
+            .agent_draft_pending_intents
+            .values()
+            .find(|held| held.value["accepted_event_id"] == event_id)
+            .unwrap();
+        assert!(tombstone.removed);
+        assert_eq!(tombstone.value, removal);
+        let mut resurrect = available;
+        if let Some(AgentDraftPendingIntentContainer::Delta {
+            projection_position,
+            ..
+        }) = resurrect.agent_draft_pending_intents.as_mut()
+        {
+            *projection_position = position + 2;
+        } else {
+            panic!("actual producer available delta required");
+        }
+        assert!(store.prepare_account_demand_frame(&resurrect).is_err());
+        let verified = [
+            "initial_baseline_first_page_available",
+            "initial_baseline_terminal_page_completed",
+            "cursor_delta_available_upsert",
+            "cursor_delta_consumed_redacted_upsert",
+            "cursor_delta_expired_redacted_upsert",
+            "terminal_metadata_retention_removal",
+            "stale_available_after_terminal",
+            "resync_rebuilds_only_pending_intent_channel",
+        ];
+        std::fs::write(output_path,serde_json::to_vec_pretty(&json!({
+            "entrypoint":input["entrypoint"],"input_digest":arkret_sdk::canonical::sha256_digest(&bytes),
+            "verified_variants":verified,
+        })).unwrap()).unwrap();
+    }
+
+    #[test]
     fn pending_intent_offsets_reset_on_resync_and_prune_only_at_completion() {
         let mut store = store();
         assert!(

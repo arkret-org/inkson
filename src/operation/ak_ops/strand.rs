@@ -9,7 +9,7 @@ use super::{
 };
 
 /// Build a `ak.strand.tracks.update` operation. Spec:
-/// `arkret-spec/spec/v1/zh/models/strand-and-message.md §3` (post dc01ad7).
+/// `arkret/spec/v1/zh/models/strand-and-message.md §3` (post dc01ad7).
 ///
 /// This is the single unified track-mutation event that replaces
 /// `ak.strand.track.{enable,disable,update,set_primary}`.

@@ -14,7 +14,7 @@ import { captureRouteHandler, mockOperations } from "./mockShapeDriver";
 const OPERATION = "ak.self.committed_event.read.scan.v1";
 const URL = "https://local.host/_arkret/self/streams/scan";
 const UNKNOWN_REALM = "ak:realm:AUEAoXMJeJWBETvkqm7gk4imduk7g-l8bim19OPFQDaO";
-const registryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "arkret-spec", "spec", "v1", "artifacts", "registry");
+const registryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "arkret", "spec", "v1", "artifacts", "registry");
 const registry = JSON.parse(readFileSync(resolve(registryRoot, "error-code-registry.json"), "utf8")) as {
   codes: Array<{ code: string; status: string; http_status: number; type_uri: string; title: string }>;
 };

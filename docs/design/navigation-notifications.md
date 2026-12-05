@@ -52,4 +52,4 @@ Realms 和 Contacts 的待处理分组默认展示最近三项，超出时提供
 4. Realm 提及和 Agent 审批同时到达。Realms 显示圆点，Agents 显示 1。直接从深链读完提及后圆点消失；另一设备完成审批后 Agents 角标同步消失。
 5. 一条 Thread 回复与一条父讨论消息同时未读。打开 Thread 后父讨论仍有未读；撤权后旧摘要从列表和角标移除。桌面、窄屏和键盘导航均可从角标进入并处理对应项。
 
-协议依据见 [阅读游标与通知投影](../../../arkret-spec/spec/v1/zh/discovery/read-receipts.md)、[定向邀请](../../../arkret-spec/spec/v1/zh/sync/invite-addressing.md) 和 [同意与隔离](../../../arkret-spec/spec/v1/zh/identity/consent-model.md)。
+协议依据见 [阅读游标与通知投影](../../../arkret/spec/v1/zh/discovery/read-receipts.md)、[定向邀请](../../../arkret/spec/v1/zh/sync/invite-addressing.md) 和 [同意与隔离](../../../arkret/spec/v1/zh/identity/consent-model.md)。

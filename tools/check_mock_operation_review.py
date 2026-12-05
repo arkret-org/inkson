@@ -21,11 +21,11 @@ def verify_contract_bindings(document):
     # Reuse the canonical recursive closure, including schemas and error rules.
     # A review binds to actual contract bytes rather than an arbitrary revision.
     import sys
-    sys.path.insert(0, str(ROOT / "arkret-spec/tools"))
+    sys.path.insert(0, str(ROOT / "arkret/tools"))
     from check_operation_closure_locks import operation_closures
 
     assert set(document) == {"operations"}, "review has redundant or unknown root fields"
-    catalog = read(ROOT / "arkret-spec/spec/v1/artifacts/registry/contract-registry.json")
+    catalog = read(ROOT / "arkret/spec/v1/artifacts/registry/contract-registry.json")
     registry = {row["operation_id"]: row for row in catalog["operation_registry"]["operations"]}
     contracts = {row["operation_id"]: row["sha256"] for row in operation_closures(catalog)}
     source = (REPO / "tests/contract/mockOperationCoverage.ts").read_text(encoding="utf-8")
@@ -46,7 +46,7 @@ def verify_contract_bindings(document):
         for reference in row["source_references"]:
             assert isinstance(reference, str) and (ROOT / reference).is_file(), reference
         for path in row["normative_documents"]:
-            assert (ROOT / "arkret-spec/spec/v1" / path).is_file(), path
+            assert (ROOT / "arkret/spec/v1" / path).is_file(), path
     for row in rows:
         identifier = row["operation_id"]
         if identifier in native:

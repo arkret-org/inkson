@@ -22,7 +22,7 @@ Inkson 采用“命令注册表 + 唯一分发器 + 上下文作用域”的快�
 - Web 端不接管 `Mod+L`、`Mod+T`、`Mod+W`、`Mod+R` 等浏览器高价值键位。
 - 归档、删除、退出 Realm 等危险操作不设置容易误触的无修饰单键。
 
-本文不定义协议字段或 Event。第一阶段偏好是设备本地 UI 状态；若将来需要跨设备同步，必须先在 `arkret-spec` 的 v1 account-data 中定义，再由 `arkret-rust-sdk` 提供强类型。
+本文不定义协议字段或 Event。第一阶段偏好是设备本地 UI 状态；若将来需要跨设备同步，必须先在 `arkret` 的 v1 account-data 中定义，再由 `arkret-rust-sdk` 提供强类型。
 
 ## 2. 目标与非目标
 

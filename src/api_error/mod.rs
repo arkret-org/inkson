@@ -247,7 +247,7 @@ pub(crate) fn user_facing_error_key(error: &anyhow::Error) -> Option<&'static st
         code,
         // `unsupported_operation_binding` was deleted from the error-code
         // registry as one of the codes no implementation could produce
-        // (arkret-spec 0026). `unsupported_operation_version` is the
+        // (arkret 0026). `unsupported_operation_version` is the
         // registered code that stayed and belongs in the same bucket.
         c if c == ErrorCode::UNSUPPORTED_EVENT_KIND
             || c == ErrorCode::UNSUPPORTED_FEATURE

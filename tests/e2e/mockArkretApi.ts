@@ -319,7 +319,7 @@ type MockErrorDescriptor = {
 // The SDK exposes these descriptors in Rust, but the existing wire CLI only
 // exposes schema validation. Read the normative metadata once, without copying
 // its status/type/title table or adding another Rust command.
-const mockErrorRegistryRoot = resolve(inksonRepoRoot, "..", "arkret-spec", "spec", "v1", "artifacts", "registry");
+const mockErrorRegistryRoot = resolve(inksonRepoRoot, "..", "arkret", "spec", "v1", "artifacts", "registry");
 const mockErrorRegistry = JSON.parse(readFileSync(resolve(mockErrorRegistryRoot, "error-code-registry.json"), "utf8")) as {
   codes: MockErrorDescriptor[];
   reason_codes: Array<{ code: string; status: string }>;
@@ -1844,7 +1844,7 @@ export async function mockArkretApi(
     stationAccountData: () => inviteDeliveryContent,
     initialAccountDataEvents: acceptedAccountDataEvents,
     onAccountDataAccepted: event => { if (!acceptedAccountDataEvents.some(prior => prior.event_id === event.event_id)) acceptedAccountDataEvents.push(structuredClone(event)); },
-    accountDataRules: JSON.parse(readFileSync(resolve(inksonRepoRoot, "../arkret-spec/spec/v1/artifacts/registry/account-data-key-registry.json"), "utf8")).account_data_key_patterns,
+    accountDataRules: JSON.parse(readFileSync(resolve(inksonRepoRoot, "../arkret/spec/v1/artifacts/registry/account-data-key-registry.json"), "utf8")).account_data_key_patterns,
     native: (command, value) => inksonWire(command as Parameters<typeof inksonWire>[0], value),
     validate: validateMockSchema, json,
     problem: (route, code, detail, extensions, headers) => {

@@ -3,6 +3,22 @@ use anyhow::Context as _;
 use arkret_event_draft::EventPayloadExt as _;
 use arkret_sdk::MlsWelcomeRecipientEndpoint;
 use garth::mls::content_roots::ContentRootVault;
+use serde::{Deserialize, Serialize};
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PendingCustody {
+    approval: arkret_sdk::Event,
+    frozen: Option<FrozenCustody>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FrozenCustody {
+    preparation: arkret_models_crypto::ContentRecoveryPreparation,
+    sealed_bytes: Vec<u8>,
+    event: arkret_sdk::Event,
+}
 
 fn pending_prefix(
     active: &crate::secure_key_store::ActiveDeviceSeedScope,
@@ -16,9 +32,24 @@ pub(super) async fn remember(approval: &arkret_sdk::Event) -> anyhow::Result<()>
         crate::secure_key_store::active_device_seed_scope().context("missing approval device")?;
     let key = format!("{}{}", pending_prefix(&active)?, approval.event_id);
     let secure = crate::secure_key_store::default_secure_key_store("inkson");
-    secure
-        .store_secret_bytes_durable(&key, &serde_json::to_vec(approval)?)
-        .await?;
+    let pending = PendingCustody {
+        approval: approval.clone(),
+        frozen: None,
+    };
+    if !secure
+        .compare_exchange_secret_bytes_durable(&key, None, &serde_json::to_vec(&pending)?)
+        .await?
+    {
+        let bytes = secure
+            .read_secret_bytes_durable(&key)
+            .await?
+            .context("pending approval disappeared")?;
+        let saved: PendingCustody = serde_json::from_slice(bytes.as_slice())?;
+        anyhow::ensure!(
+            saved.approval == *approval,
+            "pending custody original changed"
+        );
+    }
     Ok(())
 }
 
@@ -40,8 +71,8 @@ pub(super) async fn resume(
         let Some(bytes) = secure.read_secret_bytes_durable(&key).await? else {
             continue;
         };
-        let approval = serde_json::from_slice(bytes.as_slice())?;
-        if publish_empty_delivery(http, state, &approval).await? {
+        let mut pending: PendingCustody = serde_json::from_slice(bytes.as_slice())?;
+        if publish_empty_delivery(http, state, &key, &mut pending, bytes.as_slice()).await? {
             secure.delete_secret_durable(&key).await?;
         }
     }
@@ -51,8 +82,11 @@ pub(super) async fn resume(
 async fn publish_empty_delivery(
     http: &arkret_sdk::http_client::Client,
     state: &crate::runtime::input::StateStoreHandle,
-    approval: &arkret_sdk::Event,
+    key: &str,
+    pending: &mut PendingCustody,
+    expected: &[u8],
 ) -> anyhow::Result<bool> {
+    let approval = pending.approval.clone();
     let agent = approval
         .actor_id
         .as_account_id()
@@ -125,7 +159,7 @@ async fn publish_empty_delivery(
                     .any(|entry| !entry.root_refs.is_empty() || !entry.blob_refs.is_empty())
         })
     {
-        return Ok(true);
+        return Ok(false);
     }
     let catalog = http
         .list_key_backups(&arkret_sdk::KeyBackupsListQuery {
@@ -137,48 +171,102 @@ async fn publish_empty_delivery(
     source.check_session()?;
     if catalog.active_series.account_id != *agent || !catalog.backups.is_empty() || catalog.has_more
     {
-        return Ok(true);
+        return Ok(false);
     }
     let recipient = approval
         .as_agent_key_authorize()?
         .runtime_attestation
         .and_then(|a| a.recipient_hpke_key_base64url)
         .context("approved replacement has no delivery key")?;
-    let sealed = arkret_crypto::content_history::seal_agent_recovery_manifest(
-        &prep,
-        &arkret_sdk::canonical::base64url_decode(recipient.as_str())?,
-        b"[]",
+    let submitter = crate::event_submit::EventSubmitter::new(http.clone())
+        .with_state_store(state.clone())
+        .with_authority(source.session()?.account_id().clone());
+    if pending.frozen.is_none() {
+        let sealed = arkret_crypto::content_history::seal_agent_recovery_manifest(
+            &prep,
+            &arkret_sdk::canonical::base64url_decode(recipient.as_str())?,
+            b"[]",
+        )?;
+        let sealed_manifest_ref = arkret_sdk::BlobRef::from_bytes(&sealed);
+        let record = arkret_models_crypto::AgentCustodianRecovery {
+            replacement: prep.replacement.clone(),
+            pcr_cut: head.cut.clone(),
+            coverage_head_digest: head.page_digest.clone(),
+            verified_event_count: pages.iter().map(|p| p.entries.len() as u64).sum(),
+            sealed_manifest_ref,
+        };
+        let operation = crate::operation::TypedOperationBuilder::new_for_actor::<
+            arkret_sdk::event_spec::MlsHistoryRecovery,
+        >(
+            arkret_sdk::ScopeRef::realm(realm.clone()),
+            approval.actor_id.clone(),
+            arkret_models_crypto::HistoryRecoveryProgress::Custodian(record),
+        )
+        .build_sdk_event("inkson")?
+        .with_executed_by(actor)
+        .with_authorization_ref(
+            approval
+                .authorization_ref
+                .clone()
+                .context("missing controller delegation")?,
+        );
+        let authored = submitter.author_for_direct_submission(&operation).await?;
+        source.check_session()?;
+        pending.frozen = Some(FrozenCustody {
+            preparation: prep.clone(),
+            sealed_bytes: sealed,
+            event: authored.event().clone(),
+        });
+        let bytes = serde_json::to_vec(pending)?;
+        anyhow::ensure!(
+            secure
+                .compare_exchange_secret_bytes_durable(key, Some(expected), &bytes)
+                .await?,
+            "pending custody changed before the original was frozen"
+        );
+        source.check_session()?;
+    }
+    let frozen = pending
+        .frozen
+        .as_ref()
+        .context("custody original was not frozen")?;
+    frozen.preparation.validate_for_episode(
+        authorization,
+        &prep.replacement,
+        &prep.pcr_cut,
+        None,
     )?;
-    let sealed_manifest_ref = http
-        .stage_agent_recovery_manifest(authorization, &sealed)
+    anyhow::ensure!(
+        frozen.preparation.inventory_blob_ref == prep.inventory_blob_ref,
+        "frozen custody inventory changed"
+    );
+    let arkret_models_crypto::HistoryRecoveryProgress::Custodian(record) =
+        frozen.event.as_mls_history_progress()?
+    else {
+        anyhow::bail!("frozen custody has another progress kind");
+    };
+    anyhow::ensure!(
+        record.coverage_head_digest == head.page_digest
+            && record.verified_event_count
+                == pages.iter().map(|p| p.entries.len() as u64).sum::<u64>()
+            && record.sealed_manifest_ref == arkret_sdk::BlobRef::from_bytes(&frozen.sealed_bytes),
+        "frozen custody differs from its verified originals or sealed bytes"
+    );
+    let staged = http
+        .stage_agent_recovery_manifest(authorization, &frozen.sealed_bytes)
         .await?;
     source.check_session()?;
-    let record = arkret_models_crypto::AgentCustodianRecovery {
-        replacement: prep.replacement,
-        pcr_cut: head.cut.clone(),
-        coverage_head_digest: head.page_digest.clone(),
-        verified_event_count: pages.iter().map(|p| p.entries.len() as u64).sum(),
-        sealed_manifest_ref,
-    };
-    let operation = crate::operation::TypedOperationBuilder::new_for_actor::<
-        arkret_sdk::event_spec::MlsHistoryRecovery,
-    >(
-        arkret_sdk::ScopeRef::realm(realm.clone()),
-        approval.actor_id.clone(),
-        arkret_models_crypto::HistoryRecoveryProgress::Custodian(record),
-    )
-    .build_sdk_event("inkson")?
-    .with_executed_by(actor)
-    .with_authorization_ref(
-        approval
-            .authorization_ref
-            .clone()
-            .context("missing controller delegation")?,
+    anyhow::ensure!(
+        staged == record.sealed_manifest_ref,
+        "Station staged another ciphertext"
     );
-    crate::event_submit::EventSubmitter::new(http.clone())
-        .with_state_store(state.clone())
-        .with_authority(source.session()?.account_id().clone())
-        .submit_sdk_event(&operation)
+    let authored = arkret_sdk::AuthoredEvent::from_verified_with_digest_suite(
+        frozen.event.clone(),
+        realm.digest_suite_code().digest_suite(),
+    )?;
+    submitter
+        .submit_signed_sdk_events_in_order(&[authored])
         .await?;
+    source.check_session()?;
     Ok(false) // Remove the local operation after GET exposes the accepted delivery.
 }

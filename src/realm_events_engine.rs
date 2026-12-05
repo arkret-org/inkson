@@ -1163,7 +1163,7 @@ mod tests {
     #[test]
     fn holder_pcr_root_is_exact_immutable_genesis_and_never_collaboration_owner() {
         let fixture: serde_json::Value = serde_json::from_str(include_str!(
-            "../../arkret-spec/spec/v1/artifacts/fixtures/pcr-genesis-fixture.json"
+            "../../arkret/spec/v1/artifacts/fixtures/pcr-genesis-fixture.json"
         ))
         .unwrap();
         let actor = arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
@@ -3882,12 +3882,13 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[tokio::test]
     async fn five_agent_mode_reads_retry_only_the_failed_target_after_a_snapshot_outage() {
-        use crate::test_support::committed_event::FixtureStation;
-        use crate::views::chat::agent_modes::read_modes_at_head;
         use arkret_models_collaboration::agent_interaction::AgentInteractionExactCurrentSelector;
         use arkret_sdk::exact_current_state::{
             ExactCurrentStateReadResponseBody, NeverWrittenExactCurrentSelector,
         };
+
+        use crate::test_support::committed_event::FixtureStation;
+        use crate::views::chat::agent_modes::read_modes_at_head;
 
         let reader = crate::test_support::authority("did:web:alice.example");
         let station = FixtureStation::did_web();
