@@ -6,14 +6,14 @@ import {
   dismissBlockingRecoveryModal,
   openSettings,
   refreshServer,
+  strandWatchTargets,
   registerStrandsBeforeEach,
 } from "./strandsHarness";
 
 registerStrandsBeforeEach();
 
 async function openApplets(page: Page) {
-  // The public Applets route requires the existing experimental-applets feature.
-  await page.goto("/applets", { waitUntil: "domcontentloaded" });
+  await page.goto(`/realms/${encodeURIComponent(strandWatchTargets(page).realmId)}/applets`, { waitUntil: "domcontentloaded" });
   await dismissBlockingRecoveryModal(page);
   await expect(byClass(page, "applets-panel")).toBeVisible();
 }
@@ -47,7 +47,7 @@ test("applet registry and install form copy follow the active language without a
     await expect(panel.getByText(zh ? "小程序注册表" : "Applet registry", { exact: true })).toBeVisible();
     await expect(panel.getByText(zh ? "已注册 0 个" : "0 registered", { exact: true })).toBeVisible();
     await expect(byClass(panel, "applet-registry-empty")).toHaveText(
-      zh ? "尚未注册小程序。请使用下方已签名小程序包的安装流程；注册记录会在提交时生成。" : "No applets registered yet. Use the signed Applet Package install flow below; registration is derived during commit.",
+      zh ? "暂无登记记录。" : "No registrations yet.",
     );
     await expect(byClass(panel, "applet-registration-row")).toHaveCount(0);
     const errors = byClass(panel, "applet-bridge-errors");
@@ -61,15 +61,13 @@ test("applet registry and install form copy follow the active language without a
     await toggle.click();
     await expect(toggle).toHaveText(zh ? "关闭安装表单" : "Close install");
     const manifest = inputByClass(panel, "applet-install-manifest-input");
-    await expect(manifest).toHaveAttribute("placeholder", zh ? "完整注册材料 JSON（AppletInstallPreviewRequestBody）" : "Complete registration material JSON (AppletInstallPreviewRequestBody)");
+    await expect(manifest).toHaveAttribute("placeholder", zh ? "小程序包或安装材料 JSON" : "Applet package or installation JSON");
     await expect(panel.locator(".applet-permission-choice")).toHaveCount(0);
     await expect(manifest).toHaveValue("");
     await manifest.fill(literalManifest);
-    const ghost = byClass(panel, "applet-install-allow-ghost").getByRole("checkbox");
-    await expect(ghost).not.toBeChecked();
+    const ghost = byClass(panel, "applet-ghost-mode").getByRole("combobox");
     await ghost.click();
-    await expect(ghost).toBeChecked();
-    await expect(byClass(panel, "applet-install-allow-ghost")).toHaveText(zh ? "允许由小程序管理的 Ghost Actor" : "allow Applet-managed Ghost Actors");
+    await page.getByRole("option", {name: zh ? "控制者批准" : "Controller approval", exact: true}).click();
     await expect(byClass(panel, "applet-install-verify-button")).toHaveText(zh ? "预览计划" : "Preview plan");
     const confirm = byClass(panel, "applet-install-confirm-button");
     await expect(confirm).toHaveText(zh ? "安装小程序" : "Install applet");
@@ -79,10 +77,8 @@ test("applet registry and install form copy follow the active language without a
     await expect(manifest).toHaveCount(0);
     await toggle.click();
     await expect(manifest).toHaveValue(literalManifest);
-    await expect(ghost).toBeChecked();
+    await expect(ghost).toContainText(zh ? "控制者批准" : "Controller approval");
     await expect(confirm).toBeDisabled();
-    await ghost.click();
-    await expect(ghost).not.toBeChecked();
     await toggle.click();
   }
   expect(sideEffects).toEqual([]);
@@ -115,28 +111,23 @@ test("applet preview validation follows the selected language and preserves lite
     await toggle.click();
     const manifest = inputByClass(panel, "applet-install-manifest-input");
     await manifest.fill(literalManifest);
-    const ghost = byClass(panel, "applet-install-allow-ghost").getByRole("checkbox");
-    await ghost.click();
-    await expect(ghost).toBeChecked();
     const confirm = byClass(panel, "applet-install-confirm-button");
     const status = byClass(panel, "applet-install-status");
     await expect(confirm).toBeDisabled();
     await expect(status).toHaveCount(0);
     await byClass(panel, "applet-install-verify-button").click();
     const expected = language === "zh"
-      ? "输入必须是完整的 AppletInstallPreviewRequestBody，且注册事件清单携带 registration_epoch_evidence"
-      : "input must be a closed AppletInstallPreviewRequestBody whose registration Event manifest carries registration_epoch_evidence";
+      ? "请提供安装材料，或小程序包及其注册事件。"
+      : "Provide installation material or a package with its registration event.";
     await expect(status).toHaveText(expected);
     await expect(manifest).toHaveValue(literalManifest);
-    await expect(ghost).toBeChecked();
     await expect(confirm).toBeDisabled();
     await expect(byClass(panel, "applet-row")).toHaveCount(0);
     await toggle.click();
-    await expect(status).toHaveCount(0);
+    await expect(status).toHaveText(expected);
     await toggle.click();
     await expect(status).toHaveText(expected);
     await expect(manifest).toHaveValue(literalManifest);
-    await expect(ghost).toBeChecked();
     await expect(confirm).toBeDisabled();
   }
   expect(sideEffects).toEqual([]);
@@ -153,7 +144,7 @@ test("applet permissions are explicit unverified package choices and never imply
   await manifest.fill(JSON.stringify(material));
   const proposal=panel.locator(".applet-permission-proposal");
   await expect(proposal).toContainText(material.applet_package.service_id);
-  await expect(proposal).toContainText("package requests, not granted permissions");
+  await expect(proposal).toContainText("Requested permissions · awaiting approval");
   await expect(proposal).toContainText("2026-12-31");
   const choices=proposal.getByRole("checkbox");await expect(choices).toHaveCount(2);
   await expect(choices.first()).not.toBeChecked();await choices.first().check();
@@ -166,4 +157,15 @@ test("applet permissions are explicit unverified package choices and never imply
   await expect(proposal.getByRole("checkbox").first()).not.toBeChecked();
   await manifest.fill("{}");await expect(panel.locator(".applet-permission-choice")).toHaveCount(0);
   expect(writes).toBe(0);
+});
+
+test("a denied Realm administrator check keeps the management form closed", async ({ page }) => {
+  await refreshServer(page);
+  await page.route("**/_arkret/self/authz/check", async route => {
+    await route.fulfill({json: { decision: "hard_deny", reason_code: "permission_denied", matched_grants: [], applied_constraints: [], policy_evaluations: [], missing_proofs: [], obligations: [] }, headers: {"Arkret-Operation": route.request().headers()["arkret-operation"]}});
+  });
+  await page.goto(`/realms/${encodeURIComponent(strandWatchTargets(page).realmId)}/applets`);
+  await dismissBlockingRecoveryModal(page);
+  await expect(page.getByText(/Realm administrator access required|仅 Realm 管理员可访问/)).toBeVisible();
+  await expect(byClass(page, "applets-panel")).toHaveCount(0);
 });

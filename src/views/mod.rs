@@ -95,8 +95,7 @@ pub enum AppView {
     /// Live call surface (`/call?…`). Its own view variant so the route maps
     /// 1:1 instead of masquerading as `Dashboard`.
     Call,
-    /// Applets host (`/applets`). Own view variant for the same 1:1 reason;
-    /// gated behind the `experimental-applets` feature at render time.
+    /// Realm administrator Applet management.
     Applets,
     /// Recovery — Recovery Key (24 words) + restore-from-backup, with Social
     /// Recovery behind an Advanced fold (claude-design `desktop/recovery.html`,

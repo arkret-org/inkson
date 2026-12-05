@@ -2310,10 +2310,7 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("applets.region", "小程序注册表与桥接错误");
     dict.set("applets.registry", "小程序注册表");
     dict.set("applets.registry_help", "规范 extensions/applet-integration.md 第 2 节：注册来自已验证签名的小程序包。注册表列出本地操作日志已观察到的每条 ak.applet.registration。");
-    dict.set(
-        "applets.registry_empty",
-        "尚未注册小程序。请使用下方已签名小程序包的安装流程；注册记录会在提交时生成。",
-    );
+    dict.set("applets.registry_empty", "暂无登记记录。");
     dict.set("applets.bridge_errors", "桥接错误");
     dict.set("applets.bridge_errors_empty", "尚未观察到桥接错误。");
     dict.set("applets.audit.title", "授权与撤销审计");
@@ -2389,13 +2386,43 @@ pub fn chinese_translations() -> TranslationDict {
     );
     dict.set("applets.audit.actor_registration", "主体注册依据");
     dict.set("applets.audit.actor_gate", "主体状态门");
+    dict.set("applets.pick_realm", "请选择 Realm");
+    dict.set("applets.admin_required", "仅 Realm 管理员可访问");
+    dict.set("applets.access_unknown", "暂时无法确认权限");
+    dict.set("applets.check_access", "正在确认权限…");
+    dict.set("applets.ghost_mode", "Ghost 创建方式");
+    dict.set("applets.ghost_off", "关闭");
+    dict.set("applets.ghost_controller", "控制者批准");
+    dict.set("applets.ghost_policy", "遵循 Realm 策略");
+    dict.set("applets.delegate", "允许原生身份委托");
+    dict.set("applets.e2ee", "允许加入加密会话");
+    dict.set("applets.widget", "允许小组件");
+    dict.set("applets.revoke_mode", "撤销范围");
+    dict.set("applets.runtime_only", "仅运行权限");
+    dict.set("applets.widget_only", "仅小组件");
+    dict.set("applets.revoke_all", "整个安装");
+    dict.set("applets.prepare", "预览撤销");
+    dict.set("applets.existing", "配置已有主体");
+    dict.set("applets.actor_did", "主体 DID");
+    dict.set("applets.configure_actor", "配置主体");
+    dict.set("applets.review_id", "审批请求");
+    dict.set("applets.signatures", "审批签名（JSON）");
+    dict.set("applets.export_review", "导出审批请求");
+    dict.set("applets.registration_event", "注册事件 JSON");
+    dict.set("applets.recheck", "重新检查");
+    dict.set("applets.import", "导入 JSON");
+    dict.set("applets.managed_member", "小程序托管");
+    dict.set(
+        "applets.bridge_boundary",
+        "外部桥接 · Arkret 加密保护到桥接端为止",
+    );
+    dict.set("applets.active_grants", "有效授权");
+    dict.set("applets.grant_unknown", "授权状态待确认");
+    dict.set("applets.no_grants", "无有效授权");
     dict.set("applets.installed", "已观察到的小程序 Service");
     dict.set("applets.close_install", "关闭安装表单");
     dict.set("applets.open_install", "+ 安装小程序");
-    dict.set(
-        "applets.manifest_placeholder",
-        "完整注册材料 JSON（AppletInstallPreviewRequestBody）",
-    );
+    dict.set("applets.manifest_placeholder", "小程序包或安装材料 JSON");
     dict.set("applets.actions_placeholder", "获批操作，以逗号或换行分隔");
     dict.set("applets.allow_ghost", "允许由小程序管理的 Ghost Actor");
     dict.set("applets.preview_plan", "预览计划");
@@ -2428,7 +2455,10 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("applets.trace_title", "问责事件追踪 — {value}");
     dict.set("applets.event_id", "事件标识 {value}");
 
-    dict.set("applets.feedback.invalid_manifest", "输入必须是完整的 AppletInstallPreviewRequestBody，且注册事件清单携带 registration_epoch_evidence");
+    dict.set(
+        "applets.feedback.invalid_manifest",
+        "请提供安装材料，或小程序包及其注册事件。",
+    );
     dict.set(
         "applets.feedback.preview_account_unavailable",
         "无法预览安装：当前账号上下文不可用",
@@ -4439,12 +4469,9 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
         "permissions.package_needed",
         "提供完整的注册材料后，将列出包所请求的动作供逐项选择。",
     );
-    dict.set("permissions.package_unverified", "这是包声明的请求，不是已授予权限。逐项选择后预览，核对服务、范围、限制与审批结果，再安装。");
+    dict.set("permissions.package_unverified", "申请权限 · 待批准");
     dict.set("permissions.package_expiry", "包到期");
-    dict.set(
-        "permissions.plan_note",
-        "预览已返回。安装仍以此冻结计划及服务接受结果为准；部分拒绝、撤销和运行状态另行显示。",
-    );
+    dict.set("permissions.plan_note", "请核对安装计划。");
     dict.set("permissions.action_read_events", "读取获授权的事件");
     dict.set("permissions.action_read_objects", "读取获授权的对象");
     dict.set("permissions.action_send", "创建消息");

@@ -2573,7 +2573,7 @@ pub fn english_translations() -> TranslationDict {
     dict.set("applets.region", "Applet registry and bridge errors");
     dict.set("applets.registry", "Applet registry");
     dict.set("applets.registry_help", "Spec extensions/applet-integration.md §2 — registrations are emitted from a verified, signed Applet Package. The registry lists every ak.applet.registration the local raw-operation log has observed.");
-    dict.set("applets.registry_empty", "No applets registered yet. Use the signed Applet Package install flow below; registration is derived during commit.");
+    dict.set("applets.registry_empty", "No registrations yet.");
     dict.set("applets.bridge_errors", "Bridge errors");
     dict.set("applets.bridge_errors_empty", "No bridge errors observed.");
     dict.set("applets.audit.title", "Installation and revoke audit");
@@ -2667,12 +2667,48 @@ pub fn english_translations() -> TranslationDict {
         "Actor registration basis",
     );
     dict.set("applets.audit.actor_gate", "Actor status gate");
+    dict.set("applets.pick_realm", "Select a Realm");
+    dict.set(
+        "applets.admin_required",
+        "Realm administrator access required",
+    );
+    dict.set("applets.access_unknown", "Could not verify access");
+    dict.set("applets.check_access", "Checking access…");
+    dict.set("applets.ghost_mode", "Ghost provisioning");
+    dict.set("applets.ghost_off", "Disabled");
+    dict.set("applets.ghost_controller", "Controller approval");
+    dict.set("applets.ghost_policy", "Realm policy");
+    dict.set("applets.delegate", "Delegate native actors");
+    dict.set("applets.e2ee", "Join encrypted conversations");
+    dict.set("applets.widget", "Allow widget");
+    dict.set("applets.revoke_mode", "Revoke access");
+    dict.set("applets.runtime_only", "Runtime only");
+    dict.set("applets.widget_only", "Widget only");
+    dict.set("applets.revoke_all", "Entire installation");
+    dict.set("applets.prepare", "Prepare revocation");
+    dict.set("applets.existing", "Existing Realm actor");
+    dict.set("applets.actor_did", "Actor principal DID");
+    dict.set("applets.configure_actor", "Configure actor");
+    dict.set("applets.review_id", "Review request");
+    dict.set("applets.signatures", "Approval signatures (JSON)");
+    dict.set("applets.export_review", "Export review request");
+    dict.set("applets.registration_event", "Registration event JSON");
+    dict.set("applets.recheck", "Check again");
+    dict.set("applets.import", "Import JSON");
+    dict.set("applets.managed_member", "Applet-managed");
+    dict.set(
+        "applets.bridge_boundary",
+        "Bridge · Arkret encryption ends at the bridge",
+    );
+    dict.set("applets.active_grants", "Active grants");
+    dict.set("applets.grant_unknown", "Grant status unknown");
+    dict.set("applets.no_grants", "No active grants");
     dict.set("applets.installed", "Observed Applet Services");
     dict.set("applets.close_install", "Close install");
     dict.set("applets.open_install", "+ Install applet");
     dict.set(
         "applets.manifest_placeholder",
-        "Complete registration material JSON (AppletInstallPreviewRequestBody)",
+        "Applet package or installation JSON",
     );
     dict.set(
         "applets.actions_placeholder",
@@ -2718,7 +2754,10 @@ pub fn english_translations() -> TranslationDict {
     dict.set("applets.trace_title", "Accountability trace — {value}");
     dict.set("applets.event_id", "event_id {value}");
 
-    dict.set("applets.feedback.invalid_manifest", "input must be a closed AppletInstallPreviewRequestBody whose registration Event manifest carries registration_epoch_evidence");
+    dict.set(
+        "applets.feedback.invalid_manifest",
+        "Provide installation material or a package with its registration event.",
+    );
     dict.set(
         "applets.feedback.preview_account_unavailable",
         "cannot preview install: active account context is unavailable",
@@ -5231,9 +5270,15 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
         "Permission details are not loaded; availability cannot be inferred.",
     );
     dict.set("permissions.package_needed", "Provide complete registration material to choose from the actions requested by that package.");
-    dict.set("permissions.package_unverified", "These are package requests, not granted permissions. Select actions, preview the service, scopes, constraints and approvals, then install.");
+    dict.set(
+        "permissions.package_unverified",
+        "Requested permissions · awaiting approval",
+    );
     dict.set("permissions.package_expiry", "Package expiry");
-    dict.set("permissions.plan_note", "Preview returned. Installation remains subject to this frozen plan and service acceptance; partial denial, revocation and runtime status are reported separately.");
+    dict.set(
+        "permissions.plan_note",
+        "Review the plan before installing.",
+    );
     dict.set("permissions.action_read_events", "Read authorized events");
     dict.set("permissions.action_read_objects", "Read authorized objects");
     dict.set("permissions.action_send", "Create messages");

@@ -21,3 +21,21 @@
 .applet-audit-line { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(0, 3fr); gap: 12px; }
 .applet-audit-line > * { overflow-wrap: anywhere; min-width: 0; margin: 0; }
 @media (max-width: 600px) { .applet-audit-line { grid-template-columns: minmax(0, 1fr); gap: 4px; } }
+
+.applets-panel .applet-list-panel, .applets-panel .applet-service-list, .applets-panel .applet-row {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.applets-panel .applet-list-panel > .event-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.applets-panel .applet-install-button { margin-inline-start: auto; }
+.applets-panel .applet-install-manifest-input textarea { min-height: 5rem; font-family: var(--font-mono, monospace); }
+.applets-panel .applet-row > .actions { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; }
+.applets-panel .workflow-form { display: grid; gap: 12px; }
+.applets-panel .applet-configuration-panel { padding-block: 12px; border-block: 1px solid var(--border); }
+.applets-panel .applet-install-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.applets-panel .applet-import { justify-self: start; }
+.applets-panel .applet-install-prompt, .applets-panel .applet-row .mono { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  .applets-panel .applet-row > .actions { align-items: stretch; flex-direction: column; }
+}

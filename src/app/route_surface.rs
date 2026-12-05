@@ -236,13 +236,10 @@ pub(super) fn surface(
         }
         Route::Call { .. } => crate::views::call::page(scope, context.clone(), route.clone()),
         Route::Quarantine => crate::views::quarantine::page(scope, context.clone(), route.clone()),
-        Route::Applets => {
-            if crate::views::applets::applets_enabled() {
-                crate::views::applets::page(scope, context.clone(), route.clone())
-            } else {
-                deferred_feature_gate()
-            }
+        Route::RealmApplets { realm_id } => {
+            crate::views::applets::page(scope, context.clone(), Some(realm_id.clone()))
         }
+        Route::Applets => crate::views::applets::page(scope, context.clone(), None),
         Route::Search => crate::views::global_search::page(scope, context.clone(), route.clone()),
         _ => {
             crate::views::settings::page_with_header(scope, context.clone(), route.clone(), header)

@@ -14,15 +14,21 @@ async fn submit(
     token: String,
     original: ConfigurationRecord,
     command: AppletConfigurationCommand,
+    signatures: String,
 ) -> anyhow::Result<ConfigurationRecord> {
     with_event_submitter(base, token, |submitter| async move {
         anyhow::ensure!(
             submitter.authority()? == &original.authority,
             "active Account changed before Applet configuration"
         );
+        let mut request = original.request(command);
+        if !signatures.trim().is_empty() {
+            request.approval_signatures = Some(serde_json::from_str(signatures.trim())?);
+        }
+        request.validate()?;
         let outcome = submitter
             .http()
-            .applet_configuration_submit(&original.applet_id, &original.request(command))
+            .applet_configuration_submit(&original.applet_id, &request)
             .await?;
         let store = InksonOutboundStore::open(&original.authority, OutboundLane::Standard)?;
         Ok(store
@@ -55,6 +61,9 @@ struct ConfigurationState {
     applet_id: String,
     service_id: String,
     name: Cage<String>,
+    existing: Cage<bool>,
+    actor: Cage<String>,
+    signatures: Cage<String>,
     busy: Cage<bool>,
     ready: Cage<bool>,
     pending: Cage<Option<ConfigurationRecord>>,
@@ -62,6 +71,7 @@ struct ConfigurationState {
 }
 impl ConfigurationState {
     fn create(self) {
+        self.signatures.revise(String::clear);
         let owner = self.owner.clone();
         let context = self.context.clone();
         let active_account = context.active_account;
@@ -84,6 +94,18 @@ impl ConfigurationState {
                 let intent = (|| -> anyhow::Result<_> {
                     let scope = applet_effective_scope(&realm_id).map_err(anyhow::Error::msg)?;
                     let label = name.get().trim().to_owned();
+                    let selection = if self.existing.get() {
+                        AppletConfigurationSelection::ExistingRealmActor {
+                            actor_id: arkret_sdk::ActorId::realm(arkret_wire::RealmActorId {
+                                realm_id: scope.realm_id().clone(),
+                                principal_id: self.actor.get().trim().parse()?,
+                            }),
+                        }
+                    } else {
+                        AppletConfigurationSelection::NewBot {
+                            display_name: (!label.is_empty()).then_some(label),
+                        }
+                    };
                     Ok(ConfigurationRecord {
                         authority: account,
                         applet_id: applet_id.parse()?,
@@ -91,9 +113,7 @@ impl ConfigurationState {
                             request_id: arkret_wire::new_prefixed_uuid7("ak:request:").parse()?,
                             service_id: service_id.parse()?,
                             effective_scope: scope,
-                            selection: AppletConfigurationSelection::NewBot {
-                                display_name: (!label.is_empty()).then_some(label),
-                            },
+                            selection,
                         },
                         outcome: None,
                     })
@@ -140,6 +160,7 @@ impl ConfigurationState {
                                 credential,
                                 original,
                                 AppletConfigurationCommand::Configure,
+                                String::new(),
                             )
                             .await
                         }
@@ -195,6 +216,11 @@ impl ConfigurationState {
             move |_| {
                 let base = base.clone();
                 let original = original.clone();
+                let signatures = if command == AppletConfigurationCommand::Configure {
+                    self.signatures.get()
+                } else {
+                    String::new()
+                };
                 let credential = token.get();
                 busy.revise(|value| {
                     *value = true;
@@ -203,7 +229,7 @@ impl ConfigurationState {
                     let task_owner = context.clone();
                     let _ = task_owner.spawn(async move {
                         let expected_account = original.authority.clone();
-                        let result = submit(&base, credential, original, command).await;
+                        let result = submit(&base, credential, original, command, signatures).await;
                         if owner.upgrade().is_none()
                             || active_account
                                 .get()
@@ -250,12 +276,18 @@ pub(super) fn page(
         applet_id: applet_id.clone(),
         service_id: service_id.clone(),
         name: scope.cage(String::new()),
+        existing: scope.cage(false),
+        actor: scope.cage(String::new()),
+        signatures: scope.cage(String::new()),
         busy: scope.cage(false),
         ready: scope.cage(false),
         pending: scope.cage(None),
         feedback: scope.cage(String::new()),
     };
     let name = state.name;
+    let existing = state.existing;
+    let actor = state.actor;
+    let signatures = state.signatures;
     let busy = state.busy;
     let ready = state.ready;
     let pending = state.pending;
@@ -311,13 +343,18 @@ pub(super) fn page(
                 }
                 match result {
                     Ok(record) => {
-                        if let Some(record) = &record
-                            && let AppletConfigurationSelection::NewBot { display_name } =
-                                &record.intent.selection
-                        {
-                            name.revise(|value| {
-                                *value = display_name.clone().unwrap_or_default();
-                            });
+                        if let Some(record) = &record {
+                            match &record.intent.selection {
+                                AppletConfigurationSelection::NewBot { display_name } => {
+                                    name.revise(|v| *v = display_name.clone().unwrap_or_default())
+                                }
+                                AppletConfigurationSelection::ExistingRealmActor { actor_id } => {
+                                    existing.revise(|v| *v = true);
+                                    actor.revise(|v| {
+                                        *v = actor_id.signing_principal_id().to_string()
+                                    });
+                                }
+                            }
                         }
                         pending.revise(|value| {
                             *value = record;
@@ -337,21 +374,106 @@ pub(super) fn page(
     let editable = scope.bond(move || !busy.get() && pending.get().is_none());
     let create_enabled = scope.bond(move || ready.get() && !busy.get() && pending.get().is_none());
     let st = state.clone();
-    let create = action(
-        scope,
-        context.clone(),
-        "applet-create-bot",
-        "applets.create_bot",
-        "secondary",
-        create_enabled,
-        move || st.clone().create(),
-    );
+    let create_context = context.clone();
+    let create = reactive(existing, move |scope, existing| {
+        let st = st.clone();
+        action(
+            scope,
+            create_context.clone(),
+            "applet-create-bot",
+            if existing {
+                "applets.configure_actor"
+            } else {
+                "applets.create_bot"
+            },
+            "secondary",
+            create_enabled,
+            move || st.clone().create(),
+        )
+    });
     let st = state.clone();
     let commands = reactive(pending, move |scope, record| {
         let Some(record) = record else {
             return empty();
         };
         let mut children = vec![paragraph("muted", tr("applets.configure_pending"))];
+        if let Some(review) = record
+            .outcome
+            .as_ref()
+            .and_then(|outcome| outcome.review_request_id.as_ref())
+        {
+            children.push(paragraph(
+                "mono",
+                applet_value_label("applets.review_id", &review.to_string()),
+            ));
+            if let Some(event) = record
+                .outcome
+                .as_ref()
+                .and_then(|outcome| outcome.source_response_body.as_ref())
+                .and_then(|source| source.create_event.clone())
+            {
+                let shared = (|| -> anyhow::Result<String> {
+                    let candidate: arkret_models_integration::RealmActorCreatePayload =
+                        serde_json::from_value(serde_json::to_value(&event.payload)?)?;
+                    let operation = match candidate.actor_role {
+                        arkret_models_integration::RealmActorCreatePayloadActorRole::Bot => {
+                            arkret_sdk::ManagementOperation::CreateBot
+                        }
+                        arkret_models_integration::RealmActorCreatePayloadActorRole::Ghost => {
+                            arkret_sdk::ManagementOperation::MapGhost
+                        }
+                    };
+                    let request = arkret_sdk::ManagementReviewRequestBody {
+                        request_id: review.to_string(),
+                        effective_scope: record.intent.effective_scope.clone(),
+                        management_operation: operation,
+                        requester_actor_id: event.actor_id.clone(),
+                        target: arkret_sdk::ManagementReviewTarget::Event { event },
+                        configuration_ref: Some(
+                            arkret_models_integration::AppletConfigurationRef {
+                                request_id: record.intent.request_id.clone(),
+                                intent_digest: record
+                                    .outcome
+                                    .as_ref()
+                                    .ok_or_else(|| {
+                                        anyhow::anyhow!("Missing configuration outcome")
+                                    })?
+                                    .intent_digest
+                                    .clone(),
+                            },
+                        ),
+                    };
+                    crate::transport::management_review::candidate(&request)?;
+                    Ok(serde_json::to_string_pretty(&request)?)
+                })();
+                if let Ok(shared) = shared {
+                    children.push(action(
+                        scope,
+                        st.context.clone(),
+                        "applet-export-review",
+                        "applets.export_review",
+                        "secondary",
+                        true,
+                        move || {
+                            crate::components::platform_io::download_text_as_file(
+                                "applet-review.json",
+                                &shared,
+                            )
+                        },
+                    ));
+                }
+            }
+            children.push(field(
+                scope,
+                st.context.clone(),
+                "applet-approval-signatures",
+                "applets.signatures",
+                signatures,
+                scope.bond(move || !busy.get()),
+                true,
+                move |s| signatures.revise(|v| *v = s),
+            ));
+        }
         for (command, label) in [
             (
                 AppletConfigurationCommand::Configure,
@@ -383,16 +505,36 @@ pub(super) fn page(
     stack(
         "workflow-form applet-configuration-panel",
         vec![
-            field(
+            toggle(
                 scope,
                 context.clone(),
-                "applet-bot-name",
-                "applets.bot_name",
-                name,
+                "applet-existing",
+                "applets.existing",
+                existing,
                 editable,
-                true,
-                move |next| name.revise(|v| *v = next),
+                move |next| existing.revise(|v| *v = next),
             ),
+            reactive(existing, move |scope, existing| {
+                if existing {
+                    input(
+                        scope,
+                        context.clone(),
+                        "applet-actor-id",
+                        "applets.actor_did",
+                        actor,
+                        editable,
+                    )
+                } else {
+                    input(
+                        scope,
+                        context.clone(),
+                        "applet-bot-name",
+                        "applets.bot_name",
+                        name,
+                        editable,
+                    )
+                }
+            }),
             create,
             commands,
             paragraph("muted applet-configuration-status", feedback),

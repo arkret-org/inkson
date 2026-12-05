@@ -353,6 +353,7 @@ fn private_echoes_and_unconfirmed_rows_cannot_anchor_the_next_private_request() 
         source.id = id(3).to_string();
         source.pending = false;
         source.protocol_content = Some(AuthenticatedMessageContent {
+            external_bridge: false,
             scope: arkret_sdk::ScopeRef::Realm {
                 realm_id: realm.clone(),
             },

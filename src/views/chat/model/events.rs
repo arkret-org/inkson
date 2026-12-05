@@ -1201,6 +1201,17 @@ fn chat_message_from_event_with_proof(
                 .zip(arkret_sdk::EventId::new(event_id.clone()).ok())
                 .zip(typed_content)
                 .map(|((scope, source), content)| AuthenticatedMessageContent {
+                    external_bridge: candidates
+                        .iter()
+                        .find(|candidate| {
+                            candidate
+                                .get("producer_proof")
+                                .is_some_and(Value::is_object)
+                        })
+                        .is_some_and(|envelope| {
+                            envelope.get("external_ref").is_some_and(Value::is_object)
+                                && envelope.get("applet_id").and_then(Value::as_str).is_some()
+                        }),
                     scope,
                     source,
                     content,

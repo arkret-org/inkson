@@ -96,6 +96,7 @@ impl MessageCryptoState {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct AuthenticatedMessageContent {
+    pub external_bridge: bool,
     pub scope: arkret_sdk::ScopeRef,
     pub source: arkret_sdk::EventId,
     pub content: arkret_sdk::ContentBlock,

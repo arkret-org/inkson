@@ -695,7 +695,39 @@ fn shell(
             }
         })],
     );
-    let mut main = vec![head, call_picker, outbox, pins, warning, typing];
+    let bridge_realm = props.selected_realm_id.clone();
+    let bridge_context = context.clone();
+    let bridge_source = context.clone();
+    let bridged = scope.bond(move || {
+        let selected = controller.selected_channel.get();
+        if all_messages.with(|rows| rows.iter().any(|row| row.strand_id == selected &&
+            row.protocol_content.as_ref().is_some_and(|content| content.external_bridge &&
+                matches!(&content.scope, arkret_sdk::ScopeRef::Realm {realm_id} if realm_id.as_str() == bridge_realm)))) {
+            return true;
+        }
+        let _ = bridge_source.state_revision.get();
+        bridge_source.state_store.read(|store| store.load().raw_operations.iter().any(|record| {
+            if record.realm_id.as_deref() != Some(&bridge_realm) { return false; }
+            let event = record.payload.get("event").unwrap_or(&record.payload);
+            event.get("kind").and_then(serde_json::Value::as_str) == Some("ak.strand.create")
+                && event.get("external_ref").is_some_and(serde_json::Value::is_object)
+                && event.get("applet_id").and_then(serde_json::Value::as_str).is_some()
+                && event.get("event_id").and_then(serde_json::Value::as_str).and_then(|id| id.parse::<arkret_sdk::EventId>().ok())
+                    .is_some_and(|id| arkret_sdk::StrandId::from_event_id(&id).as_str() == selected)
+                && verify_chat_envelope_proof_for_realm(&bridge_realm,event,Some(store),None) == ChatProofVerdict::Verified
+        }))
+    });
+    let boundary = reactive_distinct(bridged, move |scope, visible| {
+        if visible {
+            paragraph(
+                "chat-banner",
+                bridge_context.translated(scope, "applets.bridge_boundary"),
+            )
+        } else {
+            empty()
+        }
+    });
+    let mut main = vec![head, call_picker, outbox, pins, warning, boundary, typing];
     if props.direct_mode && !props.embedded {
         let select_context = context.clone();
         let realm = props.selected_realm_id.clone();

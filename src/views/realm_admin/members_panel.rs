@@ -89,6 +89,15 @@ fn member_identity_title(
             .class("sr-only member-actor-identity")
             .content(profile.actor_id.clone()),
     ));
+    if matches!(
+        serde_json::from_str::<arkret_sdk::ActorId>(&profile.actor_id),
+        Ok(arkret_sdk::ActorId::Realm { .. })
+    ) {
+        title.push(paragraph(
+            "badge member-badge",
+            context.translated(scope, "applets.managed_member"),
+        ));
+    }
     if let Some((badge, detail)) = tier.degraded_badge() {
         title.push(paragraph(
             "badge muted identity-tier-badge member-identity-degraded",

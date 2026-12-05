@@ -53,9 +53,20 @@ pub(crate) fn check_session(account: &AccountId, generation: u64) -> anyhow::Res
 
 pub(crate) fn candidate(
     request: &ManagementReviewRequestBody,
-) -> anyhow::Result<(&Event, AccountId)> {
+) -> anyhow::Result<(&Event, ActorId)> {
     request.validate()?;
     let ManagementReviewTarget::Event { event } = &request.target;
+    let suite = event.realm_id.digest_suite_code().digest_suite();
+    event.verify_event_id_matches_content_with_digest_suite(suite)?;
+    event.verify_producer_proof_self_consistency(suite)?;
+    if matches!(
+        request.management_operation,
+        ManagementOperation::CreateBot | ManagementOperation::MapGhost
+    ) {
+        let payload: arkret_models_integration::RealmActorCreatePayload =
+            serde_json::from_value(serde_json::to_value(&event.payload)?)?;
+        return Ok((event, payload.actor_id));
+    }
     anyhow::ensure!(
         event.scope_ref == request.effective_scope
             && matches!(&event.scope_ref, ScopeRef::Realm { realm_id } if realm_id == &event.realm_id)
@@ -104,10 +115,7 @@ pub(crate) fn candidate(
         beneficiary != *controller && beneficiary.station_id == controller.station_id,
         "Agent beneficiary does not retain complete same-Station ownership"
     );
-    let suite = event.realm_id.digest_suite_code().digest_suite();
-    event.verify_event_id_matches_content_with_digest_suite(suite)?;
-    event.verify_producer_proof_self_consistency(suite)?;
-    Ok((event, beneficiary))
+    Ok((event, ActorId::account(beneficiary)))
 }
 
 pub(crate) fn bind_outcome(
@@ -399,7 +407,7 @@ pub(crate) async fn approve<F: FnOnce(PreparedDecision)>(
                 .signing_principal_id()
                 .clone()
             && review.account.principal_id != event.actual_signer().signing_principal_id().clone()
-            && review.account.principal_id != beneficiary.principal_id,
+            && &review.account.principal_id != beneficiary.signing_principal_id(),
         "Requester, producer and beneficiary cannot approve"
     );
     let principal =
@@ -462,7 +470,8 @@ pub(crate) async fn approve<F: FnOnce(PreparedDecision)>(
     let action = match review.request.management_operation {
         ManagementOperation::Join => CapabilityActionId::AgentJoin,
         ManagementOperation::Publish => CapabilityActionId::AgentPublish,
-        _ => anyhow::bail!("Management candidate is unsupported"),
+        ManagementOperation::CreateBot => CapabilityActionId::AppletBotProvision,
+        ManagementOperation::MapGhost => CapabilityActionId::AppletGhostProvision,
     };
     let mut signature = ApprovalSignature {
         input: ApprovalSignatureInput {
