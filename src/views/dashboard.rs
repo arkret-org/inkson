@@ -228,44 +228,36 @@ fn dashboard_health(
                 {
                     let task_owner = context.clone();
                     let _ = task_owner.spawn(async move {
-                        // Fold the four sequential checks into a
-                        // single `with_authed_api` so an Unavailable or
-                        // AuthExpired error tags every row at once
-                        // instead of silently returning an empty Vec.
+                        // Share the authenticated API context so a connection
+                        // or session failure can be reported on every row.
                         let result = crate::transport::auth::with_authed_api(
                             &base,
                             api_token,
                             |api| async move {
                                 let mut rows = Vec::new();
                                 match api.describe().await {
-                                    Ok(d) => rows.push(DashboardHealthCheck::new(
-                                        "dashboard.health.describe",
-                                        DashboardHealthValue::Service {
-                                            service: d.service_kind,
-                                            version: d.protocol_version,
-                                        },
-                                    )),
-                                    Err(e) => rows.push(DashboardHealthCheck::new(
-                                        "dashboard.health.describe",
-                                        DashboardHealthValue::EndpointError(e.to_string()),
-                                    )),
-                                }
-                                match async {
-                                    crate::transport::account::sync_describe(
-                                        &api.sdk_http_client()?,
-                                    )
-                                    .await
-                                }
-                                .await
-                                {
-                                    Ok(s) => rows.push(DashboardHealthCheck::new(
-                                        "dashboard.health.sync",
-                                        DashboardHealthValue::Profiles(s.supported_profiles.len()),
-                                    )),
-                                    Err(e) => rows.push(DashboardHealthCheck::new(
-                                        "dashboard.health.sync",
-                                        DashboardHealthValue::EndpointError(e.to_string()),
-                                    )),
+                                    Ok(describe) => {
+                                        rows.push(DashboardHealthCheck::new(
+                                            "dashboard.health.describe",
+                                            DashboardHealthValue::Service {
+                                                service: describe.service_kind,
+                                                version: describe.protocol_version,
+                                            },
+                                        ));
+                                        rows.push(DashboardHealthCheck::new(
+                                            "dashboard.health.sync",
+                                            DashboardHealthValue::Profiles(describe.supported_profiles.len()),
+                                        ));
+                                    }
+                                    Err(error) => {
+                                        let detail = error.to_string();
+                                        for label in ["dashboard.health.describe", "dashboard.health.sync"] {
+                                            rows.push(DashboardHealthCheck::new(
+                                                label,
+                                                DashboardHealthValue::EndpointError(detail.clone()),
+                                            ));
+                                        }
+                                    }
                                 }
                                 match async {
                                     crate::transport::account::identity_describe(

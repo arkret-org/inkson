@@ -998,12 +998,6 @@ pub async fn identity_describe(
         .map_err(|error| anyhow::Error::new(error).context("identity describe"))
 }
 
-pub async fn sync_describe(
-    http: &arkret_sdk::http_client::Client,
-) -> anyhow::Result<arkret_models_discovery::ServiceDescribe> {
-    http.account_describe().await.map_err(anyhow::Error::from)
-}
-
 fn current_account_from_viewer(
     viewer: arkret_models_collaboration::account_operations::AccountView,
 ) -> CurrentAccount {
