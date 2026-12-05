@@ -3839,12 +3839,11 @@ export async function mockArkretApi(
     // Recovery bootstrap publishes a signed policy and then uploads an
     // encrypted secret_storage backup. The server mock stores only the public
     // policy summary plus opaque backup bodies.
+    if (url.pathname === "/_arkret/self/recovery-policy" && route.request().method() === "GET") {
+      return json(route, { active_policy: recoveryPolicy });
+    }
     if (url.pathname === "/_arkret/root/identity/recovery-policy") {
-      const method = route.request().method().toUpperCase();
-      if (method === "GET") {
-        return json(route, { active_policy: recoveryPolicy });
-      }
-      if (method === "POST") {
+      if (route.request().method() === "POST") {
         const body = ((await contractRequestBody(route)) ?? {}) as Record<
           string,
           unknown

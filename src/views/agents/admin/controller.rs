@@ -673,7 +673,7 @@ impl AgentAdminController {
                     let recovery =
                         match with_authed_sdk_client(&base, api_token.clone(), |http| async move {
                             http.get::<arkret_sdk::RecoveryPolicyStatusView>(
-                                "/_arkret/root/identity/recovery-policy",
+                                "/_arkret/self/recovery-policy",
                             )
                             .await
                             .map_err(anyhow::Error::from)

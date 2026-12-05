@@ -929,7 +929,7 @@
       }
     },
     {
-      "operation_id": "ak.root.identity.recovery_session.command.create.v1",
+      "operation_id": "ak.self.recovery_session.command.create.v1",
       "verification_need": "native_authority",
       "reason": "Requires the actual durable recovery session, current policy and candidate proof bound to the complete Account, Device and issuer-scoped recovery credential. This admission resource is not a prepared Recovery transaction or a generic rotation plan. Reading it or obtaining a completion artifact never restores Standard, MLS or historical-content authority by itself.",
       "normative_documents": [
@@ -943,7 +943,7 @@
       "mock_test": null
     },
     {
-      "operation_id": "ak.root.identity.recovery_session.command.submit_proof.v1",
+      "operation_id": "ak.self.recovery_session.command.submit_proof.v1",
       "verification_need": "native_authority",
       "reason": "A native durable recovery/rotation resource, immutable prepared plan, exact grant/device binding and accepted step prefix are required. Progress cannot be inferred from a short-lived UI cache; completion consumes the session and activates the device atomically.",
       "normative_documents": [
@@ -957,7 +957,7 @@
       "mock_test": null
     },
     {
-      "operation_id": "ak.root.identity.recovery_session.resource.get.v1",
+      "operation_id": "ak.self.recovery_session.resource.get.v1",
       "verification_need": "native_authority",
       "reason": "Requires the actual durable recovery session, current policy and candidate proof bound to the complete Account, Device and issuer-scoped recovery credential. This admission resource is not a prepared Recovery transaction or a generic rotation plan. Reading it or obtaining a completion artifact never restores Standard, MLS or historical-content authority by itself.",
       "normative_documents": [

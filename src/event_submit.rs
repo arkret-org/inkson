@@ -3766,7 +3766,7 @@ impl EventSubmitter {
         }
         let policy: arkret_models_crypto::RecoveryPolicyStatusView = self
             .http
-            .get("/_arkret/root/identity/recovery-policy")
+            .get("/_arkret/self/recovery-policy")
             .await
             .map_err(anyhow::Error::from)?;
         if cache_key.is_some() {

@@ -119,7 +119,7 @@ impl crate::transport::TransportClient {
         &self,
     ) -> anyhow::Result<arkret_sdk::RecoveryPolicyStatusView> {
         self.sdk_http_client()?
-            .get("/_arkret/root/identity/recovery-policy")
+            .get("/_arkret/self/recovery-policy")
             .await
             .map_err(anyhow::Error::from)
     }
@@ -169,7 +169,7 @@ impl crate::transport::TransportClient {
     ) -> anyhow::Result<arkret_sdk::RecoverySession> {
         self.sdk_http_client()?
             .get(&format!(
-                "/_arkret/root/identity/recovery-sessions/{recovery_session_id}"
+                "/_arkret/self/recovery-sessions/{recovery_session_id}"
             ))
             .await
             .map_err(anyhow::Error::from)
