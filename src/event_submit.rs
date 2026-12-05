@@ -1789,6 +1789,7 @@ impl EventSubmitter {
         for event in events {
             validate_signed_sdk_event_for_submit(event.event(), event.digest_suite())?;
             submissions.push(arkret_wire::EventAdmissionSubmission {
+                mls_group_state_material: None,
                 mls_join_admission_receipt: None,
                 membership_compensation_delegation: None,
                 event: event.event().clone(),
@@ -1817,6 +1818,7 @@ impl EventSubmitter {
         );
         validate_signed_sdk_event_for_submit(event.event(), event.digest_suite())?;
         Ok(arkret_wire::EventAdmissionSubmission {
+            mls_group_state_material: None,
             mls_join_admission_receipt: None,
             membership_compensation_delegation: None,
             event: event.event().clone(),
@@ -1879,9 +1881,10 @@ impl EventSubmitter {
     ) -> anyhow::Result<EventSubmissionProgress> {
         // The UI task and first-use key-backup publication both enter here.
         // Keep the full writer state out of their browser call frames.
-        let result =
-            crate::runtime::boxed_future_from(|| self.submit_sdk_event_inner(operation, None))
-                .await;
+        let result = crate::runtime::boxed_future_from(|| {
+            self.submit_sdk_event_inner(operation, None, None)
+        })
+        .await;
         #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
         if let Err(error) = &result {
             tracing::warn!(kind = %operation.intent().kind().as_str(), error = %error,
@@ -1890,10 +1893,20 @@ impl EventSubmitter {
         result
     }
 
+    pub(crate) async fn submit_genesis(
+        &self,
+        operation: &LocalOperation,
+        material: arkret_wire::MlsGroupStateMaterial,
+    ) -> anyhow::Result<EventSubmissionProgress> {
+        self.submit_sdk_event_inner(operation, None, Some(material))
+            .await
+    }
+
     async fn submit_sdk_event_inner(
         &self,
         operation: &LocalOperation,
         card_placement: Option<crate::outbound_store::card_placement::CardPlacement>,
+        genesis_material: Option<arkret_wire::MlsGroupStateMaterial>,
     ) -> anyhow::Result<EventSubmissionProgress> {
         let intent = operation.intent().clone();
         self.ensure_recovery_material_ready(&intent).await?;
@@ -1948,7 +1961,10 @@ impl EventSubmitter {
         {
             return Err(crate::mls::private_admission::PreparedMembershipOriginal.into());
         }
-        let submission = event_submission(&event)?;
+        let submission = match genesis_material {
+            Some(material) => garth::event_authoring::genesis_submission(&event, material)?,
+            None => event_submission(&event)?,
+        };
         let outbound = self.outbound(OutboundLane::Standard)?;
         let continue_card_placement = card_placement.is_some();
         if let Some(placement) = card_placement {
@@ -2093,6 +2109,7 @@ impl EventSubmitter {
         // Unknown delivery retries this queue item; it never reauthors intent.
         let submission = QueuedSubmission::new(arkret_wire::AuthoritySubmitRequestBody::Event(
             arkret_wire::EventAdmissionSubmission {
+                mls_group_state_material: None,
                 mls_join_admission_receipt: None,
                 membership_compensation_delegation: None,
                 event: event.clone(),
@@ -2448,6 +2465,7 @@ impl EventSubmitter {
         device_id: arkret_sdk::DeviceId,
         authority_hints: Vec<crate::mls::governance_proof::MlsLeafAuthorityHint>,
         state_store: &crate::runtime::input::StateStoreHandle,
+        public_material: (Vec<u8>, Vec<u8>),
         mut staged_checkpoint: garth::mls::checkpoint::MlsLocalCheckpointEnvelope,
     ) -> anyhow::Result<EventSubmissionProgress> {
         anyhow::ensure!(
@@ -2459,11 +2477,15 @@ impl EventSubmitter {
         #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
         let _trace = OutboundWriterTrace::acquired("submit_mls");
         validate_signed_sdk_event_for_submit(commit.event(), commit.digest_suite())?;
+        let material =
+            arkret_wire::MlsGroupStateMaterial::from_bytes(&public_material.0, &public_material.1);
+        material.decode_for_event(commit.event())?;
         let mut welcomes = welcomes;
         welcomes.sort_by(|left, right| left.welcome_id.cmp(&right.welcome_id));
         let submission = QueuedSubmission::new(arkret_wire::AuthoritySubmitRequestBody::MlsCommit(
             arkret_wire::MlsCommitSubmission {
                 commit_event: commit.event().clone(),
+                mls_group_state_material: Some(material),
                 approval_signatures: None,
                 recovery_source: None,
                 welcomes,
@@ -2554,35 +2576,7 @@ impl EventSubmitter {
         )?;
         let resumed =
             group.resume_frozen_pending_commit(&frozen, &payload.commit_envelope()?, binding)?;
-        let (info, tree) =
-            resumed.pending_public_group_state_bytes(&payload.commit_envelope()?, binding)?;
         let material_fence = crate::transport::auth::AuthoringSessionFence::capture()?;
-        for (reference, bytes) in [
-            (payload.group_info_ref(), info),
-            (payload.ratchet_tree_ref(), tree),
-        ] {
-            material_fence.check()?;
-            anyhow::ensure!(
-                reference.as_str()
-                    == format!("ak:blob:{}", crate::canonical::sha256_digest(&bytes)),
-                "frozen MLS Commit public material differs from its signed reference"
-            );
-            let size = bytes.len() as u64;
-            let uploaded = crate::transport::EndpointClients::from_http(self.http.clone())
-                .blob()
-                .upload_bytes_scoped(
-                    bytes,
-                    "application/octet-stream",
-                    Some(event.realm_id.as_str()),
-                    None,
-                )
-                .await?;
-            anyhow::ensure!(
-                &uploaded.blob_ref == reference && uploaded.size_bytes == size,
-                "MLS Commit public material upload differs from frozen bytes"
-            );
-            material_fence.check()?;
-        }
         let record = resumed.export_state_record()?;
         let mut salt = [0_u8; 16];
         getrandom::fill(&mut salt)?;
@@ -4673,6 +4667,22 @@ fn sign_finalized_event(
 }
 
 pub(crate) use garth::event_authoring::event_submission;
+
+pub(crate) fn creator_genesis_submission(
+    record: &arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapRecord,
+    signed: &arkret_sdk::AuthoredEvent,
+) -> garth::Result<QueuedSubmission> {
+    let unit = record
+        .epoch_zero()
+        .ok_or_else(|| garth::Error::Storage("creator lost its epoch-zero material".into()))?;
+    garth::event_authoring::genesis_submission(
+        signed,
+        arkret_wire::MlsGroupStateMaterial::from_bytes(
+            unit.group_info_bytes(),
+            unit.ratchet_tree_bytes(),
+        ),
+    )
+}
 
 fn account_authority_http_client(
     authority_origin: &str,

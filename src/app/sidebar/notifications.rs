@@ -307,11 +307,6 @@ pub(crate) fn open_event(context: &InksonContext, item: &StoredNotification, dir
     } else {
         None
     };
-    if route == Route::Applets
-        && let Some(realm) = item.realm_id()
-    {
-        context.selected_realm_id.revise(|v| *v = realm.to_owned());
-    }
     let object_summary = item.source_event_id().is_some()
         && (account_event
             || route == Route::PrivateChats

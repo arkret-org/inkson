@@ -74,6 +74,7 @@ fn realm_actions_survive_unrelated_sync_and_permission_updates() {
             id.to_owned(),
             SidebarRowRealmPerms {
                 can_add_member: true,
+                can_manage_applets: false,
             },
         );
     });

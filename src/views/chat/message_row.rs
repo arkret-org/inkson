@@ -332,6 +332,15 @@ fn row_surface(
                     },
                 ));
             }
+            if matches!(
+                message.actor_id.as_ref(),
+                Some(arkret_sdk::ActorId::Realm { .. })
+            ) {
+                parts.push(paragraph(
+                    "badge member-badge",
+                    head_app.translated(scope, "applets.managed_member"),
+                ));
+            }
             if agent {
                 parts.push(paragraph(
                     "badge member-badge member-badge-agent",

@@ -521,6 +521,7 @@ fn contract_submission(nth: usize) -> garth::QueuedSubmission {
         .expect("contract Event has a real producer proof");
     garth::QueuedSubmission::new(arkret_wire::AuthoritySubmitRequestBody::Event(
         arkret_wire::EventAdmissionSubmission {
+            mls_group_state_material: None,
             mls_join_admission_receipt: None,
             membership_compensation_delegation: None,
             event: event.into_event(),

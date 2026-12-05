@@ -55,6 +55,7 @@ pub(crate) struct RealmMlsAdmissionEvents {
     pub(crate) welcomes: WelcomeDeliveryStep,
     /// The verified claim evidence the post-transition attribution needs.
     pub(crate) authority_hints: Vec<crate::mls::governance_proof::MlsLeafAuthorityHint>,
+    pub(crate) public_material: (Vec<u8>, Vec<u8>),
     /// The staged group state installed once the submission is accepted.
     pub(crate) staged_checkpoint: MlsLocalCheckpointEnvelope,
 }
@@ -260,6 +261,7 @@ pub(crate) fn build_admission_events_with_binding(
         commit,
         welcomes,
         authority_hints: vec![member_authority_hint],
+        public_material: staged.public_material,
         staged_checkpoint: staged.staged_checkpoint,
     })
 }

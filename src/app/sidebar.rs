@@ -328,6 +328,7 @@ pub(super) fn leave_sidebar_realm(
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct SidebarRowRealmPerms {
     pub(super) can_add_member: bool,
+    pub(super) can_manage_applets: bool,
 }
 
 fn refresh_sidebar_row_perms(
@@ -366,13 +367,24 @@ fn refresh_sidebar_row_perms(
                     .is_ok_and(crate::transport::realm_read::authz_allowed)
             }
         };
-        let can_add_member = allowed(CapabilityActionId::INVITE_CREATE).await;
+        let (can_add_member, can_manage_applets) = futures_util::future::join(
+            allowed(CapabilityActionId::INVITE_CREATE),
+            allowed(CapabilityActionId::REALM_ADMIN),
+        )
+        .await;
         if owner.upgrade().is_some()
             && request.get_untracked() == serial
             && context.session_matches(generation, &account)
         {
-            perms_cache
-                .revise(|cache| cache.insert(realm_id, SidebarRowRealmPerms { can_add_member }));
+            perms_cache.revise(|cache| {
+                cache.insert(
+                    realm_id,
+                    SidebarRowRealmPerms {
+                        can_add_member,
+                        can_manage_applets,
+                    },
+                )
+            });
         }
     }) {
         scope.report_error(error);
@@ -1322,6 +1334,29 @@ fn realm_rows(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> 
                     )
                 }));
                 let realm = target.clone();
+                let applet_context = menu_context.clone();
+                let applet_realm = realm.clone();
+                actions.push(reactive_distinct(permission, move |scope, permission| {
+                    if !permission.can_manage_applets {
+                        return empty();
+                    }
+                    let context = applet_context.clone();
+                    let target = applet_realm.clone();
+                    realm_menu_button(
+                        "sidebar-row-menu-item",
+                        context.translated(scope, "route.applets"),
+                        "settings",
+                        move || {
+                            selected.revise(|value| *value = None);
+                            context
+                                .selected_realm_id
+                                .revise(|value| *value = target.clone());
+                            context.navigate(Route::RealmApplets {
+                                realm_id: target.clone(),
+                            });
+                        },
+                    )
+                }));
                 // Navigation is available to Realm members independently of
                 // the capability to author a Realm profile update.
                 actions.push(menu_link(

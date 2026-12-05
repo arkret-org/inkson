@@ -222,6 +222,7 @@ pub(crate) async fn ensure_mls_governance_coverage(
             device_id.clone(),
             Vec::new(),
             state_store,
+            staged.public_material,
             staged.staged_checkpoint,
         )
         .await

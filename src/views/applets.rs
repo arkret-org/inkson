@@ -38,28 +38,37 @@ pub fn applet_install_material_from_manifest(
     ))
 }
 
+fn install_material(
+    input: &str,
+    registration_event: &str,
+) -> Option<(AppletPackage, AppletRegistrationEpochEvidence)> {
+    if let Some(material) = applet_install_material_from_manifest(&classify_manifest_input(input)) {
+        return Some(material);
+    }
+    let package: AppletPackage = serde_json::from_str(input).ok()?;
+    let event: arkret_sdk::Event = serde_json::from_str(registration_event).ok()?;
+    if event.kind != arkret_sdk::EventKind::AppletRegistration {
+        return None;
+    }
+    let registration: arkret_sdk::AppletRegistrationPayload =
+        serde_json::from_value(serde_json::to_value(event.payload).ok()?).ok()?;
+    if registration.applet_id != package.applet_id
+        || registration.service_id != package.service_id
+        || registration.registration_epoch != package.registration_epoch
+    {
+        return None;
+    }
+    let evidence = registration.manifest.registration_epoch_evidence;
+    package.validate_with_epoch_evidence(&evidence).ok()?;
+    Some((package, evidence))
+}
+
 /// Select the Realm in which the Station authorizes the Applet operation.
 pub fn applet_effective_scope(realm_id: &str) -> Result<ScopeRef, String> {
     let realm_id = crate::operation::trim_realm_id(realm_id);
     let realm = arkret_sdk::RealmId::new(realm_id.clone())
         .map_err(|err| format!("invalid Realm id {realm_id:?}: {err:?}"))?;
     Ok(ScopeRef::Realm { realm_id: realm })
-}
-
-/// A conservative default approval request: no ghost / delegated-native actors,
-/// no e2ee join, no widget — only the explicitly requested non-actor scopes.
-/// The admin escalates these in the wizard's approval step before commit.
-fn approval_request(
-    approve_actions: Vec<String>,
-    ghost_actor_mode: AppletGhostActorMode,
-) -> AppletApprovalRequest {
-    AppletApprovalRequest {
-        approve_actions,
-        ghost_actor_mode,
-        delegated_native_actors_allowed: false,
-        e2ee_join_allowed: false,
-        widget_allowed: false,
-    }
 }
 
 pub fn parse_applet_approval_actions(raw: &str) -> Vec<String> {
@@ -264,11 +273,6 @@ fn build_formal_applet_install_events(
     Ok((registration, grant_events))
 }
 
-/// Whether the local UI should expose applet install / registration panels.
-pub fn applets_enabled() -> bool {
-    cfg!(feature = "experimental-applets")
-}
-
 fn observed_applet_event(payload: &Value) -> &Value {
     payload.get("event").unwrap_or(payload)
 }
@@ -441,10 +445,15 @@ struct AppletPage {
     realm: String,
     install_open: Cage<bool>,
     install_manifest: Cage<String>,
+    registration_event: Cage<String>,
     install_status: Cage<Option<AppletInstallFeedback>>,
     install_preview: Cage<Option<AppletInstallPreviewSnapshot>>,
     install_approve_actions: Cage<String>,
-    install_ghost_actors_allowed: Cage<bool>,
+    ghost_mode: Cage<String>,
+    delegation: Cage<bool>,
+    e2ee: Cage<bool>,
+    widget: Cage<bool>,
+    revision: Cage<u64>,
     trace_open_for: Cage<Option<(String, String)>>,
 }
 impl AppletPage {
@@ -459,16 +468,16 @@ impl AppletPage {
         let install_status = self.install_status;
         let install_preview = self.install_preview;
         let install_approve_actions = self.install_approve_actions;
-        let install_ghost_actors_allowed = self.install_ghost_actors_allowed;
+        let ghost_mode = self.ghost_mode;
         let _trace_open_for = self.trace_open_for;
         let handler = {
             let base = base_url.clone();
             let realm = selected_realm_id.clone();
             move |_| {
                 let raw = install_manifest.get();
-                let kind = classify_manifest_input(&raw);
+
                 let Some((package, registration_epoch_evidence)) =
-                    applet_install_material_from_manifest(&kind)
+                    install_material(&raw, &self.registration_event.get())
                 else {
                     install_preview.revise(|value| {
                         *value = None;
@@ -500,11 +509,20 @@ impl AppletPage {
                     }
                 };
                 let approve_actions = parse_applet_approval_actions(&install_approve_actions.get());
-                let ghost_actor_mode = if install_ghost_actors_allowed.get() {
-                    AppletGhostActorMode::PolicyDeclared
-                } else {
-                    AppletGhostActorMode::Disallowed
+                let ghost_actor_mode = match ghost_mode.get().as_str() {
+                    "controller" => AppletGhostActorMode::ControllerApproved,
+                    "policy" => AppletGhostActorMode::PolicyDeclared,
+                    _ => AppletGhostActorMode::Disallowed,
                 };
+                let delegated = self.delegation.get() && package.delegation_policy.enabled;
+                let e2ee = self.e2ee.get()
+                    && package.e2ee_policy.mls_join_requested == Some(true)
+                    && package.e2ee_policy.enabled;
+                let widget = self.widget.get() && package.widget.is_some();
+                let revision = self.revision;
+                revision.revise(|v| *v = v.wrapping_add(1));
+                let started = revision.get_untracked();
+                install_preview.revise(|v| *v = None);
                 install_status.revise(|value| {
                     *value = Some(AppletInstallFeedback::Previewing);
                 });
@@ -520,10 +538,10 @@ impl AppletPage {
                                                        return;
                                                    }
                                                };
-                                               let approval_request = approval_request(
-                                                   approve_actions.clone(),
-                                                   ghost_actor_mode,
-                                               );
+                                               let approval_request = AppletApprovalRequest {
+                                                   approve_actions: approve_actions.clone(), ghost_actor_mode,
+                                                   delegated_native_actors_allowed: delegated, e2ee_join_allowed: e2ee, widget_allowed: widget,
+                                               };
                                                let actor_policy = AppletActorPolicy {
                                                    ghost_actor_mode: Some(ghost_actor_mode),
                                                };
@@ -610,8 +628,8 @@ impl AppletPage {
                                                                effective_scope: authored_scope.clone(),
                                                                approval_request,
                                                                actor_policy: Some(actor_policy),
-                                                               e2ee_policy: None,
-                                                               widget_policy: None,
+                                                               e2ee_policy: e2ee.then_some(arkret_models_integration::artifacts_applet::E2eePolicy { mls_join_allowed: Some(true) }),
+                                                               widget_policy: widget.then_some(arkret_models_integration::AppletWidgetPolicy { widget_allowed: Some(true) }),
                                                                registration_event,
                                                                capability_grant_events: events,
                                                            },
@@ -625,6 +643,7 @@ impl AppletPage {
                                                    Ok((preview, requested_basis))
                                                })
                                                .await;
+                                               if revision.get_untracked() != started { return; }
                                                match result {
                                                    Ok((preview, requested_basis)) => match approved_actions_from_plan(&preview.plan, &package) {
                                                        Ok(actions)
@@ -675,7 +694,7 @@ impl AppletPage {
         let install_status = self.install_status;
         let install_preview = self.install_preview;
         let install_approve_actions = self.install_approve_actions;
-        let install_ghost_actors_allowed = self.install_ghost_actors_allowed;
+        let ghost_mode = self.ghost_mode;
         let _trace_open_for = self.trace_open_for;
         let handler = {
             let base = base_url.clone();
@@ -752,7 +771,7 @@ impl AppletPage {
                                                            install_open.revise(|value|{*value=false;});
                                                            install_manifest.revise(|value|{*value=String::new();});
                                                            install_approve_actions.revise(|value|{*value=String::new();});
-                                                           install_ghost_actors_allowed.revise(|value|{*value=false;});
+                                                           ghost_mode.revise(|value| *value = "off".into());
                                                            install_preview.revise(|value|{*value=None;});
                                                        }
                                                    }
@@ -764,7 +783,7 @@ impl AppletPage {
         };
         handler(());
     }
-    fn revoke(self, applet_id: String, service_id: String) {
+    fn revoke(self, applet_id: String, service_id: String, revoke_mode: AppletRevokeMode) {
         let context = self.context.clone();
         let token = context.token;
         let active_account = context.active_account;
@@ -775,7 +794,7 @@ impl AppletPage {
         let install_status = self.install_status;
         let _install_preview = self.install_preview;
         let _install_approve_actions = self.install_approve_actions;
-        let _install_ghost_actors_allowed = self.install_ghost_actors_allowed;
+
         let _trace_open_for = self.trace_open_for;
         let handler = {
             let base = base_url.clone();
@@ -813,12 +832,15 @@ impl AppletPage {
                     let task_owner = context.clone();
                     let _ = task_owner.spawn(async move {
                                                            let reason_code = arkret_sdk::ReasonCode::PolicyRevoked;
-                                                           let revoke_mode = AppletRevokeMode::RevokeRuntimeOnly;
+
                                                            let result = with_event_submitter(&base, api_token, |submitter| async move {
                                                                anyhow::ensure!(submitter.authority()? == &authority, "active Account changed before Applet revoke preview");
                                                                let service_id: DidCoreId = service_id.parse()?;
                                                                let store = crate::outbound_store::InksonOutboundStore::open(&authority, crate::outbound_store::OutboundLane::Standard)?;
                                                                if let Some(original) = store.applet_audits(&authority).await?.into_iter().find(|record| record.applet_id.as_str() == aid && record.service_id == service_id && record.effective_scope == effective_scope && record.pending() && matches!(record.attempt, crate::outbound_store::applet_audit::AuditAttempt::Revoke { .. })) {
+                                                                   if let crate::outbound_store::applet_audit::AuditAttempt::Revoke { plan, .. } = &original.attempt {
+                                                                       anyhow::ensure!(plan.revoke_mode == revoke_mode, "A different revocation is pending for this installation");
+                                                                   }
                                                                    return Ok(original);
                                                                }
                                                                let preview = submitter.http().applet_revoke_preview(
@@ -833,9 +855,6 @@ impl AppletPage {
                                                                if preview.revoke_plan.applet_id.as_str() != aid || preview.revoke_plan.effective_scope != effective_scope || preview.revoke_plan.service_id != service_id || preview.revoke_plan.reason_code != reason_code || preview.revoke_plan.revoke_mode != revoke_mode {
                                                                    anyhow::bail!("revoke preview changed the requested scope");
                                                                }
-                                                               if !preview.revoke_plan.membership_removals.is_empty() {
-                                                                   anyhow::bail!("runtime revoke preview unexpectedly requires membership Events");
-                                                               }
                                                                let mut revoke_events = Vec::with_capacity(
                                                                    preview.revoke_plan.capability_revocations.len(),
                                                                );
@@ -847,6 +866,13 @@ impl AppletPage {
                                                                    )?;
                                                                    revoke_events.push(builder.build_sdk_event("inkson")?);
                                                                }
+                                                               let grant_count = revoke_events.len();
+                                                               for intent in &preview.revoke_plan.membership_removals {
+                                                                   use arkret_models_collaboration::governance::membership_invite::{MembershipPayload, MembershipPayloadState};
+                                                                   anyhow::ensure!(intent.event_kind == "ak.member.state" && revoke_mode != AppletRevokeMode::RevokeWidgetOnly && matches!(&intent.member_id, arkret_sdk::ActorId::Realm {realm_actor_id} if &realm_actor_id.realm_id == effective_scope.realm_id()), "unexpected membership removal");
+                                                                   let payload = MembershipPayload::transition(MembershipPayloadState::Leave, intent.member_id.clone(), intent.reason_code.as_str());
+                                                                   revoke_events.push(operation_builder_for_scope::<arkret_sdk::event_spec::MemberState>(&effective_scope, principal_id.as_str(), payload).build_sdk_event("inkson")?);
+                                                               }
                                                                let authored_revokes = submitter
                                                                    .author_independent_events(
                                                                        revoke_events
@@ -855,9 +881,10 @@ impl AppletPage {
                                                                            .collect(),
                                                                    )
                                                                    .await?;
-                                                               let capability_revoke_events = submitter
+                                                               let mut capability_revoke_events = submitter
                                                                    .prepare_initial_submissions(&authored_revokes)
                                                                    .await?;
+                                                               let membership_state_events = capability_revoke_events.split_off(grant_count);
                                                                let revoke_plan_digest = arkret_sdk::Hash::new(
                                                                    arkret_sdk::canonical::canonical_sha256(&preview.revoke_plan)?,
                                                                )?;
@@ -868,7 +895,7 @@ impl AppletPage {
                                                                    reason_code,
                                                                    revoke_mode,
                                                                    capability_revoke_events,
-                                                                   membership_state_events: Vec::new(),
+                                                                   membership_state_events,
                                                                };
                                                                let idempotency_key = crate::operation::uuid_v7();
                                                                audit::freeze(crate::outbound_store::applet_audit::AuditRecord {
@@ -1107,12 +1134,106 @@ fn applet_service_ids(
     applet_rows
 }
 
+fn active_grant_counts(
+    context: &InksonContext,
+    realm: &str,
+) -> std::collections::BTreeMap<(String, String), usize> {
+    let mut counts = std::collections::BTreeMap::new();
+    let Ok(scope) = applet_effective_scope(realm) else {
+        return counts;
+    };
+    let Some(entries) = context.state_store.read(|store| {
+        store
+            .current_product_view_ready(realm)
+            .then(|| store.realm_current_view_entries(realm))
+            .flatten()
+    }) else {
+        return counts;
+    };
+    let mut epochs = std::collections::BTreeMap::new();
+    for entry in &entries {
+        let arkret_wire::CurrentState::Value {
+            selector:
+                arkret_wire::CurrentSelector::AppletRegistration {
+                    applet_id,
+                    service_id,
+                },
+            value,
+            source_stream_ref,
+            ..
+        } = entry
+        else {
+            continue;
+        };
+        let Ok(reg) =
+            serde_json::from_value::<arkret_sdk::AppletRegistrationPayload>(value.clone())
+        else {
+            continue;
+        };
+        if reg.applet_id == *applet_id
+            && reg.service_id == *service_id
+            && source_stream_ref.scope_ref() == scope
+        {
+            let key = (applet_id.to_string(), service_id.to_string());
+            counts.insert(key.clone(), 0);
+            epochs.insert(key, reg.registration_epoch);
+        }
+    }
+    for entry in entries {
+        let arkret_wire::CurrentState::Value {
+            selector: arkret_wire::CurrentSelector::CapabilityGrant { grant_id },
+            value,
+            source_stream_ref,
+            ..
+        } = entry
+        else {
+            continue;
+        };
+        let Ok(grant) = serde_json::from_value::<arkret_sdk::CapabilityGrant>(value) else {
+            continue;
+        };
+        let arkret_sdk::CapabilitySubject::Actor(
+            actor @ arkret_sdk::ActorId::Service { service_id },
+        ) = &grant.subject
+        else {
+            continue;
+        };
+        if grant.id != grant_id || grant.validate_authority_shape().is_err() || grant.status != arkret_models_collaboration::governance::grant_constraint::CapabilityGrantStatus::Active
+            || source_stream_ref.scope_ref() != scope || grant.realm_id.as_ref() != Some(scope.realm_id()) || !grant.resources.iter().any(|r| r.is_exact_scope(&scope)) {continue;}
+        for constraint in &grant.constraints {
+            let Some(applet) = &constraint.applet_id else {
+                continue;
+            };
+            let key = (applet.to_string(), service_id.to_string());
+            if let Some(epoch) = epochs.get(&key)
+                && constraint.executed_by.as_ref() == Some(actor)
+                && constraint.registration_epoch.as_ref() == Some(epoch)
+            {
+                if let Some(count) = counts.get_mut(&key) {
+                    *count += 1;
+                }
+                break;
+            }
+        }
+    }
+    counts
+}
+
 fn applet_services_surface(scope: &Scope, state: AppletPage, installed_count: Cage<usize>) -> View {
     let context = state.context.clone();
+    let page_realm = state.realm.clone();
+    let counts = scope.bond({
+        let context = context.clone();
+        move || {
+            let _ = context.state_revision.get();
+            active_grant_counts(&context, &page_realm)
+        }
+    });
+    let row_realm = state.realm.clone();
     let rows = scope.bond(move || {
         let _ = context.state_revision.get();
         let _ = context.locale.get();
-        let realm = context.selected_realm_id.get();
+        let realm = row_realm.clone();
         let Some(account) = context.active_account.get() else {
             return Vec::new();
         };
@@ -1159,6 +1280,9 @@ fn applet_services_surface(scope: &Scope, state: AppletPage, installed_count: Ca
                         let aid = applet.clone();
                         let sid = service.clone();
                         let revoke = state.clone();
+                        let mode = scope.cage("runtime".to_owned());
+                        let status_key = (applet.clone(), service.clone());
+                        let status_context = state.context.clone();
                         let a = applet.clone();
                         let s = service.clone();
                         stack(
@@ -1169,6 +1293,22 @@ fn applet_services_surface(scope: &Scope, state: AppletPage, installed_count: Ca
                                     vec![
                                         paragraph("mono", short_protocol_id(&service)),
                                         paragraph("mono muted", short_protocol_id(&applet)),
+                                        paragraph(
+                                            "badge",
+                                            scope.bond(move || {
+                                                let _ = status_context.locale.get();
+                                                match counts
+                                                    .with(|rows| rows.get(&status_key).copied())
+                                                {
+                                                    None => tr("applets.grant_unknown"),
+                                                    Some(0) => tr("applets.no_grants"),
+                                                    Some(n) => format!(
+                                                        "{} · {n}",
+                                                        tr("applets.active_grants")
+                                                    ),
+                                                }
+                                            }),
+                                        ),
                                     ],
                                 ),
                                 configuration::page(
@@ -1194,14 +1334,43 @@ fn applet_services_surface(scope: &Scope, state: AppletPage, installed_count: Ca
                                                 })
                                             },
                                         ),
+                                        choice(
+                                            scope,
+                                            state.context.clone(),
+                                            "applet-revoke-mode",
+                                            "applets.revoke_mode",
+                                            mode,
+                                            [
+                                                ("runtime", "applets.runtime_only"),
+                                                ("widget", "applets.widget_only"),
+                                                ("all", "applets.revoke_all"),
+                                            ]
+                                            .into_iter()
+                                            .map(|(v, k)| (v.into(), tr(k)))
+                                            .collect(),
+                                            true,
+                                            move |next| mode.revise(|value| *value = next),
+                                        ),
                                         action(
                                             scope,
                                             state.context.clone(),
                                             "applet-uninstall-button",
-                                            "applets.uninstall",
+                                            "applets.prepare",
                                             "destructive",
                                             true,
-                                            move || revoke.clone().revoke(a.clone(), s.clone()),
+                                            move || {
+                                                revoke.clone().revoke(
+                                                    a.clone(),
+                                                    s.clone(),
+                                                    match mode.get().as_str() {
+                                                        "all" => AppletRevokeMode::RevokeAll,
+                                                        "widget" => {
+                                                            AppletRevokeMode::RevokeWidgetOnly
+                                                        }
+                                                        _ => AppletRevokeMode::RevokeRuntimeOnly,
+                                                    },
+                                                )
+                                            },
                                         ),
                                     ],
                                 ),
@@ -1215,18 +1384,145 @@ fn applet_services_surface(scope: &Scope, state: AppletPage, installed_count: Ca
     stack("applet-service-list", vec![empty_state, services])
 }
 
-pub fn page(scope: &Scope, context: Rc<InksonContext>, _route: crate::routes::Route) -> View {
-    let state = AppletPage {
-        context: context.clone(),
-        realm: context.selected_realm_id.get_untracked(),
-        install_open: scope.cage(false),
-        install_manifest: scope.cage(String::new()),
-        install_status: scope.cage(None),
-        install_preview: scope.cage(None),
-        install_approve_actions: scope.cage(String::new()),
-        install_ghost_actors_allowed: scope.cage(false),
-        trace_open_for: scope.cage(None),
-    };
+pub fn page(scope: &Scope, context: Rc<InksonContext>, route_realm: Option<String>) -> View {
+    let session = scope.bond({
+        let context = context.clone();
+        move || {
+            (
+                route_realm
+                    .clone()
+                    .unwrap_or_else(|| context.selected_realm_id.get()),
+                context.active_account.get().map(|a| a.authority),
+                context.session_generation.get(),
+            )
+        }
+    });
+    crate::presentation::widgets::reactive_distinct(session, move |scope, (realm, account, _)| {
+        let Some(account) = account else {
+            return empty();
+        };
+        if realm.is_empty() {
+            return paragraph("muted", context.translated(scope, "applets.pick_realm"));
+        }
+        let context = context.clone();
+        let state = AppletPage {
+            context: context.clone(),
+            realm: realm.clone(),
+            install_open: scope.cage(false),
+            install_manifest: scope.cage(String::new()),
+            registration_event: scope.cage(String::new()),
+            install_status: scope.cage(None),
+            install_preview: scope.cage(None),
+            install_approve_actions: scope.cage(String::new()),
+            ghost_mode: scope.cage("off".to_owned()),
+            delegation: scope.cage(false),
+            e2ee: scope.cage(false),
+            widget: scope.cage(false),
+            revision: scope.cage(0),
+            trace_open_for: scope.cage(None),
+        };
+        let retry = scope.cage(0u64);
+        let selection = scope.bond({
+            let context = context.clone();
+            let realm = realm.clone();
+            move || {
+                let _ = context.state_revision.get();
+                let (denied, revisions) = context.state_store.read(|store| {
+                    use arkret_wire::{CurrentSelector, CurrentState};
+                    let revisions = store
+                        .realm_current_view_entries(&realm)
+                        .map(|entries| {
+                            entries
+                                .into_iter()
+                                .filter_map(|entry| {
+                                    let CurrentState::Value {
+                                        selector, revision, ..
+                                    } = entry;
+                                    matches!(
+                                        selector,
+                                        CurrentSelector::RealmAuthorityRoot
+                                            | CurrentSelector::MemberState { .. }
+                                            | CurrentSelector::CapabilityGrant { .. }
+                                            | CurrentSelector::Policy { .. }
+                                            | CurrentSelector::PolicyAction { .. }
+                                    )
+                                    .then_some(revision.commit_id)
+                                })
+                                .collect::<BTreeSet<_>>()
+                        })
+                        .unwrap_or_default();
+                    (store.account_scope_read_denied(&realm), revisions)
+                });
+                (denied, revisions, retry.get())
+            }
+        });
+        crate::presentation::widgets::reactive_distinct(selection, move |scope, (denied, ..)| {
+            state.revision.revise(|v| *v += 1);
+            state.install_preview.revise(|v| *v = None);
+            if denied {
+                return paragraph("muted", context.translated(scope, "applets.admin_required"));
+            }
+            let state = state.clone();
+            let account = account.clone();
+            let permission = scope.cage(None);
+            let base = context.base_url.get_untracked();
+            let token = context.token.get_untracked();
+            let target = realm.clone();
+            let owner = scope.downgrade();
+            if let Err(error) = scope.spawn(async move {
+                let result = with_authed_sdk_client(&base, token, |http| async move {
+                    crate::transport::realm_read::authz_check(
+                        &http,
+                        account.principal_id.as_str(),
+                        arkret_wire::CapabilityActionId::REALM_ADMIN,
+                        &target,
+                    )
+                    .await
+                })
+                .await;
+                if owner.upgrade().is_some() {
+                    permission.revise(|value| {
+                        *value = Some(
+                            result
+                                .map(|outcome| {
+                                    crate::transport::realm_read::authz_allowed(&outcome)
+                                })
+                                .ok(),
+                        )
+                    });
+                }
+            }) {
+                scope.report_error(error);
+            }
+            let context = context.clone();
+            reactive(permission, move |scope, allowed| match allowed {
+                Some(Some(true)) => management_page(scope, state.clone()),
+                Some(Some(false)) => {
+                    paragraph("muted", context.translated(scope, "applets.admin_required"))
+                }
+                Some(None) => stack(
+                    "workflow-form",
+                    vec![
+                        paragraph("muted", context.translated(scope, "applets.access_unknown")),
+                        action(
+                            scope,
+                            context.clone(),
+                            "applet-recheck",
+                            "applets.recheck",
+                            "secondary",
+                            true,
+                            move || retry.revise(|v| *v += 1),
+                        ),
+                    ],
+                ),
+                None => paragraph("muted", context.translated(scope, "applets.check_access")),
+            })
+        })
+    })
+}
+
+fn management_page(scope: &Scope, state: AppletPage) -> View {
+    let context = state.context.clone();
     let open = state.install_open;
     let preview = state.install_preview;
     let form = {
@@ -1236,7 +1532,52 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, _route: crate::routes::Ro
                 return empty();
             }
             let mut fields = vec![];
-            let proposal_actions = state.install_approve_actions;
+            let revision = state.revision;
+            let (delegation, e2ee, widget) = (state.delegation, state.e2ee, state.widget);
+            let update = {
+                let state = state.clone();
+                move |next: String| {
+                    state.install_manifest.revise(|v| *v = next);
+                    state.registration_event.revise(String::clear);
+                    state.install_approve_actions.revise(String::clear);
+                    for flag in [delegation, e2ee, widget] {
+                        flag.revise(|v| *v = false);
+                    }
+                    state.ghost_mode.revise(|v| *v = "off".into());
+                    revision.revise(|v| *v += 1);
+                    preview.revise(|v| *v = None);
+                    state.install_status.revise(|v| *v = None);
+                }
+            };
+            let import = update.clone();
+            let ctx = state.context.clone();
+            let owner = scope.downgrade();
+            let feedback = state.install_status;
+            fields.push(action(
+                scope,
+                ctx.clone(),
+                "applet-import",
+                "applets.import",
+                "secondary",
+                true,
+                move || {
+                    let owner = owner.clone();
+                    let import = import.clone();
+                    let start = revision.get_untracked();
+                    let _ = ctx.spawn(async move {
+                        let result = crate::components::platform_io::choose_json().await;
+                        if owner.upgrade().is_none() || revision.get_untracked() != start {
+                            return;
+                        }
+                        match result {
+                            Ok(Some(raw)) => import(raw),
+                            Ok(None) => {}
+                            Err(_) => feedback
+                                .revise(|v| *v = Some(AppletInstallFeedback::InvalidManifest)),
+                        }
+                    });
+                },
+            ));
             {
                 let key = "applet-install-manifest-input";
                 let label = "applets.manifest_placeholder";
@@ -1255,11 +1596,7 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, _route: crate::routes::Ro
                                 .field(field)
                                 .value(value)
                                 .multiline(true)
-                                .on_value_change(move |next| {
-                                    value.revise(|v| *v = next);
-                                    proposal_actions.revise(String::clear);
-                                    preview.revise(|v| *v = None);
-                                })
+                                .on_value_change(update.clone())
                         }),
                 );
                 fields.push(stack(
@@ -1268,12 +1605,32 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, _route: crate::routes::Ro
                 ));
             }
             let proposal = state.install_manifest;
+            let evidence = state.registration_event;
+            let evidence_context = state.context.clone();
+            fields.push(reactive(proposal, move |scope, raw| {
+                if serde_json::from_str::<AppletPackage>(&raw).is_err() {
+                    return empty();
+                }
+                field(
+                    scope,
+                    evidence_context.clone(),
+                    "applet-registration-event",
+                    "applets.registration_event",
+                    evidence,
+                    true,
+                    true,
+                    move |next| {
+                        evidence.revise(|v| *v = next);
+                        revision.revise(|v| *v += 1);
+                        preview.revise(|v| *v = None);
+                    },
+                )
+            }));
             let actions = state.install_approve_actions;
             let proposal_context = state.context.clone();
-            fields.push(reactive(proposal, move |scope, raw| {
-                let Some((package, _)) =
-                    applet_install_material_from_manifest(&classify_manifest_input(&raw))
-                else {
+            let material = scope.bond(move || (proposal.get(), evidence.get()));
+            fields.push(reactive(material, move |scope, (raw, event)| {
+                let Some((package, _)) = install_material(&raw, &event) else {
                     return paragraph(
                         "muted",
                         proposal_context.translated(scope, "permissions.package_needed"),
@@ -1301,6 +1658,46 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, _route: crate::routes::Ro
                         ),
                     ),
                 ];
+                if let Some(declaration) = &package.widget {
+                    choices.push(paragraph(
+                        "mono muted",
+                        format!(
+                            "{} · {}",
+                            declaration.widget_origin.as_str(),
+                            declaration.token_scope.actions.join(", ")
+                        ),
+                    ));
+                }
+                for (enabled, flag, key) in [
+                    (
+                        package.delegation_policy.enabled,
+                        delegation,
+                        "applets.delegate",
+                    ),
+                    (
+                        package.e2ee_policy.enabled
+                            && package.e2ee_policy.mls_join_requested == Some(true),
+                        e2ee,
+                        "applets.e2ee",
+                    ),
+                    (package.widget.is_some(), widget, "applets.widget"),
+                ] {
+                    if enabled {
+                        choices.push(toggle(
+                            scope,
+                            proposal_context.clone(),
+                            key,
+                            key,
+                            flag,
+                            true,
+                            move |next| {
+                                flag.revise(|v| *v = next);
+                                revision.revise(|v| *v += 1);
+                                preview.revise(|v| *v = None);
+                            },
+                        ));
+                    }
+                }
                 for requested in package.requested_scopes {
                     let selected = requested.clone();
                     choices.push(Box::new(
@@ -1322,6 +1719,7 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, _route: crate::routes::Ro
                                 if checked {
                                     values.push(requested.clone());
                                 }
+                                revision.revise(|v| *v += 1);
                                 actions.revise(|value| *value = values.join("\n"));
                                 preview.revise(|value| *value = None);
                             }),
@@ -1357,24 +1755,30 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, _route: crate::routes::Ro
                     ],
                 )
             }));
-            let ghost = state.install_ghost_actors_allowed;
-            fields.push(stack(
-                "metric applet-install-ghost-row",
-                vec![toggle(
-                    scope,
-                    state.context.clone(),
-                    "applet-install-allow-ghost",
-                    "applets.allow_ghost",
-                    ghost,
-                    true,
-                    move |next| {
-                        ghost.revise(|v| *v = next);
-                        preview.revise(|v| *v = None);
-                    },
-                )],
+            let ghost = state.ghost_mode;
+            fields.push(choice(
+                scope,
+                state.context.clone(),
+                "applet-ghost-mode",
+                "applets.ghost_mode",
+                ghost,
+                [
+                    ("off", "applets.ghost_off"),
+                    ("controller", "applets.ghost_controller"),
+                    ("policy", "applets.ghost_policy"),
+                ]
+                .into_iter()
+                .map(|(v, k)| (v.into(), tr(k)))
+                .collect(),
+                true,
+                move |next| {
+                    ghost.revise(|v| *v = next);
+                    revision.revise(|v| *v += 1);
+                    preview.revise(|v| *v = None);
+                },
             ));
             let st = state.clone();
-            fields.push(action(
+            let verify = action(
                 scope,
                 state.context.clone(),
                 "applet-install-verify-button",
@@ -1382,9 +1786,9 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, _route: crate::routes::Ro
                 "secondary",
                 true,
                 move || st.clone().preview(),
-            ));
+            );
             let st = state.clone();
-            fields.push(action(
+            let install = action(
                 scope,
                 state.context.clone(),
                 "applet-install-confirm-button",
@@ -1392,19 +1796,18 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, _route: crate::routes::Ro
                 "primary",
                 scope.bond(move || preview.get().is_some()),
                 move || st.clone().install(),
-            ));
-            fields.push(reactive(state.install_status, move |_, feedback| {
-                applet_install_feedback(feedback.as_ref())
-            }));
+            );
+            fields.push(line("applet-install-actions", vec![verify, install]));
             stack("workflow-form", fields)
         })
     };
     let source = {
+        let realm = state.realm.clone();
         let ctx = context.clone();
         scope.bond(move || {
             let _ = ctx.state_revision.get();
             let _ = ctx.locale.get();
-            ctx.selected_realm_id.get()
+            realm.clone()
         })
     };
     let installed_count = scope.cage(0usize);
@@ -1428,18 +1831,13 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, _route: crate::routes::Ro
                 .filter(|record| {
                     let event = observed_applet_event(&record.payload);
                     let body = observed_applet_body(&record.payload);
-                    event
-                        .get("kind")
-                        .and_then(Value::as_str)
-                        .is_some_and(|kind| kind.starts_with("ak.applet."))
-                        && body
-                            .and_then(|b| b.get("applet_id"))
-                            .and_then(Value::as_str)
-                            == Some(applet.as_str())
-                        && body
-                            .and_then(|b| b.get("service_id"))
-                            .and_then(Value::as_str)
-                            == Some(service.as_str())
+                    let lifecycle = event.get("kind").and_then(Value::as_str).is_some_and(|kind| kind.starts_with("ak.applet."))
+                        && body.and_then(|b| b.get("applet_id")).and_then(Value::as_str) == Some(applet.as_str())
+                        && body.and_then(|b| b.get("service_id")).and_then(Value::as_str) == Some(service.as_str());
+                    let delegated = event.get("applet_id").and_then(Value::as_str) == Some(applet.as_str())
+                        && event.get("executed_by").and_then(|v| serde_json::from_value::<arkret_sdk::ActorId>(v.clone()).ok())
+                            .is_some_and(|actor| matches!(actor, arkret_sdk::ActorId::Service {service_id} if service_id.as_str() == service));
+                    (lifecycle || delegated)
                         && event
                             .get("scope_ref")
                             .and_then(|scope| {
@@ -1482,7 +1880,6 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, _route: crate::routes::Ro
             .name(context.translated(scope, "applets.region"))
             .class("timeline applets-panel")
             .fill(vec![
-                inventory,
                 stack(
                     "event applet-list-panel",
                     vec![
@@ -1513,10 +1910,14 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, _route: crate::routes::Ro
                             ],
                         ),
                         form,
+                        reactive(state.install_status, move |_, feedback| {
+                            applet_install_feedback(feedback.as_ref())
+                        }),
                         services,
-                        audit,
                     ],
                 ),
+                inventory,
+                audit,
                 trace,
             ]),
     )

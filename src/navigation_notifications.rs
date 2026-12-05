@@ -249,7 +249,8 @@ pub(crate) fn destination(item: &StoredNotification, direct: bool) -> Route {
                 tab: String::new(),
             },
         ),
-        NotificationKind::Applet if crate::views::applets::applets_enabled() => Route::Applets,
+        NotificationKind::Applet if !realm_id.is_empty() => Route::RealmApplets { realm_id },
+        NotificationKind::Applet => Route::Applets,
         NotificationKind::Moderation | NotificationKind::Policy => Route::RealmAdmin { realm_id },
         _ => {
             if let Some(strand_id) = strand {

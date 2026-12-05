@@ -2890,6 +2890,7 @@ async fn run_realm_membership_removal_pass(
                         device.clone(),
                         Vec::new(),
                         &ctx.state_store,
+                        draft.public_material,
                         draft.staged_checkpoint,
                     )
                     .await?;
@@ -3003,11 +3004,18 @@ async fn run_idle_self_update_pass(
                     &ctx.account.authority,
                     &staged,
                 )
-                .map(|event| Some((event, staged.envelope.epoch, staged.staged_checkpoint)))
+                .map(|event| {
+                    Some((
+                        event,
+                        staged.envelope.epoch,
+                        staged.public_material,
+                        staged.staged_checkpoint,
+                    ))
+                })
             }
             Err(error) => Err(error),
         };
-        let (commit_event, next_epoch, snapshot) = match built {
+        let (commit_event, next_epoch, public_material, snapshot) = match built {
             Ok(Some(parts)) => parts,
             Ok(None) => continue,
             Err(err) => {
@@ -3037,7 +3045,15 @@ async fn run_idle_self_update_pass(
                     "idle MLS account session changed"
                 );
                 submitter
-                    .submit_mls_commit(authored, Vec::new(), device, Vec::new(), &state, snapshot)
+                    .submit_mls_commit(
+                        authored,
+                        Vec::new(),
+                        device,
+                        Vec::new(),
+                        &state,
+                        public_material,
+                        snapshot,
+                    )
                     .await
             })
             .await;

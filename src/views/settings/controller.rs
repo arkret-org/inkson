@@ -36,9 +36,7 @@ pub(super) struct SettingsController {
     pub mimi_receipt: Cage<String>,
     pub mimi_directory_loading: Cage<bool>,
     pub mimi_query_loading: Cage<bool>,
-    pub mimi_submit_loading: Cage<bool>,
     pub mimi_proxy_loading: Cage<bool>,
-    pub mimi_submit_receipt: Cage<String>,
     pub mimi_proxy_receipt: Cage<String>,
 
     pub push_state: Cage<String>,
@@ -69,9 +67,6 @@ pub(super) fn avatar_selection_boundary(scope: &Scope, controller: SettingsContr
                 *value = false;
             });
             controller.mimi_query_loading.revise(|value| {
-                *value = false;
-            });
-            controller.mimi_submit_loading.revise(|value| {
                 *value = false;
             });
             controller.mimi_proxy_loading.revise(|value| {
@@ -120,9 +115,7 @@ impl SettingsController {
             mimi_receipt: scope.cage(String::new()),
             mimi_directory_loading: scope.cage(false),
             mimi_query_loading: scope.cage(false),
-            mimi_submit_loading: scope.cage(false),
             mimi_proxy_loading: scope.cage(false),
-            mimi_submit_receipt: scope.cage(String::new()),
             mimi_proxy_receipt: scope.cage(String::new()),
             push_state: context.push_state,
             theme: context.theme,
@@ -918,99 +911,6 @@ impl SettingsController {
                         }
                     }
                     mimi_query_loading.revise(|value| {
-                        *value = false;
-                    });
-                });
-            }
-        };
-    }
-
-    /// MIMI interop probe: submit a fixed test message.
-    pub(super) fn submit_mimi_message(
-        self,
-        base: String,
-        api_token: String,
-        actor: arkret_sdk::ActorId,
-        device: String,
-    ) {
-        let _context = self.context.clone();
-        let page_owner = self.owner.clone();
-
-        let SettingsController {
-            settings_session,
-            mimi_submit_loading,
-            mimi_submit_receipt,
-            ..
-        } = self;
-        if mimi_submit_loading.get() {
-            return;
-        }
-        mimi_submit_loading.revise(|value| {
-            *value = true;
-        });
-        let started_session = settings_session.capture();
-        {
-            let current_owner = page_owner.clone();
-            if let Some(scope) = current_owner.upgrade() {
-                super::widgets::spawn(&scope, async move {
-                    if !settings_session.is_current(&started_session) {
-                        return;
-                    }
-                    let result = with_authed_sdk_client(&base, api_token, |http| async move {
-                let plaintext = br#"{"source_format":"text/markdown;variant=GFM-MIMI","body":"MIMI interop test from inkson","mimi_room_uri":"mimi://mimi.example.com/rooms/01JSMIMI"}"#;
-                let request = arkret_sdk::MimiSubmitMessageRequestBody {
-                    sender_actor_id: actor,
-                    device_id: arkret_sdk::DeviceId::new(device.trim().to_owned())?,
-                    ciphertext: arkret_sdk::MimiCiphertext {
-                        content_type: arkret_sdk::NonEmptyString::new("application/json")
-                            .map_err(anyhow::Error::msg)?,
-                        ciphertext_digest: arkret_sdk::Hash::new(
-                            arkret_sdk::canonical::sha256_digest(plaintext),
-                        )?,
-                        payload: arkret_sdk::Base64UrlString::new(
-                            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(plaintext),
-                        )
-                        .map_err(anyhow::Error::msg)?,
-                    },
-                    mls_group_id: None,
-                    epoch: None,
-                    associated_data: None,
-                };
-                http.mimi_submit_message("01JSMIMI", &request)
-                .await
-                .map_err(anyhow::Error::from)
-            })
-            .await;
-                    if !settings_session.is_current(&started_session) {
-                        return;
-                    }
-                    match result {
-                        Ok(response) => {
-                            mimi_submit_receipt.revise(|value| {
-                                *value = format!(
-                                    "submit-message event {} rejected {}",
-                                    response
-                                        .event_ref
-                                        .as_ref()
-                                        .map(ToString::to_string)
-                                        .unwrap_or_else(|| "no-event".to_owned()),
-                                    response.rejections.len()
-                                )
-                            });
-                        }
-                        Err(err) => {
-                            let message = format!("MIMI submit failed: {}", err.display());
-                            mimi_submit_receipt.revise(|value| {
-                                *value = message.clone();
-                            });
-                            crate::components::feedback::toast_error(
-                                "feedback.mimi_failed",
-                                vec![],
-                                Some(message),
-                            );
-                        }
-                    }
-                    mimi_submit_loading.revise(|value| {
                         *value = false;
                     });
                 });

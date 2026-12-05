@@ -82,9 +82,6 @@ pub(crate) fn feature_gate_notice(
         )],
     )
 }
-pub(super) fn deferred_feature_gate() -> View {
-    stack("timeline", vec![])
-}
 /// i18n key for a route's breadcrumb label.
 ///
 /// Returns a key rather than display text so the context bar follows the
@@ -145,7 +142,7 @@ pub(super) fn route_label_key(route: &Route) -> &'static str {
         Route::SettingsRecovery => "settings.section.recovery",
         Route::Onboarding => "route.onboarding",
         Route::Quarantine => "route.quarantine",
-        Route::Applets => "route.applets",
+        Route::RealmApplets { .. } | Route::Applets => "route.applets",
         Route::Search => "route.directory",
     }
 }

@@ -717,6 +717,10 @@ fn snapshot_of(
         let submission = if event.event().kind == arkret_sdk::EventKind::MlsCommit {
             QueuedSubmission::new(arkret_wire::AuthoritySubmitRequestBody::MlsCommit(
                 arkret_wire::MlsCommitSubmission {
+                    mls_group_state_material: Some(arkret_wire::MlsGroupStateMaterial::from_bytes(
+                        QUEUED_COMMIT_BYTES,
+                        QUEUED_COMMIT_BYTES,
+                    )),
                     commit_event: event.event().clone(),
                     approval_signatures: None,
                     recovery_source: None,
@@ -1839,6 +1843,8 @@ fn welcome_delivery(commit_event: &arkret_sdk::Event, nth: u64) -> arkret_wire::
     }
 }
 
+const QUEUED_COMMIT_BYTES: &[u8] = b"queued-commit-transport-fixture";
+
 fn mls_commit_event(signer: &crate::event_signer::InksonEventSigner) -> arkret_sdk::AuthoredEvent {
     let base = arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [0x22; 32]);
     let binding = arkret_sdk::MlsGovernanceBindingPayload::realm(
@@ -1849,7 +1855,7 @@ fn mls_commit_event(signer: &crate::event_signer::InksonEventSigner) -> arkret_s
         0,
     )
     .unwrap();
-    let bytes = b"queued-commit-transport-fixture";
+    let bytes = QUEUED_COMMIT_BYTES;
     let envelope = arkret_sdk::MlsCommitEnvelope {
         group_id: binding.mls_group_id().unwrap(),
         epoch: 1,
@@ -1895,6 +1901,10 @@ async fn one_mls_commit_and_its_welcomes_are_a_single_atomic_submission() {
     };
     sorted[0].ciphertext_base64url = encode_ciphertext(1024 * 1024);
     let mut request = arkret_wire::MlsCommitSubmission {
+        mls_group_state_material: Some(arkret_wire::MlsGroupStateMaterial::from_bytes(
+            QUEUED_COMMIT_BYTES,
+            QUEUED_COMMIT_BYTES,
+        )),
         commit_event: commit_event.event().clone(),
         approval_signatures: None,
         recovery_source: None,
@@ -1963,6 +1973,10 @@ fn unsorted_welcome_deliveries_are_refused_before_anything_is_queued() {
 
     let error = QueuedSubmission::new(arkret_wire::AuthoritySubmitRequestBody::MlsCommit(
         arkret_wire::MlsCommitSubmission {
+            mls_group_state_material: Some(arkret_wire::MlsGroupStateMaterial::from_bytes(
+                QUEUED_COMMIT_BYTES,
+                QUEUED_COMMIT_BYTES,
+            )),
             commit_event: commit_event.event().clone(),
             approval_signatures: None,
             recovery_source: None,

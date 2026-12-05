@@ -125,6 +125,9 @@ pub enum Route {
     Onboarding,
     Quarantine,
     Applets,
+    RealmApplets {
+        realm_id: String,
+    },
 
     /// A6.1 — global cross-Space message search. Triggered by Cmd+F
     /// (Ctrl+F on non-Mac), the topbar `topbar-search-button`, or by
@@ -321,6 +324,10 @@ impl std::fmt::Display for Route {
             Self::Recovery => ("/recovery".to_owned(), vec![]),
             Self::Onboarding => ("/onboarding".to_owned(), vec![]),
             Self::Quarantine => ("/quarantine".to_owned(), vec![]),
+            Self::RealmApplets { realm_id } => (
+                format!("/realms/{}/applets", encode_segment(realm_id)),
+                vec![],
+            ),
             Self::Applets => ("/applets".to_owned(), vec![]),
             Self::Search => ("/search".to_owned(), vec![]),
         };
@@ -435,6 +442,9 @@ impl std::str::FromStr for Route {
             ["recovery"] => Ok(Self::Recovery),
             ["onboarding"] => Ok(Self::Onboarding),
             ["quarantine"] => Ok(Self::Quarantine),
+            ["realms", realm_id, "applets"] => Ok(Self::RealmApplets {
+                realm_id: decode_segment(realm_id)?,
+            }),
             ["applets"] => Ok(Self::Applets),
             ["search"] => Ok(Self::Search),
             _ => Err(RouteParseError),
@@ -474,7 +484,7 @@ impl Route {
             | Route::RealmAdmin { .. }
             | Route::RealmAdminSection { .. } => AppView::RealmAdmin,
             Route::Call { .. } => AppView::Call,
-            Route::Applets => AppView::Applets,
+            Route::RealmApplets { .. } | Route::Applets => AppView::Applets,
             Route::Kanban
             | Route::KanbanRealm { .. }
             | Route::KanbanBoard { .. }
@@ -498,6 +508,7 @@ impl Route {
             | Route::KanbanBoard { realm_id, .. }
             | Route::KanbanBoardTask { realm_id, .. }
             | Route::KanbanTask { realm_id, .. }
+            | Route::RealmApplets { realm_id }
             | Route::RealmMembers { realm_id }
             | Route::RealmAdmin { realm_id }
             | Route::RealmAdminSection { realm_id, .. } => Some(realm_id.as_str()),

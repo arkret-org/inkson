@@ -30,7 +30,6 @@ use std::rc::Rc;
 
 use account_data::*;
 use arkret_wire::AccountDataKey;
-use base64::Engine as _;
 use glory::Scope;
 use glory::prelude::Widget;
 use invite_locator::*;
@@ -998,8 +997,6 @@ fn mimi_page(scope: &Scope, context: Rc<InksonContext>) -> View {
     let directory_context = context.clone();
     let query = controller.clone();
     let query_context = context.clone();
-    let submit = controller.clone();
-    let submit_context = context.clone();
     let proxy = controller.clone();
     let proxy_context = context.clone();
     stack(
@@ -1041,24 +1038,6 @@ fn mimi_page(scope: &Scope, context: Rc<InksonContext>) -> View {
                                     query_context.base_url.get(),
                                     query_context.token.get(),
                                 )
-                            },
-                        ),
-                        probe_action(
-                            scope,
-                            context.clone(),
-                            "mimi-submit-message",
-                            "settings.mimi.submit_message",
-                            controller.mimi_submit_loading,
-                            move || {
-                                let Some(account) = submit_context.active_account.get() else {
-                                    return;
-                                };
-                                submit.clone().submit_mimi_message(
-                                    submit_context.base_url.get(),
-                                    submit_context.token.get(),
-                                    arkret_sdk::ActorId::account(account.authority),
-                                    account.device_id.to_string(),
-                                );
                             },
                         ),
                         probe_action(
@@ -1114,13 +1093,6 @@ fn mimi_page(scope: &Scope, context: Rc<InksonContext>) -> View {
                             context.clone(),
                             "mimi-query-receipt",
                             controller.mimi_receipt,
-                            "settings.mimi.no_receipt",
-                        ),
-                        output(
-                            scope,
-                            context.clone(),
-                            "mimi-submit-receipt",
-                            controller.mimi_submit_receipt,
                             "settings.mimi.no_receipt",
                         ),
                         output(

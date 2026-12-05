@@ -319,8 +319,11 @@ impl DurableOutboundState {
                 let queued = rejected_record.queued_genesis().ok_or_else(|| {
                     garth::Error::Storage("rejected creator lost its signed diagnostic".into())
                 })?;
-                let expected = crate::event_submit::event_submission(queued.signed_genesis())
-                    .map_err(|error| garth::Error::Storage(error.to_string()))?;
+                let expected = crate::event_submit::creator_genesis_submission(
+                    rejected_record,
+                    queued.signed_genesis(),
+                )
+                .map_err(|error| garth::Error::Storage(error.to_string()))?;
                 let item = self
                     .items
                     .iter()
@@ -366,8 +369,11 @@ impl DurableOutboundState {
                             "creator transaction lost its original Genesis queue item".into(),
                         )
                     })?;
-                let expected = crate::event_submit::event_submission(queued.signed_genesis())
-                    .map_err(|error| garth::Error::Storage(error.to_string()))?;
+                let expected = crate::event_submit::creator_genesis_submission(
+                    record,
+                    queued.signed_genesis(),
+                )
+                .map_err(|error| garth::Error::Storage(error.to_string()))?;
                 if item.request() != &expected.request {
                     return Err(garth::Error::Storage(
                         "creator transaction disagrees with its original Genesis queue bytes"
@@ -1490,7 +1496,7 @@ impl InksonOutboundStore {
         expected: MlsCreatorBootstrapRecord,
         signed: arkret_sdk::AuthoredEvent,
     ) -> garth::Result<garth::QueuedSubmission> {
-        let submission = crate::event_submit::event_submission(&signed)
+        let submission = crate::event_submit::creator_genesis_submission(&expected, &signed)
             .map_err(|error| garth::Error::Protocol(error.to_string()))?;
         let mut next = expected.clone();
         next.queue_genesis(signed)?;
@@ -4569,6 +4575,7 @@ mod tests {
         let event = event.into_event();
         garth::QueuedSubmission::new(arkret_wire::AuthoritySubmitRequestBody::Event(
             arkret_wire::EventAdmissionSubmission {
+                mls_group_state_material: None,
                 mls_join_admission_receipt: None,
                 membership_compensation_delegation: None,
                 event,
@@ -4604,10 +4611,10 @@ mod tests {
         let commit = group
             .self_update_commit_with_governance_binding(&binding)
             .unwrap();
+        let public_material = group
+            .pending_public_group_state_bytes(&commit, &binding)
+            .unwrap();
         let payload = {
-            let public_material = group
-                .pending_public_group_state_bytes(&commit, &binding)
-                .unwrap();
             let (info, tree) =
                 crate::test_support::content::public_refs(&public_material.0, &public_material.1);
             arkret_sdk::MlsCommitPayload::new(base.clone(), 1, &commit, binding, info, tree)
@@ -4628,6 +4635,10 @@ mod tests {
             .unwrap();
         let submission = garth::QueuedSubmission::new(
             arkret_wire::AuthoritySubmitRequestBody::MlsCommit(arkret_wire::MlsCommitSubmission {
+                mls_group_state_material: Some(arkret_wire::MlsGroupStateMaterial::from_bytes(
+                    &public_material.0,
+                    &public_material.1,
+                )),
                 commit_event: authored.into_event(),
                 approval_signatures: None,
                 recovery_source: None,

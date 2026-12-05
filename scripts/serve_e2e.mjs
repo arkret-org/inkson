@@ -9,7 +9,7 @@ if(metadata.error)throw metadata.error;
 if(metadata.status!==0)throw Error(metadata.stderr||'Cargo metadata failed');
 const target=path.resolve(JSON.parse(metadata.stdout).target_directory);
 const profile=process.env.INKSON_E2E_BUILD_PROFILE||'joint-e2e';
-const features=process.env.INKSON_E2E_FEATURES||'web,wasm-localstorage-secrets-test,experimental-applets';
+const features=process.env.INKSON_E2E_FEATURES||'web,wasm-localstorage-secrets-test';
 const output=path.join(target,'web');let child;
 const stop=()=>{if(child&&!child.killed)child.kill();};
 process.on('SIGTERM',()=>{stop();process.exit(0)});process.on('SIGINT',()=>{stop();process.exit(130)});

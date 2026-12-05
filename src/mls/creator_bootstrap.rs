@@ -550,20 +550,12 @@ async fn resume_durable_scope_creator(
         .reconcile_creator_genesis(scope)
         .await
         .map_err(|error| format!("verify exact creator Genesis: {error}"))?;
-    let (record, summary) = crate::runtime::boxed_future_from(|| {
+    let (record, _) = crate::runtime::boxed_future_from(|| {
         submitter.persist_creator_epoch_zero(scope, secure_store.as_ref())
     })
     .await
     .map_err(|error| format!("restore committed creator epoch zero: {error}"))?;
     if accepted.is_none() {
-        crate::mls::runtime::upload_mls_genesis_public_material(api, &summary)
-            .await
-            .map_err(|error| {
-                format!(
-                    "publish original creator material: {}",
-                    error.user_message()
-                )
-            })?;
         let result =
             crate::runtime::boxed_future_from(|| submitter.submit_creator_genesis(record)).await;
         // Even a lost response is settled only by exact verified bytes.
@@ -887,22 +879,15 @@ async fn bootstrap_creator_realm_mls_genesis(
             let genesis_material = summary.as_ref().ok_or_else(|| {
                 "ak.mls.genesis was built without recoverable epoch-0 public material".to_owned()
             })?;
-            crate::mls::runtime::upload_mls_genesis_public_material(api, genesis_material)
-                .await
-                .map_err(|error| {
-                    format!(
-                        "publishing ak.mls.genesis public group-state material failed: {}",
-                        error.user_message()
-                    )
-                })?;
             let result = match creator_record {
                 Some(record) => submitter.submit_creator_genesis(record).await,
                 None => {
                     submitter
-                        .submit_sdk_event(
+                        .submit_genesis(
                             genesis_event
                                 .as_ref()
                                 .ok_or_else(|| "creator Genesis operation missing".to_owned())?,
+                            genesis_material.public_material(),
                         )
                         .await
                 }

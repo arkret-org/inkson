@@ -708,8 +708,17 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, realm: String) -> 
                     card(
                         scope,
                         context.clone(),
-                        "realm.review.agent_account",
-                        vec![plain(beneficiary.to_string())],
+                        if matches!(beneficiary, arkret_sdk::ActorId::Realm { .. }) {
+                            "applets.managed_member"
+                        } else {
+                            "realm.review.agent_account"
+                        },
+                        vec![plain(
+                            beneficiary
+                                .as_account_id()
+                                .map(ToString::to_string)
+                                .unwrap_or_else(|| beneficiary.to_string()),
+                        )],
                     ),
                     card(
                         scope,
@@ -791,7 +800,7 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, realm: String) -> 
                 move || cancel.cancel(),
             ));
         }
-        if approved && is_requester {
+        if approved && is_requester && review.request.configuration_ref.is_none() {
             children.push(action(
                 scope,
                 context.clone(),
