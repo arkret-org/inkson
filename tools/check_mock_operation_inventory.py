@@ -24,7 +24,7 @@ REPO = Path(__file__).resolve().parents[1]
 SPEC_ARTIFACTS = Path(
     os.environ.get(
         "ARKRET_SPEC_ARTIFACTS",
-        REPO.parent / "arkret-spec" / "spec" / "v1" / "artifacts",
+        REPO.parent / "arkret" / "spec" / "v1" / "artifacts",
     )
 )
 OPENAPI_PATH = SPEC_ARTIFACTS / "openapi" / "arkret-service-api.openapi.yaml"

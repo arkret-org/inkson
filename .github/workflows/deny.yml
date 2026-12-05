@@ -42,11 +42,11 @@ jobs:
           path: chime
           ref: 5296e2c3ba6fd0d483e121aa8467f2a62fead222
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
-      - name: Checkout arkret-spec
+      - name: Checkout arkret
         uses: actions/checkout@v7
         with:
-          repository: ${{ github.repository_owner }}/arkret-spec
-          path: arkret-spec
+          repository: ${{ github.repository_owner }}/arkret
+          path: arkret
           ref: 8dece132addd59534ad4c3655595c730fba7cea0
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
 

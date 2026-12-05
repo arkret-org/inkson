@@ -1163,7 +1163,7 @@ mod tests {
     #[test]
     fn holder_pcr_root_is_exact_immutable_genesis_and_never_collaboration_owner() {
         let fixture: serde_json::Value = serde_json::from_str(include_str!(
-            "../../arkret-spec/spec/v1/artifacts/fixtures/pcr-genesis-fixture.json"
+            "../../arkret/spec/v1/artifacts/fixtures/pcr-genesis-fixture.json"
         ))
         .unwrap();
         let actor = arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(

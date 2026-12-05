@@ -165,11 +165,11 @@ jobs:
           ref: main
           token: ${{ secrets.CI_REPO_TOKEN }}
 
-      - name: Check out arkret-spec
+      - name: Check out arkret
         uses: actions/checkout@v4
         with:
           repository: ${{ gitea.repository_owner }}/arkret-spec
-          path: arkret-spec
+          path: arkret
           token: ${{ secrets.CI_REPO_TOKEN }}
           ref: 8dece132addd59534ad4c3655595c730fba7cea0
 

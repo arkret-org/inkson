@@ -1,13 +1,13 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 //! Conformance gate: every typed builder in inkson MUST produce an
-//! Event that validates against arkret-spec event-envelope.schema.json.
+//! Event that validates against arkret event-envelope.schema.json.
 //!
 //! Stream J of `_claude_todos.md`: for each typed builder in
 //! `inkson::event_builders`,
 //! run build, stamp the wire-only fields a real submitter would attach
 //! (`producer_proof` from a real Ed25519 signer), serialise, and validate
-//! against `arkret-spec/spec/v1/artifacts/schemas/event-envelope.schema.json`.
+//! against `arkret/spec/v1/artifacts/schemas/event-envelope.schema.json`.
 //! The gate covers both the builder output and the signing pipeline immediately
 //! downstream.
 
@@ -31,8 +31,8 @@ fn spec_artifact(path: &str) -> PathBuf {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     manifest
         .parent()
-        .expect("inkson lives next to arkret-spec")
-        .join("arkret-spec")
+        .expect("inkson lives next to arkret")
+        .join("arkret")
         .join("spec")
         .join("v1")
         .join("artifacts")

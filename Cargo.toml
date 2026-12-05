@@ -382,7 +382,7 @@ arkret-wire = { version = "0.3.0", path = "../arkret-rust-sdk/crates/wire", defa
 garth = { path = "../garth", default-features = false, features = ["native", "route-material-test-support"] }
 # Stream J conformance gate (`tests/conformance_gates.rs`): JSON Schema
 # 2020-12 validation of envelopes produced by typed builders against
-# `arkret-spec/spec/v1/artifacts/schemas/event-envelope.schema.json`.
+# `arkret/spec/v1/artifacts/schemas/event-envelope.schema.json`.
 # Pinned to the same version cotest uses so a registry/resource bump
 # lands in one place.
 

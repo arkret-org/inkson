@@ -17,7 +17,7 @@ const BASE = "https://local.host/_arkret/self/realm-state-snapshot";
 const UNKNOWN_REALM = "ak:realm:AUEAoXMJeJWBETvkqm7gk4imduk7g-l8bim19OPFQDaO";
 const MISSING_SNAPSHOT = "ak:realm_snapshot:AUjRA6G8R-TXotecelrSOdg_YXeFYRh1NE-aQ34q9sOu";
 const problemSchema = "schemas/http-problem-details.schema.json";
-const registryPath = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "arkret-spec", "spec", "v1", "artifacts", "registry", "error-code-registry.json");
+const registryPath = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "arkret", "spec", "v1", "artifacts", "registry", "error-code-registry.json");
 const registry = JSON.parse(readFileSync(registryPath, "utf8")) as {
   codes: Array<{ code: string; status: string; http_status: number; type_uri: string; title: string }>;
 };

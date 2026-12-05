@@ -1,7 +1,7 @@
 # 用户身份根、设备与恢复流程
 
 > 状态：Inkson 客户端设计说明，非规范正文。协议以
-> `arkret-spec/spec/v1/zh/identity/key-management.md` 和
+> `arkret/spec/v1/zh/identity/key-management.md` 和
 > `crypto-media/device-lifecycle.md`、`crypto-media/content-history.md` 为准。
 
 ## 1. 边界与不变量

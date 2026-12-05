@@ -45,7 +45,7 @@ use crate::transport::TransportClient;
 pub const MEDIA_TOKEN_TTL_MAX_SECS: u64 = arkret_sdk::MEDIA_TOKEN_TTL_MAX_SECS;
 
 /// Error reasons surfaced by the RTC client integration. These map 1:1
-/// to the error code enum landed in arkret-spec round R3 (§0.7).
+/// to the error code enum landed in arkret round R3 (§0.7).
 ///
 /// Toast layer copy is keyed by `error.call.<wire>` (see `i18n.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

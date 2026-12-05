@@ -26,7 +26,7 @@ def operation_ids():
     return ids
 
 def validate_error_surface():
-    rows = read(ROOT / "arkret-spec/spec/v1/artifacts/registry/operations-error-mapping.json")["operations"]
+    rows = read(ROOT / "arkret/spec/v1/artifacts/registry/operations-error-mapping.json")["operations"]
     mapping = {row["operation_id"]: row for row in rows}
     for identifier in ("ak.edge.applet.third_party_users.read.list.v1", "ak.self.realm_actor.read.material.v1"):
         assert "not_found" in mapping[identifier]["operation_specific"], f"native non-enumerating error missing: {identifier}"
@@ -66,8 +66,8 @@ def source_files():
     files += [str(path.relative_to(ROOT)).replace("\\", "/") for path in
               (ROOT / "coland/crates/storage-postgres/tests/support").rglob("*.rs")]
     files += [str(path.relative_to(ROOT)).replace("\\", "/") for path in
-              (ROOT / "arkret-spec/spec/v1/artifacts").rglob("*.json")]
-    files.append("arkret-spec/spec/v1/artifacts/openapi/arkret-service-api.openapi.yaml")
+              (ROOT / "arkret/spec/v1/artifacts").rglob("*.json")]
+    files.append("arkret/spec/v1/artifacts/openapi/arkret-service-api.openapi.yaml")
     # Wire serializers and native admission/read implementations are part of
     # the producing SUT, including transitive helpers beyond the test module.
     for repository, crates in (

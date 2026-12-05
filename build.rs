@@ -136,7 +136,7 @@ fn build_sapid_palettes(manifest_dir: &Path) {
 }
 
 fn stamp_release_metadata(manifest_dir: &Path) {
-    let spec = manifest_dir.join("../arkret-spec/spec/v1/release-metadata.json");
+    let spec = manifest_dir.join("../arkret/spec/v1/release-metadata.json");
     println!("cargo:rerun-if-changed={}", spec.display());
     let metadata: serde_json::Value = serde_json::from_slice(
         &fs::read(spec).expect("read Arkret specification release metadata"),
