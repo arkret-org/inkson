@@ -245,7 +245,7 @@
         "coauth/crates/backend/src/handlers/arkret/session_grant/session_logout.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:cf51380213a4091236d428e6917d8830836af895328189dac34012662fa16e1d"
+      "contract_digest": "sha256:32c7a6fe8f30decb821c6a21f1b157029a19584229bd251356f01d40f1744f8b"
     },
     {
       "operation_id": "ak.gate.account.command.issue_session_grant.v1",
@@ -1427,7 +1427,7 @@
         "coland/crates/http/src/routing/identity/key_backup.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:743dfbe97266af321239356d07c2e25fc1867b855612a3c668586043d03f5930"
+      "contract_digest": "sha256:e97fbc8859549ef1edd21649ebdc7d1afda5a0b753955fb16c190becfde6d540"
     },
     {
       "operation_id": "ak.self.keys.backups.resource.delete.v1",
@@ -1677,7 +1677,7 @@
         "coauth/crates/backend/src/handlers/arkret/recovery_authority.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:6daa7bd70e0afd795f946ce2473f362f34695ce6ced3ca8184ee910b256f19b5"
+      "contract_digest": "sha256:f8d21bfe9049c047cf2f510faba0d66091c8a5c406557874df3c7fb169e18e7d"
     },
     {
       "operation_id": "ak.self.security_transaction.command.create.v1",
@@ -1692,7 +1692,7 @@
         "coauth/crates/backend/src/handlers/arkret/recovery_authority.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:f12dd75a35567d61ec01816f2b3d11c723eb77c39150c737186e7877880c688b"
+      "contract_digest": "sha256:0bb041924cf270b9ec211d8e0959c3c0b69a28142978ba2e867e258b6cb96222"
     },
     {
       "operation_id": "ak.self.security_transaction.resource.get.v1",
@@ -1707,7 +1707,7 @@
         "coauth/crates/backend/src/handlers/arkret/recovery_authority.rs"
       ],
       "mock_test": null,
-      "contract_digest": "sha256:bade39801680c7860be7b250af2ff13e881d1d04af2d7d91ea34943da6883fee"
+      "contract_digest": "sha256:9b180ba60d409c75b3cdee5d6f22b12047c7decf9f55fe960a4706e3ee08c0d9"
     },
     {
       "operation_id": "ak.self.applet.bot.command.preview.v1",
