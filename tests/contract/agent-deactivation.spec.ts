@@ -33,11 +33,11 @@ test("invalid deactivation submission cannot mutate the Agent fixture", async ()
   await mockArkretApi(page as never);
   await expect(
     driveOnce(handler(), {
-      url: `${ASSISTANT_URL}/deactivate`,
+      url: "https://local.host/_arkret/self/events",
       method: "POST",
-      postData: { key_revocation_events: [], capability_revocation_events: [] },
+      postData: { event: { kind: "ak.self.agent.deactivate" }, key_revocation_events: [] },
     }),
-  ).rejects.toThrow("agent_deactivate_request_body");
+  ).rejects.toThrow("self_submit_request_body");
   const response = await driveOnce(handler(), {
     url: ASSISTANT_URL, method: "GET",
   });
@@ -46,19 +46,9 @@ test("invalid deactivation submission cannot mutate the Agent fixture", async ()
   expect(body.key_state.active_authorizations).toHaveLength(1);
 });
 
-test("Agent lifecycle operation view remains closed status-only", () => {
-  const schema = "schemas/agent-operations.schema.json#/$defs/operation_status_view";
-  expect(() => validateMockSchema(schema, { status: "deactivated" })).not.toThrow();
-  expect(() => validateMockSchema(schema, {
-    status: "deactivated",
-    lifecycle_ref: {
-      event_id: "ak:event:AfoRpfP-sl-s9gK_9-GfLiYW9eincnIfCJF8xRcVowkj",
-      commit_id: "ak:realm_commit:AfoRpfP-sl-s9gK_9-GfLiYW9eincnIfCJF8xRcVowkj",
-      stream_ref: {
-        kind: "realm",
-        realm_id: "ak:realm:AS7wchHFRbXWnMQPln42BrokXsPCf18uboKMm-yhYquI",
-      },
-      stream_position: 0,
-    },
-  })).toThrow("additionalProperties");
+test("Agent lifecycle success requires the covering commit", () => {
+  const schema = "schemas/authority-commit-operations.schema.json#/$defs/submit_response_body";
+  for (const status of ["deactivated", "committed", "duplicate"]) {
+    expect(() => validateMockSchema(schema, { status })).toThrow();
+  }
 });

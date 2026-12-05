@@ -1457,6 +1457,8 @@ export async function mockArkretApi(
       series_sequence: 0,
     });
   }
+  const lifecycleCommits = new Map<string, { request: string; commit: Record<string, any> }>();
+  let agentHead = demoNative.managed_agent.runtime_authorization.commit;
   const personalAgents = new Map<string, Record<string, unknown>>();
   const personalAgentKeyStates = new Map<string, Record<string, unknown>>();
   const personalAgentGrants = new Map<string, Array<Record<string, unknown>>>();
@@ -1501,7 +1503,7 @@ export async function mockArkretApi(
   const projectAgent = (agentId: string): Record<string, unknown> => {
     const axes = projectAgentAxes(agentId);
     const readiness =
-      axes.lifecycle === "active" && axes.runtime_state === "ready"
+      axes.runtime_state === "ready"
         ? { state: "ready", blockers: [] }
         : {
             state: "not_ready",
@@ -2008,6 +2010,48 @@ export async function mockArkretApi(
       route.request().method() === "POST"
     ) {
       const body = await route.request().postDataJSON();
+      const lifecycle = body.event;
+      if (["ak.self.agent.pause", "ak.self.agent.resume", "ak.self.agent.deactivate"].includes(lifecycle?.kind)) {
+        validateMockSchema("schemas/authority-commit-operations.schema.json#/$defs/self_submit_request_body", body);
+        const id = lifecycle.actor_id?.account_id?.principal_id;
+        const agent = personalAgents.get(id);
+        const keys = personalAgentKeyStates.get(id);
+        if (!agent || !keys || lifecycle.realm_id !== keys.principal_control_realm_id ||
+          canonicalJson(lifecycle.executed_by) !== canonicalJson(accountActorId) ||
+          lifecycle.authorization_ref !== keys.controller_authorization_ref) {
+          return mockProblem(route, "capability_denied", "Agent controller or PCR mismatch");
+        }
+        if (Object.keys(body).length !== 1) return mockProblem(route, "schema_violation", "Agent lifecycle requires one signed Event");
+        if (id !== demoNative.managed_agent.account_id.principal_id) return mockProblem(route, "failed_precondition", "Agent has no accepted fixture PCR head");
+        const previous = lifecycleCommits.get(lifecycle.event_id);
+        if (previous) {
+          if (previous.request !== canonicalJson(body)) return mockProblem(route, "duplicate_conflict", "changed lifecycle submission");
+          return json(route, { status: "duplicate", commit: previous.commit });
+        }
+        const action = lifecycle.kind.split(".").at(-1);
+        if (lifecycle.payload.previous_status !== agent.lifecycle || agent.lifecycle === "deactivated" ||
+          (action === "resume" && agent.lifecycle !== "paused") || (action === "pause" && agent.lifecycle !== "active")) {
+          const reason = agent.lifecycle === "deactivated" ? "agent_deactivated" : agent.lifecycle === "paused" ? "agent_paused" : "reducer_projection_failed";
+          return mockProblem(route, "failed_precondition", "Agent lifecycle precondition failed", reason);
+        }
+        const outcome = inksonWire<{status: string; commit: Record<string, any>}>("mock-realm-submit", {
+          fixture: null, request: body, agent_previous: agentHead,
+          seed_b64url: options.currentDeviceSigningSeedB64url ?? "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+          device_id: currentDeviceId,
+        });
+        agentHead = outcome.commit;
+        lifecycleCommits.set(lifecycle.event_id, { request: canonicalJson(body), commit: outcome.commit });
+        agent.lifecycle = action === "deactivate" ? "deactivated" : action === "pause" ? "paused" : "active";
+        agent.updated_at = outcome.commit.committed_at;
+        if (action === "deactivate") {
+          delete keys.pairing_request_id;
+          delete keys.pairing_code;
+          delete keys.pairing_expires_at;
+          keys.active_authorizations = [];
+          personalAgentGrants.set(id, []);
+        }
+        return json(route, outcome);
+      }
       let syncToken = "sx:e2e:event";
       const submittedEntries = Array.isArray(body.events)
         ? body.events
@@ -3240,16 +3284,6 @@ export async function mockArkretApi(
     }
 
     if (
-      url.pathname === "/_arkret/self/keys/upload" &&
-      route.request().method() === "POST"
-    ) {
-      return json(route, {
-        one_time_key_counts: { signed_curve25519: 1 },
-        fallback_keys: {},
-      });
-    }
-
-    if (
       url.pathname === "/_arkret/self/keys/keypackages/upload" &&
       route.request().method() === "POST"
     ) {
@@ -3298,7 +3332,6 @@ export async function mockArkretApi(
               // never reach a client.
               signer_evidence_ref:
                 "ak:signer_evidence:sha256:3f3c1d4dd0b7f0f0b8f2f1f0a9c8b7a6958473625140f0e1d2c3b4a596877869",
-              algorithms: {},
               trust_algorithms: [],
               device_projection: {
                   device_signing_key_did:
@@ -3325,13 +3358,6 @@ export async function mockArkretApi(
           },
         })),
       });
-    }
-
-    if (
-      url.pathname === "/_arkret/self/keys/claim" &&
-      route.request().method() === "POST"
-    ) {
-      return json(route, { one_time_keys: [], failures: [] });
     }
 
     if (
@@ -3527,104 +3553,6 @@ export async function mockArkretApi(
         pairing_code: keyState.pairing_code,
         expires_at: keyState.pairing_expires_at,
       });
-    }
-
-    const agentLifecycleMatch = url.pathname.match(
-      /^\/_arkret\/self\/agents\/([^/]+)\/(pause|resume)$/,
-    );
-    if (agentLifecycleMatch && route.request().method() === "POST") {
-      const agentId = decodeURIComponent(agentLifecycleMatch[1]);
-      const action = agentLifecycleMatch[2];
-      const agent = personalAgents.get(agentId);
-      const keyState = personalAgentKeyStates.get(agentId);
-      if (!agent || !keyState) {
-        return mockProblem(route, "not_found", "agent not found");
-      }
-      const body = ((await contractRequestBody(route)) ?? {}) as Record<
-        string,
-        unknown
-      >;
-      const lifecycleSubmission = body.lifecycle_event as
-        Record<string, any> | undefined;
-      const event = lifecycleSubmission?.event as
-        Record<string, any> | undefined;
-      validateMockSchema(`schemas/agent-operations.schema.json#/$defs/agent_${action}_request_body`, body);
-      const expectedKind = `ak.self.agent.${action}`;
-      const expectedFrom = action === "pause" ? "active" : "paused";
-      const expectedTo = action === "pause" ? "paused" : "active";
-      const expectedReason = action === "pause" ? body.reason : undefined;
-      const payload = event?.payload;
-      const valid = agent.lifecycle === expectedFrom &&
-        event?.kind === expectedKind &&
-        canonicalJson(event?.scope_ref) === canonicalJson({ kind: "realm", realm_id: keyState.principal_control_realm_id }) &&
-        event?.realm_id === keyState.principal_control_realm_id &&
-        canonicalJson(event?.actor_id) === canonicalJson(accountActorIdFor(agentId)) &&
-        canonicalJson(event?.executed_by) === canonicalJson(accountActorId) &&
-        event?.authorization_ref === keyState.controller_authorization_ref &&
-        event?.producer_proof?.kind === "detached_jws" &&
-        event.producer_proof.verification_method === `${didFromCoreId(accountPrincipalCoreId)}#${currentDeviceId}` &&
-        payload?.transition === action && payload?.previous_status === expectedFrom && payload?.reason === expectedReason;
-      if (!valid) {
-        return mockProblem(route, "param_invalid", "lifecycle_event does not match the delegated Agent transition");
-      }
-      agent.lifecycle = expectedTo;
-      agent.updated_at = event.created_at;
-      return json(route, { status: expectedTo });
-    }
-
-    const agentDeactivateMatch = url.pathname.match(
-      /^\/_arkret\/self\/agents\/([^/]+)\/deactivate$/,
-    );
-    if (agentDeactivateMatch && route.request().method() === "POST") {
-      const agentId = decodeURIComponent(agentDeactivateMatch[1]);
-      const agent = personalAgents.get(agentId);
-      const keyState = personalAgentKeyStates.get(agentId);
-      if (!agent || !keyState) {
-        return mockProblem(route, "not_found", "agent not found");
-      }
-      const body = ((await contractRequestBody(route)) ?? {}) as Record<
-        string,
-        any
-      >;
-      const lifecycleSubmission = body.lifecycle_event as
-        Record<string, any> | undefined;
-      const event = lifecycleSubmission?.event as
-        Record<string, any> | undefined;
-      // Structural UI fixture, not a substitute for Station admission or
-      // signature verification. The real service accepts one lifecycle Event;
-      // subordinate authorization cleanup is not client-authored input.
-      validateMockSchema(
-        "schemas/agent-operations.schema.json#/$defs/agent_deactivate_request_body",
-        body,
-      );
-      expect(event?.scope_ref).toEqual({
-        kind: "realm",
-        realm_id: keyState.principal_control_realm_id,
-      });
-      expect(event?.realm_id).toBe(keyState.principal_control_realm_id);
-      expect(event?.actor_id).toEqual(accountActorIdFor(agentId));
-      expect(event?.executed_by).toEqual(accountActorId);
-      expect(event?.authorization_ref).toBe(keyState.controller_authorization_ref);
-      const proof = event?.producer_proof;
-      expect(proof?.kind).toBe("detached_jws");
-      expect(proof?.verification_method).toBe(
-        `${didFromCoreId(accountPrincipalCoreId)}#${currentDeviceId}`,
-      );
-      expect(proof?.event_digest).toMatch(/^sha256:[0-9a-f]{64}$/);
-      const [protectedHeader, detachedPayload, signature] = proof.jws.split(".");
-      expect(JSON.parse(Buffer.from(protectedHeader, "base64url").toString())).toEqual({
-        alg: "Ed25519",
-      });
-      expect(detachedPayload).toBe("");
-      expect(Buffer.from(signature, "base64url")).toHaveLength(64);
-      expect(event?.payload?.previous_status).toBe(agent.lifecycle);
-      expect(event?.payload?.transition).toBe("deactivate");
-      expect(event?.payload?.reason).toBe(body.reason);
-      agent.lifecycle = "deactivated";
-      agent.updated_at = event.created_at;
-      keyState.active_authorizations = [];
-      personalAgentGrants.set(agentId, []);
-      return json(route, { status: "deactivated" });
     }
 
     const agentRenewPairingMatch = url.pathname.match(

@@ -824,16 +824,16 @@ test("agent deactivation submits controller-signed lifecycle without revoke bund
   await confirmAssistantDeactivation(page);
   const responsePromise = page.waitForResponse((response) =>
     response.request().method() === "POST" &&
-    new URL(response.url()).pathname.endsWith("/deactivate"),
+    new URL(response.url()).pathname === "/_arkret/self/events" && response.request().postDataJSON()?.event?.kind === "ak.self.agent.deactivate",
   );
   await byClass(page, "agent-admin-deactivate-confirm-button").click();
   const response = await responsePromise;
   expect(response.status()).toBe(200);
   const body = response.request().postDataJSON();
-  expect(Object.keys(body).sort()).toEqual(["lifecycle_event", "reason"]);
-  expect(body.lifecycle_event.authorization_lease).toBeUndefined();
-  expect(body.lifecycle_event.control_proposal_ack).toBeUndefined();
-  const proof = body.lifecycle_event.event.producer_proof;
+  expect(Object.keys(body).sort()).toEqual(["event"]);
+  expect(body.authorization_lease).toBeUndefined();
+  expect(body.control_proposal_ack).toBeUndefined();
+  const proof = body.event.producer_proof;
   expect(proof.kind).toBe("detached_jws");
   expect(proof.verification_method).toBe(
     `${CURRENT_PRINCIPAL_DID}#ak:device:01964137-0000-7000-8000-0000000000a1`,
@@ -845,20 +845,20 @@ test("agent deactivation submits controller-signed lifecycle without revoke bund
   });
   expect(detachedPayload).toBe("");
   expect(Buffer.from(signature, "base64url")).toHaveLength(64);
-  expect(body.lifecycle_event.event.actor_id).toEqual({
+  expect(body.event.actor_id).toEqual({
     kind: "account",
     account_id: CURRENT_ASSISTANT_ACCOUNT_ID,
   });
-  expect(body.lifecycle_event.event.executed_by).toEqual(CURRENT_ACCOUNT_ACTOR_ID);
-  expect(body.lifecycle_event.event.scope_ref).toEqual({
+  expect(body.event.executed_by).toEqual(CURRENT_ACCOUNT_ACTOR_ID);
+  expect(body.event.scope_ref).toEqual({
     kind: "realm",
     realm_id: CURRENT_ASSISTANT_PCR,
   });
-  expect(body.lifecycle_event.event.payload).toMatchObject({
-    transition: "deactivate", previous_status: "active", reason: body.reason,
+  expect(body.event.payload).toMatchObject({
+    transition: "deactivate", previous_status: "active", reason: "controller_deactivated",
   });
   const outcome = await response.json();
-  expect(outcome).toEqual({ status: "deactivated" });
+  expect(outcome).toMatchObject({ status: "committed", commit: { event_ref: body.event.event_id } });
   await expect(agentLastOperation(page)).toHaveText("Agent deactivated permanently.");
   await expect(byClass(page, "agent-admin-deactivate-modal")).toHaveCount(0);
   await expect(byClass(page, "agent-admin-deactivate-button")).toHaveCount(0);
@@ -882,7 +882,7 @@ for (const [binding, message] of [
     await confirmAssistantDeactivation(page);
     let deactivateRequests = 0;
     page.on("request", (request) => {
-      if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/deactivate")) {
+      if (request.method() === "POST" && new URL(request.url()).pathname === "/_arkret/self/events" && request.postDataJSON()?.event?.kind === "ak.self.agent.deactivate") {
         deactivateRequests += 1;
       }
     });

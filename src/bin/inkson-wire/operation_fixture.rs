@@ -1,7 +1,4 @@
 use anyhow::{Result, bail, ensure};
-use arkret_models_collaboration::agent_operations::{
-    AgentDeactivateRequestBody, AgentPauseRequestBody, AgentResumeRequestBody,
-};
 use arkret_sdk::{AccountId, ActorId, Did, DidUrl, EventAdmissionSubmission, RealmId, ScopeRef};
 use serde::Deserialize;
 use serde_json::Value;
@@ -37,7 +34,7 @@ enum Input {
 pub(super) fn build(value: Value) -> Result<Value> {
     let input: Input = serde_json::from_value(value)?;
     let at = arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now());
-    let (mut event, controller_account_id, controller_did, action, reason) = match input {
+    let (mut event, controller_account_id, controller_did, action) = match input {
         Input::AccountData {
             realm_id,
             controller_account_id,
@@ -67,7 +64,6 @@ pub(super) fn build(value: Value) -> Result<Value> {
                     "account_data_replace"
                 }
                 .to_owned(),
-                None,
             )
         }
         Input::ReadCursor {
@@ -94,7 +90,6 @@ pub(super) fn build(value: Value) -> Result<Value> {
                 controller_account_id,
                 controller_did,
                 "read_cursor".to_owned(),
-                None,
             )
         }
         Input::AgentLifecycle {
@@ -157,7 +152,6 @@ pub(super) fn build(value: Value) -> Result<Value> {
                 controller_account_id,
                 controller_did,
                 transition,
-                reason,
             )
         }
     };
@@ -193,17 +187,7 @@ pub(super) fn build(value: Value) -> Result<Value> {
                 advance_event: submission,
             },
         )?),
-        "pause" => Ok(serde_json::to_value(AgentPauseRequestBody {
-            reason,
-            lifecycle_event: submission,
-        })?),
-        "resume" => Ok(serde_json::to_value(AgentResumeRequestBody {
-            lifecycle_event: submission,
-        })?),
-        "deactivate" => Ok(serde_json::to_value(AgentDeactivateRequestBody {
-            reason,
-            lifecycle_event: submission,
-        })?),
+        "pause" | "resume" | "deactivate" => Ok(serde_json::to_value(submission)?),
         _ => unreachable!("action selected above"),
     }
 }

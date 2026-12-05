@@ -9,6 +9,22 @@
 
 use super::*;
 
+async fn submit_lifecycle_event(
+    submitter: &crate::event_submit::EventSubmitter,
+    operation: &crate::operation::LocalOperation,
+) -> anyhow::Result<()> {
+    let draft = submitter.author_for_direct_submission(operation).await?;
+    let submission = submitter
+        .prepare_initial_submissions(std::slice::from_ref(&draft))
+        .await?
+        .pop()
+        .ok_or_else(|| anyhow::anyhow!("Agent lifecycle submission is missing"))?;
+    let publication = submitter.verify_publication(submission)?;
+    let outcome = submitter.http().submit_event(&publication).await?;
+    crate::ephemeral::ensure_authority_accepted(outcome)?;
+    Ok(())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum AgentListPhase {
     Loading,
@@ -398,45 +414,12 @@ impl AgentAdminController {
                                 account.authority == controller_account_id,
                                 "active controller authority changed before lifecycle submission"
                             );
-                            // The lifecycle Event rides its own request body rather than the
-                            // durable submit queue, so it is authored here and positioned by the
-                            // same submitter that reads the accepted stream head.
-                            let draft = submitter.author_for_direct_submission(&operation).await?;
-                            let lifecycle_event = submitter
-                                .prepare_initial_submissions(std::slice::from_ref(&draft))
-                                .await?
-                                .into_iter()
-                                .next()
-                                .ok_or_else(|| {
-                                    anyhow::anyhow!("lifecycle submission is missing")
-                                })?;
-                            let outcome = if enabled {
-                                let body = AgentResumeRequestBody { lifecycle_event };
-                                submitter
-                                    .http()
-                                    .agent_resume(&id, &submitter.verify_publication(body)?)
-                                    .await
-                                    .map_err(anyhow::Error::from)?
-                            } else {
-                                let body = AgentPauseRequestBody {
-                                    reason: Some(
-                                        arkret_sdk::AuditReasonText::new("controller_paused")
-                                            .map_err(anyhow::Error::msg)?,
-                                    ),
-                                    lifecycle_event,
-                                };
-                                submitter
-                                    .http()
-                                    .agent_pause(&id, &submitter.verify_publication(body)?)
-                                    .await
-                                    .map_err(anyhow::Error::from)?
-                            };
-                            Ok(outcome)
+                            submit_lifecycle_event(&submitter, &operation).await?;
+                            Ok(if enabled { AgentLifecycleState::Active } else { AgentLifecycleState::Paused })
                         })
                         .await;
                     match result {
-                        Ok(outcome) => {
-                            let status = outcome.status;
+                        Ok(status) => {
                             let status_wire = agent_lifecycle_wire(status);
                             agents.revise(|rows| update_agent_status(rows, &id_for_status, status));
                             bump_owned_agents_rev(owned_agents_rev);
@@ -550,39 +533,17 @@ impl AgentAdminController {
                                 account.authority == controller_account_id,
                                 "active controller authority changed before lifecycle submission"
                             );
-                            // Carried in the deactivate request body, so it is authored here
-                            // against the accepted stream head rather than queued.
-                            let authored =
-                                submitter.author_for_direct_submission(&operation).await?;
-                            let lifecycle_event = submitter
-                                .prepare_initial_submissions(std::slice::from_ref(&authored))
-                                .await?
-                                .pop()
-                                .ok_or_else(|| {
-                                    anyhow::anyhow!("deactivation lifecycle Event is missing")
-                                })?;
-                            let body = AgentDeactivateRequestBody {
-                                reason: Some(reason),
-                                lifecycle_event,
-                            };
-                            let outcome = submitter
-                                .http()
-                                .agent_deactivate(&id, &submitter.verify_publication(body)?)
-                                .await
-                                .map_err(anyhow::Error::from)?;
-                            Ok(outcome)
+                            submit_lifecycle_event(&submitter, &operation).await?;
+                            Ok(AgentLifecycleState::Deactivated)
                         })
                         .await;
 
                     match result {
-                        Ok(outcome) => {
+                        Ok(status) => {
                             agents.revise(|rows| {
-                                update_agent_status(rows, &id_for_status, outcome.status)
+                                update_agent_status(rows, &id_for_status, status)
                             });
                             bump_owned_agents_rev(owned_agents_rev);
-                            // Deactivation revokes the Agent key and closes its principal-
-                            // control Realm. Refreshing that Realm's Seal afterwards is
-                            // both unnecessary and expected to return 404.
                             last_op_status.revise(|value|{let next="Agent deactivated permanently.".to_owned();*value=next;});
                             deactivate_dialog_open.revise(|value|{let next=false;*value=next;});
                             deactivate_confirm.revise(|value|{let next=String::new();*value=next;});

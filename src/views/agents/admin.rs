@@ -9,8 +9,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use arkret_models_collaboration::agent_operations::{
-    AgentDeactivateRequestBody, AgentLifecycleState, AgentPauseRequestBody,
-    AgentRenewPairingResponseBody, AgentResumeRequestBody, AgentRuntimeState, AgentView, KeyState,
+    AgentLifecycleState, AgentRenewPairingResponseBody, AgentRuntimeState, AgentView, KeyState,
 };
 use arkret_models_collaboration::events_payloads::agent::AgentKeyScope;
 use glory::{Cage, Scope};

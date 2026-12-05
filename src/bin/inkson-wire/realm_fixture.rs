@@ -2669,6 +2669,8 @@ pub(super) fn exact_current(input: Value) -> Result<Value> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SubmitInput {
+    #[serde(default)]
+    agent_previous: Option<RealmCommit>,
     fixture: Option<Fixture>,
     request: arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody,
     #[serde(default = "default_seed")]
@@ -2696,6 +2698,21 @@ pub(super) fn submit(input: Value) -> Result<Value> {
         plaintext_visible_services: None,
     };
     let mut builder = Builder::new(&configuration)?;
+    if let Some(previous) = input.agent_previous {
+        let SelfAuthoritySubmitRequestBody::Event(submission) = input.request else {
+            bail!("Agent lifecycle requires one signed Event");
+        };
+        let event = submission.event;
+        let agent = builder.managed_agent.as_ref().expect("managed Agent fixture");
+        ensure!(matches!(event.kind, EventKind::SelfAgentPause | EventKind::SelfAgentResume | EventKind::SelfAgentDeactivate)
+            && event.actor_id == ActorId::account(agent.account_id.clone())
+            && event.realm_id == agent.principal_control_realm_id
+            && previous.realm_id == event.realm_id
+            && event.authorization_ref.as_deref() == Some(agent.controller_authorization_ref.as_str()),
+            "Agent lifecycle fixture scope or delegation mismatch");
+        let full = builder.source_commit(event, previous.stream_position + 1, Some(previous.commit_id), agent.genesis.event.event_id.clone())?;
+        return Ok(json!({"status":"committed","commit":full.commit}));
+    }
     if let Some(fixture) = input.fixture {
         let fixture = validate_fixture(&fixture)?;
         if let Some(recipient) = &fixture.invite_recipient {

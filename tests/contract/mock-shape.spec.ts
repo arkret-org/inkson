@@ -33,12 +33,7 @@ test("operation inventory separates response observations from uncovered native 
         : undefined;
       let emitted = 0;
       try {
-        let active = handler();
-        if (["ak.self.agent.command.deactivate.v1", "ak.self.agent.command.pause.v1", "ak.self.agent.command.resume.v1"].includes(id)) {
-          const isolated = captureRouteHandler();
-          await mockArkretApi(isolated.page as never, { ...install, nativeReadEvidence: true });
-          active = isolated.handler();
-        }
+        const active = handler();
         const request = await operationProbe(operation, active);
         const response = await driveOnce(active, { ...request, onFulfill: () => { emitted += 1; } });
         if (UNIMPLEMENTED_PROBLEM_OPERATIONS.has(id)) {

@@ -15,7 +15,7 @@ const native = () => inksonWire<Record<string, any>>("mock-realm-fixture", { sal
 let cachedNative: Record<string, any> | undefined;
 
 export const VALID_REQUEST_OPERATIONS = new Set([
-  "ak.self.agent.command.deactivate.v1", "ak.self.agent.command.pause.v1", "ak.self.agent.command.resume.v1", "ak.self.media.read.ice_config.v1",
+  "ak.self.media.read.ice_config.v1",
   "ak.self.invite_receive_policy.resource.replace.v1",
 ]);
 
@@ -43,26 +43,6 @@ export async function operationProbe(operation: MockOperation, handler: Handler)
     return request;
   }
   switch (operation.operation_id) {
-    case "ak.self.agent.command.pause.v1":
-    case "ak.self.agent.command.resume.v1":
-    case "ak.self.agent.command.deactivate.v1": {
-      const agentUrl = `https://local.host/_arkret/self/agents/${encodeURIComponent(CURRENT_ASSISTANT_CORE_ID)}`;
-      const action = operation.operation_id.split(".").at(-2)!;
-      let current = (await driveOnce(handler, { method: "GET", url: agentUrl }))?.body as Record<string, any>;
-      if (action === "resume") {
-        const paused = await operationProbe({ ...operation, operation_id: "ak.self.agent.command.pause.v1" }, handler);
-        expect((await driveOnce(handler, paused))?.status).toBe(200);
-        current = (await driveOnce(handler, { method: "GET", url: agentUrl }))?.body as Record<string, any>;
-      }
-      request.url = `${agentUrl}/${action}`;
-      request.postData = inksonWire("mock-operation-request", { operation: "agent_lifecycle", transition: action,
-        controller_account_id: CURRENT_ACCOUNT_ID, controller_did: CURRENT_PRINCIPAL_DID,
-        agent_account_id: CURRENT_ASSISTANT_ACCOUNT_ID, principal_control_realm_id: current.key_state.principal_control_realm_id,
-        controller_authorization_ref: current.key_state.controller_authorization_ref,
-        previous_status: current.agent.lifecycle, ...(action === "resume" ? {} : { reason: "contract lifecycle" }) });
-      validateMockSchema(`schemas/agent-operations.schema.json#/$defs/agent_${action}_request_body`, request.postData);
-      break;
-    }
     case "ak.self.media.read.ice_config.v1":
       request.postData = { realm_id: DEMO_REALM, call_id: "ak:call:AbhvODyrIRCskAIoS9IXLjMfD-Zsr8lwDpiCU_zLR4it",
         actor_id: CURRENT_ACCOUNT_ACTOR_ID, device_id: "ak:device:01964137-0000-7000-8000-0000000000a1", mode: "p2p" };

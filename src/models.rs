@@ -1089,7 +1089,7 @@ pub use arkret_models_collaboration::governance::authorization::{
 };
 pub use arkret_models_collaboration::objects::blob::BlobUploadResponseBody;
 pub use arkret_models_crypto::{
-    KeysClaimResponseBody, KeysQueryResponseBody, KeysUploadResponseBody,
+    KeysQueryResponseBody,
 };
 pub use arkret_models_integration::AcknowledgementResponseBody;
 pub use arkret_models_integration::models_push::PushRegisterDeviceResponseBody;

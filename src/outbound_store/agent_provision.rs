@@ -332,7 +332,7 @@ mod tests {
         replacement
             .requested_scope
             .actions
-            .push("ak.self.agent.command.deactivate.v1".to_owned());
+            .push("ak.self.agent.deactivate".to_owned());
         assert!(winner.check_successor(&replacement).is_err());
         assert!(
             store

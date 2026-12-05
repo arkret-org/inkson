@@ -286,40 +286,6 @@ fn inkson_accepts_server_contract_payloads() {
     .unwrap();
     assert!(invites.invites.is_empty());
 
-    let keys: inkson::models::KeysUploadResponseBody = serde_json::from_value(json!({
-        "one_time_key_counts": {"signed_curve25519": 1},
-        "fallback_keys": {}
-    }))
-    .unwrap();
-    let signed_curve25519 = arkret_sdk::NonEmptyString::new("signed_curve25519").unwrap();
-    assert_eq!(keys.one_time_key_counts[&signed_curve25519], 1);
-
-    let claimed: inkson::models::KeysClaimResponseBody = serde_json::from_value(json!({
-        "one_time_keys": [{
-            "account_id": {
-                "principal_id": "ak:did_core:web:alice.example",
-                "station_id": "ak:did_core:web:server.local"
-            },
-            "device_keys": {
-                "ak:device:0196419b-0000-7000-8000-000000000000": {
-                    "signed_curve25519": {
-                        "key": "YWxpY2Utb3RrLTE",
-                        "algorithm": "signed_curve25519",
-                        "signature": {
-                            "kid": "did:web:alice.example#device-key",
-                            "signature_algorithm": "Ed25519",
-                            "signature": "c2ln"
-                        },
-                        "key_id": "alice-otk-1"
-                    }
-                }
-            }
-        }],
-        "failures": []
-    }))
-    .unwrap();
-    assert!(!claimed.one_time_keys.is_empty());
-
     let push: inkson::models::PushRegisterDeviceResponseBody = serde_json::from_value(json!({
         "push_target_id": "ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8",
         "registration_id": "registration-test-inkson-alice"
@@ -350,7 +316,7 @@ fn inkson_accepts_server_contract_payloads() {
             "signature": {
                 "kid": "did:web:server.local#key-1",
                 "signature_algorithm": "Ed25519",
-                "signature": "c2ln"
+                "signature": "A".repeat(86)
             }
         }
     }))

@@ -290,7 +290,6 @@ mod tests {
             serde_json::json!({
                 "signer_evidence_ref":
                     "ak:signer_evidence:sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-                "algorithms": {},
                 "trust_algorithms": [],
                 "device_projection": {
                     "device_signing_key_did": "did:key:z6MkpTHR8VNsBxYAAWHut2Geadd9jSwuVkhY7g94pVQyG98x",
