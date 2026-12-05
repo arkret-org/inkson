@@ -13,7 +13,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 WORKSPACE_ROOT = PROJECT_ROOT.parent
 SPEC_REGISTRY = (
     WORKSPACE_ROOT
-    / "arkret-spec"
+    / "arkret"
     / "spec"
     / "v1"
     / "artifacts"
@@ -56,7 +56,7 @@ def require_registry_alignment() -> None:
         "Arkret SDK generated sources are stale: "
         f"spec={expected}, sdk={generated}. Run "
         "`powershell -File ../arkret-rust-sdk/tools/sync-spec.ps1 "
-        "-ArtifactsDir ../arkret-spec/spec/v1/artifacts` before starting the client."
+        "-ArtifactsDir ../arkret/spec/v1/artifacts` before starting the client."
     )
 
 

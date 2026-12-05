@@ -831,7 +831,7 @@ fn inkson_config_store_preserves_signed_out_state_without_placeholder_identity()
 
 // (Move/Seal pipeline tests removed — all writes now go through
 // ak.self.events.command.submit.v1; the EventSubmissionProgress decoder is exercised by
-// coland's own integration tests and the arkret-spec fixtures.)
+// coland's own integration tests and the arkret fixtures.)
 
 /// Regression: `is_auth_expired_error` MUST treat a bare 401
 /// (server returned 401 with no parseable error envelope, e.g. a

@@ -1,6 +1,6 @@
 //! SDK-backed v1 Event Envelope builder used by inkson's active write paths.
 //!
-//! Spec source of truth: `arkret-spec/spec/v1/artifacts/schemas/event-envelope.schema.json`.
+//! Spec source of truth: `arkret/spec/v1/artifacts/schemas/event-envelope.schema.json`.
 //!
 //! # Signing
 //!

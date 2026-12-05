@@ -328,7 +328,7 @@ fn verified_claim(
 
 #[test]
 fn realm_member_roster_reads_r32_wire_shape() {
-    // (arkret-spec @ b56cab1): roster entries carry
+    // (arkret @ b56cab1): roster entries carry
     // `actor_id` + `membership` + optional `subject_account_id` /
     // `identity_event_ids` / `member_display_state_digest`. Handle
     // strings only appear inside signed handle_claim evidence.
@@ -728,7 +728,7 @@ fn resolved_member_display_uses_persisted_current_account_handle() {
 }
 
 /// Negative case locked by the full ActorId contract in
-/// `arkret-spec/spec/v1/zh/models/common-fields.md`:
+/// `arkret/spec/v1/zh/models/common-fields.md`:
 /// one principal with accounts at two Stations is two subjects. A handle
 /// cached for the Station-B account MUST NOT decorate the Station-A member
 /// row, and the row MUST still raise its own lookup instead of reusing that

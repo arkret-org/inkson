@@ -49,7 +49,7 @@ pub mod key_backup;
 pub mod keyed_cooldown;
 pub(crate) mod keypackage_maintenance;
 pub mod media;
-/// Per arkret-spec @ 7157ee8 — Realm-scoped
+/// Per arkret @ 7157ee8 — Realm-scoped
 /// `ak.member.identity.update` event store. Sync ingests inlined
 /// `members[].identity_events[]` here; UI views resolve the current
 /// effective [`arkret_sdk::MemberIdentity`] via the SDK's

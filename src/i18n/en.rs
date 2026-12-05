@@ -2425,7 +2425,7 @@ pub fn english_translations() -> TranslationDict {
     );
 
     // R3 spec sync (b47ff6ec) — new error toast strings surfaced by the
-    // arkret-spec error code expansion (media binding,
+    // arkret error code expansion (media binding,
     // agent FSM, handle homograph wire-level enforce, recovery
     // policy). The HTTP error reply carries a stable
     // `code` / `reason` field that the toast layer maps via these
