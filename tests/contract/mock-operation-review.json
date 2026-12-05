@@ -1027,41 +1027,9 @@
       }
     },
     {
-      "operation_id": "ak.self.account_data.resource.delete.v1",
-      "verification_need": "mock_behavior",
-      "reason": "Holder-signed SDK Event and real AEAD envelope; per-key CAS, immutable ciphertext, tombstone high water, and registered writer authority are modeled. Backend durability and production session authorization remain unverified.",
-      "normative_documents": [
-        "zh/models/account-data.md"
-      ],
-      "source_references": [
-        "inkson/tests/e2e/mockRemainingOperations.ts",
-        "inkson/src/bin/inkson-wire/operation_fixture.rs"
-      ],
-      "mock_test": {
-        "file": "tests/contract/remaining-operations.spec.ts",
-        "name": "remaining valid request and response contract: ak.self.account_data.resource.delete.v1"
-      }
-    },
-    {
-      "operation_id": "ak.self.account_data.resource.replace.v1",
-      "verification_need": "mock_behavior",
-      "reason": "Holder-signed SDK Event and real AEAD envelope; per-key CAS, immutable ciphertext, tombstone high water, and registered writer authority are modeled. Backend durability and production session authorization remain unverified.",
-      "normative_documents": [
-        "zh/models/account-data.md"
-      ],
-      "source_references": [
-        "inkson/tests/e2e/mockRemainingOperations.ts",
-        "inkson/src/bin/inkson-wire/operation_fixture.rs"
-      ],
-      "mock_test": {
-        "file": "tests/contract/remaining-operations.spec.ts",
-        "name": "remaining valid request and response contract: ak.self.account_data.resource.replace.v1"
-      }
-    },
-    {
       "operation_id": "ak.self.actor_private_events.command.submit.v1",
       "verification_need": "native_authority",
-      "reason": "Requires a registered allowed kind, actual signing actor at its owning Station, exact Event signature and kind-specific target state. Value projection and canonical exact-retry outcome must commit atomically with revision/terminal conflict zero-write guarantees. AccountData and ReadCursor fixtures are dedicated contracts and cannot stand in for this native private-effect transaction.",
+      "reason": "Mock probes validate the Account Data and read cursor wire outcomes. A native Station must establish caller signing, atomic effects, version and tombstone retention, and exact retry across later writes for the six private event kinds.",
       "normative_documents": [
         "zh/models/actor-private-effects.md"
       ],
@@ -1410,21 +1378,6 @@
       "mock_test": {
         "file": "tests/contract/native-read-evidence.spec.ts",
         "name": "native accepted read replay preserves original contract: ak.self.media_service_binding.read.resolve.v1"
-      }
-    },
-    {
-      "operation_id": "ak.self.read_cursor.command.advance.v1",
-      "verification_need": "mock_behavior",
-      "reason": "Holder-signed SDK cursor covers known Realm positions, exact replay and list. Same-stream committed position precedes HLC; concurrent/same-Event positions use HLC and device tie-break. Unknown coordinates preserve the old point and return temporarily_unavailable. Native scoped history and multi-device delivery remain unverified.",
-      "normative_documents": [
-        "zh/sync/client-sync.md"
-      ],
-      "source_references": [
-        "inkson/tests/e2e/mockRemainingOperations.ts"
-      ],
-      "mock_test": {
-        "file": "tests/contract/remaining-operations.spec.ts",
-        "name": "remaining valid request and response contract: ak.self.read_cursor.command.advance.v1"
       }
     },
     {

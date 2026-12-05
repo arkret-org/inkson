@@ -4,7 +4,7 @@ import { CURRENT_ACCOUNT_ID, CURRENT_PRINCIPAL_DID, DEMO_REALM,
 import { captureRouteHandler, driveOnce, mockOperations } from "./mockShapeDriver";
 import { MOCK_INSTALLS } from "./mockOperationCoverage";
 import { accountDataRequest, additionalOperationProbe, AVATAR, BLOCKLIST_KEY,
-  IMPLEMENTED_REMAINING_OPERATIONS, pairingProbeState, readCursorRequest, remainingFixture } from "./remainingOperationProbes";
+  IMPLEMENTED_REMAINING_OPERATIONS, pairingProbeState, PRIVATE_SUBMIT, readCursorRequest, remainingFixture } from "./remainingOperationProbes";
 
 for (const [index, install] of MOCK_INSTALLS.entries()) {
   for (const id of IMPLEMENTED_REMAINING_OPERATIONS) {
@@ -34,29 +34,33 @@ for (const [index, install] of MOCK_INSTALLS.entries()) {
 test("account data preserves opaque bytes, CAS conflicts, tombstone high water and recreation", async () => {
   const captured = captureRouteHandler(); await mockArkretApi(captured.page as never);
   const address = `https://local.host/_arkret/self/account-data/${BLOCKLIST_KEY}`;
-  const send = (method: string, postData?: any) => driveOnce(captured.handler(), { method, url: address, postData });
+  const send = (method: string, postData?: any) => driveOnce(captured.handler(), {
+    method, url: method === "GET" ? address : PRIVATE_SUBMIT, postData,
+  });
   const unset = await send("GET");
   expect(unset?.status).toBe(404); expect((unset?.body as any).current_revision).toBe(0);
   expect(unset?.body).not.toHaveProperty("current_entry");
   const firstRequest = accountDataRequest(0);
-  const first = await send("PUT", firstRequest);
-  const exact = await send("PUT", firstRequest); expect(exact?.body).toEqual(first?.body);
+  const first = await send("POST", firstRequest);
+  const exact = await send("POST", firstRequest); expect(exact?.body).toEqual(first?.body);
   expect(first?.status).toBe(200); expect((first?.body as any).revision).toBe(1);
-  expect((first?.body as any).content).toEqual(firstRequest.set_event.event.payload.encrypted_payload);
-  expect((first?.body as any).content).not.toHaveProperty("entries");
-  const stale = await send("PUT", accountDataRequest(0));
-  expect(stale?.status).toBe(409); expect((stale?.body as any).current_entry).toEqual(first?.body);
-  const removed = await send("DELETE", accountDataRequest(1, true));
-  expect(removed?.body).toEqual({ account_data_key: BLOCKLIST_KEY, revision: 2 });
+  expect(first?.body).toMatchObject({ event_kind: firstRequest.event.kind, accepted_event_id: firstRequest.event.event_id });
+  expect(first?.body).not.toHaveProperty("content");
+  const firstRow = await send("GET");
+  expect((firstRow?.body as any).content).toEqual(firstRequest.event.payload.encrypted_payload);
+  const stale = await send("POST", accountDataRequest(0));
+  expect(stale?.status).toBe(409); expect((stale?.body as any).current_entry).toEqual(firstRow?.body);
+  const removed = await send("POST", accountDataRequest(1, true));
+  expect(removed?.body).toMatchObject({ event_kind: "ak.account_data.set", revision: 2 });
   const missing = await send("GET"); expect(missing?.status).toBe(404);
   expect((missing?.body as any).current_revision).toBe(2); expect(missing?.body).not.toHaveProperty("current_entry");
-  const oldWrite = await send("PUT", accountDataRequest(1));
+  const oldWrite = await send("POST", accountDataRequest(1));
   expect(oldWrite?.status).toBe(409); expect((oldWrite?.body as any).current_revision).toBe(2);
   expect(oldWrite?.body).not.toHaveProperty("current_entry");
-  const recreated = await send("PUT", accountDataRequest(2));
+  const recreated = await send("POST", accountDataRequest(2));
   expect((recreated?.body as any).revision).toBe(3);
-  expect((await send("PUT", firstRequest))?.body).toEqual(first?.body);
-  expect((await send("GET"))?.body).toEqual(recreated?.body);
+  expect((await send("POST", firstRequest))?.body).toEqual(first?.body);
+  expect((await send("GET"))?.body).toMatchObject({ revision: 3 });
 });
 
 test("account-data writes reject legacy fields, changed signatures and Station-only keys without mutation", async () => {
@@ -64,14 +68,13 @@ test("account-data writes reject legacy fields, changed signatures and Station-o
   const address = `https://local.host/_arkret/self/account-data/${BLOCKLIST_KEY}`;
   const valid = accountDataRequest(0);
   for (const invalid of [{ ...valid, expected_server_revision: 0 }, (() => {
-    const copy = structuredClone(valid); copy.set_event.event.payload.expected_server_revision = 10; return copy;
-  })(), (() => { const copy = structuredClone(valid); copy.set_event.event.producer_proof.jws = "corrupt"; return copy; })()]) {
+    const copy = structuredClone(valid); copy.event.payload.expected_server_revision = 10; return copy;
+  })(), (() => { const copy = structuredClone(valid); copy.event.producer_proof.jws = "corrupt"; return copy; })()]) {
     let emitted = 0;
-    await expect(driveOnce(captured.handler(), { method: "PUT", url: address, postData: invalid,
+    await expect(driveOnce(captured.handler(), { method: "POST", url: PRIVATE_SUBMIT, postData: invalid,
       onFulfill: () => { emitted += 1; } })).rejects.toThrow(); expect(emitted).toBe(0);
   }
-  const forbidden = await driveOnce(captured.handler(), { method: "PUT",
-    url: "https://local.host/_arkret/self/account-data/ak.account.invite_delivery",
+  const forbidden = await driveOnce(captured.handler(), { method: "POST", url: PRIVATE_SUBMIT,
     postData: accountDataRequest(0, false, "ak.account.invite_delivery") });
   expect(forbidden?.status).toBe(403);
   const current = await driveOnce(captured.handler(), { method: "GET", url: address });
@@ -82,25 +85,28 @@ test("read cursor uses committed coordinates before HLC and refuses unknown coor
   const captured = captureRouteHandler(); await mockArkretApi(captured.page as never);
   const url = "https://local.host/_arkret/self/read-cursors";
   const original = readCursorRequest();
-  const first = await driveOnce(captured.handler(), { method: "POST", url, postData: original });
+  const first = await driveOnce(captured.handler(), { method: "POST", url: PRIVATE_SUBMIT, postData: original });
   expect(first?.status).toBe(200);
-  const retry = await driveOnce(captured.handler(), { method: "POST", url, postData: readCursorRequest() });
+  const retry = await driveOnce(captured.handler(), { method: "POST", url: PRIVATE_SUBMIT, postData: original });
   expect(retry?.body).toEqual(first?.body);
   const later = remainingFixture().committed_events.find((full: any) => JSON.stringify(full.commit.stream_ref) === JSON.stringify(remainingFixture().committed_events[0].commit.stream_ref)
     && BigInt(full.commit.stream_position) > BigInt(remainingFixture().committed_events[0].commit.stream_position));
   expect(later).toBeTruthy();
-  const advanced = await driveOnce(captured.handler(), { method: "POST", url,
+  const advanced = await driveOnce(captured.handler(), { method: "POST", url: PRIVATE_SUBMIT,
     postData: readCursorRequest({ event_id: later.event.event_id, hlc: "000000000000-0000-00000000" }) });
-  expect((advanced?.body as any).position.event_id).toBe(later.event.event_id);
-  const old = await driveOnce(captured.handler(), { method: "POST", url,
+  expect((advanced?.body as any).marker.position.event_id).toBe(later.event.event_id);
+  const old = await driveOnce(captured.handler(), { method: "POST", url: PRIVATE_SUBMIT,
     postData: readCursorRequest({ event_id: remainingFixture().committed_events[0].event.event_id, hlc: "ffffffffffff-ffff-ffffffff" }) });
-  expect(old?.body).toEqual(advanced?.body);
+  expect((old?.body as any).marker).toEqual((advanced?.body as any).marker);
+  expect((old?.body as any).accepted_event_id).not.toBe((advanced?.body as any).accepted_event_id);
+  const oldRetry = await driveOnce(captured.handler(), { method: "POST", url: PRIVATE_SUBMIT, postData: original });
+  expect(oldRetry?.body).toEqual(first?.body);
   const unknown = inksonWire<any>("mock-realm-fixture", { salt: 13, title: "Unheld position" });
   const ambiguous = readCursorRequest({ event_id: unknown.committed_events[0].event.event_id, hlc: "ffffffffffff-ffff-ffffffff" });
-  const denied = await driveOnce(captured.handler(), { method: "POST", url, postData: ambiguous });
+  const denied = await driveOnce(captured.handler(), { method: "POST", url: PRIVATE_SUBMIT, postData: ambiguous });
   expect(denied?.status).toBe(503);
   const listed = await driveOnce(captured.handler(), { method: "GET", url });
-  expect((listed?.body as any).markers).toEqual([advanced?.body]);
+  expect((listed?.body as any).markers).toEqual([(advanced?.body as any).marker]);
 });
 
 test("Agent participation uses per-scope decimal CAS and round-trips the selection", async () => {

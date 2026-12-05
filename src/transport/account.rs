@@ -1627,38 +1627,33 @@ where
                 None
             }
         };
-        let deleting = content.is_none();
         let set_event =
-            account_data_set_submission(submitter, type_key, content, snapshot.revision).await?;
-        // A delete has no entry to return, so the two branches meet as
-        // `Option<entry>` rather than by forcing the replace result through a
-        // serialization step the delete path never needs.
-        let outcome = if deleting {
-            submitter
-                .http()
-                .account_data_delete(
-                    type_key,
-                    &submitter.verify_publication(arkret_sdk::AccountDataDeleteRequestBody {
-                        set_event: arkret_wire::EventAdmissionSubmission::new(set_event),
-                    })?,
-                )
-                .await
-                .map(|_| None)
-        } else {
-            submitter
-                .http()
-                .account_data_replace(
-                    type_key,
-                    &submitter.verify_publication(arkret_sdk::AccountDataReplaceRequestBody {
-                        set_event: arkret_wire::EventAdmissionSubmission::new(set_event),
-                    })?,
-                )
-                .await
-                .map(Some)
-        };
+            account_data_set_submission(submitter, type_key, content.clone(), snapshot.revision).await?;
+        let body = arkret_wire::ActorPrivateEventSubmitRequestBody::new(set_event);
+        let outcome = submitter
+            .http()
+            .submit_actor_private_event(&submitter.verify_publication(body)?)
+            .await;
         match outcome {
-            Ok(None) => return Ok(Value::Null),
-            Ok(Some(entry)) => return serde_json::to_value(entry).map_err(anyhow::Error::from),
+            Ok(arkret_wire::ActorPrivateEventSubmitResponseBody::AccountDataSet {
+                revision, updated_at, ..
+            }) => {
+                anyhow::ensure!(
+                    Some(revision) == snapshot.revision.checked_add(1),
+                    "account_data outcome revision does not match the accepted Event"
+                );
+                return match content {
+                    None => Ok(Value::Null),
+                    Some(content) => serde_json::to_value(arkret_sdk::AccountDataEntry {
+                        account_data_key: type_key.to_owned(),
+                        revision,
+                        content,
+                        updated_at,
+                    })
+                    .map_err(anyhow::Error::from),
+                };
+            }
+            Ok(_) => anyhow::bail!("account_data submit returned a different Event kind"),
             Err(error) => {
                 let Some(current) = account_data_conflict_snapshot(type_key, &error)? else {
                     return Err(error.into());
@@ -1807,22 +1802,20 @@ pub(crate) async fn delete_account_data_event(
     for attempt in 1..=MAX_ACCOUNT_DATA_CAS_ATTEMPTS {
         let event =
             account_data_set_submission(submitter, type_key, None, snapshot.revision).await?;
-        let body = arkret_sdk::AccountDataDeleteRequestBody {
-            set_event: arkret_wire::EventAdmissionSubmission::new(event.clone()),
-        };
+        let body = arkret_wire::ActorPrivateEventSubmitRequestBody::new(event.clone());
         match submitter
             .http()
-            .account_data_delete(type_key, &submitter.verify_publication(body)?)
+            .submit_actor_private_event(&submitter.verify_publication(body)?)
             .await
         {
-            Ok(outcome) => {
+            Ok(arkret_wire::ActorPrivateEventSubmitResponseBody::AccountDataSet { revision, .. }) => {
                 anyhow::ensure!(
-                    outcome.account_data_key == type_key
-                        && Some(outcome.revision) == snapshot.revision.checked_add(1),
+                    Some(revision) == snapshot.revision.checked_add(1),
                     "account_data delete outcome does not match the accepted Event"
                 );
                 return Ok(event);
             }
+            Ok(_) => anyhow::bail!("account_data delete returned a different Event kind"),
             Err(error) => {
                 let Some(current) = account_data_conflict_snapshot(type_key, &error)? else {
                     return Err(error.into());
@@ -1906,18 +1899,20 @@ pub async fn submit_read_cursor_advance(
     let authored = submitter
         .author_independent_events(vec![event.into_intent()])
         .await?;
-    let advance_event = submitter
-        .prepare_initial_submissions(&authored)
-        .await?
+    let event = authored
         .into_iter()
         .next()
-        .ok_or_else(|| anyhow::anyhow!("read cursor submission was not prepared"))?;
-    let body = arkret_sdk::ReadCursorAdvanceRequestBody { advance_event };
-    submitter
+        .map(arkret_sdk::AuthoredEvent::into_event)
+        .ok_or_else(|| anyhow::anyhow!("read cursor submission was not authored"))?;
+    let body = arkret_wire::ActorPrivateEventSubmitRequestBody::new(event);
+    match submitter
         .http()
-        .advance_read_cursor(&submitter.verify_publication(body)?)
-        .await
-        .map_err(anyhow::Error::from)
+        .submit_actor_private_event(&submitter.verify_publication(body)?)
+        .await?
+    {
+        arkret_wire::ActorPrivateEventSubmitResponseBody::ReadCursorAdvance { marker, .. } => Ok(marker),
+        _ => anyhow::bail!("read cursor submit returned a different Event kind"),
+    }
 }
 
 #[cfg(test)]

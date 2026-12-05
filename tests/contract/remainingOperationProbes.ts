@@ -5,6 +5,7 @@ import { gateLogoutRequest } from "./gateLogoutProbe";
 
 type Handler = Parameters<typeof driveOnce>[0];
 type Request = Parameters<typeof driveOnce>[1];
+export const PRIVATE_SUBMIT = "https://local.host/_arkret/self/actor-private-events";
 export const BLOCKLIST_KEY = "ak.account.blocklist";
 export const AVATAR = "ak:blob:sha256:431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460";
 export const DEVICE_ID = "ak:device:01964137-0000-7000-8000-0000000000a1";
@@ -19,11 +20,11 @@ export const IMPLEMENTED_REMAINING_OPERATIONS = new Set([
   "ak.peer.committed_event.read.scan.v1", "ak.peer.strand.watch.read.current.v1",
   "ak.open.realm_authority.read.bundle.v1", "ak.root.identity.document.resource.get.v1",
   "ak.root.identity.log.read.list.v1", "ak.root.identity.receipts.read.list.v1",
-  "ak.self.account_data.read.list.v1", "ak.self.account_data.resource.replace.v1", "ak.self.account_data.resource.delete.v1",
+  "ak.self.account_data.read.list.v1", "ak.self.actor_private_events.command.submit.v1",
   "ak.self.blob.resource.head.v1", "ak.self.events.read.delivery_status.v1",
   "ak.self.realm_link.read.list.v1",
   "ak.self.realm_organization.read.list.v1",
-  "ak.self.read_cursor.read.list.v1", "ak.self.read_cursor.command.advance.v1", "ak.self.agent.participation.resource.replace.v1",
+  "ak.self.read_cursor.read.list.v1", "ak.self.agent.participation.resource.replace.v1",
 ]);
 
 export function accountDataRequest(revision: number, deletion = false, key = BLOCKLIST_KEY): any {
@@ -83,22 +84,20 @@ export async function additionalOperationProbe(operation: MockOperation, handler
   if (id.startsWith("ak.root.identity.")) {
     request.url += `?did=${encodeURIComponent(CURRENT_PRINCIPAL_DID)}`; return request;
   }
-  if (id.startsWith("ak.self.account_data.")) {
+  if (id.startsWith("ak.self.account_data.") || id === "ak.self.actor_private_events.command.submit.v1") {
     const address = `https://local.host/_arkret/self/account-data/${encodeURIComponent(BLOCKLIST_KEY)}`;
     const current = await driveOnce(handler, { method: "GET", url: address });
-    let revision = Number((current?.body as any)?.revision ?? (current?.body as any)?.current_revision ?? 0);
-    if (id === "ak.self.account_data.resource.replace.v1") {
-      request.url = address; request.postData = accountDataRequest(revision);
+    const revision = Number((current?.body as any)?.revision ?? (current?.body as any)?.current_revision ?? 0);
+    if (id === "ak.self.actor_private_events.command.submit.v1") {
+      request.postData = accountDataRequest(revision);
+      validateMockSchema("schemas/service-operation-dtos.schema.json#/$defs/ActorPrivateEventSubmitRequestBody", request.postData);
     } else {
       if (current?.status !== 200) {
-        const written = await driveOnce(handler, { method: "PUT", url: address, postData: accountDataRequest(revision) });
+        const written = await driveOnce(handler, { method: "POST", url: PRIVATE_SUBMIT, postData: accountDataRequest(revision) });
         if (written?.status !== 200) throw new Error("blocklist precondition failed");
-        revision += 1;
       }
-      if (id === "ak.self.account_data.resource.delete.v1") { request.url = address; request.postData = accountDataRequest(revision, true); }
-      else if (id === "ak.self.account_data.resource.get.v1") request.url = address;
+      if (id === "ak.self.account_data.resource.get.v1") request.url = address;
     }
-    if (request.postData) validateMockSchema(`schemas/account-data-operations.schema.json#/$defs/account_data_${request.method === "DELETE" ? "delete" : "replace"}_request_body`, request.postData);
     return request;
   }
   if (id === "ak.self.blob.resource.head.v1") { request.url += `?blob_ref=${encodeURIComponent(AVATAR)}`; return request; }
@@ -108,12 +107,8 @@ export async function additionalOperationProbe(operation: MockOperation, handler
     request.url = request.url.replace("{event_id}", encodeURIComponent(eventId));
     return request;
   }
-  if (id === "ak.self.read_cursor.command.advance.v1") {
-    request.postData = readCursorRequest();
-    validateMockSchema("schemas/read-cursor-operations.schema.json#/$defs/read_cursor_advance_request_body", request.postData); return request;
-  }
   if (id === "ak.self.read_cursor.read.list.v1") {
-    const advanced = await driveOnce(handler, { method: "POST", url: request.url, postData: readCursorRequest() });
+    const advanced = await driveOnce(handler, { method: "POST", url: PRIVATE_SUBMIT, postData: readCursorRequest() });
     if (advanced?.status !== 200) throw new Error("read cursor precondition failed");
     request.url += `?realm_id=${encodeURIComponent(DEMO_REALM)}`; return request;
   }

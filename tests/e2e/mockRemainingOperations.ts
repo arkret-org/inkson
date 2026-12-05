@@ -18,7 +18,8 @@ type Context = {
   appletResolution: () => any; appletDescribe: (resolution: any) => any;
 };
 
-const ACCOUNT_DATA = "schemas/account-data-operations.schema.json#/$defs/";
+const PRIVATE_SUBMIT = "ak.self.actor_private_events.command.submit.v1";
+const PRIVATE_REQUEST = "schemas/service-operation-dtos.schema.json#/$defs/ActorPrivateEventSubmitRequestBody";
 const canonical = (value: any): string => JSON.stringify(value, (_key, item) =>
   item && typeof item === "object" && !Array.isArray(item)
     ? Object.fromEntries(Object.entries(item).sort(([left], [right]) => left.localeCompare(right))) : item);
@@ -45,7 +46,9 @@ export function remainingOperationMock(context: Context) {
       content: event.payload.encrypted_payload, updated_at: event.payload.updated_at ?? event.created_at };
     revisions.set(key, revision);
     if (event.payload.tombstone) entries.delete(key); else entries.set(key, outcome);
-    acceptedPrivateEvents.set(event.event_id, { bytes: canonical(event), outcome });
+    acceptedPrivateEvents.set(event.event_id, { bytes: canonical(event), outcome: {
+      event_kind: event.kind, accepted_event_id: event.event_id, revision, updated_at: outcome.updated_at,
+    } });
   }
   const liveEntries = () => {
     const result = new Map(entries);
@@ -130,32 +133,34 @@ export function remainingOperationMock(context: Context) {
     if (operation === "ak.self.account_data.read.list.v1") {
       return respond({ account_data_entries: [...liveEntries().values()].sort((a, b) => a.account_data_key.localeCompare(b.account_data_key)) });
     }
-    if (["ak.self.account_data.resource.get.v1", "ak.self.account_data.resource.replace.v1", "ak.self.account_data.resource.delete.v1"].includes(operation)) {
+    if (operation === "ak.self.account_data.resource.get.v1") {
       const key = decodeURIComponent(url.pathname.split("/").at(-1)!);
       const current = liveEntries().get(key);
-      if (method === "GET") {
-        if (current) return respond(current);
-        await revisionProblem(route, "not_found", key); return true;
-      }
-      const deletion = method === "DELETE";
+      if (current) return respond(current);
+      await revisionProblem(route, "not_found", key); return true;
+    }
+    if (operation === PRIVATE_SUBMIT && body()?.event?.kind === "ak.account_data.set") {
       const request = body();
-      context.validate(`${ACCOUNT_DATA}account_data_${deletion ? "delete" : "replace"}_request_body`, request);
-      const event = request.set_event.event;
+      context.validate(PRIVATE_REQUEST, request);
+      const event = request.event;
       verify(event);
+      const key = event.payload.key;
+      const deletion = event.payload.tombstone === true;
+      const current = liveEntries().get(key);
       if (canonical(event.actor_id) !== canonical(context.actor) || event.realm_id !== context.principalRealmId
-          || canonical(event.scope_ref) !== canonical({ kind: "realm", realm_id: context.principalRealmId })
-          || event.payload.key !== key) return fail("param_invalid", "account data owner, PCR or key mismatch");
+          || canonical(event.scope_ref) !== canonical({ kind: "realm", realm_id: context.principalRealmId }))
+        return fail("param_invalid", "account data owner or PCR mismatch");
       const rule = context.accountDataRules.find(row => {
         const pieces = String(row.key_pattern).split(/(<[^>]+>)/).map((part: string) => part.startsWith("<") ? "[^/]+" : part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
         return new RegExp(`^${pieces.join("")}$`).test(key);
       });
-      if (!rule || !rule.writer_authorities.includes("holder_event") || !rule.holder_self_operations.includes(deletion ? "delete" : "put")
-          || (deletion && rule.deletion_mode !== "physical_delete")) return fail("capability_denied", "registered holder operation is not allowed");
+      if (!rule || !rule.writer_authorities.includes("holder_event")) return fail("capability_denied", "registered holder operation is not allowed");
+      if (deletion && rule.deletion_mode !== "physical_delete") return fail("failed_precondition", "physical deletion is not allowed");
+      if (!rule.holder_self_operations.includes(deletion ? "delete" : "put")) return fail("capability_denied", "registered holder operation is not allowed");
       if (!deletion && rule.storage === "encrypted_account_data") {
-        const encrypted = event.payload.encrypted_payload;
+        const encrypted = event.payload.encrypted_payload ?? event.payload.body;
         context.validate("schemas/account-data-encrypted-value.schema.json", encrypted);
-        if (canonical(encrypted.aad.actor_id) !== canonical(context.actor) || encrypted.aad.account_data_key !== key
-            || Object.hasOwn(event.payload, "body")) return fail("param_invalid", "encrypted value AAD does not bind its owner and key");
+        if (canonical(encrypted.aad.actor_id) !== canonical(context.actor) || encrypted.aad.account_data_key !== key) return fail("param_invalid", "encrypted value AAD does not bind its owner and key");
       }
       const prior = acceptedPrivateEvents.get(event.event_id);
       if (prior) {
@@ -170,10 +175,12 @@ export function remainingOperationMock(context: Context) {
       const next = revision + 1;
       if (!Number.isSafeInteger(next)) return fail("failed_precondition", "fixture revision exceeds safe range");
       revisions.set(key, next);
-      const outcome = deletion ? { account_data_key: key, revision: next } : { account_data_key: key, revision: next,
-        content: event.payload.encrypted_payload ?? event.payload.body, updated_at: event.payload.updated_at ?? event.created_at };
+      const updatedAt = event.payload.updated_at ?? event.created_at;
+      const outcome = { event_kind: event.kind, accepted_event_id: event.event_id, revision: next, updated_at: updatedAt };
       acceptedPrivateEvents.set(event.event_id, { bytes: canonical(event), outcome });
-      if (deletion) entries.delete(key); else entries.set(key, outcome);
+      if (deletion) entries.delete(key); else entries.set(key, {
+        account_data_key: key, revision: next, content: event.payload.encrypted_payload ?? event.payload.body, updated_at: updatedAt,
+      });
       context.onAccountDataAccepted?.(event);
       return respond(outcome);
     }
@@ -246,9 +253,9 @@ export function remainingOperationMock(context: Context) {
       if (realmId && !knownRealm(realmId)) return fail("not_found", "Realm not found");
       return respond({ markers: [...markers.values()].filter(item => !realmId || item.realm_id === realmId) });
     }
-    if (operation === "ak.self.read_cursor.command.advance.v1") {
-      const request = body(); context.validate("schemas/read-cursor-operations.schema.json#/$defs/read_cursor_advance_request_body", request);
-      const event = request.advance_event.event; verify(event); const cursor = event.payload;
+    if (operation === PRIVATE_SUBMIT && body()?.event?.kind === "ak.read_cursor.advance") {
+      const request = body(); context.validate(PRIVATE_REQUEST, request);
+      const event = request.event; verify(event); const cursor = event.payload;
       if (canonical(event.actor_id) !== canonical(context.actor) || canonical(cursor.actor_id) !== canonical(context.actor)
           || cursor.device_id !== context.deviceId || event.realm_id !== cursor.realm_id) return fail("param_invalid", "read cursor owner or scope mismatch");
       if (canonical(event.scope_ref) !== canonical({ kind: "realm", realm_id: cursor.realm_id })) return fail("param_invalid", "read cursor envelope scope mismatch");
@@ -275,8 +282,10 @@ export function remainingOperationMock(context: Context) {
       }
       const winner = wins ? { realm_id: cursor.realm_id, actor_id: cursor.actor_id, device_id: cursor.device_id,
         read_scope: cursor.read_scope, position: cursor.position, updated_at: event.created_at } : current;
-      markers.set(key, winner); acceptedPrivateEvents.set(event.event_id, { bytes: canonical(event), outcome: winner });
-      return respond(winner);
+      const outcome = { event_kind: event.kind, accepted_event_id: event.event_id, marker: winner };
+      if (wins) markers.set(key, winner);
+      acceptedPrivateEvents.set(event.event_id, { bytes: canonical(event), outcome });
+      return respond(outcome);
     }
 
     const agentMatch = url.pathname.match(/^\/_arkret\/self\/agents\/([^/]+)\/participation$/);

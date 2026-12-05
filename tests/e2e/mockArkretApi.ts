@@ -819,9 +819,13 @@ export function validateMockResponseForOperation(
       if (accepted === 0 || (response.schema_combination === "oneOf" && accepted !== 1)) throw new Error(`mock response violates declared error alternatives for ${operation.operation_id}`);
     }
     const problem = value as Record<string, unknown>;
-    const accountRevision = operation.operation_id.startsWith("ak.self.account_data.resource.")
-      && ["https://arkret.org/problems/cas_conflict", "https://arkret.org/problems/not_found"].includes(String(problem?.type));
     const revisionMembers = ["account_data_key", "current_revision", "current_entry"];
+    const accountReadMiss = operation.operation_id === "ak.self.account_data.resource.get.v1"
+      && problem?.type === "https://arkret.org/problems/not_found";
+    const privateCasConflict = response?.schema_ref === "schemas/account-data-operations.schema.json#/$defs/actor_private_submit_conflict_problem"
+      && problem?.type === "https://arkret.org/problems/cas_conflict"
+      && revisionMembers.some(key => Object.hasOwn(problem, key));
+    const accountRevision = accountReadMiss || privateCasConflict;
     if (accountRevision) {
       const extensions = Object.fromEntries(revisionMembers.filter(key => Object.hasOwn(problem, key)).map(key => [key, problem[key]]));
       validateMockSchema("schemas/account-data-operations.schema.json#/$defs/account_data_revision_problem_extensions", extensions);
@@ -4218,11 +4222,6 @@ function staticMockResponseFixtures(
       operation_id: "ak.root.identity.read.resolve.v1",
       status: 200,
       value: identityResolveResponseBody(CURRENT_STATION_DID, serverDidDocument),
-    },
-    {
-      operation_id: "ak.self.account.read.describe.v1",
-      status: 200,
-      value: principalServiceDescribe(),
     },
   ];
 }

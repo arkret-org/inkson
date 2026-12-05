@@ -34,16 +34,16 @@ test("Conversation notification choices keep a fixed trigger width after accepta
 test("Chat receipt settings inherit Realm preferences and reset only the current chat", async ({ page }, info) => {
   test.setTimeout(300_000);
   const preferenceWrites: any[] = [];
-  const preferencePath = "/_arkret/self/account-data/ak.read_receipt.preferences";
+  const preferencePath = "/_arkret/self/actor-private-events";
   page.on("request", request => {
-    if (request.method() !== "PUT" || decodeURIComponent(new URL(request.url()).pathname) !== preferencePath) return;
-    const event = submittedEvent(request.postDataJSON().set_event);
+    if (request.method() !== "POST" || decodeURIComponent(new URL(request.url()).pathname) !== preferencePath) return;
+    const event = submittedEvent(request.postDataJSON());
     if (event?.kind === "ak.account_data.set" && event.payload?.key === "ak.read_receipt.preferences") preferenceWrites.push(event);
   });
   const save = async (action: () => Promise<unknown>) => {
-    const committed = page.waitForResponse(response => response.request().method() === "PUT"
+    const committed = page.waitForResponse(response => response.request().method() === "POST"
       && decodeURIComponent(new URL(response.url()).pathname) === preferencePath
-      && submittedEvent(response.request().postDataJSON().set_event)?.kind === "ak.account_data.set", { timeout: 25_000 });
+      && submittedEvent(response.request().postDataJSON())?.payload?.key === "ak.read_receipt.preferences", { timeout: 25_000 });
     await action();
     expect((await committed).status()).toBe(200);
   };

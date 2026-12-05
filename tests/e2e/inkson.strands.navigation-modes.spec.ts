@@ -7,7 +7,12 @@ registerStrandsBeforeEach();
 const group = (page: Page) => page.locator('.sidebar-realm-group').filter({ has: page.getByText('Arkret Demo Realm', { exact:true }) });
 const seededChats = ['Operations', 'Planning', 'Team discussion'];
 const cardTitles = ['Legal review for public beta', 'Onboarding copy', 'Security sign-off', 'Secondary board card', 'Card discussion stays on its Card'];
-const privatePath = '/_arkret/self/account-data/ak.client.ui_state';
+const privatePath = '/_arkret/self/actor-private-events';
+function isUiStateWrite(request: import('@playwright/test').Request) {
+  if (request.method() !== 'POST' || new URL(request.url()).pathname !== privatePath) return false;
+  const event = submittedEvent(request.postDataJSON());
+  return event?.kind === 'ak.account_data.set' && event.payload?.key === 'ak.client.ui_state';
+}
 async function privateNavigationCache(page: Page) {
   return page.evaluate(async () => {
     if(!(await indexedDB.databases()).some(database=>database.name==='inkson.secret.inkson')) return [];
@@ -52,8 +57,7 @@ test('Reset a personal Board order restores Realm defaults after its private rec
   await expect(rows).toHaveCount(2);
   const baseline = await rows.locator('.board-management-name').allTextContents();
   const write = async (action:()=>Promise<unknown>) => {
-    const response = page.waitForResponse(response => response.request().method()==='PUT'
-      && decodeURIComponent(new URL(response.url()).pathname)===privatePath,{timeout:30_000});
+    const response = page.waitForResponse(response => isUiStateWrite(response.request()),{timeout:30_000});
     await action(); expect((await response).status()).toBe(200);
   };
   await write(()=>dragLastBeforeFirst(page,rows,'board-order-grip'));
@@ -114,8 +118,7 @@ test('Realm Chat defaults use exact Strand CAS while personal order wins through
   const baseline=await names.allTextContents();
   const personal=[baseline[2],baseline[0],baseline[1]];
   const privateWrite=(action:()=>Promise<unknown>)=>{
-    const receipt=page.waitForResponse(response=>response.request().method()==='PUT'
-      && decodeURIComponent(new URL(response.url()).pathname)===privatePath);
+    const receipt=page.waitForResponse(response=>isUiStateWrite(response.request()));
     return action().then(async()=>expect((await receipt).status()).toBe(200));
   };
   await privateWrite(()=>dragLastBeforeFirst(page,rows,'realm-order-grip'));
@@ -230,8 +233,7 @@ test('The Station can reject a locally previewed Chat order change', async ({ pa
   await expect.poll(() => rows.allTextContents()).toEqual(order);
   await byClass(page, "navigation-order-personal").click();
   await expect(grips).toHaveCount(3);
-  const receipt = page.waitForResponse(response => response.request().method() === "PUT"
-    && decodeURIComponent(new URL(response.url()).pathname) === privatePath);
+  const receipt = page.waitForResponse(response => isUiStateWrite(response.request()));
   await dragLastBeforeFirst(page, rows, "realm-order-grip");
   expect((await receipt).status()).toBe(200);
 });
@@ -360,15 +362,14 @@ test('Personal Board and Chat orders use encrypted own-Station data and override
   const sharedEvents: any[] = [];
   page.on('request', request => {
     const path = decodeURIComponent(new URL(request.url()).pathname);
-    if (request.method() === 'PUT' && path === privatePath) {
-      privateEvents.push(submittedEvent(request.postDataJSON().set_event));
+    if (isUiStateWrite(request)) {
+      privateEvents.push(submittedEvent(request.postDataJSON()));
       privateOrigins.push(new URL(request.url()).origin);
     }
     if (request.method() === 'POST' && path === '/_arkret/self/events') sharedEvents.push(submittedEvent(request.postDataJSON()));
   });
   const privateWrite = (action: () => Promise<unknown>) => {
-    const response = page.waitForResponse(response => response.request().method() === 'PUT'
-      && decodeURIComponent(new URL(response.url()).pathname) === privatePath);
+    const response = page.waitForResponse(response => isUiStateWrite(response.request()));
     return action().then(async () => { expect((await response).status()).toBe(200); });
   };
   await gotoAndDismissRecovery(page, `/realms/${DEMO_REALM}/settings/boards`);

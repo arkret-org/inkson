@@ -170,24 +170,12 @@ pub(super) fn build(value: Value) -> Result<Value> {
             arkret_sdk::DigestSuite::Sha256,
         ),
     )?;
-    let submission = EventAdmissionSubmission::new(event.into_event());
+    let event = event.into_event();
     match action.as_str() {
-        "account_data_replace" => Ok(serde_json::to_value(
-            arkret_models_identity::account::AccountDataReplaceRequestBody {
-                set_event: submission,
-            },
+        "account_data_replace" | "account_data_delete" | "read_cursor" => Ok(serde_json::to_value(
+            arkret_wire::ActorPrivateEventSubmitRequestBody::new(event),
         )?),
-        "account_data_delete" => Ok(serde_json::to_value(
-            arkret_models_identity::account::AccountDataDeleteRequestBody {
-                set_event: submission,
-            },
-        )?),
-        "read_cursor" => Ok(serde_json::to_value(
-            arkret_models_collaboration::objects::read_receipts::ReadCursorAdvanceRequestBody {
-                advance_event: submission,
-            },
-        )?),
-        "pause" | "resume" | "deactivate" => Ok(serde_json::to_value(submission)?),
+        "pause" | "resume" | "deactivate" => Ok(serde_json::to_value(EventAdmissionSubmission::new(event))?),
         _ => unreachable!("action selected above"),
     }
 }
