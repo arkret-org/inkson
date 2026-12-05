@@ -68,28 +68,21 @@ pub(super) fn invitation(
     let check_context = context.clone();
     let check_realm = realm.clone();
     let checks = crate::presentation::widgets::resource(scope, move || {
-        let base = check_context.base_url.get();
-        let token = check_context.token.get();
+        let account = check_context.active_account.get();
+        let store = check_context.state_store.clone();
         let realm = check_realm.clone();
-        let actor = check_context
-            .principal_id
-            .get()
-            .map(|value| value.to_string())
-            .unwrap_or_default();
-        let _ = check_context.session_generation.get();
+        check_context.session_generation.get();
+        check_context.state_revision.get();
         async move {
-            if token.trim().is_empty() || actor.is_empty() {
-                return Err("active session is missing".into());
-            }
-            with_authed_api(&base, token, |api| async move {
-                {
-                    let checks = fetch_realm_member_capabilities(&api, &actor, &realm).await;
-                    let load = aggregate_realm_member_permissions(&checks);
-                    Ok((load.capabilities, load.all_checks_failed))
-                }
-            })
-            .await
-            .map_err(|error| error.display())
+            let account = account.ok_or_else(|| "active session is missing".to_owned())?;
+            let actor = arkret_sdk::ActorId::account(account.authority);
+            let target = arkret_sdk::RealmId::new(realm)
+                .map(arkret_sdk::WireResourceSelector::realm)
+                .map_err(|error| error.to_string())?;
+            let checks =
+                store.read(|store| local_realm_member_capabilities(store, &actor, &target));
+            let load = aggregate_realm_member_permissions(&checks);
+            Ok((load.capabilities, load.all_checks_failed))
         }
     });
     let permissions = controller.permissions;
@@ -98,7 +91,7 @@ pub(super) fn invitation(
         Some(Ok((capabilities, all_checks_failed))) => {
             if all_checks_failed {
                 status.revise(|value| {
-                    *value = "member action permission check failed; write controls hidden".into();
+                    *value = "member action permissions are unknown in local state".into();
                 });
             }
             permissions.revise(|value| {

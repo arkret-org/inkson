@@ -332,63 +332,31 @@ pub(super) struct SidebarRowRealmPerms {
 }
 
 fn refresh_sidebar_row_perms(
-    scope: &glory::Scope,
-    context: std::rc::Rc<crate::presentation::InksonContext>,
-    realm_id: String,
+    context: &crate::presentation::InksonContext,
+    realm_id: &str,
     perms_cache: glory::Cage<BTreeMap<String, SidebarRowRealmPerms>>,
-    request: glory::Cage<u64>,
 ) {
-    request.revise(|serial| *serial = serial.wrapping_add(1));
-    let serial = request.get_untracked();
-    perms_cache.revise(|cache| cache.remove(&realm_id));
-    let actor = super::principal_id_owned(context.principal_id.get());
-    let token = context.token.get();
-    if token.trim().is_empty() || actor.trim().is_empty() || realm_id.trim().is_empty() {
-        return;
-    }
-    let Ok(api) =
-        crate::transport::auth::authed_api_with_sync(&context.base_url.get(), token, None)
-    else {
+    perms_cache.revise(|cache| cache.remove(realm_id));
+    let Some(account) = context.active_account.get() else {
         return;
     };
-    let Ok(http) = api.sdk_http_client() else {
+    let Ok(realm) = arkret_wire::RealmId::new(realm_id) else {
         return;
     };
-    let generation = context.session_generation.get_untracked();
-    let account = context.active_account.get_untracked();
-    let owner = scope.downgrade();
-    if let Err(error) = scope.spawn(async move {
-        let allowed = |action: &'static str| {
-            let check = crate::transport::realm_read::authz_check(&http, &actor, action, &realm_id);
-            async move {
-                check
-                    .await
-                    .as_ref()
-                    .is_ok_and(crate::transport::realm_read::authz_allowed)
-            }
+    let actor = arkret_wire::ActorId::account(account.authority);
+    let target = arkret_wire::WireResourceSelector::realm(realm);
+    let perms = context.state_store.read(|store| {
+        let known_allowed = |action| {
+            store
+                .local_authorization_preview(&actor, action, &target)
+                .is_some()
         };
-        let (can_add_member, can_manage_applets) = futures_util::future::join(
-            allowed(CapabilityActionId::INVITE_CREATE),
-            allowed(CapabilityActionId::REALM_ADMIN),
-        )
-        .await;
-        if owner.upgrade().is_some()
-            && request.get_untracked() == serial
-            && context.session_matches(generation, &account)
-        {
-            perms_cache.revise(|cache| {
-                cache.insert(
-                    realm_id,
-                    SidebarRowRealmPerms {
-                        can_add_member,
-                        can_manage_applets,
-                    },
-                )
-            });
+        SidebarRowRealmPerms {
+            can_add_member: known_allowed(CapabilityActionId::INVITE_CREATE),
+            can_manage_applets: known_allowed(CapabilityActionId::REALM_ADMIN),
         }
-    }) {
-        scope.report_error(error);
-    }
+    });
+    perms_cache.revise(|cache| cache.insert(realm_id.to_owned(), perms));
 }
 
 pub(super) fn delete_sidebar_contact(
@@ -989,7 +957,6 @@ fn open_sidebar_realm(context: &InksonContext, realm_id: String) {
 }
 
 fn realm_rows(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> View {
-    let permission_request = scope.cage(0_u64);
     let source = scope.bond({
         let context = context.clone();
         let ui = ui.clone();
@@ -1197,14 +1164,8 @@ fn realm_rows(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> 
                     return;
                 }
                 selected.revise(|value| *value = Some(key.clone()));
-                if let Some(scope) = weak.upgrade() {
-                    refresh_sidebar_row_perms(
-                        &scope,
-                        show_context.clone(),
-                        realm.clone(),
-                        show_ui.row_perms,
-                        permission_request,
-                    );
+                if weak.upgrade().is_some() {
+                    refresh_sidebar_row_perms(&show_context, &realm, show_ui.row_perms);
                 }
             });
             let menu_context = context.clone();

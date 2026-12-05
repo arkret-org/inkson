@@ -5,7 +5,7 @@ import {
   CURRENT_STATION_ID, CURRENT_ACCOUNT_ID, CURRENT_ACCOUNT_ACTOR_ID,
   CURRENT_ASSISTANT_ACCOUNT_ID, BOB_ACCOUNT_ID, BOB_HELPER_ACCOUNT_ID,
   DIRECT_BOB_HELPER_REALM, DIRECT_BOB_HELPER_STRAND, DEMO_REALM, INVITED_REALM,
-  DEMO_PARENT_MEMBERSHIP_REVISION, validateMockSchema, buildMockProblem,
+  DEMO_PARENT_MEMBERSHIP_REVISION, validateMockSchema,
 } from "./mockArkretApi";
 import {
   registerStrandsBeforeEach,
@@ -191,24 +191,6 @@ test("Realm menu invites directly over the current Board or Chat without losing 
   await expect(page.locator(".kanban-board-grid:visible")).toBeVisible();
   await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "Invite member", exact: true })).toHaveCount(0);
-  await expect(page).toHaveURL(boardURL);
-
-  // Cached menu access cannot authorize a write if the fresh check fails.
-  await row.hover();
-  await row.getByRole("button", { name: "Realm actions", exact: true }).click();
-  const inviteAction = page.locator(".realm-row-actions-panel:visible").getByRole("button", { name: "Invite member", exact: true });
-  await expect(inviteAction).toBeVisible();
-  const permissionURL = "**/_arkret/self/authz/check";
-  await page.route(permissionURL, route => route.fulfill({ status: 503, contentType: "application/problem+json",
-    body: JSON.stringify(buildMockProblem("service_unavailable", "permission probe unavailable")),
-  }));
-  await inviteAction.click();
-  const unavailableDialog = page.getByRole("dialog", { name: "Invite member", exact: true });
-  await expect(unavailableDialog.getByText(/member action permission check failed/)).toBeVisible();
-  await inputByClass(unavailableDialog, "invite-target-input").fill("permission probe must not allow this write");
-  await expect(unavailableDialog.locator(".send-invite-button")).toBeDisabled();
-  await unavailableDialog.getByRole("button", { name: "Cancel", exact: true }).click();
-  await page.unroute(permissionURL);
   await expect(page).toHaveURL(boardURL);
 
   await selectRealmChat(page, "Team discussion");

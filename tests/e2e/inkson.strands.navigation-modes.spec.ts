@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { mockArkretApi } from './mockArkretApi';
+import { buildMockProblem, mockArkretApi } from './mockArkretApi';
 import { addSessionGrantInjection, byClass, DEMO_REALM, gotoAndDismissRecovery, observedAccountSubscribeDeliveries,
   openKanban, registerStrandsBeforeEach, selectRealmChat, submittedEvent } from './strandsHarness';
 
@@ -205,33 +205,35 @@ test('Realm Chat defaults use exact Strand CAS while personal order wins through
   expect((await page.pageErrors()).map(error=>error.message)).toEqual([]);
 });
 
-test('Chat shared order is read-only without Strand permission while personal ordering stays available',async({page})=>{
+test('The Station can reject a locally previewed Chat order change', async ({ page }) => {
   await openKanban(page);
-  let deniedChecks=0;
-  let sharedWrites=0;
-  page.on('request',request=>{
-    if(request.method()==='POST' && new URL(request.url()).pathname==='/_arkret/self/events'
-      && submittedEvent(request.postDataJSON())?.payload.patch?.chat_rank) sharedWrites++;
-  });
-  await page.route('**/_arkret/self/authz/check',async route=>{
-    if(route.request().postData()?.includes('ak.strand.update')) {
-      deniedChecks++;
-      await route.fulfill({contentType:'application/json',body:JSON.stringify({decision:'hard_deny',reason_code:'capability_denied',matched_grants:[],applied_constraints:[],policy_evaluations:[],missing_proofs:[],obligations:[]})});
+  await gotoAndDismissRecovery(page, "/realms/" + DEMO_REALM + "/settings/chats");
+  const rows = page.locator(".realm-chat-management .realm-order-row");
+  await expect(rows).toHaveCount(3);
+  await byClass(page, "navigation-order-default").click();
+  const grips = page.locator(".realm-chat-management .realm-order-grip:visible");
+  await expect(grips).toHaveCount(3);
+  const order = await rows.allTextContents();
+  await page.route("**/_arkret/self/events", async route => {
+    if (submittedEvent(route.request().postDataJSON())?.payload.patch?.chat_rank) {
+      await route.fulfill({
+        status: 403,
+        contentType: "application/problem+json",
+        json: buildMockProblem("capability_denied", "governing Station denied the shared order change"),
+      });
     } else await route.fallback();
   });
-  await gotoAndDismissRecovery(page,`/realms/${DEMO_REALM}/settings/chats`);
-  const rows=page.locator('.realm-chat-management .realm-order-row');
-  await expect(rows).toHaveCount(3);
-  await byClass(page,'navigation-order-default').click();
-  await expect.poll(()=>deniedChecks).toBeGreaterThan(0);
-  await expect(page.locator('.realm-chat-management .realm-order-grip:visible')).toHaveCount(0);
-  await byClass(page,'navigation-order-personal').click();
-  await expect(page.locator('.realm-chat-management .realm-order-grip:visible')).toHaveCount(3);
-  const receipt=page.waitForResponse(response=>response.request().method()==='PUT'
-    && decodeURIComponent(new URL(response.url()).pathname)===privatePath);
-  await dragLastBeforeFirst(page,rows,'realm-order-grip');
+  const refused = page.waitForResponse(response =>
+    response.url().endsWith("/_arkret/self/events") && response.status() === 403);
+  await dragLastBeforeFirst(page, rows, "realm-order-grip");
+  await refused;
+  await expect.poll(() => rows.allTextContents()).toEqual(order);
+  await byClass(page, "navigation-order-personal").click();
+  await expect(grips).toHaveCount(3);
+  const receipt = page.waitForResponse(response => response.request().method() === "PUT"
+    && decodeURIComponent(new URL(response.url()).pathname) === privatePath);
+  await dragLastBeforeFirst(page, rows, "realm-order-grip");
   expect((await receipt).status()).toBe(200);
-  expect(sharedWrites).toBe(0);
 });
 
 test('Consecutive Realm Board drags submit the visible Board under the pointer', async ({page},info) => {

@@ -1421,103 +1421,52 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, route_realm: Option<Strin
             revision: scope.cage(0),
             trace_open_for: scope.cage(None),
         };
-        let retry = scope.cage(0u64);
+        let actor = arkret_wire::ActorId::account(account);
+        let Ok(realm_id) = arkret_wire::RealmId::new(realm.clone()) else {
+            return paragraph("muted", context.translated(scope, "applets.pick_realm"));
+        };
+        let target = arkret_wire::WireResourceSelector::realm(realm_id);
         let selection = scope.bond({
             let context = context.clone();
             let realm = realm.clone();
             move || {
-                let _ = context.state_revision.get();
-                let (denied, revisions) = context.state_store.read(|store| {
-                    use arkret_wire::{CurrentSelector, CurrentState};
-                    let revisions = store
-                        .realm_current_view_entries(&realm)
-                        .map(|entries| {
-                            entries
-                                .into_iter()
-                                .filter_map(|entry| {
-                                    let CurrentState::Value {
-                                        selector, revision, ..
-                                    } = entry;
-                                    matches!(
-                                        selector,
-                                        CurrentSelector::RealmAuthorityRoot
-                                            | CurrentSelector::MemberState { .. }
-                                            | CurrentSelector::CapabilityGrant { .. }
-                                            | CurrentSelector::Policy { .. }
-                                            | CurrentSelector::PolicyAction { .. }
-                                    )
-                                    .then_some(revision.commit_id)
-                                })
-                                .collect::<BTreeSet<_>>()
-                        })
-                        .unwrap_or_default();
-                    (store.account_scope_read_denied(&realm), revisions)
-                });
-                (denied, revisions, retry.get())
+                context.state_revision.get();
+                context.state_store.read(|store| {
+                    (
+                        store.account_scope_read_denied(&realm),
+                        store
+                            .local_authorization_preview(
+                                &actor,
+                                arkret_wire::CapabilityActionId::REALM_ADMIN,
+                                &target,
+                            )
+                            .is_some(),
+                    )
+                })
             }
         });
-        crate::presentation::widgets::reactive_distinct(selection, move |scope, (denied, ..)| {
-            state.revision.revise(|v| *v += 1);
-            state.install_preview.revise(|v| *v = None);
-            if denied {
-                return paragraph("muted", context.translated(scope, "applets.admin_required"));
-            }
-            let state = state.clone();
-            let account = account.clone();
-            let permission = scope.cage(None);
-            let base = context.base_url.get_untracked();
-            let token = context.token.get_untracked();
-            let target = realm.clone();
-            let owner = scope.downgrade();
-            if let Err(error) = scope.spawn(async move {
-                let result = with_authed_sdk_client(&base, token, |http| async move {
-                    crate::transport::realm_read::authz_check(
-                        &http,
-                        account.principal_id.as_str(),
-                        arkret_wire::CapabilityActionId::REALM_ADMIN,
-                        &target,
+        crate::presentation::widgets::reactive_distinct(
+            selection,
+            move |scope, (denied, preview_allowed)| {
+                state.revision.revise(|v| *v += 1);
+                state.install_preview.revise(|v| *v = None);
+                if denied {
+                    return paragraph("muted", context.translated(scope, "applets.admin_required"));
+                }
+                let management = management_page(scope, state.clone());
+                if preview_allowed {
+                    management
+                } else {
+                    stack(
+                        "workflow-form",
+                        vec![
+                            paragraph("muted", context.translated(scope, "applets.access_unknown")),
+                            management,
+                        ],
                     )
-                    .await
-                })
-                .await;
-                if owner.upgrade().is_some() {
-                    permission.revise(|value| {
-                        *value = Some(
-                            result
-                                .map(|outcome| {
-                                    crate::transport::realm_read::authz_allowed(&outcome)
-                                })
-                                .ok(),
-                        )
-                    });
                 }
-            }) {
-                scope.report_error(error);
-            }
-            let context = context.clone();
-            reactive(permission, move |scope, allowed| match allowed {
-                Some(Some(true)) => management_page(scope, state.clone()),
-                Some(Some(false)) => {
-                    paragraph("muted", context.translated(scope, "applets.admin_required"))
-                }
-                Some(None) => stack(
-                    "workflow-form",
-                    vec![
-                        paragraph("muted", context.translated(scope, "applets.access_unknown")),
-                        action(
-                            scope,
-                            context.clone(),
-                            "applet-recheck",
-                            "applets.recheck",
-                            "secondary",
-                            true,
-                            move || retry.revise(|v| *v += 1),
-                        ),
-                    ],
-                ),
-                None => paragraph("muted", context.translated(scope, "applets.check_access")),
-            })
-        })
+            },
+        )
     })
 }
 

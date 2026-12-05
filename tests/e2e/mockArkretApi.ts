@@ -3024,28 +3024,6 @@ export async function mockArkretApi(
       return json(route, inksonWire("mock-current-principal", { fixture: DEMO_REALM_FIXTURE, request }));
     }
     if (
-      url.pathname === "/_arkret/self/account/describe" &&
-      route.request().method() === "GET"
-    ) {
-      return json(route, principalServiceDescribe(`${url.origin}/`));
-    }
-
-    if (
-      url.pathname === "/_arkret/self/authz/check" &&
-      route.request().method() === "POST"
-    ) {
-      return json(route, {
-        decision: "allow",
-        reason_code: "frontier_current",
-        matched_grants: [],
-        applied_constraints: [],
-        policy_evaluations: [],
-        missing_proofs: [],
-        obligations: [{ type: "audit", reason_required: false }],
-      });
-    }
-
-    if (
       url.pathname === "/_arkret/self/authz/effective-grants" &&
       route.request().method() === "GET"
     ) {
@@ -3056,13 +3034,6 @@ export async function mockArkretApi(
         state_digest: `sha256:${createHash("sha256").update("[]").digest("hex")}`,
         evaluated_at: "2026-04-28T12:00:00.000Z",
       });
-    }
-
-    if (
-      url.pathname === "/_arkret/self/authz/invites" &&
-      route.request().method() === "GET"
-    ) {
-      return json(route, { invites: [], has_more: false });
     }
 
     if (

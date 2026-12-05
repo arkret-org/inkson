@@ -206,7 +206,7 @@ pub fn missing_v1_station_requirements(description: &ServiceDescribe) -> Vec<&'s
     missing
 }
 
-// `ak.self.account.read.describe.v1` decodes into the SDK's authoritative
+// `ak.server.read.describe.v1` decodes into the SDK's authoritative
 // `arkret_sdk::ServiceDescribe`; the former inkson-local describe mirror was
 // removed in favor of the wire type.
 /// App runtime state derived from one validated canonical account-subscribe
@@ -1074,12 +1074,6 @@ pub use arkret_models_collaboration::device_messages::{
 /// DID) remains the ONLY authoritative field — the `*_at_time` fields
 /// are compose-time audit metadata only.
 pub use arkret_models_collaboration::events_payloads::mention::Mention;
-pub use arkret_models_collaboration::governance::authorization::AuthorizationCheckResponseBody;
-/// `ak.self.authz.invites` decodes into the SDK's authoritative
-/// `AuthorizationInvitePage` (`invites: Vec<Invite>`, `next_cursor`, `has_more`); the
-/// former inkson-local `InvitesView` mirror was removed in favor of the wire
-/// type.
-pub use arkret_models_collaboration::governance::authorization::AuthorizationInvitePage;
 /// `ak.self.authz.grants.read.effective.v1` response. Each SDK row atomically
 /// binds an effective grant to the exact current-state revision that may be
 /// copied into a subject-signed relinquish; the list digest is never a CAS
@@ -1088,9 +1082,7 @@ pub use arkret_models_collaboration::governance::authorization::{
     EffectiveCapabilityGrantView, EffectiveGrantSnapshot,
 };
 pub use arkret_models_collaboration::objects::blob::BlobUploadResponseBody;
-pub use arkret_models_crypto::{
-    KeysQueryResponseBody,
-};
+pub use arkret_models_crypto::KeysQueryResponseBody;
 pub use arkret_models_integration::AcknowledgementResponseBody;
 pub use arkret_models_integration::models_push::PushRegisterDeviceResponseBody;
 

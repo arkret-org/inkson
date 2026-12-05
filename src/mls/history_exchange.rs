@@ -361,14 +361,16 @@ pub(crate) async fn reconcile(
                 if request.current_list_space_ids.is_none() && full.event.actor_id == actor {
                     continue;
                 }
-                // This registered preview schedules work only. Atomic native
-                // grant admission independently decides disclosure authority.
-                let preview = source.http_client()?.authz_check(&arkret_models_collaboration::governance::authorization::AuthorizationCheckRequestBody {
-                    actor_id: actor.clone(), action: EventKind::MlsHistoryGrant.as_str().into(),
-                    resource: Some(arkret_sdk::WireResourceSelector::realm(realm.clone())), context: None,
-                }).await?;
+                let target = arkret_sdk::WireResourceSelector::realm(realm.clone());
+                let preview = crate::current_projection::local_authorization_preview(
+                    &snapshot.value()?.current_state_entries,
+                    &actor,
+                    EventKind::MlsHistoryGrant.as_str(),
+                    &target,
+                    crate::clock::now_utc(),
+                );
                 source.check_session()?;
-                if preview.decision != arkret_sdk::AuthorizationDecision::Allow {
+                if preview.is_none() {
                     continue;
                 }
                 if request

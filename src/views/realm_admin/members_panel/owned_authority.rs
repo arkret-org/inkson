@@ -150,41 +150,10 @@ struct AuthorityView {
     management_rules: Vec<String>,
 }
 
-fn decision_label(outcome: &arkret_sdk::AuthorizationCheckResponseBody) -> &'static str {
-    if matches!(
-        outcome.freshness_state,
-        Some(arkret_sdk::FreshnessState::Stale | arkret_sdk::FreshnessState::Unknown)
-    ) || matches!(
-        outcome.authority_status,
-        Some(
-            arkret_sdk::AuthorityStatus::Lagging
-                | arkret_sdk::AuthorityStatus::Unreachable
-                | arkret_sdk::AuthorityStatus::Unknown
-        )
-    ) {
-        return "当前证据未确认（不代表允许）";
-    }
-    let current_precheck = outcome.freshness_state == Some(arkret_sdk::FreshnessState::Fresh)
-        && outcome.authority_status == Some(arkret_sdk::AuthorityStatus::Fresh)
-        && outcome.policy_evaluations.iter().any(|row| {
-            row.get("reason_detail").and_then(Value::as_str)
-                == Some("owned_agent_current_capability_and_management")
-        });
-    if current_precheck {
-        return match outcome.decision {
-            arkret_sdk::AuthorizationDecision::Allow => "当前权限/管理预检允许（运行时仍需验收）",
-            arkret_sdk::AuthorizationDecision::SoftDeny
-            | arkret_sdk::AuthorizationDecision::HardDeny => "当前权限/管理预检拒绝",
-            arkret_sdk::AuthorizationDecision::Quarantine => "当前权限/管理预检隔离",
-            arkret_sdk::AuthorizationDecision::RequireReview => "当前权限/管理预检需批准",
-        };
-    }
-    match outcome.decision {
-        arkret_sdk::AuthorizationDecision::Allow => "基础权限允许；完整动态判定未确认",
-        arkret_sdk::AuthorizationDecision::SoftDeny
-        | arkret_sdk::AuthorizationDecision::HardDeny => "基础权限拒绝；完整动态判定未确认",
-        arkret_sdk::AuthorizationDecision::Quarantine => "基础权限隔离；完整动态判定未确认",
-        arkret_sdk::AuthorizationDecision::RequireReview => "基础权限需批准；完整动态判定未确认",
+fn decision_label(matched: &Option<Vec<arkret_wire::GrantId>>) -> &'static str {
+    match matched {
+        Some(_) => "本地授权预判允许",
+        None => "本地授权预判未知",
     }
 }
 
@@ -670,23 +639,16 @@ async fn load(
         let mut decisions = Vec::new();
         for action in &row.value.actions {
             for resource in &row.value.resources {
-                let result = crate::transport::realm_read::authz_check_request(http,
-                    &arkret_models_collaboration::governance::authorization::AuthorizationCheckRequestBody {
-                        actor_id: arkret_sdk::ActorId::account(agent.clone()), action: action.clone(),
-                        resource: Some(resource.clone()), context: None,
-                    }).await;
-                let outcome = match result {
-                    Ok(outcome) => outcome,
-                    Err(error) => {
-                        decisions.push(format!("{}：当前有效性未确认：{}", action, error));
-                        continue;
-                    }
-                };
-                let used = row.value.status == arkret_sdk::CapabilityGrantStatus::Active
-                    && outcome.matched_grants.iter().any(|matched| {
-                        matched.get("grant_id").and_then(Value::as_str)
-                            == Some(row.value.id.as_str())
-                    });
+                let outcome = crate::current_projection::local_authorization_preview(
+                    &before.value()?.current_state_entries,
+                    &arkret_sdk::ActorId::account(agent.clone()),
+                    action,
+                    resource,
+                    crate::clock::now_utc(),
+                );
+                let used = outcome
+                    .as_ref()
+                    .is_some_and(|matched| matched.contains(&row.value.id));
                 decisions.push(format!(
                     "{}：{}；此记录{}",
                     action,
@@ -1313,29 +1275,44 @@ fn scope_preview(
         let context = load_context.clone();
         let realm = realm.clone();
         let agent = agent.clone();
-        let base = context.base_url.get();
-        let token = context.token.get();
-        let _ = context.session_generation.get();
+        context.session_generation.get();
+        context.state_revision.get();
+        let account = context.active_account.get();
+        let store = context.state_store.clone();
         async move {
             if strand.is_empty() || actions.is_empty() {
                 return Ok(String::new());
             }
-            crate::transport::auth::with_authed_sdk_client(&base,token,|http|async move{
-    let controller=context.active_account.get().ok_or_else(||anyhow::anyhow!("Account session is unavailable"))?.authority;
-    let agent=arkret_sdk::AccountId::new(arkret_sdk::DidCoreId::new(agent)?,controller.station_id.clone());
-    let scope=arkret_sdk::WireResourceSelector::strand(arkret_sdk::RealmId::new(realm)?,arkret_sdk::StrandId::new(strand)?);
-    let mut messages=Vec::new();
-    for action in actions{
-     let request=|account|arkret_models_collaboration::governance::authorization::AuthorizationCheckRequestBody{
-      actor_id:arkret_sdk::ActorId::account(account),action:action.clone(),resource:Some(scope.clone()),context:None,
-     };
-     let owner=crate::transport::realm_read::authz_check_request(&http,&request(controller.clone())).await?;
-     let agent=crate::transport::realm_read::authz_check_request(&http,&request(agent.clone())).await;
-     let target=match agent{Ok(outcome)=>decision_label(&outcome).to_owned(),Err(error)=>format!("当前有效性未确认：{error}")};
-     messages.push(format!("{}：主人{}；Agent{}",action,decision_label(&owner),target));
-    }
-    session_matches(&context,&controller)?;Ok(messages.join("；"))
-   }).await.map_err(|error|error.display())
+            let controller = account
+                .ok_or_else(|| "Account session is unavailable".to_owned())?
+                .authority;
+            let agent = arkret_sdk::AccountId::new(
+                arkret_sdk::DidCoreId::new(agent).map_err(|error| error.to_string())?,
+                controller.station_id.clone(),
+            );
+            let target = arkret_sdk::WireResourceSelector::strand(
+                arkret_sdk::RealmId::new(realm).map_err(|error| error.to_string())?,
+                arkret_sdk::StrandId::new(strand).map_err(|error| error.to_string())?,
+            );
+            let controller = arkret_sdk::ActorId::account(controller);
+            let agent = arkret_sdk::ActorId::account(agent);
+            Ok(store.read(|store| {
+                actions
+                    .into_iter()
+                    .map(|action| {
+                        let controller =
+                            store.local_authorization_preview(&controller, &action, &target);
+                        let agent = store.local_authorization_preview(&agent, &action, &target);
+                        format!(
+                            "{}：主人{}；Agent{}",
+                            action,
+                            decision_label(&controller),
+                            decision_label(&agent)
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("；")
+            }))
         }
     });
     crate::presentation::widgets::resource_content(

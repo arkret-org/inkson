@@ -28,45 +28,23 @@ fn invite_delivery_summary(outcome: &arkret_sdk::InviteDeliveryResponseBody) -> 
     }
 }
 
-pub(super) async fn fetch_realm_member_capability(
-    api: &crate::transport::TransportClient,
-    actor: &str,
-    action: &str,
-    realm: &str,
-) -> anyhow::Result<bool> {
-    crate::transport::realm_read::authz_check(&api.sdk_http_client()?, actor, action, realm)
-        .await
-        .map(|outcome| crate::transport::realm_read::authz_allowed(&outcome))
-}
-
-pub(super) async fn fetch_realm_member_capabilities(
-    api: &crate::transport::TransportClient,
-    actor: &str,
-    realm: &str,
+pub(super) fn local_realm_member_capabilities(
+    store: &crate::state::LocalStateStore,
+    actor: &arkret_sdk::ActorId,
+    target: &arkret_sdk::WireResourceSelector,
 ) -> RealmMemberPermissionChecks {
-    // Keep these awaits sequential and in registry order. Each request has an
-    // independent fail-closed result so one unavailable action does not hide
-    // the remaining controls' decisions.
-    let [
-        invite_action,
-        cancel_invite_action,
-        revoke_invite_action,
-        remove_action,
-    ] = MEMBER_PERMISSION_ACTIONS;
-    let invite = fetch_realm_member_capability(api, actor, invite_action, realm).await;
-    let cancel_invite =
-        fetch_realm_member_capability(api, actor, cancel_invite_action, realm).await;
-    let revoke_invite =
-        fetch_realm_member_capability(api, actor, revoke_invite_action, realm).await;
-    // Member removal has no standalone capability action in v1; Realm
-    // management authority is the registered fail-closed probe.
-    let remove = fetch_realm_member_capability(api, actor, remove_action, realm).await;
-
+    let preview = |action| {
+        store
+            .local_authorization_preview(actor, action, target)
+            .map(|_| true)
+            .ok_or_else(|| anyhow::anyhow!("local authorization is unknown"))
+    };
+    let [invite, cancel_invite, revoke_invite, remove] = MEMBER_PERMISSION_ACTIONS;
     RealmMemberPermissionChecks {
-        invite,
-        cancel_invite,
-        revoke_invite,
-        remove,
+        invite: preview(invite),
+        cancel_invite: preview(cancel_invite),
+        revoke_invite: preview(revoke_invite),
+        remove: preview(remove),
     }
 }
 

@@ -1,16 +1,10 @@
 import { expect, test } from '@playwright/test';
-import { buildMockProblem } from './mockArkretApi';
 import { openKanban, registerStrandsBeforeEach } from './strandsHarness';
 
 registerStrandsBeforeEach();
 
 test('Realm Settings navigation stays available without a successful write permission check', async ({ page }) => {
   await openKanban(page);
-  await page.route('**/_arkret/self/authz/check', route => route.fulfill({
-    status: 503,
-    contentType: 'application/problem+json',
-    body: JSON.stringify(buildMockProblem('service_unavailable', 'permission probe unavailable')),
-  }));
   const row = page.locator('.realm-action-row').filter({ hasText: 'Arkret Demo Realm' }).first();
   await row.hover();
   await row.getByRole('button', { name: 'Realm actions', exact: true }).click();

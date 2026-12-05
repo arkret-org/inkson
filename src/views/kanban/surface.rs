@@ -133,35 +133,31 @@ pub(super) fn board_management(scope: &Scope, board: Board, complete: glory::Bon
     let shared_order = scope.cage(false);
     let permission_board = board.clone();
     let permissions = crate::presentation::widgets::resource(scope, move || {
-        let base = permission_board.app.base_url.get();
-        let token = permission_board.app.token.get();
         permission_board.app.session_generation.get();
+        permission_board.app.state_revision.get();
+        let account = permission_board.app.active_account.get();
+        let store = permission_board.app.state_store.clone();
         let realm = permission_board.local_realm.clone();
-        let actor = permission_board.principal.to_string();
         let options = c.board_space_options.get();
         async move {
-            crate::transport::auth::with_authed_sdk_client(&base, token, |http| async move {
-                let mut allowed = std::collections::BTreeSet::new();
-                let realm = arkret_sdk::RealmId::new(realm)?;
-                for option in options {
-                    let decision = crate::transport::realm_read::authz_check_resource(
-                        &http,
-                        &actor,
-                        "ak.space.update",
-                        Some(arkret_sdk::WireResourceSelector::space(
+            let account =
+                account.ok_or_else(|| "Sign in before changing Realm defaults".to_owned())?;
+            let actor = arkret_sdk::ActorId::account(account.authority);
+            let realm = arkret_sdk::RealmId::new(realm).map_err(|error| error.to_string())?;
+            Ok(store.read(|store| {
+                options
+                    .into_iter()
+                    .filter_map(|option| {
+                        let target = arkret_sdk::WireResourceSelector::space(
                             realm.clone(),
                             option.id.clone(),
-                        )),
-                    )
-                    .await?;
-                    if crate::transport::realm_read::authz_allowed(&decision) {
-                        allowed.insert(option.id);
-                    }
-                }
-                Ok(allowed)
-            })
-            .await
-            .map_err(|error| error.display())
+                        );
+                        store
+                            .local_authorization_preview(&actor, "ak.space.update", &target)
+                            .map(|_| option.id)
+                    })
+                    .collect::<std::collections::BTreeSet<_>>()
+            }))
         }
     });
     let order_app = board.app.clone();

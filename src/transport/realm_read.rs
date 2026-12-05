@@ -1,8 +1,7 @@
 //! Typed Realm read transport.
 //!
-//! These are the pure-passthrough realm read operations (authz checks,
-//! effective grants, strand projections, and realm-organization
-//! relationships) that used to live as thin inherent methods
+//! These are the pure-passthrough realm read operations (effective grants, strand projections, and
+//! realm-organization relationships) that used to live as thin inherent methods
 //! on [`crate::transport::TransportClient`]. They build a typed SDK request body (and do
 //! small projections) and call the shared SDK `http-client::Client` directly.
 //! Call sites reach them through [`crate::transport::auth::with_authed_sdk_client`]
@@ -14,7 +13,7 @@
 //! The realm create / mutate methods build + submit signed events via the event
 //! submitter and remain inherent `TransportClient` methods.
 
-use crate::models::{AuthorizationCheckResponseBody, EffectiveGrantSnapshot};
+use crate::models::EffectiveGrantSnapshot;
 use crate::operation::trim_realm_id;
 use crate::wire_helpers::path_component;
 
@@ -174,54 +173,6 @@ async fn list_realm_strands_pages(
         );
         cursor = Some(next);
     }
-}
-
-pub async fn authz_check_resource(
-    http: &arkret_sdk::http_client::Client,
-    actor: &str,
-    action: &str,
-    resource: Option<arkret_sdk::WireResourceSelector>,
-) -> anyhow::Result<AuthorizationCheckResponseBody> {
-    let body =
-        arkret_models_collaboration::governance::authorization::AuthorizationCheckRequestBody {
-            actor_id: crate::mls_api_helpers::local_account_actor_id(actor)?,
-            action: action.trim().to_owned(),
-            resource,
-            context: None,
-        };
-    authz_check_request(http, &body).await
-}
-
-/// Ask the authenticated account Station to evaluate one authorization query.
-///
-/// The typed SDK operation derives the registered operation selector. Inkson
-/// consumes the Station's current projection without a local policy evaluator.
-pub async fn authz_check_request(
-    http: &arkret_sdk::http_client::Client,
-    body: &arkret_models_collaboration::governance::authorization::AuthorizationCheckRequestBody,
-) -> anyhow::Result<AuthorizationCheckResponseBody> {
-    http.authz_check(body).await.map_err(anyhow::Error::from)
-}
-
-pub async fn authz_check(
-    http: &arkret_sdk::http_client::Client,
-    actor: &str,
-    action: &str,
-    realm_id: &str,
-) -> anyhow::Result<AuthorizationCheckResponseBody> {
-    authz_check_resource(
-        http,
-        actor,
-        action,
-        Some(arkret_sdk::WireResourceSelector::realm(
-            arkret_sdk::RealmId::new(realm_id.trim().to_owned())?,
-        )),
-    )
-    .await
-}
-
-pub fn authz_allowed(outcome: &AuthorizationCheckResponseBody) -> bool {
-    matches!(outcome.decision, arkret_sdk::AuthorizationDecision::Allow)
 }
 
 pub async fn effective_grants(

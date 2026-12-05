@@ -32,6 +32,118 @@ fn entry_for<'a>(
     entries.iter().find(|entry| selector_of(entry) == selector)
 }
 
+/// Grant IDs supporting a local hint. An empty set represents the verified
+/// Realm owner. Missing material leaves the preview unknown.
+pub(crate) fn local_authorization_preview(
+    entries: &[CurrentState],
+    actor: &arkret_wire::ActorId,
+    action: &str,
+    target: &arkret_wire::WireResourceSelector,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<Vec<arkret_wire::GrantId>> {
+    use arkret_models_collaboration::governance::grant_constraint::{
+        CapabilityGrant, IssuerAuthorityRef,
+    };
+    use arkret_models_collaboration::governance::operation_wire::PolicySetValue;
+    use arkret_policy::grant_authority::{current_candidate_sources, current_subject_grants};
+    use arkret_policy::grant_evaluation::{
+        AuthorizationOperation, GrantEvaluation, OperationFacts,
+    };
+    use arkret_wire::{CapabilityActionId, CommitStreamRef, PolicyKind, RealmAuthorityRootValue};
+
+    let realm = target.realm_id.as_ref()?;
+    let stream = CommitStreamRef::Realm {
+        realm_id: realm.clone(),
+    };
+    let mut root = None;
+    let mut grants = std::collections::BTreeMap::new();
+    let mut policies = Vec::new();
+    for CurrentState::Value {
+        selector,
+        source_stream_ref,
+        value,
+        ..
+    } in entries
+    {
+        if *source_stream_ref != stream {
+            continue;
+        }
+        match selector {
+            CurrentSelector::RealmAuthorityRoot => {
+                let current: RealmAuthorityRootValue =
+                    serde_json::from_value(value.clone()).ok()?;
+                current.validate().ok()?;
+                root = Some(current);
+            }
+            CurrentSelector::CapabilityGrant { grant_id } => {
+                let grant: CapabilityGrant = serde_json::from_value(value.clone()).ok()?;
+                if &grant.id != grant_id || grant.realm_id.as_ref() != Some(realm) {
+                    return None;
+                }
+                grants.insert(grant.id.clone(), grant);
+            }
+            CurrentSelector::Policy { policy_id } => {
+                let policy: PolicySetValue = serde_json::from_value(value.clone()).ok()?;
+                if policy.policy_id() != policy_id {
+                    return None;
+                }
+                if let PolicySetValue::Governance(policy) = policy {
+                    if matches!(
+                        policy.policy_kind,
+                        PolicyKind::Access | PolicyKind::Moderation | PolicyKind::Retention
+                    ) {
+                        policies.push(*policy);
+                    } else if matches!(policy.policy_kind, PolicyKind::Agent | PolicyKind::Applet) {
+                        return None;
+                    }
+                }
+            }
+            CurrentSelector::PolicyAction { .. } => return None,
+            _ => {}
+        }
+    }
+    let root = root?;
+    let current_root = |source: &IssuerAuthorityRef| {
+        matches!(source,
+        IssuerAuthorityRef::RealmRoot { realm_id, authority_event_ref, authority_generation }
+        if realm_id == realm && *authority_event_ref == root.authority_event_ref && *authority_generation == root.authority_generation)
+    };
+    let candidates =
+        current_subject_grants(actor, action, target, &grants, now, current_root).ok()?;
+    for grant in &candidates {
+        if !current_candidate_sources(grant, action, target, &grants, now, current_root)
+            .ok()?
+            .is_empty()
+        {
+            return None;
+        }
+    }
+    let facts = OperationFacts::default();
+    let operation = AuthorizationOperation {
+        actor,
+        actions: &[action],
+        target,
+        at: now,
+        facts: &facts,
+    };
+    if !arkret_policy::signal_authorization::product_policies_allow(&policies, &operation) {
+        return None;
+    }
+    let evaluation = arkret_policy::grant_evaluation::evaluate_grants(&operation, candidates);
+    let matched = evaluation.unreserved();
+    if !matched.is_empty() {
+        return Some(matched.into_iter().map(|grant| grant.id.clone()).collect());
+    }
+    if matches!(evaluation, GrantEvaluation::Unnamed)
+        && &root.controller_actor_id == actor
+        && (action == CapabilityActionId::REALM_OWNER
+            || arkret_policy::owner_may_author_action(action).ok()?)
+    {
+        return Some(Vec::new());
+    }
+    None
+}
+
 pub(crate) fn required_realm_values_ready(entries: &[CurrentState]) -> bool {
     if let Some(genesis) = entry_for(entries, &CurrentSelector::RealmGenesis)
         .map(value_of)
@@ -536,6 +648,58 @@ mod tests {
     use super::*;
 
     const REALM: &str = "ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19";
+
+    #[test]
+    fn local_authorization_preview_binds_the_owner_to_its_exact_station() {
+        use arkret_wire::{
+            AccountId, ActorId, CapabilityActionId, RealmAuthorityRootValue, WireResourceSelector,
+        };
+
+        let principal = "ak:did_core:web:owner.example".parse().unwrap();
+        let owner = ActorId::account(AccountId::new(
+            principal,
+            "ak:did_core:web:station.example".parse().unwrap(),
+        ));
+        let foreign = ActorId::account(AccountId::new(
+            owner.signing_principal_id().clone(),
+            "ak:did_core:web:foreign.example".parse().unwrap(),
+        ));
+        let root = entry(
+            CurrentSelector::RealmAuthorityRoot,
+            0,
+            serde_json::to_value(RealmAuthorityRootValue {
+                controller_actor_id: owner.clone(),
+                controller_epoch: 0,
+                authority_generation: 0,
+                authority_event_ref: arkret_wire::EventId::from_digest(
+                    arkret_sdk::canonical::DigestSuite::Sha256,
+                    [8; 32],
+                ),
+            })
+            .unwrap(),
+        );
+        let target = WireResourceSelector::realm(REALM.parse().unwrap());
+        let now = "2026-12-05T18:00:00Z".parse().unwrap();
+        let action = CapabilityActionId::REALM_OWNER;
+        assert_eq!(
+            local_authorization_preview(&[], &owner, action, &target, now),
+            None
+        );
+        assert_eq!(
+            local_authorization_preview(
+                std::slice::from_ref(&root),
+                &foreign,
+                action,
+                &target,
+                now
+            ),
+            None
+        );
+        assert_eq!(
+            local_authorization_preview(&[root], &owner, action, &target, now),
+            Some(vec![])
+        );
+    }
 
     #[test]
     fn cold_call_roster_retains_leave_and_rejects_wrong_axis_provenance() {

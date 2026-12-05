@@ -429,6 +429,29 @@ impl LocalStateStore {
             .and_then(|view| view.entries_for(realm_id).map(<[_]>::to_vec))
     }
 
+    pub(crate) fn local_authorization_preview(
+        &self,
+        actor: &arkret_wire::ActorId,
+        action: &str,
+        target: &arkret_wire::WireResourceSelector,
+    ) -> Option<Vec<arkret_wire::GrantId>> {
+        let realm = target.realm_id.as_ref()?.as_str();
+        if self.current_reset_required() || self.account_scope_read_denied(realm) {
+            return None;
+        }
+        let view = self.current_product_view()?;
+        if !view.complete_cut {
+            return None;
+        }
+        crate::current_projection::local_authorization_preview(
+            view.entries_for(realm)?,
+            actor,
+            action,
+            target,
+            crate::clock::now_utc(),
+        )
+    }
+
     /// Return every canonical Realm id currently represented by the local
     /// collaboration projection. Callers use this to execute Realm-scoped
     /// protocol reads without inventing a cross-Realm wildcard.

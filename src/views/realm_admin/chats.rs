@@ -39,41 +39,34 @@ pub(super) fn page(scope: &Scope, app: Rc<InksonContext>, realm: String) -> View
     let permission_realm = realm.clone();
     let permissions = resource(scope, move || {
         let account = permission_app.active_account.get();
-        let base = permission_app.base_url.get();
-        let token = permission_app.token.get();
         permission_app.session_generation.get();
+        permission_app.state_revision.get();
         let ids: Vec<_> = data
             .get()
             .and_then(|value| value.ok())
             .map(|contents| contents.chats.into_iter().map(|entry| entry.id).collect())
             .unwrap_or_default();
+        let store = permission_app.state_store.clone();
         let realm = permission_realm.clone();
         async move {
             let account =
                 account.ok_or_else(|| "Sign in before changing Realm defaults".to_owned())?;
-            crate::transport::auth::with_authed_sdk_client(&base, token, |http| async move {
-                let realm = arkret_sdk::RealmId::new(realm)?;
-                let mut allowed = BTreeSet::new();
-                for id in ids {
-                    let resource = arkret_sdk::WireResourceSelector::strand(
-                        realm.clone(),
-                        arkret_sdk::StrandId::new(&id)?,
-                    );
-                    let decision = crate::transport::realm_read::authz_check_resource(
-                        &http,
-                        account.authority.principal_id.as_str(),
-                        "ak.strand.update",
-                        Some(resource),
-                    )
-                    .await?;
-                    if crate::transport::realm_read::authz_allowed(&decision) {
-                        allowed.insert(id);
-                    }
-                }
-                Ok(allowed)
-            })
-            .await
-            .map_err(|error| error.display())
+            let actor = arkret_sdk::ActorId::account(account.authority);
+            let realm = arkret_sdk::RealmId::new(realm).map_err(|error| error.to_string())?;
+            Ok(store.read(|store| {
+                ids.into_iter()
+                    .filter(|id: &String| {
+                        let Ok(strand) = arkret_sdk::StrandId::new(id) else {
+                            return false;
+                        };
+                        let target =
+                            arkret_sdk::WireResourceSelector::strand(realm.clone(), strand);
+                        store
+                            .local_authorization_preview(&actor, "ak.strand.update", &target)
+                            .is_some()
+                    })
+                    .collect::<BTreeSet<_>>()
+            }))
         }
     });
     let gate_app = app.clone();

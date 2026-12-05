@@ -369,31 +369,6 @@ pub(crate) fn move_default(
     let task_owner = app.clone();
     let _ = task_owner.spawn(async move {
         let result = async {
-            crate::transport::auth::with_authed_sdk_client(&base, token.clone(), |http| {
-                let body = body.clone();
-                let account = account.clone();
-                let realm = realm.clone();
-                async move {
-                    let resource = arkret_sdk::WireResourceSelector::strand(
-                        arkret_sdk::RealmId::new(realm)?,
-                        body.strand_id,
-                    );
-                    let decision = crate::transport::realm_read::authz_check_resource(
-                        &http,
-                        account.authority.principal_id.as_str(),
-                        "ak.strand.update",
-                        Some(resource),
-                    )
-                    .await?;
-                    anyhow::ensure!(
-                        crate::transport::realm_read::authz_allowed(&decision),
-                        "You cannot change this Chat's Realm default order"
-                    );
-                    Ok(())
-                }
-            })
-            .await
-            .map_err(|error| anyhow::anyhow!(error.display()))?;
             anyhow::ensure!(
                 app.session_matches(generation, &Some(account.clone())),
                 "Chat order session changed"

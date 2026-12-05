@@ -11,14 +11,14 @@ use arkret_models_collaboration::governance::agent_participation::{
 use arkret_wire::{CapabilityActionId, event_kind_str};
 use glory::ui::Widget;
 use glory::{Cage, Scope};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::capabilities::RealmMemberCapabilities;
 use crate::operation::ak_ops;
 use crate::presentation::widgets::reactive_distinct;
 use crate::presentation::{InksonContext, SharedStateStore, View};
 use crate::state::{LocalStateStore, MoveSubmissionState, RawOperationRecord};
-use crate::transport::auth::{authed_api_with_sync, with_authed_api};
+use crate::transport::auth::authed_api_with_sync;
 use crate::views::helpers::{actor_display_label, short_protocol_id};
 use crate::views::settings::widgets::*;
 

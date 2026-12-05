@@ -1395,7 +1395,7 @@ mod tests {
         use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
         let handle = test_device_handle();
         let mut grant = test_persisted_grant("ak:did_core:webvh:z6mkfixture:alice.example");
-        grant.granted_scope = vec!["ak.self.account.read.describe.v1".to_owned()];
+        grant.granted_scope = vec!["ak.self.account.read.viewer.v1".to_owned()];
         grant.grant_expires_at = Some(Utc::now() - chrono::Duration::minutes(1));
         let proof_time = arkret_sdk::canonical::normalize_timestamp_canonical(
             Utc::now() - chrono::Duration::minutes(10),

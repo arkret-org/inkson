@@ -159,13 +159,14 @@ test("applet permissions are explicit unverified package choices and never imply
   expect(writes).toBe(0);
 });
 
-test("a denied Realm administrator check keeps the management form closed", async ({ page }) => {
+test("Applet management uses local permission hints without the retired probe", async ({ page }) => {
   await refreshServer(page);
-  await page.route("**/_arkret/self/authz/check", async route => {
-    await route.fulfill({json: { decision: "hard_deny", reason_code: "permission_denied", matched_grants: [], applied_constraints: [], policy_evaluations: [], missing_proofs: [], obligations: [] }, headers: {"Arkret-Operation": route.request().headers()["arkret-operation"]}});
+  const requests: string[] = [];
+  page.on("request", request => {
+    if (new URL(request.url()).pathname === "/_arkret/self/authz/check") requests.push(request.url());
   });
-  await page.goto(`/realms/${encodeURIComponent(strandWatchTargets(page).realmId)}/applets`);
+  await page.goto("/realms/" + encodeURIComponent(strandWatchTargets(page).realmId) + "/applets");
   await dismissBlockingRecoveryModal(page);
-  await expect(page.getByText(/Realm administrator access required|仅 Realm 管理员可访问/)).toBeVisible();
-  await expect(byClass(page, "applets-panel")).toHaveCount(0);
+  await expect(byClass(page, "applets-panel")).toBeVisible();
+  expect(requests).toEqual([]);
 });
