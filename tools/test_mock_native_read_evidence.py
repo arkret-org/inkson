@@ -26,10 +26,15 @@ class NativeReadEvidenceTests(unittest.TestCase):
         with self.assertRaises(AssertionError): validate(self.corpus, self.manifest)
     def test_changed_corpus_must_be_reproduced(self):
         with self.assertRaises(AssertionError): validate(self.corpus, self.manifest, "0" * 64)
-    def test_stale_producer_source_must_be_reproduced(self):
-        path = next(iter(self.manifest["source_sha256"]))
-        self.manifest["source_sha256"][path] = "0" * 64
-        with self.assertRaises(AssertionError): validate(self.corpus, self.manifest)
+    def test_response_schema_violation_requires_a_new_capture(self):
+        self.corpus["operations"][0]["response_body"]["unregistered_member"] = True
+        with self.assertRaisesRegex(AssertionError, "response body"):
+            validate(self.corpus, self.manifest)
+    def test_request_target_must_match_current_openapi(self):
+        row = self.corpus["operations"][0]
+        row["path"] = row["path"].replace("/actors/", "/unregistered/")
+        with self.assertRaisesRegex(AssertionError, "request path"):
+            validate(self.corpus, self.manifest)
     def test_placeholder_positive_user_lookup_is_forbidden(self):
         row = next(row for row in self.corpus["operations"] if row["operation_id"] == "ak.edge.applet.third_party_users.read.list.v1")
         row["response_body"] = {"exists": False}

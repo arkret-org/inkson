@@ -129,7 +129,7 @@ def main():
     except Exception as error:
         print(f'[inkson-dev] {error}',file=sys.stderr);return 1
     if args.check:
-        expected,_=registry.registry_identities();print(f'registry={expected}')
+        print(f'registry={registry.registry_input_digest()}')
         for root in roots:print(f'watching={root}')
         return 0
     stopped=threading.Event();revision=[0];owner=OwnedProcesses(stopped)

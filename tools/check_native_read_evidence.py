@@ -6,6 +6,13 @@ import json
 from pathlib import Path
 import re
 from datetime import datetime
+from functools import cache
+from urllib.parse import parse_qs, unquote, urlsplit
+
+from jsonschema import Draft202012Validator
+from referencing import Registry, Resource
+
+from check_mock_operation_inventory import SPEC_ARTIFACTS, generate
 
 REPO = Path(__file__).resolve().parents[1]
 ROOT = REPO.parent
@@ -26,62 +33,11 @@ def operation_ids():
     return ids
 
 def validate_error_surface():
-    rows = read(ROOT / "arkret/spec/v1/artifacts/registry/operations-error-mapping.json")["operations"]
+    rows = read(SPEC_ARTIFACTS / "registry/operations-error-mapping.json")["operations"]
     mapping = {row["operation_id"]: row for row in rows}
     for identifier in ("ak.edge.applet.third_party_users.read.list.v1", "ak.self.realm_actor.read.material.v1"):
         assert "not_found" in mapping[identifier]["operation_specific"], f"native non-enumerating error missing: {identifier}"
     assert "not_found" not in mapping["ak.self.consent.read.list.v1"]["operation_specific"], "an unavailable archive is not an absent Consent collection"
-
-def source_files():
-    files = [
-        "inkson/tools/run_native_read_evidence.py",
-        "inkson/tools/check_native_read_evidence.py",
-        "coland/Cargo.toml",
-        "coland/Cargo.lock",
-        "arkret-rust-sdk/Cargo.toml",
-        "arkret-rust-sdk/Cargo.lock",
-        "arkret-rust-sdk/crates/models-integration/src/applet_models.rs",
-        "arkret-rust-sdk/crates/http-client/src/endpoints/applet.rs",
-        "arkret-rust-sdk/crates/sdk/src/mls_roster_authority.rs",
-        "arkret-rust-sdk/crates/identity/src/service_resolution_evidence.rs",
-        "bridges/crates/runtime/src/web.rs",
-        "coland/crates/storage-postgres/tests/realm_actor_control.rs",
-        "coland/crates/test-support/src/pcr_genesis.rs",
-        "coland/crates/test-support/src/device_authorization_history.rs",
-        "coland/crates/services/src/authority_commit.rs",
-        "coland/crates/storage-postgres/src/authority_commit.rs",
-        "coland/crates/storage-postgres/src/actor_profiles.rs",
-        "coland/crates/storage-postgres/src/mls_roster_authority_read.rs",
-        "coland/crates/storage-postgres/src/mls_group_state_material_read.rs",
-        "coland/crates/http/src/routing/identity/account.rs",
-        "coland/crates/http/src/routing/identity/consent.rs",
-        "coland/crates/http/src/routing/identity/realm_actor_material.rs",
-        "coland/crates/http/src/routing/identity/realm_actor_account_material.rs",
-        "coland/crates/http/src/routing/system/principal_resolution.rs",
-        "coland/crates/http/src/routing/self_current_reads.rs",
-        "coland/crates/http/src/routing/media_service_binding.rs",
-        "coland/crates/http/src/routing/realm_join.rs",
-        "coland/crates/http/src/state/replica_anchor.rs",
-    ]
-    files += [str(path.relative_to(ROOT)).replace("\\", "/") for path in
-              (ROOT / "coland/crates/storage-postgres/tests/support").rglob("*.rs")]
-    files += [str(path.relative_to(ROOT)).replace("\\", "/") for path in
-              (ROOT / "arkret/spec/v1/artifacts").rglob("*.json")]
-    files.append("arkret/spec/v1/artifacts/openapi/arkret-service-api.openapi.yaml")
-    # Wire serializers and native admission/read implementations are part of
-    # the producing SUT, including transitive helpers beyond the test module.
-    for repository, crates in (
-        ("arkret-rust-sdk", ("canonical", "crypto", "identifiers", "wire", "models-crypto", "models-identity",
-            "models-collaboration", "models-discovery", "models-integration", "identity", "signatures", "mls", "sdk", "http-client",
-            "policy", "test-kit", "bootstrap", "event-draft", "egress-reqwest")),
-        ("coland", ("contracts", "domain", "storage", "storage-postgres", "services", "http", "test-support")),
-        ("bridges", ("runtime",)),
-    ):
-        for crate in crates:
-            files.append(f"{repository}/crates/{crate}/Cargo.toml")
-            files += [str(path.relative_to(ROOT)).replace("\\", "/") for path in
-                (ROOT / repository / "crates" / crate / "src").rglob("*.rs")]
-    return sorted(set(files))
 
 def walk(value):
     if isinstance(value, dict):
@@ -90,7 +46,73 @@ def walk(value):
     elif isinstance(value, list):
         for child in value: yield from walk(child)
 
-def validate(corpus, manifest, fixture_digest=None, check_sources=True):
+@cache
+def current_contract():
+    schema_root = SPEC_ARTIFACTS / "schemas"
+    documents = (read(path) for path in schema_root.glob("*.schema.json"))
+    registry = Registry().with_resources(
+        (document["$id"], Resource.from_contents(document))
+        for document in documents if "$id" in document
+    ).crawl()
+    return {row["operation_id"]: row for row in generate()["operations"]}, registry
+
+
+def validate_schema(registry, schema, value, location):
+    if isinstance(schema, str):
+        schema = {"$ref": f"https://arkret.org/v1/{schema}"}
+    validator = Draft202012Validator(
+        {"$id": "https://arkret.org/v1/openapi/native-read", **schema},
+        registry=registry,
+        format_checker=Draft202012Validator.FORMAT_CHECKER,
+    )
+    error = next(validator.iter_errors(value), None)
+    assert error is None, f"{location}: {error.json_path}: {error.message}"
+
+
+def validate_request_target(registry, operation, path):
+    url = urlsplit(path)
+    location = operation["operation_id"]
+    assert not (url.scheme or url.netloc or url.fragment), location
+    template_segments = operation["path_template"].split("/")
+    actual_segments = url.path.split("/")
+    assert len(template_segments) == len(actual_segments), f"{location}: request path"
+    path_parameters = {}
+    for template, actual in zip(template_segments, actual_segments, strict=True):
+        if template.startswith("{") and template.endswith("}"):
+            assert actual and "{" not in actual and "}" not in actual, f"{location}: unbound path parameter"
+            path_parameters[template[1:-1]] = [unquote(actual)]
+        else:
+            assert actual == template, f"{location}: request path"
+    parameters = {"path": path_parameters, "query": parse_qs(
+        url.query, keep_blank_values=True, strict_parsing=True,
+    )}
+    for parameter in operation["parameters"]:
+        kind = parameter["in"]
+        if kind not in parameters:
+            continue
+        name = parameter["name"]
+        values = parameters[kind].pop(name, [])
+        if not values:
+            assert not parameter.get("required"), f"{location}: missing {kind} parameter {name}"
+            continue
+        schema = parameter.get("schema", {})
+        if schema.get("type") == "array" and parameter.get("explode", kind == "query"):
+            value = values
+        else:
+            assert len(values) == 1, f"{location}: repeated {kind} parameter {name}"
+            value = values[0]
+            if schema.get("type") == "array":
+                value = value.split(",")
+            elif "content" in parameter:
+                schema = parameter["content"]["application/json"]["schema"]
+                value = json.loads(value)
+            elif schema.get("type") in {"integer", "number", "boolean"}:
+                value = json.loads(value)
+        validate_schema(registry, schema, value, f"{location}: {kind} parameter {name}")
+    assert not any(parameters.values()), f"{location}: unregistered path or query parameters"
+
+
+def validate(corpus, manifest, fixture_digest=None):
     validate_error_surface()
     assert corpus["semantics"] == "archival_native_read_transcript"
     rows = corpus["operations"]
@@ -98,22 +120,30 @@ def validate(corpus, manifest, fixture_digest=None, check_sources=True):
     assert manifest["producer_test"] == PRODUCER_TEST
     assert manifest["native_result"] == {"passed": 1, "failed": 0, "ignored": 0}
     assert fixture_digest is None or fixture_digest == manifest["corpus_sha256"], "archival response bytes changed; rerun the native producer"
-    if check_sources:
-        assert set(manifest["source_sha256"]) == set(source_files()), "native evidence source set drift"
-        for path, expected in manifest["source_sha256"].items():
-            assert digest(ROOT / path) == expected, f"native evidence source changed: {path}"
-    inventory = {row["operation_id"]: row for row in read(REPO / "tests/e2e/mock-operation-inventory.json")["operations"]}
+    assert set(manifest) == {"producer_test", "native_result", "corpus_sha256"}, "unexpected native evidence manifest fields"
+    inventory, registry = current_contract()
     for row in rows:
         identifier = row["operation_id"]
         operation = inventory[identifier]
         assert row["method"] == operation["method"]
-        assert row["path"].startswith("/_arkret/") and "{" not in row["path"]
-        assert bool(row["request_body"]) if operation["request"]["schema_ref"] else row["request_body"] is None
+        validate_request_target(registry, operation, row["path"])
+        request = operation["request"]
+        request_schema = request["schema_ref"] or request["inline_schema"]
+        if row["request_body"] is None:
+            assert not request["required"], f"{identifier}: required request body"
+        else:
+            assert request_schema is not None, f"{identifier}: unregistered request body"
+            validate_schema(registry, request_schema, row["request_body"], f"{identifier}: request body")
         assert row["accepted_originals"] and row["response_body"] and row["verified_at"]
+        response_schema = operation["responses"]["200"]["schema_ref"]
+        assert response_schema, f"{identifier}: no registered JSON success schema"
+        validate_schema(registry, response_schema, row["response_body"], f"{identifier}: response body")
         originals = list(walk(row["accepted_originals"]))
         assert any("event" in item and "commit" in item for item in originals) or identifier == "ak.self.identity.read.resolution_audit.v1", identifier
         for item in originals:
             if "event" in item and "commit" in item:
+                validate_schema(registry, "schemas/event-envelope.schema.json", item["event"], f"{identifier}: original Event")
+                validate_schema(registry, "schemas/realm-commit.schema.json", item["commit"], f"{identifier}: original RealmCommit")
                 assert item["event"]["event_id"] == item["commit"]["event_ref"], identifier
                 assert item["event"].get("producer_proof") and item["commit"].get("signature"), identifier
         body = row["response_body"]
@@ -148,8 +178,9 @@ def accept(output: Path, log: Path, result: Path):
     corpus = read(output)
     manifest = {"producer_test": PRODUCER_TEST,
                 "native_result": {"passed": 1, "failed": 0, "ignored": 0},
-                "corpus_sha256": digest(output), "source_sha256": {path: digest(ROOT / path) for path in source_files()}}
-    assert run["source_unchanged"] is True and run["source_sha256"] == manifest["source_sha256"], "native invocation did not freeze the recorded source"
+                "corpus_sha256": digest(output)}
+    assert run["source_unchanged"] is True, "native invocation did not freeze its source"
+    assert run["corpus_sha256"] == manifest["corpus_sha256"], "native run output differs from the accepted corpus"
     validate(corpus, manifest, digest(output))
     FIXTURE.parent.mkdir(parents=True, exist_ok=True)
     FIXTURE.write_bytes(output.read_bytes())

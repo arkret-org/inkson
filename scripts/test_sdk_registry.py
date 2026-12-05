@@ -1,6 +1,5 @@
 """Regression coverage for automatic SDK repair and dependency rebuilds."""
 
-import hashlib
 from pathlib import Path
 import tempfile
 import subprocess
@@ -29,27 +28,29 @@ class RegistryRepairTests(unittest.TestCase):
             patcher = patch.object(dev, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
-        self.write_digest("0" * 64)
+        self.generated.write_text("// stale\n", encoding="utf-8")
 
-    def write_digest(self, digest):
-        self.generated.write_text(
-            f'pub const EVENT_KIND_REGISTRY_SHA256: &str = "{digest}";\n',
-            encoding="utf-8",
-        )
+    def write_aligned_output(self):
+        self.generated.write_bytes(b"// generated\n")
 
     def synchronize(self, command, cwd):
         self.assertEqual(cwd, self.root)
         self.assertEqual(command[0], "pwsh")
+        if "-Check" in command:
+            self.assertIn("generate-sdk-event-kinds.ps1", Path(command[command.index("-File") + 1]).name)
+            if not self.generated.exists() or self.generated.read_bytes() != b"// generated\n":
+                raise RuntimeError("generated output is stale")
+            return "Verified catalog"
         self.assertIn(str(self.root / "arkret-rust-sdk" / "tools" / "sync-spec.ps1"), command)
         self.assertEqual(command[-2:], ["-ArtifactsDir", str(self.registry.parent.parent)])
-        self.write_digest(hashlib.sha256(self.registry.read_bytes()).hexdigest())
+        self.write_aligned_output()
         return "Synchronized all SDK spec-derived surfaces\n"
 
     def test_stale_missing_and_malformed_generated_sources_are_repaired(self):
         for state in ("stale", "missing", "malformed"):
             with self.subTest(state=state):
                 if state == "stale":
-                    self.write_digest("0" * 64)
+                    self.generated.write_text("// stale\n", encoding="utf-8")
                 elif state == "missing":
                     self.generated.unlink()
                 else:
@@ -58,20 +59,24 @@ class RegistryRepairTests(unittest.TestCase):
                     dev, "run_captured", side_effect=self.synchronize
                 ) as run:
                     dev.ensure_registry_alignment()
-                    run.assert_called_once()
-                dev.require_registry_alignment()
+                    self.assertEqual(run.call_count, 3)
+                    self.assertEqual(sum("-Check" in call.args[0] for call in run.call_args_list), 2)
+                    dev.require_registry_alignment()
 
     def test_aligned_sources_do_not_run_generator(self):
-        self.write_digest(hashlib.sha256(self.registry.read_bytes()).hexdigest())
-        with patch.object(dev, "run_captured") as run:
+        self.write_aligned_output()
+        with patch.object(dev.shutil, "which", return_value="pwsh"), patch.object(
+            dev, "run_captured", side_effect=self.synchronize,
+        ) as run:
             dev.ensure_registry_alignment()
-        run.assert_not_called()
+        run.assert_called_once()
+        self.assertIn("-Check", run.call_args.args[0])
 
     def test_success_exit_without_alignment_is_rejected(self):
         with patch.object(dev.shutil, "which", return_value="pwsh"), patch.object(
-            dev, "run_captured", return_value=""
+            dev, "run_captured", side_effect=[RuntimeError("generated output is stale"), "", RuntimeError("generated output is stale")],
         ):
-            with self.assertRaisesRegex(RuntimeError, "generated sources are stale"):
+            with self.assertRaisesRegex(RuntimeError, "generated output is stale"):
                 dev.ensure_registry_alignment()
 
     def test_generator_failure_preserves_diagnostics(self):

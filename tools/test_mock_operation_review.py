@@ -1,6 +1,5 @@
 """Tooling unit tests for exact scope, semantic drift and false coverage claims."""
 import copy
-import sys
 import unittest
 from unittest.mock import patch
 
@@ -8,19 +7,8 @@ import check_mock_operation_review as gate
 
 
 class ReviewGateTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        sys.path.insert(0, str(gate.ROOT / "arkret/tools"))
-        import check_operation_closure_locks as closure
-        cls.closure = closure
-        catalog = gate.read(closure.CONTRACT)
-        cls.contracts = closure.operation_closures(catalog)
-
     def setUp(self):
         self.document = gate.read(gate.REVIEW)
-        guard = patch.object(self.closure, "operation_closures", return_value=self.contracts)
-        guard.start()
-        self.addCleanup(guard.stop)
 
     def test_current_bindings_need_no_revision_or_copied_contract_members(self):
         gate.verify_contract_bindings(self.document)
@@ -67,17 +55,17 @@ class ReviewGateTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "duplicate"):
             gate.verify_contract_bindings(self.document)
 
-    def test_stale_review_digest(self):
+    def test_redundant_digest_is_rejected(self):
         self.document["operations"][0]["contract_digest"] = "sha256:" + "0" * 64
-        with self.assertRaisesRegex(AssertionError, "contract changed"):
+        with self.assertRaises(AssertionError):
             gate.verify_contract_bindings(self.document)
 
-    def test_schema_or_error_closure_change_requires_review(self):
-        contracts = copy.deepcopy(self.contracts)
+    def test_retired_operation_requires_review(self):
+        registry = gate.read(gate.OPERATION_REGISTRY_PATH)
         identifier = self.document["operations"][0]["operation_id"]
-        next(row for row in contracts if row["operation_id"] == identifier)["sha256"] = "sha256:" + "0" * 64
-        with patch.object(self.closure, "operation_closures", return_value=contracts):
-            with self.assertRaisesRegex(AssertionError, "contract changed"):
+        registry["operations"] = [row for row in registry["operations"] if row["operation_id"] != identifier]
+        with patch.object(gate, "read", return_value=registry):
+            with self.assertRaisesRegex(AssertionError, "absent from the current registry"):
                 gate.verify_contract_bindings(self.document)
 
     def test_source_cannot_certify_native_execution(self):

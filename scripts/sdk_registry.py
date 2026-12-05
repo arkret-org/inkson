@@ -4,7 +4,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import threading
@@ -32,62 +31,39 @@ SDK_EVENT_KINDS = (
 WATCHED_SUFFIXES = {".json", ".lock", ".rs", ".toml", ".yaml", ".yml", ".css", ".js", ".html", ".svg", ".woff", ".woff2", ".png", ".jpg", ".jpeg", ".py", ".list", ".ico"}
 IGNORED_DIRECTORIES = {".git", "node_modules", "target", "artifacts", "release-assets", ".local", "dist"}
 GIT_LIST_TIMEOUT_SECONDS = 2
-REGISTRY_DIGEST_PATTERN = re.compile(
-    r'pub const EVENT_KIND_REGISTRY_SHA256: &str\s*=\s*"([0-9a-f]{64})";'
-)
+def registry_input_digest() -> str:
+    return hashlib.sha256(SPEC_REGISTRY.read_bytes()).hexdigest()
 
 
-def registry_identities() -> tuple[str, str]:
-    expected = hashlib.sha256(SPEC_REGISTRY.read_bytes()).hexdigest()
-    generated = SDK_EVENT_KINDS.read_text(encoding="utf-8")
-    match = REGISTRY_DIGEST_PATTERN.search(generated)
-    if match is None:
-        raise RuntimeError(
-            f"cannot read EVENT_KIND_REGISTRY_SHA256 from {SDK_EVENT_KINDS}"
-        )
-    return expected, match.group(1)
+def run_sdk_generator(script: str, *options: str) -> str:
+    shell = shutil.which("pwsh") or shutil.which("powershell")
+    if shell is None:
+        raise RuntimeError("PowerShell is required to verify Arkret SDK sources")
+    return run_captured(
+        [shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+         "-File", str(WORKSPACE_ROOT / "arkret-rust-sdk" / "tools" / script),
+         "-ArtifactsDir", str(SPEC_REGISTRY.parent.parent), *options],
+        cwd=PROJECT_ROOT,
+    )
 
 
 def require_registry_alignment() -> None:
-    expected, generated = registry_identities()
-    if expected == generated:
-        return
-    raise RuntimeError(
-        "Arkret SDK generated sources are stale: "
-        f"spec={expected}, sdk={generated}. Run "
-        "`powershell -File ../arkret-rust-sdk/tools/sync-spec.ps1 "
-        "-ArtifactsDir ../arkret/spec/v1/artifacts` before starting the client."
-    )
+    SPEC_REGISTRY.stat()
+    run_sdk_generator("generate-sdk-event-kinds.ps1", "-OutputPath", str(SDK_EVENT_KINDS), "-Check")
 
 
 def ensure_registry_alignment() -> None:
     """Repair stale SDK projections before starting or rebuilding the client."""
     # A missing canonical input cannot be repaired by the SDK generator.
-    SPEC_REGISTRY.read_bytes()
+    SPEC_REGISTRY.stat()
     try:
         require_registry_alignment()
         return
     except (FileNotFoundError, RuntimeError):
         pass
 
-    shell = shutil.which("pwsh") or shutil.which("powershell")
-    if shell is None:
-        raise RuntimeError("PowerShell is required to synchronize Arkret SDK sources")
     print("[inkson-dev] SDK registry missing or stale; synchronizing from the local spec", flush=True)
-    output = run_captured(
-        [
-            shell,
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-            str(WORKSPACE_ROOT / "arkret-rust-sdk" / "tools" / "sync-spec.ps1"),
-            "-ArtifactsDir",
-            str(SPEC_REGISTRY.parent.parent),
-        ],
-        cwd=PROJECT_ROOT,
-    )
+    output = run_sdk_generator("sync-spec.ps1")
     if output.strip():
         print(output.rstrip(), flush=True)
     require_registry_alignment()

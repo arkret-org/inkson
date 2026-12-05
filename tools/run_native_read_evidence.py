@@ -13,7 +13,58 @@ import re
 import subprocess
 import sys
 import time
-from check_native_read_evidence import ROOT, REPO, PRODUCER_TEST, accept, digest, source_files, validate_error_surface
+from check_native_read_evidence import ROOT, REPO, PRODUCER_TEST, accept, digest, validate_error_surface
+
+def source_files():
+    files = [
+        "inkson/tools/run_native_read_evidence.py",
+        "inkson/tools/check_native_read_evidence.py",
+        "coland/Cargo.toml",
+        "coland/Cargo.lock",
+        "arkret-rust-sdk/Cargo.toml",
+        "arkret-rust-sdk/Cargo.lock",
+        "arkret-rust-sdk/crates/models-integration/src/applet_models.rs",
+        "arkret-rust-sdk/crates/http-client/src/endpoints/applet.rs",
+        "arkret-rust-sdk/crates/sdk/src/mls_roster_authority.rs",
+        "arkret-rust-sdk/crates/identity/src/service_resolution_evidence.rs",
+        "bridges/crates/runtime/src/web.rs",
+        "coland/crates/storage-postgres/tests/realm_actor_control.rs",
+        "coland/crates/test-support/src/pcr_genesis.rs",
+        "coland/crates/test-support/src/device_authorization_history.rs",
+        "coland/crates/services/src/authority_commit.rs",
+        "coland/crates/storage-postgres/src/authority_commit.rs",
+        "coland/crates/storage-postgres/src/actor_profiles.rs",
+        "coland/crates/storage-postgres/src/mls_roster_authority_read.rs",
+        "coland/crates/storage-postgres/src/mls_group_state_material_read.rs",
+        "coland/crates/http/src/routing/identity/account.rs",
+        "coland/crates/http/src/routing/identity/consent.rs",
+        "coland/crates/http/src/routing/identity/realm_actor_material.rs",
+        "coland/crates/http/src/routing/identity/realm_actor_account_material.rs",
+        "coland/crates/http/src/routing/system/principal_resolution.rs",
+        "coland/crates/http/src/routing/self_current_reads.rs",
+        "coland/crates/http/src/routing/media_service_binding.rs",
+        "coland/crates/http/src/routing/realm_join.rs",
+        "coland/crates/http/src/state/replica_anchor.rs",
+    ]
+    files += [str(path.relative_to(ROOT)).replace("\\", "/") for path in
+              (ROOT / "coland/crates/storage-postgres/tests/support").rglob("*.rs")]
+    files += [str(path.relative_to(ROOT)).replace("\\", "/") for path in
+              (ROOT / "arkret/spec/v1/artifacts").rglob("*.json")]
+    files.append("arkret/spec/v1/artifacts/openapi/arkret-service-api.openapi.yaml")
+    # Wire serializers and native admission/read implementations are part of
+    # the producing SUT, including transitive helpers beyond the test module.
+    for repository, crates in (
+        ("arkret-rust-sdk", ("canonical", "crypto", "identifiers", "wire", "models-crypto", "models-identity",
+            "models-collaboration", "models-discovery", "models-integration", "identity", "signatures", "mls", "sdk", "http-client",
+            "policy", "test-kit", "bootstrap", "event-draft", "egress-reqwest")),
+        ("coland", ("contracts", "domain", "storage", "storage-postgres", "services", "http", "test-support")),
+        ("bridges", ("runtime",)),
+    ):
+        for crate in crates:
+            files.append(f"{repository}/crates/{crate}/Cargo.toml")
+            files += [str(path.relative_to(ROOT)).replace("\\", "/") for path in
+                (ROOT / repository / "crates" / crate / "src").rglob("*.rs")]
+    return sorted(set(files))
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -41,6 +92,7 @@ def main():
     after = {path: digest(ROOT / path) for path in source_files()}
     record = {"command": command, "exit_code": completed.returncode, "seconds": time.monotonic() - started,
         "source_sha256": before, "source_unchanged": before == after,
+        "corpus_sha256": digest(corpus) if corpus.is_file() else None,
         "target_directory": json.loads(metadata.stdout)["target_directory"]}
     result.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8", newline="\n")
     assert before == after, "native source changed during validation"

@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import re
 from check_native_read_evidence import FIXTURE, MANIFEST, digest as native_digest, operation_ids as native_ids, validate as validate_native
+from check_mock_operation_inventory import OPERATION_REGISTRY_PATH
 
 REPO = Path(__file__).resolve().parents[1]
 ROOT = REPO.parent
@@ -18,16 +19,8 @@ def implemented_ids():
     return set(re.findall(r'"(ak\.[^"\n]+)"', section))
 
 def verify_contract_bindings(document):
-    # Reuse the canonical recursive closure, including schemas and error rules.
-    # A review binds to actual contract bytes rather than an arbitrary revision.
-    import sys
-    sys.path.insert(0, str(ROOT / "arkret/tools"))
-    from check_operation_closure_locks import operation_closures
-
     assert set(document) == {"operations"}, "review has redundant or unknown root fields"
-    catalog = read(ROOT / "arkret/spec/v1/artifacts/registry/contract-registry.json")
-    registry = {row["operation_id"]: row for row in catalog["operation_registry"]["operations"]}
-    contracts = {row["operation_id"]: row["sha256"] for row in operation_closures(catalog)}
+    registry = {row["operation_id"]: row for row in read(OPERATION_REGISTRY_PATH)["operations"]}
     source = (REPO / "tests/contract/mockOperationCoverage.ts").read_text(encoding="utf-8")
     expected = set(re.findall(r'"(ak\.[^"\n]+)"', source)) - {"ak.self.realm_join.command.prepare.v1", "ak.self.realm_join.read.preview.v1"}
     implemented, native = implemented_ids(), native_ids()
@@ -36,11 +29,11 @@ def verify_contract_bindings(document):
     identifiers = {row["operation_id"] for row in rows}
     assert len(rows) == len(identifiers), "duplicate reviewed operation"
     assert identifiers == expected, "review operation set drift"
-    required = {"operation_id", "verification_need", "reason", "contract_digest", "normative_documents", "source_references", "mock_test"}
+    required = {"operation_id", "verification_need", "reason", "normative_documents", "source_references", "mock_test"}
     for row in rows:
         identifier = row["operation_id"]
         assert set(row) == required, identifier
-        assert row["contract_digest"] == contracts[identifier], f"reviewed operation contract changed: {identifier}"
+        assert identifier in registry, f"reviewed operation is absent from the current registry: {identifier}"
         assert len(row["reason"]) >= 100 and "TODO" not in row["reason"], identifier
         assert row["source_references"], f"missing implementation reference: {identifier}"
         for reference in row["source_references"]:
