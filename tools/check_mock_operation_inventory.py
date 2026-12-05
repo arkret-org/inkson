@@ -33,7 +33,7 @@ SCHEMA_REGISTRY_PATH = SPEC_ARTIFACTS / "registry" / "schema-registry.json"
 OUTPUT_PATH = REPO / "tests" / "e2e" / "mock-operation-inventory.json"
 MOCK_SOURCES = tuple(REPO / "tests" / "e2e" / name for name in (
     "mockArkretApi.ts", "mockRemainingOperations.ts", "mockNativeReadEvidence.ts"))
-HTTP_METHODS = {"get", "post", "put", "patch", "delete", "query", "head"}
+HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head"}
 RETIRED_MOCK_FIELDS = {"registry_mode", "supported_receipts"}
 RETIRED_NESTED_MOCK_FIELDS = {"authentication_metadata": "mode", "method_evidence": "mode"}
 

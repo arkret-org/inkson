@@ -241,12 +241,13 @@ export function remainingOperationMock(context: Context) {
       if (operation === "ak.self.realm_organization.read.list.v1") return respond({ realm_id: realmId, relationships: [], declared_organization_hint_ids: [] });
     }
     if (operation === "ak.self.events.read.delivery_status.v1") {
-      const request = body(); context.validate("schemas/service-operation-dtos.schema.json#/$defs/EventDeliveryStatusRequestBody", request);
+      const eventId = decodeURIComponent(url.pathname.split("/").at(-2)!);
+      context.validate("schemas/common-ids.schema.json#/$defs/event_id", eventId);
       const owned = [...context.nativeFixtures.values()].some(fixture => fixture.committed_events.some((full: any) =>
-        full.event.event_id === request.event_id && canonical(full.event.actual_signer ?? full.event.executed_by ?? full.event.actor_id) === canonical(context.actor)));
+        full.event.event_id === eventId && canonical(full.event.actual_signer ?? full.event.executed_by ?? full.event.actor_id) === canonical(context.actor)));
       if (!owned) return fail("not_found", "Event not found");
       // This local-only fixture has no frozen remote fanout targets.
-      return respond({ event_id: request.event_id, targets: [] });
+      return respond({ event_id: eventId, targets: [] });
     }
 
     if (operation === "ak.self.read_cursor.read.list.v1") {

@@ -103,8 +103,10 @@ export async function additionalOperationProbe(operation: MockOperation, handler
   }
   if (id === "ak.self.blob.resource.head.v1") { request.url += `?blob_ref=${encodeURIComponent(AVATAR)}`; return request; }
   if (id === "ak.self.events.read.delivery_status.v1") {
-    request.postData = { event_id: remainingFixture().committed_events[0].event.event_id };
-    validateMockSchema("schemas/service-operation-dtos.schema.json#/$defs/EventDeliveryStatusRequestBody", request.postData); return request;
+    const eventId = remainingFixture().committed_events[0].event.event_id;
+    validateMockSchema("schemas/common-ids.schema.json#/$defs/event_id", eventId);
+    request.url = request.url.replace("{event_id}", encodeURIComponent(eventId));
+    return request;
   }
   if (id === "ak.self.read_cursor.command.advance.v1") {
     request.postData = readCursorRequest();
