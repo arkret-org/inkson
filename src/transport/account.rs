@@ -1446,7 +1446,9 @@ pub async fn request_consent(
         holder_account_id: holder.clone(),
         consent_scope: scope.trim().parse()?,
     };
-    http.consent_request(&body)
+    let key = arkret_sdk::IdempotencyKey::new(arkret_identifiers::new_prefixed_uuid7("consent:"))
+        .map_err(anyhow::Error::msg)?;
+    http.consent_request(&body, &key)
         .await
         .map_err(anyhow::Error::from)
 }
