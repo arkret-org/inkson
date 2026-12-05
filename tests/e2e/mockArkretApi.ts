@@ -2324,44 +2324,6 @@ export async function mockArkretApi(
       throw new Error("account registration requires a native authenticated Account Authority fixture");
     }
 
-    if (
-      url.pathname === "/_arkret/self/account/profile" &&
-      route.request().method() === "POST"
-    ) {
-      const body = await route.request().postDataJSON();
-      const patch = body.patch ?? {};
-      const displayName =
-        typeof patch.display_name === "string" ? patch.display_name : "inkson";
-      const avatarBlobRef =
-        typeof patch.avatar_blob_ref === "string"
-          ? patch.avatar_blob_ref
-          : undefined;
-      const biography =
-        typeof patch["profile_fields.biography"] === "string"
-          ? patch["profile_fields.biography"]
-          : undefined;
-      return json(route, {
-        profile: {
-          id: "ak:actor_profile:AbhO_nhWEZ7jojF3JULUGyzIUTiHNshUWblbkJCr7NbP",
-          schema: "ak.schema.actor_profile.v1",
-          principal_id: CURRENT_PRINCIPAL_CORE_ID,
-          realm_id: PRINCIPAL_CONTROL_REALM,
-          actor_kind: "user",
-          display_name: displayName,
-          handle: primaryHandle ?? "alice:local.host",
-          avatar_blob_ref: avatarBlobRef,
-          profile_fields: biography ? { biography } : {},
-          accountable_principal_ids: [],
-          created_at: "2026-04-28T12:00:00.000Z",
-          updated_at: "2026-04-28T12:10:00.000Z",
-        },
-        commit: committedEventView(
-          (body.profile_event?.event ?? body.profile_event ?? projectionEvents[0]) as Record<string, unknown>,
-          0,
-        ).commit,
-      });
-    }
-
     if (url.pathname === "/_arkret/gate/account/logout") {
       validateGateLogoutRequest(route);
       // This models the signed browser transport, not the authority's ledger.

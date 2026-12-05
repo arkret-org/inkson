@@ -100,7 +100,7 @@ test("Actor Profile refusal preserves the fourteen exact native archival replay 
   const review = JSON.parse(readFileSync(new URL("./mock-operation-review.json", import.meta.url), "utf8"));
   expect(review.operations.find((row: any) => row.operation_id === OPERATION)).toMatchObject({ verification_need: "native_fixture_replay" });
   expect(IMPLEMENTED_REMAINING_OPERATIONS.has(OPERATION)).toBe(false);
-  expect(NATIVE_READ_OPERATIONS.size).toBe(14);
+  expect(NATIVE_READ_OPERATIONS.size).toBe(13);
   expect(NATIVE_READ_OPERATIONS.has(OPERATION)).toBe(true);
   const captured = captureRouteHandler();
   await mockArkretApi(captured.page as never, { nativeReadEvidence: true });

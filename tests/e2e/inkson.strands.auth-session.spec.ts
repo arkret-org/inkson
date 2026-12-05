@@ -462,7 +462,7 @@ test("changing the active device requires sign-in instead of silently restoring 
     const path = new URL(request.url()).pathname;
     if (
       request.method() === "POST" &&
-      (path === "/_arkret/self/events" || path === "/_arkret/self/account/profile")
+      path === "/_arkret/self/events"
     ) {
       authenticatedWrites += 1;
     }

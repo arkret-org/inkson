@@ -208,7 +208,7 @@ fn push_client_ui_account_data_patches(
 
 /// A4b — variant of [`push_client_ui_account_data`] that also carries
 /// the most-recently uploaded `avatar_blob_ref`. The avatar itself is
-/// also published via `ak.self.account.command.update_profile.v1` so other actors see
+/// also published via `ak.self.events.command.submit.v1` so other actors see
 /// it through the directory; mirroring the ref into `ak.client.ui_state` keeps a
 /// second device that signs in primed before the profile lookup
 /// completes.

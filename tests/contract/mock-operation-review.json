@@ -1178,19 +1178,6 @@
       "mock_test": null
     },
     {
-      "operation_id": "ak.self.consent.command.replace.v1",
-      "verification_need": "native_authority",
-      "reason": "Needs holder PCR root-control authority and exact peer CAS/current observation, or the owning-Station quarantine/effect transaction. Human and user-managed Agent separated-governor proxy/publication are prohibited; Organization-only proxy requires verified provenance. Contact state or public scope lookup cannot substitute.",
-      "normative_documents": [
-        "zh/sync/authority-commit-log.md"
-      ],
-      "source_references": [
-        "coland/crates/http/src/routing/identity/consent.rs",
-        "coland/crates/http/src/routing/consent_private.rs"
-      ],
-      "mock_test": null
-    },
-    {
       "operation_id": "ak.self.consent.command.request.v1",
       "verification_need": "native_authority",
       "reason": "Needs holder PCR root-control authority and exact peer CAS/current observation, or the owning-Station quarantine/effect transaction. Human and user-managed Agent separated-governor proxy/publication are prohibited; Organization-only proxy requires verified provenance. Contact state or public scope lookup cannot substitute.",
@@ -1217,22 +1204,6 @@
       "mock_test": {
         "file": "tests/contract/native-read-evidence.spec.ts",
         "name": "native accepted read replay preserves original contract: ak.self.consent.read.list.v1"
-      }
-    },
-    {
-      "operation_id": "ak.self.consent.resource.get.v1",
-      "verification_need": "native_fixture_replay",
-      "reason": "The registered exact-peer read returns the real holder-signed ConsentReplace revision and nonempty permission. The Event and Commit are fetched from the actual native admission store. Browser tests replay only the exact archived request/response at its recorded verification cut; this is not live authorization or a new admission. StandardGrant introspection uses the trusted native test channel.",
-      "normative_documents": [
-        "zh/sync/authority-commit-log.md"
-      ],
-      "source_references": [
-        "coland/crates/http/src/routing/identity/consent.rs",
-        "coland/crates/http/src/routing/consent_private.rs"
-      ],
-      "mock_test": {
-        "file": "tests/contract/native-read-evidence.spec.ts",
-        "name": "native accepted read replay preserves original contract: ak.self.consent.resource.get.v1"
       }
     },
     {

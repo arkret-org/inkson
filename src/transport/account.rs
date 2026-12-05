@@ -146,7 +146,7 @@ pub async fn resolve_active_account_context(
 }
 
 /// Author and sign the authenticated principal's profile Event, then hand its
-/// exact publication wrapper to `ak.self.account.command.update_profile.v1`.
+/// submit its signed envelope to `ak.self.events.command.submit.v1`.
 /// Existing profiles use the accepted create-derived id and PCR returned by
 /// account viewer. Bind the target to the accepted PCR genesis retained during
 /// registration or read from the current holder's authenticated Station.
@@ -157,7 +157,7 @@ pub async fn update_profile(
     display_name: Option<&str>,
     biography: Option<&str>,
     avatar_blob_ref: Option<&str>,
-) -> anyhow::Result<arkret_models_identity::AccountUpdateProfileResponseBody> {
+) -> anyhow::Result<arkret_sdk::RealmCommit> {
     let mut patch = arkret_sdk::Patch::new();
     if let Some(display_name) = display_name {
         let display_name = display_name.trim();
@@ -312,21 +312,13 @@ pub async fn update_profile(
         )?
     };
     let signed = submitter.author_for_direct_submission(&event).await?;
-    let body = arkret_models_collaboration::account_operations::AccountUpdateProfileRequestBody {
-        profile_event: arkret_wire::EventAdmissionSubmission {
-            mls_group_state_material: None,
-            mls_join_admission_receipt: None,
-            membership_compensation_delegation: None,
-            event: signed.into_event(),
-            approval_signatures: None,
-        },
+    let body = arkret_wire::EventAdmissionSubmission::new(signed.into_event());
+    arkret_models_collaboration::account_operations::validate_account_profile_submission(&body)?;
+    let outcome = submitter.http().submit_event(&submitter.verify_publication(body)?).await?;
+    let arkret_wire::AuthoritySubmitResponseBody::Accepted { commit, .. } = outcome else {
+        anyhow::bail!("Profile Event did not return an accepted RealmCommit");
     };
-    body.validate()?;
-    submitter
-        .http()
-        .account_update_profile(&submitter.verify_publication(body)?)
-        .await
-        .map_err(Into::into)
+    Ok(commit)
 }
 
 pub async fn respond_contact(

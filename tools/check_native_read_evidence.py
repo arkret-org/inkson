@@ -19,6 +19,7 @@ ROOT = REPO.parent
 FIXTURE = REPO / "tests/contract/fixtures/native-read-evidence.json"
 MANIFEST = FIXTURE.with_suffix(".manifest.json")
 PRODUCER_TEST = "public_read_contracts_preserve_fourteen_native_authority_closures"
+RETIRED_CONSENT_GET = "ak.self.consent.resource.get.v1"
 
 def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
@@ -116,7 +117,9 @@ def validate(corpus, manifest, fixture_digest=None):
     validate_error_surface()
     assert corpus["semantics"] == "archival_native_read_transcript"
     rows = corpus["operations"]
-    assert len(rows) == len({row["operation_id"] for row in rows}) and {row["operation_id"] for row in rows} == operation_ids(), "all fourteen successful native reads are mandatory"
+    archived_ids = {row["operation_id"] for row in rows}
+    assert len(rows) == len(archived_ids), "duplicate native read transcript"
+    assert archived_ids - {RETIRED_CONSENT_GET} == operation_ids(), "current native read transcript coverage changed"
     assert manifest["producer_test"] == PRODUCER_TEST
     assert manifest["native_result"] == {"passed": 1, "failed": 0, "ignored": 0}
     assert fixture_digest is None or fixture_digest == manifest["corpus_sha256"], "archival response bytes changed; rerun the native producer"
@@ -124,6 +127,12 @@ def validate(corpus, manifest, fixture_digest=None):
     inventory, registry = current_contract()
     for row in rows:
         identifier = row["operation_id"]
+        if identifier == RETIRED_CONSENT_GET:
+            assert identifier not in inventory, "retired Consent read returned to the live inventory"
+            assert row["method"] == "GET" and urlsplit(row["path"]).path == "/_arkret/self/consent/result"
+            assert row["request_body"] is None
+            validate_schema(registry, "schemas/consent-operations.schema.json#/$defs/consent_view", row["response_body"], identifier)
+            continue
         operation = inventory[identifier]
         assert row["method"] == operation["method"]
         validate_request_target(registry, operation, row["path"])
@@ -159,7 +168,6 @@ def validate(corpus, manifest, fixture_digest=None):
         if identifier == "ak.self.actor_profile.read.resolve.v1":
             assert body["profiles"] and all(profile["profile_event"] and profile["profile_commit"] for profile in body["profiles"])
         if identifier == "ak.self.consent.read.list.v1": assert body["consents"] and body["consents"][0]["permission_scopes"]
-        if identifier == "ak.self.consent.resource.get.v1": assert body["permission_scopes"]
         if identifier == "ak.self.media_service_binding.read.resolve.v1": assert body["signing_keys"] and body["route"]["service_kind"] == "station"
         if ".mls.read.group_state_material." in identifier: assert body["group_info_base64url"] and body["ratchet_tree_base64url"]
         if ".mls.read.roster_authority." in identifier:
@@ -168,7 +176,7 @@ def validate(corpus, manifest, fixture_digest=None):
         if identifier == "ak.self.identity.read.resolution_audit.v1": assert body["principal_genesis_event"] and len(body["genesis_commits"]) == 2
         if ".realm_actor.read.material." in identifier:
             assert any(item.get("status") == "present" and item.get("source_ref") for item in walk(body)), identifier
-    return {"native_read_operations": len(rows), "archival_replay_is_live_authorization": False}
+    return {"native_read_operations": len(archived_ids - {RETIRED_CONSENT_GET}), "archival_replay_is_live_authorization": False}
 
 def accept(output: Path, log: Path, result: Path):
     run = read(result)

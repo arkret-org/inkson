@@ -8,7 +8,7 @@ class NativeReadEvidenceTests(unittest.TestCase):
         self.corpus = read(FIXTURE)
         self.manifest = read(MANIFEST)
     def test_complete_actual_corpus(self):
-        self.assertEqual(validate(self.corpus, self.manifest, digest(FIXTURE))["native_read_operations"], 14)
+        self.assertEqual(validate(self.corpus, self.manifest, digest(FIXTURE))["native_read_operations"], 13)
     def test_missing_operation_is_not_coverage(self):
         self.corpus["operations"].pop()
         with self.assertRaises(AssertionError): validate(self.corpus, self.manifest)
