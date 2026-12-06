@@ -40,7 +40,6 @@ pub fn build_account_data_set(
         encrypted_payload,
         tombstone: false,
         updated_at: Some(crate::clock::now_utc_millis()),
-        source_pending_event_id: None,
     };
     Ok(TypedOperationBuilder::new::<
         arkret_sdk::event_spec::AccountDataSet,
@@ -60,7 +59,6 @@ pub fn build_account_data_tombstone(
         encrypted_payload: None,
         tombstone: true,
         updated_at: Some(crate::clock::now_utc_millis()),
-        source_pending_event_id: None,
     };
     Ok(TypedOperationBuilder::new::<
         arkret_sdk::event_spec::AccountDataSet,
@@ -164,7 +162,6 @@ pub fn build_private_account_data_set(
         encrypted_payload: Some(encrypted_payload.into_iter().collect()),
         tombstone: false,
         updated_at: Some(crate::clock::now_utc_millis()),
-        source_pending_event_id: None,
     };
     Ok(TypedOperationBuilder::new::<
         arkret_sdk::event_spec::AccountDataSet,
@@ -186,7 +183,6 @@ pub fn build_private_account_data_tombstone(
         encrypted_payload: None,
         tombstone: true,
         updated_at: Some(crate::clock::now_utc_millis()),
-        source_pending_event_id: None,
     };
     Ok(TypedOperationBuilder::new::<
         arkret_sdk::event_spec::AccountDataSet,

@@ -404,9 +404,7 @@ fn principal_description() -> arkret_sdk::ServiceDescribe {
         arkret_sdk::Did::new("did:webvh:z6mkfixture:principal.example".to_owned()).unwrap(),
         arkret_sdk::TrustDomainId::new("ak:trust_domain:principal.example".to_owned()).unwrap(),
         arkret_sdk::ServiceKind::Station,
-        vec![
-            "ak.operation_bundle.station.http_core_current.v1".to_owned(),
-        ],
+        vec!["ak.operation_bundle.station.http_core_current.v1".to_owned()],
         vec![arkret_sdk::TransportBinding::HttpJson {
             base_url: "https://principal.example/_arkret".to_owned(),
             extension_profile_required: (),

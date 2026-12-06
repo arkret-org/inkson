@@ -2,7 +2,7 @@
 use arkret_sdk::JoinDelegationAcknowledgement as Ack;
 use arkret_wire::{
     EventAdmissionSubmission, MembershipCompensationAction, MembershipCompensationDelegation,
-    MembershipCompensationDelegationCore, MembershipCompensationDelegationRef, OperationSignature,
+    MembershipCompensationDelegationCore, MembershipCompensationDelegationRef, ProtocolSignature,
 };
 
 use super::*;
@@ -104,7 +104,7 @@ pub async fn delegate(
         ))
         .map_err(anyhow::Error::msg)?,
         core,
-        proof: OperationSignature {
+        proof: ProtocolSignature {
             verification_method: author.verification_method,
             created_at: now,
             jws: String::new(),

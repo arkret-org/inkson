@@ -11,8 +11,8 @@
 //! `oneOf` registers only the two blocks above) — "closed" is therefore a local UI state
 //! only and is never written to the wire.
 //!
-//! Poll composer controls are available only in plaintext scopes. The v1
-//! reducer does not accept encrypted poll definitions or responses.
+//! Polls follow the scope content policy. Encrypted results are reduced only
+//! on clients from verified accepted Events and authenticated plaintext.
 
 use serde::{Deserialize, Serialize};
 #[cfg(test)]

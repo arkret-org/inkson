@@ -144,7 +144,7 @@ mod agent_tests {
     }
 
     #[test]
-    fn requested_scope_is_global_ceiling_without_realm_grants() {
+    fn initial_key_candidate_has_its_runtime_floor_without_realm_grants() {
         assert!(requested_scope_for_presets(&[], &[]).is_none());
         assert!(requested_scope_for_presets(&[AgentGrantPreset::Read], &[]).is_none());
 
@@ -172,6 +172,8 @@ mod agent_tests {
                 "ak.self.keys.keypackages.read.claim.v1",
                 "ak.self.keys.backups.read.list.v1",
                 "ak.self.keys.backups.resource.replace.v1",
+                "ak.self.mls.content_recovery.resource.get.v1",
+                "ak.self.blob.resource.get.v1",
                 "ak.self.mls.read.group_state_material.v1",
                 "ak.self.mls.read.roster_authority.v1",
                 "ak.self.realm_state_snapshot.read.manifest_head.v1",
@@ -234,6 +236,14 @@ mod agent_tests {
                 },
                 {
                     "kind": "operation",
+                    "operation": "ak.self.mls.content_recovery.resource.get.v1"
+                },
+                {
+                    "kind": "operation",
+                    "operation": "ak.self.blob.resource.get.v1"
+                },
+                {
+                    "kind": "operation",
                     "operation": "ak.self.mls.read.group_state_material.v1"
                 },
                 {
@@ -273,7 +283,6 @@ mod agent_tests {
             scope.actions,
             vec![
                 "ak.event.read".to_owned(),
-                "ak.agent.draft.propose".to_owned(),
                 "ak.agent.action_request".to_owned(),
                 "ak.self.committed_event.read.scan.v1".to_owned(),
                 "ak.self.committed_event.stream.subscribe.v1".to_owned(),

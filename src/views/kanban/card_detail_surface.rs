@@ -194,7 +194,9 @@ impl Detail {
     fn save_ready(&self, scope: &Scope) -> glory::Bond<bool> {
         let detail = self.clone();
         scope.bond(move || {
-            detail.writable_card().is_some() && detail.probe.get().accepts_submission_intent()
+            !detail.c.card_detail_saving.get()
+                && detail.writable_card().is_some()
+                && detail.probe.get().accepts_submission_intent()
         })
     }
 
@@ -285,6 +287,9 @@ impl Detail {
     }
     fn save(&self) {
         let c = self.c;
+        if c.card_detail_saving.get_untracked() {
+            return;
+        }
         let Some(current) = self.writable_card() else {
             c.card_detail_edit_status.revise(|status| {
                 *status = "Waiting for the current card before saving...".to_owned();
@@ -295,6 +300,7 @@ impl Detail {
         let context = self.context.clone();
         let entries = context.synthesis_entries.get_untracked();
         let secure = context.selected_scope_security_encrypted.get_untracked();
+        c.card_detail_saving.revise(|saving| *saving = true);
         let window = app.clone();
         spawn_write(window, async move {
             save_card_detail_edit(
@@ -325,16 +331,21 @@ impl Detail {
                 c.board_status,
             )
             .await;
+            let _ = c.card_detail_saving.try_revise(|saving| *saving = false);
         });
     }
     fn due(&self, value: String) {
         let c = self.c;
+        if c.card_detail_saving.get_untracked() {
+            return;
+        }
         let Some(current) = c.selected_card.get_untracked() else {
             return;
         };
         let app = self.app.clone();
         let context = self.context.clone();
         let window = app.clone();
+        c.card_detail_saving.revise(|saving| *saving = true);
         spawn_write(window, async move {
             let _ = save_card_due_edit(
                 app.clone(),
@@ -353,10 +364,14 @@ impl Detail {
                 c.board_status,
             )
             .await;
+            let _ = c.card_detail_saving.try_revise(|saving| *saving = false);
         });
     }
     fn calendar(&self) {
         let c = self.c;
+        if c.card_detail_saving.get_untracked() {
+            return;
+        }
         let Some(current) = c.selected_card.get_untracked() else {
             return;
         };
@@ -375,6 +390,7 @@ impl Detail {
         let app = self.app.clone();
         let context = self.context.clone();
         let window = app.clone();
+        c.card_detail_saving.revise(|saving| *saving = true);
         spawn_write(window, async move {
             let _ = save_card_calendar_edit(
                 app.clone(),
@@ -394,6 +410,7 @@ impl Detail {
                 c.board_status,
             )
             .await;
+            let _ = c.card_detail_saving.try_revise(|saving| *saving = false);
         });
     }
     fn assignees(&self) {
@@ -2548,6 +2565,270 @@ fn calendar_editor(scope: &Scope, detail: Detail) -> View {
     )
 }
 
+fn calendar_occurrence_controls(
+    scope: &Scope,
+    detail: Detail,
+    card: KanbanCard,
+    item: CalendarAgendaItem,
+) -> View {
+    let open = scope.cage(false);
+    let pending = scope.cage(false);
+    let status = scope.cage(String::new());
+    let start = scope.cage(item.local_start.clone());
+    let end = scope.cage(item.local_end.clone());
+    let fields = calendar_event_fields_from_draft(&card.calendar).ok();
+    let original_override = fields
+        .as_ref()
+        .and_then(|fields| fields.occurrence_overrides.as_ref())
+        .and_then(|items| {
+            items
+                .iter()
+                .find(|override_| override_.occurrence_key == item.occurrence)
+        })
+        .cloned();
+    let old_location = original_override
+        .as_ref()
+        .and_then(|item| item.location.clone());
+    let display_location = old_location
+        .as_ref()
+        .or_else(|| fields.as_ref().and_then(|fields| fields.location.as_ref()));
+    let location_locked = matches!(
+        display_location,
+        Some(arkret_sdk::CalendarEventLocation::Encrypted(_))
+    );
+    let location = scope.cage(match display_location {
+        Some(arkret_sdk::CalendarEventLocation::Plaintext(location)) => {
+            location.title.clone().unwrap_or_default()
+        }
+        _ => String::new(),
+    });
+    let location_changed = scope.cage(false);
+    let old_call = original_override.and_then(|item| item.call_id);
+    let call = scope.cage(
+        old_call
+            .as_ref()
+            .or_else(|| fields.as_ref().and_then(|fields| fields.call_id.as_ref()))
+            .map(ToString::to_string)
+            .unwrap_or_default(),
+    );
+    let call_changed = scope.cage(false);
+    let occurrence_key = item.occurrence.clone();
+    let display = detail.app.clone();
+    let save = Rc::new(
+        move |replacement: Option<arkret_sdk::CalendarOccurrenceOverride>| {
+            if pending.get_untracked() {
+                return;
+            }
+            let calendar = match calendar_with_occurrence_override(
+                &card.calendar,
+                &occurrence_key,
+                replacement,
+            ) {
+                Ok(calendar) => calendar,
+                Err(error) => {
+                    status.revise(|value| *value = error);
+                    return;
+                }
+            };
+            let app = detail.app.clone();
+            let window = app.clone();
+            let context = detail.context.clone();
+            let current = card.clone();
+            let c = detail.c;
+            pending.revise(|value| *value = true);
+            spawn_write(window, async move {
+                let saved = save_card_calendar_edit(
+                    app.clone(),
+                    app.base_url.get_untracked(),
+                    app.token,
+                    context.selected_realm_id,
+                    context.principal_id.to_string(),
+                    context.device_id.to_string(),
+                    current,
+                    calendar,
+                    context.selected_scope_security_encrypted.get_untracked(),
+                    c.editing_card_detail,
+                    c.card_detail_actions_open,
+                    status,
+                    c.selected_card,
+                    app.state_store.clone(),
+                    c.board_status,
+                )
+                .await;
+                pending.revise(|value| *value = false);
+                if saved {
+                    open.revise(|value| *value = false);
+                }
+            });
+        },
+    );
+    let key = item.occurrence.clone();
+    reactive(
+        scope.bond(move || (open.get(), pending.get(), status.get())),
+        move |scope, (expanded, busy, message)| {
+            if !expanded {
+                return action(
+                    scope,
+                    display.clone(),
+                    "calendar-instance-edit",
+                    "kanban.ui.edit_this_occurrence",
+                    "secondary",
+                    true,
+                    move || open.revise(|value| *value = true),
+                );
+            }
+            let update = save.clone();
+            let cancel_instance = save.clone();
+            let restore = save.clone();
+            let key_for_update = key.clone();
+            let key_for_cancel = key.clone();
+            let retained_location = old_location.clone();
+            let retained_call = old_call.clone();
+            stack(
+                "calendar-instance-editor",
+                vec![
+                    paragraph(
+                        "muted",
+                        display.translated(scope, "kanban.ui.only_this_occurrence"),
+                    ),
+                    field(
+                        scope,
+                        display.clone(),
+                        "calendar-instance-start",
+                        "kanban.ui.start",
+                        start,
+                        !busy,
+                        false,
+                        move |next| start.revise(|value| *value = next),
+                    ),
+                    field(
+                        scope,
+                        display.clone(),
+                        "calendar-instance-end",
+                        "kanban.ui.end",
+                        end,
+                        !busy,
+                        false,
+                        move |next| end.revise(|value| *value = next),
+                    ),
+                    field(
+                        scope,
+                        display.clone(),
+                        "calendar-instance-location",
+                        "kanban.ui.location",
+                        location,
+                        !busy && !location_locked,
+                        false,
+                        move |next| {
+                            location.revise(|value| *value = next);
+                            location_changed.revise(|value| *value = true);
+                        },
+                    ),
+                    field(
+                        scope,
+                        display.clone(),
+                        "calendar-instance-call",
+                        "kanban.ui.call_id",
+                        call,
+                        !busy,
+                        false,
+                        move |next| {
+                            call.revise(|value| *value = next);
+                            call_changed.revise(|value| *value = true);
+                        },
+                    ),
+                    paragraph("error", message),
+                    line(
+                        "actions",
+                        vec![
+                            action(
+                                scope,
+                                display.clone(),
+                                "calendar-instance-save",
+                                "kanban.ui.reschedule_this_occurrence",
+                                "primary",
+                                !busy,
+                                move || {
+                                    let call_id = if call_changed.get_untracked() {
+                                        let value = call.get_untracked();
+                                        if value.trim().is_empty() {
+                                            None
+                                        } else {
+                                            match arkret_sdk::CallId::new(value.trim()) {
+                                                Ok(value) => Some(value),
+                                                Err(error) => {
+                                                    status
+                                                        .revise(|value| *value = error.to_string());
+                                                    return;
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        retained_call.clone()
+                                    };
+                                    let location = if location_changed.get_untracked() {
+                                        let value = location.get_untracked();
+                                        (!value.trim().is_empty()).then(|| {
+                                            arkret_sdk::CalendarEventLocation::Plaintext(
+                                                arkret_sdk::CalendarLocation {
+                                                    title: Some(value.trim().to_owned()),
+                                                    address: None,
+                                                    geo_uri: None,
+                                                    uri: None,
+                                                },
+                                            )
+                                        })
+                                    } else {
+                                        retained_location.clone()
+                                    };
+                                    update(Some(arkret_sdk::CalendarOccurrenceOverride { occurrence_key: key_for_update.clone(), status: arkret_sdk::CalendarOccurrenceOverrideStatus::Rescheduled, start: Some(start.get_untracked()), end: Some(end.get_untracked()), location, call_id }));
+                                },
+                            ),
+                            action(
+                                scope,
+                                display.clone(),
+                                "calendar-instance-cancel",
+                                "kanban.ui.cancel_this_occurrence",
+                                "danger",
+                                !busy,
+                                move || {
+                                    cancel_instance(Some(arkret_sdk::CalendarOccurrenceOverride {
+                                        occurrence_key: key_for_cancel.clone(),
+                                        status:
+                                            arkret_sdk::CalendarOccurrenceOverrideStatus::Cancelled,
+                                        start: None,
+                                        end: None,
+                                        location: None,
+                                        call_id: None,
+                                    }))
+                                },
+                            ),
+                            action(
+                                scope,
+                                display.clone(),
+                                "calendar-instance-restore",
+                                "kanban.ui.restore_series_occurrence",
+                                "secondary",
+                                !busy,
+                                move || restore(None),
+                            ),
+                            action(
+                                scope,
+                                display.clone(),
+                                "calendar-instance-close",
+                                "common.cancel",
+                                "secondary",
+                                !busy,
+                                move || open.revise(|value| *value = false),
+                            ),
+                        ],
+                    ),
+                ],
+            )
+        },
+    )
+}
+
 fn calendar_view(scope: &Scope, detail: Detail, card: KanbanCard) -> View {
     let c = detail.c;
     reactive(
@@ -2593,7 +2874,7 @@ fn calendar_view(scope: &Scope, detail: Detail, card: KanbanCard) -> View {
                 }
                 children.push(stack("calendar-summary", fields));
                 children.push(
-                    match calendar_agenda(
+                    match calendar_display_agenda(
                         schedule,
                         &card.calendar_schedule_basis_refs,
                         chrono::Utc::now(),
@@ -2606,8 +2887,39 @@ fn calendar_view(scope: &Scope, detail: Detail, card: KanbanCard) -> View {
                                     line(
                                         "calendar-agenda-item",
                                         vec![
-                                            paragraph("calendar-agenda-start", item.local_start),
-                                            paragraph("calendar-agenda-end", item.local_end),
+                                            paragraph(
+                                                "calendar-agenda-start",
+                                                item.local_start.clone(),
+                                            ),
+                                            paragraph(
+                                                "calendar-agenda-end",
+                                                item.local_end.clone(),
+                                            ),
+                                            paragraph(
+                                                "calendar-agenda-location",
+                                                item.location.clone().unwrap_or_default(),
+                                            ),
+                                            paragraph(
+                                                "calendar-agenda-call",
+                                                item.call_id
+                                                    .as_ref()
+                                                    .map(ToString::to_string)
+                                                    .unwrap_or_default(),
+                                            ),
+                                            paragraph(
+                                                "calendar-agenda-status",
+                                                if item.cancelled {
+                                                    crate::i18n::tr("kanban.ui.cancelled")
+                                                } else {
+                                                    String::new()
+                                                },
+                                            ),
+                                            calendar_occurrence_controls(
+                                                scope,
+                                                detail.clone(),
+                                                card.clone(),
+                                                item,
+                                            ),
                                         ],
                                     )
                                 })

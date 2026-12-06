@@ -238,6 +238,7 @@ pub(crate) fn card_from_strand_projection_for_actor(
         .map(|(_, path)| *path)
         .unwrap_or(KANBAN_SYNTHESIS_CONTENT_PATH);
     KanbanCard {
+        synthesis_basis: None,
         id: strand.strand_id.clone(),
         rank: strand_projection_placement_string(strand.rank.as_deref()).unwrap_or_default(),
         title: title.clone(),

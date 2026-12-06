@@ -72,21 +72,66 @@ pub(super) async fn submit_poll_operation(
     let gate =
         crate::mls::send_gate::resolve_restorable_mls_send_gate(&input, &scope, &context.device_id)
             .await?;
-    anyhow::ensure!(
-        matches!(gate, crate::mls::send_gate::MlsSendGate::Plaintext),
-        "encrypted polls are unavailable in v1"
-    );
     ensure_response_heads_match_operation(operation, &response_heads)?;
     let content = operation
         .payload()
         .get("content")
         .ok_or_else(|| anyhow::anyhow!("poll operation is missing its canonical Content Block"))?;
     let content_bytes = serde_json::to_vec(content)?;
-    let event_id = api
-        .event_submitter()?
-        .submit_sdk_event(operation)
-        .await?
-        .event_id;
+    let event_id = match gate {
+        crate::mls::send_gate::MlsSendGate::Plaintext => {
+            api.event_submitter()?
+                .submit_sdk_event(operation)
+                .await?
+                .event_id
+        }
+        crate::mls::send_gate::MlsSendGate::Encrypted(_) => {
+            let fence = crate::transport::auth::AuthoringSessionFence::capture()?;
+            let build = crate::views::secure_send::build_secure_send(
+                api,
+                &store,
+                realm_id,
+                &context.authority,
+                context.authority.principal_id.as_str(),
+                &context.device_id,
+                strand_id,
+                &operation.local_operation_id().to_string(),
+                None,
+                &content_bytes,
+                None,
+                None,
+            )
+            .await
+            .map_err(anyhow::Error::msg)?;
+            let crate::views::secure_send::SecureWritePlan::Message(authoring) = build.message_plan
+            else {
+                anyhow::bail!("poll requires an ordinary encrypted Message");
+            };
+            let content = (authoring.plan)(None).map_err(anyhow::Error::msg)?;
+            store
+                .read(|state| state.begin_durable_flush())?
+                .wait()
+                .await?;
+            fence.check_session_identity()?;
+            // References inside an encrypted response remain encrypted. The
+            // ordinary Message path never copies poll_response_heads outside.
+            super::model::send_ordinary_chat_message_with_blob_refs(
+                api,
+                store.clone(),
+                realm_id,
+                build.effective_scope,
+                strand_id,
+                content,
+                None,
+                build.message_local_operation_id.to_string(),
+                authoring.blob_refs,
+                authoring.created_at,
+            )
+            .await
+            .map_err(|failure| anyhow::anyhow!("{}", failure.detail()))?
+            .event_id
+        }
+    };
     let accepted = arkret_sdk::EventId::new(event_id.clone())?;
     let message_id = arkret_sdk::MessageId::from_event_id(&accepted);
     state_store.write(|value| -> anyhow::Result<_> {

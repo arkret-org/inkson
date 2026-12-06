@@ -71,6 +71,8 @@ pub(crate) struct KanbanCard {
     /// selected at: the exact `RealmCommit` and its position in that Strand's
     /// own stream. `None` means the snapshot has not delivered the Strand yet.
     pub(crate) authoring_basis: Option<arkret_wire::CurrentRevision>,
+    /// Independent body slot captured with the displayed accepted Strand.
+    pub(crate) synthesis_basis: Option<arkret_wire::CurrentRevision>,
     /// Folded RSVP state for the card's calendar: the signed-in actor's own
     /// answer, the aggregate, and how many retained winners do not count.
     pub(crate) calendar_rsvp: CalendarRsvpDisplay,

@@ -54,6 +54,22 @@ fn verified_page_variant(
     invalid_last_head: bool,
     withhold_first_response: bool,
 ) -> (garth::VerifiedScanPage, Vec<Value>) {
+    verified_page_with_edit(
+        foreign_last_station,
+        start_at_poll,
+        invalid_last_head,
+        withhold_first_response,
+        None,
+    )
+}
+
+fn verified_page_with_edit(
+    foreign_last_station: bool,
+    start_at_poll: bool,
+    invalid_last_head: bool,
+    withhold_first_response: bool,
+    edit: Option<&str>,
+) -> (garth::VerifiedScanPage, Vec<Value>) {
     let realm = arkret_sdk::RealmId::new(REALM).unwrap();
     let make = |entries| verified_realm_fixture_as(realm.clone(), entries, "alice.example", DEVICE);
     let kind = "ak.message.create".to_owned();
@@ -73,11 +89,32 @@ fn verified_page_variant(
             "response_event_ref": prior,
         }]);
     }
-    let (mut bundle, keys, mut rows) = make(vec![
+    let mut entries = vec![
         (kind.clone(), definition_payload()),
         (kind.clone(), response),
         (kind, last_response),
-    ]);
+    ];
+    let (mut bundle, mut keys, mut rows) = make(entries.clone());
+    if let Some(edit) = edit {
+        let target = arkret_sdk::MessageId::from_event_id(
+            &rows[if edit == "definition_redact" { 0 } else { 2 }]
+                .event
+                .event_id,
+        );
+        let (kind, payload) = match edit {
+            "revise" => (
+                "ak.message.revise",
+                json!({"message_id":target,"content":response_payload(&poll,"yes",None)["content"]}),
+            ),
+            "nonpoll" => (
+                "ak.message.revise",
+                json!({"message_id":target,"content":{"kind":"ak.content.text","body":"Vote withdrawn"}}),
+            ),
+            _ => ("ak.message.redact", json!({"message_id":target})),
+        };
+        entries.push((kind.to_owned(), payload));
+        (bundle, keys, rows) = make(entries);
+    }
     let realm = bundle.realm_id.clone();
     if foreign_last_station {
         let mut actor = rows[2].event.actor_id.as_account_id().unwrap().clone();
@@ -318,4 +355,30 @@ fn invalid_signed_replacement_head_is_quarantined_and_withheld_history_retracts_
     assert_eq!(cards[0].total_votes(), 0);
     assert!(cards[0].response_heads.is_empty());
     assert_eq!(store.verified_poll_inputs().len(), 2);
+}
+
+#[test]
+fn accepted_poll_revisions_and_redactions_rebuild_only_effective_messages() {
+    for edit in ["revise", "redact", "nonpoll", "definition_redact"] {
+        let (page, visible) = verified_page_with_edit(false, false, false, false, Some(edit));
+        let mut store = crate::state::isolated_store_for_tests(&format!("poll-effective-{edit}"));
+        store.ingest_verified_message_commits(&page).unwrap();
+        let cards = poll_cards_from_events_with_sidecar(
+            visible[0]["realm_id"].as_str().unwrap(),
+            &visible[..1],
+            Some(&store),
+            None,
+        );
+        if edit == "definition_redact" {
+            assert!(cards.is_empty());
+        } else {
+            assert_eq!(cards.len(), 1, "{edit}");
+            assert!(!cards[0].provisional, "{edit}");
+            assert_eq!(
+                (cards[0].votes_for(0), cards[0].votes_for(1)),
+                (1, 0),
+                "{edit}"
+            );
+        }
+    }
 }

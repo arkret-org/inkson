@@ -1710,27 +1710,28 @@ fn contacts_panel_with_header(
     };
     let session = ContactSessionStamp::observe(scope, context.clone());
     let ctx = context.clone();
-    let agents = crate::presentation::widgets::resource(scope, move || {
-        let _ = reload.get();
-        let stamp = session.get();
-        let ctx = ctx.clone();
-        async move {
-            if advanced {
-                return Ok(Vec::new());
+    let agents =
+        crate::presentation::widgets::resource(scope, move || {
+            let _ = reload.get();
+            let stamp = session.get();
+            let ctx = ctx.clone();
+            async move {
+                if advanced {
+                    return Ok(Vec::new());
+                }
+                let token = ctx.token.get_untracked();
+                let base = ctx.base_url.get_untracked();
+                let agents = with_authed_sdk_client(&base, token, |http| async move {
+                    Ok(http.agent_list().await?)
+                })
+                .await
+                .map_err(|error| error.display())?;
+                stamp
+                    .require_current(&ctx)
+                    .map_err(|_| tr("contacts.load_error"))?;
+                Ok(agents)
             }
-            let token = ctx.token.get_untracked();
-            let base = ctx.base_url.get_untracked();
-            let agents = with_authed_sdk_client(&base, token, |http| async move {
-                Ok(http.agent_list().await?)
-            })
-            .await
-            .map_err(|error| error.display())?;
-            stamp
-                .require_current(&ctx)
-                .map_err(|_| tr("contacts.load_error"))?;
-            Ok(agents)
-        }
-    });
+        });
     let status = context.contact_status;
     let combined_load = scope.cage(None);
     scope.effect(move || {

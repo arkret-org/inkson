@@ -94,7 +94,9 @@ fn inkson_accepts_server_contract_payloads() {
     .unwrap();
     describe.validate().expect("formal Station ServiceDescribe");
     assert_eq!(describe.service_kind, arkret_sdk::ServiceKind::Station);
-    assert!(describe.supports_operation(arkret_sdk::ServiceOperationId::SelfAuthzReadCheckV1));
+    assert!(
+        describe.supports_operation(arkret_sdk::ServiceOperationId::SelfAuthzGrantsReadEffectiveV1)
+    );
     assert_eq!(
         describe.transport_bindings[0].base_url(),
         "https://server.local/_arkret"
@@ -102,8 +104,7 @@ fn inkson_accepts_server_contract_payloads() {
 
     let mut identity = describe.clone();
     identity.service_kind = arkret_sdk::ServiceKind::IdentityRegistry;
-    identity.supported_operation_bundles =
-        Vec::new();
+    identity.supported_operation_bundles = Vec::new();
     identity
         .validate()
         .expect("identity describe uses canonical ServiceDescribe");
@@ -211,15 +212,6 @@ fn inkson_accepts_server_contract_payloads() {
         arkret_sdk::ServiceKind::DirectoryService
     );
 
-    let authz: inkson::models::AuthorizationCheckResponseBody = serde_json::from_value(json!({
-        "decision": "allow",
-        "reason_code": null,
-        "matched_grants": [{"actor_id": "ak:did_core:web:alice.example"}],
-        "obligations": []
-    }))
-    .unwrap();
-    assert_eq!(authz.decision, arkret_wire::AuthorizationDecision::Allow);
-
     // `EffectiveGrantSnapshot` is the SDK authoritative wire type. Every row binds the
     // canonical grant and its exact current-state revision atomically.
     let grants: inkson::models::EffectiveGrantSnapshot = serde_json::from_value(json!({
@@ -274,14 +266,6 @@ fn inkson_accepts_server_contract_payloads() {
     assert_eq!(grants.grants.len(), 1);
     assert_eq!(grants.grants[0].grant.issuer_authority_refs.len(), 1);
     assert_eq!(grants.grants[0].revision.stream_position, 2);
-
-    let invites: inkson::models::AuthorizationInvitePage = serde_json::from_value(json!({
-        "invites": [],
-        "next_cursor": null,
-        "has_more": false
-    }))
-    .unwrap();
-    assert!(invites.invites.is_empty());
 
     let push: inkson::models::PushRegisterDeviceResponseBody = serde_json::from_value(json!({
         "push_target_id": "ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8",

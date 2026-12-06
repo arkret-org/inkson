@@ -314,7 +314,10 @@ pub async fn update_profile(
     let signed = submitter.author_for_direct_submission(&event).await?;
     let body = arkret_wire::EventAdmissionSubmission::new(signed.into_event());
     arkret_models_collaboration::account_operations::validate_account_profile_submission(&body)?;
-    let outcome = submitter.http().submit_event(&submitter.verify_publication(body)?).await?;
+    let outcome = submitter
+        .http()
+        .submit_event(&submitter.verify_publication(body)?)
+        .await?;
     let arkret_wire::AuthoritySubmitResponseBody::Accepted { commit, .. } = outcome else {
         anyhow::bail!("Profile Event did not return an accepted RealmCommit");
     };
@@ -406,10 +409,10 @@ async fn submit_contact_response(
 ) -> anyhow::Result<()> {
     let session = crate::transport::auth::AuthoringSessionFence::capture()?;
     use arkret_sdk::contact_operations::{
-        ContactAcceptPrepareRequestBody, ContactAcceptRequestBody,
-        ContactCommitPhase, ContactCommitRequestBody, ContactOperationResponseBody,
-        ContactPreparePhase, ContactPreparedResponseBody, ContactRejectAction,
-        ContactRejectPrepareRequestBody, ContactRejectRequestBody,
+        ContactAcceptPrepareRequestBody, ContactAcceptRequestBody, ContactCommitPhase,
+        ContactCommitRequestBody, ContactOperationResponseBody, ContactPreparePhase,
+        ContactPreparedResponseBody, ContactRejectAction, ContactRejectPrepareRequestBody,
+        ContactRejectRequestBody,
     };
 
     let (operation_id, idempotency_key) =
@@ -975,10 +978,35 @@ fn owned_agent_reply_update_needed(
 /// `identity/consent-model.md` §3 / OpenAPI `ak.self.consent.read.list.v1`.
 pub async fn consent_cells(
     http: &arkret_sdk::http_client::Client,
-) -> anyhow::Result<arkret_sdk::ConsentList> {
-    http.get(arkret_wire::PATH_SELF_CONSENT_RESULTS)
-        .await
-        .map_err(anyhow::Error::from)
+) -> anyhow::Result<Vec<arkret_sdk::ConsentView>> {
+    let fence = crate::transport::auth::AuthoringSessionFence::capture()?;
+    let mut query = arkret_wire::cursor::PageQuery {
+        cursor: None,
+        limit: Some(200),
+    };
+    let mut cursors = std::collections::BTreeSet::new();
+    let mut peers = std::collections::BTreeSet::new();
+    let mut rows = Vec::new();
+    loop {
+        let page = http.consent_list(&query).await?;
+        page.validate()?;
+        fence.check()?;
+        for row in page.consents {
+            anyhow::ensure!(
+                peers.insert(arkret_sdk::canonical::canonical_json_string(&row.peer)?),
+                "Consent list repeated a frozen peer"
+            );
+            rows.push(row);
+        }
+        let Some(next) = page.next_cursor else {
+            return Ok(rows);
+        };
+        anyhow::ensure!(
+            cursors.insert(next.as_str().to_owned()),
+            "Consent list repeated a cursor"
+        );
+        query.cursor = Some(next.as_str().to_owned());
+    }
 }
 
 pub async fn identity_describe(
@@ -1296,9 +1324,9 @@ impl ConsentEdit {
             .unwrap_or_default()
             .to_vec())
     }
-    pub(crate) fn expected_current(&self) -> anyhow::Result<arkret_sdk::ConsentExpectedCurrent> {
+    pub(crate) fn expected_commit_id(&self) -> anyhow::Result<Option<arkret_sdk::RealmCommitId>> {
         self.check()?;
-        Ok(self.response.value()?.expected_current())
+        Ok(self.response.value()?.expected_commit_id())
     }
     pub(crate) fn replacement(
         &self,
@@ -1306,15 +1334,13 @@ impl ConsentEdit {
     ) -> anyhow::Result<arkret_sdk::ConsentReplacePayload> {
         let payload = arkret_sdk::ConsentReplacePayload {
             peer: self.peer().clone(),
-            expected_current: self.expected_current()?,
+            expected_commit_id: self.expected_commit_id()?,
             permissions: serde_json::from_str(raw)?,
         };
         payload.validate()?;
         anyhow::ensure!(
-            matches!(
-                payload.expected_current,
-                arkret_sdk::ConsentExpectedCurrent::NeverWritten
-            ) || payload.permissions != self.permissions()?,
+            matches!(payload.expected_commit_id, None)
+                || payload.permissions != self.permissions()?,
             "Consent replacement has no change"
         );
         Ok(payload)
@@ -1392,7 +1418,7 @@ pub(crate) async fn replace_consent(
     );
     anyhow::ensure!(
         replacement.peer == *edit.peer()
-            && replacement.expected_current == edit.expected_current()?,
+            && replacement.expected_commit_id == edit.expected_commit_id()?,
         "Consent confirmation belongs to another peer or read cut"
     );
     replacement.validate()?;
@@ -1409,7 +1435,7 @@ pub(crate) async fn replace_consent(
         holder.principal_id.as_str(),
         &root,
         edit.peer(),
-        replacement.expected_current,
+        replacement.expected_commit_id,
         replacement.permissions,
     )?
     .build_sdk_event("inkson")?;
@@ -1621,7 +1647,8 @@ where
             }
         };
         let set_event =
-            account_data_set_submission(submitter, type_key, content.clone(), snapshot.revision).await?;
+            account_data_set_submission(submitter, type_key, content.clone(), snapshot.revision)
+                .await?;
         let body = arkret_wire::ActorPrivateEventSubmitRequestBody::new(set_event);
         let outcome = submitter
             .http()
@@ -1629,7 +1656,9 @@ where
             .await;
         match outcome {
             Ok(arkret_wire::ActorPrivateEventSubmitResponseBody::AccountDataSet {
-                revision, updated_at, ..
+                revision,
+                updated_at,
+                ..
             }) => {
                 anyhow::ensure!(
                     Some(revision) == snapshot.revision.checked_add(1),
@@ -1801,7 +1830,10 @@ pub(crate) async fn delete_account_data_event(
             .submit_actor_private_event(&submitter.verify_publication(body)?)
             .await
         {
-            Ok(arkret_wire::ActorPrivateEventSubmitResponseBody::AccountDataSet { revision, .. }) => {
+            Ok(arkret_wire::ActorPrivateEventSubmitResponseBody::AccountDataSet {
+                revision,
+                ..
+            }) => {
                 anyhow::ensure!(
                     Some(revision) == snapshot.revision.checked_add(1),
                     "account_data delete outcome does not match the accepted Event"
@@ -1903,7 +1935,9 @@ pub async fn submit_read_cursor_advance(
         .submit_actor_private_event(&submitter.verify_publication(body)?)
         .await?
     {
-        arkret_wire::ActorPrivateEventSubmitResponseBody::ReadCursorAdvance { marker, .. } => Ok(marker),
+        arkret_wire::ActorPrivateEventSubmitResponseBody::ReadCursorAdvance { marker, .. } => {
+            Ok(marker)
+        }
         _ => anyhow::bail!("read cursor submit returned a different Event kind"),
     }
 }

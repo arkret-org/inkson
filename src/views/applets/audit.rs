@@ -548,8 +548,7 @@ async fn verified_lines(
                 effective_stream_head == before.realm_stream_head,
                 "registration read crossed the accepted current cut"
             );
-            let payload: arkret_sdk::AppletRegistrationPayload =
-                serde_json::from_value(current.value)?;
+            let payload: arkret_sdk::AppletRegistrationPayload = current.value;
             rows.push(row(
                 "applets.audit.current_registration",
                 format!(

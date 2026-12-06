@@ -3058,7 +3058,7 @@ mod tests {
         let outcome: arkret_models_crypto::KeysQueryResponseBody = serde_json::from_value(serde_json::json!({
             "device_keys": [{"account_id": intent.owner_actor_id().as_account_id().unwrap(), "device_keys": {
                 CREATOR_DEVICE: {"signer_evidence_ref": "ak:signer_evidence:sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                    "algorithms": {}, "trust_algorithms": [], "device_projection": {
+                    "trust_algorithms": [], "device_projection": {
                         "device_signing_key_did": format!("did:key:{}", arkret_sdk::ed25519_pubkey_to_did_key_multibase(ed25519_dalek::SigningKey::from_bytes(&[11; 32]).verifying_key().as_bytes())),
                         "hpke_key": "hpke-test", "device_authorize_event_id": intent.scope_create_event_id(),
                         "authorized_generation_ref": 7, "device_status": "active",

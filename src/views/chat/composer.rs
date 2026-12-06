@@ -405,7 +405,7 @@ fn preview(
         plaintext: !context.selected_channel_security_encrypted && !private,
         plain_enabled,
         secure_enabled,
-        polls_available: !context.selected_channel_security_encrypted && !private && !mixed,
+        polls_available: !private && !mixed,
         polls_enabled: !unavailable && !context.selected_realm_pending_mls_binding,
         schedule_available: !context.selected_channel_security_encrypted
             && !private

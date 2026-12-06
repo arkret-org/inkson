@@ -1,6 +1,65 @@
 use super::*;
 
 #[test]
+fn uncertain_card_delivery_blocks_a_second_event_without_rebasing_the_open_draft() {
+    let mut current = test_card(DEMO_STRAND_LEGAL_REVIEW_ID, "U");
+    current.authoring_basis = Some(arkret_wire::CurrentRevision {
+        commit_id: arkret_wire::RealmCommitId::from_digest([0x61; 32]),
+        stream_position: 4,
+    });
+    current.synthesis_basis = current.authoring_basis.clone();
+    current.synthesis = "captured draft source".to_owned();
+    let mut operation = RawOperationRecord {
+        operation_id: "draft-write".to_owned(),
+        realm_id: Some(TEST_REALM_ID.to_owned()),
+        received_at: chrono::Utc::now(),
+        payload: json!({
+            "kind":"ak.strand.update", "write_state":"queued", "body":{"strand_id":current.id,"patch":{"tracks.synthesis.content":{"type":"text/plain","text":"local edit"}}}
+        }),
+    };
+    for state in [
+        "queued",
+        "submitting",
+        "submitted",
+        "pending_commit",
+        "unconfirmed",
+    ] {
+        operation.payload["write_state"] = json!(state);
+        assert!(card_has_pending_update(
+            std::slice::from_ref(&operation),
+            TEST_REALM_ID,
+            &current.id
+        ));
+        assert!(!card_has_pending_update(
+            std::slice::from_ref(&operation),
+            "another-realm",
+            &current.id
+        ));
+    }
+    operation.payload["write_state"] = json!("failed");
+    assert!(!card_has_pending_update(
+        std::slice::from_ref(&operation),
+        TEST_REALM_ID,
+        &current.id
+    ));
+    let mut remote = current.clone();
+    remote.authoring_basis = Some(arkret_wire::CurrentRevision {
+        commit_id: arkret_wire::RealmCommitId::from_digest([0x62; 32]),
+        stream_position: 5,
+    });
+    remote.synthesis_basis = remote.authoring_basis.clone();
+    remote.synthesis = "concurrent accepted replacement".to_owned();
+    let mut columns = seed_columns();
+    columns[0].cards = vec![remote];
+    assert_eq!(
+        selected_card_projection_update(&current, &columns, &[operation], true),
+        None
+    );
+    assert_eq!(current.synthesis, "captured draft source");
+    assert_eq!(current.synthesis_basis.as_ref().unwrap().stream_position, 4);
+}
+
+#[test]
 fn card_edit_waits_for_the_complete_accepted_current() {
     let event_id =
         arkret_sdk::EventId::from_digest(arkret_sdk::canonical::DigestSuite::Sha256, [0x24; 32]);

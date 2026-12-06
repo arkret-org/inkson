@@ -909,9 +909,7 @@ mod tests {
 
     #[test]
     fn realm_creation_does_not_require_identity_resolver_or_upload_transport() {
-        let description = station(&[
-            "ak.operation_bundle.station.http_core_current.v1",
-        ]);
+        let description = station(&["ak.operation_bundle.station.http_core_current.v1"]);
         assert!(!description.supports_operation(ServiceOperationId::RootIdentityReadResolveV1));
         assert!(StationFeature::CreateRealm.ready(Some(&description)));
         assert!(StationFeature::CreateSpace.ready(Some(&description)));

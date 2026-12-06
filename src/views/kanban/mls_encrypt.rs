@@ -129,6 +129,7 @@ pub(super) async fn encrypt_private_card_detail_patch_values_for_effective_scope
     device_id: &str,
     state_store: SharedStateStore,
     sidecar: Option<&SidecarTrackWriteContext>,
+    expected_synthesis_commit_id: Option<arkret_sdk::RealmCommitId>,
 ) -> Result<(EncryptedPatchPlan, EncryptedWriteMlsEvents), String> {
     let account_scope = crate::secure_key_store::active_device_seed_scope()
         .ok_or_else(|| "active account authority is unavailable".to_owned())?;
@@ -180,11 +181,16 @@ pub(super) async fn encrypt_private_card_detail_patch_values_for_effective_scope
             realm_id: arkret_sdk::RealmId::new(realm_id).map_err(|e| e.to_string())?,
         },
     };
-    let operation =
-        build_card_detail_update_operation(realm_id, actor_id, strand_id, patch.clone())
-            .map_err(|e| e.to_string())?
-            .with_effective_scope(scope)
-            .map_err(|e| e.to_string())?;
+    let operation = build_card_detail_update_operation(
+        realm_id,
+        actor_id,
+        strand_id,
+        patch.clone(),
+        expected_synthesis_commit_id.clone(),
+    )
+    .map_err(|e| e.to_string())?
+    .with_effective_scope(scope)
+    .map_err(|e| e.to_string())?;
     let handle = state_store.handle();
     let frozen = api
         .event_submitter()
@@ -564,6 +570,10 @@ pub(super) async fn dispatch_card_detail_update(
             &device_id,
             state_store.clone(),
             sidecar_track_write.as_ref(),
+            current
+                .synthesis_basis
+                .as_ref()
+                .map(|revision| revision.commit_id.clone()),
         )
         .await
         {
@@ -619,6 +629,10 @@ pub(super) async fn dispatch_card_detail_update(
                 &actor_id,
                 &current.id,
                 sealed_patch,
+                current
+                    .synthesis_basis
+                    .as_ref()
+                    .map(|revision| revision.commit_id.clone()),
             )?
             .with_effective_scope(source_scope.clone())?;
             let operation = if let Some(frozen) = &frozen_content {
@@ -679,6 +693,14 @@ pub(super) async fn dispatch_card_detail_update(
     // exists, which is exactly why the optimistic row can be keyed by it: the
     // Event id is only known after the epoch's Event has been authored.
     let local_operation_id = crate::operation::LocalOperationId::new();
+    if state_store
+        .read(|store| card_has_pending_update(&store.load().raw_operations, &realm_id, &current.id))
+    {
+        board_status.revise(|status| {
+            *status = "This card has an unconfirmed update; keep the draft while its exact submission settles.".to_owned();
+        });
+        return false;
+    }
     let authoring = crate::operation::ActiveWrite::start(local_operation_id.clone());
     let operation_id = local_operation_id.to_string();
     let synthesis_entry_id = synthesis_revision_body
@@ -749,6 +771,10 @@ pub(super) async fn dispatch_card_detail_update(
     let update_realm_id = realm_id.clone();
     let update_actor_id = actor_id.clone();
     let update_strand_id = current.id.clone();
+    let expected_synthesis_commit_id = current
+        .synthesis_basis
+        .as_ref()
+        .map(|revision| revision.commit_id.clone());
     let submit_authority = match app
         .active_account
         .get()
@@ -764,185 +790,198 @@ pub(super) async fn dispatch_card_detail_update(
             return false;
         }
     };
-    // Saving closes the editor immediately. A component-scoped task would be
-    // cancelled as that edit subtree unmounts, leaving the durable operation
-    // permanently queued and never sending its Event. Run the protocol
-    // sequence at the root and retain only the app-owned state store across
-    // awaits; component UI signals are deliberately not captured.
+    // Callers own this future at the root. Wait for the actual receipt before
+    // closing the editor so a stale basis or uncertain delivery retains the
+    // user's draft and its original synthesis revision.
     let submit_state_store = state_store.handle();
-    {
-        let task_context = app.clone();
-        spawn_write(task_context, async move {
-            let _authoring = authoring;
-            let submit_event = match build_card_detail_update_operation(
-                &update_realm_id,
-                &update_actor_id,
-                &update_strand_id,
-                sealed_patch,
-            ) {
-                Ok(op) => {
-                    let op = if let Some(frozen) = frozen_content {
-                        frozen
-                            .with_typed_payload::<arkret_wire::event_spec::StrandUpdate>(
-                                match op.typed_payload::<arkret_wire::event_spec::StrandUpdate>() {
-                                    Ok(payload) => payload,
-                                    Err(error) => {
-                                        tracing::warn!(%error,"card payload installation failed");
-                                        return;
-                                    }
-                                },
-                            )
-                            .map(crate::operation::LocalOperation::new)
-                    } else {
-                        Ok(op)
-                    };
-                    let op = match op {
-                        Ok(op) => op,
-                        Err(error) => {
-                            tracing::warn!(%error,"frozen card payload installation failed");
-                            return;
-                        }
-                    };
-                    let op = op.with_local_operation_id(local_operation_id);
-                    match sidecar_effective_scope.as_ref() {
-                        Some(effective_scope) if effective_scope == &source_scope => {
-                            op.with_effective_scope(effective_scope.clone())
-                        }
-                        Some(_) => Err(anyhow::anyhow!(
-                            "the draft source belongs to a different effective scope"
-                        )),
-                        None => op.with_effective_scope(source_scope.clone()),
+    async move {
+        let _authoring = authoring;
+        let submit_event = match build_card_detail_update_operation(
+            &update_realm_id,
+            &update_actor_id,
+            &update_strand_id,
+            sealed_patch,
+            expected_synthesis_commit_id.clone(),
+        ) {
+            Ok(op) => {
+                let op = if let Some(frozen) = frozen_content {
+                    frozen
+                        .with_typed_payload::<arkret_wire::event_spec::StrandUpdate>(
+                            match op.typed_payload::<arkret_wire::event_spec::StrandUpdate>() {
+                                Ok(payload) => payload,
+                                Err(error) => {
+                                    tracing::warn!(%error,"card payload installation failed");
+                                    return false;
+                                }
+                            },
+                        )
+                        .map(crate::operation::LocalOperation::new)
+                } else {
+                    Ok(op)
+                };
+                let op = match op {
+                    Ok(op) => op,
+                    Err(error) => {
+                        tracing::warn!(%error,"frozen card payload installation failed");
+                        return false;
                     }
+                };
+                let op = op.with_local_operation_id(local_operation_id);
+                match sidecar_effective_scope.as_ref() {
+                    Some(effective_scope) if effective_scope == &source_scope => {
+                        op.with_effective_scope(effective_scope.clone())
+                    }
+                    Some(_) => Err(anyhow::anyhow!(
+                        "the draft source belongs to a different effective scope"
+                    )),
+                    None => op.with_effective_scope(source_scope.clone()),
                 }
-                Err(error) => Err(error),
-            };
-            let submit_event = match submit_event {
-                Ok(op) => op,
-                Err(error) => {
-                    let error = format!("cannot update card: {error:#}");
-                    submit_state_store.write(|store| {
-                        store.update_raw_operation_write_state(
-                            &operation_id,
-                            "failed",
-                            None,
-                            Some(error.clone()),
-                        );
-                    });
-                    tracing::warn!(%error, "cannot author encrypted card update");
-                    return;
-                }
-            };
-            if let Some(reason) = kanban_plaintext_block_reason(guard_security_state, &submit_event)
-            {
+            }
+            Err(error) => Err(error),
+        };
+        let submit_event = match submit_event {
+            Ok(op) => op,
+            Err(error) => {
+                let error = format!("cannot update card: {error:#}");
                 submit_state_store.write(|store| {
                     store.update_raw_operation_write_state(
                         &operation_id,
                         "failed",
                         None,
-                        Some(reason.clone()),
+                        Some(error.clone()),
                     );
                 });
-                tracing::warn!(%reason, "encrypted card update blocked");
-                return;
+                tracing::warn!(%error, "cannot author encrypted card update");
+                board_status.revise(|status| *status = error);
+                return false;
             }
-            // The optimistic row was enqueued before the patch could be sealed, so
-            // the body lands here, once it exists.
+        };
+        if let Some(reason) = kanban_plaintext_block_reason(guard_security_state, &submit_event) {
             submit_state_store.write(|store| {
-                store.update_raw_operation_body(&operation_id, submit_event.payload_value());
+                store.update_raw_operation_write_state(
+                    &operation_id,
+                    "failed",
+                    None,
+                    Some(reason.clone()),
+                );
             });
-            let update_state_store = submit_state_store.clone();
-            let update_authority = submit_authority.clone();
-            match with_authed_api(&base_url, api_token.clone(), |api| async move {
-                api.event_submitter()?
-                    .with_state_store(update_state_store)
-                    .with_authority(update_authority)
-                    .submit_sdk_event(&submit_event)
-                    .await
-            })
-            .await
-            {
-                Ok(resp) => {
-                    submit_state_store.write(|store| {
-                        store.update_raw_operation_write_state(
-                            &operation_id,
-                            if resp.is_committed() {
-                                "accepted"
-                            } else {
-                                "queued"
-                            },
-                            Some(resp.event_id.clone()),
-                            None,
-                        );
-                    });
-                    tracing::debug!(
-                        kind = %kind,
-                        event_id = %short_protocol_id(&resp.event_id),
-                        "detached card update accepted by server"
-                    );
-                    if effective_security_encrypted {
-                        let Some(backup_account_scope) = backup_account_scope else {
-                            tracing::warn!(
-                                "active account authority is unavailable after encrypted write"
-                            );
-                            return;
-                        };
-
-                        // X11.2 — first-write trigger. After this encrypted write
-                        // landed, auto-back up the account secret when possible.
-                        // The helper dedupes its server probe per account/session, so
-                        // ordinary writes do not list backups repeatedly.
-                        if let Some(signal) = backup_trigger_signal {
-                            crate::components::maybe_auto_backup_mls_after_encrypted_write(
-                                app.clone(),
-                                base_for_backup_trigger.clone(),
-                                api_token.clone(),
-                                backup_account_scope.authority.clone(),
-                                actor_for_backup_trigger.clone(),
-                                backup_account_scope.device_id.to_string(),
-                                state_store.handle(),
-                                signal,
-                            )
-                            .await;
-                        }
-                    }
-                }
-                Err(err) if crate::event_submit::is_durably_queued_error(err.inner()) => {
-                    tracing::debug!(%operation_id, "encrypted card update remains durably queued");
-                }
-                Err(err) => {
-                    let error = err.display().to_string();
-                    submit_state_store.write(|store| {
-                        store.update_raw_operation_write_state(
-                            &operation_id,
-                            "failed",
-                            None,
-                            Some(error.clone()),
-                        );
-                    });
-                    // §2.4.1 `epoch_update_required`: arm the coverage repair so the
-                    // per-Realm MLS effect advances the epoch. Without this the
-                    // refusal is just another failed write and the scope never
-                    // recovers.
-                    let paused = submit_state_store.write(|store| {
-                        crate::mls::coverage_liveness::note_e2ee_submit_refusal_in_store(
-                            store,
-                            &realm_id,
-                            err.inner(),
-                        )
-                    });
-                    if paused {
-                        tracing::warn!(
-                            kind = %kind,
-                            "card update paused while MLS epoch advances to cover governance Seal"
-                        );
-                    } else {
-                        tracing::warn!(kind = %kind, %error, "detached card update failed");
-                    }
-                }
-            }
+            tracing::warn!(%reason, "encrypted card update blocked");
+            board_status.revise(|status| *status = reason);
+            return false;
+        }
+        // The optimistic row was enqueued before the patch could be sealed, so
+        // the body lands here, once it exists.
+        submit_state_store.write(|store| {
+            store.update_raw_operation_body(&operation_id, submit_event.payload_value());
         });
-    };
-    true
+        let update_state_store = submit_state_store.clone();
+        let update_authority = submit_authority.clone();
+        match with_authed_api(&base_url, api_token.clone(), |api| async move {
+            api.event_submitter()?
+                .with_state_store(update_state_store)
+                .with_authority(update_authority)
+                .submit_sdk_event(&submit_event)
+                .await
+        })
+        .await
+        {
+            Ok(resp) => {
+                let committed = resp.is_committed();
+                submit_state_store.write(|store| {
+                    store.update_raw_operation_write_state(
+                        &operation_id,
+                        if resp.is_committed() {
+                            "accepted"
+                        } else {
+                            "queued"
+                        },
+                        Some(resp.event_id.clone()),
+                        None,
+                    );
+                });
+                tracing::debug!(
+                    kind = %kind,
+                    event_id = %short_protocol_id(&resp.event_id),
+                    "card update received by server"
+                );
+                board_status.revise(|status| {
+                    *status = if committed {
+                        String::new()
+                    } else {
+                        "Update queued; keep this draft until acceptance is confirmed.".to_owned()
+                    };
+                });
+                if committed && effective_security_encrypted {
+                    let Some(backup_account_scope) = backup_account_scope else {
+                        tracing::warn!(
+                            "active account authority is unavailable after encrypted write"
+                        );
+                        return committed;
+                    };
+
+                    // X11.2 — first-write trigger. After this encrypted write
+                    // landed, auto-back up the account secret when possible.
+                    // The helper dedupes its server probe per account/session, so
+                    // ordinary writes do not list backups repeatedly.
+                    if let Some(signal) = backup_trigger_signal {
+                        crate::components::maybe_auto_backup_mls_after_encrypted_write(
+                            app.clone(),
+                            base_for_backup_trigger.clone(),
+                            api_token.clone(),
+                            backup_account_scope.authority.clone(),
+                            actor_for_backup_trigger.clone(),
+                            backup_account_scope.device_id.to_string(),
+                            state_store.handle(),
+                            signal,
+                        )
+                        .await;
+                    }
+                }
+                committed
+            }
+            Err(err) if crate::event_submit::is_durably_queued_error(err.inner()) => {
+                tracing::debug!(%operation_id, "encrypted card update remains durably queued");
+                board_status.revise(|status| {
+                    *status =
+                        "Update queued; keep this draft until acceptance is confirmed.".to_owned();
+                });
+                false
+            }
+            Err(err) => {
+                let error = err.display().to_string();
+                submit_state_store.write(|store| {
+                    store.update_raw_operation_write_state(
+                        &operation_id,
+                        "failed",
+                        None,
+                        Some(error.clone()),
+                    );
+                });
+                // §2.4.1 `epoch_update_required`: arm the coverage repair so the
+                // per-Realm MLS effect advances the epoch. Without this the
+                // refusal is just another failed write and the scope never
+                // recovers.
+                let paused = submit_state_store.write(|store| {
+                    crate::mls::coverage_liveness::note_e2ee_submit_refusal_in_store(
+                        store,
+                        &realm_id,
+                        err.inner(),
+                    )
+                });
+                if paused {
+                    tracing::warn!(
+                        kind = %kind,
+                        "card update paused while MLS epoch advances to cover governance Seal"
+                    );
+                } else {
+                    tracing::warn!(kind = %kind, %error, "card update failed");
+                }
+                board_status.revise(|status| *status = error);
+                false
+            }
+        }
+    }
+    .await
 }
 
 pub(super) fn build_card_detail_update_operation(
@@ -950,7 +989,24 @@ pub(super) fn build_card_detail_update_operation(
     actor_id: &str,
     strand_id: &str,
     patch: Value,
+    expected_synthesis_commit_id: Option<arkret_sdk::RealmCommitId>,
 ) -> anyhow::Result<crate::operation::LocalOperation> {
-    crate::operation::ak_ops::strand_update_patch(realm_id, actor_id, strand_id, patch)?
-        .build_sdk_event("inkson")
+    let patch: arkret_sdk::Patch = serde_json::from_value(patch)?;
+    let strand = arkret_sdk::StrandId::new(strand_id)?;
+    let body_write = patch.iter().any(|(path, _)| {
+        matches!(
+            path.as_str(),
+            "tracks.synthesis.content" | "tracks.synthesis.encrypted_content"
+        )
+    });
+    let payload = if body_write {
+        arkret_sdk::StrandPatchPayload::for_synthesis(strand, patch, expected_synthesis_commit_id)?
+    } else {
+        arkret_sdk::StrandPatchPayload::for_strand(strand, patch)?
+    };
+    crate::operation::TypedOperationBuilder::new::<arkret_sdk::event_spec::StrandUpdate>(
+        realm_id, actor_id, payload,
+    )
+    .target_ref(strand_id)
+    .build_sdk_event("inkson")
 }

@@ -299,7 +299,7 @@ async fn device_authoring_requeries_only_across_a_same_session_device_refresh() 
             "device_keys": [{"account_id": account, "device_keys": {
                 DEVICE: {
                     "signer_evidence_ref": "ak:signer_evidence:sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                    "algorithms": {}, "trust_algorithms": [],
+                    "trust_algorithms": [],
                     "device_projection": {
                         "device_signing_key_did": format!("did:key:{}", signer.public_key_multibase().unwrap()),
                         "hpke_key": "hpke-test",
@@ -2945,7 +2945,7 @@ fn unresolved_consent_replacement_blocks_reauthoring_only_for_its_exact_peer() {
         "actor_id": account_actor(),
         "authorization_ref": arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [91; 32]),
         "created_at": "2026-05-19T00:00:00.000Z",
-        "payload": {"peer":peer, "expected_current":{"state":"never_written"}, "permissions":[]}
+        "payload": {"peer":peer, "expected_commit_id":null, "permissions":[]}
     })).unwrap();
     let event = author_and_sign(intent, &signer);
     for status in [

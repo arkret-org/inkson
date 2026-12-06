@@ -34,8 +34,10 @@ pub use message_actions::{
 };
 pub use page::{ChatPanelProps, chat_panel, page};
 pub(crate) mod model;
+mod pin_notes;
 mod poll_submission;
 mod pool;
+mod reaction_moderation;
 pub use pool::ChatStatePool;
 mod retained_host;
 mod right_panel;

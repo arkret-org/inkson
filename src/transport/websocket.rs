@@ -549,9 +549,7 @@ pub(crate) mod tests {
         bundle_id: &str,
         binding: arkret_sdk::TransportBinding,
     ) -> arkret_sdk::ServiceDescribe {
-        let mut bundles = vec![
-            bundle_id.to_owned(),
-        ];
+        let mut bundles = vec![bundle_id.to_owned()];
         bundles.sort();
         bundles.dedup();
         let transports = if matches!(binding, arkret_sdk::TransportBinding::Websocket { .. }) {

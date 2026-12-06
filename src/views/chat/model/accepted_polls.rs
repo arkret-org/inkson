@@ -1,0 +1,342 @@
+//! Client-only poll folding from immutable authority-verified Message sources.
+use std::collections::BTreeMap;
+
+use arkret_models_collaboration::events_payloads::PollContentBlock;
+use arkret_models_collaboration::events_payloads::message::{
+    MessageCreatePayload, MessageRedactPayload, MessageRevisePayload,
+};
+use arkret_models_collaboration::poll::{PollPartition, PollResponseSet, VerifiedPollVote};
+
+use super::*;
+use crate::state::VerifiedPollInput;
+
+struct PollMessage<'a> {
+    original: &'a VerifiedPollInput,
+    body_source: &'a VerifiedPollInput,
+    block: Option<PollContentBlock>,
+    unresolved: bool,
+    redacted: bool,
+}
+
+/// A local plaintext cache is usable only for this account's own exact accepted
+/// Message. Other senders always pass the original-Event AEAD receive path.
+fn content_block(
+    input: &VerifiedPollInput,
+    store: &LocalStateStore,
+    identity: Option<(&arkret_sdk::AccountId, &str, &arkret_sdk::DeviceId)>,
+    content: Option<arkret_sdk::ContentBlock>,
+    encrypted: Option<arkret_sdk::EncryptedEnvelope>,
+) -> std::result::Result<Option<PollContentBlock>, ()> {
+    let event = &input.event;
+    let original = serde_json::to_value(event).map_err(|_| ())?;
+    if verify_chat_envelope_proof_for_realm(
+        event.realm_id.as_str(),
+        &original,
+        Some(store),
+        identity,
+    ) != ChatProofVerdict::Verified
+    {
+        return Err(());
+    }
+    let value = if let Some(content) = content {
+        serde_json::to_value(content).map_err(|_| ())?
+    } else if let Some(encrypted) = encrypted {
+        let (authority, _, device) = identity.ok_or(())?;
+        let sender = verified_chat_sender_domain_for_realm(
+            event.realm_id.as_str(),
+            &original,
+            Some(store),
+            identity,
+        )
+        .ok_or(())?;
+        if let Some(decrypted) = super::events::decrypt_chat_encrypted_content_value(
+            store,
+            event.realm_id.as_str(),
+            authority,
+            device,
+            event,
+            &serde_json::to_value(encrypted).map_err(|_| ())?,
+            Some(&sender),
+        ) {
+            decrypted
+        } else if event.actor_id.as_account_id() == Some(authority) {
+            let message_id = match event.kind {
+                arkret_sdk::EventKind::MessageCreate => {
+                    arkret_sdk::MessageId::from_event_id(&event.event_id)
+                }
+                _ => return Err(()),
+            };
+            let payload: MessageCreatePayload =
+                serde_json::from_value(serde_json::to_value(&event.payload).map_err(|_| ())?)
+                    .map_err(|_| ())?;
+            let plaintext = store
+                .private_plaintext_for(
+                    event.realm_id.as_str(),
+                    payload.strand_id.as_str(),
+                    &format!("message-content:{message_id}"),
+                )
+                .ok_or(())?;
+            serde_json::from_str(&plaintext).map_err(|_| ())?
+        } else {
+            return Err(());
+        }
+    } else {
+        return Ok(None);
+    };
+    // ContentBlock is the registered polymorphic boundary, immediately decoded
+    // into the SDK's closed poll union before any business interpretation.
+    match serde_json::from_value::<PollContentBlock>(value) {
+        Ok(block) if block.validate().is_ok() => Ok(Some(block)),
+        _ => Ok(None),
+    }
+}
+
+pub(super) fn verified_poll_cards(
+    realm: &str,
+    visible_events: &[Value],
+    store: &LocalStateStore,
+    identity: Option<(&arkret_sdk::AccountId, &str, &arkret_sdk::DeviceId)>,
+    inputs: &[VerifiedPollInput],
+) -> Vec<crate::messaging::polls::PollCard> {
+    let mut ordered = inputs
+        .iter()
+        .filter(|input| input.event.realm_id.as_str() == realm)
+        .collect::<Vec<_>>();
+    ordered.sort_by_key(|input| {
+        (
+            &input.accepted_ref.stream_ref,
+            input.accepted_ref.stream_position,
+        )
+    });
+    let mut messages = BTreeMap::<arkret_sdk::MessageId, PollMessage<'_>>::new();
+    let mut unknown = Vec::new();
+    for input in ordered {
+        let event = &input.event;
+        if event.scope_ref
+            != (arkret_sdk::ScopeRef::Realm {
+                realm_id: event.realm_id.clone(),
+            })
+            || input.accepted_ref.stream_ref
+                != (arkret_sdk::CommitStreamRef::Realm {
+                    realm_id: event.realm_id.clone(),
+                })
+        {
+            continue;
+        }
+        match event.kind {
+            arkret_sdk::EventKind::MessageCreate => {
+                let Ok(payload) = serde_json::from_value::<MessageCreatePayload>(
+                    serde_json::json!(&event.payload),
+                ) else {
+                    continue;
+                };
+                let block = content_block(
+                    input,
+                    store,
+                    identity,
+                    payload.content,
+                    payload.encrypted_content,
+                );
+                if block.is_err() {
+                    unknown.push(input.accepted_ref.clone());
+                }
+                messages.insert(
+                    arkret_sdk::MessageId::from_event_id(&event.event_id),
+                    PollMessage {
+                        original: input,
+                        body_source: input,
+                        unresolved: block.is_err(),
+                        block: block.ok().flatten(),
+                        redacted: false,
+                    },
+                );
+            }
+            arkret_sdk::EventKind::MessageRevise => {
+                let Ok(payload) = serde_json::from_value::<MessageRevisePayload>(
+                    serde_json::json!(&event.payload),
+                ) else {
+                    continue;
+                };
+                let Some(current) = messages.get_mut(&payload.message_id) else {
+                    unknown.push(input.accepted_ref.clone());
+                    continue;
+                };
+                if current.redacted
+                    || (payload.content.is_none() && payload.encrypted_content.is_none())
+                {
+                    continue;
+                }
+                let block = content_block(
+                    input,
+                    store,
+                    identity,
+                    payload.content,
+                    payload.encrypted_content,
+                );
+                current.unresolved = block.is_err();
+                if current.unresolved {
+                    unknown.push(input.accepted_ref.clone());
+                }
+                current.block = block.ok().flatten();
+                current.body_source = input;
+            }
+            arkret_sdk::EventKind::MessageRedact => {
+                let Ok(payload) = serde_json::from_value::<MessageRedactPayload>(
+                    serde_json::json!(&event.payload),
+                ) else {
+                    continue;
+                };
+                let original = serde_json::to_value(event).ok();
+                if original.as_ref().is_none_or(|original| {
+                    verify_chat_envelope_proof_for_realm(realm, original, Some(store), identity)
+                        != ChatProofVerdict::Verified
+                }) {
+                    unknown.push(input.accepted_ref.clone());
+                    if let Some(current) = messages.get_mut(&payload.message_id) {
+                        current.unresolved = true;
+                        current.block = None;
+                    }
+                    continue;
+                }
+                if let Some(current) = messages.get_mut(&payload.message_id) {
+                    current.redacted = true;
+                    current.block = None;
+                }
+            }
+            _ => {}
+        }
+    }
+    let visible = visible_events
+        .iter()
+        .flat_map(|event| message_candidates(event))
+        .filter_map(|value| {
+            value
+                .get("event_id")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut cards = Vec::new();
+    let mut indexes = BTreeMap::new();
+    for (message_id, message) in &messages {
+        let Some(PollContentBlock::Definition(definition)) = &message.block else {
+            continue;
+        };
+        if message.redacted || !visible.contains(message.original.event.event_id.as_str()) {
+            continue;
+        }
+        let mut card = crate::messaging::polls::PollCard::from_definition(
+            message.original.event.event_id.to_string(),
+            message_id,
+            definition,
+        );
+        card.verified_scope = Some(message.original.event.scope_ref.clone());
+        card.provisional = message.unresolved
+            || !store.verified_poll_partition_complete(
+                &message.original.accepted_ref.stream_ref,
+                message.original.accepted_ref.stream_position,
+            )
+            || unknown.iter().any(|source| {
+                source.stream_ref == message.original.accepted_ref.stream_ref
+                    && source.stream_position >= message.original.accepted_ref.stream_position
+            });
+        indexes.insert(message_id.clone(), cards.len());
+        cards.push(card);
+    }
+    let mut responses = messages
+        .values()
+        .filter(|message| !message.redacted && !message.unresolved)
+        .filter_map(|message| {
+            let Some(PollContentBlock::Response(response)) = &message.block else {
+                return None;
+            };
+            Some((message, response))
+        })
+        .collect::<Vec<_>>();
+    responses.sort_by_key(|(message, _)| {
+        (
+            &message.body_source.accepted_ref.stream_ref,
+            message.body_source.accepted_ref.stream_position,
+        )
+    });
+    let mut reduced = PollResponseSet::default();
+    let mut accepted = BTreeMap::new();
+    for (message, response) in responses {
+        let Some(index) = indexes.get(&response.poll_response.poll_ref).copied() else {
+            continue;
+        };
+        let Some(poll) = messages.get(&response.poll_response.poll_ref) else {
+            continue;
+        };
+        if poll.original.accepted_ref.stream_position
+            >= message.original.accepted_ref.stream_position
+            || poll.original.event.scope_ref != message.original.event.scope_ref
+        {
+            continue;
+        }
+        let partition = PollPartition {
+            realm_id: message.original.event.realm_id.clone(),
+            stream_ref: message.body_source.accepted_ref.stream_ref.clone(),
+            poll_ref: response.poll_response.poll_ref.clone(),
+            poll_event_ref: poll.original.event.event_id.clone(),
+            actor_id: message.original.event.actor_id.clone(),
+        };
+        let heads = if message.body_source.event.kind == arkret_sdk::EventKind::MessageCreate {
+            serde_json::from_value::<MessageCreatePayload>(serde_json::json!(
+                &message.body_source.event.payload
+            ))
+            .map(|payload| payload.poll_response_heads)
+            .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let answers = cards[index]
+            .options
+            .iter()
+            .map(|option| option.id.clone())
+            .collect();
+        let source = message.body_source.accepted_ref.clone();
+        let Ok(vote) = VerifiedPollVote::new(
+            partition.clone(),
+            source.clone(),
+            &response.poll_response.selections,
+            &answers,
+            cards[index].max_selection_count as usize,
+            heads,
+            |id| accepted.get(id).cloned(),
+        ) else {
+            continue;
+        };
+        if reduced.insert(vote).is_err() {
+            cards[index].provisional = true;
+            continue;
+        }
+        accepted.insert(source.event_id.clone(), (partition.clone(), source.clone()));
+        // A revision retains the response Message's original identity for any
+        // later plaintext declaration referring to that accepted response.
+        accepted
+            .entry(message.original.event.event_id.clone())
+            .or_insert((partition, message.original.accepted_ref.clone()));
+    }
+    for (partition, projection) in reduced.project(true) {
+        let Some(index) = indexes.get(&partition.poll_ref).copied() else {
+            continue;
+        };
+        if let Some(winner) = projection.winner {
+            cards[index].response_heads.insert(
+                partition.actor_id.clone(),
+                arkret_sdk::PollResponseHead {
+                    poll_event_ref: partition.poll_event_ref,
+                    response_event_ref: winner.event_id,
+                },
+            );
+        }
+        let card = &mut cards[index];
+        for (option, voters) in card.options.iter().zip(card.votes.iter_mut()) {
+            if projection.selections.contains(&option.id) {
+                voters.push(partition.actor_id.clone());
+            }
+        }
+    }
+    cards
+}

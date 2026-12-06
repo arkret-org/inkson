@@ -1236,6 +1236,7 @@ pub(crate) fn install_current_card_sources(
             view.title = metadata.title.unwrap_or_default();
             view.summary = metadata.summary;
             view.fields = metadata.fields.into_iter().collect();
+            let synthesis_basis = strand.synthesis_revision.clone();
             view.content = strand.content;
             view.encrypted_content = strand.encrypted_content;
             view.tracks = strand.tracks;
@@ -1316,6 +1317,7 @@ pub(crate) fn install_current_card_sources(
             complete.assignee = card.assignee.clone();
             complete.assigned_to_relations = card.assigned_to_relations.clone();
             complete.authoring_basis = Some(revision);
+            complete.synthesis_basis = synthesis_basis;
             if missing_original {
                 unreadable.insert(card.id.clone());
             }

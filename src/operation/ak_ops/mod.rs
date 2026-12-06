@@ -96,6 +96,7 @@ pub(crate) fn strand_create_payload(
             created_at: object.created_at,
             updated_by: object.updated_by,
             updated_at: object.updated_at,
+            synthesis_revision: None,
         },
     })
 }

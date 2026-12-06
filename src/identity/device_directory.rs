@@ -748,7 +748,7 @@ mod verification_method_controller_tests {
             "device_keys": [{"account_id": account, "device_keys": {
                 device.as_str(): {
                     "signer_evidence_ref": FIXTURE_SIGNER_EVIDENCE_REF,
-                    "algorithms": {}, "trust_algorithms": [],
+                    "trust_algorithms": [],
                     "device_projection": projection
                 }
             }}],

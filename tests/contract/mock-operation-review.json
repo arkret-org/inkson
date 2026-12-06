@@ -1109,7 +1109,7 @@
       "mock_test": null
     },
     {
-      "operation_id": "ak.self.applet.ghost.command.preview.v1",
+      "operation_id": "ak.self.applet.ghost.command.prepare.v1",
       "verification_need": "native_authority",
       "reason": "Requires the real accepted installation/grant/current-revision plan and exact administrator/runtime/governor identities. Preview digests, signed candidates, approval or revoke/configuration replay must be tied to that actual cut and original results; a Service transport response never proves creation/admission.",
       "normative_documents": [
@@ -1123,7 +1123,7 @@
       "mock_test": null
     },
     {
-      "operation_id": "ak.self.applet.install.command.preview.v1",
+      "operation_id": "ak.self.applet.install.command.prepare.v1",
       "verification_need": "native_authority",
       "reason": "Requires the real accepted installation/grant/current-revision plan and exact administrator/runtime/governor identities. Preview digests, signed candidates, approval or revoke/configuration replay must be tied to that actual cut and original results; a Service transport response never proves creation/admission.",
       "normative_documents": [
@@ -1529,7 +1529,7 @@
       "mock_test": null
     },
     {
-      "operation_id": "ak.self.applet.bot.command.preview.v1",
+      "operation_id": "ak.self.applet.bot.command.prepare.v1",
       "verification_need": "native_authority",
       "reason": "Requires the real accepted installation/grant/current-revision plan and exact administrator/runtime/governor identities. Preview digests, signed candidates, approval or revoke/configuration replay must be tied to that actual cut and original results; a Service transport response never proves creation/admission.",
       "normative_documents": [

@@ -74,13 +74,21 @@ pub(crate) fn shared_message_pin_add_operation(
     pin_scope: &SharedPinScope,
     target_ref: &str,
     rank: &str,
+    note: Option<String>,
+    encrypted: bool,
 ) -> anyhow::Result<crate::operation::LocalOperation> {
+    anyhow::ensure!(
+        !encrypted || note.is_none(),
+        "plaintext pin note requires a plaintext channel"
+    );
     let payload = arkret_sdk::PinAddPayload {
         pin_scope: sdk_pin_scope(pin_scope)?,
         target_ref: target_ref.to_owned(),
         rank: rank.to_owned(),
-        note: None,
+        note,
+        encrypted_note: None,
     };
+    payload.validate()?;
     crate::operation::TypedOperationBuilder::new::<arkret_sdk::event_spec::PinAdd>(
         realm_id, actor, payload,
     )

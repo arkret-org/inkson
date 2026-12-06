@@ -247,7 +247,7 @@ fn admission_endpoint_requires_exact_current_join_original() {
         arkret_sdk::InviteId::new("ak:invite:AY6DJbBwavsGTQuBZZiqqw9MVcqPZ8QX8invQ3i2kpi7")
             .unwrap(),
         account.clone(),
-        arkret_sdk::InvitePreviousState::Pending,
+        arkret_sdk::InviteExpectedState::Pending,
     );
     let event = arkret_wire::test_support::raw_event_for_actor_at(
         "ak.invite.accept",

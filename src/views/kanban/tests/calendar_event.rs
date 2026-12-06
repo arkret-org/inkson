@@ -170,6 +170,7 @@ fn calendar_location_uses_the_shared_metadata_encryption_boundary_once() {
         "ak:did_core:web:alice.example",
         TEST_CALENDAR_STRAND_ID,
         patch,
+        None,
     )
     .unwrap();
     for security in [Some(true), None] {
@@ -1017,4 +1018,69 @@ fn rsvp_display_prefers_the_instance_answer_over_the_series_fallback() {
     );
     // Instance overrides series; the two tiers are never unioned.
     assert_eq!(display.own_status.as_deref(), Some("declined"));
+}
+
+#[test]
+fn instance_edit_preserves_neighbours_and_cancelled_instances_can_be_restored() {
+    let calendar = CalendarCardFields {
+        start: "2026-10-05T09:00:00".into(),
+        end: "2026-10-05T10:00:00".into(),
+        timezone: "Asia/Shanghai".into(),
+        status: "confirmed".into(),
+        recurrence_frequency: "weekly".into(),
+        ..Default::default()
+    };
+    let fields = calendar_event_fields_from_draft(&calendar).unwrap();
+    let now = chrono::DateTime::parse_from_rfc3339("2026-10-01T00:00:00Z")
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    let basis = vec![format!("sha256:{}", "1".repeat(64))];
+    let original = calendar_agenda(&calendar, &basis, now).unwrap();
+    let first = &original[0].occurrence;
+    let second = &original[1].occurrence;
+    let cancelled = |key: &str| arkret_sdk::CalendarOccurrenceOverride {
+        occurrence_key: key.into(),
+        status: arkret_sdk::CalendarOccurrenceOverrideStatus::Cancelled,
+        start: None,
+        end: None,
+        location: None,
+        call_id: None,
+    };
+    let updated =
+        calendar_with_occurrence_override(&calendar, second, Some(cancelled(second))).unwrap();
+    let updated =
+        calendar_with_occurrence_override(&updated, first, Some(cancelled(first))).unwrap();
+    let typed = calendar_event_fields_from_draft(&updated).unwrap();
+    let overrides = typed.occurrence_overrides.as_ref().unwrap();
+    assert_eq!(overrides.len(), 2);
+    assert!(overrides[0].occurrence_key.as_bytes() < overrides[1].occurrence_key.as_bytes());
+    assert_eq!(typed.start, fields.start);
+    assert_eq!(typed.recurrence, fields.recurrence);
+    assert!(
+        !calendar_agenda(&updated, &basis, now)
+            .unwrap()
+            .iter()
+            .any(|item| item.occurrence == *first)
+    );
+    assert!(
+        calendar_display_agenda(&updated, &basis, now)
+            .unwrap()
+            .iter()
+            .any(|item| item.occurrence == *first && item.cancelled)
+    );
+    let restored = calendar_with_occurrence_override(&updated, first, None).unwrap();
+    assert_eq!(
+        calendar_event_fields_from_draft(&restored)
+            .unwrap()
+            .occurrence_overrides
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(
+        calendar_agenda(&restored, &basis, now)
+            .unwrap()
+            .iter()
+            .any(|item| item.occurrence == *first)
+    );
 }

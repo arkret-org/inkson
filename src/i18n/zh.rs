@@ -329,6 +329,15 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("chat.composer.retry_attachments", "重试上传");
     dict.set("kanban.ui.board_title", "看板标题");
     dict.set("kanban.ui.boards", "看板");
+    dict.set("kanban.ui.call_id", "关联通话");
+    dict.set("kanban.ui.edit_this_occurrence", "编辑本次日程");
+    dict.set(
+        "kanban.ui.only_this_occurrence",
+        "仅修改本次日程，其他实例的 RSVP 保持不变。",
+    );
+    dict.set("kanban.ui.reschedule_this_occurrence", "本次改期");
+    dict.set("kanban.ui.cancel_this_occurrence", "取消本次日程");
+    dict.set("kanban.ui.restore_series_occurrence", "恢复系列安排");
     dict.set("kanban.ui.calendar", "日程");
     dict.set("kanban.ui.calendar_status", "日程状态");
     dict.set("kanban.ui.cancel_card", "取消卡片");
@@ -1767,6 +1776,8 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("moderation.reason.misinformation", "虚假信息");
     dict.set("moderation.reason.other", "其他");
     dict.set("chat.button.react", "回应");
+    dict.set("chat.reaction.review_remove", "审核移除表态");
+    dict.set("chat.reaction.confirm_remove", "移除这条精确表态");
     dict.set("chat.button.redact", "撤回");
     // Member visual identity (member.badge.*)
     dict.set("member.badge.agent", "智能体");
@@ -1845,6 +1856,10 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("message.shared_pins_syncing", "正在同步共享置顶列表。");
     dict.set("message.shared_pin", "共享钉选");
     dict.set("message.shared_unpin", "取消共享钉选");
+    dict.set("message.pin_note", "置顶说明（可选，最多 2048 字）");
+    dict.set("message.pin_review", "共享置顶");
+    dict.set("message.pin_note_unavailable", "置顶说明暂不可用。");
+    dict.set("message.pin_note_loading", "正在读取置顶说明…");
     dict.set("message.shared_pin_pending", "正在共享钉选…");
     dict.set("message.shared_unpin_pending", "正在移除共享钉选…");
     dict.set("message.shared_pinned", "共享钉选已更新。");

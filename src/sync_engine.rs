@@ -4978,7 +4978,7 @@ mod tests {
                     json!({
                         "invite_id": "ak:invite:AT75JCcnHexLP4y-Juac4pnRIpfUaiaat4XhL9W7g610",
                         "invitee_account_id": {"principal_id":"ak:did_core:web:alice.example","station_id":"ak:did_core:web:station.example"},
-                        "previous_state": "pending"
+                        "expected_state": "pending"
                     }),
                 ),
                 (
@@ -5021,7 +5021,7 @@ mod tests {
             json!({
                 "invite_id": "ak:invite:AT75JCcnHexLP4y-Juac4pnRIpfUaiaat4XhL9W7g610",
                         "invitee_account_id": {"principal_id":"ak:did_core:web:alice.example","station_id":"ak:did_core:web:station.example"},
-                "previous_state": "pending"
+                "expected_state": "pending"
             }),
             "alice.example",
             device_id,

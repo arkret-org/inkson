@@ -202,6 +202,7 @@ pub(crate) struct SharedMessagePin {
     pub(crate) pin_scope_id: String,
     pub(crate) target_ref: String,
     pub(crate) rank: String,
+    pub(crate) note_source: Option<arkret_sdk::CommittedEventRef>,
 }
 
 impl SharedMessagePin {
@@ -211,6 +212,7 @@ impl SharedMessagePin {
             pin_scope_id: pin_scope.id.clone(),
             target_ref,
             rank,
+            note_source: None,
         }
     }
 }

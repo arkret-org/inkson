@@ -36,6 +36,8 @@ fn seed_current_group_state_ref(
     event_id
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+mod encrypted_polls;
 mod genesis_backup;
 mod message;
 mod reaction;

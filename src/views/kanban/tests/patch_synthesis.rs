@@ -417,6 +417,7 @@ fn authored_card_update_uses_the_closed_typed_patch_without_causal_coordinates()
         "ak:did_core:web:alice.example",
         "ak:strand:AbQHDTvS4ZELwYOPkH_Rdpweaio8GKWhHTHvvDJIAgzZ",
         json!({"metadata.title": {"$op": "set", "value": "new"}}),
+        None,
     )
     .unwrap();
 

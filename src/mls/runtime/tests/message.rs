@@ -897,7 +897,7 @@ fn encrypted_write_uses_accepted_mls_group_without_legacy_scheme_projection() {
 /// same way `apply_welcome_messages_with_device_snapshot` would.
 /// Returns alice's live group for minting application messages.
 #[cfg(not(target_arch = "wasm32"))]
-fn two_member_group_with_bob_snapshot(
+pub(super) fn two_member_group_with_bob_snapshot(
     state: &mut crate::state::LocalStateStore,
     secure: &MemorySecureKeyStore,
     realm: &str,

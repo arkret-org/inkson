@@ -2749,9 +2749,7 @@ impl EventSubmitter {
             SelfAuthoritySubmitRequestBody::DirectConversationFounding(value) => {
                 value.events.iter().map(|event| &event.event).collect()
             }
-            SelfAuthoritySubmitRequestBody::AuditPairedEvent(value) => {
-                value.events.iter().map(|event| &event.event).collect()
-            }
+
             SelfAuthoritySubmitRequestBody::MembershipCompensation(value) => {
                 vec![&value.event_submission.event]
             }

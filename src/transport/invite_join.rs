@@ -102,7 +102,7 @@ impl crate::transport::TransportClient {
             actor_id,
             invite_id,
             account_id,
-            arkret_sdk::InvitePreviousState::Pending,
+            arkret_sdk::InviteExpectedState::Pending,
             gate_proofs,
         )?
         .build_sdk_event("inkson")?;

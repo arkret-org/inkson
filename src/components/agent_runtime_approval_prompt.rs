@@ -31,8 +31,7 @@ fn approval_scope_summary(scope: &arkret_sdk::AgentKeyScope) -> Vec<String> {
             arkret_wire::CapabilityActionId::OBJECT_READ => "agent_runtime.permission_metadata",
             arkret_wire::CapabilityActionId::MESSAGE_CREATE => "agent_runtime.permission_post",
             arkret_wire::CapabilityActionId::REACTION_ADD => "agent_runtime.permission_react",
-            arkret_wire::CapabilityActionId::AGENT_DRAFT_PROPOSE
-            | arkret_wire::CapabilityActionId::AGENT_ACTION_REQUEST => {
+            arkret_wire::CapabilityActionId::AGENT_ACTION_REQUEST => {
                 "agent_runtime.permission_draft"
             }
             arkret_wire::CapabilityActionId::STRAND_CREATE

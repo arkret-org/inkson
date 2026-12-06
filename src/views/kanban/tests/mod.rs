@@ -120,6 +120,7 @@ pub(super) fn test_encrypted_content_envelope(
 /// supplied id and rank, defaulting the rest of the demo fields.
 pub(super) fn test_card(id: &str, rank: &str) -> KanbanCard {
     KanbanCard {
+        synthesis_basis: None,
         id: id.to_owned(),
         rank: rank.to_owned(),
         title: "test".to_owned(),

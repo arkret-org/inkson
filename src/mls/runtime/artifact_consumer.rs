@@ -1590,7 +1590,8 @@ mod tests {
                     arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1.to_owned(),
                 )
                 .unwrap(),
-                claim_request_id: arkret_sdk::Base64UrlString::new("Y2xhaW0tcmVxdWVzdC1pZC0x").unwrap(),
+                claim_request_id: arkret_sdk::Base64UrlString::new("Y2xhaW0tcmVxdWVzdC1pZC0x")
+                    .unwrap(),
                 keypackage_ref: arkret_sdk::NonEmptyString::new(format!(
                     "sha256:{}",
                     "33".repeat(32)

@@ -1548,9 +1548,7 @@ mod tests {
         );
         context.server_description.revise(|value| {
             *value = Some(description(
-                &[
-                    "ak.operation_bundle.station.http_core_current.v1",
-                ],
+                &["ak.operation_bundle.station.http_core_current.v1"],
                 "two.example",
             ))
         });

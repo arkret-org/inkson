@@ -115,7 +115,9 @@ impl AgentGrantPreset {
     pub fn help(self) -> &'static str {
         match self {
             Self::Read => "Read payloads allowed by the Realm-scoped content grant.",
-            Self::Draft => "Create controller-private draft proposals for your approval.",
+            Self::Draft => {
+                "Discuss proposals in the private Sidecar and request approval for a pre-signed action."
+            }
             Self::ReplyAsAgent => "Post and react as the agent itself, accountable to you.",
             Self::ActOnBehalf => {
                 "Post as you (you stay the actor, the agent is recorded as executor). High risk; each action needs your approval."
@@ -130,10 +132,7 @@ impl AgentGrantPreset {
     pub fn actions(self) -> &'static [&'static str] {
         match self {
             Self::Read => &[CapabilityActionId::EVENT_READ],
-            Self::Draft => &[
-                CapabilityActionId::AGENT_DRAFT_PROPOSE,
-                CapabilityActionId::AGENT_ACTION_REQUEST,
-            ],
+            Self::Draft => &[CapabilityActionId::AGENT_ACTION_REQUEST],
             Self::ReplyAsAgent => &[
                 CapabilityActionId::MESSAGE_CREATE,
                 CapabilityActionId::REACTION_ADD,
@@ -300,16 +299,16 @@ pub fn service_actions_for_presets(
 /// Build the `requested_scope` (`AgentKeyScope`, the spec object
 /// `{actions, resources, constraints}`) for the provision call from the
 /// selected content presets and runtime service surface. This scope is the
-/// Agent's global hard ceiling, not a Realm grant: later Realm grants and
-/// participation can only narrow the listed actions. Service actions carry
-/// operation selectors; content resources are supplied only by later grants.
+/// Agent's immutable birth commitment. Each later controller-authorized key
+/// has its own ceiling; grants and sessions remain bounded by that key.
+/// Service actions carry operation selectors; content resources come from grants.
 pub fn requested_scope_for_presets(
     content_presets: &[AgentGrantPreset],
     service_presets: &[AgentServiceScopePreset],
 ) -> Option<AgentKeyScope> {
     let mut content_actions = content_actions_for_presets(content_presets);
     // Snapshot/current bootstrap needs its own content action in the new
-    // immutable ceiling. Service operation selectors never imply this action.
+    // initial key floor. Service operation selectors never imply this action.
     if service_presets.contains(&AgentServiceScopePreset::SecureMessaging) {
         push_unique_action(&mut content_actions, CapabilityActionId::OBJECT_READ);
     }
@@ -915,14 +914,6 @@ pub(crate) fn mentionable_owned_agent_slugs(
         .collect()
 }
 
-/// Hash pasted draft content or action request payload fragments.
-/// Return a sha256 digest for canonical JSON.
-fn canonical_digest(value: &Value) -> Option<String> {
-    arkret_sdk::canonical::canonical_json_bytes(value)
-        .map(arkret_sdk::canonical::sha256_digest)
-        .ok()
-}
-
 fn non_empty_field(payload: &Value, field: &str) -> Option<String> {
     payload
         .get(field)
@@ -964,7 +955,6 @@ pub fn build_action_approve_payload(
     request: &Value,
     expires_at: &str,
 ) -> anyhow::Result<arkret_sdk::AgentActionApprovePayload> {
-    let draft_content_digest = request.get("content").and_then(canonical_digest);
     let publication = approval_publication(request)?;
     let agent_id = request
         .get("agent_id")
@@ -981,22 +971,17 @@ pub fn build_action_approve_payload(
     Ok(arkret_sdk::AgentActionApprovePayload {
         approval_id: format!("ak:agent_approval:{}", crate::operation::uuid_v7()),
         request_id: non_empty_field(request, "request_id"),
-        draft_id: non_empty_field(request, "draft_id"),
         agent_id: arkret_sdk::DidCoreId::new(agent_id.to_owned())?,
         proposed_action: proposed_action.to_owned(),
         target: serde_json::from_value(target)?,
         approved_event_id: publication.event_id,
-        draft_content_digest: draft_content_digest
-            .map(arkret_sdk::Hash::new)
-            .transpose()?,
         approval_nonce: crate::operation::uuid_v7(),
         expires_at: chrono::DateTime::parse_from_rfc3339(expires_at)?.with_timezone(&chrono::Utc),
     })
 }
 
 /// Build a `ak.agent.action_reject` payload for one action request. A
-/// draft is not a rejection target: its workflow state is the
-/// controller's own encrypted Account Data. A human-entered reason is
+/// private draft is local correlation only. A human-entered reason is
 /// included when present.
 pub fn build_action_reject_payload(
     request: &Value,

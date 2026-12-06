@@ -918,7 +918,7 @@ pub(crate) fn chat_message_from_event(realm_id: &str, event: &Value) -> Option<C
     chat_message_from_event_with_sidecar(realm_id, event, None, None)
 }
 
-fn decrypt_chat_encrypted_content_value(
+pub(super) fn decrypt_chat_encrypted_content_value(
     state_store: &LocalStateStore,
     realm_id: &str,
     authority: &arkret_sdk::AccountId,
@@ -1329,6 +1329,17 @@ pub(crate) fn poll_cards_from_events_with_sidecar(
     let verified_inputs = state_store
         .map(LocalStateStore::verified_poll_inputs)
         .unwrap_or_default();
+    if let Some(store) = state_store
+        && !verified_inputs.is_empty()
+    {
+        return super::accepted_polls::verified_poll_cards(
+            realm_id,
+            events,
+            store,
+            decrypt_identity,
+            &verified_inputs,
+        );
+    }
     let visible_ids = events
         .iter()
         .flat_map(|event| message_candidates(event).into_iter())
@@ -1688,7 +1699,12 @@ pub(crate) fn shared_message_pins_from_current(
         roster
             .entries()
             .iter()
-            .map(|entry| SharedMessagePin::new(scope, entry.target_ref.clone(), entry.rank.clone()))
+            .map(|entry| {
+                let mut pin =
+                    SharedMessagePin::new(scope, entry.target_ref.clone(), entry.rank.clone());
+                pin.note_source = entry.note_source.clone();
+                pin
+            })
             .collect(),
     )
 }

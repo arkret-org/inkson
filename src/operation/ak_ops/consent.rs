@@ -31,12 +31,12 @@ pub fn consent_replace(
     holder: &str,
     root_authorization_ref: &arkret_sdk::EventId,
     peer: &arkret_sdk::ConsentPeer,
-    expected_current: arkret_sdk::ConsentExpectedCurrent,
+    expected_commit_id: Option<arkret_sdk::RealmCommitId>,
     permissions: Vec<arkret_sdk::ConsentPermission>,
 ) -> anyhow::Result<TypedOperationBuilder> {
     let payload = arkret_sdk::ConsentReplacePayload {
         peer: peer.clone(),
-        expected_current,
+        expected_commit_id,
         permissions,
     };
     payload.validate()?;

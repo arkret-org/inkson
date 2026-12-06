@@ -213,6 +213,21 @@ pub fn english_translations() -> TranslationDict {
     dict.set("chat.composer.retry_attachments", "Retry uploads");
     dict.set("kanban.ui.board_title", "Board title");
     dict.set("kanban.ui.boards", "Boards");
+    dict.set("kanban.ui.call_id", "Linked call");
+    dict.set("kanban.ui.edit_this_occurrence", "Edit this occurrence");
+    dict.set(
+        "kanban.ui.only_this_occurrence",
+        "Only this occurrence will change. Other RSVPs are retained.",
+    );
+    dict.set(
+        "kanban.ui.reschedule_this_occurrence",
+        "Reschedule this occurrence",
+    );
+    dict.set("kanban.ui.cancel_this_occurrence", "Cancel this occurrence");
+    dict.set(
+        "kanban.ui.restore_series_occurrence",
+        "Restore the series schedule",
+    );
     dict.set("kanban.ui.calendar", "Calendar");
     dict.set("kanban.ui.calendar_status", "Calendar status");
     dict.set("kanban.ui.cancel_card", "Cancel card");
@@ -1868,6 +1883,8 @@ pub fn english_translations() -> TranslationDict {
     dict.set("moderation.reason.misinformation", "Misinformation");
     dict.set("moderation.reason.other", "Other");
     dict.set("chat.button.react", "React");
+    dict.set("chat.reaction.review_remove", "Review reaction removal");
+    dict.set("chat.reaction.confirm_remove", "Remove this exact reaction");
     dict.set("chat.button.redact", "Redact");
     // Member visual indicators surfaced wherever a principal DID is
     // rendered (realm-admin member list, @mention picker, chat sender
@@ -1954,6 +1971,13 @@ pub fn english_translations() -> TranslationDict {
     );
     dict.set("message.shared_pin", "Pin for everyone");
     dict.set("message.shared_unpin", "Unpin for everyone");
+    dict.set(
+        "message.pin_note",
+        "Pin note (optional, up to 2048 characters)",
+    );
+    dict.set("message.pin_review", "Share pin");
+    dict.set("message.pin_note_unavailable", "Pin note is unavailable.");
+    dict.set("message.pin_note_loading", "Loading pin note…");
     dict.set("message.shared_pin_pending", "Sharing pin...");
     dict.set("message.shared_unpin_pending", "Removing shared pin...");
     dict.set("message.shared_pinned", "Shared pin updated.");

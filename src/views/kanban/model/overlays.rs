@@ -17,6 +17,7 @@ pub(crate) fn local_created_card(
     state: CardState,
 ) -> KanbanCard {
     KanbanCard {
+        synthesis_basis: None,
         id: strand_id.clone(),
         rank,
         title,
@@ -205,6 +206,32 @@ pub(crate) fn raw_operation_strand_update_target_id(payload: &Value) -> Option<S
         return None;
     }
     json_path_string(Some(body), &["strand_id"])
+}
+
+pub(crate) fn card_has_pending_update(
+    records: &[RawOperationRecord],
+    realm_id: &str,
+    strand_id: &str,
+) -> bool {
+    records.iter().any(|record| {
+        let body = record
+            .payload
+            .get("body")
+            .or_else(|| record.payload.get("payload"));
+        record.realm_id.as_deref() == Some(realm_id)
+            && raw_operation_kind_matches(&record.payload, event_kind_str::STRAND_UPDATE)
+            && body
+                .and_then(|body| body.get("strand_id"))
+                .and_then(Value::as_str)
+                == Some(strand_id)
+            && matches!(
+                raw_operation_card_state(&record.payload),
+                CardState::Optimistic
+                    | CardState::Queued
+                    | CardState::Submitted
+                    | CardState::Unconfirmed
+            )
+    })
 }
 
 /// Re-apply locally-queued `ak.strand.update` patches on top of the
@@ -769,6 +796,7 @@ fn apply_calendar_field_overlay(
     }
     if touched_fields.contains_key("attendees") {
         current.attendees_json = next.attendees_json.clone();
+        current.occurrence_overrides_json = next.occurrence_overrides_json.clone();
     }
 }
 

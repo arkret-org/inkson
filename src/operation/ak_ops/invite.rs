@@ -50,14 +50,14 @@ pub fn invite_accept(
     actor: &str,
     invite_id: &str,
     invitee_account_id: arkret_sdk::AccountId,
-    previous_state: arkret_sdk::InvitePreviousState,
+    expected_state: arkret_sdk::InviteExpectedState,
     gate_proofs: Option<Vec<arkret_sdk::JoinGateProof>>,
 ) -> anyhow::Result<TypedOperationBuilder> {
     let invite_id_typed = arkret_sdk::InviteId::new(invite_id.to_owned())
         .map_err(|err| anyhow::anyhow!("invite_id not canonical {invite_id:?}: {err}"))?;
     let payload = arkret_sdk::InviteAcceptPayload {
         invite_id: invite_id_typed,
-        previous_state,
+        expected_state,
         gate_proofs,
         invitee_account_id,
         extensions: Default::default(),
@@ -125,7 +125,7 @@ fn invite_cancel_payload(
     };
     let mut payload = arkret_sdk::InviteCancelPayload::new(
         invite_id,
-        arkret_sdk::InvitePreviousState::Pending,
+        arkret_sdk::InviteExpectedState::Pending,
         invitee.clone(),
         target_state,
     );
@@ -166,7 +166,7 @@ pub fn invite_revoke(
     invite_id: &str,
     // The complete account the Invite stores, releasing its live-target slot.
     invitee: &arkret_sdk::AccountId,
-    previous_state: arkret_sdk::InvitePreviousState,
+    expected_state: arkret_sdk::InviteExpectedState,
     target_state: &str,
     reason_code: &str,
 ) -> anyhow::Result<TypedOperationBuilder> {
@@ -188,7 +188,7 @@ pub fn invite_revoke(
     };
     let payload = arkret_sdk::InviteRevokePayload::new(
         invite_id,
-        previous_state,
+        expected_state,
         invitee_account_id,
         target_state,
     )

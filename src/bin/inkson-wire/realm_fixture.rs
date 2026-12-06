@@ -1338,17 +1338,17 @@ impl Builder {
             EventKind::InviteAccept | EventKind::InviteCancel => {
                 use arkret_models_collaboration::governance::membership_invite::{
                     InviteAcceptPayload, InviteCancelPayload, InviteCancelTargetState,
-                    InviteCreatePayload, InviteDirectedInviteeValue, InviteLiveTargetOccupant,
-                    InvitePreviousState,
+                    InviteCreatePayload, InviteDirectedInviteeValue, InviteExpectedState,
+                    InviteLiveTargetOccupant,
                 };
-                let (invite_id, invitee, previous_state, next_state) =
+                let (invite_id, invitee, expected_state, next_state) =
                     if full.event.kind == EventKind::InviteAccept {
                         let accept: InviteAcceptPayload = serde_json::from_value(payload)?;
                         accept.validate_actor(&full.event.actor_id)?;
                         (
                             accept.invite_id,
                             accept.invitee_account_id,
-                            accept.previous_state,
+                            accept.expected_state,
                             InviteState::Accepted,
                         )
                     } else {
@@ -1360,7 +1360,7 @@ impl Builder {
                         (
                             decline.invite_id,
                             decline.invitee_account_id,
-                            decline.previous_state,
+                            decline.expected_state,
                             InviteState::Rejected,
                         )
                     };
@@ -1374,7 +1374,7 @@ impl Builder {
                                 realm_id: full.event.realm_id.clone()
                             })
                         && invitee == recipient.identity.account_id
-                        && previous_state == InvitePreviousState::Pending,
+                        && expected_state == InviteExpectedState::Pending,
                     "directed Invite response differs from its registered recipient/prestate"
                 );
                 let source = self
@@ -2703,14 +2703,29 @@ pub(super) fn submit(input: Value) -> Result<Value> {
             bail!("Agent lifecycle requires one signed Event");
         };
         let event = submission.event;
-        let agent = builder.managed_agent.as_ref().expect("managed Agent fixture");
-        ensure!(matches!(event.kind, EventKind::SelfAgentPause | EventKind::SelfAgentResume | EventKind::SelfAgentDeactivate)
-            && event.actor_id == ActorId::account(agent.account_id.clone())
-            && event.realm_id == agent.principal_control_realm_id
-            && previous.realm_id == event.realm_id
-            && event.authorization_ref.as_deref() == Some(agent.controller_authorization_ref.as_str()),
-            "Agent lifecycle fixture scope or delegation mismatch");
-        let full = builder.source_commit(event, previous.stream_position + 1, Some(previous.commit_id), agent.genesis.event.event_id.clone())?;
+        let agent = builder
+            .managed_agent
+            .as_ref()
+            .expect("managed Agent fixture");
+        ensure!(
+            matches!(
+                event.kind,
+                EventKind::SelfAgentPause
+                    | EventKind::SelfAgentResume
+                    | EventKind::SelfAgentDeactivate
+            ) && event.actor_id == ActorId::account(agent.account_id.clone())
+                && event.realm_id == agent.principal_control_realm_id
+                && previous.realm_id == event.realm_id
+                && event.authorization_ref.as_deref()
+                    == Some(agent.controller_authorization_ref.as_str()),
+            "Agent lifecycle fixture scope or delegation mismatch"
+        );
+        let full = builder.source_commit(
+            event,
+            previous.stream_position + 1,
+            Some(previous.commit_id),
+            agent.genesis.event.event_id.clone(),
+        )?;
         return Ok(json!({"status":"committed","commit":full.commit}));
     }
     if let Some(fixture) = input.fixture {
@@ -2838,7 +2853,7 @@ pub(super) fn current_principal(input: Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use arkret_models_collaboration::governance::membership_invite::{
-        InviteAcceptPayload, InvitePreviousState,
+        InviteAcceptPayload, InviteExpectedState,
     };
 
     use super::*;
@@ -3097,7 +3112,7 @@ mod tests {
     fn accept_event(
         builder: &Builder,
         invite: InviteId,
-        previous: InvitePreviousState,
+        previous: InviteExpectedState,
         ordinal: usize,
     ) -> Result<Event> {
         let recipient = builder
@@ -3124,7 +3139,7 @@ mod tests {
     fn directed_invite_accept_installs_one_atomic_cut_and_replays_exactly() -> Result<()> {
         let mut builder = invited_builder()?;
         let invite: InviteId = builder.ids["invite"].parse()?;
-        let event = accept_event(&builder, invite.clone(), InvitePreviousState::Pending, 1000)?;
+        let event = accept_event(&builder, invite.clone(), InviteExpectedState::Pending, 1000)?;
         let original_len = builder.events.len();
         builder.append_signed(event.clone())?;
         let accepted = builder
@@ -3199,7 +3214,7 @@ mod tests {
             InviteAcceptPayload::directed(
                 invite.clone(),
                 builder.identity.account_id.clone(),
-                InvitePreviousState::Pending,
+                InviteExpectedState::Pending,
             ),
         )?
         .author_with_digest_suite(at(1000), DigestSuite::Sha256)?;
@@ -3207,7 +3222,7 @@ mod tests {
         assert_eq!(builder.rows, rows);
         assert_eq!(builder.events, events);
         {
-            let (id, previous) = (missing, InvitePreviousState::Pending);
+            let (id, previous) = (missing, InviteExpectedState::Pending);
             let rows = builder.rows.clone();
             let events = builder.events.clone();
             assert!(
@@ -3221,7 +3236,7 @@ mod tests {
         builder.append_signed(accept_event(
             &builder,
             invite.clone(),
-            InvitePreviousState::Pending,
+            InviteExpectedState::Pending,
             1000,
         )?)?;
         let rows = builder.rows.clone();
@@ -3231,7 +3246,7 @@ mod tests {
                 .append_signed(accept_event(
                     &builder,
                     invite,
-                    InvitePreviousState::Pending,
+                    InviteExpectedState::Pending,
                     1001
                 )?)
                 .is_err()

@@ -228,7 +228,6 @@ mod tests {
         assert!(!path.contains("subject_station_id="));
     }
 
-
     #[test]
     fn projection_page_path_encodes_opaque_continuation() {
         let realm_id = arkret_sdk::RealmId::new(

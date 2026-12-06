@@ -48,6 +48,7 @@ fn dispatch(
     controller: ChatController,
     row: Cage<ChatMessage>,
     context: Bond<timeline_surface::ChatTimelineContext>,
+    pin_action: &dyn Fn(),
 ) {
     let message = row.get_untracked();
     let context = context.get_untracked();
@@ -75,12 +76,7 @@ fn dispatch(
         }
         MessageMenuAction::React => controller.toggle_reaction_picker(message.id),
         MessageMenuAction::Edit => controller.begin_edit(message.id, message.body),
-        MessageMenuAction::SharedPin => controller.toggle_shared_pin(
-            command,
-            message.realm_id.clone(),
-            message.strand_id.clone(),
-            message.pin_saved_target_ref().into(),
-        ),
+        MessageMenuAction::SharedPin => pin_action(),
         MessageMenuAction::PrivateSave => {
             controller.save_message_private(command, message.pin_saved_target_ref().into())
         }
@@ -224,8 +220,10 @@ fn row_surface(
             context_open.revise(|value| *value = false);
         }
     });
+    let (pin_notes, pin_action) =
+        super::pin_notes::controls(scope, app.clone(), controller, row, context);
     let action: Rc<dyn Fn(MessageMenuAction)> =
-        Rc::new(move |action| dispatch(action, controller, row, context));
+        Rc::new(move |action| dispatch(action, controller, row, context, pin_action.as_ref()));
     let changed = Rc::new(move |open| {
         if open {
             context_open.revise(|value| *value = false);
@@ -589,6 +587,8 @@ fn row_surface(
             }
         },
     );
+    let reaction_moderation =
+        super::reaction_moderation::controls(scope, app.clone(), controller, row, context, private);
     let retry_app = app.clone();
     let error = reactive_distinct(
         scope.bond(move || {
@@ -725,7 +725,18 @@ fn row_surface(
         .fill(vec![block(
             "msg-body",
             vec![
-                indicator, head, crypto, reply, body, reactions, error, overflow, receipt, polls,
+                indicator,
+                head,
+                crypto,
+                reply,
+                body,
+                reactions,
+                reaction_moderation,
+                pin_notes,
+                error,
+                overflow,
+                receipt,
+                polls,
                 editor,
             ],
         )]);

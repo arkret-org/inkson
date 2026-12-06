@@ -41,6 +41,8 @@ pub(crate) struct CalendarCardFields {
     pub(crate) call_id: String,
     /// JSON array editor preserves attendee roles and display-name snapshots.
     pub(crate) attendees_json: String,
+    /// Preserve exact instance overrides while editing other schedule fields.
+    pub(crate) occurrence_overrides_json: String,
 }
 
 impl CalendarCardFields {
@@ -62,6 +64,7 @@ impl CalendarCardFields {
             || self.location_locked
             || !self.call_id.trim().is_empty()
             || !self.attendees_json.trim().is_empty()
+            || !self.occurrence_overrides_json.trim().is_empty()
     }
 
     pub(crate) fn has_editable_schedule(&self) -> bool {
@@ -81,6 +84,7 @@ impl CalendarCardFields {
             || !self.location.trim().is_empty()
             || !self.call_id.trim().is_empty()
             || !self.attendees_json.trim().is_empty()
+            || !self.occurrence_overrides_json.trim().is_empty()
     }
 
     pub(crate) fn recurrence_label(&self) -> String {
@@ -242,6 +246,10 @@ pub(crate) fn calendar_fields_from_metadata(
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned(),
+        occurrence_overrides_json: fields
+            .get("occurrence_overrides")
+            .and_then(|value| serde_json::to_string(value).ok())
+            .unwrap_or_default(),
         attendees_json: fields
             .get("attendees")
             .and_then(Value::as_array)
@@ -352,7 +360,18 @@ pub(crate) fn calendar_event_fields_from_draft(
         location: location_value_from_card(draft)?,
         call_id: parse_calendar_call_id(&draft.call_id)?,
         attendees: parse_calendar_attendees(&draft.attendees_json)?,
+        occurrence_overrides: if draft.occurrence_overrides_json.trim().is_empty() {
+            None
+        } else {
+            Some(
+                serde_json::from_str(&draft.occurrence_overrides_json)
+                    .map_err(|error| format!("invalid instance overrides: {error}"))?,
+            )
+        },
     };
+    fields
+        .validate_original_override_keys()
+        .map_err(|error| format!("invalid original occurrence key: {error}"))?;
     fields
         .validate()
         .map_err(|err| format!("calendar schedule is invalid: {err}"))?;
@@ -441,6 +460,9 @@ pub(crate) struct CalendarAgendaItem {
     pub(crate) occurrence: String,
     pub(crate) local_start: String,
     pub(crate) local_end: String,
+    pub(crate) location: Option<String>,
+    pub(crate) call_id: Option<arkret_sdk::CallId>,
+    pub(crate) cancelled: bool,
 }
 
 /// Expands the next 90 days through the shared Calendar time API. The UI never
@@ -473,8 +495,92 @@ pub(crate) fn calendar_agenda(
             occurrence: occurrence.occurrence,
             local_start: occurrence.local_start,
             local_end: occurrence.local_end,
+            location: occurrence.location.map(|location| match location {
+                arkret_sdk::CalendarEventLocation::Plaintext(location) => {
+                    [location.title, location.address, location.uri]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join(" · ")
+                }
+                arkret_sdk::CalendarEventLocation::Encrypted(_) => {
+                    MLS_LOCKED_FIELD_PLACEHOLDER.to_owned()
+                }
+            }),
+            call_id: occurrence.call_id,
+            cancelled: false,
         })
         .collect())
+}
+
+/// Cancelled instances remain visible as cancelled, with an explicit restore
+/// action. They are never returned by the effective SDK occurrence expansion.
+pub(crate) fn calendar_display_agenda(
+    calendar: &CalendarCardFields,
+    basis: &[String],
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<Vec<CalendarAgendaItem>, String> {
+    let fields = calendar_event_fields_from_draft(calendar)?;
+    let cancelled = fields
+        .occurrence_overrides
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .filter(|item| item.status == arkret_sdk::CalendarOccurrenceOverrideStatus::Cancelled)
+        .map(|item| item.occurrence_key.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut items = calendar_agenda(calendar, basis, now)?;
+    if !cancelled.is_empty() {
+        let mut original = calendar.clone();
+        original.occurrence_overrides_json.clear();
+        for mut item in calendar_agenda(&original, basis, now)? {
+            if cancelled.contains(item.occurrence.as_str()) {
+                item.cancelled = true;
+                items.push(item);
+            }
+        }
+    }
+    items.sort_by(|left, right| {
+        left.local_start
+            .cmp(&right.local_start)
+            .then(left.occurrence.cmp(&right.occurrence))
+    });
+    Ok(items)
+}
+
+/// Edit one original occurrence while retaining every independent instance.
+/// None restores this instance to its series schedule; cancelling carries no
+/// replacement fields. The SDK owns real-key membership and temporal checks.
+pub(crate) fn calendar_with_occurrence_override(
+    calendar: &CalendarCardFields,
+    occurrence_key: &str,
+    replacement: Option<arkret_sdk::CalendarOccurrenceOverride>,
+) -> Result<CalendarCardFields, String> {
+    let mut fields = calendar_event_fields_from_draft(calendar)?;
+    let mut overrides = fields.occurrence_overrides.take().unwrap_or_default();
+    overrides.retain(|item| item.occurrence_key != occurrence_key);
+    if let Some(replacement) = replacement {
+        if replacement.occurrence_key != occurrence_key {
+            return Err("instance edit differs from its original occurrence".into());
+        }
+        overrides.push(replacement);
+    }
+    overrides.sort_by(|left, right| {
+        left.occurrence_key
+            .as_bytes()
+            .cmp(right.occurrence_key.as_bytes())
+    });
+    fields.occurrence_overrides = (!overrides.is_empty()).then_some(overrides);
+    fields
+        .validate_original_override_keys()
+        .map_err(|error| error.to_string())?;
+    fields.validate().map_err(|error| error.to_string())?;
+    let mut draft = calendar.clone();
+    draft.occurrence_overrides_json = match fields.occurrence_overrides {
+        Some(overrides) => serde_json::to_string(&overrides).map_err(|error| error.to_string())?,
+        None => String::new(),
+    };
+    Ok(draft)
 }
 
 fn calendar_status_from_text(value: &str) -> Result<arkret_sdk::CalendarStatus, String> {
@@ -948,7 +1054,9 @@ pub(crate) fn calendar_rsvp_display_with_decrypt(
         let Some(classified) = classify_rsvp_winner(
             winner,
             &schedule,
-            is_instance,
+            cell.occurrence.as_deref(),
+            decrypt_ctx,
+            strand_id,
             decrypt_ctx.and_then(|ctx| decrypt_rsvp_winner(ctx, strand_id, cell, winner)),
         ) else {
             continue;
@@ -989,7 +1097,9 @@ pub(crate) fn calendar_rsvp_display_with_decrypt(
 fn classify_rsvp_winner(
     winner: &crate::state::projection_views::RsvpWinnerProjectionView,
     schedule: &arkret_sdk::CalendarScheduleProjection,
-    is_instance: bool,
+    occurrence: Option<&str>,
+    decrypt_ctx: Option<&MlsDecryptCtx<'_>>,
+    strand_id: &str,
     decrypted_response: Option<arkret_sdk::RsvpResponse>,
 ) -> Option<arkret_sdk::CalendarRsvpWinner> {
     let source_event_digest = arkret_sdk::Hash::new(winner.source_event_digest.clone()).ok()?;
@@ -1007,13 +1117,44 @@ fn classify_rsvp_winner(
         },
         _ => (None, arkret_sdk::RsvpResponseClass::ResponseInvalid),
     };
-    let basis_class = arkret_sdk::CalendarRsvpWinner::classify_basis(
-        &entry.schedule_basis_refs,
-        std::slice::from_ref(&schedule.schedule_revision_source),
-        is_instance,
-        false,
-        false,
-    );
+    let basis_class = if let Some(ctx) = decrypt_ctx {
+        let current =
+            authenticated_schedule_source(ctx, strand_id, &schedule.schedule_revision_source);
+        let basis = entry
+            .schedule_basis_refs
+            .as_slice()
+            .first()
+            .and_then(|source| {
+                authenticated_schedule_source(ctx, strand_id, &source.event_digest())
+            });
+        match (current, basis) {
+            (Some(current), Some(basis)) if entry.schedule_basis_refs.len() == 1 => {
+                let mut known = vec![schedule.schedule_revision_source.clone()];
+                known.extend(
+                    entry
+                        .schedule_basis_refs
+                        .iter()
+                        .map(|source| source.event_digest()),
+                );
+                arkret_sdk::CalendarRsvpWinner::classify_for_schedule(
+                    &entry.schedule_basis_refs,
+                    &known,
+                    occurrence,
+                    &basis,
+                    &current,
+                )
+            }
+            _ => arkret_sdk::RsvpBasisClass::UnresolvedBasis,
+        }
+    } else {
+        arkret_sdk::CalendarRsvpWinner::classify_basis(
+            &entry.schedule_basis_refs,
+            std::slice::from_ref(&schedule.schedule_revision_source),
+            occurrence.is_some(),
+            false,
+            false,
+        )
+    };
     Some(arkret_sdk::CalendarRsvpWinner {
         source_event_digest,
         schedule_basis_refs: entry.schedule_basis_refs,
@@ -1021,6 +1162,134 @@ fn classify_rsvp_winner(
         basis_class,
         response_class,
     })
+}
+
+/// Read a complete schedule only from its accepted, authenticated original.
+/// An absent historical plaintext cannot establish an unchanged instance.
+fn authenticated_schedule_source(
+    ctx: &MlsDecryptCtx<'_>,
+    strand_id: &str,
+    source: &arkret_sdk::Hash,
+) -> Option<arkret_sdk::CalendarEventFields> {
+    let (account, device) = ctx.identity?;
+    let device = arkret_sdk::DeviceId::new(device).ok()?;
+    let event = ctx
+        .state_store
+        .encrypted_originals_for(ctx.realm_id)
+        .into_iter()
+        .find(|event| event.event_id.event_digest() == *source)?;
+    if event.realm_id.as_str() != ctx.realm_id {
+        return None;
+    }
+    let original = serde_json::to_value(&event).ok()?;
+    crate::views::chat::verified_chat_sender_domain_for_realm(
+        ctx.realm_id,
+        &original,
+        Some(ctx.state_store),
+        Some((account, account.principal_id.as_str(), &device)),
+    )?;
+    use arkret_sdk::EventPayloadExt as _;
+    let (metadata, encrypted, calendar) = match event.kind {
+        arkret_sdk::EventKind::StrandCreate => {
+            if arkret_sdk::StrandId::from_event_id(&event.event_id).as_str() != strand_id {
+                return None;
+            }
+            let object = event.as_strand_create().ok()?.object;
+            (object.metadata, object.encrypted_metadata, None)
+        }
+        arkret_sdk::EventKind::StrandUpdate => {
+            let payload = event.as_strand_update().ok()?;
+            if payload.strand_id.as_str() != strand_id {
+                return None;
+            }
+            (
+                schedule_patch_set(&payload.patch, "metadata"),
+                schedule_patch_set(&payload.patch, "encrypted_metadata"),
+                schedule_patch_set(&payload.patch, "metadata.fields.calendar"),
+            )
+        }
+        _ => return None,
+    };
+    let mut schedule: arkret_sdk::CalendarEventFields = if let Some(calendar) = calendar {
+        calendar
+    } else {
+        let metadata: arkret_sdk::StrandMetadata = match (metadata, encrypted) {
+            (Some(metadata), None) => metadata,
+            (None, Some(envelope)) => {
+                let secure = crate::secure_key_store::default_secure_key_store("inkson");
+                let opened = crate::identity::metadata::read_metadata_with_secure_store(
+                    ctx.state_store,
+                    ctx.realm_id,
+                    strand_id,
+                    &envelope,
+                    account,
+                    &device,
+                    secure.as_ref(),
+                )
+                .ok()?;
+                serde_json::from_value(opened).ok()?
+            }
+            _ => return None,
+        };
+        serde_json::from_value(metadata.fields.get("calendar")?.clone()).ok()?
+    };
+    open_schedule_location(
+        ctx,
+        &original,
+        strand_id,
+        "metadata.fields.calendar.location",
+        &mut schedule.location,
+    )?;
+    for (index, occurrence) in schedule
+        .occurrence_overrides
+        .iter_mut()
+        .flatten()
+        .enumerate()
+    {
+        open_schedule_location(
+            ctx,
+            &original,
+            strand_id,
+            &format!("metadata.fields.calendar.occurrence_overrides.{index}.location"),
+            &mut occurrence.location,
+        )?;
+    }
+    schedule.validate().ok()?;
+    schedule.validate_original_override_keys().ok()?;
+    Some(schedule)
+}
+
+fn open_schedule_location(
+    ctx: &MlsDecryptCtx<'_>,
+    original: &Value,
+    strand_id: &str,
+    path: &str,
+    location: &mut Option<arkret_sdk::CalendarEventLocation>,
+) -> Option<()> {
+    if let Some(arkret_sdk::CalendarEventLocation::Encrypted(envelope)) = location {
+        let raw = serde_json::to_value(envelope).ok()?;
+        let plaintext = private_strand_event_field_value(ctx, original, strand_id, path, &raw)?;
+        let decoded: arkret_sdk::CalendarLocation = serde_json::from_value(plaintext).ok()?;
+        decoded.validate().ok()?;
+        *location = Some(arkret_sdk::CalendarEventLocation::Plaintext(decoded));
+    }
+    Some(())
+}
+
+fn schedule_patch_set<T: serde::de::DeserializeOwned>(
+    patch: &arkret_sdk::Patch,
+    path: &str,
+) -> Option<T> {
+    let (_, op) = patch
+        .iter()
+        .find(|(candidate, _)| candidate.as_str() == path)?;
+    match op {
+        arkret_wire::patch::PatchOp::Explicit {
+            op: arkret_wire::patch::PatchOpKind::Set,
+            value: Some(value),
+        } => serde_json::from_value(value.clone()).ok(),
+        _ => None,
+    }
 }
 
 fn decrypt_rsvp_winner(

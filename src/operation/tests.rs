@@ -949,13 +949,13 @@ fn invite_helpers_emit_canonical_kinds() {
         "did:web:bob.example",
         invite_id,
         invitee_account_id.clone(),
-        arkret_sdk::InvitePreviousState::Pending,
+        arkret_sdk::InviteExpectedState::Pending,
         None,
     )
     .expect("builds")
     .build("node");
     assert_eq!(directed_accept.payload()["invite_id"], invite_id);
-    assert_eq!(directed_accept.payload()["previous_state"], "pending");
+    assert_eq!(directed_accept.payload()["expected_state"], "pending");
     assert_eq!(
         directed_accept.payload()["invitee_account_id"],
         json!({
@@ -989,7 +989,7 @@ fn invite_helpers_emit_canonical_kinds() {
     // `target_state` is the signed requested lifecycle transition; the retired
     // `state` alias must not be emitted alongside it.
     assert_eq!(cancel.payload()["target_state"], "revoked");
-    assert_eq!(cancel.payload()["previous_state"], "pending");
+    assert_eq!(cancel.payload()["expected_state"], "pending");
     assert!(!cancel.payload().contains_key("state"));
     assert_registered_payload_valid(&cancel);
     // `event-envelope.schema.json` restricts the enum to rejected / revoked on
@@ -1012,7 +1012,7 @@ fn invite_helpers_emit_canonical_kinds() {
         "did:web:alice.example",
         invite_id,
         &invitee_account_id,
-        arkret_sdk::InvitePreviousState::Pending,
+        arkret_sdk::InviteExpectedState::Pending,
         "revoked",
         "admin_revoke",
     )
@@ -1020,7 +1020,7 @@ fn invite_helpers_emit_canonical_kinds() {
     .build("node");
     assert_eq!(revoke.kind().as_str(), "ak.invite.revoke");
     assert_eq!(revoke.payload()["target_state"], "revoked");
-    assert_eq!(revoke.payload()["previous_state"], "pending");
+    assert_eq!(revoke.payload()["expected_state"], "pending");
     assert_eq!(revoke.payload()["reason_code"], "admin_revoke");
     assert!(!revoke.payload().contains_key("reason"));
     assert_eq!(

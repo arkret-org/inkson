@@ -967,6 +967,8 @@ impl ChatController {
                 &pin_scope,
                 &target_ref,
                 &rank,
+                None,
+                context.selected_channel_security_encrypted,
             )
         };
         let operation = match operation {

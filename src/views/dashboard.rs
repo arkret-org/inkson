@@ -246,12 +246,16 @@ fn dashboard_health(
                                         ));
                                         rows.push(DashboardHealthCheck::new(
                                             "dashboard.health.sync",
-                                            DashboardHealthValue::Profiles(describe.supported_profiles.len()),
+                                            DashboardHealthValue::Profiles(
+                                                describe.supported_profiles.len(),
+                                            ),
                                         ));
                                     }
                                     Err(error) => {
                                         let detail = error.to_string();
-                                        for label in ["dashboard.health.describe", "dashboard.health.sync"] {
+                                        for label in
+                                            ["dashboard.health.describe", "dashboard.health.sync"]
+                                        {
                                             rows.push(DashboardHealthCheck::new(
                                                 label,
                                                 DashboardHealthValue::EndpointError(detail.clone()),

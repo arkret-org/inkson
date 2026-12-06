@@ -7,6 +7,7 @@
 // glob, so this explicit re-export is what keeps the children compiling.
 pub(crate) use super::*;
 
+mod accepted_polls;
 mod agents;
 mod connectivity;
 mod events;

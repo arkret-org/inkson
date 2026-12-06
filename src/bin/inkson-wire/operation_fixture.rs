@@ -26,7 +26,7 @@ enum Input {
         controller_did: Did,
         principal_control_realm_id: RealmId,
         controller_authorization_ref: DidUrl,
-        previous_status: arkret_event_draft::AgentLifecycleState,
+        expected_status: arkret_event_draft::AgentLifecycleState,
         reason: Option<arkret_sdk::AuditReasonText>,
     },
 }
@@ -99,7 +99,7 @@ pub(super) fn build(value: Value) -> Result<Value> {
             controller_did,
             principal_control_realm_id,
             controller_authorization_ref,
-            previous_status,
+            expected_status,
             reason,
         } => {
             let actor = ActorId::account(agent_account_id);
@@ -113,13 +113,13 @@ pub(super) fn build(value: Value) -> Result<Value> {
                     controller,
                     scope,
                     controller_authorization_ref,
-                    previous_status,
+                    expected_status,
                     reason.clone(),
                     at,
                 )?,
                 "pause" => {
                     ensure!(
-                        previous_status == arkret_event_draft::AgentLifecycleState::Active,
+                        expected_status == arkret_event_draft::AgentLifecycleState::Active,
                         "pause requires active state"
                     );
                     arkret_event_draft::build_agent_pause_intent(
@@ -133,7 +133,7 @@ pub(super) fn build(value: Value) -> Result<Value> {
                 }
                 "resume" => {
                     ensure!(
-                        previous_status == arkret_event_draft::AgentLifecycleState::Paused
+                        expected_status == arkret_event_draft::AgentLifecycleState::Paused
                             && reason.is_none(),
                         "resume requires paused state without a reason"
                     );
@@ -175,7 +175,9 @@ pub(super) fn build(value: Value) -> Result<Value> {
         "account_data_replace" | "account_data_delete" | "read_cursor" => Ok(serde_json::to_value(
             arkret_wire::ActorPrivateEventSubmitRequestBody::new(event),
         )?),
-        "pause" | "resume" | "deactivate" => Ok(serde_json::to_value(EventAdmissionSubmission::new(event))?),
+        "pause" | "resume" | "deactivate" => {
+            Ok(serde_json::to_value(EventAdmissionSubmission::new(event))?)
+        }
         _ => unreachable!("action selected above"),
     }
 }

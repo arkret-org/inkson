@@ -479,8 +479,7 @@ pub(super) async fn save_card_detail_edit(
             *value = next;
         });
         {
-            let task_context = app.clone();
-            spawn_write(task_context, async move {
+            async move {
                 match recover_mls_checkpoint_for_encrypted_write(
                     app.clone(),
                     &base_url,
@@ -553,7 +552,8 @@ pub(super) async fn save_card_detail_edit(
                         });
                     }
                 }
-            });
+            }
+            .await;
         };
         return;
     }

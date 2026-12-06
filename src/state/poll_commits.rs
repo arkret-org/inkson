@@ -702,16 +702,12 @@ fn merge_verified_poll_page(
             continue;
         };
         let event = &full.event;
-        if event.kind != arkret_sdk::EventKind::MessageCreate {
-            continue;
-        }
-        let is_poll = event
-            .payload
-            .get("content")
-            .and_then(|content| content.get("kind"))
-            .and_then(Value::as_str)
-            .is_some_and(|kind| matches!(kind, "ak.content.poll" | "ak.content.poll.response"));
-        if !is_poll {
+        if !matches!(
+            event.kind,
+            arkret_sdk::EventKind::MessageCreate
+                | arkret_sdk::EventKind::MessageRevise
+                | arkret_sdk::EventKind::MessageRedact
+        ) {
             continue;
         }
         let record = VerifiedPollInput {

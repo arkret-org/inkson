@@ -351,7 +351,6 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>) -> View {
             let result =
                 with_authed_sdk_client(account.server_url.as_str(), api_token, |http| async move {
                     let list = crate::transport::account::consent_cells(&http).await?;
-                    list.validate()?;
                     Ok(list)
                 })
                 .await;
@@ -361,7 +360,7 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>) -> View {
             match result {
                 Ok(list) => {
                     editor.rows.revise(|value| {
-                        *value = list.consents;
+                        *value = list;
                     });
                     editor.loaded.revise(|value| {
                         *value = true;
@@ -438,12 +437,12 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>) -> View {
         let Some(edit) = edit else { return empty() };
         let context = edit_context.clone();
         let expected = edit
-            .expected_current()
+            .expected_commit_id()
             .ok()
             .map(|expected| {
                 context.tr(match expected {
-                    arkret_sdk::ConsentExpectedCurrent::NeverWritten => "consent.never_written",
-                    arkret_sdk::ConsentExpectedCurrent::Present { .. } => "consent.existing",
+                    None => "consent.never_written",
+                    Some(_) => "consent.existing",
                 })
             })
             .unwrap_or_default();

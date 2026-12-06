@@ -346,6 +346,8 @@ fn shared_pin_operations_use_pin_events_not_account_data() {
         &pin_scope,
         target_ref,
         "r100",
+        None,
+        false,
     )
     .expect("shared pin add builds");
 
@@ -396,6 +398,8 @@ fn selected_discussion_shared_pin_uses_exact_strand_scope() {
         &pin_scope,
         target_ref,
         "r100",
+        None,
+        false,
     )
     .expect("shared pin add builds");
 
@@ -764,4 +768,26 @@ fn a_message_intent_carries_only_its_reply_target() {
         Some("ak:message:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19")
     );
     assert!(chat_message_authoring_intent(strand, content, Some("not-a-message-id")).is_err());
+}
+
+#[test]
+fn shared_pin_note_counts_unicode_characters_and_refuses_the_encrypted_lane() {
+    let scope = SharedPinScope::strand("ak:strand:AQM8rE4gp8l4axkSbbb9_dkqwWE8ZPYHwFsC24o2mrIL");
+    let build = |note: String, encrypted| {
+        shared_message_pin_add_operation(
+            "ak:realm:AT3p9polsnQ_WOix32QZimMdE2zPe62HptJu2PaO3V1h",
+            "ak:did_core:web:alice.example",
+            &scope,
+            "ak:message:ASeIBHNVQyeIcU4aBIt2t2BF_ikuVMH0kNru_HgO_gG1",
+            "r100",
+            Some(note),
+            encrypted,
+        )
+    };
+    let text = "置".repeat(2048);
+    let operation = build(text.clone(), false).unwrap();
+    assert_eq!(operation.payload()["note"], text);
+    assert!(!operation.payload().contains_key("encrypted_note"));
+    assert!(build("置".repeat(2049), false).is_err());
+    assert!(build("private".into(), true).is_err());
 }
