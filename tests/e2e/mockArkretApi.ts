@@ -2558,7 +2558,7 @@ export async function mockArkretApi(
         notifications: {
           // The SDK fixture supplies closed deltas and their actual accepted
           // source binding; do not reconstruct protocol fields in this mock.
-          items: includeDemoRealms && options.demoNotification
+          deltas: includeDemoRealms && options.demoNotification
             ? structuredClone(demoNative.notification_deltas ?? [])
             : [],
         },

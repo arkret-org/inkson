@@ -13,7 +13,7 @@ const OPERATION = PRESEEDED_BACKUP_UNLOCK_FIXTURE.operation;
 const BACKUPS = "https://local.host/_arkret/self/keys/backups";
 let seeded: Parameters<typeof driveOnce>[0];
 let ordinary: Parameters<typeof driveOnce>[0];
-const request = () => gateLogoutRequest({ target: PRESEEDED_BACKUP_UNLOCK_FIXTURE, body: { request_id: Buffer.alloc(16, 7).toString("base64url") } });
+const request = () => gateLogoutRequest({ target: PRESEEDED_BACKUP_UNLOCK_FIXTURE, body: { request_id: "ak:request:019a6aa0-0000-7000-8000-000000000007" } });
 test.beforeAll(async () => {
   const enabled = captureRouteHandler();
   await mockArkretApi(enabled.page as never, { preseedRecoveryMaterial: true });
@@ -59,6 +59,7 @@ const invalid: Array<[string, () => Request]> = [
   ["missing body", () => ({ ...request(), postData: undefined })],
   ["missing request identifier", () => ({ ...request(), postData: {} })],
   ["invalid request identifier", () => ({ ...request(), postData: { request_id: "not+base64" } })],
+  ["retired base64url request identifier", () => gateLogoutRequest({ target: PRESEEDED_BACKUP_UNLOCK_FIXTURE, body: { request_id: Buffer.alloc(16, 7).toString("base64url") } })],
   ["unknown field", () => ({ ...request(), postData: { ...request().postData as object, obsolete: true } })],
   ["empty proof", () => { const value = request(); return { ...value, headers: { ...value.headers, dpop: "" } }; }],
   ["another signing device", () => gateLogoutRequest({ target: PRESEEDED_BACKUP_UNLOCK_FIXTURE, body: request().postData, seed: Buffer.alloc(32, 1) })],
@@ -83,7 +84,7 @@ test("a different backup in the seeded scenario refuses without minting authorit
   const before = await driveOnce(seeded, { method: "GET", url: BACKUPS });
   const response = await driveOnce(seeded, gateLogoutRequest({
     target: { operation: OPERATION, url: `${BACKUPS}/ak:backup:01964137-0000-7000-8000-0000000000b1/unlock-challenge` },
-    body: { request_id: Buffer.alloc(16, 1).toString("base64url") },
+    body: { request_id: "ak:request:019a6aa0-0000-7000-8000-000000000001" },
   }));
   expect(response!.status).toBe(501);
   expect(response!.contentType).toBe("application/problem+json");

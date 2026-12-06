@@ -8,7 +8,7 @@ test("Account cut observation binds actual fulfilled bytes to one request withou
   const request = {
     method: () => "GET",
     url: () => "https://server.local/_arkret/self/account/subscribe?catchup=false",
-    headers: () => ({ authorization: "Bearer sx:e2e-token" }),
+    headers: () => ({ authorization: "DPoP sx:e2e-token" }),
     postDataJSON: () => ({}),
   };
   const response = {
