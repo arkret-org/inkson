@@ -26,6 +26,15 @@ for (const [index, install] of MOCK_INSTALLS.entries()) {
         expect(response?.body).toEqual({ status: state });
         const current = await driveOnce(captured.handler(), { method: "GET", url: `https://local.host/_arkret/self/agents/${encodeURIComponent(CURRENT_ASSISTANT_CORE_ID)}` });
         expect((current?.body as any).agent.lifecycle).toBe(state);
+      } else if (id === "ak.self.events.command.submit.v1") {
+        const original = await driveOnce(captured.handler(), {
+          method: "GET",
+          url: `https://local.host/_arkret/self/committed-events/${encodeURIComponent(body.event.event_id)}`,
+        });
+        expect(original?.status).toBe(200);
+        const accepted = original?.body as { event: unknown; commit: unknown };
+        expect(accepted.event).toEqual(body.event);
+        expect(response?.body).toEqual({ status: "duplicate", commit: accepted.commit });
       } else if (id.includes("ice_config")) expect(response?.body).toMatchObject({ realm_id: body.realm_id, call_id: body.call_id, actor_id: body.actor_id, device_id: body.device_id });
       else expect(response?.body).toEqual(request.postData);
     });

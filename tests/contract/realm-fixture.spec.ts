@@ -937,7 +937,7 @@ test("personal Sidecar reads expose the home Realm and keep the source project s
     });
     const url = base + "/" + encodeURIComponent(view.sidecar.id);
     expect((await driveOnce(owner.handler(), { method: "GET", url }))?.body).toEqual(view);
-    expect((await driveOnce(other.handler(), { method: "GET", url: base }))?.body).toEqual({ sidecars: [] });
+    expect((await driveOnce(other.handler(), { method: "GET", url: base }))?.body).toEqual({ sidecars: [], has_more: false });
     expect((await driveOnce(other.handler(), { method: "GET", url }))?.status).toBe(404);
   } finally {
     owner.close();
