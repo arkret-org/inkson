@@ -234,7 +234,7 @@ export function remainingOperationMock(context: Context) {
       if (operation === "ak.self.realm_link.read.list.v1") {
         const direction = url.searchParams.get("direction") ?? "both";
         if (!["outbound", "inbound", "both"].includes(direction)) return fail("param_invalid", "unknown link direction");
-        return respond({ realm_id: realmId, direction, links: [] });
+        return respond({ realm_id: realmId, direction, links: [], has_more: false });
       }
       if (operation === "ak.self.realm_organization.read.list.v1") return respond({ realm_id: realmId, relationships: [], declared_organization_hint_ids: [], has_more: false });
     }

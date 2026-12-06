@@ -29,6 +29,7 @@ export const UNIMPLEMENTED_OPERATIONS = new Set<string>(
   "ak.gate.account.command.logout.v1",
   "ak.gate.account.read.onboarding.v1",
   "ak.gate.account.command.issue_recovery_completion_grant.v1",
+  "ak.gate.account.command.issue_recovery_policy_approval.v1",
   "ak.gate.account.command.issue_session_grant.v1",
   "ak.gate.account.command.refresh_session_grant.v1",
   "ak.open.agent_pairing.read.resolve.v1",
@@ -42,6 +43,7 @@ export const UNIMPLEMENTED_OPERATIONS = new Set<string>(
   "ak.peer.consent.read.current.v1",
   "ak.peer.consent.command.publish_effects.v1",
   "ak.peer.consent.command.proxy.v1",
+  "ak.peer.consent.command.request.v1",
   "ak.peer.contacts.command.submit.v1",
   "ak.peer.erasure_receipt.command.submit.v1",
   "ak.peer.erasure_receipt.resource.get.v1",
@@ -97,7 +99,6 @@ export const UNIMPLEMENTED_OPERATIONS = new Set<string>(
   "ak.self.consent.read.current.v1",
   "ak.self.consent.command.request.v1",
   "ak.self.consent.read.list.v1",
-  "ak.self.events.command.submit.v1",
   "ak.self.events.read.delivery_status.v1",
   "ak.self.identity.read.resolution_audit.v1",
   "ak.self.keys.backups.command.delete.v1",
@@ -116,6 +117,7 @@ export const UNIMPLEMENTED_OPERATIONS = new Set<string>(
   "ak.self.media_service_binding.read.resolve.v1",
   "ak.self.mls.command.reconcile_recovery_scope.v1",
   "ak.self.mls.content_recovery.resource.get.v1",
+  "ak.self.mls.content_recovery.command.stage_manifest.v1",
   "ak.self.mls.read.group_state_material.v1",
   "ak.self.mls.read.roster_authority.v1",
   "ak.self.read_cursor.read.list.v1",
@@ -133,7 +135,12 @@ export const UNIMPLEMENTED_OPERATIONS = new Set<string>(
 // This deployment-level refusal is observed without exercising native authority.
 // Keep these operations unimplemented and excluded from positive coverage.
 export const UNIMPLEMENTED_PROBLEM_OPERATIONS = new Set([
+  "ak.gate.account.command.issue_recovery_policy_approval.v1",
   "ak.self.keys.backups.command.issue_unlock_challenge.v1",
+]);
+
+export const NATIVE_AUTHORITY_OPERATIONS_WITH_MOCK_RESPONSES = new Set([
+  "ak.self.events.command.submit.v1",
 ]);
 
 // Provider-authenticated traffic requires native fixtures not executed by this suite.

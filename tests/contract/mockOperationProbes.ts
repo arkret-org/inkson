@@ -1,4 +1,5 @@
 import { additionalOperationProbe } from "./remainingOperationProbes";
+import { NATIVE_AUTHORITY_OPERATIONS_WITH_MOCK_RESPONSES } from "./mockOperationCoverage";
 import { nativeReadProbe } from "./nativeReadEvidence";
 import { expect } from "@playwright/test";
 import {
@@ -15,6 +16,7 @@ const native = () => inksonWire<Record<string, any>>("mock-realm-fixture", { sal
 let cachedNative: Record<string, any> | undefined;
 
 export const VALID_REQUEST_OPERATIONS = new Set([
+  ...NATIVE_AUTHORITY_OPERATIONS_WITH_MOCK_RESPONSES,
   "ak.self.media.read.ice_config.v1",
   "ak.self.invite_receive_policy.resource.replace.v1",
 ]);
@@ -43,6 +45,16 @@ export async function operationProbe(operation: MockOperation, handler: Handler)
     return request;
   }
   switch (operation.operation_id) {
+    case "ak.gate.account.command.issue_recovery_policy_approval.v1": {
+      cachedNative ??= native();
+      const { commit, event } = cachedNative.source_create;
+      request.postData = {
+        realm_id: commit.realm_id,
+        event_id: event.event_id,
+        event_digest: inksonWire<{ digest: string }>("sha256-canonical-json", { value: event }).digest,
+      };
+      break;
+    }
     case "ak.self.media.read.ice_config.v1":
       request.postData = { realm_id: DEMO_REALM, call_id: "ak:call:AbhvODyrIRCskAIoS9IXLjMfD-Zsr8lwDpiCU_zLR4it",
         actor_id: CURRENT_ACCOUNT_ACTOR_ID, device_id: "ak:device:01964137-0000-7000-8000-0000000000a1", mode: "p2p" };
