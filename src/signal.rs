@@ -1032,7 +1032,7 @@ mod tests {
         assert_eq!(body["payload_sequence"], "7");
         // Typing is an ordinary session signal: the 30 second class ceiling.
         assert_eq!(payload.signal_class(), arkret_wire::SignalClass::Session);
-        assert_eq!(payload.signal_class().max_ttl().num_seconds(), 30);
+        assert_eq!(payload.signal_class().max_ttl().num_seconds(), 120);
     }
 
     #[test]
@@ -1311,7 +1311,7 @@ mod tests {
         for (class, seconds) in [
             (arkret_wire::SignalClass::Setup, 120),
             (arkret_wire::SignalClass::Moderation, 60),
-            (arkret_wire::SignalClass::Session, 30),
+            (arkret_wire::SignalClass::Session, 120),
         ] {
             let header = SignalHeader::new(
                 arkret_sdk::ScopeRef::Realm { realm_id: realm() },

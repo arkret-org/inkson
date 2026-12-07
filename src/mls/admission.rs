@@ -609,9 +609,11 @@ mod tests {
             pair_key: None,
             last_resort_allowed: Some(false),
         };
-        let request_digest =
-            arkret_sdk::Hash::new(arkret_sdk::canonical::canonical_sha256(&request).unwrap())
-                .unwrap();
+        let request_digest = arkret_sdk::Hash::new(
+            arkret_sdk::canonical::canonical_sha256(&serde_json::to_value(&request).unwrap())
+                .unwrap(),
+        )
+        .unwrap();
         let claims_digest = arkret_sdk::Hash::new(
             arkret_sdk::canonical::canonical_sha256(&vec![claim.clone()]).unwrap(),
         )
@@ -646,7 +648,12 @@ mod tests {
             &bob.key_package_record().unwrap(),
             "ak:event:ASeIBHNVQyeIcU4aBIt2t2BF_ikuVMH0kNru_HgO_gG1",
         );
-        let mut receipt = self_claim_receipt(&claim, REALM, "did:web:alice.example", "Y2xhaW0");
+        let mut receipt = self_claim_receipt(
+            &claim,
+            REALM,
+            "did:web:alice.example",
+            "Y2xhaW0tcmVxdWVzdC0wMTIzNDU2Nzg5",
+        );
         let alpha = crate::mls::governance_proof::claimed_actor_id(&claim, &receipt).unwrap();
         assert_eq!(alpha, claim.actor_id);
         receipt.destination_id =

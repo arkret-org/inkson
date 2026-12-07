@@ -295,7 +295,7 @@ mod tests {
         stale["backups"][0]["series_id"] = json!(OTHER);
         assert!(select_recovery_backup_candidate(&stale).is_none());
         let mut injected = metadata;
-        injected["backups"][0]["contents"] = envelope["contents"].clone();
+        injected["backups"][0]["unknown_extra"] = json!(true);
         assert!(select_recovery_backup_candidate(&injected).is_none());
     }
 

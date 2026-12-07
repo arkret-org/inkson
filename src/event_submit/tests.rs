@@ -732,6 +732,13 @@ fn snapshot_of(
                 },
             ))
             .unwrap()
+        } else if event.event().kind == arkret_sdk::EventKind::MlsGenesis {
+            let mut inner = arkret_wire::EventAdmissionSubmission::new(event.event().clone());
+            inner.mls_group_state_material = Some(arkret_wire::MlsGroupStateMaterial::from_bytes(
+                QUEUED_COMMIT_BYTES,
+                QUEUED_COMMIT_BYTES,
+            ));
+            QueuedSubmission::new(arkret_wire::AuthoritySubmitRequestBody::Event(inner)).unwrap()
         } else {
             event_submission(event).unwrap()
         };

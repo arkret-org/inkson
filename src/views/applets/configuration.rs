@@ -419,9 +419,6 @@ pub(super) fn page(
                         arkret_models_integration::RealmActorCreatePayloadActorRole::Bot => {
                             arkret_sdk::ManagementOperation::CreateBot
                         }
-                        arkret_models_integration::RealmActorCreatePayloadActorRole::Ghost => {
-                            arkret_sdk::ManagementOperation::MapGhost
-                        }
                     };
                     let request = arkret_sdk::ManagementReviewRequestBody {
                         request_id: review.to_string(),

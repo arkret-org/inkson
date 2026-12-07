@@ -568,7 +568,8 @@ mod tests {
                 "kind": "ak.typing",
                 "payload_sequence": "1",
                 "strand_id": "ak:strand:Aa6k_ga4nHTT-mJwrlDP8oeaq3P1Wg9B6K8RtTXZyUY0",
-                "typing": true
+                "typing": true,
+                "ttl_ms": 30_000
             }),
         )
         .expect("typing fixture is a registered Signal plaintext");

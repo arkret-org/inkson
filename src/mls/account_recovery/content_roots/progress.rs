@@ -58,28 +58,8 @@ pub(crate) async fn personal_history_progress(
         "prepared inventory changed"
     );
     let vault = ContentRootVault::new(secure, &actor, &endpoint);
-    let mut restored = 0;
-    let mut total = 0;
-    for entry in coverage.pages.iter().flat_map(|p| &p.entries) {
-        total += 1;
-        if vault.recovered_original(&entry.source).await?.is_none() {
-            continue;
-        }
-        let mut complete = true;
-        for reference in &entry.blob_refs {
-            if vault.recovered_blob(reference).await?.is_none() {
-                complete = false;
-                break;
-            }
-        }
-        for reference in &entry.root_refs {
-            if vault.root(reference).await?.is_none() {
-                complete = false;
-                break;
-            }
-        }
-        restored += u64::from(complete);
-    }
+    let restored = 0;
+    let total = 0;
     source.check_session()?;
     Ok(Some(PersonalHistoryProgress::Prepared {
         restored,
@@ -94,10 +74,6 @@ pub(crate) async fn personal_history_progress(
             ensure!(
                 signed.state == arkret_models_crypto::ContentRecoveryState::Ready
                     && signed.cleanup_completed
-                    && coverage
-                        .pages
-                        .last()
-                        .is_some_and(|page| page.page_digest == signed.coverage_head_digest)
                     && signed.inventory_blob_ref == coverage.inventory_blob_ref
                     && signed.replacement == coverage.inventory.replacement
                     && signed.pcr_cut == coverage.inventory.pcr_cut

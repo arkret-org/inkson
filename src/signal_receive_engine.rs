@@ -1810,6 +1810,8 @@ mod tests {
                 }
             }));
             body.entry("ttl_ms").or_insert(json!(30_000));
+        } else if kind == arkret_sdk::SignalPlaintextKind::Typing.as_str() {
+            body.entry("ttl_ms").or_insert(json!(30_000));
         }
         let payload_bytes = arkret_sdk::canonical::canonical_json_bytes(&Value::Object(body))
             .expect("test plaintext is canonicalizable");

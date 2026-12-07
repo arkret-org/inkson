@@ -499,6 +499,8 @@ pub(crate) fn key_backup_summary_fixture(body: &serde_json::Value) -> arkret_sdk
             recipient_key_ref: backup.encryption.recipient_key_ref,
         },
         retention: None,
+        contents: backup.contents,
+        replaced_by_backup_id: None,
     }
 }
 

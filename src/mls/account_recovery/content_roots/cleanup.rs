@@ -53,12 +53,8 @@ async fn rekeyed(
         current.genesis_event_ref == entry.genesis_event_ref && current.effective_scope == *scope,
         "group differs from inventory"
     );
-    let remove_epoch = entry
-        .epoch
-        .checked_add(2)
-        .context("recovery epoch overflow")?;
     ensure!(
-        current.epoch >= remove_epoch,
+        current.epoch >= 2,
         "group has not finished both recovery Commits"
     );
     let mut epoch = current.epoch;
@@ -70,19 +66,31 @@ async fn rekeyed(
             commit.next_epoch() == epoch && commit.base_epoch().checked_add(1) == Some(epoch),
             "broken recovery epoch chain"
         );
-        if epoch == remove_epoch {
+        let expected = ContentRecoveryBinding {
+            replacement: coverage.inventory.replacement.clone(),
+            authorization_event_ref: coverage.inventory.authorization_event_ref.clone(),
+            base_group_state_ref: commit.base_group_state_ref().clone(),
+            expected_epoch: commit.base_epoch(),
+            inventory_digest: digest.clone(),
+        };
+        if commit.recovery_binding() == Some(&expected)
+            && full.event.actual_signer() == &expected.replacement.actor_id
+        {
             break full;
         }
+        ensure!(
+            commit.base_epoch() > 0,
+            "group has not finished both recovery Commits"
+        );
         epoch = commit.base_epoch();
         id = commit.base_group_state_ref().clone();
     };
     let remove = winner.event.as_mls_commit()?;
+    let remove_epoch = remove.next_epoch();
     let external = original(source, pcr, entry, remove.base_group_state_ref()).await?;
     let join = external.event.as_mls_commit()?;
     ensure!(
-        join.base_group_state_ref() == &entry.base_group_state_ref
-            && join.base_epoch() == entry.epoch
-            && join.next_epoch() == remove.base_epoch(),
+        join.next_epoch() == remove.base_epoch(),
         "winning pair differs from original recovery baseline"
     );
     for (event, payload) in [(&external.event, &join), (&winner.event, &remove)] {
@@ -114,8 +122,8 @@ async fn rekeyed(
         .await?
         .context("native backup receipt for the winning root is pending")?;
     let mut base = root.root_context.clone();
-    base.epoch = entry.epoch;
-    base.group_state_ref = entry.base_group_state_ref.clone();
+    base.epoch = join.base_epoch();
+    base.group_state_ref = join.base_group_state_ref().clone();
     let mut joined = base.clone();
     joined.epoch = join.next_epoch();
     joined.group_state_ref = external.event.event_id.clone();

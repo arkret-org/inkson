@@ -918,13 +918,18 @@ mod tests {
 
     #[test]
     fn missing_describe_bundle_blocks_creation_but_not_reading_or_key_publication() {
-        let description = station(&["ak.operation_bundle.station.http_core_current.v1"]);
+        let description = station(&[]);
         assert_eq!(
             StationFeature::CreateRealm.missing_requirements(Some(&description)),
-            vec!["ak.server.read.describe.v1 (http_json)"]
+            vec![
+                "ak.self.events.command.submit.v1 (http_json)",
+                "ak.self.committed_event.read.scan.v1 (http_json)",
+                "ak.open.service.read.resolution.v1 (http_json)",
+                "ak.self.signer_keys.read.resolve.v1 (http_json)",
+            ]
         );
-        assert!(StationFeature::Discussion.ready(Some(&description)));
-        assert!(StationFeature::PublishKeyPackage.ready(Some(&description)));
+        assert!(!StationFeature::Discussion.ready(Some(&description)));
+        assert!(!StationFeature::PublishKeyPackage.ready(Some(&description)));
     }
 
     #[test]

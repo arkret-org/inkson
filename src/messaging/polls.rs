@@ -233,6 +233,7 @@ pub fn build_poll_create_op_scoped(
             max_selection_count: u64::from(draft.max_selection_count.max(1)),
             question: None,
             answers,
+            closes_at: None,
         },
     };
     let payload = arkret_sdk::MessageCreatePayload::with_content(

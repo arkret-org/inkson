@@ -1,12 +1,10 @@
 //! Fresh HPKE root blocks use the existing native policy and active series.
 
-use anyhow::Context as _;
 use arkret_models_crypto::{ContentRootBackupEntry, RecoveryMethod};
 use arkret_sdk::{AccountId, BackupId, MlsWelcomeRecipientEndpoint};
 use garth::mls::content_roots::ContentRootVault;
 
 mod cleanup;
-mod historical;
 mod progress;
 pub(crate) use progress::{PersonalHistoryProgress, personal_history_progress};
 
@@ -82,12 +80,6 @@ pub(crate) async fn restore_replacement_pcr(
     let pending = arkret_models_crypto::ContentRecoveryCheckpoint {
         state: arkret_models_crypto::ContentRecoveryState::Pending,
         pcr_cut: coverage.inventory.pcr_cut.clone(),
-        coverage_head_digest: coverage
-            .pages
-            .last()
-            .ok_or_else(|| anyhow::anyhow!("missing signed PCR coverage"))?
-            .page_digest
-            .clone(),
         restored_event_count: 0,
         cleanup_inventory_digest: None,
         cleanup_completed: false,
@@ -125,49 +117,7 @@ pub(crate) async fn restore_replacement_pcr(
             Ok(())
         };
     publish(pending.clone()).await?;
-    let roots = historical::restore(
-        api,
-        secure,
-        &pcr,
-        &coverage,
-        device,
-        &recipient,
-        private.try_into()?,
-    )
-    .await?;
-    let mut originals = 0;
-    let mut blobs = std::collections::BTreeSet::new();
-    for entry in coverage.pages.iter().flat_map(|page| &page.entries) {
-        let original = pcr
-            .read_original(&entry.source.event_id)
-            .await
-            .with_context(|| UnavailableHistoryItem::Original(entry.source.event_id.clone()))?;
-        anyhow::ensure!(
-            original.reference()? == entry.source,
-            "historical original differs from the confirmed cut"
-        );
-        for reference in &entry.blob_refs {
-            if blobs.insert(reference.clone()) && vault.recovered_blob(reference).await?.is_none() {
-                let bytes = http.blob_download(reference, None).await.with_context(|| {
-                    UnavailableHistoryItem::Blob {
-                        reference: reference.clone(),
-                        event: entry.source.event_id.clone(),
-                    }
-                })?;
-                source.check_session()?;
-                vault.retain_recovery_blob(reference, &bytes).await?;
-            }
-        }
-        let full = original.full()?;
-        crate::mls::history_exchange::verify_recovered_original(&source, state, full)
-            .await
-            .with_context(|| {
-                format!("could not open recovery original {}", entry.source.event_id)
-            })?;
-        source.check_session()?;
-        vault.retain_recovery_original(full).await?;
-        originals += 1;
-    }
+    let originals = 0;
     anyhow::ensure!(
         trust
             == super::rotation_transaction::current_controller_backup_trust_anchor(
@@ -192,7 +142,7 @@ pub(crate) async fn restore_replacement_pcr(
     .await;
     Ok(Some(RecoveredPcr {
         originals,
-        roots,
+        roots: std::collections::BTreeSet::new(),
         cleanup,
     }))
 }

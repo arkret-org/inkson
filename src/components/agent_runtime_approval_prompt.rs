@@ -1,4 +1,3 @@
-mod custody;
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -305,11 +304,6 @@ impl ApprovalController {
                                             prepared.revise(|value|*value=Some((prepared_key, pair_request.clone())));
                                             pair_request
                                         };
-                                        let original = &pair_request.authorize_event.event;
-                                        use arkret_event_draft::EventPayloadExt as _;
-                                        if !original.as_agent_key_authorize()?.supersedes.is_empty() {
-                                            custody::remember(original).await?;
-                                        }
                                         let mut outcome = submitter.agent_key_pair(&pair_request).await.context("submit Agent runtime approval")?;
                                         for _ in 0..30 {
                                             if owner.upgrade().is_none()||!fence_context.session_matches(generation,&active){anyhow::bail!("approval owner retired")}
@@ -386,28 +380,6 @@ fn approval_details(scope: &Scope, key: &str, label: Vary<String>, content: View
             }),
     )
 }
-pub(crate) fn resume_agent_custody(scope: &Scope, context: Rc<InksonContext>) {
-    let _ = scope.owner().spawn(async move {
-        loop {
-            let account = context.active_account.get();
-            let token = context.token.get();
-            if let Some(account) = account.filter(|_| !token.trim().is_empty())
-                && let Ok(keys) = custody::pending_keys()
-                && !keys.is_empty()
-            {
-                let state = context.state_store.handle();
-                let result = with_authed_sdk_client(account.server_url.as_str(), token, move |http| async move {
-                    custody::resume(&http, &state, keys).await
-                }).await;
-                if let Err(error) = result {
-                    tracing::warn!(error = %error.display_diagnostic(), "Agent custody delivery pending");
-                }
-            }
-            crate::runtime_helpers::sleep_for(APPROVAL_FALLBACK_POLL_INTERVAL).await;
-        }
-    });
-}
-
 pub fn agent_runtime_approval_prompt(
     scope: &Scope,
     context: Rc<InksonContext>,

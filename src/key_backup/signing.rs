@@ -624,6 +624,8 @@ mod tests {
             )
             .unwrap(),
             series_sequence: 0,
+            contents: vec![],
+            replaced_by_backup_id: None,
         };
 
         let account = backup.actor_id.as_account_id().unwrap().clone();
@@ -750,6 +752,8 @@ mod tests {
             )
             .unwrap(),
             series_sequence: 0,
+            contents: vec![],
+            replaced_by_backup_id: None,
         };
         let account = backup.actor_id.as_account_id().unwrap().clone();
         let multibase = signer.public_key_multibase().unwrap();
