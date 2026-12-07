@@ -2225,9 +2225,9 @@ mod tests {
                     "third_party_mention_delivery_allowed": false,
                     "acting_on_behalf_allowed": false
                 },
-                "version": "1",
+                "revision": "1",
                 "next_replace_input": {
-                    "expected_version": "1"
+                    "expected_server_revision": "1"
                 }
             }]
         }))
