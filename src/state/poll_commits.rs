@@ -707,6 +707,9 @@ fn merge_verified_poll_page(
             arkret_sdk::EventKind::MessageCreate
                 | arkret_sdk::EventKind::MessageRevise
                 | arkret_sdk::EventKind::MessageRedact
+                | arkret_sdk::EventKind::PollClose
+                | arkret_sdk::EventKind::ModerationDecision
+                | arkret_sdk::EventKind::ModerationDecisionLift
         ) {
             continue;
         }

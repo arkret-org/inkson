@@ -189,7 +189,7 @@ fn accepted_encrypted_poll_is_counted_only_after_receiver_aead() {
         let missing = std::sync::Arc::new(MemorySecureKeyStore::new());
         let _missing = DefaultSecureKeyStoreTestGuard::replace(missing);
         let inaccessible = crate::views::chat::model::poll_cards_from_events_with_sidecar(
-            realm.as_str(),
+            &realm,
             &visible,
             Some(&store),
             Some((&account, "did:web:bob.example", &device)),
@@ -202,7 +202,7 @@ fn accepted_encrypted_poll_is_counted_only_after_receiver_aead() {
         );
     }
     let cards = crate::views::chat::model::poll_cards_from_events_with_sidecar(
-        realm.as_str(),
+        &realm,
         &visible,
         Some(&store),
         Some((&account, "did:web:bob.example", &device)),

@@ -1319,7 +1319,7 @@ fn poll_content_from_private_sidecar(
 }
 
 pub(crate) fn poll_cards_from_events_with_sidecar(
-    realm_id: &str,
+    realm_id: &arkret_sdk::RealmId,
     events: &[Value],
     state_store: Option<&LocalStateStore>,
     decrypt_identity: Option<(&arkret_sdk::AccountId, &str, &arkret_sdk::DeviceId)>,
@@ -1369,7 +1369,7 @@ pub(crate) fn poll_cards_from_events_with_sidecar(
     source_events.extend(
         verified_inputs
             .iter()
-            .filter(|input| realm_id.is_empty() || input.event.realm_id.as_str() == realm_id)
+            .filter(|input| &input.event.realm_id == realm_id)
             .filter_map(|input| serde_json::to_value(&input.event).ok()),
     );
     let mut responses = Vec::<(
@@ -1399,7 +1399,7 @@ pub(crate) fn poll_cards_from_events_with_sidecar(
             .and_then(|scope| serde_json::from_value::<arkret_sdk::ScopeRef>(scope.clone()).ok());
         let realm_id = match &signed_scope {
             Some(arkret_sdk::ScopeRef::Realm { realm_id }) => realm_id.as_str(),
-            _ => realm_id,
+            _ => realm_id.as_str(),
         };
         let proof_verdict =
             verify_chat_envelope_proof_for_realm(realm_id, event, state_store, decrypt_identity);
@@ -2053,6 +2053,7 @@ pub(crate) fn fold_local_state_into_chat_messages_with_sidecar(
 }
 
 pub(crate) fn poll_cards_from_local_state_with_sidecar(
+    realm_id: &arkret_sdk::RealmId,
     state: &ClientLocalState,
     state_store: Option<&LocalStateStore>,
     decrypt_identity: Option<(&arkret_sdk::AccountId, &str, &arkret_sdk::DeviceId)>,
@@ -2062,7 +2063,7 @@ pub(crate) fn poll_cards_from_local_state_with_sidecar(
         .iter()
         .map(|record| record.payload.clone())
         .collect::<Vec<_>>();
-    poll_cards_from_events_with_sidecar("", &events, state_store, decrypt_identity)
+    poll_cards_from_events_with_sidecar(realm_id, &events, state_store, decrypt_identity)
 }
 
 #[cfg(test)]

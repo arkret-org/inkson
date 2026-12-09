@@ -7,9 +7,7 @@
 //! * `ak.message.create` with a `poll_response_block` `{kind: "ak.content.poll.response", body,
 //!   poll_response: {poll_ref: id:message, selections: [answer_id]}}` records a response.
 //!
-//! Closing a poll has NO carrier in spec v1 (the content-block schema's
-//! `oneOf` registers only the two blocks above) — "closed" is therefore a local UI state
-//! only and is never written to the wire.
+//! `ak.poll.close` records the creator's explicit closure as a durable Event.
 //!
 //! Polls follow the scope content policy. Encrypted results are reduced only
 //! on clients from verified accepted Events and authenticated plaintext.
@@ -87,6 +85,8 @@ pub struct PollOption {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PollCard {
     pub poll_ref: Option<arkret_sdk::MessageId>,
+    pub creator: Option<arkret_sdk::ActorId>,
+    pub strand_id: Option<arkret_sdk::StrandId>,
     pub message_id: String,
     pub question: String,
     pub options: Vec<PollOption>,
@@ -118,6 +118,8 @@ impl PollCard {
         let votes = vec![Vec::<arkret_sdk::ActorId>::new(); options.len()];
         Self {
             poll_ref: None,
+            creator: None,
+            strand_id: None,
             message_id,
             question: draft.question.trim().to_owned(),
             options,
@@ -173,6 +175,8 @@ impl PollCard {
             .collect();
         Self {
             poll_ref: Some(poll_ref.clone()),
+            creator: None,
+            strand_id: None,
             message_id,
             question: definition.question_text().to_owned(),
             votes: vec![Vec::new(); options.len()],

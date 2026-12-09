@@ -806,9 +806,8 @@ fn poll_card(
     reactive_distinct(card, move |_, card| {
         let Some(card) = card else { return empty() };
         let total = card.total_votes();
-        let voted = card.actor_has_voted(&arkret_sdk::ActorId::account(
-            context.get_untracked().authority,
-        ));
+        let actor = arkret_sdk::ActorId::account(context.get_untracked().authority);
+        let voted = card.actor_has_voted(&actor);
         let mut parts = vec![
             paragraph("poll-question poll-question-text", card.question.clone()),
             paragraph(
@@ -858,13 +857,21 @@ fn poll_card(
                 ],
             ));
         }
-        if !card.closed && !private {
-            let id = card.message_id;
+        if !card.closed
+            && !private
+            && card.creator.as_ref() == Some(&actor)
+            && let Some(poll_ref) = card.poll_ref
+        {
             parts.push(button(
                 "Close poll",
                 "secondary poll-close-button",
-                true,
-                move || controller.close_poll(id.clone()),
+                !card.provisional,
+                move || {
+                    controller.close_poll(
+                        command_context(&context.get_untracked(), false),
+                        poll_ref.clone(),
+                    )
+                },
             ));
         }
         parts.push(paragraph(

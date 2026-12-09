@@ -1,10 +1,108 @@
 use super::*;
+use arkret_models_collaboration::events_payloads::poll::{
+    PollCloseContentKind, PollClosePayload, PollClosePlaintext,
+};
 
 /// Polls use the same content protection and accepted identity as any Message.
 #[derive(Clone)]
 pub(super) struct PollSubmissionContext {
     pub authority: arkret_sdk::AccountId,
     pub device_id: arkret_sdk::DeviceId,
+}
+
+pub(super) async fn submit_poll_close(
+    api: &TransportClient,
+    store: crate::presentation::SharedStateStore,
+    context: &PollSubmissionContext,
+    scope: arkret_sdk::ScopeRef,
+    strand_id: arkret_sdk::StrandId,
+    poll_ref: arkret_sdk::MessageId,
+) -> anyhow::Result<()> {
+    let store = store.handle();
+    anyhow::ensure!(
+        store.read(|state| state.active_authority().as_ref() == Some(&context.authority)),
+        "poll authoring account changed"
+    );
+    let fence = crate::transport::auth::AuthoringSessionFence::capture()?;
+    let input = crate::mls::send_gate::MlsSendGateInput::capture(&store, &scope);
+    let gate =
+        crate::mls::send_gate::resolve_restorable_mls_send_gate(&input, &scope, &context.device_id)
+            .await?;
+    let actor = arkret_sdk::ActorId::account(context.authority.clone());
+    let operation = match gate {
+        crate::mls::send_gate::MlsSendGate::Plaintext => {
+            crate::operation::TypedOperationBuilder::new_for_actor::<
+                arkret_sdk::event_spec::PollClose,
+            >(
+                scope,
+                actor,
+                PollClosePayload::Plaintext {
+                    strand_id,
+                    poll_ref,
+                },
+            )
+            .build_sdk_event("inkson")?
+        }
+        crate::mls::send_gate::MlsSendGate::Encrypted(_) => {
+            let draft = arkret_sdk::EventContentDraft::<arkret_sdk::event_spec::PollClose>::new(
+                scope.clone(),
+                actor,
+                crate::clock::now_utc_millis(),
+            )?;
+            let prepared = api
+                .event_submitter()?
+                .with_authority(context.authority.clone())
+                .with_state_store(store.clone())
+                .prepare_content_intent(draft.intent())
+                .await?;
+            let draft = draft.with_prepared_outer(prepared)?;
+            let bytes = arkret_sdk::canonical::canonical_json_bytes(&PollClosePlaintext {
+                kind: PollCloseContentKind::Close,
+                poll_ref,
+            })?;
+            // The PollClose carrier currently references the Message content envelope.
+            let content_type = arkret_sdk::MESSAGE_CONTENT_BLOCK_MLS_CONTENT_TYPE;
+            let material = crate::mls::content_roots::prepare_material(
+                api,
+                &store,
+                draft.intent(),
+                "/payload/encrypted_content",
+                content_type,
+                &bytes,
+            )
+            .await?;
+            let encryption = crate::views::secure_send::run_local_mls_encrypt_for_event(
+                &store,
+                scope.realm_id().as_str(),
+                &context.authority,
+                &context.device_id,
+                content_type,
+                arkret_sdk::EventKind::PollClose.as_str(),
+                &bytes,
+                None,
+                None,
+                None,
+                scope.sidecar_id(),
+                material,
+                None,
+            )
+            .map_err(|error| anyhow::anyhow!("{}", error.user_message()))?;
+            let encrypted_content =
+                arkret_sdk::mls::encrypted_envelope_from_payload(&encryption.content)?;
+            let intent = draft.install_payload(PollClosePayload::Encrypted {
+                strand_id,
+                encrypted_content,
+            })?;
+            store
+                .read(|state| state.begin_durable_flush())?
+                .wait()
+                .await?;
+            crate::operation::LocalOperation::new(intent)
+        }
+    };
+    fence.check_session_identity()?;
+    api.event_submitter()?.submit_sdk_event(&operation).await?;
+    Ok(())
 }
 
 /// Replacement declarations are derived only from the verified SDK projection.

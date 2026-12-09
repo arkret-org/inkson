@@ -1174,6 +1174,7 @@ async move {
             let base = base_url.clone();
             let api_token = token.get();
             let selected_realm_for_load = selected_realm_id.clone();
+            let poll_realm = arkret_sdk::RealmId::new(selected_realm_for_load.as_str()).ok();
             let principal_id_for_load = principal_id.clone();
             // P0 decrypt-on-read identity: this device's actor + device id let the
             // message projection decrypt remote members' canonical encrypted_content
@@ -1187,11 +1188,14 @@ async move {
                 let snapshot = store.load();
                 (
                     ordinary_timeline.get(),
-                    poll_cards_from_local_state_with_sidecar(
-                        &snapshot,
-                        Some(store),
-                        local_decrypt_identity,
-                    ),
+                    poll_realm.as_ref().map_or_else(Vec::new, |realm| {
+                        poll_cards_from_local_state_with_sidecar(
+                            realm,
+                            &snapshot,
+                            Some(store),
+                            local_decrypt_identity,
+                        )
+                    }),
                     channels_from_current_view_with_store(
                         store.current_product_view().as_ref(),
                         &selected_realm_for_load,
@@ -1340,11 +1344,14 @@ let _claim = claim;
                 }
                 // Tally only the durable accepted union, never one backfill page.
                 let loaded_poll_cards = state_store.read(|store| {
-                    poll_cards_from_local_state_with_sidecar(
-                        &store.load(),
-                        Some(store),
-                        decrypt_identity,
-                    )
+                    poll_realm.as_ref().map_or_else(Vec::new, |realm| {
+                        poll_cards_from_local_state_with_sidecar(
+                            realm,
+                            &store.load(),
+                            Some(store),
+                            decrypt_identity,
+                        )
+                    })
                 });
                 event_sink.emit(ChatProjectionEvent::ReplacePollProjection(
                     loaded_poll_cards,
@@ -1385,7 +1392,7 @@ let _claim = claim;
             let context = context.clone();
 
             scope.effect({
-                let realm = selected_realm_for_local_timeline.clone();
+                let realm = arkret_sdk::RealmId::new(selected_realm_for_local_timeline.trim()).ok();
                 move || {
                     let state_store = context.state_store.clone();
 
@@ -1397,10 +1404,9 @@ let _claim = claim;
                     if !account_sync_ready && live_epoch == 0 {
                         return;
                     }
-                    let realm = realm.trim().to_owned();
-                    if realm.is_empty() {
+                    let Some(realm) = realm.as_ref() else {
                         return;
-                    }
+                    };
                     // Timeline projection follows durable Realm revisions. Cursor
                     // token re-mints for typing/receipts/calls must not rescan every
                     // locally persisted message.
@@ -1423,13 +1429,14 @@ let _claim = claim;
                             &device_id_for_local_timeline,
                         ));
                         let poll_cards = poll_cards_from_local_state_with_sidecar(
+                            realm,
                             &snapshot,
                             Some(store),
                             decrypt_identity,
                         );
                         let channels = channels_from_current_view_with_store(
                             store.current_product_view().as_ref(),
-                            &realm,
+                            realm.as_str(),
                             store,
                         );
                         (channels, poll_cards)

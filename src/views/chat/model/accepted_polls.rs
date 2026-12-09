@@ -1,10 +1,14 @@
 //! Client-only poll folding from immutable authority-verified Message sources.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use arkret_models_collaboration::events_payloads::PollContentBlock;
 use arkret_models_collaboration::events_payloads::message::{
     MessageCreatePayload, MessageRedactPayload, MessageRevisePayload,
 };
+use arkret_models_collaboration::events_payloads::moderation::{
+    ModerationDecisionLiftPayload, ModerationDecisionPayload,
+};
+use arkret_models_collaboration::events_payloads::poll::{PollClosePayload, PollClosePlaintext};
 use arkret_models_collaboration::poll::{PollPartition, PollResponseSet, VerifiedPollVote};
 
 use super::*;
@@ -13,6 +17,7 @@ use crate::state::VerifiedPollInput;
 struct PollMessage<'a> {
     original: &'a VerifiedPollInput,
     body_source: &'a VerifiedPollInput,
+    strand_id: arkret_sdk::StrandId,
     block: Option<PollContentBlock>,
     unresolved: bool,
     redacted: bool,
@@ -92,7 +97,7 @@ fn content_block(
 }
 
 pub(super) fn verified_poll_cards(
-    realm: &str,
+    realm: &arkret_sdk::RealmId,
     visible_events: &[Value],
     store: &LocalStateStore,
     identity: Option<(&arkret_sdk::AccountId, &str, &arkret_sdk::DeviceId)>,
@@ -100,7 +105,7 @@ pub(super) fn verified_poll_cards(
 ) -> Vec<crate::messaging::polls::PollCard> {
     let mut ordered = inputs
         .iter()
-        .filter(|input| input.event.realm_id.as_str() == realm)
+        .filter(|input| &input.event.realm_id == realm)
         .collect::<Vec<_>>();
     ordered.sort_by_key(|input| {
         (
@@ -110,6 +115,9 @@ pub(super) fn verified_poll_cards(
     });
     let mut messages = BTreeMap::<arkret_sdk::MessageId, PollMessage<'_>>::new();
     let mut unknown = Vec::new();
+    let mut closes = Vec::new();
+    let mut quarantine = BTreeMap::new();
+    let mut lifted = BTreeSet::new();
     for input in ordered {
         let event = &input.event;
         if event.scope_ref
@@ -145,6 +153,7 @@ pub(super) fn verified_poll_cards(
                     PollMessage {
                         original: input,
                         body_source: input,
+                        strand_id: payload.strand_id,
                         unresolved: block.is_err(),
                         block: block.ok().flatten(),
                         redacted: false,
@@ -188,8 +197,12 @@ pub(super) fn verified_poll_cards(
                 };
                 let original = serde_json::to_value(event).ok();
                 if original.as_ref().is_none_or(|original| {
-                    verify_chat_envelope_proof_for_realm(realm, original, Some(store), identity)
-                        != ChatProofVerdict::Verified
+                    verify_chat_envelope_proof_for_realm(
+                        realm.as_str(),
+                        original,
+                        Some(store),
+                        identity,
+                    ) != ChatProofVerdict::Verified
                 }) {
                     unknown.push(input.accepted_ref.clone());
                     if let Some(current) = messages.get_mut(&payload.message_id) {
@@ -203,7 +216,104 @@ pub(super) fn verified_poll_cards(
                     current.block = None;
                 }
             }
+            arkret_sdk::EventKind::PollClose => {
+                let Ok(original) = serde_json::to_value(event) else {
+                    continue;
+                };
+                if verify_chat_envelope_proof_for_realm(
+                    realm.as_str(),
+                    &original,
+                    Some(store),
+                    identity,
+                ) != ChatProofVerdict::Verified
+                {
+                    unknown.push(input.accepted_ref.clone());
+                    continue;
+                }
+                match serde_json::from_value::<PollClosePayload>(serde_json::json!(&event.payload))
+                {
+                    Ok(PollClosePayload::Plaintext {
+                        strand_id,
+                        poll_ref,
+                    }) => {
+                        closes.push((input, strand_id, poll_ref));
+                    }
+                    Ok(PollClosePayload::Encrypted {
+                        strand_id,
+                        encrypted_content,
+                    }) => {
+                        let decrypted = identity.and_then(|(account, _, device)| {
+                            let sender = verified_chat_sender_domain_for_realm(
+                                realm.as_str(),
+                                &original,
+                                Some(store),
+                                identity,
+                            )?;
+                            let envelope = serde_json::to_value(encrypted_content).ok()?;
+                            let plaintext = super::events::decrypt_chat_encrypted_content_value(
+                                store,
+                                realm.as_str(),
+                                account,
+                                device,
+                                event,
+                                &envelope,
+                                Some(&sender),
+                            )?;
+                            serde_json::from_value::<PollClosePlaintext>(plaintext).ok()
+                        });
+                        if let Some(plaintext) = decrypted {
+                            closes.push((input, strand_id, plaintext.poll_ref));
+                        } else {
+                            unknown.push(input.accepted_ref.clone());
+                        }
+                    }
+                    Err(_) => unknown.push(input.accepted_ref.clone()),
+                }
+            }
+            arkret_sdk::EventKind::ModerationDecision => {
+                if let Ok(payload) = serde_json::from_value::<ModerationDecisionPayload>(
+                    serde_json::json!(&event.payload),
+                ) && payload.decision == "quarantine"
+                {
+                    quarantine.insert(event.event_id.clone(), payload);
+                }
+            }
+            arkret_sdk::EventKind::ModerationDecisionLift => {
+                if let Ok(payload) = serde_json::from_value::<ModerationDecisionLiftPayload>(
+                    serde_json::json!(&event.payload),
+                ) && payload
+                    .effective_at
+                    .is_none_or(|at| at <= crate::clock::now_utc_millis())
+                {
+                    lifted.insert(payload.decision_ref);
+                }
+            }
             _ => {}
+        }
+    }
+    let now = crate::clock::now_utc_millis();
+    let quarantined = quarantine
+        .into_iter()
+        .filter(|(id, payload)| {
+            !lifted.contains(id)
+                && payload.effective_at.is_none_or(|at| at <= now)
+                && payload.expires_at.is_none_or(|at| at > now)
+        })
+        .map(|(_, payload)| payload.target_ref)
+        .collect::<BTreeSet<_>>();
+    let mut cutoffs = BTreeMap::new();
+    for (close, strand_id, poll_ref) in closes {
+        if let Some(poll) = messages.get(&poll_ref)
+            && !quarantined.contains(close.event.event_id.as_str())
+            && close.event.actor_id == poll.original.event.actor_id
+            && close.accepted_ref.stream_ref == poll.original.accepted_ref.stream_ref
+            && close.accepted_ref.stream_position > poll.original.accepted_ref.stream_position
+            && strand_id == poll.strand_id
+        {
+            // The inputs were sorted by accepting stream position.
+            cutoffs
+                .entry(poll_ref)
+                .or_insert(close.accepted_ref.stream_position);
         }
     }
     let visible = visible_events
@@ -231,6 +341,8 @@ pub(super) fn verified_poll_cards(
             definition,
         );
         card.verified_scope = Some(message.original.event.scope_ref.clone());
+        card.creator = Some(message.original.event.actor_id.clone());
+        card.strand_id = Some(message.strand_id.clone());
         card.provisional = message.unresolved
             || !store.verified_poll_partition_complete(
                 &message.original.accepted_ref.stream_ref,
@@ -239,7 +351,11 @@ pub(super) fn verified_poll_cards(
             || unknown.iter().any(|source| {
                 source.stream_ref == message.original.accepted_ref.stream_ref
                     && source.stream_position >= message.original.accepted_ref.stream_position
+                    && cutoffs
+                        .get(message_id)
+                        .is_none_or(|cutoff| source.stream_position < *cutoff)
             });
+        card.closed = !card.provisional && cutoffs.contains_key(message_id);
         indexes.insert(message_id.clone(), cards.len());
         cards.push(card);
     }
@@ -271,6 +387,11 @@ pub(super) fn verified_poll_cards(
         if poll.original.accepted_ref.stream_position
             >= message.original.accepted_ref.stream_position
             || poll.original.event.scope_ref != message.original.event.scope_ref
+            || poll.strand_id != message.strand_id
+            || quarantined.contains(message.body_source.event.event_id.as_str())
+            || cutoffs
+                .get(&response.poll_response.poll_ref)
+                .is_some_and(|cutoff| message.body_source.accepted_ref.stream_position >= *cutoff)
         {
             continue;
         }

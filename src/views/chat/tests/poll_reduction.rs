@@ -1,6 +1,6 @@
 use arkret_identity::RealmAuthorityFreshness;
 use arkret_sdk::{
-    CommittedEventView, ReadableFloor, ReadableFloorReason, StreamScanDirection,
+    CommittedEventView, EventId, ReadableFloor, ReadableFloorReason, RealmId, StreamScanDirection,
     StreamScanRequestBody, StreamScanResponseBody,
 };
 
@@ -218,15 +218,42 @@ fn verified_page_with_edit(
 }
 
 #[test]
+fn local_poll_projection_uses_the_selected_realm() {
+    let (page, visible) = verified_page(false, false);
+    let realm: RealmId = serde_json::from_value(visible[0]["realm_id"].clone()).unwrap();
+    let poll_id: EventId = serde_json::from_value(visible[0]["event_id"].clone()).unwrap();
+    let other_realm = RealmId::from_event_id(&poll_id);
+    assert_ne!(realm, other_realm);
+    let mut store = crate::state::isolated_store_for_tests("poll-selected-realm");
+    store.ingest_verified_message_commits(&page).unwrap();
+    let state = ClientLocalState {
+        raw_operations: vec![crate::state::RawOperationRecord {
+            operation_id: poll_id.to_string(),
+            realm_id: Some(realm.to_string()),
+            received_at: fixture_time(0),
+            payload: visible[0].clone(),
+        }]
+        .into(),
+        ..ClientLocalState::default()
+    };
+    let cards = poll_cards_from_local_state_with_sidecar(&realm, &state, Some(&store), None);
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].votes_for(1), 1);
+    assert!(
+        poll_cards_from_local_state_with_sidecar(&other_realm, &state, Some(&store), None).is_empty()
+    );
+}
+
+#[test]
 fn verified_poll_revote_survives_reverse_replay_and_durable_reopen() {
     let (page, visible) = verified_page(false, false);
-    let realm = visible[0]["realm_id"].as_str().unwrap().to_owned();
+    let realm: RealmId = serde_json::from_value(visible[0]["realm_id"].clone()).unwrap();
     let path = std::env::temp_dir().join(format!("inkson-verified-poll-replay-{}.json", uuid_v7()));
     let mut store = LocalStateStore::with_path(&path);
     store.ingest_verified_message_commits(&page).unwrap();
     store.ingest_verified_message_commits(&page).unwrap();
     let cards =
-        poll_cards_from_events_with_sidecar(realm.as_str(), &visible[..1], Some(&store), None);
+        poll_cards_from_events_with_sidecar(&realm, &visible[..1], Some(&store), None);
     assert_eq!(cards.len(), 1);
     assert!(!cards[0].provisional);
     assert_eq!(
@@ -273,7 +300,7 @@ fn verified_poll_revote_survives_reverse_replay_and_durable_reopen() {
     drop(store);
     let reopened = LocalStateStore::with_path(&path);
     assert_eq!(
-        poll_cards_from_events_with_sidecar(realm.as_str(), &visible[..1], Some(&reopened), None),
+        poll_cards_from_events_with_sidecar(&realm, &visible[..1], Some(&reopened), None),
         cards
     );
     std::fs::remove_file(path).ok();
@@ -282,11 +309,11 @@ fn verified_poll_revote_survives_reverse_replay_and_durable_reopen() {
 #[test]
 fn poll_created_at_authorized_join_floor_is_complete_and_full_account_partitions_stay_distinct() {
     let (page, visible) = verified_page(true, true);
-    let realm = visible[0]["realm_id"].as_str().unwrap().to_owned();
+    let realm: RealmId = serde_json::from_value(visible[0]["realm_id"].clone()).unwrap();
     let mut store = crate::state::isolated_store_for_tests("verified-poll-membership-floor");
     store.ingest_verified_message_commits(&page).unwrap();
     let cards =
-        poll_cards_from_events_with_sidecar(realm.as_str(), &visible[..1], Some(&store), None);
+        poll_cards_from_events_with_sidecar(&realm, &visible[..1], Some(&store), None);
     assert_eq!(cards.len(), 1);
     assert!(!cards[0].provisional);
     assert_eq!(
@@ -303,9 +330,9 @@ fn poll_created_at_authorized_join_floor_is_complete_and_full_account_partitions
 #[test]
 fn shape_only_rows_never_supply_poll_tally_or_revote_heads() {
     let (_page, visible) = verified_page(false, false);
-    let realm = visible[0]["realm_id"].as_str().unwrap().to_owned();
+    let realm: RealmId = serde_json::from_value(visible[0]["realm_id"].clone()).unwrap();
     let store = crate::state::isolated_store_for_tests("unverified-poll-timeline");
-    let cards = poll_cards_from_events_with_sidecar(realm.as_str(), &visible, Some(&store), None);
+    let cards = poll_cards_from_events_with_sidecar(&realm, &visible, Some(&store), None);
     assert_eq!(cards.len(), 1);
     assert!(cards[0].provisional);
     assert_eq!(cards[0].total_votes(), 0);
@@ -325,11 +352,11 @@ fn shape_only_rows_never_supply_poll_tally_or_revote_heads() {
 #[test]
 fn invalid_signed_replacement_head_is_quarantined_and_withheld_history_retracts_the_vote() {
     let (invalid, visible) = verified_page_variant(false, false, true, false);
-    let realm = visible[0]["realm_id"].as_str().unwrap().to_owned();
+    let realm: RealmId = serde_json::from_value(visible[0]["realm_id"].clone()).unwrap();
     let mut store = crate::state::isolated_store_for_tests("verified-poll-invalid-head");
     store.ingest_verified_message_commits(&invalid).unwrap();
     let cards =
-        poll_cards_from_events_with_sidecar(realm.as_str(), &visible[..1], Some(&store), None);
+        poll_cards_from_events_with_sidecar(&realm, &visible[..1], Some(&store), None);
     assert_eq!((cards[0].votes_for(0), cards[0].votes_for(1)), (1, 0));
     assert_eq!(
         cards[0]
@@ -347,10 +374,9 @@ fn invalid_signed_replacement_head_is_quarantined_and_withheld_history_retracts_
             .event_ref
     );
     let (withheld, visible) = verified_page_variant(false, false, true, true);
-    let realm = visible[0]["realm_id"].as_str().unwrap().to_owned();
     store.ingest_verified_message_commits(&withheld).unwrap();
     let cards =
-        poll_cards_from_events_with_sidecar(realm.as_str(), &visible[..1], Some(&store), None);
+        poll_cards_from_events_with_sidecar(&realm, &visible[..1], Some(&store), None);
     assert!(cards[0].provisional);
     assert_eq!(cards[0].total_votes(), 0);
     assert!(cards[0].response_heads.is_empty());
@@ -364,7 +390,7 @@ fn accepted_poll_revisions_and_redactions_rebuild_only_effective_messages() {
         let mut store = crate::state::isolated_store_for_tests(&format!("poll-effective-{edit}"));
         store.ingest_verified_message_commits(&page).unwrap();
         let cards = poll_cards_from_events_with_sidecar(
-            visible[0]["realm_id"].as_str().unwrap(),
+            &serde_json::from_value(visible[0]["realm_id"].clone()).unwrap(),
             &visible[..1],
             Some(&store),
             None,

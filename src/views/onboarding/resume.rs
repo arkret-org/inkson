@@ -238,10 +238,10 @@ pub(super) async fn issue_recovery_session_transport(
     request.validate()?;
     let outcome = account_http.auth_issue_session_grant(&request).await?;
     let expected_session_public_key = holder.canonical_session_public_jwk()?;
-    let expected_granted_scope = arkret_sdk::RECOVERY_SESSION_GRANT_OPERATIONS
-        .iter()
-        .map(|operation| (*operation).to_owned())
-        .collect::<Vec<_>>();
+    // SessionGrant responses carry a lexicographically sorted operation set.
+    let mut expected_granted_scope =
+        arkret_sdk::RECOVERY_SESSION_GRANT_OPERATIONS.map(str::to_owned);
+    expected_granted_scope.sort_unstable();
     if outcome.account_id.principal_id != *principal_id
         || outcome.account_id.station_id != handoff.audience_id
         || outcome.device_id.as_ref().map(arkret_sdk::DeviceId::as_str)
@@ -249,7 +249,7 @@ pub(super) async fn issue_recovery_session_transport(
         || outcome.audience_id != handoff.audience_id
         || outcome.session_public_key != expected_session_public_key
         || outcome.expires_at > handoff.expires_at
-        || outcome.granted_scope != expected_granted_scope
+        || outcome.granted_scope.as_slice() != expected_granted_scope.as_slice()
     {
         anyhow::bail!("recovery SessionGrant outcome changed its frozen authority binding");
     }

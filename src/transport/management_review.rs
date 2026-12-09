@@ -471,7 +471,7 @@ pub(crate) async fn approve<F: FnOnce(PreparedDecision)>(
         ManagementOperation::Join => CapabilityActionId::AgentJoin,
         ManagementOperation::Publish => CapabilityActionId::AgentPublish,
         ManagementOperation::CreateBot => CapabilityActionId::AppletBotProvision,
-        ManagementOperation::MapGhost => CapabilityActionId::AppletGhostProvision,
+        ManagementOperation::MapGhost => CapabilityActionId::RealmGhostCreate,
     };
     let mut signature = ApprovalSignature {
         input: ApprovalSignatureInput {

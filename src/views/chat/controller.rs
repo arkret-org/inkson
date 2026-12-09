@@ -755,16 +755,70 @@ impl ChatController {
             .revise(|value| value.insert(message_id));
     }
 
-    pub fn close_poll(self, message_id: String) {
-        self.poll_cards.revise(|values| {
-            if let Some(card) = values.iter_mut().find(|card| card.message_id == message_id) {
-                card.closed = true;
-            }
-        });
-        {
-            let next_value = "Poll closed in this view".to_owned();
-            self.status_msg.revise(|value| *value = next_value);
+    pub fn close_poll(self, context: ChatCommandContext, poll_ref: arkret_sdk::MessageId) {
+        let actor = arkret_sdk::ActorId::account(context.authority.clone());
+        let checked = || -> anyhow::Result<_> {
+            let scope = arkret_sdk::ScopeRef::realm(arkret_sdk::RealmId::new(
+                context.selected_realm_id.clone(),
+            )?);
+            let strand_id = arkret_sdk::StrandId::new(context.selected_channel_id.clone())?;
+            let cards = self.poll_cards.get();
+            let card = cards
+                .iter()
+                .find(|card| card.poll_ref.as_ref() == Some(&poll_ref))
+                .ok_or_else(|| anyhow::anyhow!("accepted poll is unavailable"))?;
+            anyhow::ensure!(
+                card.creator.as_ref() == Some(&actor)
+                    && card.verified_scope.as_ref() == Some(&scope)
+                    && card.strand_id.as_ref() == Some(&strand_id)
+                    && !card.closed
+                    && !card.provisional,
+                "poll is outside the active discussion or cannot be closed by this account"
+            );
+            Ok((scope, strand_id))
         };
+        let (scope, strand_id) = match checked() {
+            Ok(target) => target,
+            Err(error) => {
+                self.status_msg
+                    .revise(|value| *value = format!("Poll close refused: {error}"));
+                return;
+            }
+        };
+        let Some(state_store) = self.command_store() else {
+            return;
+        };
+        let protection = super::poll_submission::PollSubmissionContext {
+            authority: context.authority,
+            device_id: context.device_id,
+        };
+        let api_token = context.token.get();
+        let status_msg = self.status_msg;
+        super::task::dispatch(async move {
+            status_msg.revise(|value| *value = "Submitting poll close".to_owned());
+            let result = crate::transport::auth::with_authed_api(
+                &context.base_url,
+                api_token,
+                |api| async move {
+                    super::poll_submission::submit_poll_close(
+                        &api,
+                        state_store,
+                        &protection,
+                        scope,
+                        strand_id,
+                        poll_ref,
+                    )
+                    .await
+                },
+            )
+            .await;
+            status_msg.revise(|value| {
+                *value = match result {
+                    Ok(()) => String::new(),
+                    Err(error) => format!("Poll close failed: {}", error.display()),
+                }
+            });
+        });
     }
 
     pub fn update_edit_draft(self, content: String) {

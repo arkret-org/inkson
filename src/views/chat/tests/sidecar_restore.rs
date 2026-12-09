@@ -137,7 +137,8 @@ fn encrypted_poll_sidecar_is_not_a_formal_v1_poll() {
         &serde_json::to_string(&content).expect("content serializes"),
     );
 
-    let cards = poll_cards_from_events_with_sidecar(realm, &[event], Some(&store), None);
+    let realm = arkret_sdk::RealmId::new(realm).unwrap();
+    let cards = poll_cards_from_events_with_sidecar(&realm, &[event], Some(&store), None);
 
     assert!(cards.is_empty());
 }
