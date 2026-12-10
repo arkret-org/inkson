@@ -836,15 +836,16 @@ impl AppletPage {
                                                            let result = with_event_submitter(&base, api_token, |submitter| async move {
                                                                anyhow::ensure!(submitter.authority()? == &authority, "active Account changed before Applet revoke preview");
                                                                let service_id: DidCoreId = service_id.parse()?;
+                                                               let applet_id: arkret_sdk::AppletId = aid.parse()?;
                                                                let store = crate::outbound_store::InksonOutboundStore::open(&authority, crate::outbound_store::OutboundLane::Standard)?;
-                                                               if let Some(original) = store.applet_audits(&authority).await?.into_iter().find(|record| record.applet_id.as_str() == aid && record.service_id == service_id && record.effective_scope == effective_scope && record.pending() && matches!(record.attempt, crate::outbound_store::applet_audit::AuditAttempt::Revoke { .. })) {
+                                                               if let Some(original) = store.applet_audits(&authority).await?.into_iter().find(|record| record.applet_id == applet_id && record.service_id == service_id && record.effective_scope == effective_scope && record.pending() && matches!(record.attempt, crate::outbound_store::applet_audit::AuditAttempt::Revoke { .. })) {
                                                                    if let crate::outbound_store::applet_audit::AuditAttempt::Revoke { plan, .. } = &original.attempt {
                                                                        anyhow::ensure!(plan.revoke_mode == revoke_mode, "A different revocation is pending for this installation");
                                                                    }
                                                                    return Ok(original);
                                                                }
                                                                let preview = submitter.http().applet_revoke_preview(
-                                                                   &aid,
+                                                                   &applet_id,
                                                                    &arkret_sdk::AppletRevokePreviewRequestBody {
                                                                        service_id: service_id.clone(),
                                                                        effective_scope: effective_scope.clone(),
@@ -852,7 +853,7 @@ impl AppletPage {
                                                                        revoke_mode,
                                                                    },
                                                                ).await.map_err(anyhow::Error::from)?;
-                                                               if preview.revoke_plan.applet_id.as_str() != aid || preview.revoke_plan.effective_scope != effective_scope || preview.revoke_plan.service_id != service_id || preview.revoke_plan.reason_code != reason_code || preview.revoke_plan.revoke_mode != revoke_mode {
+                                                               if preview.revoke_plan.applet_id != applet_id || preview.revoke_plan.effective_scope != effective_scope || preview.revoke_plan.service_id != service_id || preview.revoke_plan.reason_code != reason_code || preview.revoke_plan.revoke_mode != revoke_mode {
                                                                    anyhow::bail!("revoke preview changed the requested scope");
                                                                }
                                                                let mut revoke_events = Vec::with_capacity(

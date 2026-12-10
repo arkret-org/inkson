@@ -54,7 +54,7 @@ pub(super) async fn submit(
                     submitter
                         .http()
                         .applet_revoke(
-                            record.applet_id.as_str(),
+                            &record.applet_id,
                             idempotency_key,
                             &submitter.verify_publication(request.as_ref().clone())?,
                         )
