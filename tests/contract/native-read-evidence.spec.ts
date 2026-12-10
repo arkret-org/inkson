@@ -19,16 +19,6 @@ for (const [index, install] of MOCK_INSTALLS.entries()) {
       expect(response?.body).toEqual(row.response_body);
       const reference = operation.responses["200"].schema_ref!;
       expect(() => validateMockSchema(reference, { ...(response!.body as object), obsolete_result: {} })).toThrow();
-      const missingSelector = await driveOnce(captured.handler(), { ...request, headers: {} });
-      expect(missingSelector?.status).toBe(400);
-      expect(String((missingSelector!.body as Record<string, unknown>).type)).toContain("operation_selector_required");
-      for (const selector of ["", "ak.unregistered.operation.v1", "ak.open.service.read.describe.v1", `${id}, ${id}`]) {
-        const unsupported = await driveOnce(captured.handler(), {
-          ...request, headers: { ...request.headers, "arkret-operation": selector, authorization: "Bearer another-mock-account" },
-        });
-        expect(unsupported?.status).toBe(422);
-        expect(String((unsupported!.body as Record<string, unknown>).type)).toContain("unsupported_operation_version");
-      }
       const changed = row.request_body === null
         ? { ...request, url: `${request.url}${request.url.includes("?") ? "&" : "?"}unknown_selector=1` }
         : { ...request, postData: { ...(request.postData as object), obsolete_selector: true } };

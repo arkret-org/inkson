@@ -54,10 +54,10 @@ export async function additionalOperationProbe(operation: MockOperation, handler
   if (id === "ak.gate.account.command.logout.v1") return gateLogoutRequest();
   const host = id.startsWith("ak.edge.applet.") ? "applet.example" : "local.host";
   const request: Request = { url: `https://${host}${operation.path_template}`, method: operation.method,
-    headers: { "arkret-operation": id, authorization: "Bearer sx:e2e-token" } };
+    headers: { authorization: "Bearer sx:e2e-token" } };
   if (id.startsWith("ak.open.agent_pairing.")) {
     const state = await pairingProbeState(handler);
-    request.headers = { "arkret-operation": id };
+    request.headers = {};
     request.postData = id.endsWith("read.resolve.v1") ? { pairing_token: state.token }
       : id.endsWith("submit_runtime_key_request.v1") ? state.candidate : state.credential;
     if (id.endsWith("runtime_key_request_status.v1")) {
@@ -67,13 +67,13 @@ export async function additionalOperationProbe(operation: MockOperation, handler
     return request;
   }
   if (id.startsWith("ak.edge.applet.")) {
-    request.headers = { "arkret-operation": id };
+    request.headers = {};
     request.url = request.url.replace("{protocol}", "contract").replace("{realm_id_or_alias}", "contract-room");
     if (id === "ak.edge.applet.third_party_locations.read.list.v1") request.url += "?protocol=contract&external_id=contract-room";
     return request;
   }
   if (id === "ak.peer.committed_event.read.scan.v1" || id === "ak.peer.strand.watch.read.current.v1") {
-    request.headers = { "arkret-operation": id, "source-service-id": CURRENT_ACCOUNT_ID.station_id, "destination-service-id": CURRENT_ACCOUNT_ID.station_id };
+    request.headers = { "source-service-id": CURRENT_ACCOUNT_ID.station_id, "destination-service-id": CURRENT_ACCOUNT_ID.station_id };
     request.postData = id === "ak.peer.strand.watch.read.current.v1" ? { realm_id: DEMO_REALM,
       strand_id: remainingFixture().ids.review, watcher_actor_id: CURRENT_ACCOUNT_ACTOR_ID }
       : { realm_id: DEMO_REALM, stream_ref: remainingFixture().committed_events[0].commit.stream_ref, after_position: null, limit: 100 };

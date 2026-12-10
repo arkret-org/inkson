@@ -522,7 +522,7 @@ function validateFixtureDpopRequest(route: Route, fixture: { operation: string; 
   }
   require(request.method() === "POST", "method");
   require(request.url() === fixture.url, "authority URL");
-  require(headers["arkret-operation"] === fixture.operation, "operation selector");
+  require(mockOperationForRequest(request.method(), new URL(request.url()).pathname).operation_id === fixture.operation, "operation binding");
   require(headers.authorization === `DPoP ${GATE_LOGOUT_FIXTURE.grant}`, "grant");
   require(headers["content-type"]?.split(";", 1)[0].trim().toLowerCase() === "application/json", "request media type");
   const rawBody = request.postData();
@@ -2653,7 +2653,7 @@ export async function mockArkretApi(
       url.pathname === "/_arkret/find/directory/search-realms" &&
       route.request().method() === "POST"
     ) {
-      expect(route.request().headers()["arkret-operation"]).toBe("ak.find.directory.read.search_realms.v1");
+      expect(mockOperationForRequest(route.request().method(), new URL(route.request().url()).pathname).operation_id).toBe("ak.find.directory.read.search_realms.v1");
       expect(url.search).toBe("");
       validateMockSchema("schemas/directory-operations.schema.json#/$defs/directory_search_realms_request_body", await contractRequestBody(route));
       return json(route, {
@@ -2685,7 +2685,7 @@ export async function mockArkretApi(
       url.pathname === "/_arkret/find/directory/resolve-realm" &&
       route.request().method() === "POST"
     ) {
-      expect(route.request().headers()["arkret-operation"]).toBe("ak.find.directory.read.resolve_realm.v1");
+      expect(mockOperationForRequest(route.request().method(), new URL(route.request().url()).pathname).operation_id).toBe("ak.find.directory.read.resolve_realm.v1");
       expect(url.search).toBe("");
       validateMockSchema("schemas/directory-operations.schema.json#/$defs/directory_resolve_realm_request_body", await contractRequestBody(route));
       return json(route, directoryRealmResolution());
@@ -2696,7 +2696,7 @@ export async function mockArkretApi(
       url.pathname === "/_arkret/find/directory/describe" &&
       route.request().method() === "GET"
     ) {
-      expect(route.request().headers()["arkret-operation"]).toBe("ak.find.directory.read.describe.v1");
+      expect(mockOperationForRequest(route.request().method(), new URL(route.request().url()).pathname).operation_id).toBe("ak.find.directory.read.describe.v1");
       expect(url.search).toBe("");
       expect(route.request().postData()).toBeNull();
       return json(route, directoryServiceDescribe());
@@ -3896,7 +3896,7 @@ export async function mockArkretApi(
       if (request.headers().authorization === "Bearer sx:e2e-token") {
         expect(request.url()).toBe(ACTOR_PROFILE_UNAVAILABLE_FIXTURE.url);
         expect(request.method()).toBe("POST");
-        expect(request.headers()["arkret-operation"]).toBe(ACTOR_PROFILE_UNAVAILABLE_FIXTURE.operation);
+        expect(mockOperationForRequest(request.method(), new URL(request.url()).pathname).operation_id).toBe(ACTOR_PROFILE_UNAVAILABLE_FIXTURE.operation);
         validateMockSchema(ACTOR_PROFILE_UNAVAILABLE_FIXTURE.requestSchema, await contractRequestBody(route));
         return mockProblem(route, "not_implemented", "Native Actor Profile resolution is not implemented by this fixture.");
       }

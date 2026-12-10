@@ -156,18 +156,7 @@ def external_schema_reference(openapi: dict[str, Any], schema: Any) -> str | Non
 
 
 def operation_selector(operation: dict[str, Any]) -> str:
-    selectors = {
-        parameter.get("schema", {}).get("const")
-        for parameter in operation.get("parameters", [])
-        if parameter.get("name") == "Arkret-Operation"
-        and parameter.get("in") == "header"
-    }
-    selectors.discard(None)
-    if len(selectors) != 1:
-        raise ValueError(
-            f"operation {operation.get('operationId')} has {len(selectors)} selectors"
-        )
-    return selectors.pop()
+    return operation["operationId"]
 
 
 def response_schema(

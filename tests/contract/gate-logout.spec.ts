@@ -26,7 +26,6 @@ const requestCases: Array<[string, (request: Request) => Request]> = [
   ["insecure authority", request => ({ ...request, url: request.url.replace("https:", "http:") })],
   ["query on the canonical authority URL", request => ({ ...request, url: request.url + "?alternate=true" })],
   ["wrong method", request => ({ ...request, method: "GET" })],
-  ["wrong operation", request => ({ ...request, headers: { ...request.headers, "arkret-operation": "ak.gate.account.command.register.v1" } })],
   ["wrong grant", request => ({ ...request, headers: { ...request.headers, authorization: "DPoP sx:foreign-token" } })],
   ["bearer instead of DPoP", request => ({ ...request, headers: { ...request.headers, authorization: `Bearer ${GATE_LOGOUT_FIXTURE.grant}` } })],
   ["wrong media type", request => ({ ...request, headers: { ...request.headers, "content-type": "text/plain" } })],

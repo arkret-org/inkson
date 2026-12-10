@@ -51,7 +51,6 @@ const invalid: Array<[string, () => Request]> = [
   ["wrong method", () => ({ ...request(), method: "GET" })],
   ["wrong authority", () => { const value = request(); return { ...value, url: value.url.replace("local.host", "foreign.example") }; }],
   ["query on canonical URL", () => { const value = request(); return { ...value, url: value.url + "?actor=other" }; }],
-  ["wrong selector", () => { const value = request(); return { ...value, headers: { ...value.headers, "arkret-operation": "ak.self.identity.read.resolution_audit.v1" } }; }],
   ["wrong grant", () => { const value = request(); return { ...value, headers: { ...value.headers, authorization: "DPoP sx:other" } }; }],
   ["wrong media type", () => { const value = request(); return { ...value, headers: { ...value.headers, "content-type": "text/plain" } }; }],
   ["missing proof", () => { const value = request(); return { ...value, headers: { ...value.headers, dpop: "" } }; }],
@@ -83,7 +82,7 @@ test("ordinary Actor Profile reads refuse without borrowing archival profile aut
   const record = nativeReadTranscripts().find(row => row.operation_id === OPERATION)!;
   validateMockSchema("schemas/actor-profile-operations.schema.json#/$defs/resolve_request_body", record.request_body);
   const request = { method: "POST", url: ENDPOINT, postData: structuredClone(record.request_body),
-    headers: { authorization: "Bearer sx:e2e-token", "arkret-operation": OPERATION } };
+    headers: { authorization: "Bearer sx:e2e-token" } };
   const response = await driveOnce(captured.handler(), request);
   expect(response?.status).toBe(501);
   expect(response?.contentType).toBe("application/problem+json");
@@ -92,7 +91,6 @@ test("ordinary Actor Profile reads refuse without borrowing archival profile aut
   const operation = mockOperations().find(row => row.operation_id === OPERATION)!;
   expect(() => validateMockResponseForOperation(operation, 501, response?.body, "application/problem+json")).not.toThrow();
   expect(() => validateMockResponseForOperation(operation, 200, response?.body, "application/json")).toThrow();
-  await expect(driveOnce(captured.handler(), { ...request, headers: { authorization: "Bearer sx:e2e-token", "arkret-operation": "ak.self.consent.read.list.v1" } })).rejects.toThrow();
   await expect(driveOnce(captured.handler(), { ...request, method: "GET", postData: undefined })).rejects.toThrow();
 });
 

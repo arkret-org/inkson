@@ -37,7 +37,7 @@ export async function operationProbe(operation: MockOperation, handler: Handler)
       locator_id: "ak:invite_locator:01964137-0000-7000-8000-0000000000b1",
       events: [{ realm_id: DEMO_REALM }],
     } }),
-    headers: { "arkret-operation": operation.operation_id, ...(directory ? {} : { authorization: "Bearer sx:e2e-token" }) },
+    headers: { ...(directory ? {} : { authorization: "Bearer sx:e2e-token" }) },
   };
   if (directory) {
     if (path.endsWith("/search-realms")) request.postData = { query: "demo", limit: 1 };

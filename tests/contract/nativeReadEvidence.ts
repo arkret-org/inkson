@@ -34,6 +34,6 @@ export function nativeReadProbe(operation: MockOperation) {
   if (!NATIVE_READ_OPERATIONS.has(operation.operation_id)) return undefined;
   const row = nativeReadTranscripts().find(row => row.operation_id === operation.operation_id)!;
   return { method: row.method, url: `https://native-read-archive.example${row.path}`,
-    headers: { "arkret-operation": row.operation_id, ...(row.operation_id.startsWith("ak.open.") ? {} : { authorization: ARCHIVAL_READ_CREDENTIAL }) },
+    headers: { ...(row.operation_id.startsWith("ak.open.") ? {} : { authorization: ARCHIVAL_READ_CREDENTIAL }) },
     ...(row.request_body === null ? {} : { postData: structuredClone(row.request_body) }) };
 }

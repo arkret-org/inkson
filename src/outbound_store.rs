@@ -4575,6 +4575,7 @@ mod tests {
         let event = event.into_event();
         garth::QueuedSubmission::new(arkret_wire::AuthoritySubmitRequestBody::Event(
             arkret_wire::EventAdmissionSubmission {
+                agent_runtime_key_claim: None,
                 recovery_policy_approval: None,
                 mls_group_state_material: None,
                 mls_join_admission_receipt: None,

@@ -6,7 +6,7 @@ const stable = (value: unknown): string => JSON.stringify(value, (_key, item) =>
     ? Object.fromEntries(Object.entries(item).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)) : item);
 
 // Explicit archival replay: no authority is minted, refreshed, or transferred
-// to the ordinary UI mock account. Only the exact captured selector is served.
+// to the ordinary UI mock account. The registered route identifies the archived operation.
 export function nativeReadReplay(
   operation: (method: string, path: string) => { operation_id: string; request?: { schema_ref: string | null } },
   validate: (reference: string, value: unknown) => void,
@@ -21,12 +21,6 @@ export function nativeReadReplay(
     if (!descriptor.request) throw new Error(`missing native read request contract: ${id}`);
     const row = records.get(id)!;
     const headers = route.request().headers();
-    if (headers["arkret-operation"] === undefined) {
-      await reject(route, "operation_selector_required", "exact operation selector required"); return true;
-    }
-    if (headers["arkret-operation"] !== id) {
-      await reject(route, "unsupported_operation_version", "selector must identify this exact supported operation once"); return true;
-    }
     if (!id.startsWith("ak.open.") && headers.authorization !== ARCHIVAL_READ_CREDENTIAL) {
       await reject(route, "unauthenticated", "archival fixture credential required"); return true;
     }
@@ -37,7 +31,7 @@ export function nativeReadReplay(
       const expectedKeys = [...new URL(`https://native-read-archive.example${row.path}`).searchParams.keys()].sort();
       if (stable([...url.searchParams.keys()].sort()) !== stable(expectedKeys)) throw new Error("query fields differ");
     } catch {
-      await reject(route, "schema_violation", "invalid native read selector shape"); return true;
+      await reject(route, "schema_violation", "invalid native read request shape"); return true;
     }
     if (url.hostname !== "native-read-archive.example" || `${url.pathname}${url.search}` !== row.path || stable(body) !== stable(row.request_body)) {
       await reject(route, "temporarily_unavailable", "no archived authority material for this exact request"); return true;

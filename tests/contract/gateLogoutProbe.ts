@@ -29,7 +29,7 @@ export function gateLogoutRequest(options: ProofOptions = {}): Parameters<typeof
   return {
     method: "POST", url: target.url, postData: options.body ?? {},
     headers: {
-      "arkret-operation": target.operation,
+
       "content-type": "application/json",
       authorization: `DPoP ${GATE_LOGOUT_FIXTURE.grant}`,
       dpop: `${input}.${sign(null, Buffer.from(input), privateKey).toString("base64url")}`,

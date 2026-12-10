@@ -54,7 +54,6 @@ test("ordinary scenarios retain their unimplemented native unlock authority boun
 const invalid: Array<[string, () => Request]> = [
   ["method", () => ({ ...request(), method: "GET" })],
   ["origin", () => { const value = request(); return { ...value, url: value.url.replace("local.host", "foreign.example") }; }],
-  ["selector", () => { const value = request(); return { ...value, headers: { ...value.headers, "arkret-operation": "ak.self.keys.backups.read.list.v1" } }; }],
   ["grant", () => { const value = request(); return { ...value, headers: { ...value.headers, authorization: "DPoP sx:foreign" } }; }],
   ["missing body", () => ({ ...request(), postData: undefined })],
   ["missing request identifier", () => ({ ...request(), postData: {} })],
