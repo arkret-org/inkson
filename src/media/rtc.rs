@@ -659,7 +659,7 @@ pub async fn home_ice_config(
     let http = api.http();
     let query = MediaIceConfigurationRequestBody {
         realm_id: ids.realm_id,
-        call_id: request.call_id.clone(),
+        call_id: ids.call_id,
         actor_id: arkret_sdk::ActorId::account(request.account_id.clone()),
         device_id: ids.device_id,
         mode,
