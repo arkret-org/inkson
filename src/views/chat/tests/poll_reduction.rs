@@ -96,23 +96,33 @@ fn verified_page_with_edit(
     ];
     let (mut bundle, mut keys, mut rows) = make(entries.clone());
     if let Some(edit) = edit {
-        let target = arkret_sdk::MessageId::from_event_id(
-            &rows[if edit == "definition_redact" { 0 } else { 2 }]
-                .event
-                .event_id,
-        );
+        let target_index = match edit {
+            "definition_redact" | "definition_revise" | "close" | "close_pending_target" => 0,
+            "close_nonpoll" => 1,
+            _ => 2,
+        };
+        let target = arkret_sdk::MessageId::from_event_id(&rows[target_index].event.event_id);
         let (kind, payload) = match edit {
+            "close" | "close_pending_target" | "close_nonpoll" => (
+                "ak.poll.close",
+                json!({"strand_id":STRAND,"poll_ref":target}),
+            ),
             "revise" => (
                 "ak.message.revise",
                 json!({"message_id":target,"content":response_payload(&poll,"yes",None)["content"]}),
             ),
-            "nonpoll" => (
+            "nonpoll" | "definition_revise" => (
                 "ak.message.revise",
                 json!({"message_id":target,"content":{"kind":"ak.content.text","body":"Vote withdrawn"}}),
             ),
             _ => ("ak.message.redact", json!({"message_id":target})),
         };
-        entries.push((kind.to_owned(), payload));
+        let entry = (kind.to_owned(), payload);
+        if kind == "ak.poll.close" {
+            entries.insert(2, entry);
+        } else {
+            entries.push(entry);
+        }
         (bundle, keys, rows) = make(entries);
     }
     let realm = bundle.realm_id.clone();
@@ -160,9 +170,14 @@ fn verified_page_with_edit(
     };
     committed.extend(rows.into_iter().map(CommittedEventView::Full));
     if withhold_first_response {
+        let position = if edit == Some("close_pending_target") {
+            1
+        } else {
+            2
+        };
         let row = committed
             .iter_mut()
-            .find(|row| row.commit().stream_position == 2)
+            .find(|row| row.commit().stream_position == position)
             .unwrap();
         *row = CommittedEventView::Withheld(arkret_sdk::CommittedEventWithheldView {
             commit: row.commit().clone(),
@@ -240,7 +255,8 @@ fn local_poll_projection_uses_the_selected_realm() {
     assert_eq!(cards.len(), 1);
     assert_eq!(cards[0].votes_for(1), 1);
     assert!(
-        poll_cards_from_local_state_with_sidecar(&other_realm, &state, Some(&store), None).is_empty()
+        poll_cards_from_local_state_with_sidecar(&other_realm, &state, Some(&store), None)
+            .is_empty()
     );
 }
 
@@ -252,8 +268,7 @@ fn verified_poll_revote_survives_reverse_replay_and_durable_reopen() {
     let mut store = LocalStateStore::with_path(&path);
     store.ingest_verified_message_commits(&page).unwrap();
     store.ingest_verified_message_commits(&page).unwrap();
-    let cards =
-        poll_cards_from_events_with_sidecar(&realm, &visible[..1], Some(&store), None);
+    let cards = poll_cards_from_events_with_sidecar(&realm, &visible[..1], Some(&store), None);
     assert_eq!(cards.len(), 1);
     assert!(!cards[0].provisional);
     assert_eq!(
@@ -312,8 +327,7 @@ fn poll_created_at_authorized_join_floor_is_complete_and_full_account_partitions
     let realm: RealmId = serde_json::from_value(visible[0]["realm_id"].clone()).unwrap();
     let mut store = crate::state::isolated_store_for_tests("verified-poll-membership-floor");
     store.ingest_verified_message_commits(&page).unwrap();
-    let cards =
-        poll_cards_from_events_with_sidecar(&realm, &visible[..1], Some(&store), None);
+    let cards = poll_cards_from_events_with_sidecar(&realm, &visible[..1], Some(&store), None);
     assert_eq!(cards.len(), 1);
     assert!(!cards[0].provisional);
     assert_eq!(
@@ -355,8 +369,7 @@ fn invalid_signed_replacement_head_is_quarantined_and_withheld_history_retracts_
     let realm: RealmId = serde_json::from_value(visible[0]["realm_id"].clone()).unwrap();
     let mut store = crate::state::isolated_store_for_tests("verified-poll-invalid-head");
     store.ingest_verified_message_commits(&invalid).unwrap();
-    let cards =
-        poll_cards_from_events_with_sidecar(&realm, &visible[..1], Some(&store), None);
+    let cards = poll_cards_from_events_with_sidecar(&realm, &visible[..1], Some(&store), None);
     assert_eq!((cards[0].votes_for(0), cards[0].votes_for(1)), (1, 0));
     assert_eq!(
         cards[0]
@@ -375,8 +388,7 @@ fn invalid_signed_replacement_head_is_quarantined_and_withheld_history_retracts_
     );
     let (withheld, visible) = verified_page_variant(false, false, true, true);
     store.ingest_verified_message_commits(&withheld).unwrap();
-    let cards =
-        poll_cards_from_events_with_sidecar(&realm, &visible[..1], Some(&store), None);
+    let cards = poll_cards_from_events_with_sidecar(&realm, &visible[..1], Some(&store), None);
     assert!(cards[0].provisional);
     assert_eq!(cards[0].total_votes(), 0);
     assert!(cards[0].response_heads.is_empty());
@@ -406,5 +418,41 @@ fn accepted_poll_revisions_and_redactions_rebuild_only_effective_messages() {
                 "{edit}"
             );
         }
+    }
+}
+
+#[test]
+fn poll_close_applies_at_the_accepted_position_after_original_backfill() {
+    let (pending, visible) =
+        verified_page_with_edit(false, false, false, true, Some("close_pending_target"));
+    let realm = serde_json::from_value(visible[0]["realm_id"].clone()).unwrap();
+    let mut store = crate::state::isolated_store_for_tests("poll-close-backfilled-target");
+    store.ingest_verified_message_commits(&pending).unwrap();
+    assert!(poll_cards_from_events_with_sidecar(&realm, &visible, Some(&store), None).is_empty());
+
+    let (complete, _) =
+        verified_page_with_edit(false, false, false, false, Some("close_pending_target"));
+    store.ingest_verified_message_commits(&complete).unwrap();
+    let cards = poll_cards_from_events_with_sidecar(&realm, &visible, Some(&store), None);
+    assert_eq!(cards.len(), 1);
+    assert!(cards[0].closed);
+    assert_eq!((cards[0].votes_for(0), cards[0].votes_for(1)), (1, 0));
+}
+
+#[test]
+fn close_of_nonpoll_and_revisions_of_poll_definitions_leave_the_poll_open() {
+    for edit in ["close_nonpoll", "definition_revise"] {
+        let (page, visible) = verified_page_with_edit(false, false, false, false, Some(edit));
+        let realm = serde_json::from_value(visible[0]["realm_id"].clone()).unwrap();
+        let mut store = crate::state::isolated_store_for_tests(&format!("poll-not-closed-{edit}"));
+        store.ingest_verified_message_commits(&page).unwrap();
+        let cards = poll_cards_from_events_with_sidecar(&realm, &visible, Some(&store), None);
+        assert_eq!(cards.len(), 1, "{edit}");
+        assert!(!cards[0].closed && !cards[0].provisional, "{edit}");
+        assert_eq!(
+            (cards[0].votes_for(0), cards[0].votes_for(1)),
+            (0, 1),
+            "{edit}"
+        );
     }
 }

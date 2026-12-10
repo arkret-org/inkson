@@ -29,7 +29,7 @@ pub async fn delegate(
     r.verify_member_event(&event)?;
     ensure!(
         r.realm_id.as_str() == realm
-            && r.post_join_claim_limit == Some(1)
+            && r.post_join_claim_max_count == Some(1)
             && receipt.commitment.claim_attestation.is_none(),
         "incorrect Realm or receipt branch"
     );

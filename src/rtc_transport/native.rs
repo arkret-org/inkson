@@ -366,7 +366,10 @@ mod tests {
                 "ak:realm:AVxu7KCm9qmiOqakDKBXUia9rbZ3NBurP875XbqG1rbs",
             )
             .unwrap(),
-            call_id: "ak:call:AYf05kF8z4cSo8r6qmqXgu4KPuv2YtKBlsE00FOmblaz".to_owned(),
+            call_id: arkret_sdk::CallId::new(
+                "ak:call:AYf05kF8z4cSo8r6qmqXgu4KPuv2YtKBlsE00FOmblaz",
+            )
+            .unwrap(),
             actor_id: crate::mls_api_helpers::local_account_actor_id("did:web:alice.example")
                 .unwrap(),
             ice_servers: Vec::new(),

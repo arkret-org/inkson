@@ -1,7 +1,8 @@
-use super::*;
 use arkret_models_collaboration::events_payloads::poll::{
     PollCloseContentKind, PollClosePayload, PollClosePlaintext,
 };
+
+use super::*;
 
 /// Polls use the same content protection and accepted identity as any Message.
 #[derive(Clone)]
@@ -60,8 +61,7 @@ pub(super) async fn submit_poll_close(
                 kind: PollCloseContentKind::Close,
                 poll_ref,
             })?;
-            // The PollClose carrier currently references the Message content envelope.
-            let content_type = arkret_sdk::MESSAGE_CONTENT_BLOCK_MLS_CONTENT_TYPE;
+            let content_type = arkret_sdk::POLL_CLOSE_MLS_CONTENT_TYPE;
             let material = crate::mls::content_roots::prepare_material(
                 api,
                 &store,

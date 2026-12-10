@@ -19,6 +19,7 @@ struct PollMessage<'a> {
     body_source: &'a VerifiedPollInput,
     strand_id: arkret_sdk::StrandId,
     block: Option<PollContentBlock>,
+    original_unresolved: bool,
     unresolved: bool,
     redacted: bool,
 }
@@ -154,6 +155,7 @@ pub(super) fn verified_poll_cards(
                         original: input,
                         body_source: input,
                         strand_id: payload.strand_id,
+                        original_unresolved: block.is_err(),
                         unresolved: block.is_err(),
                         block: block.ok().flatten(),
                         redacted: false,
@@ -171,6 +173,8 @@ pub(super) fn verified_poll_cards(
                     continue;
                 };
                 if current.redacted
+                    || current.original_unresolved
+                    || matches!(&current.block, Some(PollContentBlock::Definition(_)))
                     || (payload.content.is_none() && payload.encrypted_content.is_none())
                 {
                     continue;
@@ -186,7 +190,11 @@ pub(super) fn verified_poll_cards(
                 if current.unresolved {
                     unknown.push(input.accepted_ref.clone());
                 }
-                current.block = block.ok().flatten();
+                // Only the creation Event can establish a poll's definition.
+                current.block = block
+                    .ok()
+                    .flatten()
+                    .filter(|block| matches!(block, PollContentBlock::Response(_)));
                 current.body_source = input;
             }
             arkret_sdk::EventKind::MessageRedact => {
@@ -220,28 +228,38 @@ pub(super) fn verified_poll_cards(
                 let Ok(original) = serde_json::to_value(event) else {
                     continue;
                 };
-                if verify_chat_envelope_proof_for_realm(
+                match verify_chat_envelope_proof_for_realm(
                     realm.as_str(),
                     &original,
                     Some(store),
                     identity,
-                ) != ChatProofVerdict::Verified
-                {
-                    unknown.push(input.accepted_ref.clone());
+                ) {
+                    ChatProofVerdict::Verified => {}
+                    ChatProofVerdict::Unresolved => {
+                        unknown.push(input.accepted_ref.clone());
+                        continue;
+                    }
+                    _ => continue,
+                }
+                let Ok(payload) =
+                    serde_json::from_value::<PollClosePayload>(serde_json::json!(&event.payload))
+                else {
+                    continue;
+                };
+                if payload.validate().is_err() {
                     continue;
                 }
-                match serde_json::from_value::<PollClosePayload>(serde_json::json!(&event.payload))
-                {
-                    Ok(PollClosePayload::Plaintext {
+                match payload {
+                    PollClosePayload::Plaintext {
                         strand_id,
                         poll_ref,
-                    }) => {
+                    } => {
                         closes.push((input, strand_id, poll_ref));
                     }
-                    Ok(PollClosePayload::Encrypted {
+                    PollClosePayload::Encrypted {
                         strand_id,
                         encrypted_content,
-                    }) => {
+                    } => {
                         let decrypted = identity.and_then(|(account, _, device)| {
                             let sender = verified_chat_sender_domain_for_realm(
                                 realm.as_str(),
@@ -249,25 +267,26 @@ pub(super) fn verified_poll_cards(
                                 Some(store),
                                 identity,
                             )?;
-                            let envelope = serde_json::to_value(encrypted_content).ok()?;
-                            let plaintext = super::events::decrypt_chat_encrypted_content_value(
+                            super::events::decrypt_verified_chat_content(
                                 store,
                                 realm.as_str(),
                                 account,
                                 device,
                                 event,
-                                &envelope,
+                                &encrypted_content,
                                 Some(&sender),
-                            )?;
-                            serde_json::from_value::<PollClosePlaintext>(plaintext).ok()
+                            )
                         });
-                        if let Some(plaintext) = decrypted {
-                            closes.push((input, strand_id, plaintext.poll_ref));
-                        } else {
+                        let Some(plaintext) = decrypted else {
                             unknown.push(input.accepted_ref.clone());
+                            continue;
+                        };
+                        if let Ok(plaintext) =
+                            serde_json::from_slice::<PollClosePlaintext>(&plaintext)
+                        {
+                            closes.push((input, strand_id, plaintext.poll_ref));
                         }
                     }
-                    Err(_) => unknown.push(input.accepted_ref.clone()),
                 }
             }
             arkret_sdk::EventKind::ModerationDecision => {
@@ -303,7 +322,10 @@ pub(super) fn verified_poll_cards(
         .collect::<BTreeSet<_>>();
     let mut cutoffs = BTreeMap::new();
     for (close, strand_id, poll_ref) in closes {
+        // Each fold starts from the retained accepted inputs. Missing or still
+        // encrypted targets can acquire their cutoff when their original resolves.
         if let Some(poll) = messages.get(&poll_ref)
+            && matches!(&poll.block, Some(PollContentBlock::Definition(_)))
             && !quarantined.contains(close.event.event_id.as_str())
             && close.event.actor_id == poll.original.event.actor_id
             && close.accepted_ref.stream_ref == poll.original.accepted_ref.stream_ref

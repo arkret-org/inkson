@@ -929,6 +929,27 @@ pub(super) fn decrypt_chat_encrypted_content_value(
 ) -> Option<Value> {
     let envelope =
         serde_json::from_value::<arkret_sdk::EncryptedEnvelope>(encrypted_content.clone()).ok()?;
+    let plaintext = decrypt_verified_chat_content(
+        state_store,
+        realm_id,
+        authority,
+        device_id,
+        original,
+        &envelope,
+        verified_sender_domain,
+    )?;
+    serde_json::from_slice(&plaintext).ok()
+}
+
+pub(super) fn decrypt_verified_chat_content(
+    state_store: &LocalStateStore,
+    realm_id: &str,
+    authority: &arkret_sdk::AccountId,
+    device_id: &arkret_sdk::DeviceId,
+    original: &arkret_sdk::Event,
+    envelope: &arkret_sdk::EncryptedEnvelope,
+    verified_sender_domain: Option<&[u8]>,
+) -> Option<Vec<u8>> {
     if original.realm_id.as_str() != realm_id {
         return None;
     }
@@ -949,21 +970,19 @@ pub(super) fn decrypt_chat_encrypted_content_value(
         authority,
         device_id,
         original,
-        &envelope,
+        envelope,
         verified_sender_domain,
     )?;
-    let plaintext =
-        crate::mls::runtime::decrypt_application_payload_for_scope_from_verified_sender(
-            state_store,
-            secure_store.as_ref(),
-            realm_id,
-            authority,
-            device_id,
-            &payload,
-            &original.scope_ref,
-            verified_sender_domain,
-        )?;
-    serde_json::from_slice::<Value>(&plaintext).ok()
+    crate::mls::runtime::decrypt_application_payload_for_scope_from_verified_sender(
+        state_store,
+        secure_store.as_ref(),
+        realm_id,
+        authority,
+        device_id,
+        &payload,
+        &original.scope_ref,
+        verified_sender_domain,
+    )
 }
 
 pub(crate) use crate::identity::committed_sender::{

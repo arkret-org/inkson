@@ -254,7 +254,7 @@ pub async fn sign_reservation(
         issuer_station_id,
         issued_at: now,
         expires_at: now + chrono::Duration::minutes(5),
-        post_join_claim_limit: Some(1),
+        post_join_claim_max_count: Some(1),
     };
     reservation.verify_member_event(&event)?;
     save(&local, &slot("original", &digest)?, &event).await?;
@@ -278,7 +278,7 @@ pub async fn issue(
     reservation.verify_member_event(&event)?;
     ensure!(
         reservation.realm_id.as_str() == realm
-            && reservation.post_join_claim_limit == Some(1)
+            && reservation.post_join_claim_max_count == Some(1)
             && reservation.issuer_station_id == scope.authority.station_id,
         "reservation differs from this Realm or issuing Station"
     );
