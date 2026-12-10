@@ -164,34 +164,6 @@ pub(crate) fn display_notification(
             )?,
             None,
         ),
-        (
-            arkret_sdk::NotificationIdentity::AgentApproval(_),
-            Some(NotificationData::AgentRuntimeApproval(data)),
-        ) => (
-            Notification {
-                id: delta.id.clone(),
-                schema: arkret_sdk::NotificationSchema::V1,
-                actor_id: recipient_actor.clone(),
-                source: arkret_sdk::NotificationSource::AccountArtifact(
-                    arkret_sdk::NotificationAccountArtifactSource {
-                        source_account_artifact: arkret_sdk::NotificationAccountArtifact {
-                            kind: arkret_sdk::NotificationAccountArtifactKind::AgentRuntimeApproval,
-                            id: arkret_sdk::OpaqueLocalId::new(
-                                data.approval_request_id.as_str().to_owned(),
-                            )
-                            .map_err(|error| arkret_sdk::Error::Protocol(error.to_owned()))?,
-                        },
-                    },
-                ),
-                notification_kind: NotificationKind::Agent,
-                priority: arkret_sdk::NotificationPriority::Normal,
-                state: arkret_sdk::NotificationState::Unread,
-                preview: None,
-                created_at: data.requested_at,
-                updated_at: None,
-            },
-            Some(data.agent_id.clone()),
-        ),
         _ => {
             return Err(arkret_sdk::Error::Protocol(
                 "notification upsert does not match its typed identity branch".to_owned(),
@@ -199,11 +171,10 @@ pub(crate) fn display_notification(
         }
     };
     notification.validate()?;
-    let approval_expires_at = delta.agent_runtime_approval().map(|data| data.expires_at);
     Ok(StoredNotification::Event {
         notification: Box::new(notification),
         agent_id,
-        approval_expires_at,
+        approval_expires_at: None,
     })
 }
 

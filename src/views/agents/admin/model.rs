@@ -11,25 +11,6 @@ pub(super) fn normalize_agent_slug(value: &str) -> String {
     arkret_wire::prepare_agent_slug(value).unwrap_or_else(|_| value.to_owned())
 }
 
-/// Pairing renewal is offered for a controller-bound Agent whose runtime key is
-/// still missing or whose handle expired. key-management.md §7.5.6: pairing
-/// admission verifies current controller/Agent authority, proof-of-possession
-/// and the accepted control frontier only — never a backup-readiness gate.
-pub(super) fn should_offer_pairing_renewal(has_pcr_binding: bool, runtime_state: &str) -> bool {
-    has_pcr_binding && matches!(runtime_state, "pending_runtime_key" | "pairing_expired")
-}
-
-pub(super) fn should_show_pairing_card(
-    runtime_state: &str,
-    has_pairing_handle: bool,
-    pairing_is_expired: bool,
-    replacement_pairing_requested: bool,
-) -> bool {
-    (matches!(runtime_state, "pending_runtime_key" | "pairing_expired")
-        && (has_pairing_handle || pairing_is_expired))
-        || (runtime_state == "replacing" && replacement_pairing_requested && has_pairing_handle)
-}
-
 pub(super) fn agent_id(agent: &AgentView) -> String {
     agent.agent.agent_id.to_string()
 }
@@ -193,76 +174,6 @@ pub(super) enum PairingActionPhase {
     RefreshingAgent,
 }
 
-pub(super) fn apply_renewed_pairing(
-    rows: &mut [AgentView],
-    renewed_agent_id: &str,
-    outcome: &AgentRenewPairingResponseBody,
-    now: chrono::DateTime<chrono::Utc>,
-) -> Result<(), &'static str> {
-    if outcome.agent_id.as_str() != renewed_agent_id {
-        return Err("renewed pairing response identifies a different Agent");
-    }
-    if outcome.pairing_request_id.trim().is_empty() {
-        return Err("renewed pairing response omitted the pairing request id");
-    }
-    if outcome.pairing_code.trim().is_empty() {
-        return Err("renewed pairing response omitted the new pairing code");
-    }
-    if outcome.expires_at <= now {
-        return Err("renewed pairing response already expired");
-    }
-    let row = rows
-        .iter_mut()
-        .find(|row| agent_id(row) == renewed_agent_id)
-        .ok_or("renewed Agent is missing from the local directory")?;
-    let key_state = row
-        .key_state
-        .as_mut()
-        .ok_or("renewed Agent details are not loaded")?;
-    let outcome_agent_actor_id = outcome.agent_id.clone();
-    let requested_scope_digest = arkret_signatures::agent::agent_requested_scope_digest(
-        &key_state.agent_id,
-        &key_state.controller_account_id.principal_id,
-        &key_state.requested_scope,
-    )
-    .map_err(|_| "loaded Agent scope is not digestible")?;
-    if key_state.agent_id != outcome_agent_actor_id
-        || key_state.principal_control_realm_id != outcome.principal_control_realm_id
-        || key_state.controller_authorization_ref != outcome.controller_authorization_ref
-        || requested_scope_digest != outcome.requested_scope_digest
-    {
-        return Err("renewed pairing response does not match the loaded Agent binding");
-    }
-    key_state.pairing_request_id = Some(outcome.pairing_request_id.clone());
-    key_state.pairing_code = Some(outcome.pairing_code.clone());
-    key_state.pairing_expires_at = Some(outcome.expires_at);
-    Ok(())
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum PairingReconcileOutcome {
-    AppliedLocally,
-    AppliedFromAuthoritativeView,
-}
-
-pub(super) enum PairingReconcileError {
-    RefreshFailed(String),
-    RefreshedViewRejected(&'static str),
-}
-
-pub(super) fn reconcile_refreshed_pairing(
-    rows: &mut Vec<AgentView>,
-    refreshed_view: AgentView,
-    renewed_agent_id: &str,
-    outcome: &AgentRenewPairingResponseBody,
-    now: chrono::DateTime<chrono::Utc>,
-) -> Result<(), &'static str> {
-    let mut refreshed = vec![refreshed_view];
-    apply_renewed_pairing(&mut refreshed, renewed_agent_id, outcome, now)?;
-    upsert_agent_view(rows, refreshed.remove(0));
-    Ok(())
-}
-
 pub(super) const AGENT_LIST_FILTERS: [(&str, &str); 3] = [
     ("all", "agents.filter.all"),
     ("active", "realm_admin.roster.agent_active"),
@@ -342,21 +253,11 @@ pub(super) struct AgentAdminView {
     /// The controller lifecycle intent (key-management.md §3.6.1). Pause,
     /// resume and the list filter key off this axis.
     pub(super) selected_status: String,
-    /// The derived runtime readiness — the other axis. Pairing and replacement
-    /// gates key off this one.
+    /// The derived runtime readiness — the other axis.
     pub(super) selected_runtime_state: String,
     pub(super) selected_key_state_owned: Option<KeyState>,
     pub(super) deactivate_status: AgentLifecycleState,
     pub(super) selected_has_pcr_binding: bool,
-    pub(super) selected_pairing_request_id: String,
-    pub(super) selected_pairing_code: String,
-    pub(super) selected_pairing_is_expired: bool,
-    #[cfg(test)]
-    pub(super) selected_has_pairing_handle: bool,
-    pub(super) selected_is_replacement_pairing: bool,
-    pub(super) selected_can_replace_runtime: bool,
-    pub(super) selected_can_renew_pairing: bool,
-    pub(super) selected_should_show_pairing_card: bool,
     pub(super) selected_created_at: String,
     pub(super) selected_updated_at: String,
     pub(super) selected_content_capabilities: Vec<(AgentGrantPreset, bool)>,
@@ -403,38 +304,8 @@ pub(super) fn build_agent_admin_view(
         .as_ref()
         .map(|agent| agent.agent.lifecycle)
         .unwrap_or_default();
+    let _ = now_rfc3339;
     let selected_has_pcr_binding = selected_key_state.is_some();
-    let selected_pairing_request_id = selected_key_state
-        .and_then(|key_state| key_state.pairing_request_id.as_deref())
-        .unwrap_or_default();
-    let selected_pairing_code = selected_key_state
-        .and_then(|key_state| key_state.pairing_code.as_deref())
-        .unwrap_or_default();
-    let selected_pairing_expires_at = selected_key_state
-        .and_then(|key_state| key_state.pairing_expires_at.as_ref())
-        .map(chrono::DateTime::to_rfc3339)
-        .unwrap_or_default();
-    let selected_pairing_is_expired = selected_runtime_state == "pairing_expired"
-        || is_pairing_request_expired(&selected_pairing_expires_at, now_rfc3339);
-    let selected_has_pairing_handle =
-        !selected_pairing_request_id.is_empty() && !selected_pairing_code.is_empty();
-    // The authenticated projection is authoritative across reloads. The
-    // service clears these fields after consumption/expiry, so local UI state
-    // must never be used as the replacement-in-progress discriminator.
-    // A keyed agent is ready to replace its runtime; forced pause is gone
-    // (key-management.md §3.6.1). A replacement already in flight projects
-    // runtime_state `replacing`.
-    let selected_can_replace_runtime = selected_runtime_state == "ready";
-    let selected_is_replacement_pairing = selected_runtime_state == "replacing";
-    let selected_can_renew_pairing =
-        should_offer_pairing_renewal(selected_has_pcr_binding, &selected_runtime_state)
-            || (selected_is_replacement_pairing && selected_has_pcr_binding);
-    let selected_should_show_pairing_card = should_show_pairing_card(
-        &selected_runtime_state,
-        selected_has_pairing_handle,
-        selected_pairing_is_expired,
-        selected_is_replacement_pairing,
-    );
     let selected_created_at = selected_agent
         .as_ref()
         .and_then(|agent| agent.agent.created_at.as_ref())
@@ -477,15 +348,6 @@ pub(super) fn build_agent_admin_view(
         selected_key_state_owned: selected_key_state.cloned(),
         deactivate_status,
         selected_has_pcr_binding,
-        selected_pairing_request_id: selected_pairing_request_id.to_owned(),
-        selected_pairing_code: selected_pairing_code.to_owned(),
-        selected_pairing_is_expired,
-        #[cfg(test)]
-        selected_has_pairing_handle,
-        selected_is_replacement_pairing,
-        selected_can_replace_runtime,
-        selected_can_renew_pairing,
-        selected_should_show_pairing_card,
         selected_created_at,
         selected_updated_at,
         selected_content_capabilities,

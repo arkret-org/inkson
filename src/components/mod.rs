@@ -8,7 +8,7 @@ pub mod platform_io;
 pub use icons::ui_icon;
 
 pub mod agent_identity;
-pub mod agent_runtime_approval_prompt;
+
 pub mod avatar_uploader;
 pub mod device_authorization_prompt;
 pub mod did_resolution_health_banner;
@@ -50,7 +50,7 @@ pub mod visibility_pill;
 pub mod write_state;
 
 pub use agent_identity::{AgentIdentityProps, agent_identity};
-pub use agent_runtime_approval_prompt::agent_runtime_approval_prompt;
+
 pub use avatar_uploader::{AvatarUploaderProps, avatar_uploader};
 pub use device_authorization_prompt::device_authorization_prompt;
 pub use did_resolution_health_banner::{DidResolutionHealth, did_resolution_health_banner};

@@ -430,7 +430,7 @@ fn build_realm_preview_policy_event_matches_event_schema() {
                 "fields": ["title", "summary", "join_rule", "history_access"],
                 "token": {
                     "token_required": true,
-                    "ttl_seconds": 600,
+                    "ttl_ms": 600_000,
                     "target_digest_binding_required": true
                 }
             }

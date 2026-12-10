@@ -775,7 +775,7 @@ mod tests {
             "requesting_device_public_key_did": frozen_did,
             "trust_domain": "ak:trust_domain:example.net",
             "policy_id": "ak:policy:0198ff00-0000-7000-8000-000000000001",
-            "policy_version": 1,
+            "policy_revision": 1,
             "identity_model": "pcr_policy",
             "current_device_generation_ref": 3,
             "realm_stream_head": {

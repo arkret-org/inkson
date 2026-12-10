@@ -343,7 +343,7 @@ test("owned agent opens an independent two-principal Direct Conversation Realm",
       await route.fallback();
     },
   );
-  await page.route("**/_arkret/self/agent-sidecars:ensure", async (route) => {
+  await page.route("**/_arkret/self/agent-sidecars/ensure", async (route) => {
     sidecarEnsureCount += 1;
     await route.fallback();
   });

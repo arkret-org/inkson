@@ -430,7 +430,7 @@ test("fresh Sidecar rejection preserves its bound draft without publishing to th
   let ensureRequests = 0;
   let messageSubmissions = 0;
   const ensureBodies: Record<string, any>[] = [];
-  await page.route("**/_arkret/self/agent-sidecars:ensure", async (route) => {
+  await page.route("**/_arkret/self/agent-sidecars/ensure", async (route) => {
     const body = route.request().postDataJSON();
     validateMockSchema("schemas/principal-operations.schema.json#/$defs/agent_sidecar_ensure_request_body", body);
     ensureBodies.push(body);
@@ -443,7 +443,7 @@ test("fresh Sidecar rejection preserves its bound draft without publishing to th
     await route.fulfill({status: 503, contentType: "application/problem+json", body: JSON.stringify(problem)});
   });
   page.on("request", (request) => {
-    if (request.url().includes("/_arkret/self/agent-sidecars:ensure")) {
+    if (request.url().includes("/_arkret/self/agent-sidecars/ensure")) {
       ensureRequests += 1;
     }
     if (

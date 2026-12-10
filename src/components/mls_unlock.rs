@@ -241,7 +241,7 @@ impl UnlockController {
                                         authority,
                                         actor,
                                         recovery_private_key,
-                                        (policy.policy_id.as_str(), policy.version),
+                                        (policy.policy_id.as_str(), policy.policy_revision),
                                     ).await
                                     }).await
                                 },

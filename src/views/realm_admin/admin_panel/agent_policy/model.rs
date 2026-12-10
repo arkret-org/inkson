@@ -93,10 +93,13 @@ fn review(
     min_approver_count: &str,
     max_age: &str,
 ) -> anyhow::Result<ManagementReviewRequirement> {
+    let max_age_seconds: u64 = max_age.parse()?;
     let value = ManagementReviewRequirement {
         approver_actor_ids: serde_json::from_str(approvers)?,
         min_approver_count: min_approver_count.parse()?,
-        max_age_seconds: max_age.parse()?,
+        max_age_ms: max_age_seconds
+            .checked_mul(1000)
+            .ok_or_else(|| anyhow::anyhow!("max_age overflows milliseconds"))?,
     };
     value.validate()?;
     Ok(value)
@@ -230,7 +233,7 @@ impl RuleDraft {
         if let Some(r) = &rule.review_requirement {
             form.approvers = serde_json::to_string_pretty(&r.approver_actor_ids)?;
             form.min_approver_count = r.min_approver_count.to_string();
-            form.max_age = r.max_age_seconds.to_string();
+            form.max_age = (r.max_age_ms / 1000).to_string();
         }
         Ok(form)
     }
@@ -342,7 +345,7 @@ impl Draft {
         if let Some(r) = &policy.default_review_requirement {
             form.default_approvers = serde_json::to_string_pretty(&r.approver_actor_ids)?;
             form.default_min_approver_count = r.min_approver_count.to_string();
-            form.default_max_age = r.max_age_seconds.to_string();
+            form.default_max_age = (r.max_age_ms / 1000).to_string();
         }
         form.default_operations = policy
             .default_operations

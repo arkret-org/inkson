@@ -374,8 +374,8 @@ mod tests {
                 .unwrap(),
             ice_servers: Vec::new(),
             issued_at: chrono::Utc::now(),
-            ttl_seconds: 300,
-            refresh_lead_seconds: 60,
+            ttl_ms: 300_000,
+            refresh_lead_ms: 60_000,
             turn_required: false,
             issuer_did: arkret_sdk::Did::new("did:web:media.example").unwrap(),
         }

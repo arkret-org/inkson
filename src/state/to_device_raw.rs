@@ -1272,14 +1272,18 @@ mod durable_inbox_tests {
             stream_ref: garth::CommitStreamRef::Realm { realm_id },
         };
         let event = garth::ClientEvent::Notification(NotificationDelta {
-            id: arkret_sdk::NotificationIdentity::AgentApproval(
-                arkret_sdk::NotificationId::new(
-                    "ak:notification:01964137-0000-7000-8000-000000000012",
+            id: arkret_sdk::NotificationIdentity::Projection(
+                arkret_sdk::NotificationProjectionId::new(
+                    "ak:notification_projection:AdaNq4qN-xTAcv8kCT3P9mL5AsSzg0PFlSELggvhw2Pw",
                 )
                 .unwrap(),
             ),
             action: NotificationDeltaAction::Remove,
-            data: None,
+            data: Some(arkret_sdk::sync::NotificationData::OrdinaryRemoval(
+                arkret_sdk::sync::OrdinaryNotificationRemovalData {
+                    reason: arkret_sdk::sync::OrdinaryNotificationRemovalReason::Expired,
+                },
+            )),
         });
 
         let delivery_id = LocalStateStore::with_path(&path)

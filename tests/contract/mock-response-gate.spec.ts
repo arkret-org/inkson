@@ -100,7 +100,7 @@ test("raw fulfill separates binary responses, no-content responses and Problems"
 test("locator bearer responses require exact cache prevention at the raw boundary", async () => {
   const captured = captureRouteHandler();
   await mockArkretApi(captured.page as never);
-  const request = { method: "POST", url: "https://local.host/_arkret/self/invite-locators", postData: { ttl_seconds: 900, one_time_use: false } };
+  const request = { method: "POST", url: "https://local.host/_arkret/self/invite-locators", postData: { ttl_ms: 900_000, one_time_use: false } };
   const response = await driveOnce(captured.handler(), request);
   expect(response?.headers?.["cache-control"]).toBe("private, no-store");
   const operation = mockOperations().find(op => op.operation_id === "ak.self.invite_locator.command.issue.v1")!;

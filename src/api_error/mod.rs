@@ -175,17 +175,13 @@ pub(crate) fn user_facing_error_key(error: &anyhow::Error) -> Option<&'static st
         }
         if matches!(
             reason,
-            r if r == ReasonCode::PAIRING_REQUEST_EXPIRED
-                || r == ReasonCode::PROOF_INVALID
+            r if r == ReasonCode::PROOF_INVALID
                 || r == ReasonCode::AGENT_PAUSED
                 || r == ReasonCode::AGENT_DEACTIVATED
                 || r == ReasonCode::ACCOUNTABILITY_GRANT_MISSING
                 || r == ReasonCode::APPROVAL_ALREADY_CONSUMED
         ) {
             return Some(match reason {
-                r if r == ReasonCode::PAIRING_REQUEST_EXPIRED => {
-                    "error.agent.pairing_request_expired"
-                }
                 r if r == ReasonCode::PROOF_INVALID => "error.agent.proof_invalid",
                 r if r == ReasonCode::AGENT_PAUSED => "error.agent.paused",
                 r if r == ReasonCode::AGENT_DEACTIVATED => "error.agent.deactivated",

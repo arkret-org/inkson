@@ -64,7 +64,7 @@ pub(super) fn active_recovery_backup_recipient(
     body.validate_shape()?;
     if body.policy_id != policy.policy_id
         || body.account_id != policy.account_id
-        || body.version != policy.version
+        || body.policy_revision != policy.policy_revision
     {
         return Err(anyhow!(
             "active recovery policy summary does not match its signed policy body"
@@ -114,7 +114,7 @@ pub(super) fn active_recovery_backup_recipient(
     Ok((
         entry.backup_hpke.key_agreement_ref.to_string(),
         policy.policy_id.to_string(),
-        policy.version,
+        policy.policy_revision,
     ))
 }
 
@@ -995,10 +995,10 @@ mod tests {
             schema: arkret_sdk::SchemaId::RECOVERY_POLICY_V1.to_owned(),
             policy_id: policy_id.clone(),
             account_id: account_id.clone(),
-            version: 1,
+            policy_revision: 1,
             supersedes_id: None,
             trust_domain: trust_domain.clone(),
-            cooldown_seconds: None,
+            cooldown_ms: None,
             issued_at: not_before,
             not_before: Some(not_before),
             expires_at: Some(expires_at),
@@ -1017,7 +1017,7 @@ mod tests {
             arkret_sdk::RecoveryPolicySummary {
                 policy_id,
                 account_id: account_id.clone(),
-                version: 1,
+                policy_revision: 1,
                 acceptance_basis_ref: arkret_sdk::RealmCommitId::from_digest([3; 32]),
                 recovery_policy_ref: None,
                 trust_domain,

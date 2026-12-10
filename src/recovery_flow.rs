@@ -29,7 +29,7 @@ pub fn active_recovery_policy(outcome: &RecoveryPolicyStatusView) -> Option<Reco
     outcome
         .active_policy
         .as_ref()
-        .filter(|policy| policy.version > 0)
+        .filter(|policy| policy.policy_revision > 0)
         .cloned()
 }
 
@@ -276,7 +276,7 @@ fn build_signed_genesis_recovery_policy_with_raw_signer(
         schema: arkret_sdk::SchemaId::RECOVERY_POLICY_V1.to_owned(),
         policy_id: PolicyId::new(format!("ak:policy:{}", crate::operation::uuid_v7()))?,
         account_id: account_id.clone(),
-        version: 1,
+        policy_revision: 1,
         supersedes_id: None,
         trust_domain: TrustDomainId::new(trust_domain.to_owned())?,
         methods: vec![arkret_sdk::RecoveryMethod::RecoveryUnlock {
@@ -299,7 +299,7 @@ fn build_signed_genesis_recovery_policy_with_raw_signer(
                 },
             }],
         }],
-        cooldown_seconds: None,
+        cooldown_ms: None,
         issued_at,
         not_before: None,
         expires_at: None,
@@ -476,7 +476,7 @@ fn validate_policy_key_material_at(
     policy.validate_shape()?;
     if policy.policy_id != summary.policy_id
         || policy.account_id != summary.account_id
-        || policy.version != summary.version
+        || policy.policy_revision != summary.policy_revision
         || policy.trust_domain != summary.trust_domain
         || policy.supersedes_id != summary.supersedes_id
         || policy.issued_at != summary.issued_at
@@ -550,7 +550,7 @@ fn frozen_recovery_unlock_verification_method(
     }
     if session.account_id != policy.account_id
         || session.policy_id != policy.policy_id
-        || session.policy_version != policy.version
+        || session.policy_revision != policy.policy_revision
         || session.trust_domain != policy.trust_domain
     {
         anyhow::bail!(
@@ -580,7 +580,7 @@ fn recovery_unlock_transcript(
         requesting_device_public_key_did: session.requesting_device_public_key_did.clone(),
         trust_domain: session.trust_domain.clone(),
         policy_id: session.policy_id.clone(),
-        policy_version: session.policy_version,
+        policy_revision: session.policy_revision,
         recovery_session_id: session.recovery_session_id.clone(),
         identity_model: session.identity_model,
         model_generation_ref: session.current_device_generation_ref,
@@ -743,11 +743,11 @@ mod tests {
         let summary = RecoveryPolicySummary {
             policy_id: policy.policy_id.clone(),
             account_id: account_id.clone(),
-            version: policy.version,
+            policy_revision: policy.policy_revision,
             acceptance_basis_ref: arkret_sdk::RealmCommitId::from_digest([6; 32]),
             recovery_policy_ref: Some(arkret_sdk::RecoveryPolicyRef {
                 policy_id: policy.policy_id.clone(),
-                policy_version: policy.version,
+                policy_revision: policy.policy_revision,
             }),
             trust_domain: policy.trust_domain.clone(),
             supersedes_id: policy.supersedes_id.clone(),
@@ -785,7 +785,7 @@ mod tests {
             "requesting_device_public_key_did": format!("did:key:{device_multikey}"),
             "trust_domain": policy.trust_domain,
             "policy_id": policy.policy_id,
-            "policy_version": policy.version,
+            "policy_revision": policy.policy_revision,
             "identity_model": "pcr_policy",
             "current_device_generation_ref": 3,
             "realm_stream_head": {
@@ -872,7 +872,7 @@ mod tests {
     #[test]
     fn recovery_unlock_proof_rejects_non_frozen_policy_and_wrong_words() {
         let (words, _key_material, mut policy, session) = recovery_unlock_fixture();
-        policy.version += 1;
+        policy.policy_revision += 1;
         assert!(
             build_recovery_unlock_proof_from_words(&session, &policy, &words)
                 .unwrap_err()

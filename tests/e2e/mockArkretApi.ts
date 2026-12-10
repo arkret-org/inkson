@@ -3340,10 +3340,10 @@ export async function mockArkretApi(
     ) {
       const body = await route.request().postDataJSON();
       if (url.pathname === "/_arkret/self/invite-locators") {
-        expect(body.ttl_seconds).toBe(900);
+        expect(body.ttl_ms).toBe(900_000);
         expect(body.one_time_use).toBe(false);
       } else {
-        expect(body.ttl_seconds).toBeUndefined();
+        expect(body.ttl_ms).toBeUndefined();
         expect(body.one_time_use).toBeUndefined();
       }
       return json(route, {
@@ -3370,7 +3370,7 @@ export async function mockArkretApi(
     }
 
     if (
-      url.pathname === "/_arkret/self/agent-sidecars:ensure" &&
+      url.pathname === "/_arkret/self/agent-sidecars/ensure" &&
       route.request().method() === "POST"
     ) {
       // This page fixture has no home-Station reservation or accepted signed context attachment.
@@ -4045,12 +4045,12 @@ function principalServiceDescribe(baseUrl = "https://local.host/") {
       x_storage: "memory",
     },
     rate_limit_policy: {
-      policy_version: "1",
+      policy_tag: "1",
       entries: [
         {
           endpoint: "/_arkret",
           rate_limit_scope: "service",
-          window_seconds: 60,
+          window_ms: 60_000,
           max_request_count: 120,
         },
       ],

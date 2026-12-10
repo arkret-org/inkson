@@ -446,28 +446,19 @@ fn navigation_notifications_agent_withdrawal_and_resolved_device_actions_update_
     let ui = ShellState::new(app.scope(), &context);
     app.mount(sidebar(app.scope(), context.clone(), ui))
         .unwrap();
+    let content: arkret_sdk::OrdinaryProjectionContent = serde_json::from_value(serde_json::json!({
+        "realm_id": "ak:realm:AdF_8ICakbYdEH0Cnl-w5o1WFlnh5rXGWqY_-_G6yM7N",
+        "source_event_id": "ak:event:AT33EWBTXdTx5CjY-ogbIIF2T4vh-v7jCMCQ80Fss2Rq",
+        "notification_kind": "message",
+        "priority": "normal",
+        "created_at": "2026-09-10T10:00:00.000Z"
+    }))
+    .unwrap();
+    let derived_id = content.derive_id(actor.as_account_id().unwrap()).unwrap();
     let delta = arkret_sdk::sync::NotificationDelta::try_new(
-        arkret_sdk::NotificationIdentity::AgentApproval(
-            arkret_sdk::NotificationId::new("ak:notification:01964137-0000-7000-8000-000000000004")
-                .unwrap(),
-        ),
+        arkret_sdk::NotificationIdentity::Projection(derived_id),
         arkret_sdk::sync::NotificationDeltaAction::Upsert,
-        Some(arkret_sdk::sync::NotificationData::AgentRuntimeApproval(
-            arkret_sdk::sync::AgentRuntimeApprovalNotificationData {
-                approval_request_id: arkret_sdk::sync::AgentRuntimeApprovalRequestId::new(
-                    "agent_runtime_approval:01964137-0000-7000-8000-000000000005",
-                )
-                .unwrap(),
-                agent_id: crate::mls_api_helpers::principal_core_id("did:web:agent.example")
-                    .unwrap(),
-                requested_at: chrono::DateTime::parse_from_rfc3339("2099-05-29T00:00:00.000Z")
-                    .unwrap()
-                    .with_timezone(&chrono::Utc),
-                expires_at: chrono::DateTime::parse_from_rfc3339("2099-05-29T00:10:00.000Z")
-                    .unwrap()
-                    .with_timezone(&chrono::Utc),
-            },
-        )),
+        Some(arkret_sdk::sync::NotificationData::OrdinaryProjection(Box::new(content))),
     )
     .unwrap();
 
@@ -491,16 +482,18 @@ fn navigation_notifications_agent_withdrawal_and_resolved_device_actions_update_
         .revise(|required| *required = true);
     apply(delta);
     assert_eq!(nodes(&app, "rail-notification-badge").len(), 2);
-    assert_eq!(NavigationNotifications::current(&context).approvals, 1);
     apply(
         arkret_sdk::sync::NotificationDelta::try_new(
             id,
             arkret_sdk::sync::NotificationDeltaAction::Remove,
-            None,
+            Some(arkret_sdk::sync::NotificationData::OrdinaryRemoval(
+                arkret_sdk::sync::OrdinaryNotificationRemovalData {
+                    reason: arkret_sdk::sync::OrdinaryNotificationRemovalReason::Expired,
+                },
+            )),
         )
         .unwrap(),
     );
-    assert_eq!(NavigationNotifications::current(&context).approvals, 0);
     assert_eq!(nodes(&app, "rail-notification-badge").len(), 1);
     context
         .needs_device_authorization

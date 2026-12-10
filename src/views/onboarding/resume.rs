@@ -140,7 +140,7 @@ pub(super) async fn recover_bound_principal_device(
         trust_domain: arkret_sdk::TrustDomainId::new(handoff.trust_domain.clone())?,
         expected_recovery_policy_ref: Some(arkret_models_crypto::RecoveryPolicyRef {
             policy_id: policy.policy_id.clone(),
-            policy_version: policy.version,
+            policy_revision: policy.policy_revision,
         }),
     };
     let signature = signer.sign_raw(&possession.signing_bytes()?)?;

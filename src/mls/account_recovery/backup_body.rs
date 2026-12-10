@@ -226,7 +226,7 @@ pub fn ensure_recovery_public_key_backup_policy_matches(
         .and_then(Value::as_str)
         .unwrap_or_default();
     let actual_version = policy_ref
-        .get("policy_version")
+        .get("policy_revision")
         .and_then(Value::as_u64)
         .unwrap_or_default();
     if actual_id != expected_id || actual_version != expected_version {

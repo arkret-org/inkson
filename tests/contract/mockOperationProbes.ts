@@ -65,7 +65,7 @@ export async function operationProbe(operation: MockOperation, handler: Handler)
       validateMockSchema("schemas/invite-receive-policy.schema.json", request.postData);
       break;
     case "ak.open.invite_locator.read.resolve.v1": request.postData = { locator_token: "e2e_invite_locator_token_00000001" }; break;
-    case "ak.self.invite_locator.command.issue.v1": request.postData = { ttl_seconds: 900, one_time_use: false }; break;
+    case "ak.self.invite_locator.command.issue.v1": request.postData = { ttl_ms: 900_000, one_time_use: false }; break;
     case "ak.self.invite_locator.command.rotate.v1": request.postData = {}; break;
     case "ak.self.keys.read.lookup.v1": request.postData = { device_keys: [{ account_id: CURRENT_ACCOUNT_ID, device_ids: ["ak:device:01964137-0000-7000-8000-0000000000a1"] }] }; break;
     case "ak.self.direct_conversation.read.resolve.v1": request.postData = { peer: { kind: "human", account_id: BOB_ACCOUNT_ID } }; break;

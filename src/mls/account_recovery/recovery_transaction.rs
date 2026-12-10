@@ -353,7 +353,7 @@ fn exact_device_reanchor_payload(
         account_id: session.account_id.clone(),
         recovery_authority_kind: RecoveryAuthorityKind::PcrPolicy,
         recovery_policy_id: session.policy_id.clone(),
-        recovery_policy_version: session.policy_version,
+        recovery_policy_revision: session.policy_revision,
         recovery_session_id: session.recovery_session_id.clone(),
         previous_device_generation,
         new_device_generation,
@@ -370,7 +370,7 @@ fn identity_recovery_terminal_observation(
 ) -> crate::fresh_device_recovery::RecoveryTerminalObservation {
     crate::fresh_device_recovery::RecoveryTerminalObservation {
         policy_id: session.policy_id.clone(),
-        policy_version: session.policy_version,
+        policy_version: session.policy_revision,
         trust_domain: session.trust_domain.clone(),
         proof_summary: arkret_models_crypto::RecoveryProofSummary {
             kind: proof.kind,

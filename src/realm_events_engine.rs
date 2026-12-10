@@ -2904,7 +2904,7 @@ mod tests {
         let hard_only = json!({"gates": [{
             "gate_id": "cooldown",
             "kind": "cooldown",
-            "min_interval_since_leave": "P1D"
+            "min_interval_since_leave_ms": 86_400_000
         }], "combinator": "all"});
         for (join_policy, rule) in [
             (Some(claim_gate.clone()), "restricted"),

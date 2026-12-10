@@ -1330,51 +1330,14 @@ mod tests {
     }
 
     #[test]
-    fn dashboard_invite_and_runtime_approval_copy_retranslates_retained_summaries() {
+    fn dashboard_invite_copy_retranslates_retained_summaries() {
         use super::dashboard_notification_summaries;
-        use crate::state::projection::notifications::{display_notification, test_invite};
+        use crate::state::projection::notifications::test_invite;
         use crate::state::{ClientLocalState, StoredInviteNotification, StoredNotification};
 
         let realm = "ak:realm:ASeIBHNVQyeIcU4aBIt2t2BF_ikuVMH0kNru_HgO_gG1";
         let invite = test_invite(1, realm);
-        let delta = arkret_sdk::sync::NotificationDelta::try_new(
-            arkret_sdk::NotificationIdentity::AgentApproval(
-                arkret_sdk::NotificationId::new(
-                    "ak:notification:01964137-0000-7000-8000-000000000004",
-                )
-                .unwrap(),
-            ),
-            arkret_sdk::sync::NotificationDeltaAction::Upsert,
-            Some(arkret_sdk::sync::NotificationData::AgentRuntimeApproval(
-                arkret_sdk::sync::AgentRuntimeApprovalNotificationData {
-                    approval_request_id: arkret_sdk::sync::AgentRuntimeApprovalRequestId::new(
-                        "agent_runtime_approval:01964137-0000-7000-8000-000000000005",
-                    )
-                    .unwrap(),
-                    agent_id: crate::mls_api_helpers::principal_core_id("did:web:agent.example")
-                        .unwrap(),
-                    requested_at: chrono::DateTime::parse_from_rfc3339("2026-05-29T00:00:00.000Z")
-                        .unwrap()
-                        .with_timezone(&chrono::Utc),
-                    expires_at: chrono::DateTime::parse_from_rfc3339("2026-05-29T00:10:00.000Z")
-                        .unwrap()
-                        .with_timezone(&chrono::Utc),
-                },
-            )),
-        )
-        .unwrap();
-        let mut snapshot = ClientLocalState {
-            notification_projection: vec![
-                display_notification(
-                    &delta,
-                    &crate::mls_api_helpers::local_account_actor_id("did:web:alice.example")
-                        .unwrap(),
-                )
-                .unwrap(),
-            ]
-            .into(),
-            ..Default::default()
-        };
+        let mut snapshot = ClientLocalState::default();
         snapshot
             .notification_projection
             .push(StoredNotification::Invite {
@@ -1386,32 +1349,13 @@ mod tests {
                 },
             });
         let rows = dashboard_notification_summaries(&snapshot);
-        assert_eq!(rows.len(), 2);
+        assert_eq!(rows.len(), 1);
         let invitation = rows.iter().find(|row| row.kind == "invite").unwrap();
-        let approval = rows
-            .iter()
-            .find(|row| row.id.starts_with("ak:notification:"))
-            .unwrap();
         let short_realm = crate::views::helpers::short_protocol_id(realm);
-        for (language, invite_title, approval_title, approval_body) in [
-            (
-                crate::i18n::UiLocale::En,
-                "Realm invite",
-                "Agent runtime approval",
-                "Review the pending Agent runtime key request.",
-            ),
-            (
-                crate::i18n::UiLocale::Zh,
-                "Realm 邀请",
-                "Agent 运行授权审批",
-                "审查待处理的 Agent 运行密钥请求。",
-            ),
-            (
-                crate::i18n::UiLocale::En,
-                "Realm invite",
-                "Agent runtime approval",
-                "Review the pending Agent runtime key request.",
-            ),
+        for (language, invite_title) in [
+            (crate::i18n::UiLocale::En, "Realm invite"),
+            (crate::i18n::UiLocale::Zh, "Realm 邀请"),
+            (crate::i18n::UiLocale::En, "Realm invite"),
         ] {
             crate::i18n::with_test_locale(language, || {
                 assert_eq!(invitation.render_title(), invite_title);
@@ -1420,8 +1364,6 @@ mod tests {
                     crate::i18n::UiLocale::Zh => format!("你收到了加入 {short_realm} 的邀请。"),
                 };
                 assert_eq!(invitation.render_body(), invite_body);
-                assert_eq!(approval.render_title(), approval_title);
-                assert_eq!(approval.render_body(), approval_body);
                 assert_eq!(dashboard_notification_summaries(&snapshot), rows);
             });
         }

@@ -115,7 +115,7 @@ pub fn sign_recovery_create(
         session_grant_ref: session.session_grant_ref.clone(),
         session_grant_cnf_jkt: session.session_grant_cnf_jkt.clone(),
         policy_id: observation.policy_id,
-        policy_version: observation.policy_version,
+        policy_revision: observation.policy_version,
         trust_domain: observation.trust_domain,
         new_device_id: session.requesting_device_id.clone(),
         identity_model: session.identity_model,

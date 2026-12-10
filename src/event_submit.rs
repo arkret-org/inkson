@@ -1795,6 +1795,7 @@ impl EventSubmitter {
                 membership_compensation_delegation: None,
                 event: event.event().clone(),
                 approval_signatures: None,
+                agent_runtime_key_claim: None,
             });
         }
         Ok(submissions)
@@ -1825,6 +1826,7 @@ impl EventSubmitter {
             membership_compensation_delegation: None,
             event: event.event().clone(),
             approval_signatures: None,
+            agent_runtime_key_claim: None,
         })
     }
 
@@ -2117,6 +2119,7 @@ impl EventSubmitter {
                 membership_compensation_delegation: None,
                 event: event.clone(),
                 approval_signatures: Some(approvals),
+                agent_runtime_key_claim: None,
             },
         ))?;
         let item = self
@@ -4542,25 +4545,6 @@ impl EventSubmitter {
             .map_err(anyhow::Error::from)
     }
 
-    /// `POST /_arkret/gate/account/agent-key-pair` —
-    /// `ak.gate.account.command.pair_agent_key.v1`.
-    pub(crate) async fn agent_key_pair(
-        &self,
-        body: &arkret_models_collaboration::agent_operations::AgentKeyPairRequestBody,
-    ) -> anyhow::Result<arkret_models_collaboration::agent_operations::AgentKeyPairResponseBody>
-    {
-        let station_url = self.http.base_url().as_str();
-        let authority =
-            crate::identity::account_auth::AuthorityResolver::discover(station_url).await?;
-        let gate_account_base_url = url::Url::parse(&authority.gate_account_base_url)?;
-        let authority_origin = gate_account_base_url.origin().ascii_serialization();
-        let authority_http = account_authority_http_client(&authority_origin)?;
-        authority_http
-            .agent_key_pair(&self.verify_publication(body.clone())?)
-            .await
-            .map_err(anyhow::Error::from)
-            .with_context(|| format!("pair Agent key at {authority_origin}"))
-    }
 }
 
 /// What the replay fence decides about one queued Event.

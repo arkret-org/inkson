@@ -21,7 +21,7 @@ pub(super) async fn issue_invite_locator(
 ) -> anyhow::Result<arkret_sdk::InviteLocatorIssueResponseBody> {
     client
         .issue_invite_locator(&arkret_sdk::InviteLocatorIssueRequestBody {
-            ttl_seconds: Some(arkret_sdk::INVITE_LOCATOR_DEFAULT_TTL_SECONDS),
+            ttl_ms: Some(arkret_sdk::INVITE_LOCATOR_DEFAULT_TTL_MS),
             one_time_use: Some(false),
             display_hint: None,
         })
@@ -36,7 +36,7 @@ pub(super) async fn rotate_invite_locator(
     let result = client
         .rotate_invite_locator(&arkret_sdk::InviteLocatorRotateRequestBody {
             locator_id: arkret_identifiers::InviteLocatorId::new(locator_id)?,
-            ttl_seconds: None,
+            ttl_ms: None,
             one_time_use: None,
             display_hint: None,
         })
@@ -100,10 +100,10 @@ mod tests {
                             assert!(headers.starts_with(&format!("post /{path} http/1.1")));
                             let body: serde_json::Value = serde_json::from_slice(&request[end + 4..]).unwrap();
                             if path == arkret_sdk::INVITE_LOCATOR_ISSUE_PATH {
-                                assert_eq!(body["ttl_seconds"], 900);
+                                assert_eq!(body["ttl_ms"], 900_000);
                                 assert_eq!(body["one_time_use"], false);
                             } else {
-                                assert!(body.get("ttl_seconds").is_none());
+                                assert!(body.get("ttl_ms").is_none());
                                 assert!(body.get("one_time_use").is_none());
                             }
                             break;

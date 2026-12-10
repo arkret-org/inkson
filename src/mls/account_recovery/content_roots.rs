@@ -195,7 +195,7 @@ pub(crate) async fn restore_content_root_backups(
     let vault = ContentRootVault::new(secure, &actor, &endpoint);
     let policy_ref = arkret_models_crypto::RecoveryPolicyRef {
         policy_id: policy.policy_id.clone(),
-        policy_version: policy.version,
+        policy_revision: policy.policy_revision,
     };
     let mut required = std::collections::BTreeSet::new();
     let mut restored = replacement.map(|pcr| pcr.roots.clone()).unwrap_or_default();
@@ -350,7 +350,7 @@ pub(crate) async fn ensure_content_root_backup(
     let mut backups = Vec::new();
     let policy_ref = arkret_models_crypto::RecoveryPolicyRef {
         policy_id: policy.policy_id.clone(),
-        policy_version: policy.version,
+        policy_revision: policy.policy_revision,
     };
     for (recipient, public) in recipients {
         fence.check()?;
@@ -453,7 +453,7 @@ pub(crate) async fn ensure_content_root_backup(
                 recipient_key_ref: recipient.clone(),
                 recovery_policy_ref: arkret_models_crypto::RecoveryPolicyRef {
                     policy_id: policy.policy_id.clone(),
-                    policy_version: policy.version,
+                    policy_revision: policy.policy_revision,
                 },
                 domain_separation: arkret_sdk::KeyBackupDomainSeparation {
                     subdomain: "content_epoch_root".into(),

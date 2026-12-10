@@ -296,7 +296,7 @@ fn recovery_policy_ref_is_covered_by_the_closed_transcript_when_present() {
             "ak:policy:01964137-0000-7000-8000-0000000000aa".to_owned(),
         )
         .unwrap(),
-        policy_version: 3,
+        policy_revision: 3,
     });
     // Re-sign after adding the transcript-covered optional field.
     let signature = signing_key.sign(&body.signing_payload_bytes().unwrap());
@@ -309,7 +309,7 @@ fn recovery_policy_ref_is_covered_by_the_closed_transcript_when_present() {
         .recovery_policy_ref
         .as_mut()
         .unwrap()
-        .policy_version += 1;
+        .policy_revision += 1;
     assert!(verify_key_backup_auth_data(&tampered, &signing_key.verifying_key()).is_err());
 }
 

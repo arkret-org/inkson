@@ -327,7 +327,7 @@ pub(super) async fn renew_sfu_credentials(
             .num_seconds()
             .max(1) as u64;
         let ice = &session.ice_config;
-        let delay = ice_delay(ice, ice.refresh_lead_seconds.max(ice.ttl_seconds / 4))
+        let delay = ice_delay(ice, ice.refresh_lead_ms.max(ice.ttl_ms / 4))
             .min(remaining * 3 / 4)
             .max(1);
         crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(delay)).await;
@@ -380,9 +380,9 @@ pub(super) async fn renew_sfu_credentials(
     }
 }
 
-fn ice_delay(ice: &arkret_signatures::media::IceConfig, lead: u32) -> u64 {
-    let refresh_at =
-        ice.issued_at + chrono::Duration::seconds(i64::from(ice.ttl_seconds.saturating_sub(lead)));
+fn ice_delay(ice: &arkret_signatures::media::IceConfig, lead_ms: u64) -> u64 {
+    let offset_ms = i64::try_from(ice.ttl_ms.saturating_sub(lead_ms)).unwrap_or(i64::MAX);
+    let refresh_at = ice.issued_at + chrono::Duration::milliseconds(offset_ms);
     (refresh_at - chrono::Utc::now()).num_seconds().max(0) as u64
 }
 
@@ -396,7 +396,7 @@ pub(super) async fn renew_peer_ice(
     store: &crate::runtime::input::StateStoreHandle,
 ) -> Result<(), String> {
     loop {
-        let lead = ice.refresh_lead_seconds.max(ice.ttl_seconds / 4);
+        let lead = ice.refresh_lead_ms.max(ice.ttl_ms / 4);
 
         let delay = ice_delay(&ice, lead);
         crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(delay.max(1))).await;

@@ -9,16 +9,14 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use arkret_models_collaboration::agent_operations::{
-    AgentLifecycleState, AgentRenewPairingResponseBody, AgentRuntimeState, AgentView, KeyState,
+    AgentLifecycleState, AgentRuntimeState, AgentView, KeyState,
 };
 use arkret_models_collaboration::events_payloads::agent::AgentKeyScope;
 use glory::{Cage, Scope};
 
 use super::model::{
     AgentGrantPreset, AgentServiceScopePreset, agent_lifecycle_wire, agent_runtime_state_wire,
-    agent_view_from_directory_row, build_agent_pairing_deep_link,
-    build_agent_pairing_handoff_token, is_pairing_request_expired, key_state_runtime_state,
-    render_agent_pairing_qr_svg, requested_scope_for_presets,
+    agent_view_from_directory_row, key_state_runtime_state, requested_scope_for_presets,
 };
 use crate::presentation::{InksonContext, SharedStateStore, View};
 use crate::routes::Route;
@@ -438,11 +436,6 @@ pub(crate) fn page_with_header(
                         "agent-admin-list-pane agent-admin-list",
                         vec![
                             list_header,
-                            crate::components::agent_runtime_approval_prompt(
-                                scope,
-                                context.clone(),
-                                agents,
-                            ),
                             filters,
                             stack(
                                 "agent-admin-list-content",
@@ -817,105 +810,6 @@ fn details_view(scope: &Scope, state: &AgentPage, view: AgentAdminView, id: Stri
         ),
     ];
     children.push(permission_overview(scope, context.clone(), &view));
-    if view.selected_should_show_pairing_card {
-        let mut pairing = Vec::new();
-        if view.selected_pairing_is_expired {
-            pairing.push(paragraph(
-                "agent-admin-status error",
-                context.translated(scope, "agents.pairing_expired_help"),
-            ));
-        }
-        if view.selected_has_pcr_binding && !view.selected_pairing_is_expired {
-            let token = build_agent_pairing_handoff_token(
-                &view.selected_pairing_request_id,
-                &view.selected_pairing_code,
-            );
-            let url = build_agent_pairing_deep_link(&context.base_url.get(), &token);
-            let qr = render_agent_pairing_qr_svg(&url);
-            pairing.push(crate::components::qr_share_panel(
-                scope,
-                context.clone(),
-                crate::components::QrSharePanelProps {
-                    qr_svg: qr,
-                    url,
-                    qr_aria_label: "Agent runtime pairing QR code".into(),
-                    url_aria_label: "Agent runtime pairing URL".into(),
-                    qr_test_id: "agent-admin-pairing-qr".into(),
-                    url_test_id: "agent-admin-pairing-url".into(),
-                    copy_test_id: "agent-admin-copy-pairing-link-button".into(),
-                    url_rows: 5,
-                },
-            ));
-        }
-        if view.selected_can_renew_pairing {
-            let renew = state.clone();
-            let target = id.clone();
-            let slug = view.selected_slug.clone();
-            let action_id = state.controller.pairing_action_agent_id;
-            pairing.push(action(
-                scope,
-                context.clone(),
-                "agent-admin-renew-pairing-button",
-                "Pair again",
-                "primary",
-                scope.bond(move || action_id.get().is_empty()),
-                move || {
-                    if !action_id.get_untracked().is_empty() {
-                        return;
-                    }
-                    action_id.revise(|value| *value = target.clone());
-                    renew
-                        .controller
-                        .pairing_action_phase
-                        .revise(|value| *value = PairingActionPhase::IssuingPairing);
-                    renew.controller.clone().renew_pairing(
-                        renew.context.base_url.get(),
-                        renew.context.token.get(),
-                        target.clone(),
-                        slug.clone(),
-                    );
-                },
-            ));
-        }
-        let pairing_class = if !view.selected_has_pcr_binding {
-            "badge amber"
-        } else if view.selected_pairing_is_expired {
-            "badge red"
-        } else {
-            "badge amber"
-        };
-        let pairing_label = if !view.selected_has_pcr_binding {
-            "agents.setup_incomplete"
-        } else if view.selected_pairing_is_expired {
-            "agents.expired"
-        } else {
-            agent_state_key(&view.selected_runtime_state)
-        };
-        pairing.insert(
-            0,
-            line(
-                "agent-admin-section-head",
-                vec![
-                    paragraph(
-                        "agent-admin-section-title",
-                        if view.selected_is_replacement_pairing {
-                            "Connect the replacement runtime"
-                        } else {
-                            "Connect an agent runtime"
-                        },
-                    ),
-                    paragraph(
-                        format!("{pairing_class} agent-runtime-state"),
-                        context.translated(scope, pairing_label),
-                    ),
-                ],
-            ),
-        );
-        children.push(stack(
-            "agent-admin-section agent-admin-pairing-card",
-            pairing,
-        ));
-    }
     let mut capabilities = Vec::new();
     for (preset, checked) in view.selected_content_capabilities {
         capabilities.push(capability_row(
@@ -1049,23 +943,6 @@ fn details_view(scope: &Scope, state: &AgentPage, view: AgentAdminView, id: Stri
                     ),
                 ],
             ));
-        }
-        if view.selected_can_replace_runtime {
-            let open = state.replace_open;
-            let replace = state.clone();
-            let target = id.clone();
-            lifecycle.push(action(
-                scope,
-                context.clone(),
-                "agent-admin-replace-runtime-button",
-                "Replace runtime",
-                "secondary",
-                true,
-                move || open.revise(|value| *value = true),
-            ));
-            let pause_key = view.selected_key_state_owned.clone();
-            let can_pause = view.selected_status == "active";
-            lifecycle.push(reactive(open,move|scope,show|{if !show{return empty();}let state=replace.clone();let context=state.context.clone();let confirm=state.clone();let target=target.clone();let confirm_target=target.clone();let mut actions=vec![action(scope,context.clone(),"agent-admin-replace-runtime-confirm-button","Confirm replacement","secondary",true,move||{open.revise(|value|*value=false);confirm.controller.clone().replace_runtime(confirm.context.base_url.get(),confirm.context.token.get(),confirm_target.clone());})];if can_pause{let pause=state.clone();let key=pause_key.clone();actions.push(action(scope,context.clone(),"agent-admin-replace-runtime-pause-first-button","Pause first (recommended if the key may be compromised)","secondary",true,move||{let Some(principal)=pause.context.principal_id.get()else{return;};open.revise(|value|*value=false);pause.controller.clone().set_agent_enabled(pause.context.base_url.get(),pause.context.token.get(),target.clone(),principal,key.clone(),false);}));}actions.push(action(scope,context.clone(),"agent-admin-replace-runtime-cancel-button","Cancel","secondary",true,move||open.revise(|value|*value=false)));stack("agent-admin-replace-runtime-confirm",vec![paragraph("muted","Completing this pairing atomically revokes this agent's current runtime key. The existing runtime goes offline immediately and stays offline until the new runtime publishes its KeyPackage pool. The agent's lifecycle intent is preserved — an active agent needs no resume."),line("actions",actions)])}));
         }
         let open = state.controller.deactivate_dialog_open;
         let text = state.controller.deactivate_confirm;
