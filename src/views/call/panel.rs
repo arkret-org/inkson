@@ -333,8 +333,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
             let existing_call = active_call_id.get();
             let call_create_operation = if existing_call.is_empty() {
                 let payload = arkret_sdk::CallCreatePayload {
-                    initial_state: arkret_sdk::CallLifecycleState::Ringing,
-                    schedule_binding: None,
+                    initial_state: arkret_sdk::CallInitialState::Ringing,
                 };
                 match crate::operation::TypedOperationBuilder::new::<
                     arkret_sdk::event_spec::CallCreate,
