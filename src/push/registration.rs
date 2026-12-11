@@ -124,7 +124,7 @@ pub struct UnregisterContext {
 }
 
 /// Outcome of a successful chime-driven registration. The caller owns
-/// persistence so Dioxus UI paths can write through the live state handle
+/// persistence so Glory UI paths can write through the live state handle
 /// after the network await.
 #[derive(Clone, Debug)]
 pub struct RegisterOutcome {

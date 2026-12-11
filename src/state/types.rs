@@ -1621,7 +1621,7 @@ impl Default for ClientLocalState {
 /// interior-mutable receive-chain write-back overlay.
 ///
 /// The MLS decrypt-on-read paths only hold `&LocalStateStore` (they run
-/// inside Dioxus render passes where taking the `Signal` write lock would
+/// inside render/read passes where taking the `SharedStateStore` write lock would
 /// re-enter the active read borrow), yet `encryption-and-audit.md` §5.6
 /// makes persisting the advanced group state after every successful decrypt
 /// a MUST. This overlay is the bridge: decrypts record the advanced

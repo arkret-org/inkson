@@ -86,7 +86,7 @@ pub(crate) fn feature_gate_notice(
 ///
 /// Returns a key rather than display text so the context bar follows the
 /// active locale. Callers resolve it with [`crate::i18n::tr`]; keeping the
-/// mapping key-only leaves this function free of the Dioxus runtime and
+/// mapping key-only leaves this function free of the UI runtime and
 /// directly unit-testable.
 pub(super) fn route_label_key(route: &Route) -> &'static str {
     match route {

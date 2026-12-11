@@ -9,7 +9,7 @@ fn oidc_callback_completion_claims_are_scoped_to_the_transaction_state() {
     assert!(claims.claim("state-a"));
     assert!(
         !claims.claim("state-a"),
-        "a duplicate Dioxus mount must not exchange one authorization code twice"
+        "a duplicate view mount must not exchange one authorization code twice"
     );
     assert!(
         claims.claim("state-b"),

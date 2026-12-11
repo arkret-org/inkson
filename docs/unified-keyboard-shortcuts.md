@@ -70,7 +70,7 @@ Inkson 采用“命令注册表 + 唯一分发器 + 上下文作用域”的快�
 | `Enter` | 提交目录搜索 | Directory |
 | `Escape` | 关闭消息局部菜单或编辑态 | Chat timeline |
 
-Phase 0 已将原先并存的 JavaScript listener 与 Dioxus 壳层 `onkeydown` 收敛为一个窗口 JavaScript 全局 owner。该 owner 统一处理 editable、IME composition 和自动重复；更细粒度的编辑器策略仍属于 Phase 1。
+Phase 0 已将原先并存的 JavaScript listener 与旧壳层 `onkeydown`（现已迁移为 Glory/Sapid 宿主）收敛为一个窗口 JavaScript 全局 owner。该 owner 统一处理 editable、IME composition 和自动重复；更细粒度的编辑器策略仍属于 Phase 1。
 
 - `input`、`textarea`、`select`；
 - `contenteditable` 与 `role="textbox"`；

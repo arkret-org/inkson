@@ -128,7 +128,7 @@ impl AdmittedSignal {
 /// stream-head-relative sender authorization, device proof, MLS AEAD, TTL, replay)
 /// before anything reaches this trait, so an implementation only owns the
 /// product projection. It exists so the engine stays free of UI types: the
-/// call and message-stream hubs are Dioxus signals living in the app tree.
+/// call and message-stream hubs are Glory Cages living in the app context.
 pub trait SignalProductSink {
     /// One decrypted `ak.call.signal` body with the envelope it was
     /// authenticated from. Async because call routing asks the governing

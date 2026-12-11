@@ -69,7 +69,7 @@ pub(crate) fn fmt_backup_timestamp(iso: &str) -> String {
 /// listed any backups, and if so how many plus the latest timestamp.
 /// Copy is localized by the caller (`recovery.panel.inventory_*` keys);
 /// this type carries data only so it can cross the spawned-task boundary
-/// where `tr()` has no Dioxus context.
+/// where `tr()` has no mounted application locale context.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum BackupInventoryStatus {
     Empty,

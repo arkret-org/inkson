@@ -2130,7 +2130,7 @@ mod cache_persist_tests {
             pending.hydration_fence.clone(),
             reply,
         ));
-        // Dioxus drops the page-local waiter and Pending on navigation. The
+        // The UI host drops the page-local waiter and Pending on navigation. The
         // shared completion task still owns the key-bound read fence.
         drop(waiter);
         drop(pending);

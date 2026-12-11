@@ -250,8 +250,8 @@ fn is_local_echo(decoded: &DecodedCallSignal, local_actor: &str, local_device: &
 }
 
 /// Current ring/active snapshot a routing decision is taken against. Pulled
-/// out so the decision logic is a pure function, testable without a Dioxus
-/// runtime (which `Signal::new` requires).
+/// out so the decision logic is a pure function, testable without a UI
+/// runtime (which reactive `Cage` bindings require).
 #[derive(Clone, Debug, Default)]
 pub struct RouteState {
     /// call_id of the pending incoming ring, if any.

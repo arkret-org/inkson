@@ -969,7 +969,7 @@ use notification_summary::{
 
 // The projection label helpers below return i18n KEYS; render sites pass
 // them through `tr()` (model helpers stay runtime-free so unit tests can
-// assert the key table without a Dioxus runtime).
+// assert the key table without a mounted UI runtime).
 
 fn projection_kind_label(kind: RealmTreeNodeKind) -> &'static str {
     match kind {

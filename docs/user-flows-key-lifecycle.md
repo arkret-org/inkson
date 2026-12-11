@@ -36,7 +36,7 @@ PCR genesis 固定为两个有序 Event：
 私钥的持有证明、双 Event 摘要绑定、Account Handoff 的账号/holder 绑定，以及
 服务端原子 acceptance receipt，而不是额外审批。
 
-客户端只持久化公开 draft、幂等键、固定 HLC 和 accepted receipt。崩溃恢复时要求
+客户端只持久化公开 draft、幂等键和 accepted receipt。崩溃恢复时要求
 用户重新输入相同 Recovery Key 并重新派生校验；助记词和派生私钥不得进入普通状态。
 
 ## 3. 新设备与设备丢失
@@ -60,9 +60,10 @@ PCR genesis 固定为两个有序 Event：
 断点续接沿已耐久的同一请求与替代设备签名键完成，不把24词或备份私钥写进请求。
 
 身份完成后，历史根通过 current-device 的逐对象 `content_history` 授权与 fresh challenge
-读取；已消费的 identity recovery session 不授予这条读取资格。个人原PCR全历史恢复、
-公开原作者证明准备以及全scope安全收尾仍需分别实施并验证。身份 receipt 不能表示
-这些阶段已完成，客户端也不能因为缺少旧 checkpoint secret 就新建 Account 或PCR。
+读取；已消费的 identity recovery session 不授予这条读取资格。个人原 PCR 全历史恢复、
+公开原作者证明准备以及全 scope 安全收尾仍需分别实施并验证（现行跨仓跟踪见 `arkret-work` 的
+`1156` 与 `0927` 任务）。身份 receipt 不能表示这些阶段已完成，客户端也不能因为缺少旧
+checkpoint secret 就新建 Account 或 PCR。
 
 ## 4. 恢复材料与代际围栏
 

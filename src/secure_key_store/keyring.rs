@@ -14,7 +14,7 @@ struct PlatformKeyStore(Box<dyn KeyStore>);
 
 // The Linux backend uses blocking zbus/SecretService APIs that enter their
 // own Tokio runtime. Neither construction nor an operation may run inside
-// Dioxus's UI runtime. Scoped threads preserve borrowed inputs and the
+// the Glory UI runtime. Scoped threads preserve borrowed inputs and the
 // synchronous KeyStore contract without swallowing a backend panic.
 fn platform_backend_call<T: Send>(operation: impl FnOnce() -> T + Send) -> T {
     #[cfg(target_os = "linux")]

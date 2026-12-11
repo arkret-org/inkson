@@ -203,7 +203,7 @@ pub struct LocalStateStore {
     /// `Some(message)` records the last persist/read failure (atomic write
     /// failed, localStorage quota exceeded, or a corrupt backing store was
     /// found on boot). Shared via `Arc<Mutex<_>>` so every `Clone` of the store
-    /// (the Dioxus `SyncSignal<LocalStateStore>` is cloned widely) observes the same
+    /// (`SharedStateStore` wraps `LocalStateStore` across views) observes the same
     /// latch, letting the UI surface "your changes aren't being saved"
     /// instead of silently diverging from disk. Must be thread-safe because the
     /// store is shared with key-storage and UI workers (`KeyStore: Send + Sync`).

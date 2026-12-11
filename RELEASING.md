@@ -19,7 +19,7 @@ Cross-repository private dependencies require `CI_REPO_TOKEN` with read access;
 `GITHUB_TOKEN` only supplies the current repository's permissions. Publishing
 uses the release job's `contents: write` permission.
 
-Desktop archives contain Dioxus application bundles and processed assets for
+Desktop archives contain Glory/Sapid application bundles and processed assets for
 Linux x64/ARM64, Windows x64 and macOS ARM64. macOS archives preserve the `.app`
 layout; Windows and Linux archives keep the executable and its adjacent assets.
 These are unsigned portable builds, not notarized macOS or Authenticode-signed

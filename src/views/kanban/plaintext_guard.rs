@@ -140,7 +140,7 @@ pub(super) fn kanban_plaintext_block_reason(
                 return None;
             }
             // NB: kept as a plain string (not `i18n::tr`) so this pure guard
-            // stays callable outside a Dioxus runtime (unit tests). The
+            // stays callable outside a mounted UI runtime (unit tests). The
             // localized copy lives under the `kanban.security_not_ready` key
             // for any UI surface that wants to translate it.
             Some(SECURITY_STATE_NOT_READY_REASON.to_owned())

@@ -441,7 +441,7 @@ pub fn default_secure_key_store(service_name: &str) -> Arc<dyn SecureKeyStore + 
         // through it; otherwise fall back to MemorySecureKeyStore with the
         // documented "secrets in plaintext heap" caveat. The host typically
         // calls install_host_secret_bridge() from its JNI init before
-        // mounting the Dioxus app.
+        // mounting the Glory app.
         if let Some(store) = AndroidKeystoreSecureKeyStore::from_installed(service_name.to_owned())
         {
             return Arc::new(store);

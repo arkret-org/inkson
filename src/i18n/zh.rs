@@ -2,10 +2,10 @@
 //! string sets. The localized string values are intentionally non-ASCII;
 //! only identifiers and comments stay in English.
 
-use super::{TranslationDict, UiLocale};
+use super::{BuiltinTranslationDict, TranslationDict, UiLocale};
 
 /// R3 spec sync — Chinese error toast strings.
-fn add_r3_error_keys_zh(dict: &mut TranslationDict) {
+fn add_r3_error_keys_zh(dict: &mut BuiltinTranslationDict) {
     dict.set("app.switch_view", "切换视图");
     dict.set(
         "error.agent.pairing_request_expired",
@@ -114,7 +114,7 @@ fn add_r3_error_keys_zh(dict: &mut TranslationDict) {
 }
 
 /// Generic API-error copy — zh counterparts of en.rs `add_generic_error_keys`.
-fn add_generic_error_keys_zh(dict: &mut TranslationDict) {
+fn add_generic_error_keys_zh(dict: &mut BuiltinTranslationDict) {
     dict.set(
         "error.precondition_not_met",
         "服务器拒绝了此操作：所需条件尚未满足。请检查相关设置后重试。",
@@ -174,7 +174,7 @@ fn add_generic_error_keys_zh(dict: &mut TranslationDict) {
 
 /// Build Chinese translation dictionary.
 pub fn chinese_translations() -> TranslationDict {
-    let mut dict = TranslationDict::new(UiLocale::Zh);
+    let mut dict = BuiltinTranslationDict::new(UiLocale::Zh);
     dict.set("attention.full_chat", "返回完整会话");
     dict.set("attention.inviter", "邀请人");
     dict.set("attention.invites", "待处理邀请");
@@ -254,18 +254,10 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("search.source_event", "事件");
     dict.set("search.source_commit", "覆盖提交");
     dict.set("consent.resume_original", "恢复已签名的待定提交");
-    dict.set("consent.replace_success", "完整权限替换已提交");
     dict.set("consent.replace_failed", "权限替换未完成：{error}");
 
-    dict.set(
-        "consent.edit_intro",
-        "先读取对方的完整权限，查看全部变更后再确认。未修改的权限及附加信息会完整保留。",
-    );
     dict.set("consent.edit_peer", "编辑权限");
     dict.set("consent.empty_set", "权限为空，已保存的版本仍保留。");
-    dict.set("consent.read_complete", "读取完整当前权限");
-    dict.set("consent.before", "完整当前状态");
-    dict.set("consent.after", "待确认的完整替换");
     dict.set("consent.not_before", "生效时间（RFC 3339，可留空）");
     dict.set("consent.expires_at", "过期时间（RFC 3339，可留空）");
     dict.set("consent.reason", "原因（可留空）");
@@ -273,7 +265,6 @@ pub fn chinese_translations() -> TranslationDict {
         "consent.retained_fields",
         "原有约束和证据会完整保留，无法解释的约束不会授权。",
     );
-    dict.set("consent.preview", "查看完整变更");
     dict.set("consent.confirm", "确认并提交替换");
 
     for (state, label, description) in [
@@ -2869,12 +2860,12 @@ pub fn chinese_translations() -> TranslationDict {
         "onboarding.material.history",
         "内容密钥：用于读取原讨论范围内的加密内容。恢复身份不会自动取得历史密钥或新的访问权限。",
     );
-    dict
+    dict.0
 }
 
 /// Chinese strings for the unified feedback surface — mirrors
 /// [`super::en`]'s `add_feedback_keys`.
-fn add_feedback_keys_zh(dict: &mut TranslationDict) {
+fn add_feedback_keys_zh(dict: &mut BuiltinTranslationDict) {
     dict.set("feedback.policy_denied", "服务器的策略不允许此操作。");
     dict.set(
         "feedback.banner_offline",
@@ -2979,7 +2970,7 @@ fn add_feedback_keys_zh(dict: &mut TranslationDict) {
 
 /// Chinese translations for the contacts surfaces — mirrors
 /// [`add_contacts_keys`].
-fn add_contacts_keys_zh(dict: &mut TranslationDict) {
+fn add_contacts_keys_zh(dict: &mut BuiltinTranslationDict) {
     dict.set(
         "contacts.dm.rejoin_pending",
         "已受理重新加入私聊。正在等待加密会话就绪。",
@@ -3359,7 +3350,7 @@ fn add_contacts_keys_zh(dict: &mut TranslationDict) {
 /// 设置页：领域创建向导（`ak.realm.create`）、空间创建表单
 /// （`ak.space.create`）与入口总览。拆分只为让主函数保持可读，
 /// key 仍与其他章节共用扁平的 `setup.*` 命名空间。
-fn setup_strings(dict: &mut TranslationDict) {
+fn setup_strings(dict: &mut BuiltinTranslationDict) {
     // 领域向导外壳。
     dict.set("setup.new_realm", "新建 Realm");
     dict.set("setup.create_steps", "创建步骤");
@@ -3542,7 +3533,7 @@ fn setup_strings(dict: &mut TranslationDict) {
 
 /// `views::setup::data` 中创建表单选项表的标签与说明。
 /// key 形状为 `setup.opt.<轴>.<取值>[.hint]`。
-fn setup_option_strings(dict: &mut TranslationDict) {
+fn setup_option_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("setup.opt.discoverability.public", "公开");
     dict.set(
         "setup.opt.discoverability.public.hint",
@@ -3698,7 +3689,7 @@ fn setup_option_strings(dict: &mut TranslationDict) {
 }
 
 /// `views::setup::helpers` 产生的跨轴策略告警。
-fn setup_policy_hint_strings(dict: &mut TranslationDict) {
+fn setup_policy_hint_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("setup.policy_hint.secret_conflict", "组合无效");
     dict.set(
         "setup.policy_hint.secret_conflict.body",
@@ -3716,7 +3707,7 @@ fn setup_policy_hint_strings(dict: &mut TranslationDict) {
 }
 
 /// `ak.space.create` 表单与空间生命周期操作。
-fn setup_space_strings(dict: &mut TranslationDict) {
+fn setup_space_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("setup.space.new_space", "新建空间");
     dict.set("setup.space.parent.root", "（根层级——无父级）");
     dict.set("setup.space.not_created", "尚未创建");
@@ -3808,7 +3799,7 @@ fn setup_space_strings(dict: &mut TranslationDict) {
 }
 
 /// 设置入口总览。
-fn setup_overview_strings(dict: &mut TranslationDict) {
+fn setup_overview_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("setup.overview.surfaces", "设置入口");
     dict.set("setup.overview.surfaces.hint", "单一职责的入口");
     dict.set("setup.overview.realm.hint", "安全边界引导");
@@ -3838,7 +3829,7 @@ fn setup_overview_strings(dict: &mut TranslationDict) {
 }
 
 /// `app::feature_gate` 解析的面包屑 / 上下文栏标签。
-fn route_label_strings(dict: &mut TranslationDict) {
+fn route_label_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("route.dashboard", "主页");
     dict.set("route.login", "登录");
     dict.set("route.register", "创建身份");
@@ -3890,7 +3881,7 @@ fn route_label_strings(dict: &mut TranslationDict) {
 /// pages migrated off hardcoded literals. Keep both locales in this
 /// same list shape: every key gets an en value here and a zh value in
 /// `zh.rs`'s `prompt_copy_strings`, and the parity test enforces it.
-fn prompt_copy_strings(dict: &mut TranslationDict) {
+fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("did_health.label.degraded", "受限");
     dict.set("did_health.label.metadata", "元数据");
     dict.set("did_health.label.outage", "离线");
@@ -4412,8 +4403,6 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
     dict.set("kanban.ui.people_time", "负责人和时间");
     dict.set("kanban.ui.status_labels", "标签");
     dict.set("kanban.ui.access_technical", "访问与技术信息");
-    dict.set("kanban.ui.edit_schedule", "编辑日程");
-    dict.set("kanban.ui.add_schedule", "添加日程");
     dict.set("search.time_unknown", "时间未提供");
     dict.set("search.empty_body", "正文为空");
     dict.set("search.metadata_only", "仅有元数据，当前没有可显示的正文");

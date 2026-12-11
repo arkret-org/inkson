@@ -49,7 +49,7 @@ use crate::sync_parse::{
 use crate::transport::TransportClient;
 
 /// Connection-status label surfaced to the app shell's status signal.
-/// A pure sync-layer concept (no Dioxus state, no rendering); the app views
+/// A pure sync-layer concept (no UI state, no rendering); the app views
 /// consume it via the `crate::views::ConnectionState` re-export.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConnectionState {

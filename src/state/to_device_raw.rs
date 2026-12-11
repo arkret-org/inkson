@@ -925,8 +925,8 @@ impl LocalStateStore {
             return true;
         }
 
-        // A fast submit response can arrive before Dioxus runs the projector
-        // effect that drains `pending_projection_commands`. Reconcile the
+        // A fast submit response can arrive before the projector effect runs
+        // to drain `pending_projection_commands`. Reconcile the
         // receipt into that queued record as well; otherwise the later
         // projection writes the stale `queued` payload and the card spins
         // forever even though the server already accepted it.

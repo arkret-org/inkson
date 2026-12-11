@@ -1,6 +1,6 @@
 //! Headless Calendar authoring used by the UI and joint conformance tests.
 //!
-//! Keeping this entry point outside the Dioxus view tree ensures that the
+//! Keeping this entry point outside the Glory view tree ensures that the
 //! product and the live Inkson + Coland row exercise exactly the same RSVP
 //! authoring path.
 

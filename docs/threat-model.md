@@ -46,11 +46,14 @@ Controls:
 - Keep iOS/Android artifacts out of the local milestone until host secure-store
   bridges are owned by a platform shell.
 
-Open phase-3 items:
+Current posture and open scope gates:
 
-- IndexedDB key-store hardening is tracked in `_inkson_todos.md` §20.
+- IndexedDB key wrapping uses a non-extractable `SubtleCrypto.deriveKey`
+  AES-GCM key (`src/secure_key_store/indexed_db.rs`); same-origin script
+  execution remains inside the browser trust boundary.
 - Android Keystore and iOS Keychain package work is out of the desktop/web
-  local milestone and remains behind the mobile scope gate in §5-§8.
+  local milestone and remains behind the `mobile-android` / `mobile-ios`
+  `HostSecretBridge` feature gate (`src/secure_key_store/host_bridge.rs`).
 
 ## Push privacy risks
 
@@ -98,10 +101,15 @@ Controls:
 - Web builds run the live OpenMLS snapshot/decrypt path through WebAssembly,
   but browser storage remains weaker than native OS keychain storage.
 
-Open phase-3 items:
+Current status and remaining tracked items:
 
-- Partial bootstrap behavior is tracked in §13.
-- OIDC callback and passkey completion is tracked in §18.
+- OIDC callback handling is wired via `Route::AuthCallback` (`src/views/login.rs`),
+  with password and passkey verification owned by `coauth`.
+- Encrypted history recovery (`1156`) and MLS admission claim attestation /
+  cross-station Welcome delivery (`0927`) are tracked in `arkret-work`
+  (`tasks/impl-active/2026-11-08-1156-recoverable-content-production.md` and
+  `tasks/impl-active/2026-11-30-0927-mls-admission-claim-attestation.md`);
+  remaining client capability gaps are tracked in `CAPABILITY-MIGRATION.md`.
 
 ## Content recovery and local MLS checkpoints
 
@@ -132,8 +140,9 @@ received. Future isolation requires removing old endpoints from the affected
 MLS groups and using new roots and fresh encryption keys for every new backup
 block and recipient branch. Copying the old account secret must not unlock
 those new blocks. The full Native mnemonic recovery, External Commit and
-old-device/new-backup exclusion path remains an open implementation and live
-acceptance item; local root or identity-unit tests do not establish it.
+old-device/new-backup exclusion path remains an active implementation and live
+acceptance item in `arkret-work` (`1156` / `0927`); local root or
+identity-unit tests do not establish it.
 
 Recovery words and the derived recovery-proof/backup private keys remain cold
 material and do not enter ordinary persisted device state. The local clients

@@ -24,7 +24,7 @@ pub(super) type HostStoreFuture<'a, T> =
 /// that's only valid on the current Java thread, and iOS Keychain
 /// access against `kSecClassGenericPassword` needs Objective-C
 /// runtime + an app-level entitlement. Both of those are owned by
-/// the host runtime (Dioxus mobile + the platform-native shell that
+/// the host runtime (mobile Glory shell + the platform-native shell that
 /// embeds it).
 ///
 /// We solve this by inverting the relationship: instead of inkson
@@ -137,7 +137,7 @@ static HOST_SECRET_BRIDGE: std::sync::OnceLock<Arc<dyn HostSecretBridge>> =
 /// first call wins; subsequent calls are no-ops and return `false`.
 /// Hosts MUST call this **before** any secure-store consumer runs
 /// (typically in the platform glue's `init()` hook before mounting
-/// the Dioxus app).
+/// the Glory app).
 ///
 /// Returns `true` on first install, `false` if a bridge was already
 /// registered. The "first-write-wins" semantics match how the

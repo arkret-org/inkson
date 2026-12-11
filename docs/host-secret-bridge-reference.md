@@ -2,12 +2,12 @@
 
 Sprint Q1 第二十二增量 (H1) inverted the mobile FFI relationship:
 inkson exposes a [`HostSecretBridge`][bridge] trait, and the host
-runtime (Android shell + iOS shell that embed the Dioxus app)
+runtime (Android shell + iOS shell that embed the Inkson Glory app)
 implements that trait + registers it via
 [`install_host_secret_bridge`][install] at startup.
 
 Sprint Q1 第二十四增量 (H1-mobile-host) ships **reference
-implementations** for the host side that drop into a Dioxus mobile
+implementations** for the host side that drop into a mobile host shell
 project. The inkson / arkret-rust-sdk / coland workspaces do NOT
 link the JNI / Objective-C code — they can't, because the mobile
 toolchain isn't wired into the regular `cargo build`. The host
@@ -337,8 +337,8 @@ Both platforms follow the same shape:
      register_android_keystore_bridge(vm);   // Android
      // or
      register_ios_keychain_bridge();          // iOS
-3. host mounts the Dioxus app
-4. Dioxus app calls `default_secure_key_store("inkson")`
+3. host mounts the Glory app
+4. Glory app calls `default_secure_key_store("inkson")`
      → on Android/iOS path returns AndroidKeystoreSecureKeyStore /
        IosKeychainSecureKeyStore which delegate through the
        registered bridge

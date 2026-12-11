@@ -75,13 +75,15 @@ is fine for low-stakes testing or read-only browsing.
 
 **Symptom**: clicking **Finish** on `/onboarding` stays on step 4.
 
-**Cause**: the account has no accepted genesis recovery policy yet, or this
-device has not verified the accepted PCR bootstrap Seal evidence.
+**Cause**: the account has no accepted active recovery policy yet
+(`NoActiveRecoveryPolicy`), or this device has not verified the accepted
+principal control commit (`NoAcceptedPrincipalControlCommit`).
 
-**Fix**: complete the recovery-policy step and allow its covering Control Seal
-to materialize. The gate requires the first accepted Seal plus the genesis
-recovery policy; it does not require a separate DID-recovery backup envelope
-(that wire class does not exist in Arkret v1).
+**Fix**: complete the recovery-policy step and allow the covering principal
+control commit (`RealmCommit`) to be accepted. The gate requires the accepted
+principal control commit plus the active recovery policy; it does not require a
+separate DID-recovery backup envelope (that wire class does not exist in
+Arkret v1).
 
 ---
 
@@ -132,17 +134,18 @@ Drop or retry as appropriate.
 
 ---
 
-## Recovery vault won't decrypt
+## Recovery backup won't decrypt
 
-**Symptom**: **Settings → Recovery → Restore from vault** returns
-"Decryption failed".
+**Symptom**: restoring encrypted backups under **Settings → Recovery** or
+**Settings → MLS Recovery** returns "Decryption failed".
 
-**Cause**: wrong passphrase, or the vault blob was uploaded with a
-different KDF salt.
+**Cause**: wrong 24-word Recovery Key (or passphrase), or the backup was sealed
+against a different active series / key commitment.
 
-**Fix**: passphrase is case-sensitive. There is no second-chance — if
-the passphrase is truly lost, fall back to SSS / recovery key, or accept
-a fresh identity.
+**Fix**: check every word and word order of your 24-word Recovery Key (and
+passphrase case if applicable). If the recovery credential is truly lost,
+encrypted history from that series cannot be decrypted and a new device must
+establish a fresh identity.
 
 ---
 

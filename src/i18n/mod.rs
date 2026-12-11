@@ -88,6 +88,29 @@ impl TranslationDict {
     }
 }
 
+struct BuiltinTranslationDict(TranslationDict);
+
+impl BuiltinTranslationDict {
+    fn new(locale: UiLocale) -> Self {
+        Self(TranslationDict::new(locale))
+    }
+
+    #[track_caller]
+    fn set(&mut self, key: impl Into<String>, value: &str) {
+        use std::collections::hash_map::Entry;
+        match self.0.strings.entry(key.into()) {
+            Entry::Vacant(entry) => {
+                entry.insert(value.to_owned());
+            }
+            Entry::Occupied(entry) => panic!(
+                "duplicate built-in translation for locale={} key={:?}",
+                self.0.locale.code(),
+                entry.key()
+            ),
+        }
+    }
+}
+
 thread_local! {
     static APPLICATION_LOCALE: std::cell::Cell<Option<Cage<UiLocale>>> = const { std::cell::Cell::new(None) };
     static SCOPED_LOCALE: std::cell::Cell<Option<UiLocale>> = const { std::cell::Cell::new(None) };
@@ -127,7 +150,7 @@ pub fn with_test_locale<T>(locale: UiLocale, run: impl FnOnce() -> T) -> T {
     with_locale(locale, run)
 }
 
-/// Lookup a translated string without requiring a Dioxus runtime.
+/// Lookup a translated string without requiring a mounted UI runtime.
 ///
 /// Phase D.2 #8: extends the fallback chain so a region variant like
 /// `ar-SA` walks `ar-SA → ar → en → key` even though the

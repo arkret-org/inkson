@@ -14,7 +14,7 @@ pub(super) fn plaintext_services_for_policy(service_id: &str) -> Vec<String> {
 ///
 /// Returns `(tone, heading_key, body_key)`. The two string fields are i18n
 /// keys, not display text — this is a pure helper with unit tests, so it
-/// stays out of the Dioxus runtime and the caller resolves the keys.
+/// stays out of the UI runtime and the caller resolves the keys.
 pub(super) fn policy_combination_hint(
     discoverability: &str,
     join_rule: &str,

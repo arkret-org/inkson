@@ -75,9 +75,9 @@ pub struct LocalMediaState {
 /// The platform-agnostic transport surface the call controller drives.
 ///
 /// Implementations are NOT `Send`/`Sync`: the wasm backend holds
-/// `RtcPeerConnection` JS handles that are single-threaded, and Dioxus
+/// `RtcPeerConnection` JS handles that are single-threaded, and the UI host
 /// drives everything on one task per platform. Callers keep the transport
-/// in a `Rc`/component-local signal, never across threads.
+/// in a `Rc`/component-local handle, never across threads.
 pub trait MediaTransport {
     /// Capture local microphone / camera per the joined session's
     /// `desired_media`. Returns the resulting capture state.

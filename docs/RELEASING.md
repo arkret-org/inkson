@@ -113,5 +113,6 @@ Before recording a local `v0.9.0` milestone in notes:
 - Confirm local release scripts do not push images or tags, submit notarization,
   or upload signing evidence to external services.
 - Confirm `dist/signing/` and `dist/web-image/` contain evidence JSON files.
-- Confirm unresolved items remain listed in `_inkson_todos.md`.
+- Confirm unresolved capability items remain recorded in `CAPABILITY-MIGRATION.md`
+  and the active cross-project tasks in `arkret-work`.
 - Commit with a subject beginning `inkson:`.

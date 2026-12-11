@@ -176,3 +176,10 @@ fn chinese_translation_is_complete() {
     let complete = translation_completeness(&en, &en);
     assert!(complete.is_complete());
 }
+#[test]
+#[should_panic(expected = "duplicate built-in translation for locale=en key=\"preview\"")]
+fn built_in_dictionary_rejects_duplicate_keys() {
+    let mut dict = super::BuiltinTranslationDict::new(super::UiLocale::En);
+    dict.set("preview", "Preview");
+    dict.set("preview", "Preview changes");
+}

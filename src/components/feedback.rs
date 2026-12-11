@@ -423,8 +423,8 @@ mod tests {
 
     use super::*;
 
-    // NOTE: no `tr()` in these tests — localization requires a Dioxus
-    // runtime. We only test queue semantics and typed conversions.
+    // NOTE: no `tr()` in these tests — localization requires an app locale
+    // scope. We only test queue semantics and typed conversions.
 
     // Queue semantics live in ONE test because TOAST_QUEUE is a shared
     // process-wide static and `cargo test` runs tests in parallel;

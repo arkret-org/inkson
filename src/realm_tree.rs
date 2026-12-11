@@ -1,8 +1,8 @@
 //! Pure realm-tree / projection / field-extraction helpers.
 //!
 //! R28-B extracted this cluster out of `crate::app` (which was a single
-//! 12k-line module). Everything here is UI-free: no Dioxus signals, no
-//! `rsx!`, no component dependencies — just `serde_json::Value` parsing
+//! 12k-line module). Everything here is UI-free: no Glory Cages, no
+//! widgets, no component dependencies — just `serde_json::Value` parsing
 //! and [`RealmTreeNode`] hierarchy math. Keeping it in its own module
 //! makes the projection/realm-tree logic unit-testable in isolation
 //! (see the `tests` submodule below).

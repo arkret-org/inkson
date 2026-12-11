@@ -63,15 +63,15 @@ impl CurrentSessionRefresh {
 }
 
 /// Boxed, single-threaded refresh future. `!Send` by design — it captures
-/// Dioxus signals and wasm `reqwest`.
+/// Glory Cages / UI handles and wasm `reqwest`.
 pub type LocalRefreshFuture = Pin<Box<dyn Future<Output = CurrentSessionRefresh>>>;
 
 /// Registered refresher: produces a fresh refresh future each time it is
 /// invoked (so a later rollover can refresh again).
 type RefreshFn = Rc<dyn Fn() -> LocalRefreshFuture>;
 
-/// Registered soft-logout hook. The app root owns the actual Dioxus
-/// signals, so lower layers call this when they receive a terminal
+/// Registered soft-logout hook. The app root owns the live Glory state
+/// handles, so lower layers call this when they receive a terminal
 /// session-grant denial and need live pollers to stop using the old
 /// credential.
 type InvalidateFn = Rc<RefCell<dyn FnMut(String)>>;

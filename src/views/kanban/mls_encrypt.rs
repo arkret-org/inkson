@@ -737,7 +737,7 @@ pub(super) async fn dispatch_card_detail_update(
         .0
         .revise(|notice| *notice = BoardNotice::Operation(operation_id.clone()));
     // X11.2 — first-write trigger. Read the context-provided
-    // `needs_mls_backup` signal HERE (inside the Dioxus scope), so the
+    // `needs_mls_backup` handle HERE (inside the Glory scope), so the
     // encrypted-write success arm can flip the backup prompt on directly,
     // bypassing the fragile boot detection effect. Best-effort: `None` when
     // no provider is mounted (unit tests / non-app callers).

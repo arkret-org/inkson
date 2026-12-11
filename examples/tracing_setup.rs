@@ -14,8 +14,7 @@
 //!
 //! The browser sketch is comment-only; the actual hook lives in
 //! `src/main.rs::init_tracing`, compiled for `target_arch = "wasm32"`
-//! (inkson has no `web` feature of its own — `web` is a feature of the
-//! `dioxus` dependency).
+//! (enabled through the `web` Cargo feature).
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {
@@ -53,7 +52,7 @@ fn main() {
 
 #[cfg(target_arch = "wasm32")]
 fn main() {
-    // Browser-side sketch. The Dioxus web binary should:
+    // Browser-side sketch. The Glory web binary should:
     //
     //   1. Install a panic hook routing to `console.error`:
     //

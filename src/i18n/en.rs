@@ -3,11 +3,11 @@
 //! locale; helpers live alongside it so all `dict.set` calls stay in one
 //! module.
 
-use super::{TranslationDict, UiLocale};
+use super::{BuiltinTranslationDict, TranslationDict, UiLocale};
 
 /// Build the default English translation dictionary.
 pub fn english_translations() -> TranslationDict {
-    let mut dict = TranslationDict::new(UiLocale::En);
+    let mut dict = BuiltinTranslationDict::new(UiLocale::En);
     dict.set("attention.full_chat", "Back to full conversation");
     dict.set("attention.inviter", "Invited by");
     dict.set("attention.invites", "Pending invitations");
@@ -98,28 +98,19 @@ pub fn english_translations() -> TranslationDict {
     dict.set("search.source_commit", "Covering commit");
     dict.set("consent.resume_original", "Resume original pending sends");
     dict.set(
-        "consent.replace_success",
-        "Complete permissions replacement committed",
-    );
-    dict.set(
         "consent.replace_failed",
         "Permissions replacement is incomplete: {error}",
     );
 
-    dict.set("consent.edit_intro", "Read the complete permissions for a peer, review the entire change, then confirm. Other permissions and retained details are preserved.");
     dict.set("consent.edit_peer", "Edit permissions");
     dict.set(
         "consent.empty_set",
         "No permissions; a saved revision remains.",
     );
-    dict.set("consent.read_complete", "Read complete current permissions");
-    dict.set("consent.before", "Complete current state");
-    dict.set("consent.after", "Complete replacement to confirm");
     dict.set("consent.not_before", "Valid from (RFC 3339, optional)");
     dict.set("consent.expires_at", "Expires at (RFC 3339, optional)");
     dict.set("consent.reason", "Reason (optional)");
     dict.set("consent.retained_fields", "Existing constraints and evidence are retained. Unknown constraints do not grant permission.");
-    dict.set("consent.preview", "Review complete change");
     dict.set("consent.confirm", "Confirm and submit replacement");
 
     for (state, label, description) in [
@@ -3251,14 +3242,14 @@ pub fn english_translations() -> TranslationDict {
     );
     dict.set("onboarding.material.identity", "Identity recovery material: continues recovery of the same identity under the account’s current policy and eligibility checks.");
     dict.set("onboarding.material.history", "Content keys: read encrypted content in its original conversation scope. Identity recovery does not automatically supply historical keys or new access.");
-    dict
+    dict.0
 }
 
 /// English strings for the unified feedback surface
 /// (`components::feedback` — toast host + app banner). zh follows in
 /// `add_feedback_keys_zh`; other locales fall back through the
 /// `xx → en → key` chain.
-fn add_feedback_keys(dict: &mut TranslationDict) {
+fn add_feedback_keys(dict: &mut BuiltinTranslationDict) {
     dict.set(
         "feedback.policy_denied",
         "This action isn't allowed by the server's policy.",
@@ -3383,7 +3374,7 @@ fn add_feedback_keys(dict: &mut TranslationDict) {
 /// rows, contacts list), the invite-receive policy settings card, and the
 /// realm-admin "invite from contacts" block. zh follows in
 /// [`add_contacts_keys_zh`].
-fn add_contacts_keys(dict: &mut TranslationDict) {
+fn add_contacts_keys(dict: &mut BuiltinTranslationDict) {
     dict.set(
         "contacts.dm.rejoin_pending",
         "Rejoining the direct chat was accepted. Waiting for the encrypted session to be ready.",
@@ -3844,7 +3835,7 @@ fn add_contacts_keys(dict: &mut TranslationDict) {
 /// R3 spec sync (b47ff6ec) — English toast / inline-error strings for
 /// the new error codes. Sub-grouped into agent FSM, media binding,
 /// handle wire-level enforce, and recovery proof.
-fn add_r3_error_keys(dict: &mut TranslationDict) {
+fn add_r3_error_keys(dict: &mut BuiltinTranslationDict) {
     // Agent FSM + pairing.
     dict.set(
         "error.agent.pairing_request_expired",
@@ -3957,7 +3948,7 @@ fn add_r3_error_keys(dict: &mut TranslationDict) {
 /// server-failure classes that have no dedicated `error.*` key; every
 /// string follows the error formula (what happened + what it means + one
 /// next action) and carries no protocol identifiers.
-fn add_generic_error_keys(dict: &mut TranslationDict) {
+fn add_generic_error_keys(dict: &mut BuiltinTranslationDict) {
     dict.set(
         "error.precondition_not_met",
         "The server refused this operation because a required condition is not met. Check the related settings, then try again.",
@@ -4028,7 +4019,7 @@ fn add_generic_error_keys(dict: &mut TranslationDict) {
 /// and the surface-map overview. Split out of [`english_translations`] only
 /// to keep that function readable — the keys share the flat `setup.*`
 /// namespace like every other dictionary section.
-fn setup_strings(dict: &mut TranslationDict) {
+fn setup_strings(dict: &mut BuiltinTranslationDict) {
     // Realm wizard shell.
     dict.set("setup.new_realm", "New Realm");
     dict.set("setup.create_steps", "Create steps");
@@ -4236,7 +4227,7 @@ fn setup_strings(dict: &mut TranslationDict) {
 
 /// Labels + hints for the create-form option tables in
 /// `views::setup::data`. Key shape is `setup.opt.<axis>.<value>[.hint]`.
-fn setup_option_strings(dict: &mut TranslationDict) {
+fn setup_option_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("setup.opt.discoverability.public", "Public");
     dict.set(
         "setup.opt.discoverability.public.hint",
@@ -4395,7 +4386,7 @@ fn setup_option_strings(dict: &mut TranslationDict) {
 }
 
 /// Cross-axis policy warnings emitted by `views::setup::helpers`.
-fn setup_policy_hint_strings(dict: &mut TranslationDict) {
+fn setup_policy_hint_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("setup.policy_hint.secret_conflict", "Combination invalid");
     dict.set(
         "setup.policy_hint.secret_conflict.body",
@@ -4416,7 +4407,7 @@ fn setup_policy_hint_strings(dict: &mut TranslationDict) {
 }
 
 /// `ak.space.create` form + Space lifecycle actions.
-fn setup_space_strings(dict: &mut TranslationDict) {
+fn setup_space_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("setup.space.new_space", "New Space");
     dict.set("setup.space.parent.root", "(root — no parent)");
     dict.set("setup.space.not_created", "not created yet");
@@ -4526,7 +4517,7 @@ fn setup_space_strings(dict: &mut TranslationDict) {
 }
 
 /// Setup surface map (the overview section).
-fn setup_overview_strings(dict: &mut TranslationDict) {
+fn setup_overview_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("setup.overview.surfaces", "Setup Surfaces");
     dict.set("setup.overview.surfaces.hint", "single-purpose entrypoints");
     dict.set("setup.overview.realm.hint", "security-boundary bootstrap");
@@ -4571,7 +4562,7 @@ fn setup_overview_strings(dict: &mut TranslationDict) {
 }
 
 /// Breadcrumb / context-bar labels resolved by `app::feature_gate`.
-fn route_label_strings(dict: &mut TranslationDict) {
+fn route_label_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("route.dashboard", "Home");
     dict.set("route.login", "Login");
     dict.set("route.register", "Create identity");
@@ -4623,7 +4614,7 @@ fn route_label_strings(dict: &mut TranslationDict) {
 /// pages migrated off hardcoded literals. Keep both locales in this
 /// same list shape: every key gets an en value here and a zh value in
 /// `zh.rs`'s `prompt_copy_strings`, and the parity test enforces it.
-fn prompt_copy_strings(dict: &mut TranslationDict) {
+fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("did_health.label.degraded", "Limited");
     dict.set("did_health.label.metadata", "Metadata");
     dict.set("did_health.label.outage", "Offline");
@@ -5219,8 +5210,6 @@ fn prompt_copy_strings(dict: &mut TranslationDict) {
         "kanban.ui.access_technical",
         "Access and technical information",
     );
-    dict.set("kanban.ui.edit_schedule", "Edit schedule");
-    dict.set("kanban.ui.add_schedule", "Add schedule");
     dict.set("search.time_unknown", "Time not provided");
     dict.set("search.empty_body", "Empty body");
     dict.set(

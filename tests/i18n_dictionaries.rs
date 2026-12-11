@@ -1,9 +1,9 @@
-//! Dictionary parity for the locales the product UI actually exposes.
+//! Dictionary parity and declaration uniqueness for the locales the product UI actually exposes.
 //!
 //! `translate_chain` falls back `zh → en → key`, so a missing Chinese key
 //! degrades to English rather than crashing — which is exactly why gaps go
-//! unnoticed and a page ends up half-translated. These tests make any gap a
-//! build failure: en and zh must carry exactly the same key set.
+//! unnoticed and a page ends up half-translated. Likewise, loading each built-in dictionary
+//! checks that every translation key is registered only once.
 
 use std::collections::BTreeSet;
 

@@ -127,7 +127,7 @@ impl StateStoreHandle {
     /// `stage` borrows the store to plan the change and hand back everything the
     /// durable step needs; `durable` runs with the borrow released and returns
     /// the plan; `commit` re-borrows to publish it. The borrow is a host lock —
-    /// a Dioxus `SyncSignal` guard on native, a single-threaded cell in wasm —
+    /// `SharedStateStore`'s internal lock on native, a single-threaded cell in wasm —
     /// so an async closure over `&mut LocalStateStore` would block the very
     /// executor that has to drive the awaited work. Two short borrows around the
     /// await is the only shape that is correct on both hosts, and it is also the

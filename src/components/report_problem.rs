@@ -19,7 +19,7 @@ impl CrashTelemetryPrefs {
     /// Load the boot-time opt-in preference from the environment.
     ///
     /// The persisted preference lives in `LocalStateStore` and isn't
-    /// readable until the Dioxus app tree mounts. For the
+    /// readable until the Glory app tree mounts. For the
     /// `sentry_init` boot call we accept a single env-var override
     /// (`INKSON_CRASH_TELEMETRY_OPT_IN=1`) so deploys / CI can opt
     /// the entire process in without waiting for the persisted

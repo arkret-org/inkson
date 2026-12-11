@@ -57,7 +57,7 @@ Realm's **current governance Station**, which answers with an authority-signed
 
 | Capability | Implementation | Behavior tests |
 | --- | --- | --- |
-| Desktop, web and mobile shells, routing, navigation, i18n | `src/app/`, `src/routes.rs`, `src/views/mod.rs`, `src/i18n/{en,zh}.rs` | `src/app/shell_model/tests.rs`, `src/i18n/tests.rs`, `tests/i18n_dictionaries.rs`, `tests/ui_text_gate.rs`, `tests/e2e/viewport.spec.ts` |
+| Desktop and web Glory/Sapid shells, mobile host-bridge stubs, routing, navigation, i18n | `src/presentation/`, `src/app/`, `src/routes.rs`, `src/views/mod.rs`, `src/i18n/{en,zh}.rs` | `src/app/shell_model/tests.rs`, `src/i18n/tests.rs`, `tests/i18n_dictionaries.rs`, `tests/ui_text_gate.rs`, `tests/e2e/viewport.spec.ts` |
 | Login, session refresh, DPoP, onboarding, device pairing, account handoff | `src/views/login/`, `src/identity/account_auth/`, `src/identity/session_refresh.rs`, `src/views/onboarding/`, `garth::session`, `garth::account_handoff` | `src/views/login/tests.rs`, `src/views/onboarding/tests.rs`, `tests/dev_token_guard.rs`, `tests/e2e/inkson.strands.auth-session.spec.ts` |
 | SecureKeyStore backends, IndexedDB / native persistence | `src/secure_key_store/`, `src/state/`, `src/browser_storage.rs` | `src/secure_key_store/tests.rs`, `tests/wasm_indexed_db_capacity.rs`, `tests/wasm_current_index.rs` |
 | Durable outbound queue (offline send, retry, cancel) | `src/outbound_store.rs` (`InksonOutboundStore`: native atomic file replace + wasm IndexedDB secure tier) driving `garth::OutboundEngine` | `src/outbound_store.rs` inline tests (secure-store round trip, >5 MB queue, refused write reported, native atomic file replace, IndexedDB-only key classification, lane separation) |
@@ -74,25 +74,27 @@ Realm's **current governance Station**, which answers with an authority-signed
 | Account / device recovery, key backup | `src/recovery_flow.rs`, `src/key_backup/`, `src/mls/account_recovery/`, `garth::security_transaction` | `src/views/recovery/tests.rs`, `src/key_backup/tests.rs` |
 | Signal / WebSocket receive, observable sync state | `src/signal.rs`, `src/signal_receive_engine.rs`, `src/sync_engine.rs`, `src/transport/`, `garth::run`, `garth::replica` | `tests/server_contract.rs`, `src/state/tests/sync_states.rs` |
 
-## Blocked by an SDK gap
+## Historical SDK gaps (reviewed 2026-12-11)
 
-These are spec-normative surfaces the SDK no longer exposes. Per the migration
-rule that protocol types may only be defined in `arkret-rust-sdk`, the inkson
-call sites are left failing rather than re-declared locally.
+This section originally tracked SDK surfaces that failed to compile during the
+2026-09-17 Authority-Commit migration. Every row below has been re-verified
+against the current `arkret/spec/v1/` artifacts, `arkret-rust-sdk` exports, and
+`inkson` product entry points (together with active cross-repo tasks `1156`,
+`0927`, `2000`, and `2128` in `arkret-work/tasks/impl-active/`):
 
-| Missing SDK surface | Spec source | Blocked inkson capability |
-| --- | --- | --- |
-| `DeviceRevokePayload` + revocation reason; `event_spec::DeviceRevoke` has no payload binding although `EventKind::DeviceRevoke` is registered | `event-payload.schema.json#/$defs/device_revoke_payload` | device revoke |
-| `ak.realm.authority.reset` Event kind and its authoring helper, plus a `CurrentSelector` for the authority-root current state the payload's `expected_state_digest` has to CAS against (`RealmAuthorityResetPayload` exists but nothing can author it, and `CurrentSelector` is closed to profile / policy / member / strand / reactions / MLS group) | `spec/v1/zh/authz/capabilities.md` §148 (reset computes `authority_generation = checked_add(prestate, 1)` under an `expected_state_digest` CAS), §661 (`realm_root` refs fail a whole generation only on reset); `conformance-profiles.json` `stable_phase.allowed_root_control_actions` | Realm admin ownership card: current owner, controller epoch, owner transfer and "revoke all Realm-wide permissions" |
-| `MimiSubmitMessage{RequestBody,Outcome}`, `MimiIdentifierQueryResponseBody`, `MimiProxyDownloadResponseBody` | `mimi-operations.schema.json`; operations registered in `operation-registry.json` | MIMI interop send / identifier query / proxy download |
-| `PolicySetStatePayload` | `event-payload.schema.json#/$defs/policy_set_state_payload` | Realm policy set-state |
-| `RecoveryPolicyPublishRequestBody` | `recovery-policy.schema.json#/$defs/recovery_policy_publish_request_body` | recovery policy publish |
-| `SidecarMlsBinding` (7 sites, `src/sidecar.rs`) | `sidecar-operations.schema.json` | Agent Sidecar MLS binding |
-| `MAX_PEER_RESOLVE_RESPONSE_BYTES` (3 sites, `src/transport/`) | `events-resolve` peer response ceiling | peer resolve response bound |
-| `CommandResponseBody` / `command_unit_outcome` / `server_command_unit_outcome` (6 sites) | `command-unit.schema.json` | command unit result handling |
-| `BackupSeriesErase{Outcome,RequestBody}` (3 sites, `src/key_backup/`) | `key-backup.schema.json` | backup series erase |
-| `DeviceReanchorPayload` (1 site, `src/fresh_device_recovery.rs`) | `event-payload.schema.json#/$defs/device_reanchor_payload`; `ak.device.reanchor` is the one action a recovery publication authority context may allow | fresh-device recovery re-anchor |
-| `RecoveryPreparedPlan`, `UnsignedClientStepAttestation`, `RecoveryBackupClassUnlocked`, `build_recovery_unlock_proof`, `signed_event_digest_claim`, `build_self_principal_pcr_genesis_unit`, `agent_inception_notary`, `CORE_REDUCER_PROFILE` | recovery / security-transaction and principal-genesis schemas | fresh-device recovery, PCR genesis, agent inception |
+| Historical missing SDK surface | Spec source | Current status (2026-12-11) | Current SDK / Inkson evidence & named task |
+| --- | --- | --- | --- |
+| `DeviceRevokePayload` + revocation reason (`device revoke`) | `event-payload.schema.json#/$defs/device_revoke_payload` | **Wired** | `arkret_sdk::{DeviceRevokePayload, DeviceRevocationReason, event_spec::DeviceRevoke}` exported; wired via `src/operation/ak_ops/device_mls.rs::device_revoke` and `src/mls/account_recovery/rotation_transaction.rs::execute_device_revoke_security_rotation` from `src/views/settings/devices.rs`. |
+| `ak.realm.authority.reset` Event kind + `RealmAuthorityRoot` `CurrentSelector` (`Realm admin ownership card`) | `spec/v1/zh/authz/capabilities.md` (`ak.realm.authority.reset`, `RealmAuthorityRootValue`) | **SDK/Selector Wired; UI Flow Still Gated** | `arkret_wire::CurrentSelector::RealmAuthorityRoot`, `RealmAuthorityRootValue`, `arkret_sdk::RealmAuthorityResetPayload`, and `event_spec::RealmAuthorityReset` are exported; `src/event_builders.rs::build_realm_authority_reset_control_intent` and `src/transport/realm_write.rs::reset_realm_authority` compile and `src/views/realm_admin/admin_panel/model.rs` reads `RealmAuthorityRoot`. However, `Ownership` card buttons (`owner-transfer-button`, `authority-reset-button`) in `src/views/realm_admin/admin_panel.rs` remain gated/no-op behind `governance_authoring_gate()` until the full authoring and acceptance proof UI is wired. |
+| `MimiSubmitMessage{RequestBody,Outcome}`, `MimiIdentifierQueryResponseBody`, `MimiProxyDownloadResponseBody` (`MIMI interop`) | `mimi-operations.schema.json` / `arkret-service-api.openapi.yaml` | **SDK Wired; Partial Product UI** | `arkret_sdk::{MimiSubmitMessageRequestBody, MimiSubmitMessageResponseBody, MimiIdentifierQueryResponseBody, MimiProxyDownloadResponseBody}` and `http_client` methods (`mimi_identifier_query`, `mimi_proxy_download`, `mimi_submit_message`) are exported. `src/views/settings/mod.rs` (`.mimi-interop-panel`) and `src/views/settings/controller.rs` wire `query_mimi_identifiers` and `proxy_download_mimi_asset`; `mimi_submit_message` has no product UI call site yet. |
+| `PolicySetStatePayload` (`Realm policy set-state`) | `event-payload.schema.json#/$defs/policy_set_state_payload` | **Wired** | `arkret_sdk::{PolicySetStatePayload, event_spec::PolicySetState}` exported; wired in `src/recovery_flow.rs` and `src/views/realm_admin/admin_panel/agent_policy.rs`. |
+| `RecoveryPolicyPublishRequestBody` (`recovery policy publish`) | `recovery-policy.schema.json` | **Retired & Replaced (Wired)** | `RecoveryPolicyPublishRequestBody` was retired; recovery policy publication now submits an `ak.policy.set` Event with `RecoveryPolicyApprovalRequestBody` via `src/transport/key_backup.rs::put_recovery_policy` (`http.issue_recovery_policy_approval` + `http.submit_recovery_policy`). |
+| `SidecarMlsBinding` (`Agent Sidecar MLS binding`) | `sidecar-operations.schema.json` | **Replaced & Wired** | Replaced in product code by `arkret_sdk::{AgentSidecarMlsContext, AgentSidecarAccessReadiness, PendingSidecarAccessReconciliation}`, wired in `src/sidecar.rs::HostedSidecarState` and `src/views/chat/` (`SidecarMlsBinding` in `arkret-models-crypto` is unused by `inkson`). |
+| `MAX_PEER_RESOLVE_RESPONSE_BYTES` (`peer resolve response bound`) | `events-resolve` ceiling | **Retired** | Removed from `arkret/spec/v1/`, `arkret-rust-sdk`, and `inkson`; bounded resolution uses `MAX_EVENT_RESOLVE`, `PeerStreamScanResponseBody`, and SDK HTTP bounds. |
+| `CommandResponseBody` / `command_unit_outcome` / `server_command_unit_outcome` | retired `command-unit.schema.json` | **Retired & Replaced** | `command-unit.schema.json` no longer exists in `arkret/spec/v1/artifacts/schemas/`; operations use domain-specific response DTOs (`AuthoritySubmitResponseBody`, `ConsentPrivateCommandResponseBody`, `PeerKeyPackagesClaimCommandResponseBody`, `SecurityTransaction`). |
+| `BackupSeriesErase{Outcome,RequestBody}` (`backup series erase`) | `keys-operations.schema.json` (`keys_backups_delete_*`, `backup_series_erase_confirmation`) | **Replaced & Wired** | Replaced by `http_client::KeyBackupClient::{issue_key_backup_delete_challenge, delete_key_backup}` and `arkret_models_crypto::BackupSeriesEraseConfirmation`; wired through `src/mls/account_recovery/rotation_transaction.rs::execute_device_revoke_security_rotation`. |
+| `DeviceReanchorPayload` (`fresh-device recovery re-anchor`) | `event-payload.schema.json#/$defs/device_reanchor_payload` | **Wired (Acceptance Tracked in `1156`)** | `arkret_sdk::{DeviceReanchorPayload, event_spec::DeviceReanchor}` exported and wired in `src/mls/account_recovery/recovery_transaction.rs::exact_device_reanchor_payload` (`execute_pcr_policy_recovery`). End-to-end 24-word encrypted content recovery and cross-station old-device exclusion acceptance remain tracked in `arkret-work/tasks/impl-active/2026-11-08-1156-recoverable-content-production.md` (`1156`). |
+| `RecoveryPreparedPlan`, `UnsignedClientStepAttestation`, `RecoveryBackupClassUnlocked`, `build_recovery_unlock_proof`, `signed_event_digest_claim`, `build_self_principal_pcr_genesis_unit`, `agent_inception_notary`, `CORE_REDUCER_PROFILE` | `recovery-session.schema.json`, `security-transaction.schema.json`, `agent-operations.schema.json` | **Retired/Replaced & Wired (Tracked in `1156` / `0927` / `2000`)** | Old prototype symbols are retired. Replaced by: `arkret_bootstrap::build_pcr_genesis_unit` (`src/identity/principal_genesis.rs`), `arkret_models_crypto::{RecoveryTransactionCreateRequestBody, RecoveryUnit, RecoveryBackupUnlocked, RecoveryProofSummary}` + `src/recovery_flow.rs::build_recovery_unlock_proof_from_words` (`src/mls/account_recovery/recovery_transaction.rs`), and `arkret_sdk::managed_actor_authoring::prepare_agent_inception` (`src/agent_identity.rs`). Remaining work: content history recovery (`1156`), MLS admission/rejoin claim attestation (`0927`), and `0940` direct pubkey Agent authorization UI selector + joint E2E (`2000`, `2026-12-07-2000-final-rulings-downstream-sync.md`). |
 
 `ProofSummary` was removed from this table: it was a misdiagnosis. The type
 exists as `arkret_models_crypto::RecoverySessionProofSummary` (the session's
@@ -158,36 +160,43 @@ reverted except the six this round newly unmasked. Any per-repo error count
 quoted for this migration should be assumed to be a lower bound until that
 repo's signatures all resolve.
 
-## Blocked on the current state family (spec section 4)
+## Historical state-family blockers (spec section 4, reviewed 2026-12-11)
 
-Not registered as SDK gaps: these wait on `state_writes[]` reaching the event
-kinds that would write the family, and on the `CurrentSelector` /
-`ResolvedCellState` projection shape being settled. Nothing here should be
-implemented locally first.
+Historical blockers from the 2026-09-17 migration snapshot, re-verified against
+the current SDK and `inkson` codebase:
 
-| Inkson call sites | Waits on |
-| --- | --- |
-| `src/state/current_index.rs` (71 errors; `CurrentState::{revision, target}` at :1605-:1606, `CleanupTask.target` at :1552, and the projector arity from :1570 onward) | whether a current state carries its own `CurrentRevision` and target, or is addressed only through `CurrentSelector`. The whole local current index is written against the former. |
-| `src/operation/tests.rs` :586, :927, :969, :988, :1042, :1060, :1081; `src/transport/tests/envelopes_payloads.rs` :123, :144, :159, :213, :443, :453, :463 | the `*_cell_writes` / `cell_write_projector` family (`pre_authoring_cell_writes`, `project_registered_cell_writes(_with_pre_state)`, `direct_registered_cell_writes`) — 6 of 147 event kinds have `state_writes[]` today |
-| `src/views/realm_admin/admin_panel*`, `src/transport/realm_write.rs:817` (`RealmAuthorityRootValue`, `REALM_AUTHORITY_RESET`, `build_realm_authority_reset_intent`) | the authority-root current state and a `CurrentSelector` for it; see the `ak.realm.authority.reset` row under "Blocked by an SDK gap" |
-| `src/sync_engine.rs` `run_circle_scope_rotate_pass`; `src/circle_mls.rs` `MembershipRemovalSnapshot.{request, local_mls_leaves}` | the `member_state` family, one of the 7 registered families with no writer. The pass's premise was "local membership projections are never negative authority for an MLS Remove"; the successor authority is the member roster current result. |
-| `src/calendar.rs:21`, `src/views/kanban/tests/calendar_event.rs:161` (`calendar_schedule_revision_winner(_at_source)`) | `strand` family — registered, no writer |
-| `src/identity/principal_genesis.rs` :153, :206 (`composite_subject`, `seed_test_governance_result`) | the governance result seeding shape |
-
-## Residue of removed protocol mechanisms, not yet excised
-
-These are call sites of concepts listed under "Removed with the protocol" that
-still exist in inkson. They are not gaps and not section-4 blocked: each needs
-its mechanism removed and its successor path wired, which is more than a
-rename, so none of it was done as part of a naming pass.
-
-| Residue | Inkson sites | Successor |
+| Historical Inkson call sites | Current status (2026-12-11) | Current evidence & named task |
 | --- | --- | --- |
-| Seal family (`Seal`, `SealId`, `SealPrepareRequestBody`, `RealmSealFrontierView`, `RecoverySession.accepted_seal_frontier`, `prepare_and_sign_pcr_successor`, `clear_prepared_pcr_successor`) | ~20 sites, mostly `src/mls/account_recovery/*`, `src/recovery_flow.rs` | `RealmCommit`; recovery completion is the two-consecutive-positions boundary already wired in `garth::validate_recovery_commit_boundary` |
-| governance / Seal / security frontier preflight (`refresh_realm_governance_frontier`, `seals_frontier_realm_{head,view}`, `seals_frontier_agent_head`, `frontier_request`, `fetch_and_cache_frontier`, `current_security_frontier_leaves`, `preview_security_frontier_with_added_keypackages`, `singleton_security_frontier_leaf`) | `src/event_submit.rs` consumers (15 sites), `src/views/realm_admin/members_panel/admission.rs` (33 errors) | `MlsCommitSubmission` + `src/mls/welcome_delivery.rs`; the admission flow's frontier preflight has no successor and should be deleted outright |
-| Agent Sidecar *exchange* vocabulary (`AgentSidecarExchangeId`, `SidecarExchange{Request,Agent,Control}Fact`, `fold_sidecar_exchange`, `evaluate_sidecar_exchange_cache`, `agent_sidecar_exchange_event_set_digest`, `MESSAGE_METADATA_SIDECAR_EXCHANGE_BINDING_KEY`) | `src/sidecar.rs` (102 errors), `src/views/agents/{bootstrap,admin/controller}.rs` | none — the vocabulary was removed with no successor |
-| RHRK history-secret family (`LocalAuthoritativeHistorySecret`, `PendingHistorySecrets`, `KeyBackupFrontierRef`, `derive_and_retain_realm_history_secret`, `KeyBackupKeybag::MlsHistory`, `HistorySecretRange`) | `src/key_backup/*`, `src/mls/account_recovery/backup_body.rs`, `src/key_backup/tests.rs:467` | none; the history exporter scheme was removed while the RFC 9420 RTC/Signal/reaction/blob labels were kept |
-| `EventInitialSubmission` / `EventsSubmitOutcome` / `AuthorizationLease` / Control Proposal Ack (`events_submit_rejected_for_reason`, `ensure_events_submit_accepted`, `acquire_for_{events,intent}`, `delayed_initial_submission`, `is_actor_seq_cas_conflict_error`, `ControlProposalAck::issue_with_signer`) | `src/transport/*`, `src/mls/account_recovery/recovery_transaction.rs:210-:230` | `EventCommitSubmission` / `AuthoritySubmitResponseBody`; `PublicationAuthorityContext.authority_commit_id` replaces `authority_set_ref.authority_set_digest` |
+| `src/state/current_index.rs` (`CurrentState::{revision, target}`, `CleanupTask.target`) | **Wired** | `arkret_wire::{CurrentSelector, CurrentState, CurrentRevision}` are wired across `src/state/current_index.rs` and `src/current_projection.rs`. |
+| `src/operation/tests.rs`, `src/transport/tests/envelopes_payloads.rs` (`*_cell_writes` / `cell_write_projector`) | **Retired** | Protocol-level Cells and cell-write projectors were removed with no successor; no call sites remain. |
+| `src/views/realm_admin/admin_panel*`, `src/transport/realm_write.rs` (`RealmAuthorityRootValue`, `REALM_AUTHORITY_RESET`, `build_realm_authority_reset_intent`) | **SDK/Builder Wired; Admin Ownership UI Gated** | `CurrentSelector::RealmAuthorityRoot` and `RealmAuthorityRootValue` are read by `src/current_projection.rs` and `src/views/realm_admin/admin_panel/model.rs`; `build_realm_authority_reset_control_intent` / `reset_realm_authority` compile; Ownership UI buttons remain gated behind `governance_authoring_gate()`. |
+| `src/sync_engine.rs` `run_circle_scope_rotate_pass`; `src/circle_mls.rs` `MembershipRemovalSnapshot` | **Replaced & Wired (Tracked in `0927`)** | `run_circle_scope_rotate_pass` and `src/circle_mls.rs` are retired. Replaced by `src/mls/membership_removal.rs::MembershipRemovalSnapshot` over verified local MLS leaf bindings and `MemberRoster` current state; MLS admission/rejoin claim attestation and cross-station Welcome delivery remain tracked in `0927`. |
+| `src/calendar.rs`, `src/views/kanban/tests/calendar_event.rs` (`calendar_schedule_revision_winner(_at_source)`) | **Wired** | `src/calendar.rs::build_calendar_rsvp_event` uses `arkret_sdk::CalendarScheduleProjection::from_winner` with `schedule_basis_event`; occurrence overrides and RSVP synced under `2128`. |
+| `src/identity/principal_genesis.rs` (`composite_subject`, `seed_test_governance_result`) | **Retired** | Both symbols removed from `src/identity/principal_genesis.rs`. |
+
+## Historical protocol residue (excised as of 2026-12-11)
+
+All five legacy mechanism families listed in the 2026-09-17 snapshot have been
+removed from `inkson/src/`:
+
+| Historical residue | Current status (2026-12-11) | Successor in current codebase |
+| --- | --- | --- |
+| Seal family (`Seal`, `SealId`, `SealPrepareRequestBody`, `RealmSealFrontierView`, `accepted_seal_frontier`, `prepare_and_sign_pcr_successor`, `clear_prepared_pcr_successor`) | **Excised** | `RealmCommit`; recovery boundary checked by `garth::validate_recovery_commit_boundary`. |
+| Governance / Seal / security frontier preflight (`refresh_realm_governance_frontier`, `seals_frontier_*`, `frontier_request`, `fetch_and_cache_frontier`, `current_security_frontier_leaves`, `preview_security_frontier_with_added_keypackages`, `singleton_security_frontier_leaf`) | **Excised** | `MlsCommitSubmission` + `src/mls/welcome_delivery.rs`; admission frontier preflight deleted. |
+| Legacy Agent Sidecar *exchange* vocabulary (`AgentSidecarExchangeId`, `SidecarExchange{Request,Agent,Control}Fact`, `fold_sidecar_exchange`, `evaluate_sidecar_exchange_cache`, `agent_sidecar_exchange_event_set_digest`, `MESSAGE_METADATA_SIDECAR_EXCHANGE_BINDING_KEY`) | **Excised** | Current `AgentSidecarExchangeControl` / `AgentSidecarExchangeProjection` / `AgentSidecarEventExchangeBinding` in `src/sidecar.rs` and `src/sidecar_fold.rs`. |
+| RHRK history-secret family (`LocalAuthoritativeHistorySecret`, `PendingHistorySecrets`, `KeyBackupFrontierRef`, `derive_and_retain_realm_history_secret`, `KeyBackupKeybag::MlsHistory`, `HistorySecretRange`) | **Excised** | Replaced by `1156` content-root & `ak.mls.history_grant` model (`src/mls/content_roots.rs`, `src/mls/account_recovery/`); SFrame RFC 9420 exporter retained under `src/media/` & `src/rtc_transport/`. |
+| `EventInitialSubmission` / `EventsSubmitOutcome` / `AuthorizationLease` / `ControlProposalAck` (`events_submit_rejected_for_reason`, `ensure_events_submit_accepted`, `acquire_for_{events,intent}`, `delayed_initial_submission`, `is_actor_seq_cas_conflict_error`) | **Excised** | `EventCommitSubmission` / `EventAdmissionSubmission` / `AuthoritySubmitResponseBody` (`src/event_submit.rs`, `src/transport/`). |
+
+## Active named tasks & remaining client boundaries (2026-12-11)
+
+Remaining un-signed-off protocol/product items for `inkson` are tracked by named
+cross-project tasks in `arkret-work/tasks/impl-active/`:
+
+- **`1156`** (`2026-11-08-1156-recoverable-content-production.md`): 24-word encrypted content history recovery, `ak.mls.history_grant` end-to-end attachment/partial-epoch reads, old-device exclusion, and incomplete-recovery status UI acceptance.
+- **`0927`** (`2026-11-30-0927-mls-admission-claim-attestation.md`): MLS post-join claim attestation, cross-station Welcome delivery & queue fault isolation, and full cross-repo gate sign-off.
+- **`2000`** (`2026-12-07-2000-final-rulings-downstream-sync.md`): `0940` owned-Agent direct public-key authorization frontend UI selector and joint E2E alignment (`inkson` backend/state/`event_submit` synced; frontend selector UI & joint E2E pending).
+- **`2128`** (`2026-12-06-2128-final-rulings-protocol-and-downstream.md`): Pin/encrypted poll/calendar instance/card draft synced in `inkson @ fd0c4bc7`; 6 pre-existing `inkson` closed-dispatch `Value` audit debts remain tracked in `arkret-rust-sdk`'s value audit (no new exemptions), and media/SFU `StopTrack` enforcement awaits backend control interface confirmation.
+- **Unwired UI controls in `inkson`**: Realm admin `Ownership` card (`owner-transfer-button`, `authority-reset-button`) gated behind `governance_authoring_gate()`; MIMI `mimi_submit_message` UI surface (`query_mimi_identifiers` and `proxy_download_mimi_asset` are wired in Settings).
 
 ## Removed with the protocol
 
