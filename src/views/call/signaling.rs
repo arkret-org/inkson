@@ -174,7 +174,7 @@ pub(super) async fn relay_local_signals(
 ///     answer back to the peer.
 ///   * `renegotiate` w/ answer — `transport.accept_answer(sdp)`.
 ///   * `candidate`            — `transport.add_remote_candidate(...)`.
-///   * `hangup` / `reject`    — end the call (`stage = Ended`).
+///   * hangup ends only the sender leg; a reject can close the pending call.
 ///   * `mute_state` / `media_state` / `speaking` — update the peer's roster tile.
 ///   * `moderation`           — apply; if this device is the kick/ban target, end the call.
 ///
@@ -278,7 +278,20 @@ pub(super) fn apply_inbox_items(
                     }
                 }
             }
-            arkret_sdk::CallSignalData::Hangup(data) | arkret_sdk::CallSignalData::Reject(data) => {
+            arkret_sdk::CallSignalData::Hangup(_) => {
+                // Call Signal is not accepted roster state. In particular, one sender
+                // exiting a focus migration must not close the shared SFU transport.
+                let mut roster = participants.get();
+                if let Some(sender) = roster.iter_mut().find(|peer| {
+                    peer.actor_id == item.sender_actor
+                        && peer.device_id.as_deref() == Some(item.sender_device.as_str())
+                }) {
+                    sender.speaking = false;
+                    sender.screen_sharing = false;
+                    participants.revise(|value| *value = roster);
+                }
+            }
+            arkret_sdk::CallSignalData::Reject(data) => {
                 if let Some(t) = transport.get() {
                     t.borrow_mut().close();
                 }
@@ -629,9 +642,6 @@ pub(super) fn end_call(
     if let Some(t) = transport.get().as_ref() {
         t.borrow_mut().close();
     }
-    let Ok(reason) = arkret_sdk::NonEmptyString::new("user_hangup") else {
-        return;
-    };
     emit_async(
         base,
         api_token,
@@ -639,7 +649,7 @@ pub(super) fn end_call(
         call_id,
         actor,
         device,
-        arkret_sdk::CallSignalData::Hangup(arkret_sdk::CallEndSignalData { reason }),
+        arkret_sdk::CallSignalData::Hangup(arkret_sdk::CallHangupSignalData { reason: None }),
         call_seq,
         state_store,
     );

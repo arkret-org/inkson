@@ -92,6 +92,27 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
     let group_input = scope.cage(chat_peers.unwrap_or_default().join("\n"));
     let want_video_signal = scope.cage(want_video);
     let media_plaintext_confirmed = scope.cage(false);
+    let confirmed_or_pending_leave = scope.cage(None::<arkret_sdk::RealmCommitId>);
+    let can_confirm_leave = {
+        let store = state_store.clone();
+        let device = device_id.clone();
+        let revision = context.state_revision;
+        scope.bond(move || {
+            let _ = revision.get();
+            let call = active_call_id.get();
+            let realm = active_realm.get();
+            let blocked_leg = confirmed_or_pending_leave.get();
+            if call.is_empty() {
+                return false;
+            }
+            active_account.get().is_some_and(|account| {
+                store.read(|store| {
+                    super::media::accepted_leave(store, &realm, &call, &account.authority, &device)
+                        .is_some_and(|(_, leg)| Some(leg) != blocked_leg)
+                })
+            })
+        })
+    };
 
     // Transport handle — `None` until a media session is joined.
     let transport = scope.cage(Option::<SharedTransport>::None);
@@ -313,6 +334,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
             let call_create_operation = if existing_call.is_empty() {
                 let payload = arkret_sdk::CallCreatePayload {
                     initial_state: arkret_sdk::CallLifecycleState::Ringing,
+                    schedule_binding: None,
                 };
                 match crate::operation::TypedOperationBuilder::new::<
                     arkret_sdk::event_spec::CallCreate,
@@ -1352,13 +1374,15 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                             }
                         }
                     };
-                    let join_context = (!direct).then(|| arkret_sdk::CallMediaJoinContext::Invitation(
-                        arkret_sdk::CallInvitationJoinContext {
-                            kind: arkret_sdk::CallInvitationJoinKind::Invitation,
-                            invitation: delivery.invitation.clone(),
-                            envelope: delivery.request.envelope,
-                        },
-                    ));
+                    let join_context = (!direct).then(|| {
+                        arkret_sdk::CallMediaJoinContext::Invitation(
+                            arkret_sdk::CallInvitationJoinContext {
+                                kind: arkret_sdk::CallInvitationJoinKind::Invitation,
+                                invitation: delivery.invitation.clone(),
+                                envelope: delivery.request.envelope,
+                            },
+                        )
+                    });
                     let join = MediaJoinRequest {
                         account_id: account.authority.clone(),
                         join_context,
@@ -1379,13 +1403,13 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                         media_service_decryption_requested,
                     };
                     if direct {
-                        let mut accepted_join = None;
                         let result: std::result::Result<(), String> = async {
                             let proof = arkret_sdk::CallAnswerInvitation::from_invitation(
                                 &delivery.invitation,
                             )
                             .map_err(|e| e.to_string())?;
-                            accepted_join = Some(super::media::submit_peer_leg(&base, &api_token, &join, Some(proof)).await?);
+                            super::media::submit_peer_leg(&base, &api_token, &join, Some(proof))
+                                .await?;
                             let (shared, ice) =
                                 super::media::peer_transport(&base, &api_token, &join).await?;
                             shared
@@ -1419,10 +1443,19 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                             super::media::wait_for_media(&shared)
                                 .await
                                 .map_err(media_error_label)?;
-                            super::media::finish_peer_answer(&base, &api_token, &join, None).await?;
+                            super::media::finish_peer_answer(&base, &api_token, &join).await?;
                             stage.revise(|v| *v = CallStage::Active);
                             status.revise(|v| *v = "connected".to_owned());
-                            super::media::renew_peer_ice(&shared, ice, &base, &api_token, &join, call_seq, &signal_store).await
+                            super::media::renew_peer_ice(
+                                &shared,
+                                ice,
+                                &base,
+                                &api_token,
+                                &join,
+                                call_seq,
+                                &signal_store,
+                            )
+                            .await
                         }
                         .await;
                         if active_call_id.get() == call && stage.get() != CallStage::Ended {
@@ -1434,13 +1467,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                     }
                                     last_error.revise(|v| *v = err);
                                     stage.revise(|v| *v = CallStage::Ended);
-                                    if let Some(join_revision) = accepted_join
-                                        && let Err(reason) = super::media::finish_peer_answer(
-                                            &base, &api_token, &join, Some(join_revision),
-                                        ).await
-                                    {
-                                        tracing::warn!(%reason, "failed to withdraw a disconnected call leg");
-                                    }
+                                    status.revise(|v| *v = "local media stopped".to_owned());
                                 }
                             }
                         }
@@ -1560,14 +1587,27 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                         status.revise(|value| *value = next_value);
                                     };
                                     if let Err(error) = super::media::renew_sfu_credentials(
-                                        &shared, session, &base, &api_token, &join, &signal_store,
+                                        &shared,
+                                        session,
+                                        &base,
+                                        &api_token,
+                                        &join,
+                                        &signal_store,
                                         &super::media::SfuMediaControls {
-                                            active_call: active_call_id, stage, status, mic_muted,
-                                            camera_on, screen_sharing,
+                                            active_call: active_call_id,
+                                            stage,
+                                            status,
+                                            mic_muted,
+                                            camera_on,
+                                            screen_sharing,
                                         },
-                                    ).await {
+                                    )
+                                    .await
+                                    {
                                         shared.borrow_mut().close();
-                                        if active_call_id.get() == call && stage.get() != CallStage::Ended {
+                                        if active_call_id.get() == call
+                                            && stage.get() != CallStage::Ended
+                                        {
                                             last_error.revise(|v| *v = error);
                                             stage.revise(|v| *v = CallStage::Ended);
                                         }
@@ -1790,38 +1830,76 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
         });
     }
     {
-        let _state_store = state_store.clone();
-        let _context = context.clone();
-        let _task_scope = task_scope.clone();
+        let state_store = state_store.clone();
+        let context = context.clone();
+        let task_scope = task_scope.clone();
         callbacks.add("call-leave-button", {
             let base = base_url.clone();
             let actor = principal_id.clone();
             let device = device_id.clone();
             let signal_store = signal_store.clone();
             move || {
+                let realm = active_realm.get();
+                let call = active_call_id.get();
+                let api_token = token.get();
+                let leave = active_account.get().and_then(|account| {
+                    state_store.read(|store| {
+                        super::media::accepted_leave(
+                            store,
+                            &realm,
+                            &call,
+                            &account.authority,
+                            &device,
+                        )
+                    })
+                });
                 end_call(
                     &transport,
                     &base,
-                    &token.get(),
-                    &active_realm.get(),
-                    &active_call_id.get(),
+                    &api_token,
+                    &realm,
+                    &call,
                     &actor,
                     &device,
                     call_seq,
                     signal_store.clone(),
                 );
+                stage.revise(|value| *value = CallStage::Ended);
+                pending_capture.revise(|value| *value = None);
+                status.revise(|value| *value = "local media stopped".to_owned());
+                if let Some((leave, leg)) = leave
+                    && confirmed_or_pending_leave.get_untracked().as_ref() != Some(&leg)
                 {
-                    let next_value = CallStage::Ended;
-                    stage.revise(|value| *value = next_value);
-                };
-                {
-                    let next_value = None;
-                    pending_capture.revise(|value| *value = next_value);
-                };
-                {
-                    let next_value = "left call".to_owned();
-                    status.revise(|value| *value = next_value);
-                };
+                    confirmed_or_pending_leave.revise(|value| *value = Some(leg.clone()));
+                    let base = base.clone();
+                    let actor = actor.clone();
+                    call_task(context.clone(), Some(task_scope.clone()), async move {
+                        let result = super::media::submit_call_payload(
+                            &base, &api_token, &realm, &actor, leave,
+                        )
+                        .await;
+                        if active_call_id.get_untracked() != call
+                            || active_realm.get_untracked() != realm
+                        {
+                            return;
+                        }
+                        match result {
+                            Ok(_) => {
+                                status.revise(|value| *value = "left call".to_owned());
+                            }
+                            Err(error) => {
+                                confirmed_or_pending_leave.revise(|value| {
+                                    if value.as_ref() == Some(&leg) {
+                                        *value = None;
+                                    }
+                                });
+                                last_error.revise(|value| {
+                                    *value = format!("leave not confirmed: {error}")
+                                });
+                            }
+                        }
+                    });
+                }
             }
         });
     }
@@ -1913,6 +1991,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
             group_input,
             want_video_signal,
             media_plaintext_confirmed,
+            can_confirm_leave,
             call_seq,
         },
         callbacks,

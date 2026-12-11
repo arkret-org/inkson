@@ -202,6 +202,7 @@ pub(super) async fn submit_call_state_participant(
         from,
         to,
         failure_reason_code: None,
+        timeout_basis: None,
     });
     let (focus, roster_delta) = if change != FocusChange::Activate {
         let binding = &session.participant_binding;
@@ -275,6 +276,7 @@ pub(super) async fn submit_peer_leg(
             from: Ringing,
             to: Connecting,
             failure_reason_code: None,
+            timeout_basis: None,
         }),
         focus: originating.then_some(arkret_sdk::CallFocus {
             mode: arkret_sdk::CallMode::P2p,
@@ -845,30 +847,22 @@ pub(super) async fn renew_peer_ice(
     }
 }
 
-/// A completed handshake activates the Call. When setup fails after admission,
-/// withdraw only the leg admitted at this exact roster revision.
+/// A completed handshake activates the Call. Transport failure is local;
+/// only a separate, explicit user action may author a roster leave.
 pub(super) async fn finish_peer_answer(
     base: &str,
     token: &str,
     join: &MediaJoinRequest,
-    failed_join: Option<arkret_sdk::RealmCommitId>,
 ) -> Result<(), String> {
-    let state_transition = failed_join
-        .is_none()
-        .then_some(arkret_sdk::CallStateTransition {
+    let payload = arkret_sdk::CallStatePayload {
+        call_id: arkret_sdk::CallId::new(join.call_id.clone()).map_err(|e| e.to_string())?,
+        state_transition: Some(arkret_sdk::CallStateTransition {
             from: arkret_sdk::CallLifecycleState::Connecting,
             to: arkret_sdk::CallLifecycleState::Active,
             failure_reason_code: None,
-        });
-    let roster_delta = failed_join.map(|expected_commit_id| arkret_sdk::CallRosterDelta::Leave {
-        actor_id: arkret_sdk::ActorId::account(join.account_id.clone()),
-        device_id: join.device_id.clone(),
-        expected_commit_id,
-    });
-    let payload = arkret_sdk::CallStatePayload {
-        call_id: arkret_sdk::CallId::new(join.call_id.clone()).map_err(|e| e.to_string())?,
-        state_transition,
-        roster_delta,
+            timeout_basis: None,
+        }),
+        roster_delta: None,
         focus: None,
         recording_transition: None,
         transcript_transition: None,
@@ -879,7 +873,50 @@ pub(super) async fn finish_peer_answer(
         .map(|_| ())
 }
 
-async fn submit_call_payload(
+/// Produce an explicit leave only from a complete accepted roster. Freeze
+/// its exact revision before any asynchronous work; never rebase a stale leave.
+pub(super) fn accepted_leave(
+    store: &crate::state::LocalStateStore,
+    realm_id: &str,
+    call_id: &str,
+    account: &arkret_sdk::AccountId,
+    device_id: &str,
+) -> Option<(arkret_sdk::CallStatePayload, arkret_sdk::RealmCommitId)> {
+    let view = store
+        .current_product_view()
+        .filter(|view| view.realm_id == realm_id && view.complete_cut)?;
+    let call_id = arkret_sdk::CallId::new(call_id.to_owned()).ok()?;
+    let actor_id = arkret_sdk::ActorId::account(account.clone());
+    let roster = view.call_roster_current(&call_id).ok()??;
+    let admitted_leg = roster
+        .entries
+        .iter()
+        .find(|entry| {
+            matches!(&entry.value, arkret_sdk::CallRosterDelta::Join { participant }
+            if participant.actor_id == actor_id && participant.device_id == device_id)
+        })?
+        .source_commit
+        .commit_id
+        .clone();
+    Some((
+        arkret_sdk::CallStatePayload {
+            call_id,
+            state_transition: None,
+            roster_delta: Some(arkret_sdk::CallRosterDelta::Leave {
+                actor_id,
+                device_id: device_id.to_owned(),
+                expected_commit_id: roster.last_source.source_commit.commit_id,
+            }),
+            focus: None,
+            recording_transition: None,
+            transcript_transition: None,
+            moderation_delta: None,
+        },
+        admitted_leg,
+    ))
+}
+
+pub(super) async fn submit_call_payload(
     base: &str,
     api_token: &str,
     realm_id: &str,

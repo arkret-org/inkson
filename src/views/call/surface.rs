@@ -123,6 +123,7 @@ pub(super) struct CallSurface {
     pub group_input: Cage<String>,
     pub want_video_signal: Cage<bool>,
     pub media_plaintext_confirmed: Cage<bool>,
+    pub can_confirm_leave: Bond<bool>,
     pub call_seq: Cage<u64>,
 }
 fn block(class: &str, children: Vec<View>) -> View {
@@ -693,16 +694,34 @@ pub(super) fn surface(
             }
             CallStage::Ended => block(
                 "event call-ended-panel",
-                vec![if state.chat_mode.is_some() {
-                    callbacks.button(
-                        "call-back-to-chat",
-                        context.translated(scope, "call.back_to_chat"),
-                        true,
-                        false,
-                    )
-                } else {
-                    callbacks.button("call-reset-button", "New call", true, false)
-                }],
+                vec![
+                    widgets::reactive_distinct(state.can_confirm_leave, {
+                        let callbacks = callbacks.clone();
+                        let context = context.clone();
+                        move |scope, confirmed_leg| {
+                            if confirmed_leg {
+                                callbacks.button(
+                                    "call-leave-button",
+                                    context.translated(scope, "call.control.leave"),
+                                    true,
+                                    false,
+                                )
+                            } else {
+                                widgets::empty()
+                            }
+                        }
+                    }),
+                    if state.chat_mode.is_some() {
+                        callbacks.button(
+                            "call-back-to-chat",
+                            context.translated(scope, "call.back_to_chat"),
+                            true,
+                            false,
+                        )
+                    } else {
+                        callbacks.button("call-reset-button", "New call", true, false)
+                    },
+                ],
             ),
         }
     });
