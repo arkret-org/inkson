@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use super::types::SharedTransport;
+use super::types::{CallStage, SharedTransport};
 use crate::media::rtc::{JoinedMediaSession, MediaJoinRequest, PerSenderFrameKeys, RtcClientError};
 use crate::rtc_transport::new_transport;
 use crate::transport::auth::with_authed_api;
@@ -99,9 +99,15 @@ async fn join_via_api(
 
 /// Wait for the platform adapter to finish key installation and media publication.
 pub(super) async fn wait_for_media(transport: &SharedTransport) -> Result<(), RtcClientError> {
+    wait_for_media_state(|| transport.borrow().state()).await
+}
+
+async fn wait_for_media_state(
+    state: impl Fn() -> crate::rtc_transport::TransportState,
+) -> Result<(), RtcClientError> {
     use crate::rtc_transport::TransportState;
     for _ in 0..480 {
-        match transport.borrow().state() {
+        match state() {
             TransportState::Connected => return Ok(()),
             TransportState::Failed | TransportState::Closed => {
                 return Err(RtcClientError::FocusUnavailableForClient);
@@ -175,7 +181,7 @@ pub(super) async fn submit_call_state_participant(
     device: &str,
     change: FocusChange,
     session: &JoinedMediaSession,
-) -> Result<(), String> {
+) -> Result<arkret_sdk::RealmCommitId, String> {
     let call_id = arkret_sdk::CallId::new(call_id.to_owned()).map_err(|err| err.to_string())?;
     let authenticated_actor =
         crate::mls_api_helpers::local_account_actor_id(actor).map_err(|err| err.to_string())?;
@@ -237,9 +243,7 @@ pub(super) async fn submit_call_state_participant(
         roster_delta,
         moderation_delta: None,
     };
-    submit_call_payload(base, api_token, realm_id, actor, payload)
-        .await
-        .map(|_| ())
+    submit_call_payload(base, api_token, realm_id, actor, payload).await
 }
 
 pub(super) async fn submit_peer_leg(
@@ -308,12 +312,213 @@ async fn read_peer_ice(
         .map_err(media_error_label)
 }
 
+pub(super) struct SfuMediaControls {
+    pub active_call: glory::prelude::Cage<String>,
+    pub stage: glory::prelude::Cage<CallStage>,
+    pub status: glory::prelude::Cage<String>,
+    pub mic_muted: glory::prelude::Cage<bool>,
+    pub camera_on: glory::prelude::Cage<bool>,
+    pub screen_sharing: glory::prelude::Cage<bool>,
+}
+
+impl SfuMediaControls {
+    pub(super) fn pause(&self, transport: &SharedTransport, status: &str) {
+        transport.borrow_mut().close();
+        self.status.revise(|value| *value = status.to_owned());
+        self.screen_sharing.revise(|value| *value = false);
+    }
+
+    pub(super) fn attach_recovered(
+        &self,
+        transport: &SharedTransport,
+        mut replacement: Box<dyn crate::rtc_transport::MediaTransport>,
+        session: &JoinedMediaSession,
+    ) -> Result<(), RtcClientError> {
+        if let Err(err) = replacement
+            .set_audio_muted(!session.desired_media.audio || self.mic_muted.get())
+            .and_then(|_| {
+                replacement.set_video_muted(!session.desired_media.video || !self.camera_on.get())
+            })
+        {
+            replacement.close();
+            return Err(err);
+        }
+        *transport.borrow_mut() = replacement;
+        self.status.revise(|value| *value = "connected".to_owned());
+        Ok(())
+    }
+}
+
+type ExcludedEndpoint = (arkret_sdk::ActorId, Option<String>);
+
+pub(super) async fn connect_recovered_sfu(
+    transport: &SharedTransport,
+    controls: &SfuMediaControls,
+    next: &JoinedMediaSession,
+    configure: impl FnOnce(&mut dyn crate::rtc_transport::MediaTransport),
+    still_authorized: impl Fn() -> bool,
+) -> Result<bool, RtcClientError> {
+    use crate::rtc_transport::TransportState;
+    if !still_authorized() {
+        return Ok(false);
+    }
+    let mut capture = next.clone();
+    capture.desired_media.audio = false;
+    capture.desired_media.video = false;
+    capture.desired_media.screen = false;
+    let mut replacement = new_transport(&capture);
+    replacement.install_frame_key(&next.participant_id, &next.frame_key)?;
+    configure(replacement.as_mut());
+    replacement.connect_sfu(next)?;
+    // The panel retains the closed transport until the accepted cut is
+    // rechecked after connection. Controls cannot publish on this candidate.
+    let connection = wait_for_media_state(|| {
+        if still_authorized() {
+            replacement.state()
+        } else {
+            TransportState::Closed
+        }
+    })
+    .await;
+    if !still_authorized() {
+        replacement.close();
+        return Ok(false);
+    }
+    if let Err(err) = connection {
+        replacement.close();
+        return Err(err);
+    }
+    controls.attach_recovered(transport, replacement, next)?;
+    Ok(true)
+}
+
+pub(super) fn prepare_sfu_epoch_change(
+    transport: &SharedTransport,
+    controls: &SfuMediaControls,
+    paused: &mut bool,
+    installed_epoch: u64,
+    candidate_epoch: u64,
+    authorization_covered: bool,
+    pending_exclusion: bool,
+) -> bool {
+    let needs_epoch =
+        candidate_epoch != installed_epoch || !authorization_covered || pending_exclusion;
+    if needs_epoch && !*paused {
+        controls.pause(transport, "waiting for a verified MLS epoch");
+        *paused = true;
+    }
+    *paused && authorization_covered && (!needs_epoch || candidate_epoch > installed_epoch)
+}
+
+struct CallMediaEpochCut {
+    group: arkret_wire::MlsGroupValue,
+    authorization_revisions: Vec<arkret_wire::RealmCommitId>,
+    roster: arkret_models_collaboration::events_payloads::call::CallRosterCurrentValue,
+    scope_members: std::collections::BTreeSet<arkret_sdk::ActorId>,
+}
+
+impl CallMediaEpochCut {
+    fn same_authorization(&self, other: &Self) -> bool {
+        self.group == other.group
+            && self.authorization_revisions == other.authorization_revisions
+            && self.scope_members == other.scope_members
+    }
+
+    fn has_accepted_refresh(
+        &self,
+        session: &JoinedMediaSession,
+        commit: &arkret_wire::RealmCommitId,
+    ) -> bool {
+        self.roster.entries.iter().any(|entry| {
+            &entry.source_commit.commit_id == commit && roster_entry_matches(&entry.value, session)
+        })
+    }
+}
+
+fn roster_entry_matches(delta: &arkret_sdk::CallRosterDelta, session: &JoinedMediaSession) -> bool {
+    matches!(delta, arkret_sdk::CallRosterDelta::Join { participant }
+        if participant.actor_id == session.actor_id && participant.device_id == session.device_id
+        && participant.participant_id.as_deref() == Some(session.participant_id.as_str())
+        && participant.focus_id.as_deref() == Some(session.focus_id.as_str()))
+}
+
+fn call_media_epoch_cut(
+    store: &crate::state::LocalStateStore,
+    session: &JoinedMediaSession,
+) -> Option<CallMediaEpochCut> {
+    use arkret_wire::{CurrentSelector, CurrentState};
+
+    store.current_product_cut_generation(&session.realm_id)?;
+    let view = store
+        .current_product_view()
+        .filter(|view| view.realm_id == session.realm_id && view.complete_cut)?;
+    let scope = arkret_sdk::ScopeRef::Realm {
+        realm_id: arkret_sdk::RealmId::new(session.realm_id.clone()).ok()?,
+    };
+    let call_id = arkret_sdk::CallId::new(session.call_id.clone()).ok()?;
+    let group = crate::current_projection::current_mls_group(&view.entries, &scope)?;
+    let focus = view.call_focus(&call_id).ok()??;
+    if focus.session_focus.as_ref()?.as_str() != session.focus_id {
+        return None;
+    }
+    let roster = view.call_roster_current(&call_id).ok()??;
+    let scope_members = view.complete_joined_members_for_scope(&scope).ok()??;
+    if !scope_members.contains(&session.actor_id)
+        || !roster
+            .entries
+            .iter()
+            .any(|entry| roster_entry_matches(&entry.value, session))
+    {
+        return None;
+    }
+    let mut authorization_revisions = Vec::new();
+    for CurrentState::Value {
+        selector,
+        revision,
+        value,
+        ..
+    } in &view.entries
+    {
+        if matches!(selector,
+            CurrentSelector::CallState { call_id: id }
+            | CurrentSelector::CallFocus { call_id: id }
+            | CurrentSelector::CallModeration { call_id: id } if id == &call_id)
+            || matches!(
+                selector,
+                CurrentSelector::RealmMediaService | CurrentSelector::RealmPolicyBundle
+            )
+        {
+            if matches!(selector, CurrentSelector::CallState { .. })
+                && !matches!(
+                    serde_json::from_value::<arkret_sdk::CallStateCurrentValue>(value.clone())
+                        .ok()?
+                        .to,
+                    arkret_sdk::CallLifecycleState::Connecting
+                        | arkret_sdk::CallLifecycleState::Active
+                )
+            {
+                return None;
+            }
+            authorization_revisions.push(revision.commit_id.clone());
+        }
+    }
+    authorization_revisions.sort_unstable();
+    Some(CallMediaEpochCut {
+        group,
+        authorization_revisions,
+        roster,
+        scope_members,
+    })
+}
+
 pub(super) async fn renew_sfu_credentials(
     transport: &SharedTransport,
     mut session: JoinedMediaSession,
     base: &str,
     token: &str,
     join: &MediaJoinRequest,
+    store: &crate::runtime::input::StateStoreHandle,
+    controls: &SfuMediaControls,
 ) -> Result<(), String> {
     let mut request = join.clone();
     request.join_context = Some(arkret_sdk::CallMediaJoinContext::Refresh(
@@ -322,17 +527,217 @@ pub(super) async fn renew_sfu_credentials(
             participant_id: session.participant_id.clone(),
         },
     ));
+    let mut renew_at = next_sfu_renewal(&session);
+    let mut previous = store.read(|store| call_media_epoch_cut(store, &session));
+    let mut exclusions = Vec::<ExcludedEndpoint>::new();
+    let mut paused = false;
+    let still_active =
+        || controls.active_call.get() == join.call_id && controls.stage.get() != CallStage::Ended;
     loop {
-        let remaining = (session.participant_binding.expires_at - chrono::Utc::now())
-            .num_seconds()
-            .max(1) as u64;
-        let ice = &session.ice_config;
-        let delay = ice_delay(ice, ice.refresh_lead_ms.max(ice.ttl_ms / 4))
-            .min(remaining * 3 / 4)
-            .max(1);
-        crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(delay)).await;
-        if transport.borrow().state() == crate::rtc_transport::TransportState::Closed {
+        crate::runtime_helpers::sleep_for(std::time::Duration::from_millis(250)).await;
+        if !still_active()
+            || (!paused
+                && transport.borrow().state() == crate::rtc_transport::TransportState::Closed)
+        {
             return Ok(());
+        }
+        if let Some(cut) = store.read(|store| call_media_epoch_cut(store, &session)) {
+            if let Some(old) = &previous
+                && cut.group.current_key_access_revision > old.group.current_key_access_revision
+            {
+                for actor in old.scope_members.difference(&cut.scope_members) {
+                    let target = (actor.clone(), None);
+                    if !exclusions.contains(&target) {
+                        exclusions.push(target);
+                    }
+                }
+            }
+            if prepare_sfu_epoch_change(
+                transport,
+                controls,
+                &mut paused,
+                session.epoch_id,
+                cut.group.epoch,
+                cut.group.current_key_access_revision == cut.group.covered_key_access_revision,
+                !exclusions.is_empty(),
+            ) {
+                let device = arkret_sdk::DeviceId::new(join.device_id.clone())
+                    .map_err(|err| err.to_string())?;
+                let (checkpoint, evidence) = store.read(|store| {
+                    (
+                        store.mls_checkpoint_for(&request.realm_id),
+                        crate::media::rtc::current_media_governance_evidence(
+                            store,
+                            &request.realm_id,
+                            device.as_str(),
+                            request
+                                .governance_evidence
+                                .as_ref()
+                                .is_some_and(|e| e.media_plaintext_ui_confirmed),
+                        ),
+                    )
+                });
+                let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
+                if let (Some(checkpoint), Some(evidence)) = (checkpoint, evidence)
+                    && let Ok(exporter) = crate::media::rtc::RealmMlsExporter::for_realm(
+                        Some(checkpoint.clone()),
+                        secure_store.as_ref(),
+                        &join.account_id,
+                        &device,
+                    )
+                    && exporter
+                        .current_governance_binding(&checkpoint, &cut.group)
+                        .is_ok()
+                    && exporter
+                        .excludes_call_endpoints(&exclusions)
+                        .unwrap_or(false)
+                {
+                    request.governance_evidence = Some(evidence);
+                    let renewed = join_via_api(
+                        base,
+                        token,
+                        &request,
+                        &join.account_id,
+                        &device,
+                        Some(checkpoint),
+                    )
+                    .await;
+                    let (next, keys) = match renewed {
+                        Ok(renewed) => renewed,
+                        Err(error) => {
+                            tracing::debug!(?error, "deferred paused media credential recovery");
+                            previous = Some(cut);
+                            crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(1))
+                                .await;
+                            continue;
+                        }
+                    };
+                    if next.epoch_id != cut.group.epoch
+                        || next.participant_id != session.participant_id
+                        || next.connect_url != session.connect_url
+                        || next.focus_id != session.focus_id
+                    {
+                        return Err(
+                            "renewed credentials differ from the established participant or focus"
+                                .into(),
+                        );
+                    }
+                    if !still_active() {
+                        return Ok(());
+                    }
+                    if store
+                        .read(|store| call_media_epoch_cut(store, &session))
+                        .is_none_or(|latest| !latest.same_authorization(&cut))
+                    {
+                        previous = Some(cut);
+                        continue;
+                    }
+                    let receipt = submit_call_state_participant(
+                        base,
+                        token,
+                        &request.realm_id,
+                        &request.call_id,
+                        &request.actor_id,
+                        &request.device_id,
+                        FocusChange::Join,
+                        &next,
+                    )
+                    .await;
+                    let commit = match receipt {
+                        Ok(commit) => commit,
+                        Err(error) => {
+                            tracing::debug!(%error, "deferred paused media roster refresh");
+                            previous = Some(cut);
+                            crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(1))
+                                .await;
+                            continue;
+                        }
+                    };
+                    // A successful exchange and an acceptance receipt do not
+                    // establish the current leg. Wait for the verified sync
+                    // cut to contain that exact, still-effective roster entry.
+                    let mut refreshed = None;
+                    for _ in 0..40 {
+                        if !still_active()
+                            || chrono::Utc::now() >= next.participant_binding.expires_at
+                        {
+                            break;
+                        }
+                        if let Some(latest) =
+                            store.read(|store| call_media_epoch_cut(store, &session))
+                        {
+                            if !latest.same_authorization(&cut) {
+                                break;
+                            }
+                            if latest.has_accepted_refresh(&next, &commit) {
+                                refreshed = Some(latest);
+                                break;
+                            }
+                        }
+                        crate::runtime_helpers::sleep_for(std::time::Duration::from_millis(250))
+                            .await;
+                    }
+                    let Some(refreshed) = refreshed else {
+                        previous = Some(cut);
+                        continue;
+                    };
+                    let devices = refreshed
+                        .roster
+                        .effective_participants()
+                        .map_err(|error| error.to_string())?
+                        .iter()
+                        .filter_map(|participant| {
+                            Some((
+                                participant.participant_id.clone()?,
+                                participant.device_id.clone(),
+                            ))
+                        })
+                        .collect::<std::collections::BTreeMap<_, _>>();
+                    let replaced = connect_recovered_sfu(
+                        transport,
+                        controls,
+                        &next,
+                        |replacement| {
+                            replacement
+                                .set_expected_participants(&devices.keys().cloned().collect());
+                            replacement.set_remote_key_source(Rc::new(keys), devices);
+                        },
+                        || {
+                            still_active()
+                                && chrono::Utc::now() < next.participant_binding.expires_at
+                                && store
+                                    .read(|store| call_media_epoch_cut(store, &session))
+                                    .is_some_and(|latest| {
+                                        latest.same_authorization(&refreshed)
+                                            && latest.roster.last_source.source_commit.commit_id
+                                                == refreshed
+                                                    .roster
+                                                    .last_source
+                                                    .source_commit
+                                                    .commit_id
+                                            && latest.has_accepted_refresh(&next, &commit)
+                                    })
+                        },
+                    )
+                    .await
+                    .map_err(media_error_label)?;
+                    if !replaced {
+                        previous = Some(cut);
+                        continue;
+                    }
+                    renew_at = next_sfu_renewal(&next);
+                    session = next;
+                    exclusions.clear();
+                    paused = false;
+                }
+            }
+            previous = Some(cut);
+        } else if !paused {
+            controls.pause(transport, "waiting for current call authorization");
+            paused = true;
+        }
+        if paused || chrono::Utc::now() < renew_at {
+            continue;
         }
         let api = crate::transport::auth::authed_api_ready(base, token.to_owned())
             .await
@@ -377,7 +782,19 @@ pub(super) async fn renew_sfu_credentials(
         .await?;
         let refresh = transport.borrow_mut().update_sfu_credentials(&session);
         refresh.await.map_err(media_error_label)?;
+        renew_at = next_sfu_renewal(&session);
     }
+}
+
+fn next_sfu_renewal(session: &JoinedMediaSession) -> chrono::DateTime<chrono::Utc> {
+    let remaining = (session.participant_binding.expires_at - chrono::Utc::now())
+        .num_seconds()
+        .max(1) as u64;
+    let ice = &session.ice_config;
+    let delay = ice_delay(ice, ice.refresh_lead_ms.max(ice.ttl_ms / 4))
+        .min(remaining * 3 / 4)
+        .max(1);
+    chrono::Utc::now() + chrono::Duration::seconds(delay as i64)
 }
 
 fn ice_delay(ice: &arkret_signatures::media::IceConfig, lead_ms: u64) -> u64 {

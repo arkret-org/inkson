@@ -389,6 +389,29 @@ impl RealmCurrentView {
         &self,
         call: &arkret_sdk::CallId,
     ) -> anyhow::Result<Option<Vec<arkret_sdk::CallParticipant>>> {
+        if !self.complete_cut
+            || entry_for(
+                &self.entries,
+                &CurrentSelector::CallState {
+                    call_id: call.clone(),
+                },
+            )
+            .is_none()
+        {
+            return Ok(None);
+        }
+        self.call_roster_current(call)?
+            .map(|roster| roster.effective_participants().map_err(anyhow::Error::from))
+            .transpose()
+            .map(|roster| Some(roster.unwrap_or_default()))
+    }
+
+    pub(crate) fn call_roster_current(
+        &self,
+        call: &arkret_sdk::CallId,
+    ) -> anyhow::Result<
+        Option<arkret_models_collaboration::events_payloads::call::CallRosterCurrentValue>,
+    > {
         use arkret_models_collaboration::events_payloads::call::CallRosterCurrentValue;
         if !self.complete_cut {
             return Ok(None);
@@ -425,7 +448,7 @@ impl RealmCurrentView {
             },
         )
         else {
-            return Ok(Some(Vec::new()));
+            return Ok(None);
         };
         anyhow::ensure!(
             source_stream_ref == call_stream,
@@ -434,7 +457,7 @@ impl RealmCurrentView {
         let roster: CallRosterCurrentValue = serde_json::from_value(value.clone())?;
         roster.validate_sources(source_stream_ref, revision)?;
         arkret_sdk::verify_call_roster_bindings(source_stream_ref.realm_id(), call, &roster)?;
-        Ok(Some(roster.effective_participants()?))
+        Ok(Some(roster))
     }
 
     pub(crate) fn media_service(

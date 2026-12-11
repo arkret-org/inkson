@@ -932,6 +932,32 @@ impl RealmMlsExporter {
     pub fn epoch(&self) -> u64 {
         self.group.epoch()
     }
+
+    pub(crate) fn excludes_call_endpoints(
+        &self,
+        exclusions: &[(arkret_sdk::ActorId, Option<String>)],
+    ) -> Result<bool, RtcClientError> {
+        let leaves = self
+            .group
+            .verified_leaf_bindings()
+            .map_err(|_| RtcClientError::E2eeKeySourceUnauthorised)?;
+        Ok(exclusions.iter().all(|(actor, device)| {
+            !leaves.iter().any(|leaf| {
+                &leaf.actor_id == actor
+                    && match (device, &leaf.endpoint) {
+                        (None, _) => true,
+                        (
+                            Some(device),
+                            arkret_models_crypto::MlsEndpointIdentity::HumanDevice {
+                                device_id,
+                                ..
+                            },
+                        ) => device == device_id.as_str(),
+                        (Some(_), _) => false,
+                    }
+            })
+        }))
+    }
 }
 
 impl MlsExporterSource for RealmMlsExporter {
@@ -1529,8 +1555,8 @@ mod tests {
     // exporter secret, so any member can recompute *another* sender's key by
     // evaluating the exporter over that sender's
     // `Context = {realm_id, call_id, focus_id, epoch_id, participant_id,
-    // device_id}`. This test builds a REAL two-member MLS group (Alice + Bob,
-    // distinct participant_id + device_id), and proves Bob — using the
+    // device_id}`. This test builds a real MLS group with Alice, Bob and Carol
+    // and proves Bob — using the
     // production `PerSenderFrameKeys::derive_remote_key` path — recomputes the
     // exact bytes Alice derived for herself. Unlike the single-exporter
     // determinism tests, this is a genuine *cross-member* recomputation: two
@@ -1542,6 +1568,8 @@ mod tests {
     const BOB_ACTOR: &str = "did:web:bob.example";
     const BOB_DEVICE: &str = "ak:device:01904100-0000-7000-8000-00000000000b";
     const BOB_IDENTITY: &str = "ak:rtc_participant:0198c2f4-0000-7000-8000-00000000000b";
+    const CAROL_ACTOR: &str = "did:web:carol.example";
+    const CAROL_DEVICE: &str = "ak:device:01904100-0000-7000-8000-00000000000c";
     const INTEROP_REALM: &str = "ak:realm:AQdmOQIzsGDs6LjeW5Icy92GXh1n9_6SGgVCJJ_2a3FV";
     const INTEROP_CALL: &str = "ak:call:AYf05kF8z4cSo8r6qmqXgu4KPuv2YtKBlsE00FOmblaz";
 
@@ -1583,9 +1611,9 @@ mod tests {
     fn receiver_recomputes_remote_sender_frame_key_cross_member() {
         use arkret_sdk::{ArkretMlsIdentity, DeviceId};
 
-        // Build a REAL two-member MLS group: Alice creates, Bob joins via Welcome.
         let alice_actor = crate::test_support::account_actor(ALICE_ACTOR);
         let bob_actor = crate::test_support::account_actor(BOB_ACTOR);
+        let carol_actor = crate::test_support::account_actor(CAROL_ACTOR);
         let alice_identity = ArkretMlsIdentity::new_test_human_device(
             alice_actor.clone(),
             DeviceId::new(ALICE_DEVICE.to_owned()).unwrap(),
@@ -1600,8 +1628,18 @@ mod tests {
             bob_identity.key_package_record().unwrap(),
             1_760_000_000_001,
         );
+        let carol_identity = ArkretMlsIdentity::new_test_human_device(
+            carol_actor.clone(),
+            DeviceId::new(CAROL_DEVICE.to_owned()).unwrap(),
+        )
+        .unwrap();
+        let carol_key_package = crate::test_support::claimed_mls_key_package(
+            carol_identity.key_package_record().unwrap(),
+            1_760_000_000_002,
+        );
         let alice_endpoint = alice_identity.endpoint_identity();
         let bob_endpoint = bob_identity.endpoint_identity();
+        let carol_endpoint = carol_identity.endpoint_identity();
 
         let effective_scope = arkret_sdk::ScopeRef::Realm {
             realm_id: RealmId::new(INTEROP_REALM.to_owned()).unwrap(),
@@ -1618,11 +1656,14 @@ mod tests {
         )
         .unwrap();
         let add = alice_group
-            .add_member_with_governance_binding(&bob_key_package, &transition_binding)
+            .add_members_with_governance_binding(
+                &[bob_key_package, carol_key_package],
+                &transition_binding,
+            )
             .unwrap();
         let accepted_commit = crate::test_support::accepted_mls_commit(
             &effective_scope,
-            alice_actor,
+            alice_actor.clone(),
             &add.commit,
             base_event_ref.clone(),
             0x42,
@@ -1631,10 +1672,16 @@ mod tests {
                 .unwrap(),
         );
         let delivery = crate::test_support::accepted_mls_welcome(
-            &add.welcome,
-            bob_actor,
+            &add.welcomes[0],
+            bob_actor.clone(),
             &accepted_commit,
-            1_760_000_000_002,
+            1_760_000_000_003,
+        );
+        let carol_delivery = crate::test_support::accepted_mls_welcome(
+            &add.welcomes[1],
+            carol_actor,
+            &accepted_commit,
+            1_760_000_000_004,
         );
         let base_current = arkret_wire::MlsGroupValue {
             effective_scope: effective_scope.clone(),
@@ -1656,8 +1703,9 @@ mod tests {
         alice_group
             .install_accepted_commit(&accepted_commit, &base_current)
             .unwrap();
+        let endpoints = vec![alice_endpoint.clone(), bob_endpoint, carol_endpoint.clone()];
         alice_group
-            .install_test_leaf_bindings(vec![alice_endpoint.clone(), bob_endpoint.clone()])
+            .install_test_leaf_bindings(endpoints.clone())
             .unwrap();
         let mut bob_group = arkret_sdk::ArkretMlsGroup::join_from_verified_welcome_delivery(
             bob_identity,
@@ -1666,11 +1714,19 @@ mod tests {
         )
         .unwrap();
         bob_group
-            .install_test_leaf_bindings(vec![alice_endpoint, bob_endpoint])
+            .install_test_leaf_bindings(endpoints.clone())
             .unwrap();
+        let mut carol_group = arkret_sdk::ArkretMlsGroup::join_from_verified_welcome_delivery(
+            carol_identity,
+            &carol_delivery,
+            &accepted_commit,
+        )
+        .unwrap();
+        carol_group.install_test_leaf_bindings(endpoints).unwrap();
 
         // Both members are now on the same epoch with the same exporter secret.
         assert_eq!(alice_group.epoch(), bob_group.epoch());
+        assert_eq!(alice_group.epoch(), carol_group.epoch());
         let epoch = alice_group.epoch();
 
         // Restore each member's exporter through the production path.
@@ -1751,5 +1807,116 @@ mod tests {
                 .is_err(),
             "a malformed remote device_id MUST fail closed, not fabricate a key"
         );
+
+        let removed_endpoint = [(bob_actor.clone(), Some(BOB_DEVICE.to_owned()))];
+        assert!(
+            !alice_per_sender
+                .exporter
+                .excludes_call_endpoints(&removed_endpoint)
+                .unwrap()
+        );
+
+        let mut remove_basis = base_current;
+        remove_basis.current_mls_commit_event_ref = accepted_commit.event.event_id.clone();
+        remove_basis.epoch = epoch;
+        remove_basis.current_key_access_revision = 1;
+        let remove_binding = arkret_sdk::MlsGovernanceBindingPayload::new(
+            effective_scope,
+            Some(remove_basis.current_mls_commit_event_ref.clone()),
+            epoch,
+            epoch + 1,
+            1,
+        )
+        .unwrap();
+        let removed = alice_group
+            .remove_members_by_actor_with_governance_binding(&[bob_actor], &remove_binding)
+            .unwrap();
+        let public_material = alice_group
+            .pending_public_group_state_bytes(&removed.commit, &remove_binding)
+            .unwrap();
+        let winning_remove = crate::test_support::accepted_mls_commit_with_binding(
+            alice_actor,
+            &removed.commit,
+            remove_binding,
+            0x43,
+            public_material,
+        );
+        alice_group
+            .install_accepted_commit(&winning_remove, &remove_basis)
+            .unwrap();
+        carol_group
+            .install_accepted_commit(&winning_remove, &remove_basis)
+            .unwrap();
+        let remaining = vec![alice_endpoint, carol_endpoint];
+        alice_group
+            .install_test_leaf_bindings(remaining.clone())
+            .unwrap();
+        carol_group.install_test_leaf_bindings(remaining).unwrap();
+        let next_exporter =
+            exporter_from_group(&alice_store, &alice_group, ALICE_ACTOR, ALICE_DEVICE);
+        assert_eq!(next_exporter.epoch(), epoch + 1);
+        assert!(
+            next_exporter
+                .excludes_call_endpoints(&removed_endpoint)
+                .unwrap()
+        );
+        assert!(
+            !bob_per_sender
+                .exporter
+                .excludes_call_endpoints(&removed_endpoint)
+                .unwrap()
+        );
+        let new_context = FrameKeyContext {
+            epoch_id: epoch + 1,
+            ..alice_self_ctx
+        };
+        let next_key = derive_frame_key(&next_exporter, &new_context).unwrap();
+        let carol_store = crate::secure_key_store::MemorySecureKeyStore::new();
+        let carol_exporter =
+            exporter_from_group(&carol_store, &carol_group, CAROL_ACTOR, CAROL_DEVICE);
+        assert!(
+            carol_exporter
+                .excludes_call_endpoints(&removed_endpoint)
+                .unwrap()
+        );
+        let carol_keys = PerSenderFrameKeys::new(
+            carol_exporter,
+            new_context.realm_id.clone(),
+            new_context.call_id.clone(),
+            new_context.focus_id.clone(),
+            epoch + 1,
+        );
+        let receiver_key = carol_keys
+            .derive_remote_key(ALICE_IDENTITY, ALICE_DEVICE)
+            .unwrap();
+        assert_eq!(next_key, receiver_key);
+        assert_ne!(next_key, key_alice_self);
+        assert!(
+            !derive_frame_key(&bob_per_sender.exporter, &new_context)
+                .is_ok_and(|key| key == next_key)
+        );
+
+        #[cfg(not(target_arch = "wasm32"))]
+        if let (Some(python), Some(probe)) = (
+            std::env::var_os("INKSON_TEST_FRAME_PROBE_PYTHON"),
+            std::env::var_os("INKSON_TEST_FRAME_PROBE_SCRIPT"),
+        ) {
+            use std::io::Write as _;
+            use std::process::{Command, Stdio};
+
+            let mut child = Command::new(python)
+                .arg("-B")
+                .arg(probe)
+                .arg("--stdin")
+                .stdin(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut input = child.stdin.take().unwrap();
+            for key in [key_alice_recomputed_by_bob, next_key, receiver_key] {
+                input.write_all(&key).unwrap();
+            }
+            drop(input);
+            assert!(child.wait().unwrap().success(), "SFU frame probe failed");
+        }
     }
 }

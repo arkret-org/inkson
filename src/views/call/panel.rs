@@ -799,7 +799,20 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                     status.revise(|v| *v = "connected".to_owned());
                                     stage.revise(|v| *v = CallStage::Active);
                                     if let Err(error) = super::media::renew_sfu_credentials(
-                                        &shared, session, &base, &api_token, &join,
+                                        &shared,
+                                        session,
+                                        &base,
+                                        &api_token,
+                                        &join,
+                                        &signal_store,
+                                        &super::media::SfuMediaControls {
+                                            active_call: active_call_id,
+                                            stage,
+                                            status,
+                                            mic_muted,
+                                            camera_on,
+                                            screen_sharing,
+                                        },
                                     )
                                     .await
                                     {
@@ -1546,7 +1559,13 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                         let next_value = "connected".to_owned();
                                         status.revise(|value| *value = next_value);
                                     };
-                                    if let Err(error) = super::media::renew_sfu_credentials(&shared, session, &base, &api_token, &join).await {
+                                    if let Err(error) = super::media::renew_sfu_credentials(
+                                        &shared, session, &base, &api_token, &join, &signal_store,
+                                        &super::media::SfuMediaControls {
+                                            active_call: active_call_id, stage, status, mic_muted,
+                                            camera_on, screen_sharing,
+                                        },
+                                    ).await {
                                         shared.borrow_mut().close();
                                         if active_call_id.get() == call && stage.get() != CallStage::Ended {
                                             last_error.revise(|v| *v = error);
@@ -1675,14 +1694,20 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
             let device = device_id.clone();
             let signal_store = signal_store.clone();
             move || {
+                let Some(transport) = transport.get() else {
+                    return;
+                };
+                if transport.borrow().state() != crate::rtc_transport::TransportState::Connected {
+                    return;
+                }
                 let next = !screen_sharing.get();
+                if transport.borrow_mut().set_screen_share(next).is_err() {
+                    return;
+                }
                 {
                     let next_value = next;
                     screen_sharing.revise(|value| *value = next_value);
                 };
-                if let Some(t) = transport.get() {
-                    let _ = t.borrow_mut().set_screen_share(next);
-                }
                 set_local_state(&mut participants, &actor, mic_muted.get(), next);
                 emit_async(
                     &base,

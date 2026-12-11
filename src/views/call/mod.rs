@@ -24,6 +24,9 @@ mod surface;
 mod task;
 mod types;
 
+#[cfg(all(target_arch = "wasm32", feature = "web", feature = "spec-conformance"))]
+mod recovery_fixture;
+
 /// The host consumes the registered own-Station media binding result, tied
 /// to its active account and the Realm's accepted issuer. Direct DID material
 /// is not media credential authority for the ordinary logged-in client.

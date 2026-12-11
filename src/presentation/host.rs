@@ -110,7 +110,10 @@ mod browser {
                 url::form_urlencoded::parse(search.trim_start_matches('?').as_bytes())
                     .find(|(name, _)| name == "__inkson_fixture")
                     .is_some_and(|(_, value)| {
-                        matches!(value.as_ref(), "message-menu" | "attachment-lifetime")
+                        matches!(
+                            value.as_ref(),
+                            "message-menu" | "attachment-lifetime" | "call-recovery"
+                        )
                     })
             })
         {
