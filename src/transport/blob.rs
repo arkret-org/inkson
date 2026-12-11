@@ -168,7 +168,8 @@ impl<'a> BlobEndpoints<'a> {
             "attachment response range differs"
         );
         use futures_util::StreamExt;
-        let mut stream = response.bytes_stream();
+        let stream = response.bytes_stream();
+        futures_util::pin_mut!(stream);
         let mut bytes = Vec::with_capacity(length);
         while let Some(chunk) = stream.next().await {
             let chunk = chunk?;
