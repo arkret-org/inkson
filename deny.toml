@@ -49,8 +49,7 @@ unknown-registry = "warn"
 unknown-git = "warn"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 allow-git = [
-    "https://github.com/glory-rs/glory",
-    "https://github.com/sapid-ui/sapid",
+    # GTK4 media host on Linux and BSD.
     "https://github.com/Ranrar/wry",
     "https://github.com/johncarmack1984/tao",
     "https://github.com/glory-rs/blitz",

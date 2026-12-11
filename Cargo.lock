@@ -308,15 +308,36 @@ dependencies = [
 ]
 
 [[package]]
-name = "apace-dom"
-version = "0.4.0"
+name = "apace-accesskit-adapter"
+version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e3d3584389ccc9772849c3170faeaafa7b2d801ad26ab691d6aecbadcf1294a0"
+checksum = "d6a7b0021a04a86bea756475c725f25206d19ee755c79daeed2f1a8732171b8b"
+dependencies = [
+ "accesskit",
+ "accesskit_macos",
+ "accesskit_unix",
+ "accesskit_windows",
+ "android-activity",
+ "raw-window-handle",
+]
+
+[[package]]
+name = "apace-debug-timing"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7ca2fd0316a69236961fabec82e40a506aeaf7d66a0eb4daff94c122355e3291"
+
+[[package]]
+name = "apace-dom"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b70908f71a1a211beca0ea501ec7bcf5101ce67cced0384d01e79f83fa77a390"
 dependencies = [
  "accesskit",
  "anyrender",
+ "apace-debug-timing",
+ "apace-stylo-takia",
  "apace-traits",
- "apace_debug_timer",
  "app_units",
  "atomic_refcell",
  "bitflags",
@@ -344,7 +365,6 @@ dependencies = [
  "stylo",
  "stylo_dom",
  "stylo_static_prefs",
- "stylo_takia",
  "stylo_traits",
  "takia",
  "thin-vec",
@@ -355,9 +375,9 @@ dependencies = [
 
 [[package]]
 name = "apace-paint"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "29a5097158232f5c7317c6ad29e1e152814b5f195fe3194b4c1aa23aa39a7eeb"
+checksum = "59d7b3cf72edb600120fd5e92bc6be8a5fa66a2f33c6a0e584c70aeffaf5bc3d"
 dependencies = [
  "anyrender",
  "apace-dom",
@@ -376,9 +396,9 @@ dependencies = [
 
 [[package]]
 name = "apace-shell"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e47dea4beb03949847ee48328843abb855fee63ec1f77f5e3c49f9133a9ff57e"
+checksum = "863aa9b48758898e77641fc2b9091054b3fded7951bc8ab0afa25b32dbd83a18"
 dependencies = [
  "android-activity",
  "anyrender",
@@ -395,10 +415,22 @@ dependencies = [
 ]
 
 [[package]]
-name = "apace-traits"
-version = "0.4.0"
+name = "apace-stylo-takia"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2c892f2710090d6d4ffdf4cc18629edb6c2a9bdf9248ff230e6e52dabb2d61ba"
+checksum = "0daebd114a7361b9fc7cdc500e8febbc71fc0fa95eb1834221c23c0ec7c533ff"
+dependencies = [
+ "bitflags",
+ "stylo",
+ "stylo_atoms",
+ "takia",
+]
+
+[[package]]
+name = "apace-traits"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e57dd38b018a622c5cf9cd92d62604a047f9ccd1766765b40cfcfd53464ee324"
 dependencies = [
  "atomic_refcell",
  "bitflags",
@@ -410,26 +442,6 @@ dependencies = [
  "smol_str",
  "url",
 ]
-
-[[package]]
-name = "apace_accesskit"
-version = "0.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6a37abf6668f68f431395a49ad7cd3c4cc8b1b9e8d6a9d8cf863fe1479d95e26"
-dependencies = [
- "accesskit",
- "accesskit_macos",
- "accesskit_unix",
- "accesskit_windows",
- "android-activity",
- "raw-window-handle",
-]
-
-[[package]]
-name = "apace_debug_timer"
-version = "0.1.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3720683d56424de0a55bd127155c05de30bbb68da5345256d65114f15ae924f8"
 
 [[package]]
 name = "app_units"
@@ -1158,6 +1170,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "atk"
+version = "0.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "780a62f5d3373a8461bdc9258527bd03fe9299779446681199005712b24cc1d7"
+dependencies = [
+ "atk-sys",
+ "glib",
+ "libc",
+]
+
+[[package]]
+name = "atk-sys"
+version = "0.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "56fd0f13d1dedae306538653b8e42034a2260d1ac3ee920e7a5c31475d7184a5"
+dependencies = [
+ "glib-sys",
+ "gobject-sys",
+ "libc",
+ "system-deps 9.0.1",
+]
+
+[[package]]
 name = "atomic-waker"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1334,6 +1369,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bit-set"
+version = "0.11.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "56d87354e4229f54a44f7bf2435906a4656dba36026ab6eaca629a2c436a691c"
+dependencies = [
+ "bit-vec 0.10.2",
+]
+
+[[package]]
 name = "bit-vec"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1344,6 +1388,12 @@ name = "bit-vec"
 version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b71798fca2c1fe1086445a7258a4bc81e6e49dcd24c8d0dd9a1e57395b603f51"
+
+[[package]]
+name = "bit-vec"
+version = "0.10.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72503af1e72be411d74ca45cd6b309878fcb35354e252fc2a3a8bda3a97082a0"
 
 [[package]]
 name = "bitcoin_hashes"
@@ -1564,43 +1614,43 @@ dependencies = [
 
 [[package]]
 name = "cap-fs-ext"
-version = "3.4.6"
+version = "4.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "476f0d0003a760918ed4b1e039a59e11769030416f79c8222551d22785f7f70d"
+checksum = "56ff379b70af8e08307a8f65e7040c7301cb4a572538ade16b4984f0da77847f"
 dependencies = [
  "cap-primitives",
  "cap-std",
- "io-lifetimes",
- "windows-sys 0.59.0",
+ "io-lifetimes 3.0.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "cap-primitives"
-version = "3.4.6"
+version = "4.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8e0bf07d379916947be6c4a07f43684153d710a2896c31f9e97781362895596c"
+checksum = "8b5f74729fd2f44701d1a8eb47e906cdb3ccd9ec0f02baad85a744b791940b18"
 dependencies = [
  "ambient-authority",
  "fs-set-times",
  "io-extras",
- "io-lifetimes",
+ "io-lifetimes 3.0.2",
  "ipnet",
  "maybe-owned",
  "rustix",
  "rustix-linux-procfs",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
  "winx",
 ]
 
 [[package]]
 name = "cap-std"
-version = "3.4.6"
+version = "4.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a59e59fa26472d29680ece6a9f8ee8b0551a719a33df2f5240bde065ecbddfd7"
+checksum = "c1ec78e242cfa2cfe276807ac2ecc00315a6c97786977414bcd1c3963b6c91b8"
 dependencies = [
  "cap-primitives",
  "io-extras",
- "io-lifetimes",
+ "io-lifetimes 3.0.2",
  "rustix",
 ]
 
@@ -2449,9 +2499,24 @@ dependencies = [
  "bit-set 0.8.0",
  "cssparser 0.37.0",
  "foldhash",
- "html5ever",
+ "html5ever 0.39.0",
  "precomputed-hash",
  "selectors 0.38.0",
+ "tendril",
+]
+
+[[package]]
+name = "dom_query"
+version = "0.30.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b35b4f772a1a8b88e5545a67c2d3a62a93d4edccc5a68f2145fe52e39c96d275"
+dependencies = [
+ "bit-set 0.11.1",
+ "cssparser 0.38.0",
+ "foldhash",
+ "html5ever 0.40.1",
+ "precomputed-hash",
+ "selectors 0.41.0",
  "tendril",
 ]
 
@@ -2906,7 +2971,7 @@ version = "0.20.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94e7099f6313ecacbe1256e8ff9d617b75d1bcb16a6fddef94866d225a01a14a"
 dependencies = [
- "io-lifetimes",
+ "io-lifetimes 2.0.4",
  "rustix",
  "windows-sys 0.59.0",
 ]
@@ -3063,6 +3128,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "gdk"
+version = "0.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "50b79a7fa8b0e9fe6c77118e48cc00a23eb41052c190434d9cda7746418efca6"
+dependencies = [
+ "cairo-rs",
+ "gdk-pixbuf",
+ "gdk-sys",
+ "gio",
+ "glib",
+ "libc",
+ "pango",
+]
+
+[[package]]
 name = "gdk-pixbuf"
 version = "0.22.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3084,6 +3164,23 @@ dependencies = [
  "glib-sys",
  "gobject-sys",
  "libc",
+ "system-deps 9.0.1",
+]
+
+[[package]]
+name = "gdk-sys"
+version = "0.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "463ac2e2f204918dcaeb3c34810bd7fe94448d2b8d4fa13a5ab45a4fc3e88e50"
+dependencies = [
+ "cairo-sys-rs",
+ "gdk-pixbuf-sys",
+ "gio-sys",
+ "glib-sys",
+ "gobject-sys",
+ "libc",
+ "pango-sys",
+ "pkg-config",
  "system-deps 9.0.1",
 ]
 
@@ -3169,6 +3266,48 @@ dependencies = [
  "glib-sys",
  "libc",
  "system-deps 9.0.1",
+]
+
+[[package]]
+name = "gdkwayland-sys"
+version = "0.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "82559ece0c0952519a3513ecd90638e5db59e00c851f1d3ea05ac7ff2a46942e"
+dependencies = [
+ "gdk-sys",
+ "glib-sys",
+ "gobject-sys",
+ "libc",
+ "pkg-config",
+ "system-deps 9.0.1",
+]
+
+[[package]]
+name = "gdkx11"
+version = "0.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bad7a698a74652ddba8dc348f9933f6f209fbcf3ab318f2c1fd72c6b2fa99505"
+dependencies = [
+ "gdk",
+ "gdkx11-sys",
+ "gio",
+ "glib",
+ "libc",
+ "x11",
+]
+
+[[package]]
+name = "gdkx11-sys"
+version = "0.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a103facf2056ce28125a49501f98beb01d1e3c9477257a8e05cfc5d3d677709e"
+dependencies = [
+ "cairo-sys-rs",
+ "gdk-sys",
+ "glib-sys",
+ "libc",
+ "system-deps 9.0.1",
+ "x11",
 ]
 
 [[package]]
@@ -3387,8 +3526,9 @@ dependencies = [
 
 [[package]]
 name = "glory"
-version = "0.9.1"
-source = "git+https://github.com/glory-rs/glory?rev=95dcc7c8819af66b726d9bf7e809e4aec457153f#95dcc7c8819af66b726d9bf7e809e4aec457153f"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6d7e8c4014f292979b48d907932c91baf04a1a98a369dadd6403533b697c6cf4"
 dependencies = [
  "glory-apace",
  "glory-core",
@@ -3403,17 +3543,18 @@ dependencies = [
 
 [[package]]
 name = "glory-apace"
-version = "0.9.1"
-source = "git+https://github.com/glory-rs/glory?rev=95dcc7c8819af66b726d9bf7e809e4aec457153f#95dcc7c8819af66b726d9bf7e809e4aec457153f"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ed855a8cb43c803f336bbaf44e9a25352c1eed4727a0b423c12df24985bb7de3"
 dependencies = [
  "accesskit",
  "anyrender",
  "anyrender_vello_hybrid",
+ "apace-accesskit-adapter",
  "apace-dom",
  "apace-paint",
  "apace-shell",
  "apace-traits",
- "apace_accesskit",
  "cap-fs-ext",
  "cap-std",
  "fontique",
@@ -3437,16 +3578,18 @@ dependencies = [
 
 [[package]]
 name = "glory-core"
-version = "0.9.1"
-source = "git+https://github.com/glory-rs/glory?rev=95dcc7c8819af66b726d9bf7e809e4aec457153f#95dcc7c8819af66b726d9bf7e809e4aec457153f"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9f761607fb5a4e2a212f792fb328b84e972e43c53998e0c1364070acb1d1f642"
 dependencies = [
  "glory-render",
 ]
 
 [[package]]
 name = "glory-html"
-version = "0.9.1"
-source = "git+https://github.com/glory-rs/glory?rev=95dcc7c8819af66b726d9bf7e809e4aec457153f#95dcc7c8819af66b726d9bf7e809e4aec457153f"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "81b489b1194e0db8b192ec30f2a6be0bd296989e7d2609000b7bcdb700c95bec"
 dependencies = [
  "glory-render",
  "glory-style",
@@ -3454,16 +3597,18 @@ dependencies = [
 
 [[package]]
 name = "glory-render"
-version = "0.9.1"
-source = "git+https://github.com/glory-rs/glory?rev=95dcc7c8819af66b726d9bf7e809e4aec457153f#95dcc7c8819af66b726d9bf7e809e4aec457153f"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2786475bc7e8e519257157e49a3fbdda5e6d34096cc8180f04308614d64d233b"
 dependencies = [
  "glory-style",
 ]
 
 [[package]]
 name = "glory-ssr"
-version = "0.9.1"
-source = "git+https://github.com/glory-rs/glory?rev=95dcc7c8819af66b726d9bf7e809e4aec457153f#95dcc7c8819af66b726d9bf7e809e4aec457153f"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7936add2758139f154e2404ccac1000f68ebfbf5ed7701ba20832f54365fa900"
 dependencies = [
  "glory-core",
  "glory-html",
@@ -3473,16 +3618,18 @@ dependencies = [
 
 [[package]]
 name = "glory-style"
-version = "0.9.1"
-source = "git+https://github.com/glory-rs/glory?rev=95dcc7c8819af66b726d9bf7e809e4aec457153f#95dcc7c8819af66b726d9bf7e809e4aec457153f"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "84ec7b2d8c66154c3b2ba6157aebfcda18d97664d1c429726a6e7dd7acf6b847"
 dependencies = [
  "cssparser 0.38.0",
 ]
 
 [[package]]
 name = "glory-ui"
-version = "0.9.1"
-source = "git+https://github.com/glory-rs/glory?rev=95dcc7c8819af66b726d9bf7e809e4aec457153f#95dcc7c8819af66b726d9bf7e809e4aec457153f"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "03663a8600a7215275710982e30c8f6bfc9e38f0156643216ed8037924f9262d"
 dependencies = [
  "glory-core",
  "glory-render",
@@ -3492,8 +3639,9 @@ dependencies = [
 
 [[package]]
 name = "glory-web"
-version = "0.9.1"
-source = "git+https://github.com/glory-rs/glory?rev=95dcc7c8819af66b726d9bf7e809e4aec457153f#95dcc7c8819af66b726d9bf7e809e4aec457153f"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f8c8cf8b8f8801aa35df1cb59a0cb35014f402bc6d3d946008130b0c793b1200"
 dependencies = [
  "futures-util",
  "glory-core",
@@ -3508,13 +3656,13 @@ dependencies = [
 
 [[package]]
 name = "glory-wry"
-version = "0.9.1"
-source = "git+https://github.com/glory-rs/glory?rev=95dcc7c8819af66b726d9bf7e809e4aec457153f#95dcc7c8819af66b726d9bf7e809e4aec457153f"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "df05a98235f97a016bd0bfafa2e6e2139e9aab2d7ea348424b67a7217ed03b19"
 dependencies = [
- "glory-core",
+ "base64 0.23.1",
  "glory-html",
  "glory-render",
- "glory-ui",
  "serde",
  "serde_json",
 ]
@@ -3626,6 +3774,57 @@ dependencies = [
  "libc",
  "pango-sys",
  "system-deps 9.0.1",
+]
+
+[[package]]
+name = "gtk"
+version = "0.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a86cafafc177054a1d555a0b302044d2b5f82e1c1e23d152a7ba252dc6bfced0"
+dependencies = [
+ "atk",
+ "cairo-rs",
+ "field-offset",
+ "futures-channel",
+ "gdk",
+ "gdk-pixbuf",
+ "gio",
+ "glib",
+ "gtk-sys",
+ "gtk3-macros",
+ "libc",
+ "pango",
+ "pkg-config",
+]
+
+[[package]]
+name = "gtk-sys"
+version = "0.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a0e6f055c4a2ce6598b32373595b0c9985f1c7cc448afe4f09fee33fb738b488"
+dependencies = [
+ "atk-sys",
+ "cairo-sys-rs",
+ "gdk-pixbuf-sys",
+ "gdk-sys",
+ "gio-sys",
+ "glib-sys",
+ "gobject-sys",
+ "libc",
+ "pango-sys",
+ "system-deps 9.0.1",
+]
+
+[[package]]
+name = "gtk3-macros"
+version = "0.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5fcce21fcb0c4c4fc48bab8d4eee5aacdb361f85d234756430e6e793bd3d95cf"
+dependencies = [
+ "proc-macro-crate",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.4",
 ]
 
 [[package]]
@@ -3994,6 +4193,17 @@ checksum = "46a1761807faccc9a19e86944bbf40610014066306f96edcdedc2fb714bcb7b8"
 dependencies = [
  "log",
  "markup5ever 0.39.0",
+]
+
+[[package]]
+name = "html5ever"
+version = "0.40.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "456a1a377e608e555d22ddab27ac0114bc7a7b4199078108e34c2aeae6c9b130"
+dependencies = [
+ "log",
+ "markup5ever 0.40.0",
+ "memchr",
 ]
 
 [[package]]
@@ -4416,7 +4626,8 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
- "tao",
+ "tao 0.35.3",
+ "tao 0.38.0",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -4430,7 +4641,8 @@ dependencies = [
  "wasm-bindgen-test",
  "web-sys",
  "wingy-win32",
- "wry",
+ "wry 0.57.0",
+ "wry 0.58.2",
  "x25519-dalek",
  "zeroize",
 ]
@@ -4456,12 +4668,12 @@ dependencies = [
 
 [[package]]
 name = "io-extras"
-version = "0.18.4"
+version = "0.19.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2285ddfe3054097ef4b2fe909ef8c3bcd1ea52a8f0d274416caebeef39f04a65"
+checksum = "174362052ac8354d7e0c8be593872c476f204f83e6c4987d9ba760a3d801de26"
 dependencies = [
- "io-lifetimes",
- "windows-sys 0.59.0",
+ "io-lifetimes 3.0.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4469,6 +4681,12 @@ name = "io-lifetimes"
 version = "2.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06432fb54d3be7964ecd3649233cddf80db2832f47fec34c01f65b3d9d774983"
+
+[[package]]
+name = "io-lifetimes"
+version = "3.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b28156deaa5fb6c0f06c23351eefb194a4bc8e3a0e934c3cb13ff8496aa30481"
 
 [[package]]
 name = "ipnet"
@@ -4499,6 +4717,29 @@ name = "itoa"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
+
+[[package]]
+name = "javascriptcore-rs"
+version = "2.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7481d6ae0ba570cd25ac36481911395bb00715859d520da3444ad77c08762baa"
+dependencies = [
+ "bitflags",
+ "glib",
+ "javascriptcore-rs-sys",
+]
+
+[[package]]
+name = "javascriptcore-rs-sys"
+version = "2.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a6d0ad3598dd4db3a85224e1447764b62f3762c9298892474a2cf3ccd1cd11ff"
+dependencies = [
+ "glib-sys",
+ "gobject-sys",
+ "libc",
+ "system-deps 9.0.1",
+]
 
 [[package]]
 name = "javascriptcore6"
@@ -7410,9 +7651,9 @@ dependencies = [
 
 [[package]]
 name = "rustls"
-version = "0.23.46"
+version = "0.23.48"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
+checksum = "86c8de8f13bac4bb046743409c751e2343621c0293a805c143ede57c5c95c3f8"
 dependencies = [
  "aws-lc-rs",
  "log",
@@ -7517,11 +7758,11 @@ dependencies = [
 
 [[package]]
 name = "sapid"
-version = "0.9.1"
-source = "git+https://github.com/taidge/sapid?rev=bd8153ddb638a713b1e72d198e08b7669211564c#bd8153ddb638a713b1e72d198e08b7669211564c"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f354e38ee19a393cfc7462dff61cf0c8d4659f68c35bc27a4d0359a0b8e5532f"
 dependencies = [
  "glory",
- "serde_json",
 ]
 
 [[package]]
@@ -7629,6 +7870,23 @@ dependencies = [
  "precomputed-hash",
  "rustc-hash 2.1.3",
  "servo_arc 0.4.3",
+ "smallvec",
+]
+
+[[package]]
+name = "selectors"
+version = "0.41.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8322aebea94a6cc288ff884e8a49bdbceef60206c400c6c46d22e62fc4fd91a6"
+dependencies = [
+ "bitflags",
+ "cssparser 0.38.0",
+ "derive_more",
+ "log",
+ "new_debug_unreachable",
+ "precomputed-hash",
+ "rustc-hash 2.1.3",
+ "servo_arc 0.5.0",
  "smallvec",
 ]
 
@@ -7763,9 +8021,9 @@ dependencies = [
 
 [[package]]
 name = "serde"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
+checksum = "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
 dependencies = [
  "serde_core",
  "serde_derive",
@@ -7783,18 +8041,18 @@ dependencies = [
 
 [[package]]
 name = "serde_core"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48"
+checksum = "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28"
 dependencies = [
  "serde_derive",
 ]
 
 [[package]]
 name = "serde_derive"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
+checksum = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -7803,9 +8061,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",
@@ -7872,6 +8130,15 @@ name = "servo_arc"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "170fb83ab34de17dc69aa7c67482b22218ddb85da56546f9bd6b929e32a05930"
+dependencies = [
+ "stable_deref_trait",
+]
+
+[[package]]
+name = "servo_arc"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b4eceb519ec34d8290aaf6e46f435102f2bfa63f22b05a144fb16ab266d3b198"
 dependencies = [
  "stable_deref_trait",
 ]
@@ -8416,18 +8683,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "stylo_takia"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3390431d97da754766e68fcb87e328db2d2aa801ac42fe648d5edf1a82df0848"
-dependencies = [
- "bitflags",
- "stylo",
- "stylo_atoms",
- "takia",
-]
-
-[[package]]
 name = "stylo_traits"
 version = "0.23.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8525,9 +8780,9 @@ dependencies = [
 
 [[package]]
 name = "takia"
-version = "0.16.0"
+version = "0.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "60c0faabb683f723fd0ecda991d49bad555a3d98e7d0418e186790e965146781"
+checksum = "ba2887bd5d89ec46f36c0ac7cc0335298bc6afbbd55aef3c9e2d625b5b8c89e3"
 dependencies = [
  "serde",
  "slotmap",
@@ -8570,6 +8825,47 @@ dependencies = [
  "url",
  "windows 0.61.3",
  "windows-core 0.61.2",
+ "windows-version",
+ "x11-dl",
+]
+
+[[package]]
+name = "tao"
+version = "0.38.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "018765afffb658648fbdfa825af8f117ceee0499296811802d8359663932e7b7"
+dependencies = [
+ "async-channel",
+ "bitflags",
+ "block2 0.6.2",
+ "core-foundation",
+ "core-graphics",
+ "crossbeam-channel",
+ "dbus",
+ "dispatch2",
+ "dlopen2",
+ "dpi",
+ "gdkwayland-sys",
+ "gdkx11-sys",
+ "gtk",
+ "jni 0.21.1",
+ "libc",
+ "log",
+ "ndk",
+ "ndk-context",
+ "ndk-sys",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "objc2-ui-kit",
+ "parking_lot",
+ "percent-encoding",
+ "raw-window-handle",
+ "tao-macros 0.1.4",
+ "unicode-segmentation",
+ "url",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
  "windows-version",
  "x11-dl",
 ]
@@ -9729,6 +10025,50 @@ dependencies = [
 ]
 
 [[package]]
+name = "webkit2gtk"
+version = "3.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "96c626604de3cf25b809e97bdb771509428fbfa6f0b9ed45ef2e8eacedeee3c8"
+dependencies = [
+ "bitflags",
+ "cairo-rs",
+ "gdk",
+ "gdk-sys",
+ "gio",
+ "gio-sys",
+ "glib",
+ "glib-sys",
+ "gobject-sys",
+ "gtk",
+ "gtk-sys",
+ "javascriptcore-rs",
+ "libc",
+ "once_cell",
+ "soup3",
+ "webkit2gtk-sys",
+]
+
+[[package]]
+name = "webkit2gtk-sys"
+version = "3.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "99707dd86d56ab2cc7a35b083220067d28f293194f349df3afc92427f230a95b"
+dependencies = [
+ "bitflags",
+ "cairo-sys-rs",
+ "gdk-sys",
+ "gio-sys",
+ "glib-sys",
+ "gobject-sys",
+ "gtk-sys",
+ "javascriptcore-rs-sys",
+ "libc",
+ "pkg-config",
+ "soup3-sys",
+ "system-deps 9.0.1",
+]
+
+[[package]]
 name = "webkit6"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10476,9 +10816,9 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 
 [[package]]
 name = "wingy"
-version = "0.31.2"
+version = "0.31.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c1844c42d4fb32de8031412b63954ed47fa02ad1345cca92df5392f7dfe8cfb4"
+checksum = "4ff1b407a6dc9c738a541ead74b642a2adda5141b566618078884bbbc851c6e5"
 dependencies = [
  "bitflags",
  "cfg_aliases",
@@ -10503,9 +10843,9 @@ dependencies = [
 
 [[package]]
 name = "wingy-android"
-version = "0.31.2"
+version = "0.31.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a2824a0afbd1a4a780c5b8a5f6492939e3697d70550821056062a5f0f47625a3"
+checksum = "58e376482a5574b315da01e995b0d7e4426b33dce31b8aad335cd9272f1d3ccb"
 dependencies = [
  "android-activity",
  "bitflags",
@@ -10519,9 +10859,9 @@ dependencies = [
 
 [[package]]
 name = "wingy-appkit"
-version = "0.31.2"
+version = "0.31.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b9a2c6ff9902fd159316b874b0dc70110c7ddb9fd926694b01bbffb331296dac"
+checksum = "dd6ba729b359bf0beae731df9258e669af0027896554bf168e833a15926c748a"
 dependencies = [
  "bitflags",
  "block2 0.6.2",
@@ -10542,9 +10882,9 @@ dependencies = [
 
 [[package]]
 name = "wingy-common"
-version = "0.31.2"
+version = "0.31.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eb250ec6fb395290c09a9e66ebf81ad2a003a112fe5f1eb1bad8a2feb4904ee5"
+checksum = "a6f42f0ee6ff2859fe4adc1394e757478466307fedbc4364ef89c00c5e231c3c"
 dependencies = [
  "block2 0.6.2",
  "memmap2",
@@ -10561,9 +10901,9 @@ dependencies = [
 
 [[package]]
 name = "wingy-core"
-version = "0.31.2"
+version = "0.31.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ea8beafecdf86ac614cd586e603c1503392e4d7a4d253848d2624f35b740a6e8"
+checksum = "e65c509f5d1009ad3a394b3c7bb9b9a4c5be2a8f56e1c58d3ed501e40502af5d"
 dependencies = [
  "bitflags",
  "cursor-icon",
@@ -10582,9 +10922,9 @@ checksum = "a7677dee36ea5e439e3b66deea043d395da87f562d1cc726e793c68911d109ce"
 
 [[package]]
 name = "wingy-orbital"
-version = "0.31.2"
+version = "0.31.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7dbd0f4596905384d97c7dd1f98f1e708579b7d4943edb550b2532addb692800"
+checksum = "aa245804f11d491191432e143713d92b7a33fd8141147075b73fc0dabec38864"
 dependencies = [
  "bitflags",
  "libredox 0.2.0",
@@ -10599,9 +10939,9 @@ dependencies = [
 
 [[package]]
 name = "wingy-uikit"
-version = "0.31.2"
+version = "0.31.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d24bc7f189561beac3c58f7f4c08fda80d9c938db761ff18c36cbd53f07e770d"
+checksum = "2e122792e2d683ab52df2e62cf67fb7335bb26213c92f7f8cac50507ae3e5b2b"
 dependencies = [
  "bitflags",
  "block2 0.6.2",
@@ -10620,9 +10960,9 @@ dependencies = [
 
 [[package]]
 name = "wingy-wayland"
-version = "0.31.2"
+version = "0.31.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "45954de13529d48ea341e023363306c9bcec1c762d0327405e03152d3280cdc2"
+checksum = "07f0bdf7a9dd9974ad51997734d64f49cd365b197124d0af269fbd921631c36c"
 dependencies = [
  "bitflags",
  "calloop",
@@ -10648,9 +10988,9 @@ dependencies = [
 
 [[package]]
 name = "wingy-web"
-version = "0.31.2"
+version = "0.31.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5fec2b3b198e6ceff17f2dc2bbf931a92c0cdf4dd83bcef0704d2b3685511209"
+checksum = "f8c6c0de76e25b00da6e737f9259a1f24cd32174b9a3f891f8d0c1a95a81d5c8"
 dependencies = [
  "atomic-waker",
  "bitflags",
@@ -10671,9 +11011,9 @@ dependencies = [
 
 [[package]]
 name = "wingy-win32"
-version = "0.31.2"
+version = "0.31.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "03486b8d9751547b0ef3afc67f93d56a45fc09092b080d1ca315c995a44d3bd4"
+checksum = "8831817d848c55277986734e6c0b9c9bc9540e03db396f003c6dd494784e45a3"
 dependencies = [
  "bitflags",
  "cursor-icon",
@@ -10690,9 +11030,9 @@ dependencies = [
 
 [[package]]
 name = "wingy-x11"
-version = "0.31.2"
+version = "0.31.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed924cfa47a9b53127bb301f8aa4b2fbf1e8f121d2620d0c89489f2acce46b5c"
+checksum = "ea5a5e0ffe0f2bbd053cf97762e04038e15cfc31991eb6f53c693aee24045c01"
 dependencies = [
  "bitflags",
  "bytemuck",
@@ -10775,7 +11115,7 @@ dependencies = [
  "cookie",
  "crossbeam-channel",
  "dirs",
- "dom_query",
+ "dom_query 0.28.0",
  "dpi",
  "dunce",
  "gdk4",
@@ -10811,6 +11151,49 @@ dependencies = [
 ]
 
 [[package]]
+name = "wry"
+version = "0.58.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a9fadb3ce0a4ec6f7acddf364af8bbf14f5a1e532e5d5eed3b8141cdd3b3a774"
+dependencies = [
+ "base64 0.23.1",
+ "block2 0.6.2",
+ "cookie",
+ "crossbeam-channel",
+ "dirs",
+ "dom_query 0.30.0",
+ "dpi",
+ "dunce",
+ "gdkx11",
+ "gtk",
+ "http",
+ "javascriptcore-rs",
+ "jni 0.21.1",
+ "libc",
+ "ndk",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
+ "objc2-ui-kit",
+ "objc2-web-kit",
+ "percent-encoding",
+ "raw-window-handle",
+ "sha2 0.11.1",
+ "soup3",
+ "tao-macros 0.1.4",
+ "thiserror 2.0.21",
+ "url",
+ "webkit2gtk",
+ "webkit2gtk-sys",
+ "webview2-com",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
+ "windows-version",
+ "x11-dl",
+]
+
+[[package]]
 name = "x-wing"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10821,6 +11204,16 @@ dependencies = [
  "sha3 0.12.0",
  "shake",
  "x25519-dalek",
+]
+
+[[package]]
+name = "x11"
+version = "2.21.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "502da5464ccd04011667b11c435cb992822c2c0dbde1770c988480d312a0db2e"
+dependencies = [
+ "libc",
+ "pkg-config",
 ]
 
 [[package]]

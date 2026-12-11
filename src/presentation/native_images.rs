@@ -71,8 +71,14 @@ struct Pending {
     url: String,
     cancel: Arc<Cancel>,
 }
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct ImageOwner {
+    runtime: glory::core::RuntimeId,
+    slot: u32,
+    generation: u32,
+}
 struct Entry {
-    owner: glory::core::InstanceId,
+    owner: ImageOwner,
     bytes: Bytes,
 }
 #[derive(Default)]
@@ -82,7 +88,7 @@ struct State {
     next: u64,
     next_job: u64,
     entries: BTreeMap<String, Entry>,
-    owners: HashMap<glory::core::InstanceId, BTreeSet<String>>,
+    owners: HashMap<ImageOwner, BTreeSet<String>>,
     pending: BTreeMap<u64, Pending>,
     stats: Stats,
 }
@@ -158,10 +164,15 @@ impl ScopedImageRegistry {
         mime: &str,
         bytes: Vec<u8>,
     ) -> Result<String, String> {
-        let owner = scope.id();
-        if !owner.is_alive() {
+        let instance = scope.id();
+        if !instance.is_alive() {
             return Err("The native image scope is retired.".into());
         }
+        let owner = ImageOwner {
+            runtime: instance.runtime(),
+            slot: instance.slot(),
+            generation: instance.generation(),
+        };
         if !matches!(
             mime.split(';').next().unwrap_or_default().trim(),
             "image/png" | "image/jpeg" | "image/webp" | "image/gif"
@@ -238,7 +249,7 @@ impl ScopedImageRegistry {
         }
         cancel_matching(&state, Some(url));
     }
-    fn revoke_owner(&self, owner: glory::core::InstanceId) {
+    fn revoke_owner(&self, owner: ImageOwner) {
         let Ok(mut state) = self.inner.state.lock() else {
             return;
         };

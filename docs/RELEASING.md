@@ -14,11 +14,10 @@ This checklist continues to describe local desktop and evidence operations.
 
 - A clean inkson worktree except for deliberate release changes.
 - Sibling `../arkret-rust-sdk`, `../garth`, and `../chime` checkouts matching
-  the local release plan. `Cargo.toml` and `Cargo.lock` pin the official
-  GitHub revisions of Glory and Sapid. `scripts/ui_dependencies.py` verifies
-  full immutable revisions, versions, transitive Glory source alignment and the
-  bundled Sapid stylesheet. Dependency updates must update the manifest and lock
-  together; branch and tag references are rejected.
+  the local release plan. `Cargo.toml` and `Cargo.lock` pin the crates.io
+  releases of Glory and Sapid. `scripts/ui_dependencies.py` verifies registry
+  sources, versions, and the bundled Sapid stylesheet, including the registry
+  and version of every resolved Glory crate. Update the manifest and lock together.
 - Python 3 and the `wasm-bindgen-cli` version resolved by `Cargo.lock`.
 - Docker for web image evidence.
 - Optional local signing tools:

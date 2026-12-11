@@ -69,7 +69,7 @@ Temporary missing Current data hides and makes the retained composer inert.
 Official file reads wait for availability between bounded 64 KiB chunks and
 fail closed when the owner or target retires.
 
-The Glory 0.9.1 host API does not expose a media widget or a file-drop wrapper
+The Glory 0.11.0 host API does not expose a media widget or a file-drop wrapper
 around interactive children. Browser audio/video uses an owner-scoped media
 leaf; native audio/video attachments provide validated download/external playback. File
 selection uses the official FileController; dropping anywhere in the composer
@@ -117,9 +117,8 @@ Message action resolves the human or agent recipient with the existing account
 and generation fences. Narrow layouts show either the list or its detail.
 Back returns to the list, and each pane scrolls independently.
 
-Glory 0.9.1 and Sapid 0.9.1 resolve from their official GitHub repositories at
-full revisions declared in `Cargo.toml` and locked by Cargo. Build provenance and
-Sapid CSS come from that graph; no local sibling checkout supplies UI assets.
+`Cargo.toml` pins Glory and Sapid to the crates.io `0.11.0` releases.
+Build provenance and Sapid CSS come from the versions locked in `Cargo.lock`.
 
 Card descriptions and syntheses use Sapid MarkdownEditor. The accepted Markdown
 source is authoritative, bounded to 8192 bytes, and never reconstructed from the

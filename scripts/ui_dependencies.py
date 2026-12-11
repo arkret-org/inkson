@@ -3,13 +3,10 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
-import tomllib
 
-EXPECTED = {"glory": "0.9.1", "sapid": "0.9.1"}
-REPOSITORIES = {"glory": "https://github.com/glory-rs/glory",
-                "sapid": "https://github.com/taidge/sapid"}
+EXPECTED = {"glory": "0.11.0", "sapid": "0.11.0"}
+REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
 
 
 def cargo_environment(root, environment=None):
@@ -24,23 +21,7 @@ def cargo_metadata(root, environment=None):
     return metadata
 
 
-def pinned_sources(metadata):
-    manifest = Path(metadata["workspace_root"]) / "Cargo.toml"
-    dependencies = tomllib.loads(manifest.read_text(encoding="utf-8"))["workspace"]["dependencies"]
-    result = {}
-    for name, repository in REPOSITORIES.items():
-        dependency = dependencies[name]
-        revision = dependency.get("rev", "")
-        if (dependency.get("git") != repository or not re.fullmatch(r"[0-9a-f]{40}", revision)
-                or any(key in dependency for key in ("path", "branch", "tag"))
-                or dependency.get("version") != "=" + EXPECTED[name]):
-            raise RuntimeError(f"{name} requires its official Git repository and a full immutable revision")
-        result[name] = f"git+{repository}?rev={revision}#{revision}"
-    return result
-
-
 def ui_packages(metadata):
-    sources = pinned_sources(metadata)
     result = {}
     for name, expected in EXPECTED.items():
         packages = [package for package in metadata["packages"] if package["name"] == name]
@@ -48,16 +29,18 @@ def ui_packages(metadata):
             raise RuntimeError(f"Expected one resolved {name} package, found {len(packages)}")
         package = packages[0]
         source = package.get("source") or ""
-        if source != sources[name] or package["version"] != expected:
-            raise RuntimeError(f"{name} must match its pinned Git revision and version {expected}: {source!r} {package['version']!r}")
+        if source != REGISTRY or package["version"] != expected:
+            raise RuntimeError(f"{name} must resolve to crates.io release {expected}: {source!r} {package['version']!r}")
         manifest = Path(package["manifest_path"]).resolve()
         if not manifest.is_file():
             raise FileNotFoundError(manifest)
         result[name] = {"source": source,
                         "manifest_path": str(manifest), "version": package["version"]}
     for package in metadata["packages"]:
-        if package["name"].startswith("glory-") and package.get("source") != sources["glory"]:
-            raise RuntimeError(f"Mixed Glory sources: {package['name']} {package.get('source')!r}")
+        if package["name"].startswith("glory-") and (
+            package.get("source") != REGISTRY or package["version"] != EXPECTED["glory"]
+        ):
+            raise RuntimeError(f"{package['name']} must resolve to crates.io release {EXPECTED['glory']}")
     return result
 
 

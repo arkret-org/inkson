@@ -32,8 +32,8 @@ base64 = "0.23"
 chacha20poly1305 = { version = "0.11", default-features = false }
 chime = { version = "0.3.0", path = "../chime" }
 chrono = "0.4.45"
-glory = { version = "=0.9.1", git = "https://github.com/glory-rs/glory", rev = "95dcc7c8819af66b726d9bf7e809e4aec457153f", default-features = false, features = ["css", "markdown"] }
-sapid = { version = "=0.9.1", git = "https://github.com/taidge/sapid", rev = "bd8153ddb638a713b1e72d198e08b7669211564c", default-features = false, features = ["code", "editor", "files", "json", "dates"] }
+glory = { version = "=0.11.0", default-features = false, features = ["css", "markdown"] }
+sapid = { version = "=0.11.0", default-features = false, features = ["code", "editor", "files", "json", "dates", "markdown"] }
 ed25519-dalek = "3.0.0"
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 getrandom = "0.4.3"
@@ -76,7 +76,12 @@ default = []
 # Library consumers do not choose a UI renderer. Application builds select
 # their actual renderer explicitly, keeping desktop system libraries optional.
 app = []
-desktop = ["app", "glory/apace-shell", "glory/apace-assets", "glory/apace-accesskit", "dep:wry", "dep:tao", "dep:wingy-win32", "dep:embed-resource", "dep:tracing-subscriber"]
+desktop = [
+    "app",
+    "glory/apace-shell", "glory/apace-assets", "glory/apace-accesskit",
+    "dep:wry", "dep:tao", "dep:wry-gtk4", "dep:tao-gtk4",
+    "dep:wingy-win32", "dep:embed-resource", "dep:tracing-subscriber",
+]
 web = ["app", "glory/web"]
 # Deferred protocol surfaces are compiled by default for unit coverage but
 # hidden from the local 1.0 UI unless explicitly opted in.
@@ -209,12 +214,17 @@ zeroize = { workspace = true, features = ["derive"] }
 [target.'cfg(target_os = "windows")'.dependencies]
 wingy-win32 = { version = "0.31.2", optional = true }
 
+# The isolated LiveKit host uses the GTK4 window and WebKitGTK 6 backend on GTK platforms.
+[target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies]
+wry-gtk4 = { package = "wry", git = "https://github.com/Ranrar/wry", rev = "006d0155eb46dedb6c43fa3aa152e55d162a4aa5", version = "0.57.0", features = ["wayland"], optional = true }
+tao-gtk4 = { package = "tao", git = "https://github.com/johncarmack1984/tao", rev = "1879ad839cb8caaf7b4c733392c21f68a86787f4", version = "0.35.3", optional = true }
+
+[target.'cfg(all(not(target_arch = "wasm32"), not(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))))'.dependencies]
+wry = { version = "=0.58.2", optional = true }
+tao = { version = "=0.38.0", optional = true }
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 opener = "0.9.0"
-# The isolated media process hosts the existing LiveKit/SFrame implementation.
-# Product controls and navigation use Glory/Blitz in the parent process.
-wry = { git = "https://github.com/Ranrar/wry", rev = "006d0155eb46dedb6c43fa3aa152e55d162a4aa5", version = "0.57.0", features = ["wayland"], optional = true }
-tao = { git = "https://github.com/johncarmack1984/tao", rev = "1879ad839cb8caaf7b4c733392c21f68a86787f4", version = "0.35.3", optional = true }
 arboard = { version = "3.6.1", default-features = false }
 mime_guess = { version = "2" }
 rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal"] }

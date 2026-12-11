@@ -27,4 +27,4 @@ foreach ($name in @("inkson","arkret-rust-sdk","arkret","garth","chime")) {
     if (-not (Test-Path -LiteralPath $source)) { throw "Missing sibling dependency: $source" }
     Copy-CleanDirectory -Source $source -Destination (Join-Path $context $name)
 }
-Write-Host "Prepared Docker context at $context; Cargo fetches Glory/Sapid at their locked Git revisions"
+Write-Host "Prepared Docker context at $context. Cargo fetches the locked Glory and Sapid releases from crates.io."

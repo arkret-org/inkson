@@ -404,7 +404,7 @@ mod tests {
         fn apply(
             &mut self,
             changes: &[glory::render::Mutation],
-        ) -> std::result::Result<glory::render::Receipt, glory::render::Error> {
+        ) -> std::result::Result<glory::render::Receipt, glory::render::ApplyError> {
             self.memory.apply(changes)
         }
         fn request(

@@ -104,7 +104,7 @@ pub(super) fn date_time_with_field(
         )
     });
     let selected = scope.bond(move || sapid::parse_local_date_time(&value.get()).ok());
-    let picker = sapid::date_time_picker(key, provider, sapid::DateTimePolicy::Civil)
+    let picker = sapid::date_time_picker_input(key, provider, sapid::DateTimePolicy::Civil)
         .unstyled()
         .name(label)
         .value(selected)

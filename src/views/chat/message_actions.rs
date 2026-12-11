@@ -571,9 +571,9 @@ pub(super) fn finite_menu(props: FiniteMenuProps) -> View {
             .node_ref(menu.panel)
             .focus(FocusMode::Programmatic)
             .style(content.bond(move || {
-                let mut style = Style::new();
-                style.max_height = max_height.get().map(glory::style::Limit::Px);
-                style
+                Style::new().with_patch(glory::style::StylePatch::MaxHeight(
+                    max_height.get().map(glory::style::Limit::Px),
+                ))
             }))
             .semantics(panel_metadata);
         let mut kinds = vec![EventKind::Navigate, EventKind::Dismiss];

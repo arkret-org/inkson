@@ -165,11 +165,11 @@ The repository includes CI for:
 
 CI checks out `arkret-rust-sdk`, `garth`, and `chime` next to `inkson` because `Cargo.toml` uses sibling path dependencies. The expected GitHub repository names use those three names under `${OWNER}`.
 
-Library consumers keep the default renderer-free feature set. The `app` feature enables application code, `web` selects the browser host, and `desktop` selects the native host. Cargo fetches Glory/Sapid from the exact GitHub revisions recorded in Cargo.lock. The desktop graph uses the reviewed renderer sources recorded in Cargo.lock; see [desktop dependency maintenance](docs/desktop-dependency-maintenance.md). Library or Web success alone does not establish native desktop startup or authenticated UI acceptance.
+Library consumers keep the default renderer-free feature set. The `app` feature enables application code, `web` selects the browser host, and `desktop` selects the native host. Cargo fetches Glory and Sapid from the crates.io releases in `Cargo.lock`. See [desktop dependency maintenance](docs/desktop-dependency-maintenance.md) for the native renderer and its verification requirements.
 
 ### Gitea Actions
 
-The Gitea smoke workflow lives in `.gitea/workflows/smoke.yml`. It follows the lightweight Rust-check structure used by the related synpad workflows and checks out `inkson`, `arkret-rust-sdk`, `garth`, and `chime` as sibling directories so the local path dependencies resolve. Glory/Sapid are checked out as public UI dependencies.
+The Gitea smoke workflow lives in `.gitea/workflows/smoke.yml`. It follows the lightweight Rust-check structure used by the related synpad workflows and checks out `inkson`, `arkret-rust-sdk`, `garth`, and `chime` as sibling directories so the local path dependencies resolve. Its UI dependency check verifies the locked Glory and Sapid releases.
 
 The smoke job installs the Linux desktop build packages and runs:
 
@@ -181,7 +181,7 @@ cargo test --locked --features app
 
 The expected Gitea repository names use the three dependency repository names under `${OWNER}`.
 
-The Docker image serves the Glory/Sapid Web bundle with nginx and SPA deep-link fallback. Prepare the sibling application/SDK/spec context; Cargo fetches the locked Glory/Sapid Git dependencies during the build. On Windows, verify that the builder stores its data on D: or a remote host before building:
+The Docker image serves the Glory/Sapid Web bundle with nginx and SPA deep-link fallback. Prepare the sibling application/SDK/spec context. Cargo fetches the locked Glory and Sapid releases from crates.io during the build. On Windows, verify that the builder stores its data on D: or a remote host before building:
 
 Set `INKSON_STATION_URL=https://your-station.example` when running the image to preselect the deployment's Station for fresh web clients. This optional HTML metadata is validated with the client's normal URL policy; existing saved accounts and Station choices are retained. Without it, the development default remains `https://local.host`.
 

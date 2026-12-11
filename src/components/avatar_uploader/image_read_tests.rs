@@ -23,7 +23,7 @@ impl Render for DelayedHost {
             ..Default::default()
         }
     }
-    fn apply(&mut self, mutations: &[Mutation]) -> std::result::Result<Receipt, render::Error> {
+    fn apply(&mut self, mutations: &[Mutation]) -> std::result::Result<Receipt, ApplyError> {
         let receipt = self.tree.apply(mutations)?;
         self.wire.borrow_mut().applied = receipt.applied;
         Ok(receipt)
