@@ -269,3 +269,64 @@ test("composer keeps the caret in a Chinese sentence when choosing a member", as
   await expect(byClass(page, "chat-message").filter({hasText:"第一版输入栏验证"})).toBeVisible();
 
 });
+
+test("rendered mention chips keep their controls separate on desktop and narrow screens", async ({ page }) => {
+  await openDiscussion(page);
+  const composer = byClass(page, "chat-composer");
+  const input = inputByClass(composer, "chat-input");
+  const suggestions = composer.locator(".mention-picker .mention-suggestion");
+
+  await input.fill("@");
+  await expect(suggestions.first()).toBeVisible();
+  const selfChoice = suggestions.filter({ has: page.locator(".mention-self-label") });
+  await expect(selfChoice).toHaveCount(1);
+  await selfChoice.click();
+  await expect(composer.locator(".mention-chip-label").filter({ hasText: /^@me$/ })).toBeVisible();
+
+  await input.press("End");
+  await page.keyboard.insertText("@");
+  await expect(suggestions.first()).toBeVisible();
+  const candidate = await suggestions.evaluateAll((rows) => {
+    const labels = rows.map((row) => (row.querySelector(".mention-suggestion-subtitle") ?? row.querySelector(".mention-suggestion-name"))?.textContent?.trim() ?? "");
+    const self = rows.findIndex((row) => row.querySelector(".mention-self-label") !== null);
+    return labels.reduce((best, label, index) =>
+      index !== self && label.length > (labels[best]?.length ?? 0) ? index : best, -1);
+  });
+  expect(candidate).toBeGreaterThanOrEqual(0);
+  await suggestions.nth(candidate).click();
+  const chips = composer.locator(".mention-chip");
+  await expect(chips).toHaveCount(2);
+  const self = chips.filter({ has: page.locator(".mention-chip-label").filter({ hasText: /^@me$/ }) });
+  const removeSelf = self.getByRole("button");
+  const label = self.locator(".mention-chip-label");
+  const subtitle = self.locator(".mention-chip-subtitle");
+  const chipRow = composer.locator(".mention-chip-row");
+
+  for (const width of [900, 360]) {
+    await page.setViewportSize({ width, height: 780 });
+    await expect(chipRow).toBeVisible();
+    await expect(subtitle).toBeVisible();
+    const [bounds, labelBox, subtitleBox, removeBox] = await Promise.all(
+      [chipRow, label, subtitle, removeSelf].map((element) => element.boundingBox()),
+    );
+    expect(bounds).not.toBeNull();
+    expect(labelBox).not.toBeNull();
+    expect(subtitleBox).not.toBeNull();
+    expect(removeBox).not.toBeNull();
+    expect(subtitleBox!.x - labelBox!.x - labelBox!.width).toBeGreaterThanOrEqual(5);
+    expect(removeBox!.x - subtitleBox!.x - subtitleBox!.width).toBeGreaterThanOrEqual(5);
+    expect(removeBox!.width).toBe(24);
+    expect(removeBox!.height).toBe(24);
+    for (const chip of await chips.all()) {
+      const box = await chip.boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.x).toBeGreaterThanOrEqual(bounds!.x - 1);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(bounds!.x + bounds!.width + 1);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(width + 1);
+    }
+    await removeSelf.focus();
+    await expect(removeSelf).toBeFocused();
+  }
+  await removeSelf.press("Enter");
+  await expect(chips).toHaveCount(1);
+});

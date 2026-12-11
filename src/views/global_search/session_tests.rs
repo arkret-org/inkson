@@ -73,7 +73,7 @@ async fn accepted_search_source_remains_readable_after_cold_account_reopen() {
     let mut cold = LocalStateStore::with_path(directory.path().join("holder.json"));
     cold.switch_active_account(&account).unwrap();
     let (view, _) = search_local(
-        SearchSource::Borrowed(&cold),
+        &cold,
         &account.authority,
         &account.device_id,
         "needle",
@@ -298,10 +298,7 @@ async fn native_search_policy_replacement_cancels_the_old_boundary_and_cold_read
     reopened.switch_active_account(&account).unwrap();
     assert!(
         search_local_with_clock(
-            (
-                SearchSource::Borrowed(&reopened),
-                SearchClock::Controlled(timer.clone())
-            ),
+            (&reopened, SearchClock::Controlled(timer.clone())),
             &account.authority,
             &account.device_id,
             "needle",
@@ -606,7 +603,7 @@ async fn native_search_account_list_removal_withdraws_retained_body_and_cold_ret
     cold.switch_active_account(&account).unwrap();
     assert!(cold.search_session_matches(&account.authority, &account.device_id));
     let (view, _) = search_local(
-        SearchSource::Borrowed(&cold),
+        &cold,
         &account.authority,
         &account.device_id,
         "needle",
@@ -948,7 +945,10 @@ async fn native_search_holder_samples_expiry_inside_the_acquired_store_read() {
         move |write| write(&mut writer.lock().unwrap()),
     );
     assert_eq!(timer.now(), initial);
-    let source = SearchSource::Host(handle, &grant);
+    let source = HostSearchSource {
+        store: handle,
+        grant: &grant,
+    };
     assert_eq!(
         source.holder_deadline_with_clock(
             &account.authority,

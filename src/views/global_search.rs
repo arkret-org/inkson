@@ -145,48 +145,53 @@ impl ManualSearchClock {
     }
 }
 
-enum SearchSource<'a> {
-    #[allow(dead_code)]
-    Borrowed(&'a LocalStateStore),
-    Live(crate::presentation::SharedStateStore),
-    #[cfg(not(target_arch = "wasm32"))]
-    Host(
-        crate::runtime::input::StateStoreHandle,
-        &'a crate::state::PersistedSessionGrant,
-    ),
-}
+trait LocalSearchSource {
+    fn with_store<R>(&self, read: impl FnOnce(&LocalStateStore) -> R) -> R;
 
-impl SearchSource<'_> {
-    fn with_store<R>(&self, read: impl FnOnce(&LocalStateStore) -> R) -> R {
-        match self {
-            Self::Borrowed(store) => read(store),
-            Self::Live(store) => store.read(read),
-            #[cfg(not(target_arch = "wasm32"))]
-            Self::Host(store, _) => store.read(read),
-        }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn holder_deadline(
-        &self,
-        account: &arkret_sdk::AccountId,
-        device: &arkret_sdk::DeviceId,
-    ) -> SearchDeadline {
-        self.holder_deadline_with_clock(account, device, &SearchClock::System)
-    }
     fn holder_deadline_with_clock(
         &self,
         account: &arkret_sdk::AccountId,
         device: &arkret_sdk::DeviceId,
         time: &SearchClock,
     ) -> SearchDeadline {
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Self::Host(_, grant) = self {
-            return self.with_store(|store| {
-                store.search_valid_until_with_grant(account, device, time.now(), Some(grant))
-            });
-        }
         self.with_store(|store| store.search_session_valid_until(account, device, time.now()))
+    }
+}
+
+impl LocalSearchSource for crate::presentation::SharedStateStore {
+    fn with_store<R>(&self, read: impl FnOnce(&LocalStateStore) -> R) -> R {
+        self.read(read)
+    }
+}
+
+#[cfg(test)]
+impl LocalSearchSource for &LocalStateStore {
+    fn with_store<R>(&self, read: impl FnOnce(&LocalStateStore) -> R) -> R {
+        read(self)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct HostSearchSource<'a> {
+    store: crate::runtime::input::StateStoreHandle,
+    grant: &'a crate::state::PersistedSessionGrant,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl LocalSearchSource for HostSearchSource<'_> {
+    fn with_store<R>(&self, read: impl FnOnce(&LocalStateStore) -> R) -> R {
+        self.store.read(read)
+    }
+
+    fn holder_deadline_with_clock(
+        &self,
+        account: &arkret_sdk::AccountId,
+        device: &arkret_sdk::DeviceId,
+        time: &SearchClock,
+    ) -> SearchDeadline {
+        self.with_store(|store| {
+            store.search_valid_until_with_grant(account, device, time.now(), Some(self.grant))
+        })
     }
 }
 
@@ -201,7 +206,10 @@ pub(crate) async fn search_native_index(
     limit: usize,
 ) -> anyhow::Result<(IndexSearchView, SearchDeadline)> {
     let (mut view, policy_deadline) = search_local(
-        SearchSource::Host(store.clone(), grant),
+        HostSearchSource {
+            store: store.clone(),
+            grant,
+        },
         authority,
         device_id,
         query,
@@ -210,7 +218,11 @@ pub(crate) async fn search_native_index(
         limit,
     )
     .await?;
-    let holder_deadline = SearchSource::Host(store, grant).holder_deadline(authority, device_id);
+    let holder_deadline = HostSearchSource { store, grant }.holder_deadline_with_clock(
+        authority,
+        device_id,
+        &SearchClock::System,
+    );
     let deadline = earliest_deadline(holder_deadline, policy_deadline);
     if holder_deadline.is_none() || deadline.is_some_and(|value| value <= chrono::Utc::now()) {
         view.results.clear();
@@ -233,7 +245,7 @@ async fn local_decrypted_index_search(
     limit: usize,
 ) -> anyhow::Result<IndexSearchView> {
     search_local(
-        SearchSource::Borrowed(store),
+        store,
         authority,
         device_id,
         query,
@@ -247,7 +259,7 @@ async fn local_decrypted_index_search(
 
 #[cfg(any(test, not(target_arch = "wasm32")))]
 async fn search_local(
-    source: SearchSource<'_>,
+    source: impl LocalSearchSource,
     authority: &arkret_sdk::AccountId,
     device_id: &arkret_sdk::DeviceId,
     query: &str,
@@ -267,7 +279,7 @@ async fn search_local(
     .await
 }
 async fn search_local_with_clock(
-    (source, time): (SearchSource<'_>, SearchClock),
+    (source, time): (impl LocalSearchSource, SearchClock),
     authority: &arkret_sdk::AccountId,
     device_id: &arkret_sdk::DeviceId,
     query: &str,
@@ -879,7 +891,7 @@ fn run_search(
         #[cfg(all(target_arch = "wasm32", any(feature = "spec-conformance", feature = "wasm-localstorage-secrets-test")))]
         observe_search_holder(&context, &authority, &device);
         let response = search_local_with_clock(
-            (SearchSource::Live(context.state_store.clone()), time.clone()),
+            (context.state_store.clone(), time.clone()),
             &authority,
             &device,
             &query,

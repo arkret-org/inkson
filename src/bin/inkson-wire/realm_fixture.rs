@@ -666,8 +666,6 @@ impl Builder {
         let method = DidUrl::new(format!("{did}#runtime-key-1")).map_err(anyhow::Error::msg)?;
         let pairing_id =
             OpaqueLocalId::new("fixture-assistant-pairing").map_err(anyhow::Error::msg)?;
-        let approval_id =
-            OpaqueLocalId::new("fixture-assistant-approval").map_err(anyhow::Error::msg)?;
         let expires_at = time(65);
         let bootstrap = AgentPairingBootstrap {
             arkret_base_url: "https://server.local".into(),
@@ -719,9 +717,6 @@ impl Builder {
             ),
             "runtime candidate possession signature is invalid"
         );
-        let approval_digest = arkret_models_collaboration::agent_operations::agent_key_pairing_request_binding_digest(
-            ServiceOperationId::GATE_ACCOUNT_COMMAND_PAIR_AGENT_KEY_V1, &controller.principal_id, &agent_id, &pairing_id, &approval_id,
-            expires_at, &controller.station_id, &runtime_digest)?;
         let authorize_payload = AgentKeyAuthorizePayload {
             agent_id: agent_id.clone(),
             key_id: NonEmptyString::new(method.as_str()).map_err(anyhow::Error::msg)?,
@@ -732,13 +727,7 @@ impl Builder {
             audience: vec![controller.station_id.to_string()],
             issued_at: time(5),
             expires_at: None,
-            approval_evidence: AgentKeyApprovalEvidence {
-                kind: AgentKeyApprovalEvidenceKind::PairingRequest,
-                evidence_ref: None,
-                request_canonical_digest: Some(approval_digest),
-                pairing_request_id: Some(pairing_id),
-                approved_by: Some(controller.principal_id.clone()),
-            },
+            expected_control_commit_id: genesis.commit.commit_id.clone(),
             supersedes: vec![],
             revocation_check_ref: None,
             runtime_attestation: None,
