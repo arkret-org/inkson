@@ -2,10 +2,13 @@ import { inputByClass } from "./uiControl";
 import { byClass } from "./strandsHarness";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
+  observedAccountSubscribeDeliveries,
   openDiscussion,
+  openKanban,
   openSettings,
   refreshServer,
   registerStrandsBeforeEach,
+  selectRealmChat,
 } from "./strandsHarness";
 
 registerStrandsBeforeEach();
@@ -271,8 +274,14 @@ test("composer keeps the caret in a Chinese sentence when choosing a member", as
 });
 
 test("rendered mention chips keep their controls separate on desktop and narrow screens", async ({ page }) => {
-  await openDiscussion(page);
+  await expect.poll(() => observedAccountSubscribeDeliveries(page).some(
+    ({ body }) => body.includes('"kind":"catchup_complete"'),
+  )).toBe(true);
+  await expect(byClass(page, "status-label").last()).toContainText("Online");
+  await openKanban(page);
+  await selectRealmChat(page, "Team discussion");
   const composer = byClass(page, "chat-composer");
+  await expect(composer).toBeVisible();
   const input = inputByClass(composer, "chat-input");
   const suggestions = composer.locator(".mention-picker .mention-suggestion");
 
@@ -317,13 +326,16 @@ test("rendered mention chips keep their controls separate on desktop and narrow 
     expect(removeBox!.x - subtitleBox!.x - subtitleBox!.width).toBeGreaterThanOrEqual(5);
     expect(removeBox!.width).toBe(24);
     expect(removeBox!.height).toBe(24);
-    for (const chip of await chips.all()) {
-      const box = await chip.boundingBox();
-      expect(box).not.toBeNull();
-      expect(box!.x).toBeGreaterThanOrEqual(bounds!.x - 1);
-      expect(box!.x + box!.width).toBeLessThanOrEqual(bounds!.x + bounds!.width + 1);
-      expect(box!.x + box!.width).toBeLessThanOrEqual(width + 1);
-    }
+    // Resize can animate the sidebar. Compare the row and every chip in the
+    // same layout frame rather than mixing coordinates from successive frames.
+    await expect.poll(() => chipRow.evaluate((row, viewportWidth) => {
+      const bounds = row.getBoundingClientRect();
+      const overflows = Array.from(row.querySelectorAll(".mention-chip"), (chip) => {
+        const box = chip.getBoundingClientRect();
+        return Math.max(bounds.left - box.left, box.right - bounds.right, box.right - viewportWidth);
+      });
+      return overflows.length === 2 ? Math.max(...overflows) : Infinity;
+    }, width)).toBeLessThanOrEqual(1);
     await removeSelf.focus();
     await expect(removeSelf).toBeFocused();
   }
