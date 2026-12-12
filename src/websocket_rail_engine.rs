@@ -30,9 +30,6 @@ use crate::transport::websocket::{
 };
 use crate::transport::websocket_rail::{SharedConnection, WebSocketRail};
 
-/// Delay before re-establishing after a close that carried no drain hint.
-const RECONNECT_FLOOR: Duration = Duration::from_secs(1);
-
 /// Runtime inputs of the rail engine.
 #[derive(Clone)]
 pub struct WebSocketRailContext {
@@ -64,6 +61,9 @@ pub async fn run_websocket_rail_engine(
     if !is_active() {
         return;
     }
+    let mut backoff =
+        garth::ReconnectScope::WebSocket(start_profile_id.as_deref().unwrap_or_default())
+            .schedule();
     while is_active() {
         let Some(base_url) = ctx.rail.base_url() else {
             break;
@@ -109,6 +109,7 @@ pub async fn run_websocket_rail_engine(
             max_frame_bytes,
             &ctx,
             &is_active,
+            &mut backoff,
         )
         .await;
         connection.close();
@@ -121,7 +122,10 @@ pub async fn run_websocket_rail_engine(
                     && crate::identity::session_refresh::refresh_authenticated_session_after_unauthorized(&ctx.base_url.get()).await.is_err() {
                     break;
                 }
-                crate::runtime_helpers::sleep_for(reconnect_delay(after_ms)).await;
+                let delay = reconnect_delay(&mut backoff, after_ms);
+                if !crate::runtime_helpers::wait_for_reconnect(delay, &is_active).await {
+                    break;
+                }
             }
             WebSocketTransportDecision::FallbackHttp => break,
         }
@@ -151,6 +155,7 @@ async fn pump_until_closed<S: WebSocketSocket, F: Fn() -> bool>(
     max_frame_bytes: u32,
     ctx: &WebSocketRailContext,
     is_active: &F,
+    backoff: &mut garth::RetrySchedule,
 ) -> (WebSocketCloseCode, Option<u32>) {
     let result = pump_until_closed_inner(
         &mut socket,
@@ -160,6 +165,7 @@ async fn pump_until_closed<S: WebSocketSocket, F: Fn() -> bool>(
         max_frame_bytes,
         ctx,
         is_active,
+        backoff,
     )
     .await;
     connection.close();
@@ -174,6 +180,7 @@ async fn pump_until_closed_inner<S, F>(
     advertised_max_frame_bytes: u32,
     ctx: &WebSocketRailContext,
     is_active: &F,
+    backoff: &mut garth::RetrySchedule,
 ) -> (WebSocketCloseCode, Option<u32>)
 where
     S: WebSocketSocket,
@@ -360,6 +367,7 @@ where
                 );
                 connection.set_ready(state.phase() == WebSocketConnectionPhase::Ready);
                 ctx.rail.welcomed();
+                backoff.reset();
                 ctx.rail.attach(connection.clone());
             }
             WebSocketServerFrame::ConnectionControl { payload, .. } => {
@@ -466,8 +474,8 @@ async fn connector_for(ctx: &WebSocketRailContext) -> Option<InksonWebSocketConn
     ))
 }
 
-fn reconnect_delay(after_ms: u32) -> Duration {
-    Duration::from_millis(u64::from(after_ms)).max(RECONNECT_FLOOR)
+fn reconnect_delay(backoff: &mut garth::RetrySchedule, after_ms: u32) -> Duration {
+    backoff.next_delay_with_hint(Some(Duration::from_millis(u64::from(after_ms))))
 }
 
 #[cfg(test)]
@@ -476,9 +484,13 @@ mod tests {
 
     #[test]
     fn a_drain_delay_is_never_shortened_by_the_floor() {
-        assert_eq!(reconnect_delay(5_000), Duration::from_millis(5_000));
+        let mut backoff = garth::ReconnectScope::WebSocket("profile").schedule();
+        assert_eq!(
+            reconnect_delay(&mut backoff, 120_000),
+            Duration::from_secs(120)
+        );
         // §8 only sets a lower bound; a close with no hint still waits rather
         // than reconnecting in a tight loop.
-        assert_eq!(reconnect_delay(0), RECONNECT_FLOOR);
+        assert!(reconnect_delay(&mut backoff, 0) >= Duration::from_secs(2));
     }
 }

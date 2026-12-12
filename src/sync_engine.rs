@@ -74,14 +74,6 @@ impl ConnectionState {
     }
 }
 
-/// Failure-backoff bounds for the account subscribe loop. The doubling ladder
-/// itself is [`garth::RetrySchedule`]; these are just its floor/ceiling. A 1s floor
-/// keeps recovery noticeable to the user; a 60s ceiling stops a wedged server
-/// from being hammered by retries. Kept as `Duration` so there is a single unit
-/// (F-10: the old seconds-vs-milliseconds split across engines is gone).
-const BACKOFF_FLOOR: Duration = Duration::from_secs(1);
-const BACKOFF_CEILING: Duration = Duration::from_secs(60);
-
 const TO_DEVICE_PAGE_LIMIT: u32 = 1000;
 const MAX_TO_DEVICE_BACKFILL_PAGES: usize = 32;
 
@@ -271,7 +263,7 @@ impl AccountTransportProvider {
         .await
         .map_err(|error| {
             self.invalidate_terminal_refresh(session_generation, &error);
-            garth::Error::Protocol(error.to_string())
+            crate::runtime_helpers::stream_error(error)
         })?;
         let selected_realm_id = self.ctx.selected_realm_id.get();
         if let Ok(realm_id) = arkret_sdk::RealmId::new(selected_realm_id.clone())
@@ -1715,6 +1707,12 @@ impl InksonAccountProjector {
 }
 
 impl AccountBatchProjector for InksonAccountProjector {
+    fn is_active(&self) -> bool {
+        self.active()
+            && !self.ctx.token.get().trim().is_empty()
+            && self.request_filter == Some(selected_account_filter(&self.ctx))
+    }
+
     async fn reset_baseline(&self) -> garth::Result<()> {
         self.reset_account_context().await
     }
@@ -1986,7 +1984,7 @@ pub async fn run_sync_engine(
             return;
         }
     };
-    let mut backoff = garth::RetrySchedule::new(BACKOFF_FLOOR, BACKOFF_CEILING);
+    let mut backoff = garth::ReconnectScope::Account(&device_id).schedule();
     let mut terminal: Option<SyncStatusEvent> = None;
     let station_cas_projection = std::sync::Arc::new(tokio::sync::Mutex::new(
         garth::StationCasProjection::default(),
@@ -2000,7 +1998,7 @@ pub async fn run_sync_engine(
         let transport = match provider.provide().await {
             Ok(transport) => transport,
             Err(error) => {
-                if !reconnect_after(&provider, &mut backoff, &error.to_string()).await {
+                if !reconnect_after(&provider, &mut backoff, &error).await {
                     break;
                 }
                 continue;
@@ -2113,7 +2111,7 @@ pub async fn run_sync_engine(
                     });
                     break;
                 }
-                if !reconnect_after(&provider, &mut backoff, &error.to_string()).await {
+                if !reconnect_after(&provider, &mut backoff, &error).await {
                     break;
                 }
             }
@@ -2138,25 +2136,25 @@ fn sync_exit_status(active: bool, terminal: Option<SyncStatusEvent>) -> Option<S
 async fn reconnect_after(
     provider: &AccountTransportProvider,
     backoff: &mut garth::RetrySchedule,
-    reason: &str,
+    error: &garth::Error,
 ) -> bool {
-    let Some(delay) = crate::runtime_helpers::next_reconnect_delay(provider.is_active(), backoff)
-    else {
+    if !provider.is_active() {
         return false;
-    };
+    }
+    let delay = backoff.next_delay_with_hint(error.reconnect_hint());
+    let reason = error.to_string();
     provider
         .ctx
         .projection_sink
         .sync_status(SyncStatusEvent::Retryable {
-            reason: reason.to_owned(),
+            reason: reason.clone(),
         });
     tracing::warn!(
         reason,
         retry_delay_ms = delay.as_millis(),
         "account subscription interrupted; reconnecting"
     );
-    crate::runtime_helpers::sleep_for(delay).await;
-    true
+    crate::runtime_helpers::wait_for_reconnect(delay, || provider.is_active()).await
 }
 
 /// Background compaction of the durable current index, paced by how much work

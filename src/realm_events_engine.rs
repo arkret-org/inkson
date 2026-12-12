@@ -52,13 +52,6 @@ pub use crate::state::LocalStateStore;
 pub use crate::transport::websocket::WebSocketTransportSelector;
 pub use crate::transport::websocket_rail::{SharedConnection, WebSocketRail};
 
-/// Floor / ceiling for the failure backoff. Mirrors the account engine's
-/// human-scale recovery cadence. The doubling ladder is [`garth::RetrySchedule`];
-/// these are just its bounds, kept as `Duration` so the account and realm
-/// engines share one unit (F-10).
-const BACKOFF_FLOOR: Duration = Duration::from_secs(1);
-const BACKOFF_CEILING: Duration = Duration::from_secs(60);
-
 /// Cancellation checks while the bounded subscription waits for a live hint.
 const SUBSCRIBE_CANCEL_POLL: Duration = Duration::from_millis(250);
 
@@ -223,7 +216,7 @@ pub async fn run_realm_events_engine_with_transport<P, F>(
         realm_live_epoch: ctx.realm_live_epoch.clone(),
         message_stream_hub: ctx.message_stream_hub,
     };
-    let mut backoff = RetrySchedule::new(BACKOFF_FLOOR, BACKOFF_CEILING);
+    let mut backoff = garth::ReconnectScope::Realm(&realm_id_typed).schedule();
     let mut replica = garth::own_station_results::OwnStationReplica::new(realm_id_typed.clone());
     let mut replica_session = None;
     let mut subscription_state = own_live::SubscriptionState::default();
@@ -232,25 +225,34 @@ pub async fn run_realm_events_engine_with_transport<P, F>(
         let http = match provide(ctx.base_url.get()).await {
             Ok(http) => http,
             Err(error) => {
-                if !retry_after(&mut backoff, &is_active, &error.to_string()).await {
+                if !retry_after(
+                    &mut backoff,
+                    &is_active,
+                    &crate::runtime_helpers::stream_error(error),
+                )
+                .await
+                {
                     break;
                 }
                 continue;
             }
         };
+        if !is_active() {
+            break;
+        }
         let own = match crate::transport::own_station_results::client_for_http(&http).await {
             Ok(own) => own,
             Err(error) => {
-                if !retry_after(&mut backoff, &is_active, &error.to_string()).await {
+                if !retry_after(&mut backoff, &is_active, &error).await {
                     break;
                 }
                 continue;
             }
         };
-        let session = match own.session() {
+        let session = match own.session().map_err(garth::Error::from) {
             Ok(session) => session.clone(),
             Err(error) => {
-                if !retry_after(&mut backoff, &is_active, &error.to_string()).await {
+                if !retry_after(&mut backoff, &is_active, &error).await {
                     break;
                 }
                 continue;
@@ -274,10 +276,21 @@ pub async fn run_realm_events_engine_with_transport<P, F>(
         )
         .await
         {
-            Ok(()) => {
-                backoff.reset();
+            Ok(hint) => {
+                if !is_active()
+                    || !crate::runtime_helpers::wait_for_reconnect(
+                        backoff.next_delay_with_hint(hint),
+                        &is_active,
+                    )
+                    .await
+                {
+                    break;
+                }
             }
             Err(error) => {
+                if !is_active() {
+                    break;
+                }
                 if garth::classify_error(&error) == garth::RunErrorClass::Unauthorized {
                     match crate::identity::session_refresh::refresh_authenticated_session_after_unauthorized(
                         &ctx.base_url.get(),
@@ -291,7 +304,7 @@ pub async fn run_realm_events_engine_with_transport<P, F>(
                             break;
                         }
                         Err(refresh_error) => {
-                            if !retry_after(&mut backoff, &is_active, &refresh_error.to_string())
+                            if !retry_after(&mut backoff, &is_active, &crate::runtime_helpers::stream_error(refresh_error))
                                 .await
                             {
                                 break;
@@ -300,7 +313,7 @@ pub async fn run_realm_events_engine_with_transport<P, F>(
                         }
                     }
                 }
-                if !retry_after(&mut backoff, &is_active, &error.to_string()).await {
+                if !retry_after(&mut backoff, &is_active, &error).await {
                     break;
                 }
             }
@@ -311,29 +324,18 @@ pub async fn run_realm_events_engine_with_transport<P, F>(
 async fn retry_after<F: Fn() -> bool>(
     backoff: &mut RetrySchedule,
     is_active: &F,
-    reason: &str,
+    error: &garth::Error,
 ) -> bool {
-    let Some(delay) = crate::runtime_helpers::next_reconnect_delay(is_active(), backoff) else {
+    if !is_active() {
         return false;
-    };
+    }
+    let delay = backoff.next_delay_with_hint(error.reconnect_hint());
     tracing::warn!(
-        reason,
+        %error,
         retry_delay_ms = delay.as_millis(),
         "Realm stream follow interrupted; retrying"
     );
-    let mut waiting = Box::pin(crate::runtime_helpers::sleep_for(delay));
-    while is_active() {
-        match futures_util::future::select(
-            &mut waiting,
-            Box::pin(crate::runtime_helpers::sleep_for(SUBSCRIBE_CANCEL_POLL)),
-        )
-        .await
-        {
-            futures_util::future::Either::Left(_) => return is_active(),
-            futures_util::future::Either::Right(_) => {}
-        }
-    }
-    false
+    crate::runtime_helpers::wait_for_reconnect(delay, is_active).await
 }
 
 /// Read the private scope's MLS current from a complete authority-signed cut.
@@ -1109,8 +1111,8 @@ mod tests {
     async fn retry_backoff_stops_after_route_cancellation() {
         let active = std::cell::Cell::new(true);
         let mut backoff = RetrySchedule::new(Duration::from_secs(10), Duration::from_secs(10));
-        let waiting =
-            async { retry_after(&mut backoff, &|| active.get(), "cancelled route").await };
+        let error = garth::Error::Http("cancelled route".into());
+        let waiting = async { retry_after(&mut backoff, &|| active.get(), &error).await };
         let cancel = async {
             crate::runtime_helpers::sleep_for(Duration::from_millis(25)).await;
             active.set(false);

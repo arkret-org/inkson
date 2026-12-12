@@ -95,15 +95,32 @@ impl std::future::Future for BrowserTimeout {
     }
 }
 
-/// Advance a reconnect ladder only while the generation-scoped engine is
-/// still active. Keeping this decision shared prevents an ended HTTP body from
-/// permanently killing a Signal or Realm rail, while profile/session/route
-/// cancellation still terminates immediately.
-pub(crate) fn next_reconnect_delay(
-    active: bool,
-    backoff: &mut garth::RetrySchedule,
-) -> Option<Duration> {
-    active.then(|| backoff.next_delay())
+/// Preserve typed server delays when session setup returns an erased error.
+pub(crate) fn stream_error(error: anyhow::Error) -> garth::Error {
+    if let Some((status, problem)) = crate::api_error::api_error_status_and_envelope(&error) {
+        return garth::Error::Api {
+            status: status.as_u16(),
+            error: Box::new(problem.clone()),
+        };
+    }
+    garth::Error::Http(error.to_string())
+}
+
+/// A retired session or route must not open another stream, even when its
+/// server-directed pause is longer than the lifetime of the page.
+pub(crate) async fn wait_for_reconnect(delay: Duration, active: impl Fn() -> bool) -> bool {
+    use futures_util::future::{Either, select};
+    if !active() {
+        return false;
+    }
+    let timer = sleep_for(delay);
+    let retired = async {
+        while active() {
+            sleep_for(Duration::from_millis(250)).await;
+        }
+    };
+    futures_util::pin_mut!(timer, retired);
+    matches!(select(timer, retired).await, Either::Left(_)) && active()
 }
 
 #[cfg(test)]
@@ -186,22 +203,35 @@ mod tests {
         ));
     }
 
+    #[tokio::test]
+    async fn reconnect_stops_on_logout_and_never_reopens_the_old_session() {
+        let signed_in = Cell::new(true);
+        let old_session = || signed_in.get();
+        let pause = wait_for_reconnect(Duration::from_secs(120), old_session);
+        let logout = async {
+            signed_in.set(false);
+        };
+        let (retry, ()) = tokio::time::timeout(
+            Duration::from_secs(2),
+            futures_util::future::join(pause, logout),
+        )
+        .await
+        .unwrap();
+        assert!(!retry);
+        assert!(!wait_for_reconnect(Duration::ZERO, old_session).await);
+        assert!(wait_for_reconnect(Duration::ZERO, || true).await);
+    }
+
     #[test]
-    fn reconnect_ladder_retries_active_engines_but_never_cancelled_ones() {
-        let mut backoff = garth::RetrySchedule::new(Duration::from_secs(1), Duration::from_secs(4));
-        assert_eq!(
-            next_reconnect_delay(true, &mut backoff),
-            Some(Duration::from_secs(1))
-        );
-        assert_eq!(
-            next_reconnect_delay(true, &mut backoff),
-            Some(Duration::from_secs(2))
-        );
-        assert_eq!(next_reconnect_delay(false, &mut backoff), None);
-        assert_eq!(
-            next_reconnect_delay(true, &mut backoff),
-            Some(Duration::from_secs(4)),
-            "a cancelled check must not advance the retry ladder"
-        );
+    fn reconnect_setup_preserves_the_typed_service_delay() {
+        let service = garth::Error::Api {
+            status: 503,
+            error: Box::new(
+                arkret_wire::Problem::new("temporarily_unavailable", 503, "busy")
+                    .with_retry_after_ms(Some(120_000)),
+            ),
+        };
+        let error = stream_error(anyhow::Error::new(service).context("subscription"));
+        assert_eq!(error.reconnect_hint(), Some(Duration::from_secs(120)));
     }
 }

@@ -215,6 +215,16 @@ impl SubscriptionState {
         *self = Self::default();
     }
 
+    fn reconnect(&mut self, frame: &HintFrame) -> Option<Duration> {
+        use arkret_models_collaboration::sync_frames::committed_event_subscribe::CommittedEventSubscribeFrameKind as Kind;
+        if frame.kind == Kind::ResyncRequired {
+            self.reset();
+        } else if let Some(cursor) = &frame.cursor {
+            self.cursor = Some(cursor.clone());
+        }
+        frame.reconnect_after_ms.map(Duration::from_millis)
+    }
+
     fn hint_read<T>(&mut self, result: garth::Result<T>) -> garth::Result<T> {
         if result
             .as_ref()
@@ -238,8 +248,11 @@ pub(super) async fn subscription<F: Fn() -> bool>(
     current: &mut OwnStationReplica,
     resume: &mut SubscriptionState,
     backoff: &mut RetrySchedule,
-) -> garth::Result<()> {
+) -> garth::Result<Option<Duration>> {
     use arkret_models_collaboration::sync_frames::committed_event_subscribe::CommittedEventSubscribeFrameKind as Kind;
+    if !is_active() {
+        return Ok(None);
+    }
     client.check_session()?;
     let opened = crate::transport::websocket_rail::CommittedRailSource::open(
         http,
@@ -289,7 +302,7 @@ pub(super) async fn subscription<F: Fn() -> bool>(
                         Box::pin(crate::runtime_helpers::sleep_for(discovery_delay(complete)));
                 }
                 Either::Right((Either::Left((frame, _)), _)) => break resume.hint_read(frame)?,
-                Either::Right(_) if !is_active() => return Ok(()),
+                Either::Right(_) if !is_active() => return Ok(None),
                 Either::Right(_) => {
                     client.check_session()?;
                     if projector
@@ -305,7 +318,7 @@ pub(super) async fn subscription<F: Fn() -> bool>(
         };
         client.check_session()?;
         let Some(mut frame) = frame else {
-            return Ok(());
+            return Ok(None);
         };
         if frame.committed_event().is_some() {
             let (hints, control, ended) =
@@ -323,7 +336,7 @@ pub(super) async fn subscription<F: Fn() -> bool>(
             .await?;
             backoff.reset();
             if !is_active() {
-                return Ok(());
+                return Ok(None);
             }
             if hints.discover {
                 coverage = None;
@@ -339,7 +352,7 @@ pub(super) async fn subscription<F: Fn() -> bool>(
                 resume.cursor = Some(cursor);
             }
             if ended {
-                return Ok(());
+                return Ok(None);
             }
             let Some(next) = control else {
                 continue;
@@ -350,10 +363,6 @@ pub(super) async fn subscription<F: Fn() -> bool>(
         // carries no cursor. It is never absorbed by content deduplication.
         coverage = None;
         match frame.kind {
-            Kind::ResyncRequired => {
-                resume.reset();
-                return Ok(());
-            }
             Kind::Unauthorized => {
                 return Err(garth::Error::Api {
                     status: 401,
@@ -368,23 +377,20 @@ pub(super) async fn subscription<F: Fn() -> bool>(
             _ => {}
         }
         if !is_active() {
-            return Ok(());
+            return Ok(None);
         }
         client.check_session()?;
         let terminal = frame.is_terminal();
         #[cfg(feature = "spec-conformance")]
         ctx.websocket_rail.record_applied_event_control(&frame);
+        if terminal {
+            return Ok(resume.reconnect(&frame));
+        }
         if let Some(cursor) = frame.cursor {
             resume.cursor = Some(cursor);
         }
-        if let Some(delay) = frame.reconnect_after_ms {
-            crate::runtime_helpers::sleep_for(Duration::from_millis(delay)).await;
-        }
-        if terminal {
-            return Ok(());
-        }
     }
-    Ok(())
+    Ok(None)
 }
 
 async fn follow_once<F: Fn() -> bool>(
@@ -1790,6 +1796,25 @@ pub(super) mod tests {
                     .is_none()
             );
         }
+    }
+
+    #[test]
+    fn reconnect_realm_resync_clears_only_the_cursor_and_keeps_the_delay() {
+        let mut state = SubscriptionState::default();
+        let realm = withheld(0, None).commit().realm_id.clone();
+        let dropped: HintFrame = serde_json::from_value(serde_json::json!({
+            "kind":"dropped", "realm_id":realm, "cursor":"ak:cursor:resume", "reconnect_after_ms":120000,
+        })).unwrap();
+        dropped.validate().unwrap();
+        assert_eq!(state.reconnect(&dropped), Some(Duration::from_secs(120)));
+        assert_eq!(state.cursor.as_deref(), Some("ak:cursor:resume"));
+        let resync: HintFrame = serde_json::from_value(serde_json::json!({
+            "kind":"resync_required", "reconnect_after_ms":90000,
+        }))
+        .unwrap();
+        resync.validate().unwrap();
+        assert_eq!(state.reconnect(&resync), Some(Duration::from_secs(90)));
+        assert!(state.cursor.is_none());
     }
 
     #[tokio::test]

@@ -44,11 +44,6 @@ use serde_json::Value;
 use crate::config::MultiProfileConfig;
 use crate::runtime::projection::{AdmittedSignal, SignalProductRouter, SignalProductSink};
 
-/// Failure-backoff bounds, matching the account and realm engines so all three
-/// recover on the same human-scale cadence.
-const BACKOFF_FLOOR: Duration = Duration::from_secs(1);
-const BACKOFF_CEILING: Duration = Duration::from_secs(60);
-
 /// Most live TTL bodies the chat projection retains at once.
 const MAX_LIVE_SIGNAL_BODIES: usize = 512;
 
@@ -1426,11 +1421,9 @@ async fn run_signal_receive_loop(
     sink: &InksonSignalSink,
 ) {
     let mut receiver = SignalReceiver::new();
-    let mut jitter_seed = [0_u8; 8];
-    let _ = getrandom::fill(&mut jitter_seed);
-    let mut restart_backoff = RetrySchedule::new(BACKOFF_FLOOR, BACKOFF_CEILING)
-        .with_jitter(0.2, u64::from_le_bytes(jitter_seed));
-    while signal_engine_is_active(ctx, generation, start_generation, start_profile_id) {
+    let mut restart_backoff = garth::ReconnectScope::Signal(&ctx.account.device_id).schedule();
+    let active = || signal_engine_is_active(ctx, generation, start_generation, start_profile_id);
+    while active() {
         let mut healthy_progress = false;
         let result = run_signal_receive_attempt(
             ctx,
@@ -1443,6 +1436,10 @@ async fn run_signal_receive_loop(
             &mut healthy_progress,
         )
         .await;
+        if !active() {
+            break;
+        }
+        let mut refresh_hint = None;
         if matches!(result, Ok(SignalStreamStopReason::Unauthorized { .. })) {
             match crate::identity::session_refresh::refresh_authenticated_session_after_unauthorized(
                 ctx.account.server_url.as_str(),
@@ -1454,17 +1451,19 @@ async fn run_signal_receive_loop(
                     restart_backoff.reset();
                     continue;
                 }
-                Err(error) => tracing::warn!(
-                    error = %error,
-                    "Signal subscription could not refresh after unauthorized"
-                ),
+                Err(error) => {
+                    let error = crate::runtime_helpers::stream_error(error);
+                    refresh_hint = error.reconnect_hint();
+                    tracing::warn!(%error, "Signal subscription could not refresh after unauthorized");
+                }
             }
         }
         if !signal_engine_is_active(ctx, generation, start_generation, start_profile_id) {
             break;
         }
         let retry_delay =
-            signal_receive_restart_delay(&result, healthy_progress, &mut restart_backoff);
+            signal_receive_restart_delay(&result, healthy_progress, &mut restart_backoff)
+                .max(refresh_hint.unwrap_or_default());
         match result {
             Ok(SignalStreamStopReason::ReconnectAfter { .. }) if healthy_progress => {
                 tracing::info!(
@@ -1483,7 +1482,9 @@ async fn run_signal_receive_loop(
                 "signal receive runner stopped with error; reconnecting"
             ),
         }
-        crate::runtime_helpers::sleep_for(retry_delay).await;
+        if !crate::runtime_helpers::wait_for_reconnect(retry_delay, active).await {
+            break;
+        }
     }
 }
 
@@ -1499,6 +1500,7 @@ fn signal_receive_restart_delay(
         Ok(SignalStreamStopReason::ReconnectAfter { reconnect_after_ms }) => {
             reconnect_after_ms.map(Duration::from_millis)
         }
+        Err(error) => error.reconnect_hint(),
         _ => None,
     };
     backoff.next_delay_with_hint(hint)
@@ -1530,7 +1532,10 @@ async fn run_signal_receive_attempt(
         ctx.account.server_url.as_str(),
     )
     .await
-    .map_err(|error| garth::Error::Http(error.to_string()))?;
+    .map_err(crate::runtime_helpers::stream_error)?;
+    if !signal_engine_is_active(ctx, generation, start_generation, start_profile_id) {
+        return Ok(SignalStreamStopReason::Ended);
+    }
     let mut stream =
         crate::transport::websocket_rail::SignalRailSource::open(&client, &ctx.websocket_rail)
             .await?;
