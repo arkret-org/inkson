@@ -587,8 +587,14 @@ async fn save_agent_reply(
         strand_id: arkret_sdk::StrandId::new(&chat)?,
     };
     let base = context.base_url.get_untracked();
-    crate::transport::auth::with_authed_sdk_client(&base, credential, |http| async move {
-        let existing = http
+    crate::transport::auth::with_event_submitter(&base, credential, |submitter| async move {
+        fence.check()?;
+        anyhow::ensure!(
+            submitter.authority()? == &account,
+            "Reply preference controller changed"
+        );
+        let existing = submitter
+            .http()
             .agent_participation_get(agent.principal_id.as_str())
             .await?;
         fence.check()?;
@@ -619,8 +625,8 @@ async fn save_agent_reply(
         selection.message_creation_allowed = true;
         let expected_version = expected_version
             .ok_or_else(|| anyhow::anyhow!("Reply preference has no next version"))?;
-        let accepted = crate::transport::account::replace_agent_participation(
-            &http,
+        let current = crate::transport::account::set_agent_participation(
+            &submitter,
             agent.principal_id.as_str(),
             target.clone(),
             selection,
@@ -629,12 +635,11 @@ async fn save_agent_reply(
         .await?;
         fence.check()?;
         anyhow::ensure!(
-            accepted.agent_id == agent.principal_id
-                && accepted
-                    .participation_entries
-                    .iter()
-                    .any(|entry| entry.target_scope == target && entry.selection == selection),
-            "Reply preference was not confirmed"
+            current.is_none_or(|accepted| accepted
+                .participation_entries
+                .iter()
+                .any(|entry| entry.target_scope == target && entry.selection == selection)),
+            "Reply preference was superseded"
         );
         Ok(())
     })

@@ -85,7 +85,7 @@ export const UNIMPLEMENTED_OPERATIONS = new Set<string>(
   "ak.self.account_data.read.list.v1",
   "ak.self.actor_private_events.command.submit.v1",
   "ak.self.actor_profile.read.resolve.v1",
-  "ak.self.agent.participation.resource.replace.v1",
+  "ak.self.agent.participation.resource.get.v1",
   "ak.self.applet.command.install.v1",
   "ak.self.applet.install.command.preview.v1",
   "ak.self.applet.authority.read.material.v1",

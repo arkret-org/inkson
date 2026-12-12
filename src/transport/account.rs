@@ -8,7 +8,7 @@
 //! session-refresh + terminal-session classification identical to the old
 //! facade path while dropping the per-domain facade method.
 //!
-//! The account-data resource writes (`set_account_data`,
+//! Actor-private writes (`set_agent_participation`, `set_account_data`,
 //! `update_account_data_with_merge`, `delete_account_data`, plus
 //! `submit_read_cursor_advance`) are free functions taking an
 //! [`crate::event_submit::EventSubmitter`], reached through
@@ -654,7 +654,9 @@ pub async fn direct_conversation_resolve(
             peer,
             &outcome,
             ensure_owned_agent_direct_reply(
-                http,
+                api,
+                &authority,
+                epoch,
                 peer_actor.signing_principal_id().as_str(),
                 &outcome,
             )
@@ -887,7 +889,9 @@ fn preserve_resolved_direct_conversation(
 }
 
 async fn ensure_owned_agent_direct_reply(
-    http: &arkret_sdk::http_client::Client,
+    api: &crate::transport::TransportClient,
+    controller: &arkret_sdk::AccountId,
+    epoch: u64,
     agent_id: &str,
     outcome: &arkret_sdk::direct_conversation::DirectConversationResolveResponseBody,
 ) -> anyhow::Result<()> {
@@ -899,10 +903,15 @@ async fn ensure_owned_agent_direct_reply(
         realm_id,
         strand_id,
     };
-    let existing = http
+    let existing = api
+        .http()
         .agent_participation_get(agent_id)
         .await
         .map_err(anyhow::Error::from)?;
+    anyhow::ensure!(
+        existing.agent_id.as_str() == agent_id,
+        "Participation belongs to another Agent"
+    );
     // Opening an already configured DM does not repeat its participation
     // update. Policy changes do not advance the MLS key-access revision.
     if !owned_agent_reply_update_needed(&existing, &scope) {
@@ -916,10 +925,24 @@ async fn ensure_owned_agent_direct_reply(
     selection.message_creation_allowed = true;
     let expected_version = expected_version
         .ok_or_else(|| anyhow::anyhow!("Agent reply preference has no next version"))?;
-    let updated =
-        replace_agent_participation(http, agent_id, scope.clone(), selection, expected_version)
-            .await?;
-    if !participation_reply_is_effective(&updated, &scope) {
+    let submitter = api.event_submitter()?;
+    anyhow::ensure!(
+        submitter.authority()? == controller
+            && epoch == crate::identity::device_directory::session_cache_epoch(),
+        "Direct Conversation session changed before authoring participation"
+    );
+    let updated = set_agent_participation(
+        &submitter,
+        agent_id,
+        scope.clone(),
+        selection,
+        expected_version,
+    )
+    .await?;
+    if updated
+        .as_ref()
+        .is_some_and(|current| !participation_reply_is_effective(current, &scope))
+    {
         anyhow::bail!("owned-Agent Direct Conversation reply participation remains disabled");
     }
     Ok(())
@@ -941,21 +964,64 @@ pub(crate) fn participation_edit_state(
     }
 }
 
-pub(crate) async fn replace_agent_participation(
-    http: &arkret_sdk::http_client::Client,
+/// The signed Event receipt establishes acceptance. A separate read may be
+/// ahead of it or may not have caught up yet.
+pub(crate) async fn set_agent_participation(
+    submitter: &EventSubmitter,
     agent_id: &str,
     scope: arkret_sdk::ParticipationScope,
     selection: arkret_sdk::ParticipationBits,
-    expected_version: u64,
-) -> anyhow::Result<arkret_sdk::AgentParticipationResponseBody> {
-    let request = arkret_sdk::ParticipationReplaceRequestBody {
-        target_scope: scope,
-        selection,
-        expected_version,
-    };
-    let result = http.agent_participation_replace(agent_id, &request).await;
+    expected_server_revision: u64,
+) -> anyhow::Result<Option<arkret_sdk::AgentParticipationResponseBody>> {
+    let fence = crate::transport::auth::AuthoringSessionFence::capture()?;
+    let payload =
+        arkret_models_collaboration::events_payloads::agent::AgentParticipationSetPayload {
+            agent_id: arkret_sdk::DidCoreId::new(agent_id)?,
+            target_scope: scope.clone(),
+            selection,
+            expected_server_revision,
+        };
+    let draft = crate::operation::TypedOperationBuilder::new_for_actor::<
+        arkret_sdk::event_spec::AgentParticipationSet,
+    >(
+        arkret_sdk::ScopeRef::Realm {
+            realm_id: scope.realm_id().clone(),
+        },
+        arkret_sdk::ActorId::account(submitter.authority()?.clone()),
+        payload,
+    )
+    .build_sdk_event("inkson")?;
+    let event = submitter
+        .author_independent_events(vec![draft.into_intent()])
+        .await?
+        .into_iter()
+        .next()
+        .ok_or_else(|| anyhow::anyhow!("Participation Event was not authored"))?
+        .into_event();
+    fence.check()?;
+    let body = submitter
+        .verify_publication(arkret_wire::ActorPrivateEventSubmitRequestBody::new(event))?;
+    let http = submitter.http();
+    // The SDK verifies the kind, accepted Event ID and exact CAS successor.
+    let result = http.submit_actor_private_event(&body).await;
     crate::identity::agent_participation::forget(http.base_url().as_str(), agent_id);
-    Ok(result?)
+    let arkret_wire::ActorPrivateEventSubmitResponseBody::AgentParticipationSet {
+        revision, ..
+    } = result?
+    else {
+        anyhow::bail!("Participation receipt belongs to another Event kind");
+    };
+    fence.check()?;
+    let current = http.agent_participation_get(agent_id).await;
+    fence.check()?;
+    Ok(current.ok().filter(|view| {
+        view.agent_id.as_str() == agent_id
+            && view.participation_entries.iter().any(|entry| {
+                entry.target_scope == scope
+                    && (entry.version > revision
+                        || (entry.version == revision && entry.selection == selection))
+            })
+    }))
 }
 
 fn participation_reply_is_effective(

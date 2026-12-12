@@ -4,7 +4,7 @@ import { CURRENT_ACCOUNT_ID, CURRENT_PRINCIPAL_DID, DEMO_REALM,
 import { captureRouteHandler, driveOnce, mockOperations } from "./mockShapeDriver";
 import { MOCK_INSTALLS } from "./mockOperationCoverage";
 import { accountDataRequest, additionalOperationProbe, AVATAR, BLOCKLIST_KEY,
-  IMPLEMENTED_REMAINING_OPERATIONS, pairingProbeState, PRIVATE_SUBMIT, readCursorRequest, remainingFixture } from "./remainingOperationProbes";
+  IMPLEMENTED_REMAINING_OPERATIONS, pairingProbeState, participationRequest, PRIVATE_SUBMIT, readCursorRequest, remainingFixture } from "./remainingOperationProbes";
 
 for (const [index, install] of MOCK_INSTALLS.entries()) {
   for (const id of IMPLEMENTED_REMAINING_OPERATIONS) {
@@ -109,25 +109,38 @@ test("read cursor uses committed coordinates before HLC and refuses unknown coor
   expect((listed?.body as any).markers).toEqual([(advanced?.body as any).marker]);
 });
 
-test("Agent participation uses per-scope decimal CAS and round-trips the selection", async () => {
+test("Agent participation binds the controller receipt and round-trips per-scope CAS", async () => {
   const captured = captureRouteHandler(); await mockArkretApi(captured.page as never);
-  const operation = mockOperations().find(item => item.operation_id === "ak.self.agent.participation.resource.replace.v1")!;
-  const request = (await additionalOperationProbe(operation, captured.handler()))!;
-  const accepted = await driveOnce(captured.handler(), request); expect(accepted?.status).toBe(200);
-  const first = (accepted?.body as any).participation_entries[0];
-  expect(first.version).toBe("1"); expect(first.next_replace_input).toEqual({ expected_version: "1" });
-  const stale = await driveOnce(captured.handler(), request); expect(stale?.status).toBe(409);
-  const queried = await driveOnce(captured.handler(), { method: "GET", url: request.url });
-  expect(queried?.body).toEqual(accepted?.body);
-  const strandRequest = { ...request, postData: { ...(request.postData as any), expected_version: "0",
-    target_scope: { kind: "strand", realm_id: DEMO_REALM, strand_id: remainingFixture().ids.review } } };
-  const scoped = await driveOnce(captured.handler(), strandRequest); expect(scoped?.status).toBe(200);
-  expect((scoped?.body as any).participation_entries).toHaveLength(2);
+  const operation = mockOperations().find(item => item.operation_id === "ak.self.agent.participation.resource.get.v1")!;
+  const read = (await additionalOperationProbe(operation, captured.handler()))!;
+  const submit = (postData: any) => driveOnce(captured.handler(), { method: "POST", url: PRIVATE_SUBMIT, postData });
+  const original = participationRequest(0);
+  const accepted = await submit(original);
+  expect(accepted?.status).toBe(200);
+  expect(accepted?.body).toEqual({ event_kind: "ak.agent.participation.set", accepted_event_id: original.event.event_id, revision: 1 });
+  const queried = await driveOnce(captured.handler(), read);
+  const first = (queried?.body as any).participation_entries[0];
+  expect(first.selection).toEqual(original.event.payload.selection);
+  expect(first.revision).toBe("1");
+  expect(first.next_replace_input).toEqual({ expected_server_revision: "1" });
+  const updated = participationRequest(Number(first.next_replace_input.expected_server_revision), undefined, false);
+  expect((await submit(updated))?.body).toEqual({ event_kind: updated.event.kind, accepted_event_id: updated.event.event_id, revision: 2 });
+  expect((await submit(original))?.body).toEqual(accepted?.body);
+  expect((await submit(participationRequest(0, undefined, false)))?.status).toBe(409);
+  const scoped = await submit(participationRequest(0, remainingFixture().ids.review));
+  expect(scoped?.status).toBe(200);
+  const saved = await driveOnce(captured.handler(), read);
+  const entries = (saved?.body as any).participation_entries;
+  expect(entries).toHaveLength(2);
+  expect(entries.find((entry: any) => entry.target_scope.kind === "realm").selection).toEqual(updated.event.payload.selection);
   const foreign = inksonWire<any>("mock-realm-fixture", { salt: 11, title: "Unknown scope", board: true });
-  const absent = await driveOnce(captured.handler(), { ...strandRequest, postData: { ...(strandRequest.postData as any),
-    target_scope: { kind: "strand", realm_id: DEMO_REALM, strand_id: foreign.ids.review } } });
-  expect(absent?.status).toBe(404);
-  expect((await driveOnce(captured.handler(), { method: "GET", url: request.url }))?.body).toEqual(scoped?.body);
+  const remote = participationRequest(0, foreign.ids.review, true, foreign.snapshot.realm_id);
+  expect((await submit(remote))?.status).toBe(200);
+  const latest = await driveOnce(captured.handler(), read);
+  expect((latest?.body as any).participation_entries).toEqual([...entries, {
+    target_scope: remote.event.payload.target_scope, selection: remote.event.payload.selection,
+    revision: "1", next_replace_input: { expected_server_revision: "1" },
+  }]);
 });
 
 test("HEAD validates representation headers and forbids a body for success and failure", async () => {

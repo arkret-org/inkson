@@ -19,6 +19,11 @@ enum Input {
         controller_did: Did,
         payload: arkret_models_collaboration::objects::read_receipts::ReadCursor,
     },
+    AgentParticipation {
+        controller_account_id: AccountId,
+        controller_did: Did,
+        payload: arkret_models_collaboration::events_payloads::agent::AgentParticipationSetPayload,
+    },
     AgentLifecycle {
         transition: String,
         agent_account_id: AccountId,
@@ -90,6 +95,28 @@ pub(super) fn build(value: Value) -> Result<Value> {
                 controller_account_id,
                 controller_did,
                 "read_cursor".to_owned(),
+            )
+        }
+        Input::AgentParticipation {
+            controller_account_id,
+            controller_did,
+            payload,
+        } => {
+            let event = arkret_event_draft::TypedEventDraft::<
+                arkret_sdk::event_spec::AgentParticipationSet,
+            >::new(
+                ScopeRef::Realm {
+                    realm_id: payload.target_scope.realm_id().clone(),
+                },
+                ActorId::account(controller_account_id.clone()),
+                payload,
+            )?
+            .author_with_digest_suite(at, arkret_sdk::DigestSuite::Sha256)?;
+            (
+                event,
+                controller_account_id,
+                controller_did,
+                "agent_participation".to_owned(),
             )
         }
         Input::AgentLifecycle {
@@ -172,9 +199,11 @@ pub(super) fn build(value: Value) -> Result<Value> {
     )?;
     let event = event.into_event();
     match action.as_str() {
-        "account_data_replace" | "account_data_delete" | "read_cursor" => Ok(serde_json::to_value(
-            arkret_wire::ActorPrivateEventSubmitRequestBody::new(event),
-        )?),
+        "account_data_replace" | "account_data_delete" | "read_cursor" | "agent_participation" => {
+            Ok(serde_json::to_value(
+                arkret_wire::ActorPrivateEventSubmitRequestBody::new(event),
+            )?)
+        }
         "pause" | "resume" | "deactivate" => {
             Ok(serde_json::to_value(EventAdmissionSubmission::new(event))?)
         }

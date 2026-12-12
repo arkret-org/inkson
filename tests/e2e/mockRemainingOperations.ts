@@ -288,25 +288,40 @@ export function remainingOperationMock(context: Context) {
       return respond(outcome);
     }
 
+    if (operation === PRIVATE_SUBMIT && body()?.event?.kind === "ak.agent.participation.set") {
+      const request = body();
+      context.validate(PRIVATE_REQUEST, request);
+      const event = request.event;
+      verify(event);
+      const { agent_id: agentId, target_scope: target, selection, expected_server_revision: expected } = event.payload;
+      if (canonical(event.actor_id) !== canonical(context.actor)
+          || canonical(event.scope_ref) !== canonical({ kind: "realm", realm_id: target.realm_id }))
+        return fail("param_invalid", "Agent participation controller or scope mismatch");
+      const prior = acceptedPrivateEvents.get(event.event_id);
+      if (prior) {
+        if (prior.bytes !== canonical(event)) return fail("duplicate_conflict", "Event identity has different bytes");
+        return respond(prior.outcome);
+      }
+      if (!context.agents.has(agentId)) return fail("capability_denied", "Agent controller binding unavailable");
+      // H stores only the preference. The target checks its resources and
+      // participation ceilings at action time.
+      const selections = participation.get(agentId) ?? new Map<string, any>();
+      const key = canonical(target);
+      if (String(expected) !== (selections.get(key)?.revision ?? "0"))
+        return fail("cas_conflict", "Agent participation revision changed");
+      const revision = expected + 1;
+      selections.set(key, { target_scope: target, selection, revision: String(revision),
+        next_replace_input: { expected_server_revision: String(revision) } });
+      participation.set(agentId, selections);
+      const outcome = { event_kind: event.kind, accepted_event_id: event.event_id, revision };
+      acceptedPrivateEvents.set(event.event_id, { bytes: canonical(event), outcome });
+      return respond(outcome);
+    }
     const agentMatch = url.pathname.match(/^\/_arkret\/self\/agents\/([^/]+)\/participation$/);
-    if (agentMatch && ["GET", "PUT"].includes(method)) {
+    if (operation === "ak.self.agent.participation.resource.get.v1" && agentMatch) {
       const agentId = decodeURIComponent(agentMatch[1]);
       if (!context.agents.has(agentId)) return fail("not_found", "Agent not found");
-      const selections = participation.get(agentId) ?? new Map<string, any>();
-      if (method === "PUT") {
-        const request = body(); context.validate("schemas/principal-operations.schema.json#/$defs/agent_participation_replace_request_body", request);
-        const target = request.target_scope;
-        const fixture = knownRealm(target.realm_id);
-        if (!fixture) return fail("not_found", "Realm not found");
-        if (target.kind === "strand" && !Object.values(fixture.ids).includes(target.strand_id)) return fail("not_found", "Strand not found");
-        const key = canonical(request.target_scope); const current = selections.get(key);
-        if (request.expected_version !== (current?.version ?? "0")) return fail("cas_conflict", "Agent participation version changed");
-        const version = (BigInt(request.expected_version) + 1n).toString();
-        selections.set(key, { target_scope: request.target_scope, selection: request.selection, version,
-          ...(version === "9223372036854775807" ? {} : { next_replace_input: { expected_version: version } }) });
-        participation.set(agentId, selections);
-      }
-      return respond({ agent_id: agentId, participation_entries: [...selections.values()] });
+      return respond({ agent_id: agentId, participation_entries: [...(participation.get(agentId)?.values() ?? [])] });
     }
 
     if (["ak.root.identity.document.resource.get.v1", "ak.root.identity.log.read.list.v1", "ak.root.identity.receipts.read.list.v1"].includes(operation)) {

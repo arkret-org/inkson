@@ -24,7 +24,7 @@ export const IMPLEMENTED_REMAINING_OPERATIONS = new Set([
   "ak.self.blob.resource.head.v1", "ak.self.events.read.delivery_status.v1",
   "ak.self.realm_link.read.list.v1",
   "ak.self.realm_organization.read.list.v1",
-  "ak.self.read_cursor.read.list.v1", "ak.self.agent.participation.resource.replace.v1",
+  "ak.self.read_cursor.read.list.v1", "ak.self.agent.participation.resource.get.v1",
 ]);
 
 export function accountDataRequest(revision: number, deletion = false, key = BLOCKLIST_KEY): any {
@@ -35,6 +35,16 @@ export function accountDataRequest(revision: number, deletion = false, key = BLO
     realm_id: remainingFixture().identity.principal_control_realm_id,
     controller_account_id: CURRENT_ACCOUNT_ID, controller_did: CURRENT_PRINCIPAL_DID, delete: deletion,
     payload: { key, expected_server_revision: revision, ...(deletion ? { tombstone: true } : { encrypted_payload: encrypted }) },
+  });
+}
+
+export function participationRequest(expected: number, strand?: string, allowed = true, realm = DEMO_REALM): any {
+  return inksonWire("mock-operation-request", { operation: "agent_participation",
+    controller_account_id: CURRENT_ACCOUNT_ID, controller_did: CURRENT_PRINCIPAL_DID,
+    payload: { agent_id: CURRENT_ASSISTANT_CORE_ID, expected_server_revision: expected,
+      target_scope: strand ? { kind: "strand", realm_id: realm, strand_id: strand } : { kind: "realm", realm_id: realm },
+      selection: { message_creation_allowed: allowed, reaction_addition_allowed: true, reaction_removal_allowed: true,
+        third_party_mention_delivery_allowed: false, acting_on_behalf_allowed: false } },
   });
 }
 
@@ -112,14 +122,9 @@ export async function additionalOperationProbe(operation: MockOperation, handler
     if (advanced?.status !== 200) throw new Error("read cursor precondition failed");
     request.url += `?realm_id=${encodeURIComponent(DEMO_REALM)}`; return request;
   }
-  if (id === "ak.self.agent.participation.resource.replace.v1") {
+  if (id === "ak.self.agent.participation.resource.get.v1") {
     request.url = request.url.replace("{agent_id}", encodeURIComponent(CURRENT_ASSISTANT_CORE_ID));
-    const current = await driveOnce(handler, { method: "GET", url: request.url });
-    const entry = (current?.body as any)?.participation_entries.find((entry: any) => entry.target_scope.realm_id === DEMO_REALM);
-    request.postData = { target_scope: { kind: "realm", realm_id: DEMO_REALM }, expected_version: entry?.version ?? "0",
-      selection: { message_creation_allowed: true, reaction_addition_allowed: true, reaction_removal_allowed: true,
-        third_party_mention_delivery_allowed: false, acting_on_behalf_allowed: false } };
-    validateMockSchema("schemas/principal-operations.schema.json#/$defs/agent_participation_replace_request_body", request.postData); return request;
+    return request;
   }
   if (id === "ak.open.realm_authority.read.bundle.v1") {
     request.postData = { realm_id: DEMO_REALM, nonce: Buffer.alloc(32, 2).toString("base64url") }; return request;

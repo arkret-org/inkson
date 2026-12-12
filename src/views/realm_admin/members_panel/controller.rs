@@ -191,13 +191,20 @@ pub(super) fn spawn_set_agent_realm_behavior(
                 return;
             }
             let scope = ParticipationScope::Realm { realm_id };
-            let result =
-                crate::transport::auth::with_authed_sdk_client(&base, api_token.clone(), |http| {
+            let result = crate::transport::auth::with_event_submitter(
+                &base,
+                api_token.clone(),
+                |submitter| {
                     let scope = scope.clone();
                     let agent_id = agent_id.clone();
+                    let controller = account.as_ref().map(|active| &active.authority);
                     async move {
-                        crate::transport::account::replace_agent_participation(
-                            &http,
+                        anyhow::ensure!(
+                            current() && controller == Some(submitter.authority()?),
+                            "Participation session changed"
+                        );
+                        crate::transport::account::set_agent_participation(
+                            &submitter,
                             &agent_id,
                             scope,
                             selection,
@@ -205,13 +212,18 @@ pub(super) fn spawn_set_agent_realm_behavior(
                         )
                         .await
                     }
-                })
-                .await;
+                },
+            )
+            .await;
             if !current() {
                 return;
             }
             let (view, message) = match result {
-                Ok(outcome) => {
+                Ok(None) => (
+                    None,
+                    "Realm behavior accepted. Refresh to see current settings.".to_owned(),
+                ),
+                Ok(Some(outcome)) => {
                     let message = format!(
                         "Realm behavior updated for {}",
                         short_protocol_id(&outcome.agent_id)

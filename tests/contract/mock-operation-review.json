@@ -1067,7 +1067,7 @@
       }
     },
     {
-      "operation_id": "ak.self.agent.participation.resource.replace.v1",
+      "operation_id": "ak.self.agent.participation.resource.get.v1",
       "verification_need": "mock_behavior",
       "reason": "A concrete known-object request and positive mock response are available. Tests validate canonical schema and observable fixture behavior; this does not certify native authorization, persistence or all domain branches.",
       "normative_documents": [],
@@ -1077,7 +1077,7 @@
       ],
       "mock_test": {
         "file": "tests/contract/remaining-operations.spec.ts",
-        "name": "remaining valid request and response contract: ak.self.agent.participation.resource.replace.v1"
+        "name": "remaining valid request and response contract: ak.self.agent.participation.resource.get.v1"
       }
     },
     {
