@@ -162,7 +162,7 @@ pub async fn register_via_chime(
     )?;
 
     let response = client
-        .register_device_with_request(&request, request.idempotency_key.as_deref(), None)
+        .register_device_with_request(&request)
         .await
         .map_err(|err| PushRegistrationError::Transport(err.to_string()))?;
 
@@ -198,7 +198,7 @@ pub async fn unregister_via_chime(
         &session_grant,
     )?;
     let response = client
-        .unregister_device_with_request(&request, request.idempotency_key.as_deref(), None)
+        .unregister_device_with_request(&request)
         .await
         .map_err(|err| PushRegistrationError::Transport(err.to_string()))?;
     Ok(response.body)
