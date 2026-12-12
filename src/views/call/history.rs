@@ -422,7 +422,8 @@ fn ready_history_presents_the_two_formal_segment_kinds() {
             value: serde_json::json!({"status":"ready","details":details}),
         };
         assert!(ready(&row, &stream));
-        let input = sample["plaintext"].as_str().unwrap().as_bytes();
+        let decoded = arkret_sdk::base64url_decode(sample["plaintext"].as_str().unwrap()).unwrap();
+        let input = decoded.as_slice();
         let mime = details["artifact"]["media_type"].as_str().unwrap();
         match presentation(transcript, mime, input).unwrap() {
             Output::Media(source, false) => assert_eq!(
