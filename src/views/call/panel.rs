@@ -157,8 +157,8 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                 // or text field must not own, drain or clear hub state.
                 let invited = hub.invitation_contexts.with(|contexts| {
                     contexts.get(&id).is_some_and(|delivery| {
-                        matches!(&delivery.invitation.scope_ref,
-                            arkret_sdk::ScopeRef::Realm { realm_id } if realm_id.as_str() == realm)
+                        crate::transport::media::call_scope::parent_scope(&realm)
+                            .is_ok_and(|scope| delivery.invitation.scope_ref == scope)
                             && delivery.invitation.call_id.as_str() == id
                             && active_account.get().is_some_and(|account| {
                                 account.authority == delivery.invitation.holder_account_id
@@ -364,11 +364,18 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                 let payload = arkret_sdk::CallCreatePayload {
                     initial_state: arkret_sdk::CallInitialState::Ringing,
                 };
-                match crate::operation::TypedOperationBuilder::new::<
-                    arkret_sdk::event_spec::CallCreate,
-                >(&realm_id, &actor, payload)
-                .build_sdk_event("inkson")
-                {
+                match crate::transport::media::call_scope::parent_scope(&realm_id).and_then(
+                    |scope| {
+                        crate::operation::TypedOperationBuilder::new_for_actor::<
+                            arkret_sdk::event_spec::CallCreate,
+                        >(
+                            scope,
+                            arkret_sdk::ActorId::account(account.authority.clone()),
+                            payload,
+                        )
+                        .build_sdk_event("inkson")
+                    },
+                ) {
                     Ok(operation) => Some(operation),
                     Err(error) => {
                         {
@@ -400,7 +407,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                             &base,
                             api_token.clone(),
                             |submitter| async move {
-                                let scope = crate::transport::media::call_scope::ordinary_scope(&call_realm)?;
+                                let scope = crate::transport::media::call_scope::parent_scope(&call_realm)?;
                                 let own = crate::transport::own_station_results::client_for_http(submitter.http()).await?;
                                 crate::transport::media::call_scope::require_call_realm(&own, &scope).await?;
                                 anyhow::ensure!(own.session()?.account_id() == submitter.authority()?, "Call initiation account changed");
@@ -448,7 +455,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                     None => existing_call,
                 };
                 let origin = async {
-                    let scope = crate::transport::media::call_scope::ordinary_scope(&realm_id)?;
+                    let scope = crate::transport::media::call_scope::parent_scope(&realm_id)?;
                     let id = arkret_sdk::CallId::new(call.clone())?;
                     let http =
                         crate::identity::session_refresh::provide_authenticated_sdk_client(&base)
@@ -709,7 +716,8 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                         .map_err(|e| e.to_string())?;
                         let (shared, ice) =
                             super::media::peer_transport(&base, &api_token, &join).await?;
-                        super::media::bind_media_lease(&shared, &signal_store, &join).await?;
+                        super::media::bind_media_lease(&shared, &signal_store, &join, false)
+                            .await?;
                         shared
                             .borrow_mut()
                             .start_local_capture()
@@ -905,9 +913,13 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                     per_sender_keys.clone(),
                                     known_participant_devices.clone(),
                                 );
-                                if let Err(error) =
-                                    super::media::bind_media_lease(&shared, &signal_store, &join)
-                                        .await
+                                if let Err(error) = super::media::bind_media_lease(
+                                    &shared,
+                                    &signal_store,
+                                    &join,
+                                    true,
+                                )
+                                .await
                                 {
                                     shared.borrow_mut().close();
                                     last_error.revise(|value| *value = error);
@@ -961,7 +973,6 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                         &api_token,
                                         &join,
                                         &signal_store,
-                                        fresh_call.then_some(&holders),
                                         &super::media::SfuMediaControls {
                                             active_call: active_call_id,
                                             stage,
@@ -1097,6 +1108,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
     }
 
     let start_confirmed_capture = {
+        let capture_store = state_store.handle();
         let context = context.clone();
         let task_scope = task_scope.clone();
         let base = base_url.clone();
@@ -1123,6 +1135,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                 });
                 return;
             }
+            let capture_store = capture_store.clone();
             let actor = arkret_sdk::ActorId::account(account.authority);
             let base = base.clone();
             let realm = active_realm.get();
@@ -1157,6 +1170,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                         arkret_sdk::RecordingCaptureKind::Recording => {
                             crate::transport::media::submit_call_recording_start(
                                 &sub,
+                                &capture_store,
                                 &realm,
                                 &actor,
                                 &call,
@@ -1168,6 +1182,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                         arkret_sdk::RecordingCaptureKind::Transcript => {
                             crate::transport::media::submit_call_transcription_start(
                                 &sub,
+                                &capture_store,
                                 &realm,
                                 &actor,
                                 &call,
@@ -1388,7 +1403,8 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                     };
                     return;
                 };
-                let (media_service_ids, focus_id) = state_store.read(|store| media_service_selection(store, &realm_id));
+                let (media_service_ids, focus_id) =
+                    state_store.read(|store| media_service_selection(store, &realm_id));
                 let want_video = want_video_signal.get();
                 {
                     let next_value = CallStage::Connecting;
@@ -1420,9 +1436,12 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                     let accepted_focus =
                         super::media::incoming_call_focus(&base, &realm_id, &call).await;
                     use arkret_models_collaboration::events_payloads::call::CallMode;
-                    let first_answer = matches!(&accepted_focus, Ok((_, _, arkret_sdk::CallLifecycleState::Ringing)));
+                    let first_answer = matches!(
+                        &accepted_focus,
+                        Ok((_, _, arkret_sdk::CallLifecycleState::Ringing))
+                    );
                     let direct = match accepted_focus {
-                        Ok((Some(focus), _, _))
+                        Ok((Some(focus), ..))
                             if matches!(focus.mode, CallMode::Sfu | CallMode::Mcu)
                                 && focus
                                     .session_focus
@@ -1437,12 +1456,29 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                     && f.session_focus.is_none()
                             }) && roster.iter().any(|p| {
                                 p.actor_id == delivery.invitation.inviter_actor_id
-                                    && delivery
-                                        .request
-                                        .envelope
-                                        .sender_device_id
-                                        .as_ref()
-                                        .is_some_and(|d| matches!(&p.endpoint,arkret_wire::EndpointId::Device{device_id} if device_id.as_str()==d.as_str()))
+                                    && match (
+                                        &p.endpoint,
+                                        &delivery.request.envelope.sender_device_id,
+                                    ) {
+                                        (
+                                            arkret_wire::EndpointId::Device { device_id },
+                                            Some(sender),
+                                        ) => device_id == sender,
+                                        (
+                                            arkret_wire::EndpointId::AgentRuntime {
+                                                verification_method,
+                                            },
+                                            None,
+                                        ) => {
+                                            *verification_method
+                                                == delivery
+                                                    .request
+                                                    .envelope
+                                                    .proof
+                                                    .verification_method
+                                        }
+                                        _ => false,
+                                    }
                             }) =>
                         {
                             true
@@ -1511,7 +1547,8 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                         },
                         media_service_ids,
                         verified_media_bindings,
-                        governance_evidence:None,media_service_decryption_requested:false,
+                        governance_evidence: None,
+                        media_service_decryption_requested: false,
                     };
                     if direct {
                         let result: std::result::Result<(), String> = async {
@@ -1523,7 +1560,8 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                 .await?;
                             let (shared, ice) =
                                 super::media::peer_transport(&base, &api_token, &join).await?;
-                            super::media::bind_media_lease(&shared,&signal_store,&join).await?;
+                            super::media::bind_media_lease(&shared, &signal_store, &join, false)
+                                .await?;
                             shared
                                 .borrow_mut()
                                 .start_local_capture()
@@ -1563,13 +1601,21 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                         return;
                     }
                     let admission = async {
-                        let proof = arkret_sdk::CallAnswerInvitation::from_invitation(&delivery.invitation)
-                            .map_err(|e| e.to_string())?;
+                        let proof =
+                            arkret_sdk::CallAnswerInvitation::from_invitation(&delivery.invitation)
+                                .map_err(|e| e.to_string())?;
                         super::media::admit_focus_leg(
-                            &base, &api_token, &join,
-                            super::media::FocusAdmission::Invitation { proof, first: first_answer },
-                        ).await
-                    }.await;
+                            &base,
+                            &api_token,
+                            &join,
+                            super::media::FocusAdmission::Invitation {
+                                proof,
+                                first: first_answer,
+                            },
+                        )
+                        .await
+                    }
+                    .await;
                     let (credentials, _) = match admission {
                         Ok(result) => result,
                         Err(error) => {
@@ -1579,13 +1625,23 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                         }
                     };
                     match join_and_build_transport(
-                        &base, &api_token, &mut join, &signal_store, credentials, media_plaintext_confirmed.get(),
-                    ).await {
+                        &base,
+                        &api_token,
+                        &mut join,
+                        &signal_store,
+                        credentials,
+                        media_plaintext_confirmed.get(),
+                    )
+                    .await
+                    {
                         Ok((session, shared, per_sender_keys)) => {
-                            let (known_participant_identities, known_participant_devices) = signal_store.read(|s| (
-                                call_state_participant_identities(s, &realm_id, &call),
-                                call_state_participant_device_map(s, &realm_id, &call),
-                            ));
+                            let (known_participant_identities, known_participant_devices) =
+                                signal_store.read(|s| {
+                                    (
+                                        call_state_participant_identities(s, &realm_id, &call),
+                                        call_state_participant_device_map(s, &realm_id, &call),
+                                    )
+                                });
                             if let Err(err) = shared
                                 .borrow_mut()
                                 .install_frame_key(&session.participant_id, &session.frame_key)
@@ -1630,10 +1686,13 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                 per_sender_keys.clone(),
                                 known_participant_devices.clone(),
                             );
-                            if let Err(error)=super::media::bind_media_lease(&shared,&signal_store,&join).await {
+                            if let Err(error) =
+                                super::media::bind_media_lease(&shared, &signal_store, &join, true)
+                                    .await
+                            {
                                 shared.borrow_mut().close();
-                                last_error.revise(|value|*value=error);
-                                stage.revise(|value|*value=CallStage::Ended);
+                                last_error.revise(|value| *value = error);
+                                stage.revise(|value| *value = CallStage::Ended);
                                 return;
                             }
                             let connect_result = { shared.borrow_mut().connect_sfu(&session) };
@@ -1647,17 +1706,18 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                         stage.revise(|v| *v = CallStage::Ended);
                                         return;
                                     }
-                                    if first_answer && let Err(reason) = submit_call_state_participant(
-                                        &base,
-                                        &api_token,
-                                        &realm_id,
-                                        &call,
-                                        &actor,
-                                        &device,
-                                        FocusChange::Activate,
-                                        &session,
-                                    )
-                                    .await
+                                    if first_answer
+                                        && let Err(reason) = submit_call_state_participant(
+                                            &base,
+                                            &api_token,
+                                            &realm_id,
+                                            &call,
+                                            &actor,
+                                            &device,
+                                            FocusChange::Activate,
+                                            &session,
+                                        )
+                                        .await
                                     {
                                         last_error.revise(|v| *v = reason);
                                         stage.revise(|v| *v = CallStage::Ended);
@@ -1679,7 +1739,6 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                         &api_token,
                                         &join,
                                         &signal_store,
-                                        None,
                                         &super::media::SfuMediaControls {
                                             active_call: active_call_id,
                                             stage,

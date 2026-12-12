@@ -960,10 +960,12 @@ impl InksonSignalSink {
     }
 
     async fn call_ready_for_dispatch(&self, signal: &AdmittedSignal) -> garth::Result<bool> {
-        if !matches!(
-            signal.scope_ref().authority_scope(),
-            arkret_sdk::ScopeRef::Realm { .. }
-        ) {
+        if signal
+            .scope_ref()
+            .authority_scope()
+            .validate_chat()
+            .is_err()
+        {
             return Ok(false);
         }
         let (arkret_sdk::SignalPlaintext::CallSignal(call), Some(account)) =
@@ -1067,6 +1069,14 @@ impl InksonSignalSink {
         let arkret_sdk::SignalPlaintext::CallSignal(call) = &signal.payload else {
             return Ok(false);
         };
+        if let arkret_sdk::ScopeRef::Sidecar { sidecar_id } = signal.scope_ref().authority_scope() {
+            return Ok(self.state_store.read(|store|store.call_product_view(sidecar_id.as_str()).is_some_and(|view|{
+                view.entries.iter().any(|arkret_wire::CurrentState::Value{selector,value,..}|{
+                    matches!(selector,arkret_wire::CurrentSelector::CallState{call_id} if call_id==&call.call_id) &&
+                    serde_json::from_value::<arkret_sdk::CallStateCurrentValue>(value.clone()).is_ok_and(|state|matches!(state.to,arkret_sdk::CallLifecycleState::Ringing|arkret_sdk::CallLifecycleState::Connecting|arkret_sdk::CallLifecycleState::Active))
+                })
+            })));
+        }
         let (authority, reset, location) = self.state_store.read(|store| {
             (
                 store.active_authority(),

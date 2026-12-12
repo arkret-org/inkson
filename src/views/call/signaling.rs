@@ -551,9 +551,8 @@ pub(super) async fn emit_targeted_signal(
     {
         return Err("call signal identity does not match the active account".to_owned());
     }
-    let parent = arkret_sdk::ScopeRef::Realm {
-        realm_id: arkret_sdk::RealmId::new(realm_id.trim()).map_err(|e| e.to_string())?,
-    };
+    let parent =
+        crate::transport::media::call_scope::parent_scope(realm_id).map_err(|e| e.to_string())?;
     let call_id = arkret_sdk::CallId::new(call_id).map_err(|e| e.to_string())?;
     let scope_ref = match &signal {
         arkret_sdk::CallSignalData::Invite(_) | arkret_sdk::CallSignalData::Reject(_) => parent,

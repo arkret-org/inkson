@@ -209,6 +209,7 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("realm.review.reject", "拒绝候选变更");
     dict.set("realm.review.proposal", "已签名的候选变更");
     dict.set("realm.review.producer", "请求者／实际签署者");
+    dict.set("realm.review.ghost", "外部映射标识");
     dict.set("realm.review.agent_account", "智能体账号");
     dict.set("realm.review.target_digest", "目标摘要");
     dict.set("realm.review.status_expiry", "状态／过期时间");

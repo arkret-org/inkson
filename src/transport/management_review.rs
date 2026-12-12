@@ -51,21 +51,80 @@ pub(crate) fn check_session(account: &AccountId, generation: u64) -> anyhow::Res
     Ok(())
 }
 
+/// An approver transports the Service's original. Authenticate its assertion
+/// method at the signing instant on approval and again on durable replay.
+pub(crate) async fn ghost_producer(
+    http: &arkret_sdk::http_client::Client,
+    event: &Event,
+) -> anyhow::Result<arkret_sdk::ProducerVerificationContext> {
+    anyhow::ensure!(
+        event.kind == arkret_sdk::EventKind::RealmGhostCreate
+            && matches!(event.actor_id, ActorId::Service { .. })
+            && event.executed_by.is_none(),
+        "Ghost creation requires a Service original"
+    );
+    let service = event.actor_id.signing_principal_id();
+    let proof = event
+        .producer_proof
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("Missing Bridge Service proof"))?;
+    let did = arkret_sdk::identity::verification_method_did(proof.verification_method.as_str())?;
+    anyhow::ensure!(
+        arkret_sdk::project_did_to_core_id(&did)? == *service,
+        "Bridge Service DID differs from the producer"
+    );
+    let resolution = http
+        .resolve_service_from_did(&did, arkret_sdk::ServiceKind::AppletService)
+        .await?;
+    let document = arkret_sdk::identity::authenticated_service_document_at(
+        &resolution,
+        service,
+        proof.created_at,
+    )?;
+    arkret_sdk::identity::validate_verification_method_relationship(
+        &document,
+        &proof.verification_method,
+        &document.id,
+        arkret_sdk::identity::DidVerificationRelationship::AssertionMethod,
+    )?;
+    Ok(arkret_sdk::ProducerVerificationContext {
+        actor: event.actor_id.clone(),
+        verification_method: proof.verification_method.clone(),
+        public_key: arkret_sdk::identity::public_key_material_from_document(
+            &document,
+            &proof.verification_method,
+        )?,
+        digest_suite: event.event_id.digest_suite_code().digest_suite(),
+    })
+}
+
 pub(crate) fn candidate(
     request: &ManagementReviewRequestBody,
-) -> anyhow::Result<(&Event, ActorId)> {
+) -> anyhow::Result<(&Event, Option<ActorId>)> {
     request.validate()?;
     let ManagementReviewTarget::Event { event } = &request.target;
     let suite = event.event_id.digest_suite_code().digest_suite();
     event.verify_event_id_matches_content_with_digest_suite(suite)?;
     event.verify_producer_proof_self_consistency(suite)?;
-    if matches!(
-        request.management_operation,
-        ManagementOperation::CreateBot | ManagementOperation::MapGhost
-    ) {
+    if request.management_operation == ManagementOperation::MapGhost {
+        // The external Ghost is an attribution, never a signing Actor.
+        let payload: arkret_models_collaboration::events_payloads::realm::RealmGhostCreatePayload =
+            serde_json::from_value(serde_json::to_value(&event.payload)?)?;
+        payload.validate()?;
+        anyhow::ensure!(
+            event.kind == arkret_sdk::EventKind::RealmGhostCreate
+                && matches!(event.actor_id, ActorId::Service { .. })
+                && event.executed_by.is_none()
+                && request.requester_actor_id == event.actor_id
+                && matches!(&request.effective_scope,ScopeRef::Realm{realm_id} if Some(realm_id)==event.scope_ref.realm_id()),
+            "Ghost review does not bind the original Service and Realm"
+        );
+        return Ok((event, None));
+    }
+    if request.management_operation == ManagementOperation::CreateBot {
         let payload: arkret_models_integration::RealmActorCreatePayload =
             serde_json::from_value(serde_json::to_value(&event.payload)?)?;
-        return Ok((event, payload.actor_id));
+        return Ok((event, Some(payload.actor_id)));
     }
     anyhow::ensure!(
         event.scope_ref == request.effective_scope
@@ -115,17 +174,17 @@ pub(crate) fn candidate(
         beneficiary != *controller && beneficiary.station_id == controller.station_id,
         "Agent beneficiary does not retain complete same-Station ownership"
     );
-    Ok((event, ActorId::account(beneficiary)))
+    Ok((event, Some(ActorId::account(beneficiary))))
 }
 
 pub(crate) fn bind_outcome(
     request: &ManagementReviewRequestBody,
     outcome: &ManagementReviewResponseBody,
 ) -> anyhow::Result<()> {
-    let (event, _) = candidate(request)?;
+    candidate(request)?;
     anyhow::ensure!(
         outcome.request_id == request.request_id
-            && outcome.target_digest.as_str() == crate::canonical::canonical_sha256(event)?,
+            && outcome.target_digest == request.target.canonical_target_digest()?,
         "Station review digest does not bind the displayed original candidate"
     );
     Ok(())
@@ -399,6 +458,11 @@ pub(crate) async fn approve<F: FnOnce(PreparedDecision)>(
         "Review is no longer pending"
     );
     let (event, beneficiary) = candidate(&review.request)?;
+    if review.request.management_operation == ManagementOperation::MapGhost {
+        let context = ghost_producer(http, event).await?;
+        arkret_sdk::VerifiedProducerEvent::verify(event.clone(), &context)?;
+        check_session(&review.account, review.session_generation)?;
+    }
     anyhow::ensure!(
         review.account.principal_id
             != review
@@ -407,7 +471,9 @@ pub(crate) async fn approve<F: FnOnce(PreparedDecision)>(
                 .signing_principal_id()
                 .clone()
             && review.account.principal_id != event.actual_signer().signing_principal_id().clone()
-            && &review.account.principal_id != beneficiary.signing_principal_id(),
+            && beneficiary
+                .as_ref()
+                .is_none_or(|actor| &review.account.principal_id != actor.signing_principal_id()),
         "Requester, producer and beneficiary cannot approve"
     );
     let principal =
@@ -630,15 +696,30 @@ pub(crate) async fn decide_without_approval<F: FnOnce(PreparedDecision)>(
     send_prepared_decision(http, review, &prepared).await
 }
 
+pub(crate) fn is_submitter(
+    request: &ManagementReviewRequestBody,
+    account: &arkret_sdk::AccountId,
+    signatures: &[arkret_sdk::ApprovalSignature],
+) -> bool {
+    match request.management_operation {
+        ManagementOperation::MapGhost => signatures.iter().any(|signature| {
+            arkret_sdk::project_did_to_core_id(&signature.input.approver_did)
+                .as_ref()
+                .ok()
+                == Some(&account.principal_id)
+        }),
+        ManagementOperation::Join | ManagementOperation::Publish => {
+            request.requester_actor_id == ActorId::account(account.clone())
+        }
+        ManagementOperation::CreateBot => false,
+    }
+}
+
 pub(crate) async fn submit_approved(
     http: &arkret_sdk::http_client::Client,
     review: &FrozenReview,
 ) -> anyhow::Result<crate::models::EventSubmissionProgress> {
     check_session(&review.account, review.session_generation)?;
-    anyhow::ensure!(
-        review.request.requester_actor_id == ActorId::account(review.account.clone()),
-        "Only the original requester may submit its candidate"
-    );
     let current = http
         .management_review_status(&ManagementReviewLookupRequestBody {
             request_id: review.request.request_id.clone(),
@@ -649,13 +730,18 @@ pub(crate) async fn submit_approved(
         matches!(
             current.status,
             ManagementReviewStatus::Approved | ManagementReviewStatus::Consumed
-        ) && !current.approval_signatures.is_empty(),
-        "Review is not approved"
+        ) && !current.approval_signatures.is_empty()
+            && is_submitter(
+                &review.request,
+                &review.account,
+                &current.approval_signatures
+            ),
+        "Review is not approved for this submitting account"
     );
     let (event, _) = candidate(&review.request)?;
     let submitter = crate::app::runtime_adapter::event_submitter(http.clone());
     let result = submitter
-        .submit_management_review_event(event, current.approval_signatures, || {
+        .submit_management_review_event(&review.request, current.approval_signatures, || {
             check_session(&review.account, review.session_generation)
         })
         .await?;

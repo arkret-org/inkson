@@ -416,7 +416,7 @@ fn stage_sidecar_repair(
         SidecarRepairPlan::Refresh => Vec::new(),
     };
     Ok(Some(
-        crate::mls::runtime::build_sidecar_reconciliation_commit_with_binding(
+        crate::mls::runtime::build_endpoint_reconciliation_commit_with_binding(
             store, secure, scope, authority, device, &removed, binding,
         )
         .map_err(|error| anyhow::anyhow!(error.user_message()))?,

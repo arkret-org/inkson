@@ -116,13 +116,13 @@ async fn join_via_api(
     // transport can recompute every remote sender's frame key on
     // ParticipantConnected (§8.1). Building the deriver here keeps the exporter
     // alive past the local-key derivation instead of dropping it.
-    let realm_id = arkret_sdk::RealmId::new(join.realm_id.clone())
+    let parent = crate::transport::media::call_scope::parent_scope(&join.realm_id)
         .map_err(|_| RtcClientError::FocusMismatch)?;
     let call_id =
         arkret_sdk::CallId::new(join.call_id.clone()).map_err(|_| RtcClientError::FocusMismatch)?;
     let per_sender_keys = PerSenderFrameKeys::new(
         exporter,
-        realm_id,
+        parent,
         call_id.clone(),
         session.focus_id.clone(),
         session.epoch_id,
@@ -182,23 +182,16 @@ pub(super) async fn incoming_call_focus(
 )> {
     let http = crate::identity::session_refresh::provide_authenticated_sdk_client(base).await?;
     let own = crate::transport::own_station_results::client_for_http(&http).await?;
-    let realm = arkret_sdk::RealmId::new(realm.to_owned())?;
     let call = arkret_sdk::CallId::new(call.to_owned())?;
-    let scope = arkret_sdk::ScopeRef::Realm {
-        realm_id: realm.clone(),
-    };
+    let scope = crate::transport::media::call_scope::parent_scope(realm)?;
     let account = own.session()?.account_id().clone();
     crate::transport::media::call_scope::require_call_origin(&own, &scope, &call, &account).await?;
-    let response = own
-        .snapshot_head(&arkret_sdk::StreamRef::Realm {
-            realm_id: realm.clone(),
-        })
-        .await?;
+    let stream = arkret_sdk::StreamRef::from_scope(&scope, None)?;
+    let response = own.snapshot_head(&stream).await?;
     garth::own_station_results::consume_bound_snapshot(&response, response.request())?;
-    let view = crate::current_projection::RealmCurrentView::new(
-        realm.as_str(),
+    let view = crate::current_projection::CallCurrentView::new(
+        scope,
         response.value()?.current_state_entries.clone(),
-        true,
     )?;
     let lifecycle = view.entries.iter().find_map(|row|{
         let arkret_wire::CurrentState::Value{selector,value,..}=row;
@@ -573,13 +566,8 @@ fn call_media_epoch_cut(
 ) -> Option<CallMediaEpochCut> {
     use arkret_wire::{CurrentSelector, CurrentState};
 
-    store.current_product_cut_generation(&session.realm_id)?;
-    let view = store
-        .current_product_view()
-        .filter(|view| view.realm_id == session.realm_id && view.complete_cut)?;
-    let scope = arkret_sdk::ScopeRef::Realm {
-        realm_id: arkret_sdk::RealmId::new(session.realm_id.clone()).ok()?,
-    };
+    let view = store.call_product_view(&session.realm_id)?;
+    let scope = view.scope.clone();
     let call_id = arkret_sdk::CallId::new(session.call_id.clone()).ok()?;
     let group = crate::current_projection::current_mls_group(
         &view.entries,
@@ -590,7 +578,9 @@ fn call_media_epoch_cut(
         return None;
     }
     let roster = view.call_roster_current(&call_id).ok()??;
-    let scope_members = view.complete_joined_members_for_scope(&scope).ok()??;
+    let scope_members = view
+        .complete_joined_members_for_call(&scope, &call_id)
+        .ok()??;
     if !scope_members.contains(&session.actor_id)
         || !roster
             .entries
@@ -647,7 +637,6 @@ pub(super) async fn renew_sfu_credentials(
     token: &str,
     join: &MediaJoinRequest,
     store: &crate::runtime::input::StateStoreHandle,
-    invited: Option<&std::collections::BTreeSet<arkret_sdk::AccountId>>,
     controls: &SfuMediaControls,
 ) -> Result<(), String> {
     let mut request = join.clone();
@@ -658,10 +647,7 @@ pub(super) async fn renew_sfu_credentials(
         },
     ));
     let mut renew_at = next_sfu_renewal(&session);
-    // A later accepted leg needs a new Add. Only the original inviter
-    // may authorize the invited accounts; focus refreshes keep their own
-    // current source commit and do not create duplicate membership.
-    let mut admitted_legs = Vec::new();
+    let mut rotation = crate::mls::call::CallRotation::default();
     let mut previous = store.read(|store| call_media_epoch_cut(store, &session));
     let mut exclusions = Vec::<ExcludedEndpoint>::new();
     let mut paused = false;
@@ -669,11 +655,12 @@ pub(super) async fn renew_sfu_credentials(
         || controls.active_call.get() == join.call_id && controls.stage.get() != CallStage::Ended;
     loop {
         crate::runtime_helpers::sleep_for(std::time::Duration::from_millis(250)).await;
-        if !still_active()
-            || (!paused
-                && transport.borrow().state() == crate::rtc_transport::TransportState::Closed)
-        {
+        if !still_active() {
             return Ok(());
+        }
+        if !paused && transport.borrow().state() == crate::rtc_transport::TransportState::Closed {
+            controls.pause(transport, "waiting for a current Call lease");
+            paused = true;
         }
         if let Some(cut) = store.read(|store| call_media_epoch_cut(store, &session)) {
             if let Some(old) = &previous
@@ -686,46 +673,7 @@ pub(super) async fn renew_sfu_credentials(
                     }
                 }
             }
-            if let Some(invited) = invited
-                && let Some(entry) = cut
-                    .roster
-                    .entries
-                    .iter()
-                    .find(|e| roster_entry_matches(&e.value, &session))
-                && cut.group.current_key_access_revision == cut.group.covered_key_access_revision
-                && cut.group.epoch == session.epoch_id
-                && !paused
-                && exclusions.is_empty()
-            {
-                let current: Vec<_> = cut
-                    .roster
-                    .entries
-                    .iter()
-                    .filter_map(|e| {
-                        let arkret_sdk::CallRosterDelta::Join { participant } = &e.value else {
-                            return None;
-                        };
-                        invited
-                            .contains(participant.actor_id.as_account_id()?)
-                            .then(|| e.source_commit.commit_id.clone())
-                    })
-                    .collect();
-                if !current.is_empty() && current != admitted_legs {
-                    crate::mls::call::admit_peer(
-                        base,
-                        token,
-                        store,
-                        join,
-                        &entry.source_commit.commit_id,
-                        invited,
-                    )
-                    .await
-                    .map_err(|err| err.to_string())?;
-                    admitted_legs = current;
-                    continue;
-                }
-            }
-            if prepare_sfu_epoch_change(
+            let resume = prepare_sfu_epoch_change(
                 transport,
                 controls,
                 &mut paused,
@@ -733,7 +681,21 @@ pub(super) async fn renew_sfu_credentials(
                 cut.group.epoch,
                 cut.group.current_key_access_revision == cut.group.covered_key_access_revision,
                 !exclusions.is_empty(),
-            ) {
+            );
+            if let Err(err) = rotation
+                .drive(
+                    base,
+                    token,
+                    store,
+                    join,
+                    &cut.roster.last_source.source_commit.commit_id,
+                    &cut.group,
+                )
+                .await
+            {
+                tracing::debug!(?err, "deferred conference membership repair");
+            }
+            if resume && still_active() {
                 let device = arkret_sdk::DeviceId::new(join.device_id.clone())
                     .map_err(|err| err.to_string())?;
                 let (checkpoint, evidence) = store.read(|store| {
@@ -848,7 +810,17 @@ pub(super) async fn renew_sfu_credentials(
                             if !latest.same_authorization(&cut) {
                                 break;
                             }
-                            if latest.has_accepted_refresh(&next, &commit) {
+                            if latest.has_accepted_refresh(&next, &commit)
+                                && store
+                                    .read(|s| {
+                                        crate::call_media_lease::current(
+                                            s,
+                                            &join.realm_id,
+                                            &join.call_id,
+                                        )
+                                    })
+                                    .is_some()
+                            {
                                 refreshed = Some(latest);
                                 break;
                             }
@@ -872,7 +844,9 @@ pub(super) async fn renew_sfu_credentials(
                                     arkret_wire::EndpointId::Device { device_id } => {
                                         device_id.to_string()
                                     }
-                                    _ => return None,
+                                    arkret_wire::EndpointId::AgentRuntime {
+                                        verification_method,
+                                    } => verification_method.to_string(),
                                 },
                             ))
                         })
@@ -888,6 +862,19 @@ pub(super) async fn renew_sfu_credentials(
                         },
                         || {
                             still_active()
+                                && store
+                                    .read(|s| {
+                                        crate::call_media_lease::current(
+                                            s,
+                                            &join.realm_id,
+                                            &join.call_id,
+                                        )
+                                    })
+                                    .is_some_and(|grant| {
+                                        (!next.desired_media.audio || grant.audio)
+                                            && (!next.desired_media.video || grant.video)
+                                            && (!next.desired_media.screen || grant.screen)
+                                    })
                                 && chrono::Utc::now() < next.participant_binding.expires_at
                                 && store
                                     .read(|store| call_media_epoch_cut(store, &session))
@@ -1066,9 +1053,7 @@ pub(super) fn accepted_leave(
     account: &arkret_sdk::AccountId,
     device_id: &str,
 ) -> Option<(arkret_sdk::CallStatePayload, arkret_sdk::StreamCommitId)> {
-    let view = store
-        .current_product_view()
-        .filter(|view| view.realm_id == realm_id && view.complete_cut)?;
+    let view = store.call_product_view(realm_id)?;
     let call_id = arkret_sdk::CallId::new(call_id.to_owned()).ok()?;
     let actor_id = arkret_sdk::ActorId::account(account.clone());
     let roster = view.call_roster_current(&call_id).ok()??;
@@ -1111,16 +1096,22 @@ pub(super) async fn submit_call_payload(
 ) -> Result<arkret_sdk::StreamCommitId, String> {
     let call_id = payload.call_id.clone();
     payload.validate().map_err(str::to_owned)?;
-    let op = crate::operation::TypedOperationBuilder::new::<arkret_sdk::event_spec::CallState>(
-        realm_id, actor, payload,
-    )
-    .target_ref(call_id.as_str())
-    .build_sdk_event("inkson")
-    .map_err(|err| err.to_string())?;
-    let scope = crate::transport::media::call_scope::ordinary_scope(realm_id)
+    let scope = crate::transport::media::call_scope::parent_scope(realm_id)
         .map_err(|error| error.to_string())?;
+    let principal = crate::mls_api_helpers::principal_core_id(actor).map_err(|e| e.to_string())?;
     with_authed_api(base, api_token.to_owned(), move |api| async move {
         let submitter = api.event_submitter()?;
+        let authority = submitter.authority()?;
+        anyhow::ensure!(principal == authority.principal_id, "Call author changed");
+        let op = crate::operation::TypedOperationBuilder::new_for_actor::<
+            arkret_sdk::event_spec::CallState,
+        >(
+            scope.clone(),
+            arkret_sdk::ActorId::account(authority.clone()),
+            payload,
+        )
+        .target_ref(call_id.as_str())
+        .build_sdk_event("inkson")?;
         let own = crate::transport::own_station_results::client_for_http(submitter.http()).await?;
         crate::transport::media::call_scope::require_call_origin(
             &own,
@@ -1132,7 +1123,9 @@ pub(super) async fn submit_call_payload(
         let accepted = submitter.submit_sdk_event(&op).await?;
         accepted
             .commit
-            .filter(|c| c.event_ref.as_str() == accepted.event_id)
+            .filter(|c| {
+                c.event_ref.as_str() == accepted.event_id && c.stream_ref.scope_ref() == scope
+            })
             .map(|c| c.commit_id)
             .ok_or_else(|| anyhow::anyhow!("Call roster submission has no accepted Commit"))
     })
@@ -1150,6 +1143,7 @@ pub(super) async fn bind_media_lease(
     transport: &SharedTransport,
     store: &crate::runtime::input::StateStoreHandle,
     join: &MediaJoinRequest,
+    conference: bool,
 ) -> Result<(), String> {
     let realm = join.realm_id.clone();
     let call = join.call_id.clone();
@@ -1182,6 +1176,9 @@ pub(super) async fn bind_media_lease(
                             store.read(|s| crate::call_media_lease::current(s, &realm, &call))
                         else {
                             media.close();
+                            if conference {
+                                continue;
+                            }
                             return;
                         };
                         if (prior.audio && !grant.audio && media.set_audio_muted(true).is_err())
@@ -1191,6 +1188,9 @@ pub(super) async fn bind_media_lease(
                                 && media.set_screen_share(false).is_err())
                         {
                             media.close();
+                            if conference {
+                                continue;
+                            }
                             return;
                         }
                         prior = grant;

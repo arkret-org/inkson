@@ -40,13 +40,40 @@ pub fn build_call_recording_start(
     if !visible_notice {
         anyhow::bail!("call recording start requires visible_notice=true");
     }
+    build_capture_start(
+        scope,
+        actor,
+        call_id,
+        recording_id,
+        Some(grant),
+        arkret_models_collaboration::events_payloads::call::CaptureProducer::MediaService {
+            service_id: recorder.clone(),
+        },
+        key_ref,
+        capture_kind,
+        mode,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Start binds the actual producer and winning Call group"
+)]
+pub(crate) fn build_capture_start(
+    scope: &arkret_sdk::ScopeRef,
+    actor: &arkret_sdk::ActorId,
+    call_id: &arkret_sdk::CallId,
+    recording_id: &arkret_sdk::CallRecordingId,
+    grant: Option<&arkret_sdk::GrantId>,
+    capture_producer: arkret_models_collaboration::events_payloads::call::CaptureProducer,
+    key_ref: Option<&arkret_sdk::EncryptedAttachmentKeyRef>,
+    capture_kind: arkret_sdk::RecordingCaptureKind,
+    mode: arkret_sdk::RecordingMode,
+) -> anyhow::Result<TypedOperationBuilder> {
     let payload = arkret_sdk::CallRecordingStartPayload {
         call_id: call_id.clone(),
         recording_id: recording_id.clone(),
-        capture_producer:
-            arkret_models_collaboration::events_payloads::call::CaptureProducer::MediaService {
-                service_id: recorder.clone(),
-            },
+        capture_producer,
         capture_kind,
         mode,
         visible_notice: arkret_sdk::VisibleCaptureNotice,
@@ -61,15 +88,17 @@ pub fn build_call_recording_start(
         },
     };
     payload.validate().map_err(anyhow::Error::msg)?;
-    Ok(
+    let builder =
         TypedOperationBuilder::new_for_actor::<arkret_sdk::event_spec::CallRecordingStart>(
             scope.clone(),
             actor.clone(),
             payload,
         )
-        .authorization_ref(grant.as_str())
-        .target_ref(call_id.as_str()),
-    )
+        .target_ref(call_id.as_str());
+    Ok(match grant {
+        Some(grant) => builder.authorization_ref(grant.as_str()),
+        None => builder,
+    })
 }
 
 /// Close only the selected capture axis. The native one-way `from` guard
@@ -94,6 +123,7 @@ pub(crate) fn build_call_capture_stop(
             to: arkret_sdk::CallRecordingState::Stopped,
             expected_commit_id: None,
             capture_metadata: None,
+            timeout_basis: None,
         }),
         transcript_transition: (!recording).then(|| arkret_sdk::CallTranscriptTransition {
             recording_id: recording_id.clone(),
@@ -101,6 +131,7 @@ pub(crate) fn build_call_capture_stop(
             to: arkret_sdk::CallTranscriptState::Stopped,
             expected_commit_id: None,
             capture_metadata: None,
+            timeout_basis: None,
         }),
     };
     payload.validate().map_err(anyhow::Error::msg)?;

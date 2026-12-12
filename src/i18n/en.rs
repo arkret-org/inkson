@@ -49,6 +49,7 @@ pub fn english_translations() -> TranslationDict {
     dict.set("realm.review.reject", "Reject proposal");
     dict.set("realm.review.proposal", "Signed proposal");
     dict.set("realm.review.producer", "Requester / producer");
+    dict.set("realm.review.ghost", "External Ghost identity");
     dict.set("realm.review.agent_account", "Agent account");
     dict.set("realm.review.target_digest", "Target digest");
     dict.set("realm.review.status_expiry", "Status / expiry");

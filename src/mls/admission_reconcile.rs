@@ -285,7 +285,7 @@ async fn submit_mls_admission_for_invitee(
 }
 
 /// Resolve the current authorized runtime, never a stale local Agent projection.
-async fn current_owned_agent_endpoint(
+pub(super) async fn current_owned_agent_endpoint(
     http: &arkret_sdk::http_client::Client,
     invitee_actor: &arkret_sdk::ActorId,
     controller: &arkret_sdk::AccountId,

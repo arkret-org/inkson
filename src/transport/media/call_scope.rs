@@ -1,4 +1,4 @@
-//! Client-side provenance for an ordinary Realm Call. The Station still
+//! Client-side provenance for a Realm or private Sidecar Call. The Station still
 //! decides current membership, grants, media assignment and freshness.
 
 use std::cell::RefCell;
@@ -29,6 +29,27 @@ pub(crate) async fn require_call_realm(
     own: &OwnStationStateClient,
     scope: &ScopeRef,
 ) -> garth::Result<()> {
+    if let ScopeRef::Sidecar { sidecar_id } = scope {
+        let stream = arkret_sdk::StreamRef::Sidecar {
+            sidecar_id: sidecar_id.clone(),
+        };
+        let snapshot = own.snapshot_head(&stream).await?;
+        garth::own_station_results::consume_bound_snapshot(&snapshot, &stream)?;
+        let (reference, _) = snapshot
+            .value()?
+            .sidecar_history_definition()
+            .map_err(|e| garth::Error::Protocol(e.to_string()))?;
+        let origin =
+            garth::own_station_results::read_sidecar_history_create(own, &snapshot, &reference)
+                .await?;
+        if origin.full()?.event.actor_id.as_account_id() != Some(own.session()?.account_id()) {
+            return Err(garth::Error::Protocol(
+                "Sidecar belongs to another owner".into(),
+            ));
+        }
+        own.check_session()?;
+        return Ok(());
+    }
     let ScopeRef::Realm { realm_id } = scope else {
         return Err(garth::Error::Protocol(
             "Call requires an ordinary Realm scope".into(),
@@ -47,7 +68,7 @@ pub(crate) async fn require_call_origin(
     call: &CallId,
     authority: &AccountId,
 ) -> garth::Result<()> {
-    if !matches!(scope, ScopeRef::Realm { .. }) || own.session()?.account_id() != authority {
+    if scope.validate_chat().is_err() || own.session()?.account_id() != authority {
         return Err(garth::Error::Protocol(
             "Call scope or account does not match the active session".into(),
         ));
@@ -79,7 +100,10 @@ pub(crate) async fn require_call_origin(
     Ok(())
 }
 
-pub(crate) fn ordinary_scope(realm: &str) -> anyhow::Result<ScopeRef> {
+pub(crate) fn parent_scope(realm: &str) -> anyhow::Result<ScopeRef> {
+    if let Ok(sidecar_id) = arkret_sdk::SidecarId::new(realm.to_owned()) {
+        return Ok(ScopeRef::Sidecar { sidecar_id });
+    }
     Ok(ScopeRef::Realm {
         realm_id: RealmId::new(realm.to_owned())?,
     })

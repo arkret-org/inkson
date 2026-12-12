@@ -91,7 +91,6 @@ pub(crate) fn current(
     let projection = &device.device_projection;
     if store.active_authority().as_ref() != Some(&device.account_id)
         || store.current_reset_required()
-        || store.realm_detail_invalidated(realm)
         || !projection.device_status.is_active()
         || projection.attested_at > now
         || projection.expires_at <= now
@@ -103,9 +102,7 @@ pub(crate) fn current(
     {
         return None;
     }
-    let view = store
-        .current_product_view()
-        .filter(|v| v.complete_cut && v.realm_id == realm)?;
+    let view = store.call_product_view(realm)?;
     let id = arkret_sdk::CallId::new(call.to_owned()).ok()?;
     let roster = view.call_roster_current(&id).ok()??;
     let lifecycle = view.entries.iter().find_map(
@@ -144,7 +141,7 @@ pub(crate) fn current(
         else {
             continue;
         };
-        if lease.session_epoch!=epoch || Instant::now()>=lease.deadline || call_id!=&id || !scope_ref.realm_id().is_some_and(|r|r.as_str()==realm)
+        if lease.session_epoch!=epoch || Instant::now()>=lease.deadline || call_id!=&id || scope_ref != &view.scope
             || actor_id.as_account_id()!=Some(&device.account_id)
             || !matches!(endpoint,EndpointId::Device{device_id} if device_id==&device.device_id)
             || authorization_event_ref!=&device.device_projection.device_authorize_event_id

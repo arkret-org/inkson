@@ -343,151 +343,14 @@ impl RealmCurrentView {
         read_receipt_policy_from_current(scope, &self.entries, self.complete_cut)
     }
 
-    pub(crate) fn call_focus(
-        &self,
-        call: &arkret_sdk::CallId,
-    ) -> anyhow::Result<Option<arkret_sdk::CallFocus>> {
-        anyhow::ensure!(self.complete_cut, "accepted Call current is not ready");
-        let state = entry_for(
-            &self.entries,
-            &CurrentSelector::CallState {
-                call_id: call.clone(),
-            },
-        )
-        .ok_or_else(|| anyhow::anyhow!("accepted Call lifecycle is unavailable"))?;
-        let CurrentState::Value {
-            source_stream_ref: call_stream,
-            ..
-        } = state;
-        anyhow::ensure!(
-            call_stream
-                .realm_id()
-                .is_some_and(|id| id.as_str() == self.realm_id),
-            "Call current belongs to another Realm"
-        );
-        entry_for(
-            &self.entries,
-            &CurrentSelector::CallFocus {
-                call_id: call.clone(),
-            },
-        )
-        .map(|focus| {
-            let CurrentState::Value {
-                source_stream_ref,
-                value,
-                ..
-            } = focus;
-            anyhow::ensure!(
-                source_stream_ref == call_stream,
-                "Call focus belongs to another stream"
-            );
-            Ok(serde_json::from_value(value.clone())?)
-        })
-        .transpose()
-    }
-
-    /// Consume complete effective entries and the exact last source from the
-    /// accepted Snapshot. Raw Event history cannot establish this current.
-    pub(crate) fn call_roster(
-        &self,
-        call: &arkret_sdk::CallId,
-    ) -> anyhow::Result<Option<Vec<arkret_sdk::CallParticipant>>> {
-        if !self.complete_cut
-            || entry_for(
-                &self.entries,
-                &CurrentSelector::CallState {
-                    call_id: call.clone(),
-                },
-            )
-            .is_none()
-        {
-            return Ok(None);
-        }
-        self.call_roster_current(call)?
-            .map(|roster| roster.effective_participants().map_err(anyhow::Error::from))
-            .transpose()
-            .map(|roster| Some(roster.unwrap_or_default()))
-    }
-
-    pub(crate) fn call_roster_current(
-        &self,
-        call: &arkret_sdk::CallId,
-    ) -> anyhow::Result<
-        Option<arkret_models_collaboration::events_payloads::call::CallRosterCurrentValue>,
-    > {
-        use arkret_models_collaboration::events_payloads::call::CallRosterCurrentValue;
+    fn into_call_view(self) -> Option<CallCurrentView> {
         if !self.complete_cut {
-            return Ok(None);
+            return None;
         }
-        let Some(CurrentState::Value {
-            source_stream_ref: call_stream,
-            value: lifecycle,
-            ..
-        }) = entry_for(
-            &self.entries,
-            &CurrentSelector::CallState {
-                call_id: call.clone(),
-            },
-        )
-        else {
-            return Ok(None);
+        let scope = arkret_sdk::ScopeRef::Realm {
+            realm_id: RealmId::new(self.realm_id).ok()?,
         };
-        anyhow::ensure!(
-            call_stream
-                .realm_id()
-                .is_some_and(|id| id.as_str() == self.realm_id),
-            "Call current belongs to another Realm"
-        );
-        let lifecycle: arkret_sdk::CallStateCurrentValue =
-            serde_json::from_value(lifecycle.clone())?;
-        lifecycle.validate().map_err(anyhow::Error::msg)?;
-        let Some(CurrentState::Value {
-            source_stream_ref,
-            revision,
-            value,
-            ..
-        }) = entry_for(
-            &self.entries,
-            &CurrentSelector::CallRoster {
-                call_id: call.clone(),
-            },
-        )
-        else {
-            return Ok(None);
-        };
-        anyhow::ensure!(
-            source_stream_ref == call_stream,
-            "Call roster scope differs from its lifecycle"
-        );
-        let roster: CallRosterCurrentValue = serde_json::from_value(value.clone())?;
-        roster.validate_sources(source_stream_ref, revision)?;
-        arkret_sdk::verify_call_roster_bindings(&source_stream_ref.scope_ref(), call, &roster)?;
-        Ok(Some(roster))
-    }
-
-    pub(crate) fn media_service(
-        &self,
-    ) -> anyhow::Result<Option<arkret_models_collaboration::events_payloads::RealmMediaServiceValue>>
-    {
-        if !self.complete_cut {
-            return Ok(None);
-        }
-        let Some(CurrentState::Value {
-            source_stream_ref,
-            value,
-            ..
-        }) = entry_for(&self.entries, &CurrentSelector::RealmMediaService)
-        else {
-            return Ok(None);
-        };
-        anyhow::ensure!(
-            source_stream_ref
-                == &arkret_wire::StreamRef::Realm {
-                    realm_id: RealmId::new(self.realm_id.clone())?
-                },
-            "Media service current belongs to another stream"
-        );
-        Ok(Some(serde_json::from_value(value.clone())?))
+        CallCurrentView::new(scope, self.entries).ok()
     }
 
     pub(crate) fn ready(&self) -> bool {
@@ -596,6 +459,266 @@ impl RealmCurrentView {
             return Ok(None);
         }
         self.complete_joined_members()
+    }
+}
+
+/// A single verified parent cut, independent of project navigation.
+pub(crate) struct CallCurrentView {
+    pub(crate) scope: arkret_sdk::ScopeRef,
+    pub(crate) entries: Vec<CurrentState>,
+}
+impl CallCurrentView {
+    pub(crate) fn new(
+        scope: arkret_sdk::ScopeRef,
+        entries: Vec<CurrentState>,
+    ) -> anyhow::Result<Self> {
+        scope.validate_chat()?;
+        anyhow::ensure!(
+            entries.iter().all(
+                |CurrentState::Value {
+                     source_stream_ref, ..
+                 }| source_stream_ref.scope_ref() == scope
+            ),
+            "Mixed parent in Call cut"
+        );
+        let view = Self { scope, entries };
+        if matches!(view.scope, arkret_sdk::ScopeRef::Sidecar { .. }) {
+            view.sidecar()?;
+        }
+        Ok(view)
+    }
+    pub(crate) fn sidecar(&self) -> anyhow::Result<arkret_sdk::Sidecar> {
+        let arkret_sdk::ScopeRef::Sidecar { sidecar_id } = &self.scope else {
+            anyhow::bail!("not a private cut")
+        };
+        let CurrentState::Value { value, .. } = entry_for(
+            &self.entries,
+            &CurrentSelector::Sidecar {
+                sidecar_id: sidecar_id.clone(),
+            },
+        )
+        .ok_or_else(|| anyhow::anyhow!("Sidecar current unavailable"))?;
+        let sidecar: arkret_sdk::Sidecar = serde_json::from_value(value.clone())?;
+        sidecar.validate_shape()?;
+        anyhow::ensure!(
+            sidecar.id == *sidecar_id
+                && sidecar.state == arkret_models_collaboration::sidecar::SidecarState::Active,
+            "Sidecar unavailable"
+        );
+        Ok(sidecar)
+    }
+
+    pub(crate) fn complete_joined_members_for_call(
+        &self,
+        scope: &arkret_sdk::ScopeRef,
+        call_id: &arkret_sdk::CallId,
+    ) -> anyhow::Result<Option<std::collections::BTreeSet<arkret_sdk::ActorId>>> {
+        if scope != &self.scope {
+            return Ok(None);
+        }
+        match scope {
+            arkret_sdk::ScopeRef::Realm { realm_id } => RealmCurrentView {
+                realm_id: realm_id.to_string(),
+                entries: self.entries.clone(),
+                complete_cut: true,
+                realm_stream_position: None,
+                since_join_floor: None,
+            }
+            .complete_joined_members(),
+            arkret_sdk::ScopeRef::Sidecar { .. } => {
+                let owner = self.sidecar()?.controller_account_id;
+                let mut actors =
+                    std::collections::BTreeSet::from([arkret_sdk::ActorId::account(owner)]);
+                let Some(roster) = self.call_roster(call_id)? else {
+                    return Ok(None);
+                };
+                actors.extend(roster.into_iter().map(|p| p.actor_id));
+                Ok(Some(actors))
+            }
+            _ => Ok(None),
+        }
+    }
+    pub(crate) fn call_focus(
+        &self,
+        call: &arkret_sdk::CallId,
+    ) -> anyhow::Result<Option<arkret_sdk::CallFocus>> {
+        let state = entry_for(
+            &self.entries,
+            &CurrentSelector::CallState {
+                call_id: call.clone(),
+            },
+        )
+        .ok_or_else(|| anyhow::anyhow!("accepted Call lifecycle is unavailable"))?;
+        let CurrentState::Value {
+            source_stream_ref: call_stream,
+            ..
+        } = state;
+        anyhow::ensure!(
+            call_stream.scope_ref() == self.scope,
+            "Call current belongs to another parent"
+        );
+        entry_for(
+            &self.entries,
+            &CurrentSelector::CallFocus {
+                call_id: call.clone(),
+            },
+        )
+        .map(|focus| {
+            let CurrentState::Value {
+                source_stream_ref,
+                value,
+                ..
+            } = focus;
+            anyhow::ensure!(
+                source_stream_ref == call_stream,
+                "Call focus belongs to another stream"
+            );
+            Ok(serde_json::from_value(value.clone())?)
+        })
+        .transpose()
+    }
+
+    /// Consume complete effective entries and the exact last source from the
+    /// accepted Snapshot. Raw Event history cannot establish this current.
+    pub(crate) fn call_roster(
+        &self,
+        call: &arkret_sdk::CallId,
+    ) -> anyhow::Result<Option<Vec<arkret_sdk::CallParticipant>>> {
+        if entry_for(
+            &self.entries,
+            &CurrentSelector::CallState {
+                call_id: call.clone(),
+            },
+        )
+        .is_none()
+        {
+            return Ok(None);
+        }
+        self.call_roster_current(call)?
+            .map(|roster| roster.effective_participants().map_err(anyhow::Error::from))
+            .transpose()
+            .map(|roster| Some(roster.unwrap_or_default()))
+    }
+
+    pub(crate) fn call_roster_current(
+        &self,
+        call: &arkret_sdk::CallId,
+    ) -> anyhow::Result<
+        Option<arkret_models_collaboration::events_payloads::call::CallRosterCurrentValue>,
+    > {
+        use arkret_models_collaboration::events_payloads::call::CallRosterCurrentValue;
+        let Some(CurrentState::Value {
+            source_stream_ref: call_stream,
+            value: lifecycle,
+            ..
+        }) = entry_for(
+            &self.entries,
+            &CurrentSelector::CallState {
+                call_id: call.clone(),
+            },
+        )
+        else {
+            return Ok(None);
+        };
+        anyhow::ensure!(
+            call_stream.scope_ref() == self.scope,
+            "Call current belongs to another parent"
+        );
+        let lifecycle: arkret_sdk::CallStateCurrentValue =
+            serde_json::from_value(lifecycle.clone())?;
+        lifecycle.validate().map_err(anyhow::Error::msg)?;
+        let Some(CurrentState::Value {
+            source_stream_ref,
+            revision,
+            value,
+            ..
+        }) = entry_for(
+            &self.entries,
+            &CurrentSelector::CallRoster {
+                call_id: call.clone(),
+            },
+        )
+        else {
+            return Ok(None);
+        };
+        anyhow::ensure!(
+            source_stream_ref == call_stream,
+            "Call roster scope differs from its lifecycle"
+        );
+        let roster: CallRosterCurrentValue = serde_json::from_value(value.clone())?;
+        roster.validate_sources(source_stream_ref, revision)?;
+        arkret_sdk::verify_call_roster_bindings(&source_stream_ref.scope_ref(), call, &roster)?;
+        Ok(Some(roster))
+    }
+
+    pub(crate) fn media_service(
+        &self,
+    ) -> anyhow::Result<Option<arkret_models_collaboration::events_payloads::RealmMediaServiceValue>>
+    {
+        let Some(CurrentState::Value {
+            source_stream_ref,
+            value,
+            ..
+        }) = entry_for(&self.entries, &CurrentSelector::RealmMediaService)
+        else {
+            return Ok(None);
+        };
+        anyhow::ensure!(
+            matches!(self.scope, arkret_sdk::ScopeRef::Realm { .. })
+                && source_stream_ref.scope_ref() == self.scope,
+            "Media service current belongs to another stream"
+        );
+        Ok(Some(serde_json::from_value(value.clone())?))
+    }
+}
+
+impl crate::state::LocalStateStore {
+    pub(crate) fn confirmed_call_audience(
+        &self,
+        id: &str,
+    ) -> Option<arkret_models_collaboration::sidecar::SidecarParticipantAuthorityPreimage> {
+        let sidecar = self.call_product_view(id)?.sidecar().ok()?;
+        let (_, histories) = self.verified_sidecar_inputs(id).ok()?;
+        let full = histories
+            .get(id)?
+            .iter()
+            .rev()
+            .find(|full| full.event.kind == arkret_sdk::EventKind::SidecarAudienceConfirm)?;
+        let confirmed:arkret_models_collaboration::events_payloads::sidecar::SidecarAudienceConfirmPayload=serde_json::from_value(serde_json::to_value(&full.event.payload).ok()?).ok()?;
+        confirmed.validate().ok()?;
+        let target = confirmed.participant_authority;
+        (target.sidecar_id == sidecar.id
+            && target.controller_account_id == sidecar.controller_account_id
+            && target.source_realm_id == sidecar.source_realm_id
+            && full.event.actor_id.as_account_id() == Some(&target.controller_account_id)
+            && full.event.executed_by.is_none())
+        .then_some(target)
+    }
+
+    pub(crate) fn call_product_view(&self, id: &str) -> Option<CallCurrentView> {
+        if self.current_reset_required() {
+            return None;
+        }
+        let scope = crate::transport::media::call_scope::parent_scope(id).ok()?;
+        match &scope {
+            arkret_sdk::ScopeRef::Realm { .. } => {
+                if self.realm_detail_invalidated(id) {
+                    return None;
+                }
+                self.current_product_view()
+                    .filter(|view| view.realm_id == id)?
+                    .into_call_view()
+            }
+            arkret_sdk::ScopeRef::Sidecar { .. } => {
+                let (snapshot, _) = self.verified_sidecar_inputs(id).ok()?;
+                let view = CallCurrentView::new(scope, snapshot.current_state_entries).ok()?;
+                let sidecar = view.sidecar().ok()?;
+                return (self.active_authority().as_ref() == Some(&sidecar.controller_account_id)
+                    && !self.realm_detail_invalidated(sidecar.source_realm_id.as_str()))
+                .then_some(view);
+            }
+            _ => None,
+        }
     }
 }
 
@@ -812,12 +935,13 @@ mod tests {
         assert!(
             RealmCurrentView::new(REALM, rows.clone(), false)
                 .unwrap()
-                .call_roster(&call)
-                .unwrap()
+                .into_call_view()
                 .is_none()
         );
         assert!(
             RealmCurrentView::new(REALM, rows.clone(), true)
+                .unwrap()
+                .into_call_view()
                 .unwrap()
                 .call_roster(&call)
                 .unwrap()
@@ -829,6 +953,8 @@ mod tests {
         value["last_source"]["tag_id"] = json!("wrong-axis:7");
         assert!(
             RealmCurrentView::new(REALM, bad, true)
+                .unwrap()
+                .into_call_view()
                 .unwrap()
                 .call_roster(&call)
                 .is_err()

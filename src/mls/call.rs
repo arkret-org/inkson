@@ -1,16 +1,87 @@
 //! A direct call starts with a single local leaf. The accepted remote leg,
 //! never the invitation or a list of chat members, selects the first Add.
 use anyhow::{Context, Result, ensure};
-use arkret_sdk::{AccountId, ActorId, CallId, CallRosterDelta, DeviceId, StreamCommitId};
+use arkret_sdk::{
+    AccountId, ActorId, CallId, CallRosterDelta, DeviceId, MlsEndpointIdentity, StreamCommitId,
+};
 use arkret_wire::EndpointId;
 
 use crate::media::rtc::MediaJoinRequest;
 use crate::runtime::input::StateStoreHandle;
 
+mod rotation;
+pub(crate) use rotation::CallRotation;
+
+#[derive(PartialEq)]
 struct Leg {
     actor: ActorId,
     endpoint: EndpointId,
     commit: StreamCommitId,
+}
+
+impl Leg {
+    fn has_identity(&self, identity: &MlsEndpointIdentity) -> bool {
+        match (&self.endpoint, identity) {
+            (
+                EndpointId::Device { device_id },
+                MlsEndpointIdentity::HumanDevice {
+                    principal_id,
+                    device_id: installed,
+                },
+            ) => self.actor.signing_principal_id() == principal_id && installed == device_id,
+            (
+                EndpointId::AgentRuntime {
+                    verification_method,
+                },
+                MlsEndpointIdentity::AgentRuntime {
+                    agent_id,
+                    verification_method: installed,
+                    ..
+                },
+            ) => self.actor.signing_principal_id() == agent_id && installed == verification_method,
+            _ => false,
+        }
+    }
+}
+
+// An accepted parent leaf supplies only the selector for a remote runtime.
+// The signed claim and the Call join still independently authorize the Add.
+fn parent_runtime(
+    state: &StateStoreHandle,
+    join: &MediaJoinRequest,
+    leg: &Leg,
+    secret: &str,
+) -> Result<MlsEndpointIdentity> {
+    let (parent, checkpoint) = state
+        .read(|store| {
+            let view = store.call_product_view(&join.realm_id)?;
+            let current = crate::current_projection::current_mls_group(&view.entries, &view.scope)?;
+            let checkpoint = store.mls_checkpoint_for_scope(&view.scope)?;
+            (current.current_key_access_revision == current.covered_key_access_revision
+                && checkpoint.epoch == current.epoch
+                && checkpoint.group_state_event_id.as_ref()
+                    == Some(&current.current_mls_commit_event_ref))
+            .then_some((view.scope, checkpoint))
+        })
+        .context("Call parent has no current verified Agent selector")?;
+    let group = super::persistence::restore_envelope(&checkpoint, secret, checkpoint.epoch)
+        .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+    ensure!(
+        group.scope() == &parent,
+        "Agent selector belongs to another group"
+    );
+    let mut identities = group
+        .verified_leaf_bindings()?
+        .into_iter()
+        .filter(|leaf| leaf.actor_id == leg.actor && leg.has_identity(&leaf.endpoint));
+    let identity = identities
+        .next()
+        .context("No authenticated Agent leaf for the winning leg")?;
+    ensure!(
+        identities.next().is_none(),
+        "Ambiguous Agent endpoint in the parent group"
+    );
+    Ok(identity.endpoint)
 }
 
 fn legs(
@@ -18,15 +89,11 @@ fn legs(
     join: &MediaJoinRequest,
     local_join: &StreamCommitId,
 ) -> Option<Vec<Leg>> {
-    if store.current_reset_required()
-        || store.realm_detail_invalidated(&join.realm_id)
-        || store.active_authority().as_ref() != Some(&join.account_id)
+    if store.current_reset_required() || store.active_authority().as_ref() != Some(&join.account_id)
     {
         return None;
     }
-    let view = store
-        .current_product_view()
-        .filter(|view| view.complete_cut && view.realm_id == join.realm_id)?;
+    let view = store.call_product_view(&join.realm_id)?;
     let call = CallId::new(join.call_id.clone()).ok()?;
     let roster = view.call_roster_current(&call).ok()??;
     let mut local = false;
@@ -190,7 +257,7 @@ async fn admit_next(
                 return None;
             }
             let group = crate::current_projection::current_mls_group(
-                &store.current_product_view()?.entries,
+                &store.call_product_view(&join.realm_id)?.entries,
                 &scope,
             )?;
             let checkpoint = store.mls_checkpoint_for_scope(&scope)?;
@@ -230,10 +297,10 @@ async fn admit_next(
         if !invited.contains(peer) {
             continue;
         }
-        let EndpointId::Device { device_id } = &leg.endpoint else {
-            continue;
-        };
-        if leaves.iter().any(|leaf|leaf.actor_id==leg.actor && matches!(&leaf.endpoint,arkret_sdk::MlsEndpointIdentity::HumanDevice{principal_id,device_id:installed} if principal_id==&peer.principal_id && installed==device_id)) {
+        if leaves
+            .iter()
+            .any(|leaf| leaf.actor_id == leg.actor && leg.has_identity(&leaf.endpoint))
+        {
             continue;
         }
         missing = Some(leg);
@@ -244,11 +311,31 @@ async fn admit_next(
         .actor
         .as_account_id()
         .context("direct peer must be an Account")?;
-    let EndpointId::Device { device_id } = &leg.endpoint else {
-        anyhow::bail!("direct peer endpoint is not a device")
-    };
     let api = crate::transport::auth::authed_api_ready(base, token.to_owned()).await?;
-    let clients = crate::transport::EndpointClients::from_http(api.sdk_http_client()?);
+    let http = api.sdk_http_client()?;
+    let (target_device, target_agent) = match &leg.endpoint {
+        EndpointId::Device { device_id } => (Some(device_id.as_str()), None),
+        EndpointId::AgentRuntime { .. } => {
+            let runtime = if matches!(
+                scope.authority_scope(),
+                arkret_sdk::ScopeRef::Sidecar { .. }
+            ) {
+                super::admission_reconcile::current_owned_agent_endpoint(
+                    &http, &leg.actor, authority,
+                )
+                .await?
+                .context("Private Call requires the owner's current Agent runtime")?
+            } else {
+                parent_runtime(state, join, &leg, &secret)?
+            };
+            ensure!(
+                leg.has_identity(&runtime),
+                "Agent runtime differs from the winning Call endpoint"
+            );
+            (None, Some(runtime))
+        }
+    };
+    let clients = crate::transport::EndpointClients::from_http(http);
     let submitter = api
         .event_submitter()?
         .with_authority(authority.clone())
@@ -263,9 +350,9 @@ async fn admit_next(
             device.as_str(),
             Some(peer.station_id.as_str()),
             &claim_id,
-            Some(device_id.as_str()),
+            target_device,
             scope.canonical_mls_group_id()?.as_str(),
-            None,
+            target_agent.as_ref(),
             Some(&leg.commit),
             None,
         )
@@ -278,6 +365,22 @@ async fn admit_next(
             .map_err(anyhow::Error::msg)?
             == leg.actor,
         "Call claim changed the winning peer"
+    );
+    ensure!(
+        match target_agent.as_ref() {
+            Some(MlsEndpointIdentity::AgentRuntime {
+                agent_id,
+                verification_method,
+                agent_key_authorize_event_id,
+            }) =>
+                claim.agent_id.as_ref() == Some(agent_id)
+                    && claim.agent_verification_method.as_ref() == Some(verification_method)
+                    && claim.agent_key_authorize_event_id.as_ref()
+                        == Some(agent_key_authorize_event_id),
+            None => claim.device_id.as_ref().map(|device| device.as_str()) == target_device,
+            _ => false,
+        },
+        "Call claim changed the winning endpoint or its authorization"
     );
     let check = || {
         read().is_some_and(|(others, cut, _)| {
@@ -327,4 +430,27 @@ async fn admit_next(
         )
         .await?;
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn winning_agent_leg_selects_its_authorized_runtime_leaf() {
+        let agent = crate::mls_api_helpers::principal_core_id("did:web:agent.example").unwrap();
+        let station = crate::mls_api_helpers::principal_core_id("did:web:station.example").unwrap();
+        let method = arkret_sdk::DidUrl::new("did:web:agent.example#runtime-1").unwrap();
+        let leg = Leg {
+            actor: ActorId::account(AccountId::new(agent.clone(), station)),
+            endpoint: EndpointId::AgentRuntime {
+                verification_method: method.clone(),
+            },
+            commit: StreamCommitId::from_digest([32; 32]),
+        };
+        let authorization =
+            arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [17; 32]);
+        let identity = MlsEndpointIdentity::agent_runtime(agent, method, authorization).unwrap();
+        assert!(leg.has_identity(&identity));
+    }
 }

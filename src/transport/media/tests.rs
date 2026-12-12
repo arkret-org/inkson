@@ -546,22 +546,66 @@ fn stop_submits_only_its_native_axis_without_retired_guard_or_start_grant() {
                 recording_id: id.clone(),
             }
         };
-        assert!(capture_segment_is_stopped(&realm(), &call(), &rows, &id, kind).is_err());
+        assert!(
+            capture_segment_is_stopped(
+                &ScopeRef::Realm { realm_id: realm() },
+                &call(),
+                &rows,
+                &id,
+                kind
+            )
+            .is_err()
+        );
         let capture_index = rows.len();
         rows.push(entry(selector, 7, json!(from)));
-        assert!(!capture_segment_is_stopped(&realm(), &call(), &rows, &id, kind).unwrap());
+        assert!(
+            !capture_segment_is_stopped(
+                &ScopeRef::Realm { realm_id: realm() },
+                &call(),
+                &rows,
+                &id,
+                kind
+            )
+            .unwrap()
+        );
         assert_eq!(
-            active_capture_segments(&realm(), &call(), &rows, kind)
+            active_capture_segments(&ScopeRef::Realm { realm_id: realm() }, &call(), &rows, kind)
                 .unwrap()
                 .as_slice(),
             std::slice::from_ref(&id)
         );
         replace_value(&mut rows, capture_index, json!("stopped"));
-        assert!(capture_segment_is_stopped(&realm(), &call(), &rows, &id, kind).unwrap());
+        assert!(
+            capture_segment_is_stopped(
+                &ScopeRef::Realm { realm_id: realm() },
+                &call(),
+                &rows,
+                &id,
+                kind
+            )
+            .unwrap()
+        );
         for artifact_status in ["ready", "failed"] {
             replace_value(&mut rows, capture_index, json!(artifact_status));
-            assert!(capture_segment_is_stopped(&realm(), &call(), &rows, &id, kind).is_err());
-            assert!(active_capture_segments(&realm(), &call(), &rows, kind).is_err());
+            assert!(
+                capture_segment_is_stopped(
+                    &ScopeRef::Realm { realm_id: realm() },
+                    &call(),
+                    &rows,
+                    &id,
+                    kind
+                )
+                .is_err()
+            );
+            assert!(
+                active_capture_segments(
+                    &ScopeRef::Realm { realm_id: realm() },
+                    &call(),
+                    &rows,
+                    kind
+                )
+                .is_err()
+            );
         }
     }
 }
@@ -622,4 +666,67 @@ fn queued_or_rejected_stop_never_reports_native_stopped() {
         )))
         .is_stopped()
     );
+}
+
+#[test]
+fn private_capture_uses_the_installed_call_key_and_signing_device() {
+    use arkret_models_collaboration::events_payloads::call::CaptureProducer;
+    let actor = account_actor("ak:did_core:web:station.example");
+    let device =
+        arkret_sdk::DeviceId::new("ak:device:01964137-0000-7000-8000-000000000001").unwrap();
+    let scope = ScopeRef::Sidecar {
+        sidecar_id: arkret_sdk::SidecarId::from_event_id(&event_id(42)),
+    };
+    let group = ScopeRef::call(scope.clone(), call()).unwrap();
+    let mut rows = current();
+    rows.retain(|CurrentState::Value { selector, .. }| {
+        matches!(
+            selector,
+            CurrentSelector::CallState { .. } | CurrentSelector::MlsGroup { .. }
+        )
+    });
+    for CurrentState::Value {
+        source_stream_ref,
+        selector,
+        value,
+        ..
+    } in &mut rows
+    {
+        *source_stream_ref = arkret_sdk::StreamRef::from_scope(&scope, None).unwrap();
+        if let CurrentSelector::MlsGroup { scope_ref } = selector {
+            *scope_ref = group.clone();
+            value["effective_scope"] = json!(group);
+        }
+    }
+    let (key, ..) = capture_key(&scope, &call(), &rows).unwrap();
+    for (kind, name) in [
+        (RecordingCaptureKind::Recording, "private-recording"),
+        (RecordingCaptureKind::Transcript, "private-transcript"),
+    ] {
+        let producer = CaptureProducer::ParticipantEndpoint {
+            actor_id: actor.clone(),
+            endpoint: arkret_sdk::EndpointId::Device {
+                device_id: device.clone(),
+            },
+        };
+        let operation = crate::webrtc::build_capture_start(
+            &scope,
+            &actor,
+            &call(),
+            &CallRecordingId::new(name).unwrap(),
+            None,
+            producer.clone(),
+            Some(&key),
+            kind,
+            arkret_sdk::RecordingMode::AudioOnly,
+        )
+        .unwrap()
+        .build_sdk_event("inkson")
+        .unwrap();
+        let event = signed(operation);
+        assert_eq!(event.scope_ref, scope);
+        assert_eq!(event.payload["capture_producer"], json!(producer));
+        assert_eq!(event.payload["capture_metadata"]["key_ref"], json!(key));
+        assert!(event.authorization_ref.is_none());
+    }
 }

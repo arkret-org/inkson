@@ -2108,30 +2108,8 @@ export async function mockArkretApi(
           }
           continue;
         }
-        const raw = JSON.stringify(event);
-        if (
-          event.kind !== "ak.realm.create" &&
-          !raw.includes("ak.realm.create")
-        ) {
-          continue;
-        }
-        const id =
-          (event.kind === "ak.realm.create" &&
-          typeof event.event_id === "string" &&
-          event.event_id.startsWith("ak:event:")
-            ? `ak:realm:${event.event_id.slice("ak:event:".length)}`
-            : undefined) ??
-          event.scope_ref?.realm_id ??
-          event.payload?.realm_id ??
-          event.payload?.object?.realm_id ??
-          // `common-ids.schema.json`: a Realm id is `ak:realm:` plus a 44-char
-          // base64url token, so a lowercase-hex/dash class never matches one.
-          raw.match(/ak:realm:[A-Za-z0-9_-]{44}/)?.[0];
-        if (typeof id !== "string") {
-          throw new Error(
-            "Realm create mock could not derive the canonical Realm id",
-          );
-        }
+        if (event.kind !== "ak.realm.create") continue;
+        const id = realmId;
         const title =
           event.payload?.object?.title ??
           event.payload?.title ??
@@ -2203,10 +2181,9 @@ export async function mockArkretApi(
           });
         }
       }
-      if (body.kind === "ak.message.create") {
+      if (submittedEvents.some((event: Record<string, any>) => event.kind === "ak.message.create")) {
         messageCounter += 1;
         syncToken = `sx:e2e:message-${messageCounter}`;
-        const realmId = body.realm_id ?? DEMO_REALM;
       }
       for (const event of submittedEvents) {
         const isPlacement = event.kind === "ak.strand.move" || event.kind === "ak.strand.reorder";
@@ -3718,9 +3695,8 @@ export async function mockArkretApi(
       const body = await route.request().postDataJSON();
       return json(route, {
         accepted: true,
-        realm_id: body.realm_id,
-        envelope_digest:
-          body.proof?.envelope_digest ?? `sha256:${"0".repeat(64)}`,
+        scope_ref: body.scope_ref,
+        envelope_digest: body.proof.envelope_digest,
         dispatched_recipient_count: 0,
         server_received_at: new Date().toISOString(),
       });

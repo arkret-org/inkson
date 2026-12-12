@@ -166,17 +166,17 @@ pub fn decode_call_signal(signal: &AdmittedSignal) -> Option<DecodedCallSignal> 
     let arkret_sdk::SignalPlaintext::CallSignal(body) = &signal.payload else {
         return None;
     };
-    let arkret_sdk::ScopeRef::Realm { realm_id } = signal.scope_ref().authority_scope() else {
-        return None;
-    };
+    let scope = signal.scope_ref().authority_scope();
+    scope.validate_chat().ok()?;
+    let realm_id = scope.effective_scope_key().ok()?;
     let sender_endpoint = match signal.sender_endpoint() {
         arkret_sdk::SignalSequenceEndpoint::AccountDevice { device_id } => device_id.to_string(),
-        arkret_sdk::SignalSequenceEndpoint::AgentKey { public_key_digest } => {
-            public_key_digest.to_string()
+        arkret_sdk::SignalSequenceEndpoint::AgentKey { .. } => {
+            signal.signer_verification_method.to_string()
         }
     };
     Some(DecodedCallSignal {
-        realm_id: realm_id.as_str().to_owned(),
+        realm_id: realm_id.to_owned(),
         call_id: body.call_id.as_str().to_owned(),
         sequence: body.sequence,
         sender_actor: signal.actor_id().to_string(),
@@ -536,7 +536,10 @@ mod tests {
             )),
         };
         let admitted = admitted_signal(&envelope, plaintext).expect("typed product fixture");
-        assert!(decode_call_signal(&admitted).is_none());
+        assert_eq!(
+            decode_call_signal(&admitted).unwrap().realm_id,
+            envelope.scope_ref.effective_scope_key().unwrap()
+        );
     }
 
     /// Restates `decodes_canonical_ephemeral_container`: there is no

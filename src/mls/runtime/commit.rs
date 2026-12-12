@@ -523,10 +523,10 @@ pub fn build_idle_self_update_commit(
     }))
 }
 
-/// Stage a Sidecar roster repair on its exact accepted private base. Removing
+/// Stage a Sidecar or Call roster repair on its exact accepted private base. Removing
 /// leaf indices preserves other authorized endpoints of the same full Actor.
 /// An empty removal set is a roster-preserving authority-binding refresh.
-pub(crate) fn build_sidecar_reconciliation_commit_with_binding(
+pub(crate) fn build_endpoint_reconciliation_commit_with_binding(
     state_store: &crate::state::LocalStateStore,
     secure_store: &dyn SecureKeyStore,
     scope: &arkret_sdk::ScopeRef,
@@ -535,9 +535,11 @@ pub(crate) fn build_sidecar_reconciliation_commit_with_binding(
     removed_leaves: &[u32],
     binding: &arkret_sdk::MlsGovernanceBindingPayload,
 ) -> Result<StagedMlsCommit, MlsRuntimeError> {
-    if !matches!(scope, arkret_sdk::ScopeRef::Sidecar { .. }) {
+    if !matches!(scope, arkret_sdk::ScopeRef::Sidecar { .. })
+        && !(matches!(scope, arkret_sdk::ScopeRef::Call { .. }) && !removed_leaves.is_empty())
+    {
         return Err(MlsRuntimeError::Commit(
-            "Sidecar repair requires its native scope".into(),
+            "MLS endpoint repair requires its native scope".into(),
         ));
     }
     binding
@@ -565,7 +567,7 @@ pub(crate) fn build_sidecar_reconciliation_commit_with_binding(
         || binding.base_group_state_ref() != Some(&base)
     {
         return Err(MlsRuntimeError::Commit(
-            "Sidecar repair binding differs from its exact private base".into(),
+            "MLS endpoint repair binding differs from its exact private base".into(),
         ));
     }
     let author = arkret_sdk::ActorId::account(authority.clone());
@@ -584,7 +586,7 @@ pub(crate) fn build_sidecar_reconciliation_commit_with_binding(
         })
     {
         return Err(MlsRuntimeError::Commit(
-            "Sidecar repair cannot remove its author endpoint".into(),
+            "MLS endpoint repair cannot remove its author endpoint".into(),
         ));
     }
     let envelope = if removed_leaves.is_empty() {

@@ -47,10 +47,11 @@ fn current_entry<'a>(
 }
 
 fn call_scope(
-    realm: &RealmId,
+    parent: &ScopeRef,
     call: &CallId,
     entries: &[CurrentState],
 ) -> anyhow::Result<ScopeRef> {
+    parent.validate_chat()?;
     let CurrentState::Value {
         source_stream_ref, ..
     } = current_entry(
@@ -60,23 +61,22 @@ fn call_scope(
         },
     )?;
     anyhow::ensure!(
-        source_stream_ref.realm_id() == Some(realm),
-        "Call current belongs to another Realm"
+        source_stream_ref.scope_ref() == *parent,
+        "Call current belongs to another parent"
     );
-    anyhow::ensure!(
-        matches!(source_stream_ref, arkret_sdk::StreamRef::Realm { .. }),
-        "Call current has an unsupported source stream"
-    );
-    Ok(source_stream_ref.scope_ref())
+    Ok(parent.clone())
 }
 
-pub(crate) fn call_capture_source(
-    realm: &RealmId,
+pub(crate) fn capture_key<'a>(
+    parent: &ScopeRef,
     call: &CallId,
-    entries: &[CurrentState],
-    kind: RecordingCaptureKind,
-) -> anyhow::Result<CallCaptureSource> {
-    let scope = call_scope(realm, call, entries)?;
+    entries: &'a [CurrentState],
+) -> anyhow::Result<(
+    arkret_sdk::EncryptedAttachmentKeyRef,
+    &'a CurrentState,
+    &'a CurrentState,
+)> {
+    let scope = call_scope(parent, call, entries)?;
     let state = current_entry(
         entries,
         &CurrentSelector::CallState {
@@ -91,6 +91,62 @@ pub(crate) fn call_capture_source(
         lifecycle.to == arkret_sdk::CallLifecycleState::Active,
         "Capture requires a committed active Call"
     );
+    let group_scope = arkret_sdk::ScopeRef::call(scope.clone(), call.clone())?;
+    let mls = current_entry(
+        entries,
+        &CurrentSelector::MlsGroup {
+            scope_ref: group_scope.clone(),
+        },
+    )?;
+    let CurrentState::Value {
+        source_stream_ref,
+        value,
+        ..
+    } = mls;
+    anyhow::ensure!(
+        source_stream_ref.scope_ref() == scope,
+        "Capture MLS current belongs to another stream"
+    );
+    let current: arkret_sdk::MlsGroupValue =
+        garth::current_ingest::closed_current_value(value, "mls_group")?;
+    anyhow::ensure!(
+        current.effective_scope == group_scope,
+        "Capture MLS value belongs to another effective scope"
+    );
+    anyhow::ensure!(
+        current.current_key_access_revision == current.covered_key_access_revision,
+        "Capture requires a winning MLS epoch that covers current key access"
+    );
+    anyhow::ensure!(
+        arkret_sdk::MLS_CIPHERSUITES
+            .iter()
+            .any(|suite| suite.status == "active"
+                && suite.canonical_id == current.cipher_suite.as_str()),
+        "Capture MLS current names an unsupported ciphersuite"
+    );
+    anyhow::ensure!(
+        (current.epoch == 0) == (current.current_mls_commit_event_ref == current.genesis_event_ref),
+        "Capture MLS current has inconsistent Genesis/epoch coordinates"
+    );
+    let key_ref = arkret_sdk::EncryptedAttachmentKeyRef {
+        algorithm: arkret_sdk::EncryptedAttachmentKeyAlgorithm::Mls,
+        group_state_ref: arkret_sdk::EncryptedAttachmentGroupStateRef::Event(
+            current.current_mls_commit_event_ref,
+        ),
+    };
+    Ok((key_ref, state, mls))
+}
+
+pub(crate) fn call_capture_source(
+    realm: &RealmId,
+    call: &CallId,
+    entries: &[CurrentState],
+    kind: RecordingCaptureKind,
+) -> anyhow::Result<CallCaptureSource> {
+    let scope = ScopeRef::Realm {
+        realm_id: realm.clone(),
+    };
+    let (key_ref, state, mls) = capture_key(&scope, call, entries)?;
     let focus = current_entry(
         entries,
         &CurrentSelector::CallFocus {
@@ -141,49 +197,6 @@ pub(crate) fn call_capture_source(
     );
     // Both Starts bind the same exact accepted winning MLS source. Each
     // capture kind still uses its own capability, processing policy and axis.
-    let group_scope = arkret_sdk::ScopeRef::call(scope.clone(), call.clone())?;
-    let mls = current_entry(
-        entries,
-        &CurrentSelector::MlsGroup {
-            scope_ref: group_scope.clone(),
-        },
-    )?;
-    let CurrentState::Value {
-        source_stream_ref,
-        value,
-        ..
-    } = mls;
-    anyhow::ensure!(
-        source_stream_ref.scope_ref() == scope,
-        "Capture MLS current belongs to another stream"
-    );
-    let current: arkret_sdk::MlsGroupValue =
-        garth::current_ingest::closed_current_value(value, "mls_group")?;
-    anyhow::ensure!(
-        current.effective_scope == group_scope,
-        "Capture MLS value belongs to another effective scope"
-    );
-    anyhow::ensure!(
-        current.current_key_access_revision == current.covered_key_access_revision,
-        "Capture requires a winning MLS epoch that covers current key access"
-    );
-    anyhow::ensure!(
-        arkret_sdk::MLS_CIPHERSUITES
-            .iter()
-            .any(|suite| suite.status == "active"
-                && suite.canonical_id == current.cipher_suite.as_str()),
-        "Capture MLS current names an unsupported ciphersuite"
-    );
-    anyhow::ensure!(
-        (current.epoch == 0) == (current.current_mls_commit_event_ref == current.genesis_event_ref),
-        "Capture MLS current has inconsistent Genesis/epoch coordinates"
-    );
-    let key_ref = arkret_sdk::EncryptedAttachmentKeyRef {
-        algorithm: arkret_sdk::EncryptedAttachmentKeyAlgorithm::Mls,
-        group_state_ref: arkret_sdk::EncryptedAttachmentGroupStateRef::Event(
-            current.current_mls_commit_event_ref,
-        ),
-    };
     let sources = [state, focus, media, mls];
     Ok(CallCaptureSource {
         scope,
@@ -240,7 +253,7 @@ fn select_capture_grant(
 }
 
 pub(crate) fn active_capture_segments(
-    realm: &RealmId,
+    realm: &ScopeRef,
     call: &CallId,
     entries: &[CurrentState],
     kind: RecordingCaptureKind,
@@ -288,7 +301,7 @@ pub(crate) fn active_capture_segments(
 }
 
 pub(crate) fn capture_segment_is_stopped(
-    realm: &RealmId,
+    realm: &ScopeRef,
     call: &CallId,
     entries: &[CurrentState],
     segment: &CallRecordingId,
@@ -405,6 +418,7 @@ impl<'a> MediaEndpoints<'a> {
 
 pub async fn submit_call_recording_start(
     submitter: &EventSubmitter,
+    store: &crate::runtime::input::StateStoreHandle,
     realm_id: &str,
     actor_id: &ActorId,
     call_id: &str,
@@ -413,6 +427,7 @@ pub async fn submit_call_recording_start(
 ) -> anyhow::Result<EventSubmissionProgress> {
     submit_call_capture_start(
         submitter,
+        store,
         realm_id,
         actor_id,
         call_id,
@@ -425,6 +440,7 @@ pub async fn submit_call_recording_start(
 
 pub async fn submit_call_transcription_start(
     submitter: &EventSubmitter,
+    store: &crate::runtime::input::StateStoreHandle,
     realm_id: &str,
     actor_id: &ActorId,
     call_id: &str,
@@ -433,6 +449,7 @@ pub async fn submit_call_transcription_start(
 ) -> anyhow::Result<EventSubmissionProgress> {
     submit_call_capture_start(
         submitter,
+        store,
         realm_id,
         actor_id,
         call_id,
@@ -445,6 +462,7 @@ pub async fn submit_call_transcription_start(
 
 async fn submit_call_capture_start(
     submitter: &EventSubmitter,
+    store: &crate::runtime::input::StateStoreHandle,
     realm_id: &str,
     actor_id: &ActorId,
     call_id: &str,
@@ -452,7 +470,8 @@ async fn submit_call_capture_start(
     capture_kind: arkret_sdk::RecordingCaptureKind,
     mode: arkret_sdk::RecordingMode,
 ) -> anyhow::Result<EventSubmissionProgress> {
-    let realm = RealmId::new(realm_id.to_owned())?;
+    let scope = call_scope::parent_scope(realm_id)?;
+    let stream = arkret_sdk::StreamRef::from_scope(&scope, None)?;
     let call = CallId::new(call_id.to_owned())?;
     let own = super::own_station_results::client_for_http(submitter.http()).await?;
     anyhow::ensure!(
@@ -460,53 +479,101 @@ async fn submit_call_capture_start(
             && actor_id.as_account_id() == Some(own.session()?.account_id()),
         "Capture author differs from the captured complete Account"
     );
-    let scope = ScopeRef::Realm {
-        realm_id: realm.clone(),
-    };
     call_scope::require_call_origin(&own, &scope, &call, submitter.authority()?).await?;
-    let before = own
-        .snapshot_head(&arkret_sdk::StreamRef::Realm {
-            realm_id: realm.clone(),
-        })
-        .await?;
-    garth::own_station_results::consume_bound_snapshot(&before, before.request())?;
+    let ordinary = if let ScopeRef::Realm { realm_id } = &scope {
+        let genesis =
+            garth::own_station_results::read_collaboration_realm_genesis(&own, realm_id).await?;
+        let arkret_sdk::CommittedEventView::Full(original) = genesis.value()? else {
+            anyhow::bail!("Call capture needs the signed founding Event")
+        };
+        match arkret_sdk::GenesisGovernance::from_genesis(&original.event)? {
+            arkret_sdk::GenesisGovernance::Collaboration => Some(realm_id),
+            arkret_sdk::GenesisGovernance::DirectConversation(_) => None,
+            _ => anyhow::bail!("Unsupported Call parent"),
+        }
+    } else {
+        call_scope::require_call_realm(&own, &scope).await?;
+        None
+    };
+    let before = own.snapshot_head(&stream).await?;
+    garth::own_station_results::consume_bound_snapshot(&before, &stream)?;
     let snapshot = before.value()?;
-    let source = call_capture_source(&realm, &call, &snapshot.current_state_entries, capture_kind)?;
+    let entries = &snapshot.current_state_entries;
+    let (initial_key, ..) = capture_key(&scope, &call, entries)?;
     anyhow::ensure!(
-        active_capture_segments(&realm, &call, &snapshot.current_state_entries, capture_kind)?
-            .is_empty(),
-        "A native capture segment is already active; stop that segment first"
+        active_capture_segments(&scope, &call, entries, capture_kind)?.is_empty(),
+        "A native capture segment is already active"
     );
-    let grants = super::realm_read::effective_grants(submitter.http(), &realm, actor_id).await?;
-    before.value()?;
-    let grant = select_capture_grant(&grants, actor_id, &source.scope, capture_kind)?;
-    let after = own
-        .snapshot_head(&arkret_sdk::StreamRef::Realm {
-            realm_id: realm.clone(),
-        })
-        .await?;
-    garth::own_station_results::consume_bound_snapshot(&after, after.request())?;
-    let current = after.value()?;
-    let next = call_capture_source(&realm, &call, &current.current_state_entries, capture_kind)?;
-    source.require_unchanged(&next)?;
+    let grant = if let Some(realm) = ordinary {
+        let grants = super::realm_read::effective_grants(submitter.http(), realm, actor_id).await?;
+        Some(select_capture_grant(
+            &grants,
+            actor_id,
+            &scope,
+            capture_kind,
+        )?)
+    } else {
+        None
+    };
+    let after = own.snapshot_head(&stream).await?;
+    garth::own_station_results::consume_bound_snapshot(&after, &stream)?;
+    let current = &after.value()?.current_state_entries;
+    let (key, ..) = capture_key(&scope, &call, current)?;
     anyhow::ensure!(
-        active_capture_segments(&realm, &call, &current.current_state_entries, capture_kind)?
-            .is_empty(),
-        "A native capture segment became active during Grant selection; reload current state"
+        initial_key == key
+            && active_capture_segments(&scope, &call, current, capture_kind)?.is_empty(),
+        "Call group or capture state changed before Start"
     );
-    let event = crate::webrtc::build_call_recording_start(
-        &source.scope,
-        actor_id,
-        &call,
-        recording_id,
-        &grant,
-        &source.recorder,
-        Some(&source.key_ref),
-        capture_kind,
-        mode,
-        true,
-    )?
-    .build_sdk_event("inkson")?;
+    let service = ordinary
+        .filter(|_| service_decryption_allowed(entries) && service_decryption_allowed(current))
+        .and_then(|realm| {
+            call_capture_source(realm, &call, entries, capture_kind)
+                .ok()
+                .map(|source| (realm, source))
+        });
+    let builder = if let Some((realm, source)) = service {
+        let next = call_capture_source(realm, &call, current, capture_kind)?;
+        source.require_unchanged(&next)?;
+        crate::webrtc::build_call_recording_start(
+            &scope,
+            actor_id,
+            &call,
+            recording_id,
+            grant
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("Missing capture Grant"))?,
+            &source.recorder,
+            Some(&key),
+            capture_kind,
+            mode,
+            true,
+        )?
+    } else {
+        let device_id = store.read(|local| -> anyhow::Result<_> {
+            let device = local
+                .load()
+                .device_authoring_authority
+                .ok_or_else(|| anyhow::anyhow!("No authorized capture device"))?;
+            anyhow::ensure!(
+                actor_id.as_account_id() == Some(&device.account_id)
+                    && crate::call_media_lease::current(local, realm_id, call_id).is_some(),
+                "Capture needs this device's active Call lease"
+            );
+            let view = local
+                .call_product_view(realm_id)
+                .ok_or_else(|| anyhow::anyhow!("Missing local Call group"))?;
+            anyhow::ensure!(
+                capture_key(&scope, &call, &view.entries)?.0 == key,
+                "Capture group is not installed"
+            );
+            Ok(device.device_id)
+        })?;
+        crate::webrtc::build_capture_start(&scope,actor_id,&call,recording_id,grant.as_ref(),
+            arkret_models_collaboration::events_payloads::call::CaptureProducer::ParticipantEndpoint {
+                actor_id:actor_id.clone(), endpoint:arkret_sdk::EndpointId::Device{device_id}
+            },Some(&key),capture_kind,mode)?
+    };
+    let event = builder.build_sdk_event("inkson")?;
     before.value()?;
     after.value()?;
     own.check_session()?;
@@ -521,7 +588,7 @@ pub(crate) async fn submit_call_capture_stop(
     recording_id: Option<&CallRecordingId>,
     kind: RecordingCaptureKind,
 ) -> anyhow::Result<CallCaptureStopOutcome> {
-    let realm = RealmId::new(realm_id.to_owned())?;
+    let realm = call_scope::parent_scope(realm_id)?;
     let call = CallId::new(call_id.to_owned())?;
     let own = super::own_station_results::client_for_http(submitter.http()).await?;
     anyhow::ensure!(
@@ -529,16 +596,10 @@ pub(crate) async fn submit_call_capture_stop(
             && actor.as_account_id() == Some(own.session()?.account_id()),
         "Capture Stop author differs from the captured complete Account"
     );
-    let declared_scope = ScopeRef::Realm {
-        realm_id: realm.clone(),
-    };
-    call_scope::require_call_origin(&own, &declared_scope, &call, submitter.authority()?).await?;
-    let response = own
-        .snapshot_head(&arkret_sdk::StreamRef::Realm {
-            realm_id: realm.clone(),
-        })
-        .await?;
-    garth::own_station_results::consume_bound_snapshot(&response, response.request())?;
+    call_scope::require_call_origin(&own, &realm, &call, submitter.authority()?).await?;
+    let stream = arkret_sdk::StreamRef::from_scope(&realm, None)?;
+    let response = own.snapshot_head(&stream).await?;
+    garth::own_station_results::consume_bound_snapshot(&response, &stream)?;
     let snapshot = response.value()?;
     let scope = call_scope(&realm, &call, &snapshot.current_state_entries)?;
     let segment = match recording_id {
@@ -575,3 +636,15 @@ pub(crate) async fn submit_call_capture_stop(
 
 #[cfg(test)]
 mod tests;
+
+pub(crate) fn service_decryption_allowed(entries: &[CurrentState]) -> bool {
+    crate::current_projection::current_realm_policy_bundle_value(entries)
+        .as_ref()
+        .and_then(|body| {
+            body.get("media_service_decryption_allowed")
+                .or_else(|| body.pointer("/components/media_service_decryption_allowed"))
+                .or_else(|| body.pointer("/media/media_service_decryption_allowed"))
+        })
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+}

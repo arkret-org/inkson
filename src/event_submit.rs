@@ -1320,6 +1320,38 @@ impl EventSubmitter {
         })?)
     }
 
+    async fn verify_queued_publication(
+        &self,
+        request: arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody,
+    ) -> anyhow::Result<
+        arkret_sdk::VerifiedSubmission<
+            arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody,
+        >,
+    > {
+        use arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody;
+        if let SelfAuthoritySubmitRequestBody::Event(submission) = &request
+            && submission.event.kind == arkret_sdk::EventKind::RealmGhostCreate
+        {
+            let account = self.authority()?;
+            let approvals = submission
+                .approval_signatures
+                .as_ref()
+                .context("Missing Ghost approvals")?;
+            anyhow::ensure!(approvals.iter().any(|signature|
+                matches!(signature.input.approval_context,arkret_sdk::ApprovalContext::Management{management_operation:arkret_sdk::ManagementOperation::MapGhost,..})
+                && arkret_sdk::project_did_to_core_id(&signature.input.approver_did).ok().as_ref()==Some(&account.principal_id)
+                && matches!(&signature.input.approval_target,arkret_sdk::ApprovalTarget::Event{event_id} if *event_id==submission.event.event_id)
+            ),"Current Account did not approve this Ghost original");
+            let context =
+                crate::transport::management_review::ghost_producer(self.http(), &submission.event)
+                    .await?;
+            return Ok(arkret_sdk::VerifiedSubmission::verify(request, |_| {
+                Ok(context.clone())
+            })?);
+        }
+        self.verify_publication(request)
+    }
+
     fn outbound(&self, lane: OutboundLane) -> anyhow::Result<InksonOutboundEngine> {
         Ok(OutboundEngine::new(
             InksonOutboundStore::open(self.authority()?, lane)?,
@@ -2069,44 +2101,38 @@ impl EventSubmitter {
     /// existing durable lane. This does not change the producer proof or nonce.
     pub(crate) async fn submit_management_review_event(
         &self,
-        event: &arkret_sdk::Event,
+        request: &arkret_sdk::ManagementReviewRequestBody,
         approvals: Vec<arkret_sdk::ApprovalSignature>,
         check_session: impl Fn() -> anyhow::Result<()>,
     ) -> anyhow::Result<EventSubmissionProgress> {
         let account = self.authority()?.clone();
         check_session()?;
+        let (event, _) = crate::transport::management_review::candidate(request)?;
         anyhow::ensure!(
-            event.actor_id == arkret_sdk::ActorId::account(account.clone())
-                && event.executed_by.is_none(),
-            "Reviewed Event must retain its original controller producer"
+            crate::transport::management_review::is_submitter(request, &account, &approvals),
+            "Reviewed Event is not approved for this submitting account"
         );
         let first = approvals
             .first()
             .ok_or_else(|| anyhow::anyhow!("Reviewed Event has no approvals"))?;
-        let arkret_sdk::ApprovalContext::Management {
-            management_operation,
-            effective_scope,
-            request_id,
-        } = &first.input.approval_context
-        else {
-            anyhow::bail!("Reviewed Event requires management approvals")
-        };
-        let request = arkret_sdk::ManagementReviewRequestBody {
-            configuration_ref: None,
-            request_id: request_id.clone(),
-            effective_scope: effective_scope.clone(),
-            management_operation: *management_operation,
-            requester_actor_id: event.actor_id.clone(),
-            target: arkret_sdk::ManagementReviewTarget::Event {
-                event: Box::new(event.clone()),
-            },
-        };
-        crate::transport::management_review::candidate(&request)?;
-        let digest = crate::canonical::canonical_sha256(event)?;
+        let management_operation = request.management_operation;
+        anyhow::ensure!(
+            first.input.approval_context
+                == arkret_sdk::ApprovalContext::Management {
+                    management_operation,
+                    effective_scope: request.effective_scope.clone(),
+                    request_id: request.request_id.clone()
+                },
+            "Approval does not bind the selected request"
+        );
+        let digest = request.target.canonical_target_digest()?;
         let action = match management_operation {
             arkret_sdk::ManagementOperation::Join => arkret_sdk::CapabilityActionId::AgentJoin,
             arkret_sdk::ManagementOperation::Publish => {
                 arkret_sdk::CapabilityActionId::AgentPublish
+            }
+            arkret_sdk::ManagementOperation::MapGhost => {
+                arkret_sdk::CapabilityActionId::RealmGhostCreate
             }
             _ => anyhow::bail!("Reviewed Event has no supported management consumer"),
         };
@@ -2115,7 +2141,7 @@ impl EventSubmitter {
             anyhow::ensure!(
                 signature.input.approval_context == first.input.approval_context
                     && matches!(&signature.input.approval_target, arkret_sdk::ApprovalTarget::Event { event_id } if event_id == &event.event_id)
-                    && signature.input.request_canonical_digest.as_str() == digest
+                    && signature.input.request_canonical_digest == digest
                     && signature.input.operation
                         == arkret_wire::ServiceOperationId::SELF_EVENTS_COMMAND_SUBMIT_V1
                     && signature.input.action == action
@@ -2133,7 +2159,7 @@ impl EventSubmitter {
         self.ensure_recovery_material_ready(&intent).await?;
         self.ensure_application_send_gate(&intent).await?;
         let mut writer = OutboundWriter::acquire().await;
-        self.ensure_realm_detail_current(event.scope_ref.effective_scope_key()?)
+        self.ensure_realm_detail_current(event.require_realm_id()?.as_str())
             .await?;
         check_session()?;
         // Original Event/proof and approval set are retained byte-for-byte.
@@ -2987,7 +3013,8 @@ impl EventSubmitter {
                     .await
                     .map_err(|error| error.to_string())?;
                     check_send().map_err(|error| error.to_string())?;
-                    self.verify_publication(request)
+                    crate::runtime::boxed_future_from(|| self.verify_queued_publication(request))
+                        .await
                         .map_err(|error| error.to_string())
                 })
                 .await
@@ -3632,8 +3659,11 @@ impl EventSubmitter {
                             })
                             .await
                             .map_err(|error| error.to_string())?;
-                            self.verify_publication(request)
-                                .map_err(|error| error.to_string())
+                            crate::runtime::boxed_future_from(|| {
+                                self.verify_queued_publication(request)
+                            })
+                            .await
+                            .map_err(|error| error.to_string())
                         },
                     )
                 })
@@ -4456,19 +4486,30 @@ impl EventSubmitter {
         payload: &crate::signal::SignalPayload,
         state_store: &crate::runtime::input::StateStoreHandle,
     ) -> anyhow::Result<()> {
-        let arkret_sdk::ScopeRef::Realm { realm_id } = &scope_ref else {
-            anyhow::bail!("Call invitations require an ordinary Realm scope");
-        };
-        let holders = state_store
-            .read(|store| store.complete_joined_member_hint_for_realm(realm_id.as_str()))?
-            .ok_or_else(|| anyhow::anyhow!("complete holder membership is unavailable"))?;
+        let holders = match &scope_ref {
+            arkret_sdk::ScopeRef::Realm { realm_id } => state_store
+                .read(|store| store.complete_joined_member_hint_for_realm(realm_id.as_str()))?,
+            arkret_sdk::ScopeRef::Sidecar { sidecar_id } => state_store.read(|store| {
+                store
+                    .confirmed_call_audience(sidecar_id.as_str())
+                    .filter(|cut| &cut.controller_account_id == authority)
+                    .map(|cut| {
+                        cut.desired_agents
+                            .into_iter()
+                            .map(|agent| arkret_sdk::ActorId::account(agent.agent_account_id))
+                            .collect()
+                    })
+            }),
+            _ => None,
+        }
+        .ok_or_else(|| anyhow::anyhow!("complete holder membership is unavailable"))?;
         anyhow::ensure!(
             !recipients.is_empty()
                 && recipients.iter().all(|holder| {
                     holder != authority
                         && holders.contains(&arkret_sdk::ActorId::account(holder.clone()))
                 }),
-            "Select current Realm members other than the calling account"
+            "Select current participants other than the calling account"
         );
         for holder in recipients {
             let request = self
@@ -4523,8 +4564,39 @@ impl EventSubmitter {
             signer.verification_method() == envelope.proof.verification_method.as_str(),
             "call invitation signer changed during encryption"
         );
+        let holder_admission_generation = if let arkret_sdk::ScopeRef::Sidecar { sidecar_id } =
+            &scope_ref
+        {
+            let view = self.http.sidecar_get(sidecar_id).await?;
+            view.validate()?;
+            let target = &view.participant_authority;
+            anyhow::ensure!(
+                &view.sidecar.id == sidecar_id
+                    && &target.controller_account_id == authority
+                    && state_store
+                        .read(|store| store.confirmed_call_audience(sidecar_id.as_str()))
+                        .as_ref()
+                        == Some(target),
+                "Sidecar Call audience changed"
+            );
+            let endpoint = view
+                .effective_endpoints
+                .iter()
+                .find(|entry| {
+                    entry.agent_account_id == holder
+                        && target.desired_agents.iter().any(|agent| {
+                            agent.agent_account_id == holder
+                                && agent.admission_generation == entry.admission_generation
+                        })
+                        && matches!(entry.endpoint, arkret_wire::EndpointId::AgentRuntime { .. })
+                })
+                .ok_or_else(|| anyhow::anyhow!("No admitted Agent runtime for this Call"))?;
+            Some(endpoint.admission_generation)
+        } else {
+            None
+        };
         let mut invitation = arkret_sdk::CallInvitationEnvelope {
-            holder_admission_generation: None,
+            holder_admission_generation,
             inviter_admission_generation: None,
             inviter_actor_id: envelope.sender_actor_id.clone(),
             holder_account_id: holder,

@@ -708,17 +708,20 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, realm: String) -> 
                     card(
                         scope,
                         context.clone(),
-                        if matches!(beneficiary, arkret_sdk::ActorId::Realm { .. }) {
-                            "applets.managed_member"
-                        } else {
-                            "realm.review.agent_account"
+                        match &beneficiary {
+                            None => "realm.review.ghost",
+                            Some(arkret_sdk::ActorId::Realm { .. }) => "applets.managed_member",
+                            _ => "realm.review.agent_account",
                         },
-                        vec![plain(
-                            beneficiary
+                        vec![plain(match beneficiary {
+                            Some(actor) => actor
                                 .as_account_id()
                                 .map(ToString::to_string)
-                                .unwrap_or_else(|| beneficiary.to_string()),
-                        )],
+                                .unwrap_or_else(|| actor.to_string()),
+                            None => {
+                                arkret_wire::GhostId::from_event_id(&event.event_id).to_string()
+                            }
+                        })],
                     ),
                     card(
                         scope,
@@ -800,7 +803,14 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, realm: String) -> 
                 move || cancel.cancel(),
             ));
         }
-        if approved && is_requester && review.request.configuration_ref.is_none() {
+        if approved
+            && transport::is_submitter(
+                &review.request,
+                &review.account,
+                &review.outcome.approval_signatures,
+            )
+            && review.request.configuration_ref.is_none()
+        {
             children.push(action(
                 scope,
                 context.clone(),

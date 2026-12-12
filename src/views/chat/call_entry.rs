@@ -17,8 +17,8 @@ fn direct_peer(context: &InksonContext, realm: &str, strand: &str) -> Option<Str
 
 pub(super) fn shared_header_call_realm(props: &ChatPanelProps) -> Option<arkret_sdk::RealmId> {
     // The shared Strand header retains its explicit route even when its
-    // timeline also shows authorized private Sidecar rows. The focused
-    // private surface (if mounted) does not acquire a Call action.
+    // timeline also shows authorized private Sidecar rows. A focused
+    // private surface uses only its verified native parent below.
     if props.embedded || props.sidecar_session.is_some() {
         return None;
     }
@@ -31,12 +31,29 @@ pub(super) fn controls(
     props: &ChatPanelProps,
     actions: &mut Vec<View>,
 ) -> View {
-    let Some(realm_id) = shared_header_call_realm(props) else {
+    let private = props.sidecar_session.is_some();
+    let realm = if let Some(session) = &props.sidecar_session {
+        if props.embedded
+            || !session.native_mls_ready
+            || context
+                .active_account
+                .get_untracked()
+                .is_none_or(|a| a.authority != session.controller_account_id)
+            || context
+                .state_store
+                .read(|store| store.confirmed_call_audience(session.sidecar_id.as_str()))
+                .is_none_or(|cut| cut.desired_agents.is_empty())
+        {
+            return widgets::empty();
+        }
+        session.sidecar_id.to_string()
+    } else if let Some(realm_id) = shared_header_call_realm(props) {
+        realm_id.to_string()
+    } else {
         return widgets::empty();
     };
     let picker = scope.cage(None::<bool>);
-    let realm = realm_id.to_string();
-    let direct = props.direct_mode;
+    let direct = props.direct_mode && !private;
     for (video, icon, key, class) in [
         (
             false,
@@ -60,7 +77,7 @@ pub(super) fn controls(
             class,
             true,
             move || {
-                if let Some(peer) = direct_peer(&context, &realm, &strand) {
+                if !private && let Some(peer) = direct_peer(&context, &realm, &strand) {
                     context.start_chat_call(realm.clone(), vec![peer], video);
                 } else {
                     picker.revise(|value| *value = Some(video));

@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use glory::prelude::*;
-use serde_json::Value;
 
 use super::types::CallParticipantView;
 pub(super) use crate::media::rtc::current_media_governance_evidence as media_governance_evidence;
@@ -14,14 +13,20 @@ pub(super) fn capture_start_available(
     kind: arkret_sdk::RecordingCaptureKind,
 ) -> anyhow::Result<()> {
     let view = store
-        .current_product_view()
-        .filter(|view| view.realm_id == realm && view.complete_cut)
+        .call_product_view(realm)
         .ok_or_else(|| anyhow::anyhow!("Capture requires a complete trusted current Call view"))?;
-    let realm = arkret_sdk::RealmId::new(realm.to_owned())?;
     let call = arkret_sdk::CallId::new(call.to_owned())?;
-    crate::transport::media::call_capture_source(&realm, &call, &view.entries, kind)?;
+    crate::transport::media::capture_key(&view.scope, &call, &view.entries)?;
+    let service = view.scope.realm_id().is_some_and(|id| {
+        media_service_decrypts_enabled(store, realm)
+            && crate::transport::media::call_capture_source(id, &call, &view.entries, kind).is_ok()
+    });
     anyhow::ensure!(
-        crate::transport::media::active_capture_segments(&realm, &call, &view.entries, kind)?
+        service || crate::call_media_lease::current(store, realm, call.as_str()).is_some(),
+        "Capture needs the current device lease or an authorized media service"
+    );
+    anyhow::ensure!(
+        crate::transport::media::active_capture_segments(&view.scope, &call, &view.entries, kind)?
             .is_empty(),
         "A native capture segment is already active; use its Stop action"
     );
@@ -35,11 +40,10 @@ pub(super) fn current_capture_segment(
     kind: arkret_sdk::RecordingCaptureKind,
 ) -> anyhow::Result<Option<arkret_sdk::CallRecordingId>> {
     let view = store
-        .current_product_view()
-        .filter(|view| view.realm_id == realm && view.complete_cut)
+        .call_product_view(realm)
         .ok_or_else(|| anyhow::anyhow!("Capture segment has no complete trusted current view"))?;
     let ids = crate::transport::media::active_capture_segments(
-        &arkret_sdk::RealmId::new(realm.to_owned())?,
+        &view.scope,
         &arkret_sdk::CallId::new(call.to_owned())?,
         &view.entries,
         kind,
@@ -59,11 +63,10 @@ pub(super) fn current_capture_stopped(
     kind: arkret_sdk::RecordingCaptureKind,
 ) -> anyhow::Result<bool> {
     let view = store
-        .current_product_view()
-        .filter(|view| view.realm_id == realm && view.complete_cut)
+        .call_product_view(realm)
         .ok_or_else(|| anyhow::anyhow!("Capture Stop has no complete trusted current view"))?;
     crate::transport::media::capture_segment_is_stopped(
-        &arkret_sdk::RealmId::new(realm.to_owned())?,
+        &view.scope,
         &arkret_sdk::CallId::new(call.to_owned())?,
         &view.entries,
         segment,
@@ -77,8 +80,7 @@ pub(super) fn media_service_selection(
     realm_id: &str,
 ) -> (Vec<String>, String) {
     let descriptor = store
-        .current_product_view()
-        .filter(|view| view.realm_id == realm_id)
+        .call_product_view(realm_id)
         .and_then(|view| view.media_service().ok().flatten());
     let Some(descriptor) = descriptor else {
         return (Vec::new(), String::new());
@@ -98,17 +100,7 @@ pub(super) fn media_service_decrypts_enabled(
     store
         .current_product_view()
         .filter(|view| view.realm_id == realm_id && view.complete_cut)
-        .and_then(|view| {
-            crate::current_projection::current_realm_policy_bundle_value(&view.entries)
-        })
-        .as_ref()
-        .and_then(|body| {
-            body.get("media_service_decryption_allowed")
-                .or_else(|| body.pointer("/components/media_service_decryption_allowed"))
-                .or_else(|| body.pointer("/media/media_service_decryption_allowed"))
-        })
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
+        .is_some_and(|view| crate::transport::media::service_decryption_allowed(&view.entries))
 }
 
 pub(super) fn call_account_name(
@@ -117,6 +109,15 @@ pub(super) fn call_account_name(
     account: &arkret_sdk::AccountId,
 ) -> Option<String> {
     let actor = arkret_sdk::ActorId::account(account.clone());
+    if arkret_sdk::SidecarId::new(realm.to_owned()).is_ok() {
+        let audience = store.confirmed_call_audience(realm)?;
+        return (audience.controller_account_id == *account
+            || audience
+                .desired_agents
+                .iter()
+                .any(|entry| &entry.agent_account_id == account))
+        .then(|| crate::views::member_display::account_display_label(store, account));
+    }
     let snapshot = store.load();
     let rows = crate::views::member_display::realm_member_roster(
         snapshot.realm_tree_projections.get(realm),
@@ -149,6 +150,22 @@ pub(crate) fn call_member_choices(
     realm: &str,
     own: Option<&arkret_sdk::AccountId>,
 ) -> Vec<(String, String)> {
+    if arkret_sdk::SidecarId::new(realm.to_owned()).is_ok() {
+        return store
+            .confirmed_call_audience(realm)
+            .into_iter()
+            .flat_map(|authority| authority.desired_agents)
+            .map(|agent| {
+                (
+                    arkret_sdk::ActorId::account(agent.agent_account_id.clone()).to_string(),
+                    crate::views::member_display::account_display_label(
+                        store,
+                        &agent.agent_account_id,
+                    ),
+                )
+            })
+            .collect();
+    }
     let snapshot = store.load();
     let rows = crate::views::member_display::realm_member_roster(
         snapshot.realm_tree_projections.get(realm),
@@ -249,10 +266,7 @@ pub(super) fn call_roster_participants(
     realm_id: &str,
     call_id: &str,
 ) -> anyhow::Result<Option<Vec<arkret_sdk::CallParticipant>>> {
-    let Some(view) = store
-        .current_product_view()
-        .filter(|view| view.realm_id == realm_id)
-    else {
+    let Some(view) = store.call_product_view(realm_id) else {
         return Ok(None);
     };
     view.call_roster(&arkret_sdk::CallId::new(call_id.to_owned())?)
@@ -302,6 +316,14 @@ pub(super) fn accepted_refresh_context(
 /// that sender's frame key from the shared MLS exporter. Entries missing either
 /// field are skipped (the remote's key cannot be derived → fail-closed for that
 /// one remote).
+fn endpoint_identity(endpoint: &arkret_wire::EndpointId) -> String {
+    match endpoint {
+        arkret_wire::EndpointId::Device { device_id } => device_id.to_string(),
+        arkret_wire::EndpointId::AgentRuntime {
+            verification_method,
+        } => verification_method.to_string(),
+    }
+}
 pub(super) fn call_state_participant_device_map(
     state: &crate::state::LocalStateStore,
     realm_id: &str,
@@ -315,9 +337,8 @@ pub(super) fn call_state_participant_device_map(
     {
         if let Some(identity) = participant.participant_id
             && !identity.trim().is_empty()
-            && let arkret_wire::EndpointId::Device { device_id } = participant.endpoint
         {
-            map.insert(identity, device_id.to_string());
+            map.insert(identity, endpoint_identity(&participant.endpoint));
         }
     }
     map
@@ -337,9 +358,10 @@ pub(super) fn call_state_participant_actor_device_map(
         .flatten()
         .unwrap_or_default()
     {
-        if let arkret_wire::EndpointId::Device { device_id } = participant.endpoint {
-            map.insert(participant.actor_id.to_string(), device_id.to_string());
-        }
+        map.insert(
+            participant.actor_id.to_string(),
+            endpoint_identity(&participant.endpoint),
+        );
     }
     map
 }
