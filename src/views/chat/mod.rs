@@ -603,6 +603,7 @@ async fn ensure_owned_sidecar(
     realm_id: &str,
     strand_id: &str,
     addressed_agent_ids: &[String],
+    plaintext: bool,
     state_store: crate::presentation::SharedStateStore,
 ) -> anyhow::Result<Option<OwnedSidecarEnsureResult>> {
     if addressed_agent_ids.is_empty() {
@@ -634,6 +635,8 @@ async fn ensure_owned_sidecar(
         .map_err(anyhow::Error::msg)?;
     let fence = crate::transport::auth::AuthoringSessionFence::capture()?;
     let completion_fence = fence.clone();
+    let access_token = api_token.clone();
+    let source_channel = strand_id.to_owned();
     let frozen_key = pending_key.clone();
     let store = state_store.clone();
     tracing::info!(target: "sidecar", event = "sidecar.ensure.started", trace_id, addressed_agent_count = addressed.len());
@@ -645,6 +648,17 @@ async fn ensure_owned_sidecar(
             let actor = arkret_sdk::ActorId::account(owner.clone());
             let submitter = crate::event_submit::EventSubmitter::new(http.clone())
                 .with_authority(owner.clone()).with_state_store(store.handle());
+            let protection=if plaintext {
+                let own=crate::transport::own_station_results::client_for_http(&http).await?;
+                let stream=arkret_sdk::StreamRef::Realm{realm_id:source_realm.clone()};
+                let source=own.snapshot_head(&stream).await?;
+                garth::own_station_results::consume_bound_snapshot(&source,&stream)?;
+                fence.check()?;
+                anyhow::ensure!(source.value()?.realm_id.as_ref()==Some(&source_realm)
+                    && !source.value()?.current_state_entries.iter().any(|row|matches!(row,arkret_sdk::CurrentState::Value{selector:arkret_sdk::CurrentSelector::MlsGroup{scope_ref},..} if scope_ref==&stream.scope_ref())),
+                    "The source project requires encryption");
+                arkret_sdk::SidecarEncryptionMode::PlaintextAllowed
+            }else{arkret_sdk::SidecarEncryptionMode::MlsRequired};
             let request = if let Some(pending) = pending {
                 pending.request
             } else {
@@ -652,8 +666,8 @@ async fn ensure_owned_sidecar(
                     arkret_sdk::ScopeRef::SidecarGenesis, actor.clone(),
                     arkret_models_collaboration::events_payloads::SidecarCreatePayload {
                         source_realm_id: source_realm.clone(),
-                        encryption_mode: arkret_sdk::SidecarEncryptionMode::MlsRequired,
-                        encryption_backup_strategy: Some(arkret_sdk::EncryptionBackupStrategy::EpochContentRoots),
+                        encryption_mode: protection,
+                        encryption_backup_strategy: (!plaintext).then_some(arkret_sdk::EncryptionBackupStrategy::EpochContentRoots),
                     },
                 ).build_sdk_event("inkson")?;
                 let create_event = submitter.author_for_direct_submission(&creation).await?.into_event();
@@ -673,7 +687,7 @@ async fn ensure_owned_sidecar(
             let attach: arkret_sdk::SidecarContextAttachPayload =
                 serde_json::from_value(serde_json::to_value(&request.context_attach_event.payload)?)?;
             anyhow::ensure!(request.create_event.actor_id == actor && create.source_realm_id == source_realm
-                && create.encryption_mode == arkret_sdk::SidecarEncryptionMode::MlsRequired
+                && create.encryption_mode == protection
                 && attach.source_context_ref == context_ref
                 && [&request.create_event, &request.context_attach_event].iter().all(|event|
                     event.producer_proof.as_ref().is_some_and(|proof| proof.verification_method == expected_method)),
@@ -689,8 +703,15 @@ async fn ensure_owned_sidecar(
             let (id, view) = match result {
                 arkret_sdk::SidecarEnsureResponseBody::Existing { existing } => {
                     let id = existing.sidecar.id.clone();
-                    anyhow::ensure!(existing.sidecar.encryption_mode == arkret_sdk::SidecarEncryptionMode::MlsRequired
-                        || existing.mls_context.is_some(), "activate encryption before attaching this private context");
+                    existing.validate()?;
+                    anyhow::ensure!(existing.sidecar.controller_account_id==owner && existing.sidecar.source_realm_id==source_realm,"Private scope differs from requested project");
+                    if crate::sidecar::is_plaintext(&existing) != plaintext {
+                        // Existing is a terminal response for this exact frozen request.
+                        let key=pending_native_sidecar_commit_key(owner.principal_id.as_str(),source_realm.as_str(),&source_channel);
+                        let barrier=store.write(|s|{s.remove_plain_local_data(&key);s.begin_durable_flush()})?;
+                        barrier.wait().await?;
+                        anyhow::bail!("The existing private stream uses different protection. Review it before attaching this context.");
+                    }
                     let stream = arkret_sdk::StreamRef::Sidecar {sidecar_id: id.clone()};
                     let client = crate::transport::own_station_results::client_for_http(&http).await?;
                     let current = client.snapshot_head(&stream).await?;
@@ -720,7 +741,7 @@ async fn ensure_owned_sidecar(
             crate::sidecar::validate_sidecar_view(&view)?;
             anyhow::ensure!(view.sidecar.id == id && view.sidecar.source_realm_id == source_realm
                 && view.sidecar.controller_account_id == owner
-                && (view.sidecar.encryption_mode == arkret_sdk::SidecarEncryptionMode::MlsRequired || view.mls_context.is_some()),
+                && view.sidecar.encryption_mode==protection && (!plaintext || view.mls_context.is_none()),
                 "private stream differs from the accepted ownership or protection choice");
             crate::realm_events_engine::refresh_sidecar_history(
                 &http, &owner, crate::identity::device_directory::session_cache_epoch(), &id, store.handle(), || fence.check().is_ok()
@@ -743,6 +764,20 @@ async fn ensure_owned_sidecar(
         sidecar_id = %sidecar_id,
         access_readiness = ?view.access_readiness,
     );
+    let view = if view.mls_context.is_none() && !plaintext {
+        let api = crate::transport::auth::authed_api_ready(base_url, access_token).await?;
+        crate::mls::sidecar_bootstrap::activate_private_group(
+            &api,
+            &state_store.handle(),
+            authority,
+            device_id,
+            &view,
+        )
+        .await?
+    } else {
+        view
+    };
+    completion_fence.check()?;
     Ok(Some(OwnedSidecarEnsureResult { sidecar_id, view }))
 }
 
@@ -867,38 +902,21 @@ async fn submit_source_routed_sidecar_message(
         "private send belongs to a replaced account session"
     );
     state_store.read(|store| {
-        crate::sidecar::cached_sidecar_exchange_projections(
-            store,
-            authority,
-            view.sidecar.id.as_str(),
-        )
+        crate::sidecar::cached_sidecar_exchange_projections(store, authority, source_realm_id)
     })?;
     if attached_source_strand_id != routed_source_strand_id {
         anyhow::bail!("native Sidecar send source differs from its attached context");
     }
-    if view.sidecar.source_realm_id.as_str() != source_realm_id
-        || view.access_readiness != arkret_sdk::SidecarAccessReadiness::Ready
-        || !view
-            .mls_context
-            .as_ref()
-            .is_some_and(|c| c.current_controller_device_ready)
-    {
-        anyhow::bail!("native Sidecar MLS access is not ready for a routed write");
-    }
-    let group_id = view
-        .mls_context
-        .as_ref()
-        .map(|c| &c.mls_group_id)
-        .ok_or_else(|| anyhow::anyhow!("native Sidecar has no accepted MLS group"))?;
+    let plaintext = crate::sidecar::is_plaintext(view);
+    anyhow::ensure!(
+        view.sidecar.source_realm_id.as_str() == source_realm_id
+            && &view.sidecar.controller_account_id == authority
+            && state_store.read(|s| crate::sidecar::host_ready(s, view)),
+        "Private access or protection changed"
+    );
     let effective_scope = arkret_sdk::ScopeRef::Sidecar {
         sidecar_id: view.sidecar.id.clone(),
     };
-    let snapshot = state_store
-        .read(|value| value.mls_checkpoint_for_scope_and_group(&effective_scope, group_id.as_str()))
-        .ok_or_else(|| anyhow::anyhow!("native Sidecar MLS snapshot is unavailable"))?;
-    if snapshot.group_id != group_id.as_str() {
-        anyhow::bail!("native Sidecar MLS snapshot differs from its accepted group");
-    }
     let mut addressed = addressed_agent_ids
         .iter()
         .map(|agent_id| crate::mls_api_helpers::principal_core_id(agent_id))
@@ -912,9 +930,15 @@ async fn submit_source_routed_sidecar_message(
         !view.effective_endpoints.iter().any(|ep| {
             &ep.agent_account_id.principal_id == agent_id
                 && ep.agent_account_id.station_id == authority.station_id
+                && view.participant_authority.desired_agents.iter().any(|a| {
+                    a.agent_account_id == ep.agent_account_id
+                        && a.admission_generation == ep.admission_generation
+                })
         })
     }) {
-        anyhow::bail!("every addressed Agent must have effective native Sidecar MLS access");
+        anyhow::bail!(
+            "every addressed Agent must have effective private access in the current admission"
+        );
     }
     let content_api = crate::transport::auth::authed_api(base_url, api_token.clone())?;
     let initial_content = crate::attachments::private_message_body(
@@ -978,107 +1002,194 @@ async fn submit_source_routed_sidecar_message(
             &intent_digest,
         )
     });
-    let request_context = prior
-        .as_ref()
-        .map(|pending| pending.request_context.clone())
-        .unwrap_or(arkret_sdk::SidecarExchangeRequestContext {
-            source_track_ref: arkret_sdk::SidecarSourceTrackRef {
-                realm_id: view.sidecar.source_realm_id.clone(),
-                strand_id: arkret_sdk::StrandId::new(attached_source_strand_id.to_owned())?,
-                track_name: "discussion".to_owned(),
-            },
-            source_hlc: crate::signing_stamp::issue_protocol_hlc(
-                controller_principal_id,
-                device_id.as_str(),
-                source_realm_id,
-            )?,
-            client_order_key: uuid_v7(),
-            addressed_agent_ids: addressed.clone(),
-            coordinator_agent_id: (addressed.len() > 1).then(|| addressed[0].clone()),
-            source_checkpoint_anchor_id: source_event_id
-                .filter(|anchor| !anchor.trim().is_empty())
-                .and_then(|anchor| arkret_sdk::EventId::new(anchor.to_owned()).ok()),
-        });
-    let exchange_id = prior
-        .as_ref()
-        .map(|pending| pending.exchange_id.clone())
-        .unwrap_or_else(uuid_v7);
-    let binding = arkret_sdk::SidecarEventExchangeBinding {
-        schema: arkret_sdk::SchemaId::SIDECAR_EVENT_EXCHANGE_BINDING_V1.to_owned(),
-        exchange_id: exchange_id.clone(),
-        role: arkret_sdk::SidecarExchangeRole::Request,
-        request_event_id: None,
-        completes_exchange: None,
-        coordinator_assignment_event_id: None,
-        request_context: Some(request_context.clone()),
+    if let Some(frozen) = prior.as_ref() {
+        anyhow::ensure!(
+            frozen.controller_account_id == *authority
+                && frozen.sidecar_id == view.sidecar.id
+                && frozen
+                    .access
+                    .as_ref()
+                    .is_some_and(|original| original.matches(view)),
+            "Private access changed. Review the previous request and start a new draft."
+        );
+    }
+    let resumed = if let Some(frozen) = prior.as_ref() {
+        let resolved = api
+            .event_submitter()?
+            .with_state_store(state_store.handle())
+            .resume_private_message(frozen)
+            .await?;
+        anyhow::ensure!(active(), "Private send belongs to a replaced session");
+        resolved.map(|progress| {
+            (
+                frozen.local_operation_id.clone(),
+                frozen.message_id.clone(),
+                progress.event_id,
+                progress.status,
+            )
+        })
+    } else {
+        None
     };
-    binding.validate_shape()?;
-    let mut message_metadata = arkret_sdk::MessageMetadata::default();
-    crate::sidecar::set_sidecar_exchange_binding(&mut message_metadata, &binding)?;
-    let metadata_bytes = serde_json::to_vec(&message_metadata)?;
-    let message_id = new_chat_local_id();
-    let build = crate::views::secure_send::build_secure_send(
-        &api,
-        &state_store.handle(),
-        view.sidecar.id.as_str(),
-        authority,
-        controller_principal_id,
-        device_id,
-        attached_source_strand_id,
-        &message_id,
-        None,
-        &content_bytes,
-        Some(&metadata_bytes),
-        Some(sidecar_mls_scope(view)),
-    )
-    .await
-    .map_err(anyhow::Error::msg)?;
-    let local_operation_id = build.message_local_operation_id.to_string();
-    let pending = crate::sidecar::PendingSidecarSubmission {
-        controller_account_id: authority.clone(),
-        sidecar_id: view.sidecar.id.clone(),
-        source_strand_id: attached_source_strand_id.to_owned(),
-        exchange_id,
-        request_context,
-        message_id: message_id.clone(),
-        local_operation_id: local_operation_id.clone(),
-    };
-    {
+    let (local_operation_id, message_id, event_id, status) = if let Some(accepted) = resumed {
+        accepted
+    } else {
+        let request_context = prior
+            .as_ref()
+            .map(|pending| pending.request_context.clone())
+            .unwrap_or(arkret_sdk::SidecarExchangeRequestContext {
+                source_track_ref: arkret_sdk::SidecarSourceTrackRef {
+                    realm_id: view.sidecar.source_realm_id.clone(),
+                    strand_id: arkret_sdk::StrandId::new(attached_source_strand_id.to_owned())?,
+                    track_name: "discussion".to_owned(),
+                },
+                source_hlc: crate::signing_stamp::issue_protocol_hlc(
+                    controller_principal_id,
+                    device_id.as_str(),
+                    source_realm_id,
+                )?,
+                client_order_key: uuid_v7(),
+                addressed_agent_ids: addressed.clone(),
+                coordinator_agent_id: (addressed.len() > 1).then(|| addressed[0].clone()),
+                source_checkpoint_anchor_id: source_event_id
+                    .filter(|anchor| !anchor.trim().is_empty())
+                    .and_then(|anchor| arkret_sdk::EventId::new(anchor.to_owned()).ok()),
+            });
+        let exchange_id = prior
+            .as_ref()
+            .map(|pending| pending.exchange_id.clone())
+            .unwrap_or_else(uuid_v7);
+        let binding = arkret_sdk::SidecarEventExchangeBinding {
+            schema: arkret_sdk::SchemaId::SIDECAR_EVENT_EXCHANGE_BINDING_V1.to_owned(),
+            exchange_id: exchange_id.clone(),
+            role: arkret_sdk::SidecarExchangeRole::Request,
+            request_event_id: None,
+            completes_exchange: None,
+            coordinator_assignment_event_id: None,
+            request_context: Some(request_context.clone()),
+        };
+        binding.validate_shape()?;
+        let mut message_metadata = arkret_sdk::MessageMetadata::default();
+        crate::sidecar::set_sidecar_exchange_binding(&mut message_metadata, &binding)?;
+        let metadata_bytes = serde_json::to_vec(&message_metadata)?;
+        let message_id = new_chat_local_id();
+        let build = if plaintext {
+            None
+        } else {
+            Some(
+                crate::views::secure_send::build_secure_send(
+                    &api,
+                    &state_store.handle(),
+                    view.sidecar.id.as_str(),
+                    authority,
+                    controller_principal_id,
+                    device_id,
+                    attached_source_strand_id,
+                    &message_id,
+                    None,
+                    &content_bytes,
+                    Some(&metadata_bytes),
+                    Some(sidecar_mls_scope(view)),
+                )
+                .await
+                .map_err(anyhow::Error::msg)?,
+            )
+        };
+        let local_operation_id = build
+            .as_ref()
+            .map(|build| build.message_local_operation_id.to_string())
+            .unwrap_or_else(|| message_id.clone());
+        let pending = crate::sidecar::PendingSidecarSubmission {
+            access: Some(crate::sidecar::PrivateSendAccess::capture(view)),
+            controller_account_id: authority.clone(),
+            sidecar_id: view.sidecar.id.clone(),
+            source_strand_id: attached_source_strand_id.to_owned(),
+            exchange_id,
+            request_context,
+            message_id: message_id.clone(),
+            local_operation_id: local_operation_id.clone(),
+        };
+        {
+            anyhow::ensure!(
+                active(),
+                "private send belongs to a replaced account session"
+            );
+            let barrier = state_store.write(|store| -> anyhow::Result<_> {
+                crate::sidecar::save_pending_sidecar_submission(store, &intent_digest, &pending)?;
+                store.begin_durable_flush()
+            })?;
+            barrier.wait().await?;
+        }
         anyhow::ensure!(
             active(),
             "private send belongs to a replaced account session"
         );
-        let barrier = state_store.write(|store| -> anyhow::Result<_> {
-            crate::sidecar::save_pending_sidecar_submission(store, &intent_digest, &pending)?;
-            store.begin_durable_flush()
-        })?;
-        barrier.wait().await?;
-    }
-    anyhow::ensure!(
-        active(),
-        "private send belongs to a replaced account session"
-    );
-    let outcome = crate::views::secure_send::submit_secure_send(
-        context,
-        &api,
-        &state_store.handle(),
-        build,
-        view.sidecar.id.as_str(),
-    )
-    .await;
-    let (event_id, status) = match outcome {
-        crate::views::secure_send::SecureSendOutcome::Sent { event_id, status } => {
-            (event_id, status)
-        }
-        crate::views::secure_send::SecureSendOutcome::MessageFailed { message } => {
-            anyhow::bail!(message)
-        }
-        crate::views::secure_send::SecureSendOutcome::MessageAuthoringFailed { failure } => {
-            anyhow::bail!(crate::i18n::tr(
-                crate::views::chat::model::chat_authoring_failure_message(&failure)
-            ))
-        }
+        let latest = api.sdk_http_client()?.sidecar_get(&view.sidecar.id).await?;
+        latest.validate()?;
+        anyhow::ensure!(
+            active()
+                && pending
+                    .access
+                    .as_ref()
+                    .is_some_and(|original| original.matches(&latest))
+                && state_store.read(|s| crate::sidecar::host_ready(s, &latest)),
+            "The private recipients or protection changed. Review the draft before resending."
+        );
+        let outcome = if let Some(build) = build {
+            crate::views::secure_send::submit_secure_send(
+                context,
+                &api,
+                &state_store.handle(),
+                build,
+                view.sidecar.id.as_str(),
+            )
+            .await
+        } else {
+            match crate::views::chat::model::send_ordinary_chat_message(
+                &api,
+                state_store.handle(),
+                view.sidecar.id.as_str(),
+                effective_scope.clone(),
+                attached_source_strand_id,
+                arkret_sdk::MessageAuthoringContent::Plaintext {
+                    content,
+                    metadata: Some(message_metadata),
+                },
+                None,
+                local_operation_id.clone(),
+            )
+            .await
+            {
+                Ok(resp) => crate::views::secure_send::SecureSendOutcome::Sent {
+                    event_id: resp.event_id,
+                    status: resp.status,
+                },
+                Err(failure) => {
+                    crate::views::secure_send::SecureSendOutcome::MessageAuthoringFailed {
+                        failure: Box::new(failure),
+                    }
+                }
+            }
+        };
+        let (event_id, status) = match outcome {
+            crate::views::secure_send::SecureSendOutcome::Sent { event_id, status } => {
+                (event_id, status)
+            }
+            crate::views::secure_send::SecureSendOutcome::MessageFailed { message } => {
+                anyhow::bail!(message)
+            }
+            crate::views::secure_send::SecureSendOutcome::MessageAuthoringFailed { failure } => {
+                anyhow::bail!(crate::i18n::tr(
+                    crate::views::chat::model::chat_authoring_failure_message(&failure)
+                ))
+            }
+        };
+        (local_operation_id, message_id, event_id, status)
     };
+    anyhow::ensure!(
+        status == garth::SendQueueStatus::Committed,
+        "Private write is queued. Keep this draft until the original is accepted."
+    );
     let history = async {
         anyhow::ensure!(
             active(),
@@ -1108,7 +1219,7 @@ async fn submit_source_routed_sidecar_message(
                     "actor_id": controller_principal_id,
                     "strand_id": attached_source_strand_id,
                     "message_id": protocol_message_id,
-                    "encrypted_content": true,
+                    "encrypted_content": !plaintext,
                     "status": status,
                 }),
             );
@@ -1134,10 +1245,6 @@ async fn submit_source_routed_sidecar_message(
             crate::secure_key_store::default_secure_key_store("inkson").as_ref(),
         )
         .await?;
-        anyhow::ensure!(
-            status == garth::SendQueueStatus::Committed,
-            "private write is queued; awaiting its committed native history"
-        );
         crate::realm_events_engine::refresh_accepted_sidecar(
             api.http(),
             authority,

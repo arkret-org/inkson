@@ -127,6 +127,9 @@ fn prior_private_session(controller: arkret_sdk::AccountId) -> crate::sidecar::H
             current_controller_device_ready: false,
         }),
         native_mls_ready: false,
+        plaintext_ready: false,
+        reviewed_audience: None,
+        effective_endpoints: vec![],
         migrated_draft: "an old private draft".into(),
         opened_at: chrono::Utc::now(),
     }

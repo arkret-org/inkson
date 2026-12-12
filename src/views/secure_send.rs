@@ -798,6 +798,38 @@ pub(crate) async fn build_sidecar_exchange_control_send(
                 .map(|id| arkret_sdk::SemanticRef::new(id.to_string(), "after"))
                 .collect(),
         );
+    let input = crate::mls::send_gate::MlsSendGateInput::capture(state_store, &effective_scope);
+    if matches!(
+        crate::mls::send_gate::resolve_mls_send_gate(&input, &effective_scope)
+            .await
+            .map_err(|e| e.to_string())?,
+        crate::mls::send_gate::MlsSendGate::Plaintext
+    ) {
+        let payload = arkret_sdk::SidecarExchangeControlPayload {
+            source_context_ref: arkret_sdk::SidecarContextRef::Strand {
+                strand_id: arkret_sdk::StrandId::new(source_strand_id.to_owned())
+                    .map_err(|e| e.to_string())?,
+            },
+            encrypted_payload: None,
+            plaintext_control: Some(control.clone()),
+        };
+        payload.validate().map_err(|e| e.to_string())?;
+        let id = crate::operation::LocalOperationId::new();
+        let local = id.clone();
+        let plan: SecureControlPlan = Box::new(move |_| {
+            draft
+                .install_payload(payload)
+                .map(|intent| {
+                    crate::operation::LocalOperation::new(intent).with_local_operation_id(local)
+                })
+                .map_err(|e| e.to_string())
+        });
+        return Ok(SecureSendBuild {
+            effective_scope,
+            message_local_operation_id: id,
+            message_plan: SecureWritePlan::Control(plan),
+        });
+    }
     let prepared = api
         .event_submitter()
         .map_err(|e| e.to_string())?

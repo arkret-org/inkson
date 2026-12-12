@@ -64,13 +64,18 @@ pub(super) fn sidecar_timeline_projection(
                     .into_iter()
                     .flat_map(|(_, histories)| histories.into_values().flatten())
                     .filter(|full| private_event_ids.contains(full.event.event_id.as_str()))
-                    .filter_map(|full| serde_json::to_value(&full.event).ok())
-                    .filter_map(|event| {
-                        chat_message_from_event_with_sidecar(
-                            &realm,
-                            &event,
-                            Some(store),
-                            Some((&authority, authority.principal_id.as_str(), &device)),
+                    .filter_map(|full| {
+                        let projection = projections.iter().find(|p| {
+                            p.private_request_event_id == full.event.event_id
+                                || p.user_facing_response_event_ids
+                                    .contains(&full.event.event_id)
+                        })?;
+                        crate::views::chat::model::private_exchange_message(
+                            &full.event,
+                            projection,
+                            store,
+                            &authority,
+                            &device,
                         )
                     })
                     .collect()

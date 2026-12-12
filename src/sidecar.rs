@@ -8,6 +8,10 @@
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PersonalSidecarEnrollment {
     pub owner: arkret_sdk::AccountId,
+    pub needs_confirmation: bool,
+    pub effective_endpoints: Vec<arkret_models_collaboration::sidecar::SidecarEffectiveEndpoint>,
+    pub original:
+        Vec<arkret_models_collaboration::events_payloads::sidecar::SidecarPermissionSetPayload>,
     pub audience:
         arkret_models_collaboration::events_payloads::sidecar::SidecarAudienceConfirmPayload,
     pub permissions:
@@ -33,6 +37,10 @@ pub struct HostedSidecarState {
     /// native `(sidecar_id, mls_group_id)` scope. A server `ready`
     /// projection alone must never authorize a store this device cannot open.
     pub native_mls_ready: bool,
+    pub plaintext_ready: bool,
+    pub effective_endpoints: Vec<arkret_models_collaboration::sidecar::SidecarEffectiveEndpoint>,
+    pub reviewed_audience:
+        Option<arkret_models_collaboration::sidecar::SidecarParticipantAuthorityPreimage>,
     pub migrated_draft: String,
     pub opened_at: chrono::DateTime<chrono::Utc>,
 }
@@ -44,11 +52,12 @@ impl HostedSidecarState {
 
     pub fn membership_ready(&self) -> bool {
         self.access_readiness == arkret_sdk::SidecarAccessReadiness::Ready
-            && self
-                .mls_context
-                .as_ref()
-                .is_some_and(|context| context.current_controller_device_ready)
-            && self.native_mls_ready
+            && ((self.plaintext_ready && self.mls_context.is_none())
+                || (self
+                    .mls_context
+                    .as_ref()
+                    .is_some_and(|context| context.current_controller_device_ready)
+                    && self.native_mls_ready))
     }
 
     pub fn mls_scope_sidecar_id(&self) -> arkret_sdk::Result<arkret_sdk::SidecarId> {
@@ -94,6 +103,16 @@ impl PersonalSidecarEnrollment {
         strand: String,
         store: &crate::state::LocalStateStore,
     ) -> anyhow::Result<Option<Self>> {
+        let selection = Self::review(view, agents, strand, store)?;
+        Ok(selection.needs_confirmation.then_some(selection))
+    }
+
+    pub(crate) fn review(
+        view: &arkret_sdk::SidecarView,
+        agents: Vec<arkret_sdk::AccountId>,
+        strand: String,
+        store: &crate::state::LocalStateStore,
+    ) -> anyhow::Result<Self> {
         use arkret_models_collaboration::events_payloads::sidecar::{
             SidecarAudienceConfirmPayload, SidecarPermissionSetPayload,
         };
@@ -121,7 +140,16 @@ impl PersonalSidecarEnrollment {
         {
             let prior: SidecarAudienceConfirmPayload =
                 serde_json::from_value(serde_json::to_value(&latest.event.payload)?)?;
-            confirmed = prior.encryption_mode == audience.encryption_mode
+            prior.validate()?;
+            confirmed = latest.event.actor_id.as_account_id()
+                == Some(&view.sidecar.controller_account_id)
+                && latest.event.executed_by.is_none()
+                && latest.event.applet_id.is_none()
+                && prior.participant_authority.sidecar_id == target.sidecar_id
+                && prior.participant_authority.controller_account_id
+                    == target.controller_account_id
+                && prior.participant_authority.source_realm_id == target.source_realm_id
+                && prior.encryption_mode == audience.encryption_mode
                 && prior.genesis_event_ref == audience.genesis_event_ref
                 && prior.participant_authority.controller_join_event_ref
                     == target.controller_join_event_ref
@@ -160,7 +188,11 @@ impl PersonalSidecarEnrollment {
             {
                 let prior: SidecarPermissionSetPayload =
                     serde_json::from_value(serde_json::to_value(&row.event.payload)?)?;
-                if prior.agent_account_id == *agent
+                prior.validate()?;
+                if row.event.actor_id.as_account_id() == Some(&view.sidecar.controller_account_id)
+                    && row.event.executed_by.is_none()
+                    && row.event.applet_id.is_none()
+                    && prior.agent_account_id == *agent
                     && prior.admission_generation == grant.admission_generation
                     && prior.agent_join_event_id == grant.agent_join_event_id
                     && prior.controller_join_event_id == grant.controller_join_event_id
@@ -170,12 +202,12 @@ impl PersonalSidecarEnrollment {
                     break;
                 }
             }
-            if !grant.reply_allowed {
-                grant.reply_allowed = true;
-                permissions.push(grant);
-            }
+            permissions.push(grant);
         }
-        Ok((!confirmed || !permissions.is_empty()).then(|| Self {
+        Ok(Self {
+            needs_confirmation: !confirmed,
+            effective_endpoints: view.effective_endpoints.clone(),
+            original: permissions.clone(),
             owner: view.sidecar.controller_account_id.clone(),
             audience,
             permissions,
@@ -183,8 +215,64 @@ impl PersonalSidecarEnrollment {
             project: view.sidecar.source_realm_id.to_string(),
             strand,
             agents,
-        }))
+        })
     }
+}
+
+pub(crate) fn is_plaintext(view: &arkret_sdk::SidecarView) -> bool {
+    view.sidecar.encryption_mode == arkret_sdk::SidecarEncryptionMode::PlaintextAllowed
+        && view.mls_context.is_none()
+}
+
+/// A cold start never enables plaintext by absence of local MLS keys.
+/// Require the complete independent stream, its signed protection mode and
+/// a matching audience in addition to the current endpoint's admission.
+pub(crate) fn host_ready(
+    store: &crate::state::LocalStateStore,
+    view: &arkret_sdk::SidecarView,
+) -> bool {
+    if view.access_readiness != arkret_sdk::SidecarAccessReadiness::Ready
+        || view.sidecar.state != arkret_sdk::SidecarState::Active
+        || store.active_authority().as_ref() != Some(&view.sidecar.controller_account_id)
+        || !matches!(
+            PersonalSidecarEnrollment::from_view(view, Vec::new(), String::new(), store),
+            Ok(None)
+        )
+    {
+        return false;
+    }
+    if !is_plaintext(view) {
+        return view
+            .mls_context
+            .as_ref()
+            .is_some_and(|c| c.current_controller_device_ready)
+            && native_mls_ready_for_view(store, view);
+    }
+    let scope = arkret_sdk::ScopeRef::Sidecar {
+        sidecar_id: view.sidecar.id.clone(),
+    };
+    let Ok((snapshot, _)) = store.verified_sidecar_inputs(view.sidecar.id.as_str()) else {
+        return false;
+    };
+    let mut definition = false;
+    for arkret_sdk::CurrentState::Value {
+        selector, value, ..
+    } in &snapshot.current_state_entries
+    {
+        match selector {
+            arkret_sdk::CurrentSelector::Sidecar { sidecar_id }
+                if *sidecar_id == view.sidecar.id =>
+            {
+                definition = serde_json::from_value::<arkret_sdk::Sidecar>(value.clone())
+                    .is_ok_and(|accepted| accepted == view.sidecar);
+            }
+            arkret_sdk::CurrentSelector::MlsGroup { scope_ref } if *scope_ref == scope => {
+                return false;
+            }
+            _ => {}
+        }
+    }
+    definition && store.mls_checkpoint_for_scope(&scope).is_none()
 }
 
 pub(crate) fn native_mls_ready_for_view(
@@ -757,12 +845,49 @@ fn collect_sidecar_private_identifiers(
     }
 }
 
+/// Local authorization at the explicit send action. Replay compares this
+/// complete cut to a fresh, bound view without rebuilding the signed Event.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct PrivateSendAccess {
+    authority: arkret_models_collaboration::sidecar::SidecarParticipantAuthorityPreimage,
+    protection: arkret_sdk::SidecarEncryptionMode,
+    genesis: Option<arkret_sdk::EventId>,
+    endpoints: Vec<arkret_models_collaboration::sidecar::SidecarEffectiveEndpoint>,
+}
+impl PrivateSendAccess {
+    pub(crate) fn capture(view: &arkret_sdk::SidecarView) -> Self {
+        Self {
+            authority: view.participant_authority.clone(),
+            protection: view.sidecar.encryption_mode,
+            genesis: view
+                .mls_context
+                .as_ref()
+                .map(|group| group.genesis_event_ref.clone()),
+            endpoints: view.effective_endpoints.clone(),
+        }
+    }
+    pub(crate) fn matches(&self, view: &arkret_sdk::SidecarView) -> bool {
+        self.authority == view.participant_authority
+            && self.protection == view.sidecar.encryption_mode
+            && self.genesis.as_ref()
+                == view
+                    .mls_context
+                    .as_ref()
+                    .map(|group| &group.genesis_event_ref)
+            && self.endpoints.len() == view.effective_endpoints.len()
+            && view
+                .effective_endpoints
+                .iter()
+                .all(|endpoint| self.endpoints.contains(endpoint))
+    }
+}
 /// Client-local pre-submission state for one source-routed request intent.
 /// Never a wire object: a rejected/failed submit keeps this record so a
 /// future verified retry can reuse the same `exchange_id`. It is not a
 /// committed exchange or a local current projection.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct PendingSidecarSubmission {
+    pub access: Option<PrivateSendAccess>,
     pub controller_account_id: arkret_sdk::AccountId,
     pub sidecar_id: arkret_sdk::SidecarId,
     pub source_strand_id: String,
@@ -886,7 +1011,6 @@ pub(crate) fn remove_pending_sidecar_submission(
 }
 
 /// Every stored pending submission of this controller, with its storage key.
-#[cfg(test)]
 pub(crate) fn pending_sidecar_submissions(
     store: &crate::state::LocalStateStore,
     controller_principal_id: &str,
@@ -961,6 +1085,9 @@ mod tests {
                 current_controller_device_ready: false,
             }),
             native_mls_ready: true,
+            plaintext_ready: false,
+            reviewed_audience: None,
+            effective_endpoints: vec![],
             migrated_draft: String::new(),
             opened_at: chrono::Utc::now(),
         }
@@ -1036,8 +1163,64 @@ mod tests {
     }
 
     #[test]
-    fn exchange_binding_uses_only_the_canonical_encrypted_metadata_member() {
-        let binding = arkret_sdk::SidecarEventExchangeBinding {
+    fn private_plaintext_request_authors_a_signed_scoped_message() {
+        use arkret_test_kit::signed_event::SignedEventFixtureBuilder;
+        let binding = request_binding();
+        let track = &binding.request_context.as_ref().unwrap().source_track_ref;
+        let mut metadata = arkret_sdk::MessageMetadata::default();
+        set_sidecar_exchange_binding(&mut metadata, &binding).unwrap();
+        let content = arkret_sdk::ContentBlock::markdown_text("Summarize the open questions");
+        let intent = crate::views::chat::model::chat_message_authoring_intent(
+            track.strand_id.as_str(),
+            arkret_sdk::MessageAuthoringContent::Plaintext {
+                content,
+                metadata: Some(metadata),
+            },
+            None,
+        )
+        .unwrap();
+        let scope = arkret_sdk::ScopeRef::Sidecar {
+            sidecar_id: session(false).sidecar_id,
+        };
+        let signer = arkret_test_kit::keys::seeded_signer(
+            arkret_sdk::Did::new("did:web:alice.example").unwrap(),
+            arkret_sdk::DidUrl::new(
+                "did:web:alice.example#ak:device:0196419b-0000-7000-8000-000000000001",
+            )
+            .unwrap(),
+        );
+        let actor = arkret_sdk::ActorId::account(controller_account());
+        let op = crate::operation::TypedOperationBuilder::new_for_actor::<
+            arkret_sdk::event_spec::MessageCreate,
+        >(
+            scope.clone(),
+            actor.clone(),
+            intent.payload_for_scope(&scope),
+        )
+        .target_ref(track.strand_id.as_str())
+        .build_sdk_event("inkson")
+        .unwrap();
+        let event = SignedEventFixtureBuilder::new(
+            "ak.message.create",
+            scope.clone(),
+            actor,
+            serde_json::json!(op.intent().payload()),
+        )
+        .sign_verifiable(&signer)
+        .unwrap()
+        .expect_verifiable();
+        assert_eq!(event.scope_ref, scope);
+        let payload: arkret_sdk::MessageCreatePayload =
+            serde_json::from_value(serde_json::json!(event.payload)).unwrap();
+        assert_eq!((payload.strand_id, payload.track_name), (None, None));
+        assert_eq!(
+            payload.metadata.unwrap().sidecar_exchange_binding,
+            Some(binding)
+        );
+    }
+
+    fn request_binding() -> arkret_sdk::SidecarEventExchangeBinding {
+        arkret_sdk::SidecarEventExchangeBinding {
             schema: arkret_sdk::SchemaId::SIDECAR_EVENT_EXCHANGE_BINDING_V1.to_owned(),
             exchange_id: "exchange-01964137000000000008".to_owned(),
             role: arkret_sdk::SidecarExchangeRole::Request,
@@ -1065,7 +1248,12 @@ mod tests {
                 coordinator_agent_id: None,
                 source_checkpoint_anchor_id: None,
             }),
-        };
+        }
+    }
+
+    #[test]
+    fn exchange_binding_survives_the_canonical_metadata_member() {
+        let binding = request_binding();
         let mut metadata = arkret_sdk::MessageMetadata::default();
         set_sidecar_exchange_binding(&mut metadata, &binding).unwrap();
 
@@ -1268,6 +1456,7 @@ mod tests {
 
     fn exchange_pending_submission(session: &HostedSidecarState) -> PendingSidecarSubmission {
         PendingSidecarSubmission {
+            access: None,
             controller_account_id: controller_account(),
             sidecar_id: session.sidecar_id.clone(),
             source_strand_id: session.source_strand_id.clone(),

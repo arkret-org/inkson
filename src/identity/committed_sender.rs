@@ -139,9 +139,8 @@ pub(crate) fn verify_chat_envelope_proof_for_realm(
                     serde_json::from_value::<arkret_sdk::ScopeRef>(value.clone()).ok()
                 })
                 .filter(|scope| {
-                    scope
-                        .realm_id()
-                        .is_some_and(|realm| realm.as_str() == realm_id)
+                    scope.validate_chat().is_ok()
+                        && scope.effective_scope_key().ok() == Some(realm_id)
                 })
             else {
                 return ChatProofVerdict::Unresolved;
@@ -246,9 +245,8 @@ fn encrypted_content_coordinates(
                 .or_else(|| candidate.get("effective_scope"))
         })
         .and_then(|value| serde_json::from_value::<arkret_sdk::ScopeRef>(value.clone()).ok())?;
-    if effective_scope
-        .realm_id()
-        .is_none_or(|realm| realm.as_str() != realm_id)
+    if effective_scope.validate_chat().is_err()
+        || effective_scope.effective_scope_key().ok() != Some(realm_id)
     {
         return None;
     }

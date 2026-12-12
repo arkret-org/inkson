@@ -2,6 +2,7 @@ use arkret_wire::event_kind_str;
 
 use super::*;
 
+mod access;
 mod commands;
 mod files;
 mod interaction;
@@ -278,12 +279,25 @@ fn preview(
             .get()
             .iter()
             .any(|channel| channel.strand_id == controller.selected_channel.get());
-    let sidecar_blocked = installed_sidecar_send_blocked(
-        private,
-        context.active_sidecar_session.is_some(),
-        context.sidecar_send_block_reason.is_some(),
-        probe.gate.as_ref(),
-    );
+    let sidecar_blocked = if private
+        && context
+            .active_sidecar_session
+            .as_ref()
+            .is_some_and(|h| h.plaintext_ready)
+    {
+        context.sidecar_send_block_reason.is_some()
+            || !matches!(
+                probe.gate.as_ref(),
+                Some(crate::mls::send_gate::MlsSendGate::Plaintext)
+            )
+    } else {
+        installed_sidecar_send_blocked(
+            private,
+            context.active_sidecar_session.is_some(),
+            context.sidecar_send_block_reason.is_some(),
+            probe.gate.as_ref(),
+        )
+    };
     let text = controller.draft.get();
     let candidates = controller
         .mention_picker_state
@@ -1250,6 +1264,7 @@ pub(super) fn chat_composer(
             }
         },
     );
+    let private_access = access::controls(scope, app.clone(), controller, context, preview);
     let enrollment_app = app.clone();
     let enrollment = reactive_distinct(controller.sidecar_enrollment, move |scope, pending| {
         let Some(pending) = pending else {
@@ -1286,40 +1301,50 @@ pub(super) fn chat_composer(
         let label = enrollment_app.translated_args(scope, key, move || {
             vec![("agents", label.clone()), ("audience", all.clone())]
         });
-        button(label, "secondary", true, move || {
-            if controller.sidecar_enrollment.get_untracked().as_ref() != Some(&pending) {
-                return;
-            }
-            let current = context.get_untracked();
-            if current.authority != pending.owner
-                || controller.selected_channel.get_untracked() != pending.strand
-                || current.selected_realm_id != pending.project
-            {
-                return;
-            }
-            let base = client_app.base_url.get_untracked();
-            let token = current.token.get_untracked();
-            let selection = pending.clone();
-            controller.sidecar_enrollment.revise(|value| *value = None);
-            super::task::dispatch(async move {
-                if let Err(error) = crate::transport::auth::with_authed_sdk_client(
-                    &base,
-                    token,
-                    |http| async move {
-                        crate::transport::agent_interaction::enable_private_replies(
-                            &http, &selection,
-                        )
-                        .await
-                    },
-                )
-                .await
-                {
-                    controller
-                        .status_msg
-                        .revise(|value| *value = error.display());
+        let mut editor = access::editor(scope, enrollment_app.clone(), controller, &pending);
+        editor.push(button(
+            label,
+            "primary sidecar-approve",
+            pending.needs_confirmation || pending.original != pending.permissions,
+            move || {
+                if controller.sidecar_enrollment.get_untracked().as_ref() != Some(&pending) {
+                    return;
                 }
-            });
-        })
+                let current = context.get_untracked();
+                if current.authority != pending.owner
+                    || controller.selected_channel.get_untracked() != pending.strand
+                    || current.selected_realm_id != pending.project
+                {
+                    return;
+                }
+                let base = client_app.base_url.get_untracked();
+                let token = current.token.get_untracked();
+                let selection = pending.clone();
+                let state_store = client_app.state_store.handle();
+                controller.sidecar_enrollment.revise(|value| *value = None);
+                super::task::dispatch(async move {
+                    if let Err(error) = crate::transport::auth::with_authed_sdk_client(
+                        &base,
+                        token,
+                        |http| async move {
+                            crate::transport::agent_interaction::save_private_access(
+                                &http,
+                                &selection,
+                                state_store,
+                            )
+                            .await
+                        },
+                    )
+                    .await
+                    {
+                        controller
+                            .status_msg
+                            .revise(|value| *value = error.display());
+                    }
+                });
+            },
+        ));
+        block("sidecar-permission-editor", editor)
     });
     let storage_app = app.clone();
     let storage_error =
@@ -1363,6 +1388,7 @@ pub(super) fn chat_composer(
                 "muted composer-send-diagnostic",
                 scope.bond(move || preview.get().title),
             ),
+            private_access,
             enrollment,
             reply,
             storage_error,

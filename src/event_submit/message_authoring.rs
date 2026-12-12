@@ -127,9 +127,9 @@ impl EventSubmitter {
         let operation = crate::operation::TypedOperationBuilder::new_for_actor::<
             arkret_sdk::event_spec::MessageCreate,
         >(
-            scope,
+            scope.clone(),
             arkret_sdk::ActorId::account(self.authority()?.clone()),
-            message.payload(),
+            message.payload_for_scope(&scope),
         )
         .target_ref(message.strand_id.as_str())
         .created_at(created_at)
@@ -150,9 +150,9 @@ impl EventSubmitter {
         created_at: chrono::DateTime<chrono::Utc>,
     ) -> std::result::Result<MessageAuthoringPlan, MessageAuthoringFailure> {
         let account = self.authority().map_err(failure)?.clone();
-        let realm_id = arkret_sdk::RealmId::new(realm_id.to_owned()).map_err(failure)?;
-        if scope.realm_id() != Some(&realm_id) {
-            return Err(failure("the message scope belongs to another Realm"));
+        scope.validate_chat().map_err(failure)?;
+        if scope.effective_scope_key().map_err(failure)? != realm_id {
+            return Err(failure("Message scope changed before authoring"));
         }
         Ok(MessageAuthoringPlan {
             scope,
@@ -174,7 +174,7 @@ impl EventSubmitter {
         >(
             plan.scope.clone(),
             plan.actor_id.clone(),
-            plan.intent.payload(),
+            plan.intent.payload_for_scope(&plan.scope),
         )
         .target_ref(plan.intent.strand_id.as_str())
         .build_sdk_event("inkson")

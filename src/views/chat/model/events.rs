@@ -696,6 +696,7 @@ fn fold_event_list_into_chat_messages(
             state_store,
             decrypt_identity,
             proof,
+            None,
         ) else {
             continue;
         };
@@ -1006,7 +1007,45 @@ pub(crate) fn chat_message_from_event_with_sidecar(
 ) -> Option<ChatMessage> {
     let proof =
         verify_chat_envelope_proof_for_realm(realm_id, event, state_store, decrypt_identity);
-    chat_message_from_event_with_proof(realm_id, event, state_store, decrypt_identity, proof)
+    chat_message_from_event_with_proof(realm_id, event, state_store, decrypt_identity, proof, None)
+}
+
+/// Authenticate and open the unmodified private original under its native
+/// stream. Only the final presentation row uses the verified source route.
+pub(crate) fn private_exchange_message(
+    original: &arkret_sdk::Event,
+    projection: &arkret_sdk::SidecarExchangeProjection,
+    store: &LocalStateStore,
+    owner: &arkret_sdk::AccountId,
+    device: &arkret_sdk::DeviceId,
+) -> Option<ChatMessage> {
+    let id = projection.sidecar_id.as_str();
+    if original.scope_ref.sidecar_id() != Some(&projection.sidecar_id)
+        || &projection.controller_account_id != owner
+        || !(original.event_id == projection.private_request_event_id
+            || projection
+                .user_facing_response_event_ids
+                .contains(&original.event_id))
+    {
+        return None;
+    }
+    let event = serde_json::to_value(original).ok()?;
+    let identity = Some((owner, owner.principal_id.as_str(), device));
+    let proof = verify_chat_envelope_proof_for_realm(id, &event, Some(store), identity);
+    if proof != ChatProofVerdict::Verified {
+        return None;
+    }
+    let mut row = chat_message_from_event_with_proof(
+        id,
+        &event,
+        Some(store),
+        identity,
+        proof,
+        Some(projection.source_track_ref.strand_id.as_str()),
+    )?;
+    row.local_scope = Some(original.scope_ref.clone());
+    row.realm_id = projection.source_track_ref.realm_id.to_string();
+    Some(row)
 }
 
 /// Reuse only the verdict obtained for these exact immutable bytes within this
@@ -1017,6 +1056,7 @@ fn chat_message_from_event_with_proof(
     state_store: Option<&LocalStateStore>,
     decrypt_identity: Option<(&arkret_sdk::AccountId, &str, &arkret_sdk::DeviceId)>,
     mut proof_verdict: ChatProofVerdict,
+    private_source: Option<&str>,
 ) -> Option<ChatMessage> {
     let candidates = message_candidates(event);
     let is_redaction_tombstone = message_is_redaction_tombstone(&candidates);
@@ -1083,7 +1123,8 @@ fn chat_message_from_event_with_proof(
     } else {
         state_store.and_then(|store| {
             let message_id = message_protocol_message_id_from_candidates(&candidates)?;
-            let strand_id = first_string_in_candidates(&candidates, &["strand_id"])?;
+            let strand_id = private_source
+                .or_else(|| first_string_in_candidates(&candidates, &["strand_id"]))?;
             store.private_plaintext_for(message_realm, strand_id, &format!("message:{message_id}"))
         })
     };
@@ -1179,7 +1220,8 @@ fn chat_message_from_event_with_proof(
         .unwrap_or("event:unknown")
         .to_owned();
     let protocol_message_id = message_protocol_message_id_from_candidates(&candidates);
-    let strand_id = first_string_in_candidates(&candidates, &["strand_id"])
+    let strand_id = private_source
+        .or_else(|| first_string_in_candidates(&candidates, &["strand_id"]))
         .or_else(|| {
             event
                 .get("unsigned")

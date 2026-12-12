@@ -247,7 +247,7 @@ pub(super) fn sidecar_reconciliation(
                             && view.sidecar.controller_account_id == authority,
                         "Sidecar reconciliation changed its private scope or controller"
                     );
-                    if prepared {
+                    if prepared || crate::sidecar::is_plaintext(&view) {
                         Ok::<_, anyhow::Error>(view)
                     } else {
                         crate::mls::sidecar_bootstrap::reconcile_sidecar_mls(
@@ -269,6 +269,11 @@ pub(super) fn sidecar_reconciliation(
                         };
                         open.native_mls_ready =
                             state_store.read(|store|crate::sidecar::native_mls_ready_for_view(store,&view));
+                        let ready=state_store.read(|store|crate::sidecar::host_ready(store,&view));
+                        open.native_mls_ready &= ready;
+                        open.plaintext_ready=crate::sidecar::is_plaintext(&view)&&ready;
+                        open.effective_endpoints=view.effective_endpoints.clone();
+                        open.reviewed_audience=ready.then(||view.participant_authority.clone());
                         open.access_readiness = view.access_readiness;
 
                         open.mls_context = view.mls_context;
@@ -438,13 +443,20 @@ pub(super) fn sidecar_restore(
 
                             mls_context: view.mls_context.clone(),
                             native_mls_ready: false,
+                            plaintext_ready:false,
+                            reviewed_audience:None,
+                            effective_endpoints:vec![],
                             migrated_draft: String::new(),
                             opened_at: crate::clock::now_utc(),
                         });
                     session.access_readiness = view.access_readiness;
 
+                    let ready=crate::sidecar::host_ready(store,&view);
+                    session.plaintext_ready=crate::sidecar::is_plaintext(&view)&&ready;
+                    session.effective_endpoints=view.effective_endpoints.clone();
+                    session.reviewed_audience=ready.then(||view.participant_authority.clone());
                     session.mls_context = view.mls_context;
-                    session.native_mls_ready = native_ready;
+                    session.native_mls_ready = native_ready && ready;
 
                     if hosted.get_untracked().as_ref() != Some(&session) {
                         hosted.revise(|value|*value=Some(session));

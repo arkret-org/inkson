@@ -111,12 +111,39 @@ pub(crate) fn build_creator_mls_genesis_event_for_scope(
         Some(_) => return Err("MLS Genesis binding names another effective scope".into()),
         None => crate::mls::governance_proof::genesis_binding(effective_scope)?,
     };
-    let payload = crate::mls::runtime::build_mls_genesis_payload(summary, &governance_binding)
+    let mut payload = crate::mls::runtime::build_mls_genesis_payload(summary, &governance_binding)
         .map_err(|err| err.user_message())?;
     let authority = state_store
         .active_authority()
         .filter(|account| account.principal_id.as_str() == actor_id)
         .ok_or_else(|| "MLS Genesis requires the selected creator Account".to_owned())?;
+    if let arkret_sdk::ScopeRef::Sidecar { sidecar_id } = effective_scope {
+        // The current floor may already have been raised by the project.
+        // Only the signed creation determines if activation owes a strategy.
+        let (_, histories) = state_store
+            .verified_sidecar_inputs(sidecar_id.as_str())
+            .map_err(|e| e.to_string())?;
+        let row = histories
+            .get(sidecar_id.as_str())
+            .and_then(|history| history.first())
+            .ok_or("Missing private creation")?;
+        if row.commit.stream_position != 0
+            || row.event.kind != arkret_sdk::EventKind::SidecarCreate
+            || row.event.actor_id.as_account_id() != Some(&authority)
+            || arkret_sdk::SidecarId::from_event_id(&row.event.event_id) != *sidecar_id
+        {
+            return Err("Private creation differs from the selected owner or stream".into());
+        }
+        let creation: arkret_models_collaboration::events_payloads::SidecarCreatePayload =
+            serde_json::to_value(&row.event.payload)
+                .and_then(serde_json::from_value)
+                .map_err(|e| e.to_string())?;
+        creation.validate().map_err(|e| e.to_string())?;
+        payload.encryption_backup_strategy = creation
+            .encryption_backup_strategy
+            .is_none()
+            .then_some(arkret_sdk::EncryptionBackupStrategy::EpochContentRoots);
+    }
     let event = crate::operation::TypedOperationBuilder::new_for_actor::<
         arkret_sdk::event_spec::MlsGenesis,
     >(

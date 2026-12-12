@@ -434,17 +434,26 @@ pub(crate) async fn retained_sidecar_control_request(
         }
         let payload: arkret_sdk::SidecarExchangeControlPayload =
             serde_json::from_value(serde_json::to_value(&event.payload)?)?;
-        let digest = payload
-            .encrypted_payload
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("MLS Sidecar control requires ciphertext"))?
-            .payload_digest()?;
-        let plaintext = store
-            .read(|store| store.mls_decrypted_plaintext_for(sidecar.as_str(), digest.as_str()))
-            .ok_or_else(|| {
-                anyhow::anyhow!("frozen Sidecar control awaits its retained authored plaintext")
-            })?;
-        let control: arkret_sdk::SidecarExchangeControl = serde_json::from_slice(&plaintext)?;
+        payload.validate()?;
+        let control: arkret_sdk::SidecarExchangeControl = if let Some(clear) =
+            payload.plaintext_control
+        {
+            clear
+        } else {
+            let digest = payload
+                .encrypted_payload
+                .as_ref()
+                .ok_or_else(|| {
+                    anyhow::anyhow!("Sidecar control needs a protected or plaintext body")
+                })?
+                .payload_digest()?;
+            let plaintext = store
+                .read(|store| store.mls_decrypted_plaintext_for(sidecar.as_str(), digest.as_str()))
+                .ok_or_else(|| {
+                    anyhow::anyhow!("frozen Sidecar control awaits its retained authored plaintext")
+                })?;
+            serde_json::from_slice(&plaintext)?
+        };
         control.validate_shape()?;
         if &control.request_event_id == request {
             return Ok(true);
@@ -3237,6 +3246,42 @@ impl EventSubmitter {
         self.drain_lane(OutboundLane::Standard).await
     }
 
+    /// Re-enter the durable writer using the holder identifier saved before
+    /// publication. A repeated press cannot consume a second sender counter.
+    pub(crate) async fn resume_private_message(
+        &self,
+        frozen: &crate::sidecar::PendingSidecarSubmission,
+    ) -> anyhow::Result<Option<EventSubmissionProgress>> {
+        let outbound = self.outbound(OutboundLane::Standard)?;
+        let Some(mut item) = outbound.snapshot().await?.items.into_iter().find(|item| {
+            item.local_operation_id.as_deref() == Some(frozen.local_operation_id.as_str())
+        }) else {
+            return Ok(None);
+        };
+        let event = queued_event(&item);
+        anyhow::ensure!(
+            event.kind == arkret_sdk::EventKind::MessageCreate
+                && event.actor_id.as_account_id() == Some(&frozen.controller_account_id)
+                && event.scope_ref.sidecar_id() == Some(&frozen.sidecar_id)
+                && self.authority()? == &frozen.controller_account_id,
+            "Private operation belongs to another stream"
+        );
+        if !item.status.is_terminal() {
+            self.drain_outbound().await?;
+            item = self
+                .retained_terminal_item(&outbound, item.event_id())
+                .await?
+                .ok_or_else(|| anyhow::anyhow!("The original private request is still pending"))?;
+        }
+        if matches!(
+            item.submission.state,
+            garth::SubmissionState::Rejected { .. }
+        ) {
+            return Ok(None);
+        }
+        Ok(Some(settled_outbound_result(&item)?))
+    }
+
     /// Explicitly resume one peer's original Consent write after a local
     /// failure. No current read, Event authoring or signing occurs here.
     pub(crate) async fn recover_pending_consent(
@@ -3991,8 +4036,52 @@ impl EventSubmitter {
             return Ok(());
         };
         let event = &submission.event;
-        if !matches!(event.scope_ref, arkret_sdk::ScopeRef::Realm { .. }) {
+        if !matches!(
+            event.scope_ref,
+            arkret_sdk::ScopeRef::Realm { .. } | arkret_sdk::ScopeRef::Sidecar { .. }
+        ) {
             return Ok(());
+        }
+        if let arkret_sdk::ScopeRef::Sidecar { sidecar_id } = &event.scope_ref
+            && event.kind == arkret_sdk::EventKind::MessageCreate
+        {
+            let owner = self.authority()?;
+            let state = self.state_store.as_ref().ok_or_else(|| {
+                anyhow::anyhow!("Private send requires its original account store")
+            })?;
+            let operation = self
+                .outbound(OutboundLane::Standard)?
+                .store()
+                .unsettled_items()
+                .await?
+                .into_iter()
+                .find(|item| item.event_id() == &event.event_id)
+                .and_then(|item| item.local_operation_id)
+                .ok_or_else(|| anyhow::anyhow!("Private request has no holder operation"))?;
+            let original = state
+                .read(|store| {
+                    crate::sidecar::pending_sidecar_submissions(store, owner.principal_id.as_str())
+                        .into_iter()
+                        .find_map(|(_, pending)| {
+                            (pending.local_operation_id == operation
+                                && pending.controller_account_id == *owner
+                                && pending.sidecar_id == *sidecar_id)
+                                .then_some(pending.access)
+                                .flatten()
+                        })
+                })
+                .ok_or_else(|| {
+                    anyhow::anyhow!("Private request awaits its original recipient selection")
+                })?;
+            let view = self.http.sidecar_get(sidecar_id).await?;
+            view.validate()?;
+            anyhow::ensure!(
+                view.sidecar.id == *sidecar_id
+                    && event.actor_id.as_account_id() == Some(owner)
+                    && original.matches(&view)
+                    && state.read(|store| crate::sidecar::host_ready(store, &view)),
+                "Private recipients or protection changed. The original request cannot be replayed."
+            );
         }
         if let Some(body) = crate::mls::send_gate::ApplicationBody::of_event(event)? {
             let input = self.mls_send_gate_input(&event.scope_ref).ok_or_else(|| {
@@ -4012,9 +4101,12 @@ impl EventSubmitter {
     /// built body and the network: plaintext needs a complete verified cut
     /// without the scope's `mls_group`, ciphertext needs the exact current
     /// epoch and group-state reference with a covered key-access revision.
-    /// Sidecar scopes ride their own contract and are not gated here.
+    /// A Sidecar uses its own verified history and independent protection floor.
     async fn ensure_application_send_gate(&self, intent: &EventIntent) -> anyhow::Result<()> {
-        if !matches!(intent.scope_ref(), arkret_sdk::ScopeRef::Realm { .. }) {
+        if !matches!(
+            intent.scope_ref(),
+            arkret_sdk::ScopeRef::Realm { .. } | arkret_sdk::ScopeRef::Sidecar { .. }
+        ) {
             return Ok(());
         }
         let Some(body) = crate::mls::send_gate::ApplicationBody::of_event(intent)? else {

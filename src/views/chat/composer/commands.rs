@@ -693,6 +693,8 @@ pub(super) fn route_to_owned_sidecar(
             &realm_id,
             &strand_id,
             &addressed_agent_ids,
+            controller.sidecar_plaintext.get_untracked()
+                == Some((authority.clone(), realm_id.clone(), strand_id.clone())),
             state_store.clone(),
         )
         .await;
@@ -817,6 +819,10 @@ pub(super) fn route_to_owned_sidecar(
 
                     mls_context: sidecar_view.mls_context.clone(),
                     native_mls_ready,
+                    plaintext_ready: crate::sidecar::is_plaintext(&sidecar_view)
+                        && state_store.read(|s| crate::sidecar::host_ready(s, &sidecar_view)),
+                    reviewed_audience: Some(sidecar_view.participant_authority.clone()),
+                    effective_endpoints: sidecar_view.effective_endpoints.clone(),
                     migrated_draft: String::new(),
                     opened_at: chrono::Utc::now(),
                 };
@@ -858,15 +864,8 @@ pub(super) fn route_to_owned_sidecar(
                                             == authority.station_id)),
                             "Private Sidecar access or addressed Agent changed"
                         );
-                        let ready = view.access_readiness
-                            == arkret_sdk::SidecarAccessReadiness::Ready
-                            && view
-                                .mls_context
-                                .as_ref()
-                                .is_some_and(|c| c.current_controller_device_ready)
-                            && state_store.read(|store| {
-                                crate::sidecar::native_mls_ready_for_view(store, &view)
-                            });
+                        let ready =
+                            state_store.read(|store| crate::sidecar::host_ready(store, &view));
                         Ok(ready.then_some(view))
                     },
                     || {
@@ -954,8 +953,11 @@ pub(super) fn route_to_owned_sidecar(
                 let mut session = session;
                 session.access_readiness = ready_view.access_readiness;
 
-                session.mls_context = ready_view.mls_context;
-                session.native_mls_ready = true;
+                session.mls_context = ready_view.mls_context.clone();
+                session.native_mls_ready = !crate::sidecar::is_plaintext(&ready_view);
+                session.plaintext_ready = crate::sidecar::is_plaintext(&ready_view);
+                session.reviewed_audience = Some(ready_view.participant_authority.clone());
+                session.effective_endpoints = ready_view.effective_endpoints.clone();
                 {
                     let next_value = Some(session.clone());
                     sidecar_session.revise(|value| *value = next_value);
@@ -1605,7 +1607,17 @@ fn send_sidecar_message_with_hosted(
                     &resolved_mentions,
                     &addressed_agent_ids,
                 )
-                .and_then(|_| authoring_fence.check());
+                .and_then(|_| {
+                    anyhow::ensure!(
+                        session.reviewed_audience.as_ref() == Some(&view.participant_authority)
+                            && session.effective_endpoints == view.effective_endpoints
+                            && session.plaintext_ready == crate::sidecar::is_plaintext(&view)
+                            && session.mls_context.as_ref().map(|c| &c.genesis_event_ref)
+                                == view.mls_context.as_ref().map(|c| &c.genesis_event_ref),
+                        "Private recipients or protection changed. Review this draft."
+                    );
+                    authoring_fence.check()
+                });
                 match modes {
                     Err(error) => Err(error),
                     Ok(()) => {

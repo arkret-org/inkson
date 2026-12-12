@@ -430,6 +430,7 @@ pub(super) struct ChatController {
     pub blocked_show_anyway: Cage<std::collections::BTreeSet<String>>,
     pub account_display_name: Cage<String>,
     pub sidecar_send_pending: Cage<bool>,
+    pub(crate) sidecar_plaintext: Cage<Option<(arkret_sdk::AccountId, String, String)>>,
     pub(crate) sidecar_enrollment: Cage<Option<crate::sidecar::PersonalSidecarEnrollment>>,
     /// Member handle lookups already in flight, so a re-render does not issue
     /// the same Directory request twice.
@@ -566,6 +567,7 @@ impl ChatController {
         set!(typing_next_expires_at_ms, None);
         set!(sidecar_send_pending, false);
         set!(sidecar_enrollment, None);
+        set!(sidecar_plaintext, None);
         let _ = self
             .selection_revision
             .try_revise(|value| *value = value.wrapping_add(1));
@@ -3041,6 +3043,7 @@ pub(super) fn chat_controller_for_initial_target(
         account_display_name: scope.cage((String::new)()),
         sidecar_send_pending: scope.cage(false),
         sidecar_enrollment: scope.cage(None),
+        sidecar_plaintext: scope.cage(None),
         member_handle_fetching: scope.cage((std::collections::BTreeSet::new)()),
     };
     context.chat_state.controllers.borrow_mut().insert(

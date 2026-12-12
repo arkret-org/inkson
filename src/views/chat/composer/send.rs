@@ -415,7 +415,7 @@ pub(super) fn secure(
                 }
                 if !session.membership_ready() {
                     {
-                        let next_value = "Private Sidecar MLS access is not ready".to_owned();
+                        let next_value = "Private access is not ready".to_owned();
                         status_msg.revise(|value| *value = next_value);
                     };
                     return;

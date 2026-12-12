@@ -321,15 +321,95 @@ pub(crate) fn rebuild_with_closes(
         };
         let mut exchanges = BTreeMap::<String, Exchange>::new();
         let mut accepted_contexts = BTreeSet::new();
+        // Fold each original under the protection and complete audience in
+        // effect at that position. Later activation never rewrites old facts.
+        let mut clear = false;
+        let mut audience_cut: Option<(
+            arkret_sdk::EventId,
+            arkret_models_collaboration::sidecar::SidecarParticipantAuthorityPreimage,
+        )> = None;
+        let mut confirmed = BTreeMap::new();
         for full in history {
             let event = &full.event;
             if event.kind == EventKind::SidecarCreate {
+                let create: arkret_models_collaboration::events_payloads::SidecarCreatePayload =
+                    serde_json::from_value(serde_json::to_value(&event.payload)?)?;
+                clear =
+                    create.encryption_mode == arkret_sdk::SidecarEncryptionMode::PlaintextAllowed;
                 continue;
             }
+            if matches!(&event.scope_ref,ScopeRef::Call{parent_scope,..} if **parent_scope==scope) {
+                continue;
+            }
+
             anyhow::ensure!(
                 event.scope_ref == scope,
                 "Sidecar verified history crosses its native scope"
             );
+            if event.kind == EventKind::MlsGenesis {
+                clear = false;
+            }
+            if clear && event.kind == EventKind::SidecarAudienceConfirm {
+                let audience:arkret_models_collaboration::events_payloads::sidecar::SidecarAudienceConfirmPayload=
+                    serde_json::from_value(serde_json::to_value(&event.payload)?)?;
+                audience.validate()?;
+                anyhow::ensure!(
+                    event.actor_id.as_account_id() == Some(controller)
+                        && event.executed_by.is_none()
+                        && audience.genesis_event_ref.is_none()
+                        && audience.encryption_mode
+                            == arkret_sdk::SidecarEncryptionMode::PlaintextAllowed
+                        && audience.participant_authority.controller_account_id == *controller
+                        && audience.participant_authority.source_realm_id
+                            == sidecar.source_realm_id
+                        && audience.participant_authority.sidecar_id == *sidecar_id,
+                    "Private audience differs from its original"
+                );
+                if let Some((_, ref old)) = audience_cut
+                    && old.controller_join_event_ref
+                        != audience.participant_authority.controller_join_event_ref
+                {
+                    confirmed.clear();
+                }
+                confirmed.retain(|_, (agent, _)| {
+                    audience
+                        .participant_authority
+                        .desired_agents
+                        .contains(agent)
+                });
+                audience_cut = Some((event.event_id.clone(), audience.participant_authority));
+            }
+            if clear && event.kind == EventKind::SidecarEndpointConfirm {
+                let endpoint:arkret_models_collaboration::events_payloads::sidecar::SidecarEndpointConfirmPayload=serde_json::from_value(serde_json::to_value(&event.payload)?)?;
+                endpoint.validate()?;
+                let arkret_wire::EndpointId::AgentRuntime {
+                    verification_method,
+                } = endpoint.endpoint
+                else {
+                    anyhow::bail!("Private runtime endpoint missing")
+                };
+                if let Some(agent) = audience_cut
+                    .as_ref()
+                    .filter(|(id, _)| id == &endpoint.audience_event_ref)
+                    .and_then(|(_, cut)| {
+                        cut.desired_agents.iter().find(|a| {
+                            event.actor_id.as_account_id() == Some(&a.agent_account_id)
+                                && a.admission_generation == endpoint.admission_generation
+                        })
+                    })
+                    && event.executed_by.is_none()
+                    && event
+                        .producer_proof
+                        .as_ref()
+                        .is_some_and(|p| p.verification_method == verification_method)
+                {
+                    confirmed
+                        .entry(agent.agent_account_id.principal_id.clone())
+                        .or_insert_with(|| (agent.clone(), BTreeSet::new()))
+                        .1
+                        .insert(verification_method);
+                }
+            }
             if event.kind == EventKind::SidecarContextAttach {
                 let payload: arkret_sdk::SidecarContextAttachPayload =
                     serde_json::from_value(serde_json::to_value(&event.payload)?)?;
@@ -343,17 +423,24 @@ pub(crate) fn rebuild_with_closes(
                 )?);
             }
             if event.kind == EventKind::MessageCreate {
-                let Some(encrypted) = event.payload.get("encrypted_metadata") else {
-                    continue;
-                };
-                let envelope: EncryptedEnvelope = serde_json::from_value(encrypted.clone())?;
-                let metadata: MessageMetadata = serde_json::from_slice(&decrypt(
-                    store,
-                    controller,
-                    event,
-                    &envelope,
-                    &mut validation,
-                )?)?;
+                let envelope = event
+                    .payload
+                    .get("encrypted_metadata")
+                    .cloned()
+                    .map(serde_json::from_value::<EncryptedEnvelope>)
+                    .transpose()?;
+                let metadata: MessageMetadata =
+                    match (&envelope, event.payload.get("metadata"), clear) {
+                        (Some(envelope), None, false) => serde_json::from_slice(&decrypt(
+                            store,
+                            controller,
+                            event,
+                            envelope,
+                            &mut validation,
+                        )?)?,
+                        (None, Some(metadata), true) => serde_json::from_value(metadata.clone())?,
+                        _ => continue,
+                    };
                 let Some(binding) = crate::sidecar::sidecar_exchange_binding(&metadata) else {
                     continue;
                 };
@@ -393,14 +480,22 @@ pub(crate) fn rebuild_with_closes(
                         else {
                             continue;
                         };
-                        if !eligible_agents(
-                            store,
-                            controller,
-                            event,
-                            &envelope,
-                            &context.addressed_agent_ids,
-                            &mut validation,
-                        )? {
+                        let eligible = if let Some(envelope) = &envelope {
+                            eligible_agents(
+                                store,
+                                controller,
+                                event,
+                                envelope,
+                                &context.addressed_agent_ids,
+                                &mut validation,
+                            )?
+                        } else {
+                            context
+                                .addressed_agent_ids
+                                .iter()
+                                .all(|id| confirmed.contains_key(id))
+                        };
+                        if !eligible {
                             continue;
                         }
                         anyhow::ensure!(
@@ -445,6 +540,30 @@ pub(crate) fn rebuild_with_closes(
                         let Some(exchange) = exchanges.get_mut(&binding.exchange_id) else {
                             continue;
                         };
+                        if clear
+                            && !event
+                                .actor_id
+                                .as_account_id()
+                                .and_then(|actor| {
+                                    confirmed.get(&actor.principal_id).map(|(a, method)| {
+                                        &a.agent_account_id == actor
+                                            && event.producer_proof.as_ref().is_some_and(|proof| {
+                                                method.contains(&proof.verification_method)
+                                            })
+                                    })
+                                })
+                                .unwrap_or(false)
+                        {
+                            continue;
+                        }
+                        if clear {
+                            anyhow::ensure!(
+                                crate::identity::agent_signer_evidence::verify_cached_event(
+                                    &serde_json::to_value(event)?,store,None
+                                ) == crate::identity::agent_signer_evidence::CachedAgentEventVerdict::Verified,
+                                "Private reply awaits authenticated historical Agent signer evidence"
+                            );
+                        }
                         accept_response(exchange, event, &binding)?;
                     }
                 }
@@ -457,33 +576,39 @@ pub(crate) fn rebuild_with_closes(
                         && event.applet_id.is_none(),
                     "Sidecar control differs from its owner"
                 );
-                let control: SidecarExchangeControl = serde_json::from_slice(&decrypt(
-                    store,
-                    controller,
-                    event,
-                    payload
-                        .encrypted_payload
-                        .as_ref()
-                        .ok_or_else(|| anyhow::anyhow!("MLS control requires encrypted payload"))?,
-                    &mut validation,
-                )?)?;
+                payload.validate()?;
+                let control: SidecarExchangeControl = match (
+                    &payload.encrypted_payload,
+                    &payload.plaintext_control,
+                    clear,
+                ) {
+                    (None, Some(control), true) => control.clone(),
+                    (Some(envelope), None, false) => serde_json::from_slice(&decrypt(
+                        store,
+                        controller,
+                        event,
+                        envelope,
+                        &mut validation,
+                    )?)?,
+                    _ => anyhow::bail!("Private control differs from its original protection"),
+                };
                 control.validate_shape()?;
                 if let Some(coordinator) = &control.coordinator_agent_id {
-                    anyhow::ensure!(
+                    let authorized = if let Some(envelope) = &payload.encrypted_payload {
                         eligible_agents(
                             store,
                             controller,
                             event,
-                            payload
-                                .encrypted_payload
-                                .as_ref()
-                                .ok_or_else(|| anyhow::anyhow!(
-                                    "MLS control requires encrypted payload"
-                                ))?,
+                            envelope,
                             std::slice::from_ref(coordinator),
                             &mut validation,
-                        )?,
-                        "Sidecar reassignment names no eligible Agent at its accepted MLS cut"
+                        )?
+                    } else {
+                        confirmed.contains_key(coordinator)
+                    };
+                    anyhow::ensure!(
+                        authorized,
+                        "Private reassignment needs an admitted endpoint"
                     );
                 }
                 let exchange = exchanges.get_mut(&control.exchange_id).ok_or_else(|| {

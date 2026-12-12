@@ -214,7 +214,7 @@ pub(crate) fn verify_cached_event(
 /// Agent's current inventory or lifecycle. It never grants current authority.
 pub(crate) fn verified_historical_agent_author(
     event_id: &arkret_sdk::EventId,
-    realm_id: &str,
+    scope_key: &str,
     actor: &arkret_sdk::ActorId,
     store: &LocalStateStore,
 ) -> bool {
@@ -223,7 +223,10 @@ pub(crate) fn verified_historical_agent_author(
         .into_iter()
         .any(|candidate| {
             let event = &candidate.accepted_event;
-            event.realm_id().is_some_and(|id| id.as_str() == realm_id)
+            event
+                .scope_ref
+                .effective_scope_key()
+                .is_ok_and(|key| key == scope_key)
                 && &event.actor_id == actor
                 && event.actual_signer() == actor
                 && serde_json::to_value(event).is_ok_and(|envelope| {

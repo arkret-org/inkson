@@ -681,6 +681,9 @@ async fn mixed_strand_header_uses_shared_call_route_and_private_surface_has_no_c
             current_controller_device_ready: false,
         }),
         native_mls_ready: false,
+        plaintext_ready: false,
+        reviewed_audience: None,
+        effective_endpoints: vec![],
         migrated_draft: String::new(),
         opened_at: chrono::Utc::now(),
     };

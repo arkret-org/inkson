@@ -123,11 +123,13 @@ pub(crate) async fn require_public_targets(
 }
 
 /// This is invoked only by the explicit per-Sidecar recipient action.
-pub(crate) async fn enable_private_replies(
+pub(crate) async fn save_private_access(
     http: &arkret_sdk::http_client::Client,
     selection: &crate::sidecar::PersonalSidecarEnrollment,
+    state_store: crate::runtime::input::StateStoreHandle,
 ) -> anyhow::Result<()> {
     let fence = crate::transport::auth::AuthoringSessionFence::capture()?;
+    let request_epoch = crate::identity::device_directory::session_cache_epoch();
     let actor = arkret_sdk::ActorId::account(selection.owner.clone());
     let scope = arkret_sdk::ScopeRef::Sidecar {
         sidecar_id: selection.sidecar.clone(),
@@ -136,7 +138,8 @@ pub(crate) async fn enable_private_replies(
     view.validate()?;
     fence.check()?;
     anyhow::ensure!(
-        view.sidecar.controller_account_id == selection.owner
+        view.sidecar.state == arkret_sdk::SidecarState::Active
+            && view.sidecar.controller_account_id == selection.owner
             && view.sidecar.id == selection.sidecar
             && view.sidecar.source_realm_id.as_str() == selection.project
             && view.participant_authority == selection.audience.participant_authority
@@ -146,25 +149,62 @@ pub(crate) async fn enable_private_replies(
         "Private recipients or protection changed. Review the current list."
     );
     let submitter = crate::app::runtime_adapter::event_submitter(http.clone())
-        .with_authority(selection.owner.clone());
-    let operation = crate::operation::TypedOperationBuilder::new_for_actor::<
-        arkret_sdk::event_spec::SidecarAudienceConfirm,
-    >(scope.clone(), actor.clone(), selection.audience.clone())
-    .build_sdk_event("inkson")?;
-    anyhow::ensure!(
-        submitter.submit_sdk_event(&operation).await?.is_committed(),
-        "Private audience was not accepted"
-    );
-    for grant in &selection.permissions {
+        .with_authority(selection.owner.clone())
+        .with_state_store(state_store.clone());
+    if selection.needs_confirmation {
+        let operation = crate::operation::TypedOperationBuilder::new_for_actor::<
+            arkret_sdk::event_spec::SidecarAudienceConfirm,
+        >(scope.clone(), actor.clone(), selection.audience.clone())
+        .build_sdk_event("inkson")?;
+        anyhow::ensure!(
+            submitter.submit_sdk_event(&operation).await?.is_committed(),
+            "Private audience was not accepted"
+        );
+    }
+    for (grant, prior) in selection.permissions.iter().zip(&selection.original) {
+        if grant == prior {
+            continue;
+        }
+        grant.validate()?;
+        let latest = http.sidecar_get(&selection.sidecar).await?;
+        latest.validate()?;
         fence.check()?;
+        anyhow::ensure!(
+            latest.sidecar.id == view.sidecar.id
+                && latest.sidecar.state == view.sidecar.state
+                && latest.sidecar.encryption_mode == view.sidecar.encryption_mode
+                && latest.participant_authority == view.participant_authority
+                && latest.mls_context.as_ref().map(|c| &c.genesis_event_ref)
+                    == selection.audience.genesis_event_ref.as_ref()
+                && latest.participant_authority.controller_join_event_ref
+                    == grant.controller_join_event_id
+                && latest
+                    .participant_authority
+                    .desired_agents
+                    .iter()
+                    .any(|a| a.agent_account_id == grant.agent_account_id
+                        && a.agent_join_event_ref == grant.agent_join_event_id
+                        && a.admission_generation == grant.admission_generation),
+            "Private membership changed. Review permissions again."
+        );
         let operation = crate::operation::TypedOperationBuilder::new_for_actor::<
             arkret_sdk::event_spec::SidecarPermissionSet,
         >(scope.clone(), actor.clone(), grant.clone())
         .build_sdk_event("inkson")?;
         anyhow::ensure!(
             submitter.submit_sdk_event(&operation).await?.is_committed(),
-            "Private reply permission changed"
+            "Private permission changed"
         );
     }
+    crate::realm_events_engine::refresh_sidecar_history(
+        http,
+        &selection.owner,
+        request_epoch,
+        &selection.sidecar,
+        state_store,
+        || fence.check().is_ok(),
+    )
+    .await?;
+    fence.check()?;
     Ok(())
 }

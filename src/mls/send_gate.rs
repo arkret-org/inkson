@@ -542,6 +542,14 @@ impl ApplicationBody {
                     None
                 })
             }
+            arkret_sdk::EventKind::SidecarExchangeControl => {
+                let payload = event.typed_payload::<event_spec::SidecarExchangeControl>()?;
+                payload.validate()?;
+                Ok(Some(match payload.encrypted_payload {
+                    Some(envelope) => Self::Encrypted(vec![envelope]),
+                    None => Self::Plaintext,
+                }))
+            }
             arkret_sdk::EventKind::MessageCreate => {
                 let payload = event.typed_payload::<event_spec::MessageCreate>()?;
                 payload.to_value()?;

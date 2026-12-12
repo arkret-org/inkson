@@ -305,7 +305,7 @@ fn row_surface(
                         head_app.state_store.read(|store| {
                         crate::identity::agent_signer_evidence::verified_historical_agent_author(
                             &event,
-                            &message.realm_id,
+                            message.local_scope.as_ref().and_then(|scope|scope.effective_scope_key().ok()).unwrap_or(&message.realm_id),
                             actor,
                             store,
                         )

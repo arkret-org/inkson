@@ -2879,13 +2879,43 @@ pub fn english_translations() -> TranslationDict {
 
     dict.set("chat.direct_structure.reply_hint", "Reply preference applies only to the selected Chat. Other permissions and encryption readiness are checked separately.");
     dict.set(
-        "chat.sidecar.enable_private_reply",
-        "Allow {agents} to join this private Sidecar and reply. All agents are {audience}. MLS required.",
+        "chat.sidecar.readers",
+        "Agents with access include {readers}. Mentions select who should respond.",
     );
     dict.set(
-        "chat.sidecar.enable_private_reply_plaintext",
-        "Allow {agents} to join this private Sidecar and reply. All agents are {audience}. Plaintext allowed.",
+        "chat.sidecar.no_readers",
+        "No Agent endpoint currently has confirmed access.",
     );
+    dict.set(
+        "chat.sidecar.pending_readers",
+        "Awaiting an admitted endpoint for {readers}.",
+    );
+    dict.set("chat.sidecar.access", "Review private access");
+    dict.set(
+        "chat.sidecar.upgrade",
+        "Permanently enable end-to-end encryption",
+    );
+    dict.set(
+        "chat.sidecar.choose_plaintext",
+        "Allow my Station to read this private conversation",
+    );
+    dict.set(
+        "chat.sidecar.undo_plaintext",
+        "Station-readable selected · Switch to end-to-end encryption",
+    );
+    dict.set("chat.sidecar.reply", "Reply");
+    dict.set("chat.sidecar.call", "Start calls");
+    dict.set("chat.sidecar.audio", "Audio");
+    dict.set("chat.sidecar.video", "Video");
+    dict.set("chat.sidecar.screen", "Screen sharing");
+    dict.set("chat.sidecar.recording", "Recording");
+    dict.set("chat.sidecar.transcript", "Transcription");
+    dict.set("chat.sidecar.cancel", "Cancel");
+    dict.set(
+        "chat.sidecar.enable_private_reply",
+        "Confirm encrypted recipients {audience} and save permissions for {agents}",
+    );
+    dict.set("chat.sidecar.enable_private_reply_plaintext","My Station can read this conversation. Confirm recipients {audience} and save permissions for {agents}");
     dict.set(
         "chat.direct_structure.allow_agent_reply",
         "Allow Agent replies in this Chat",
@@ -5294,6 +5324,14 @@ fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("call.recording_pending", "Recording requested");
     dict.set("call.recording_active", "Recording");
     dict.set("call.transcription_pending", "Transcription requested");
+    dict.set("call.history_title", "Recordings and transcripts");
+    dict.set("call.history_play", "Play recording");
+    dict.set("call.history_transcript", "Read transcript");
+    dict.set("call.history_empty", "No ready recordings or transcripts");
+    dict.set(
+        "call.history_unavailable",
+        "Unable to open this history. Check your connection and restored keys.",
+    );
     dict.set("call.transcription_active", "Transcribing");
     dict.set("call.moderation", "Call moderation");
     dict.set("call.choose_target", "Choose a call target");

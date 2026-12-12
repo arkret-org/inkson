@@ -71,6 +71,18 @@ pub(crate) async fn publish_genesis(
     Ok(())
 }
 
+pub(crate) async fn activate_private_group(
+    api: &crate::transport::TransportClient,
+    state: &StateStoreHandle,
+    authority: &arkret_sdk::AccountId,
+    device: &arkret_sdk::DeviceId,
+    view: &arkret_sdk::SidecarView,
+) -> anyhow::Result<arkret_sdk::SidecarView> {
+    let fence = crate::transport::auth::AuthoringSessionFence::capture()?;
+    let guard: ReconciliationGuard = std::rc::Rc::new(move || fence.check());
+    ensure_sidecar_mls_genesis(api, state, authority, device, view, &guard).await
+}
+
 async fn ensure_sidecar_mls_genesis(
     api: &crate::transport::TransportClient,
     state: &StateStoreHandle,

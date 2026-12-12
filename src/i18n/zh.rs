@@ -2568,12 +2568,42 @@ pub fn chinese_translations() -> TranslationDict {
         "回复偏好仅适用于所选聊天。其他权限和加密就绪状态会单独检查。",
     );
     dict.set(
+        "chat.sidecar.readers",
+        "当前可读的 Agent 包括 {readers}。提及只选择回复对象。",
+    );
+    dict.set(
+        "chat.sidecar.no_readers",
+        "当前没有已确认可读的 Agent 端点。",
+    );
+    dict.set(
+        "chat.sidecar.pending_readers",
+        "等待读取端点就绪的 Agent 包括 {readers}。",
+    );
+    dict.set("chat.sidecar.access", "查看私聊权限");
+    dict.set("chat.sidecar.upgrade", "永久启用端到端加密");
+    dict.set(
+        "chat.sidecar.choose_plaintext",
+        "允许我的站点读取此私聊内容",
+    );
+    dict.set(
+        "chat.sidecar.undo_plaintext",
+        "已选站点可读，改用端到端加密",
+    );
+    dict.set("chat.sidecar.reply", "回复");
+    dict.set("chat.sidecar.call", "发起通话");
+    dict.set("chat.sidecar.audio", "音频");
+    dict.set("chat.sidecar.video", "视频");
+    dict.set("chat.sidecar.screen", "屏幕共享");
+    dict.set("chat.sidecar.recording", "录音");
+    dict.set("chat.sidecar.transcript", "转写");
+    dict.set("chat.sidecar.cancel", "取消");
+    dict.set(
         "chat.sidecar.enable_private_reply",
-        "允许 {agents} 加入此私聊并回复。全部 Agent 为 {audience}。要求 MLS 加密。",
+        "确认加密私聊名单 {audience}，保存 {agents} 的权限",
     );
     dict.set(
         "chat.sidecar.enable_private_reply_plaintext",
-        "允许 {agents} 加入此私聊并回复。全部 Agent 为 {audience}。允许明文。",
+        "我的站点可以读取此私聊。确认名单 {audience}，保存 {agents} 的权限",
     );
     dict.set(
         "chat.direct_structure.allow_agent_reply",
@@ -4493,6 +4523,14 @@ fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("call.recording_pending", "等待录制确认");
     dict.set("call.recording_active", "录制中");
     dict.set("call.transcription_pending", "等待转写确认");
+    dict.set("call.history_title", "录音与转写记录");
+    dict.set("call.history_play", "播放录音");
+    dict.set("call.history_transcript", "查看转写");
+    dict.set("call.history_empty", "暂无可用的录音或转写");
+    dict.set(
+        "call.history_unavailable",
+        "暂时无法读取记录，请检查网络和恢复密钥。",
+    );
     dict.set("call.transcription_active", "转写中");
     dict.set("call.moderation", "通话管理");
     dict.set("call.choose_target", "选择通话对象");
