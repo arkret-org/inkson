@@ -118,6 +118,43 @@ pub(crate) fn is_own_station_session_changed(error: &anyhow::Error) -> bool {
     })
 }
 
+/// Read the accepted membership original selected by a bound project snapshot.
+pub(crate) async fn join_original(
+    submitter: &crate::event_submit::EventSubmitter,
+    realm: &arkret_sdk::RealmId,
+    member: &arkret_sdk::ActorId,
+    snapshot: &arkret_sdk::RealmStateSnapshot,
+) -> anyhow::Result<arkret_sdk::Event> {
+    let revision = snapshot
+        .active_realm_member_revision(member)
+        .ok_or_else(|| anyhow::anyhow!("No verified current joined membership"))?;
+    let stream = arkret_sdk::StreamRef::Realm {
+        realm_id: realm.clone(),
+    };
+    let page = submitter
+        .scan_stream(&stream, revision.stream_position.checked_sub(1), 1)
+        .await?;
+    let row = page
+        .0
+        .committed_events
+        .first()
+        .ok_or_else(|| anyhow::anyhow!("Accepted membership original is unavailable"))?;
+    anyhow::ensure!(
+        row.commit().commit_id == revision.commit_id
+            && row.commit().stream_position == revision.stream_position
+            && row.commit().stream_ref == stream,
+        "Membership original differs from current revision"
+    );
+    let event = row
+        .reducer_input()
+        .ok_or_else(|| anyhow::anyhow!("Membership original is withheld"))?;
+    anyhow::ensure!(
+        event.realm_id().as_ref() == Some(realm),
+        "Membership original belongs to another Realm"
+    );
+    Ok(event.clone())
+}
+
 /// Scan one independent commit stream from an authenticated HTTP client.
 ///
 /// [`EventSubmitter::scan_stream`] is the ordinary entry point; this free form

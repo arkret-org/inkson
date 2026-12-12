@@ -2,6 +2,7 @@
 //! audience and edit buffer are scoped to one owner, project and source.
 use arkret_models_collaboration::events_payloads::sidecar::SidecarPermissionSetPayload;
 
+pub(super) mod restrictions;
 use super::super::native::button;
 use super::*;
 use crate::presentation::widgets::{empty, line, plain, reactive_distinct};
@@ -120,8 +121,13 @@ fn review(
                 .iter()
                 .map(|agent| agent.agent_account_id.clone())
                 .collect();
-            app.state_store
-                .read(|s| PersonalSidecarEnrollment::review(&view, agents, strand.clone(), s))
+            let mut buffer = app
+                .state_store
+                .read(|s| PersonalSidecarEnrollment::review(&view, agents, strand.clone(), s))?;
+            buffer.restrictions = restrictions::observations(&http, &view)
+                .await
+                .unwrap_or_default();
+            Ok::<_, anyhow::Error>(buffer)
         }
         .await;
         if fence.check().is_err()
@@ -264,6 +270,18 @@ pub(super) fn controls(
     )
 }
 
+pub(super) fn restriction_label(reason: crate::sidecar::PrivateRestriction) -> &'static str {
+    use crate::sidecar::PrivateRestriction as R;
+    match reason {
+        R::Paused => "chat.sidecar.agent_paused",
+        R::Deactivated => "chat.sidecar.agent_deactivated",
+        R::RuntimeKeyMissing => "chat.sidecar.agent_key",
+        R::ReadRestricted => "chat.sidecar.agent_read",
+        R::DeliveryRestricted => "chat.sidecar.agent_delivery",
+        R::Unverified => "chat.sidecar.reason_unverified",
+    }
+}
+
 pub(super) fn editor(
     scope: &Scope,
     app: Rc<crate::presentation::InksonContext>,
@@ -276,6 +294,14 @@ pub(super) fn editor(
         &pending.effective_endpoints,
         Some(&pending.audience.participant_authority),
     )];
+    for (agent, reason) in &pending.restrictions {
+        let key = restriction_label(*reason);
+        let subject = agent.to_string();
+        groups.push(crate::presentation::widgets::paragraph(
+            "sidecar-project-restriction",
+            app.translated_args(scope, key, move || vec![("agent", subject.clone())]),
+        ));
+    }
     for (index, grant) in pending.permissions.iter().enumerate() {
         let mut row = vec![plain(format!(
             "{} (#{})",

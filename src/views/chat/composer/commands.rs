@@ -751,8 +751,31 @@ pub(super) fn route_to_owned_sidecar(
                     store,
                 )
             });
+            let restrictions = if !matches!(&enrollment, Ok(None)) {
+                let rows = if let Ok(api) =
+                    crate::transport::auth::authed_api_ready(&base_url, api_token.clone()).await
+                    && let Ok(http) = api.sdk_http_client()
+                {
+                    super::access::restrictions::observations(&http, &sidecar.view)
+                        .await
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+                if session_fence.check().is_err()
+                    || controller.selected_channel.get_untracked() != strand_id
+                    || controller.draft.get_untracked().as_str() != draft_at_send
+                {
+                    sidecar_route_pending.revise(|value| *value = false);
+                    return;
+                }
+                rows
+            } else {
+                Vec::new()
+            };
             match enrollment {
-                Ok(Some(pending)) => {
+                Ok(Some(mut pending)) => {
+                    pending.restrictions = restrictions;
                     controller
                         .sidecar_enrollment
                         .revise(|value| *value = Some(pending));
@@ -760,8 +783,28 @@ pub(super) fn route_to_owned_sidecar(
                     return;
                 }
                 Err(error) => {
-                    status_msg
-                        .revise(|value| *value = format!("Private draft retained: {error:#}"));
+                    let reasons = restrictions
+                        .iter()
+                        .filter(|(id, _)| {
+                            addressed_agent_ids
+                                .iter()
+                                .any(|target| target == id.principal_id.as_str())
+                        })
+                        .map(|(id, reason)| {
+                            crate::i18n::tr_args(
+                                super::access::restriction_label(*reason),
+                                &[("agent", id.to_string())],
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    status_msg.revise(|value| {
+                        *value = if reasons.is_empty() {
+                            format!("Private draft retained: {error:#}")
+                        } else {
+                            reasons
+                        }
+                    });
                     sidecar_route_pending.revise(|value| *value = false);
                     return;
                 }

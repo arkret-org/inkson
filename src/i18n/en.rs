@@ -2890,6 +2890,24 @@ pub fn english_translations() -> TranslationDict {
         "chat.sidecar.pending_readers",
         "Awaiting an admitted endpoint for {readers}.",
     );
+    dict.set("chat.sidecar.agent_paused", "{agent} is paused.");
+    dict.set("chat.sidecar.agent_deactivated", "{agent} is deactivated.");
+    dict.set(
+        "chat.sidecar.agent_key",
+        "{agent} has no authorized runtime key.",
+    );
+    dict.set(
+        "chat.sidecar.agent_read",
+        "Project policy restricts reading by {agent}.",
+    );
+    dict.set(
+        "chat.sidecar.agent_delivery",
+        "Project policy restricts delivery to {agent}.",
+    );
+    dict.set(
+        "chat.sidecar.reason_unverified",
+        "The reason {agent} has no access is unverified.",
+    );
     dict.set("chat.sidecar.access", "Review private access");
     dict.set(
         "chat.sidecar.upgrade",

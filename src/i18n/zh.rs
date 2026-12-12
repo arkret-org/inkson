@@ -2579,6 +2579,18 @@ pub fn chinese_translations() -> TranslationDict {
         "chat.sidecar.pending_readers",
         "等待读取端点就绪的 Agent 包括 {readers}。",
     );
+    dict.set("chat.sidecar.agent_paused", "{agent} 已暂停。");
+    dict.set("chat.sidecar.agent_deactivated", "{agent} 已停用。");
+    dict.set("chat.sidecar.agent_key", "{agent} 尚无有效运行端密钥。");
+    dict.set("chat.sidecar.agent_read", "项目策略限制 {agent} 读取。");
+    dict.set(
+        "chat.sidecar.agent_delivery",
+        "项目策略限制向 {agent} 投递。",
+    );
+    dict.set(
+        "chat.sidecar.reason_unverified",
+        "{agent} 的访问受限原因尚未核实。",
+    );
     dict.set("chat.sidecar.access", "查看私聊权限");
     dict.set("chat.sidecar.upgrade", "永久启用端到端加密");
     dict.set(

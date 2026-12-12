@@ -4,11 +4,23 @@
 //! ensure action into the source Strand shell without inventing a wire type or
 //! persisting message plaintext outside the existing composer lifecycle.
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PrivateRestriction {
+    Paused,
+    Deactivated,
+    RuntimeKeyMissing,
+    ReadRestricted,
+    DeliveryRestricted,
+    Unverified,
+}
+
 /// A pending, explicitly confirmed recipient change on the owner's Station.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PersonalSidecarEnrollment {
     pub owner: arkret_sdk::AccountId,
     pub needs_confirmation: bool,
+    /// Display-only observations. These cannot add or remove readers.
+    pub restrictions: Vec<(arkret_sdk::AccountId, PrivateRestriction)>,
     pub effective_endpoints: Vec<arkret_models_collaboration::sidecar::SidecarEffectiveEndpoint>,
     pub original:
         Vec<arkret_models_collaboration::events_payloads::sidecar::SidecarPermissionSetPayload>,
@@ -206,6 +218,7 @@ impl PersonalSidecarEnrollment {
         }
         Ok(Self {
             needs_confirmation: !confirmed,
+            restrictions: Vec::new(),
             effective_endpoints: view.effective_endpoints.clone(),
             original: permissions.clone(),
             owner: view.sidecar.controller_account_id.clone(),
