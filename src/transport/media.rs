@@ -3,6 +3,8 @@ use arkret_sdk::{
     RecordingCaptureKind, ScopeRef,
 };
 
+pub(crate) mod call_scope;
+
 use crate::event_submit::EventSubmitter;
 use crate::models::{
     EventSubmissionProgress, MediaIceConfigurationRequestBody, MediaIceConfigurationResponseBody,
@@ -13,7 +15,7 @@ use crate::models::{
 pub(crate) struct CallCaptureSource {
     scope: ScopeRef,
     recorder: DidCoreId,
-    key_ref: Option<arkret_sdk::EncryptedAttachmentKeyRef>,
+    key_ref: arkret_sdk::EncryptedAttachmentKeyRef,
     digest: arkret_sdk::Hash,
 }
 
@@ -129,59 +131,59 @@ pub(crate) fn call_capture_source(
             .is_some_and(|focus| descriptor.foci.iter().any(|row| &row.focus_id == focus)),
         "Capture requires the committed focus in the current media descriptor"
     );
-    let mut sources = vec![state, focus, media];
-    let key_ref = if kind == RecordingCaptureKind::Recording {
-        anyhow::ensure!(
-            descriptor.recording_supported == Some(true),
-            "Current media service does not support recording"
-        );
-        let mls = current_entry(
-            entries,
-            &CurrentSelector::MlsGroup {
-                scope_ref: scope.clone(),
-            },
-        )?;
-        let CurrentState::Value {
-            source_stream_ref,
-            value,
-            ..
-        } = mls;
-        anyhow::ensure!(
-            source_stream_ref.scope_ref() == scope,
-            "Recording MLS current belongs to another stream"
-        );
-        let current: arkret_sdk::MlsGroupValue =
-            garth::current_ingest::closed_current_value(value, "mls_group")?;
-        anyhow::ensure!(
-            current.effective_scope == scope,
-            "Recording MLS value belongs to another effective scope"
-        );
-        anyhow::ensure!(
-            current.current_key_access_revision == current.covered_key_access_revision,
-            "Recording requires a winning MLS epoch that covers current key access"
-        );
-        anyhow::ensure!(
-            arkret_sdk::MLS_CIPHERSUITES
-                .iter()
-                .any(|suite| suite.status == "active"
-                    && suite.canonical_id == current.cipher_suite.as_str()),
-            "Recording MLS current names an unsupported ciphersuite"
-        );
-        anyhow::ensure!(
-            (current.epoch == 0)
-                == (current.current_mls_commit_event_ref == current.genesis_event_ref),
-            "Recording MLS current has inconsistent Genesis/epoch coordinates"
-        );
-        sources.push(mls);
-        Some(arkret_sdk::EncryptedAttachmentKeyRef {
-            algorithm: arkret_sdk::EncryptedAttachmentKeyAlgorithm::Mls,
-            group_state_ref: arkret_sdk::EncryptedAttachmentGroupStateRef::Event(
-                current.current_mls_commit_event_ref,
-            ),
-        })
-    } else {
-        None
+    let supported = match kind {
+        RecordingCaptureKind::Recording => descriptor.recording_supported,
+        RecordingCaptureKind::Transcript => descriptor.transcription_supported,
     };
+    anyhow::ensure!(
+        supported == Some(true),
+        "Current media service does not support this capture kind"
+    );
+    // Both Starts bind the same exact accepted winning MLS source. Each
+    // capture kind still uses its own capability, processing policy and axis.
+    let mls = current_entry(
+        entries,
+        &CurrentSelector::MlsGroup {
+            scope_ref: scope.clone(),
+        },
+    )?;
+    let CurrentState::Value {
+        source_stream_ref,
+        value,
+        ..
+    } = mls;
+    anyhow::ensure!(
+        source_stream_ref.scope_ref() == scope,
+        "Capture MLS current belongs to another stream"
+    );
+    let current: arkret_sdk::MlsGroupValue =
+        garth::current_ingest::closed_current_value(value, "mls_group")?;
+    anyhow::ensure!(
+        current.effective_scope == scope,
+        "Capture MLS value belongs to another effective scope"
+    );
+    anyhow::ensure!(
+        current.current_key_access_revision == current.covered_key_access_revision,
+        "Capture requires a winning MLS epoch that covers current key access"
+    );
+    anyhow::ensure!(
+        arkret_sdk::MLS_CIPHERSUITES
+            .iter()
+            .any(|suite| suite.status == "active"
+                && suite.canonical_id == current.cipher_suite.as_str()),
+        "Capture MLS current names an unsupported ciphersuite"
+    );
+    anyhow::ensure!(
+        (current.epoch == 0) == (current.current_mls_commit_event_ref == current.genesis_event_ref),
+        "Capture MLS current has inconsistent Genesis/epoch coordinates"
+    );
+    let key_ref = arkret_sdk::EncryptedAttachmentKeyRef {
+        algorithm: arkret_sdk::EncryptedAttachmentKeyAlgorithm::Mls,
+        group_state_ref: arkret_sdk::EncryptedAttachmentGroupStateRef::Event(
+            current.current_mls_commit_event_ref,
+        ),
+    };
+    let sources = [state, focus, media, mls];
     Ok(CallCaptureSource {
         scope,
         recorder: descriptor.service_id,
@@ -384,6 +386,16 @@ impl<'a> MediaEndpoints<'a> {
         &self,
         request: &arkret_sdk::CallMediaTokenExchangeRequestBody,
     ) -> anyhow::Result<arkret_sdk::CallMediaTokenExchangeResponseBody> {
+        let scope = ScopeRef::Realm {
+            realm_id: request.realm_id.clone(),
+        };
+        let own = super::own_station_results::client_for_http(self.transport.http()).await?;
+        let account = own.session()?.account_id().clone();
+        anyhow::ensure!(
+            request.actor_id.as_account_id() == Some(&account),
+            "Call media request belongs to another Account"
+        );
+        call_scope::require_call_origin(&own, &scope, &request.call_id, &account).await?;
         self.transport
             .http()
             .media_token_exchange(request)
@@ -449,6 +461,10 @@ async fn submit_call_capture_start(
             && actor_id.as_account_id() == Some(own.session()?.account_id()),
         "Capture author differs from the captured complete Account"
     );
+    let scope = ScopeRef::Realm {
+        realm_id: realm.clone(),
+    };
+    call_scope::require_call_origin(&own, &scope, &call, submitter.authority()?).await?;
     let before = own.snapshot_head(&realm).await?;
     garth::own_station_results::consume_bound_snapshot(&before, &realm)?;
     let snapshot = before.value()?;
@@ -478,7 +494,7 @@ async fn submit_call_capture_start(
         recording_id,
         &grant,
         &source.recorder,
-        source.key_ref.as_ref(),
+        Some(&source.key_ref),
         capture_kind,
         mode,
         true,
@@ -506,6 +522,10 @@ pub(crate) async fn submit_call_capture_stop(
             && actor.as_account_id() == Some(own.session()?.account_id()),
         "Capture Stop author differs from the captured complete Account"
     );
+    let declared_scope = ScopeRef::Realm {
+        realm_id: realm.clone(),
+    };
+    call_scope::require_call_origin(&own, &declared_scope, &call, submitter.authority()?).await?;
     let response = own.snapshot_head(&realm).await?;
     garth::own_station_results::consume_bound_snapshot(&response, &realm)?;
     let snapshot = response.value()?;

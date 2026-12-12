@@ -1694,8 +1694,8 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("chat.new_chat", "新建聊天");
     dict.set("chat.label.title", "标题");
     dict.set("chat.label.summary", "概述");
-    dict.set("chat.call.voice", "发起语音通话");
-    dict.set("chat.call.video", "发起视频通话");
+    dict.set("chat.call.voice", "发起 Realm 语音通话");
+    dict.set("chat.call.video", "发起 Realm 视频通话");
     // T7.2 watch-level quick switch
     dict.set("chat.watch_level.tooltip", "设置此会话在哪些情况下通知你。");
     dict.set("chat.watch_level.prefix", "通知");

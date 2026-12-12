@@ -15,13 +15,27 @@ fn direct_peer(context: &InksonContext, realm: &str, strand: &str) -> Option<Str
     (context.active_account.get()?.authority != *account).then(|| actor.to_string())
 }
 
+pub(super) fn shared_header_call_realm(props: &ChatPanelProps) -> Option<arkret_sdk::RealmId> {
+    // The shared Strand header retains its explicit route even when its
+    // timeline also shows authorized private Sidecar rows. The focused
+    // private surface (if mounted) does not acquire a Call action.
+    if props.embedded || props.sidecar_session.is_some() {
+        return None;
+    }
+    arkret_sdk::RealmId::new(props.selected_realm_id.clone()).ok()
+}
+
 pub(super) fn controls(
     scope: &Scope,
     context: Rc<InksonContext>,
     props: &ChatPanelProps,
     actions: &mut Vec<View>,
 ) -> View {
+    let Some(realm_id) = shared_header_call_realm(props) else {
+        return widgets::empty();
+    };
     let picker = scope.cage(None::<bool>);
+    let realm = realm_id.to_string();
     let direct = props.direct_mode;
     for (video, icon, key, class) in [
         (
@@ -38,13 +52,13 @@ pub(super) fn controls(
         ),
     ] {
         let context = context.clone();
-        let realm = props.selected_realm_id.clone();
+        let realm = realm.clone();
         let strand = props.initial_strand_id.clone();
         actions.push(icon_button(
             icon,
             context.translated(scope, key),
             class,
-            !realm.is_empty(),
+            true,
             move || {
                 if let Some(peer) = direct_peer(&context, &realm, &strand) {
                     context.start_chat_call(realm.clone(), vec![peer], video);
@@ -54,7 +68,6 @@ pub(super) fn controls(
             },
         ));
     }
-    let realm = props.selected_realm_id.clone();
     let strand = props.initial_strand_id.clone();
     widgets::reactive_distinct(picker, move |scope, video| {
         let Some(video) = video else {

@@ -174,6 +174,9 @@ pub fn decode_call_signal(signal: &AdmittedSignal) -> Option<DecodedCallSignal> 
     let arkret_sdk::SignalPlaintext::CallSignal(body) = &signal.payload else {
         return None;
     };
+    let arkret_sdk::ScopeRef::Realm { realm_id } = signal.scope_ref() else {
+        return None;
+    };
     let sender_endpoint = match signal.sender_endpoint() {
         arkret_sdk::SignalSequenceEndpoint::AccountDevice { device_id } => device_id.to_string(),
         arkret_sdk::SignalSequenceEndpoint::AgentKey { public_key_digest } => {
@@ -181,7 +184,7 @@ pub fn decode_call_signal(signal: &AdmittedSignal) -> Option<DecodedCallSignal> 
         }
     };
     Some(DecodedCallSignal {
-        realm_id: signal.scope_ref().realm_id().as_str().to_owned(),
+        realm_id: realm_id.as_str().to_owned(),
         call_id: body.call_id.as_str().to_owned(),
         sequence: body.sequence,
         sender_actor: signal.actor_id().to_string(),
@@ -532,6 +535,23 @@ mod tests {
             decoded.signal,
             arkret_sdk::CallSignalData::Invite(ref data) if data.media.video
         ));
+    }
+
+    #[test]
+    fn call_product_does_not_convert_sidecar_to_its_realm_id() {
+        let (mut envelope, plaintext) =
+            sealed_call_signal(42, PEER_ACTOR, PEER_DEVICE, 2, candidate());
+        // This fixture exercises only the product boundary. No envelope is
+        // signed, delivered or admitted as a Sidecar Signal by this test.
+        envelope.scope_ref = arkret_sdk::ScopeRef::Sidecar {
+            realm_id: arkret_sdk::RealmId::new(TEST_REALM).unwrap(),
+            sidecar_id: arkret_sdk::SidecarId::from_event_id(&arkret_sdk::EventId::from_digest(
+                arkret_sdk::DigestSuite::Sha256,
+                [41; 32],
+            )),
+        };
+        let admitted = admitted_signal(&envelope, plaintext).expect("typed product fixture");
+        assert!(decode_call_signal(&admitted).is_none());
     }
 
     /// Restates `decodes_canonical_ephemeral_container`: there is no

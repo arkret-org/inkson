@@ -168,8 +168,7 @@ pub(super) async fn relay_local_signals(
 ///
 /// Routing per `signal_kind` (`data` shapes mirror the sender side —
 /// `signal::SignalPayload::CallSignal` / `relay_local_signals`):
-///   * `answer`               — call-accept ack (`{accepted:true}`); the SDP answer itself rides
-///     `renegotiate{answer}`. A bare ack only nudges the FSM toward `Active`.
+///   * `answer`               — initial accepted media and its SDP answer.
 ///   * `renegotiate` w/ offer  — `transport.accept_offer(sdp)`, then relay the locally-produced
 ///     answer back to the peer.
 ///   * `renegotiate` w/ answer — `transport.accept_answer(sdp)`.

@@ -2001,8 +2001,12 @@ impl CurrentIndex {
     ) -> anyhow::Result<
         Option<arkret_models_collaboration::events_payloads::call::CallStateCurrentValue>,
     > {
-        let realm = scope.realm_id();
-        let expected_stream = arkret_sdk::CommitStreamRef::from_scope(scope, None)?;
+        let arkret_sdk::ScopeRef::Realm { realm_id: realm } = scope else {
+            anyhow::bail!("Call current requires an ordinary Realm scope");
+        };
+        let expected_stream = arkret_sdk::CommitStreamRef::Realm {
+            realm_id: realm.clone(),
+        };
         let _lease = self.acquire_lease().await?;
         anyhow::ensure!(
             !self.is_poisoned(),

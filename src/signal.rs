@@ -1191,7 +1191,8 @@ mod tests {
                 video_muted: false,
                 changed_by: arkret_sdk::MuteChangedBy::Moderator,
                 target_actor_id: Some(
-                    arkret_sdk::DidCoreId::new("ak:did_core:web:target.example").unwrap(),
+                    crate::mls_api_helpers::local_account_actor_id("did:web:target.example")
+                        .unwrap(),
                 ),
                 target_device_id: Some(
                     arkret_sdk::DeviceId::new("ak:device:01904100-0000-7000-8000-000000000099")

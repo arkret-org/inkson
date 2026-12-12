@@ -52,11 +52,8 @@ pub fn page(
     else {
         return crate::presentation::widgets::empty();
     };
-    let realm = if realm_id.is_empty() && peer.is_empty() {
-        context.selected_realm_id.get()
-    } else {
-        realm_id
-    };
+    // The visible shell may be showing a Sidecar's source project. A Call
+    // never inherits that ambient selection.
     let principal = context
         .principal_id
         .get()
@@ -67,7 +64,7 @@ pub fn page(
         scope,
         context,
         CallPanelProps {
-            selected_realm_id: realm,
+            selected_realm_id: realm_id,
             principal_id: principal,
             device_id: device,
             call_id,

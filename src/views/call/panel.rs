@@ -88,6 +88,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
     let active_call_id = scope.cage(call_id.clone());
     let call_seq = scope.cage(0_u64);
     let active_realm = scope.cage(selected_realm_id.clone());
+    let accepted_origin = scope.cage(None::<(String, String)>);
     let peer_input = scope.cage(peer.clone());
     let group_input = scope.cage(chat_peers.unwrap_or_default().join("\n"));
     let want_video_signal = scope.cage(want_video);
@@ -146,8 +147,31 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
         let revision = context.state_revision;
         scope.effect(move || {
             let id = active_call_id.get();
+            let realm = active_realm.get();
             if id.is_empty() {
                 return;
+            }
+            let target = (realm.clone(), id.clone());
+            if accepted_origin.get().as_ref() != Some(&target) {
+                // The signal product stores this invitation only after checking
+                // the full scope against the accepted CallCreate. A bare route
+                // or text field must not own, drain or clear hub state.
+                let invited = hub.invitation_contexts.with(|contexts| {
+                    contexts.get(&id).is_some_and(|(delivery, _)| {
+                        matches!(&delivery.invitation.scope_ref,
+                            arkret_sdk::ScopeRef::Realm { realm_id } if realm_id.as_str() == realm)
+                            && delivery.invitation.call_id.as_str() == id
+                            && active_account.get().is_some_and(|account| {
+                                account.authority == delivery.invitation.holder_account_id
+                                    && account.device_id == delivery.request.subject_device_id
+                            })
+                            && delivery.decision.expires_at > crate::clock::now_utc()
+                    })
+                });
+                if !invited || stage.get() != CallStage::IncomingRinging {
+                    return;
+                }
+                accepted_origin.revise(|record| *record = Some(target));
             }
             match stage.get() {
                 CallStage::IncomingRinging => {
@@ -183,7 +207,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
         scope.effect(move || {
             if stage.get() == CallStage::Ended {
                 let id = active_call_id.get();
-                if !id.trim().is_empty() {
+                if accepted_origin.get().as_ref() == Some(&(active_realm.get(), id.clone())) {
                     hub.forget_call(&id);
                 }
             }
@@ -206,6 +230,9 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
             use arkret_sdk::CallSignalData;
             let call = active_call_id.get();
             let realm = active_realm.get();
+            if accepted_origin.get().as_ref() != Some(&(realm.clone(), call.clone())) {
+                return;
+            }
             let _ = revision.get();
             let queued = hub.inbox.with(|inbox| inbox.get(&call).is_some_and(|q| !q.is_empty()));
             let mut waiting = pending.borrow_mut();
@@ -366,10 +393,28 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                 let fresh_call = call_create_operation.is_some();
                 let call = match call_create_operation {
                     Some(operation) => {
+                        let call_realm = realm_id.clone();
                         let accepted = with_event_submitter(
                             &base,
                             api_token.clone(),
-                            |submitter| async move { submitter.submit_sdk_event(&operation).await },
+                            |submitter| async move {
+                                let scope = crate::transport::media::call_scope::ordinary_scope(&call_realm)?;
+                                let own = crate::transport::own_station_results::client_for_http(submitter.http()).await?;
+                                crate::transport::media::call_scope::require_call_realm(&own, &scope).await?;
+                                anyhow::ensure!(own.session()?.account_id() == submitter.authority()?, "Call initiation account changed");
+                                let accepted = submitter.submit_sdk_event(&operation).await?;
+                                anyhow::ensure!(
+                                    accepted.is_committed() && accepted.commit.as_ref().is_some_and(|accepted_commit| {
+                                        accepted_commit.event_ref.as_str() == accepted.event_id
+                                            && accepted_commit.realm_id == *scope.realm_id()
+                                            && accepted_commit.stream_ref == arkret_sdk::CommitStreamRef::Realm {
+                                                realm_id: scope.realm_id().clone(),
+                                            }
+                                    }),
+                                    "Call creation has no accepted Commit in the addressed Realm stream"
+                                );
+                                Ok(accepted)
+                            },
                         )
                         .await;
                         match accepted {
@@ -403,6 +448,29 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                     }
                     None => existing_call,
                 };
+                let origin = async {
+                    let scope = crate::transport::media::call_scope::ordinary_scope(&realm_id)?;
+                    let id = arkret_sdk::CallId::new(call.clone())?;
+                    let http =
+                        crate::identity::session_refresh::provide_authenticated_sdk_client(&base)
+                            .await?;
+                    let own = crate::transport::own_station_results::client_for_http(&http).await?;
+                    crate::transport::media::call_scope::require_call_origin(
+                        &own,
+                        &scope,
+                        &id,
+                        &account.authority,
+                    )
+                    .await?;
+                    Ok::<_, anyhow::Error>(())
+                }
+                .await;
+                if let Err(error) = origin {
+                    last_error.revise(|value| *value = error.to_string());
+                    stage.revise(|value| *value = CallStage::Ended);
+                    return;
+                }
+                accepted_origin.revise(|record| *record = Some((realm_id.clone(), call.clone())));
                 let (
                     media_service_ids,
                     focus_id,

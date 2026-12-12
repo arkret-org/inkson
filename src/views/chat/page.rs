@@ -122,12 +122,7 @@ pub fn page(scope: &Scope, context: Rc<crate::presentation::InksonContext>, rout
             realm_id,
             strand_id,
         } => (realm_id, Some(strand_id), focus, true),
-        _ => (
-            context.selected_realm_id.get_untracked(),
-            None,
-            String::new(),
-            false,
-        ),
+        _ => return crate::presentation::widgets::empty(),
     };
     context
         .selected_realm_id

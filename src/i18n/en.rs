@@ -1789,8 +1789,8 @@ pub fn english_translations() -> TranslationDict {
     dict.set("chat.new_chat", "New Chat");
     dict.set("chat.label.title", "Title");
     dict.set("chat.label.summary", "Summary");
-    dict.set("chat.call.voice", "Start voice call");
-    dict.set("chat.call.video", "Start video call");
+    dict.set("chat.call.voice", "Start Realm voice call");
+    dict.set("chat.call.video", "Start Realm video call");
     // T7.2 watch level fast switcher.
     dict.set(
         "chat.watch_level.tooltip",

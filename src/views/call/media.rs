@@ -150,6 +150,11 @@ pub(super) async fn incoming_call_focus(
     let own = crate::transport::own_station_results::client_for_http(&http).await?;
     let realm = arkret_sdk::RealmId::new(realm.to_owned())?;
     let call = arkret_sdk::CallId::new(call.to_owned())?;
+    let scope = arkret_sdk::ScopeRef::Realm {
+        realm_id: realm.clone(),
+    };
+    let account = own.session()?.account_id().clone();
+    crate::transport::media::call_scope::require_call_origin(&own, &scope, &call, &account).await?;
     let response = own.snapshot_head(&realm).await?;
     garth::own_station_results::consume_bound_snapshot(&response, &realm)?;
     let view = crate::current_projection::RealmCurrentView::new(
@@ -931,8 +936,19 @@ pub(super) async fn submit_call_payload(
     .target_ref(call_id.as_str())
     .build_sdk_event("inkson")
     .map_err(|err| err.to_string())?;
+    let scope = crate::transport::media::call_scope::ordinary_scope(realm_id)
+        .map_err(|error| error.to_string())?;
     with_authed_api(base, api_token.to_owned(), move |api| async move {
-        let accepted = api.event_submitter()?.submit_sdk_event(&op).await?;
+        let submitter = api.event_submitter()?;
+        let own = crate::transport::own_station_results::client_for_http(submitter.http()).await?;
+        crate::transport::media::call_scope::require_call_origin(
+            &own,
+            &scope,
+            &call_id,
+            submitter.authority()?,
+        )
+        .await?;
+        let accepted = submitter.submit_sdk_event(&op).await?;
         accepted
             .commit
             .filter(|c| c.event_ref.as_str() == accepted.event_id)

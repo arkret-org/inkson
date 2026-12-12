@@ -634,3 +634,111 @@ async fn attachment_reader_mounts_on_image_visibility_or_explicit_long_text_dema
     assert!(nodes(&app, "mounted-reader").is_empty());
     assert_eq!(nodes(&app, "attachment-text-prefix").len(), 1);
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn mixed_strand_header_uses_shared_call_route_and_private_surface_has_no_call() {
+    use super::super::{call_entry, snapshot};
+    let _secure = isolated_secure_store();
+    let directory = tempfile::tempdir().unwrap();
+    let (app, executor) = host();
+    let context = fixture(app.scope(), directory.path());
+    let mut shared = props(app.scope().cage(false));
+    shared.embedded = false;
+    let event_id =
+        |byte| arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [byte; 32]);
+    let ambient = arkret_sdk::RealmId::from_event_id(&event_id(39));
+    context
+        .selected_realm_id
+        .revise(|realm| *realm = ambient.to_string());
+    let owner = context.active_account.get_untracked().unwrap().authority;
+    let sidecar = crate::sidecar::HostedSidecarState {
+        trace_id: "mixed-shared-header".into(),
+        controller_account_id: owner.clone(),
+        addressed_agent_ids: vec![],
+        addressed_agent_label: String::new(),
+        home_realm_id: arkret_sdk::RealmId::from_event_id(&event_id(37)),
+        source_realm_id: shared.selected_realm_id.clone(),
+        source_strand_id: shared.initial_strand_id.clone(),
+        sidecar_id: arkret_sdk::SidecarId::from_event_id(&event_id(38)),
+        access_readiness: arkret_sdk::AgentSidecarAccessReadiness::KeyMaterialPending,
+        pending_access_reconciliations: vec![],
+        mls_context: arkret_sdk::AgentSidecarMlsContext {
+            participant_authority_digest: arkret_sdk::Hash::new(format!(
+                "sha256:{}",
+                "1".repeat(64)
+            ))
+            .unwrap(),
+            mls_group_id: None,
+            epoch: None,
+            genesis_event_ref: None,
+            current_controller_device_ready: false,
+        },
+        native_mls_ready: false,
+        migrated_draft: String::new(),
+        opened_at: chrono::Utc::now(),
+    };
+    context
+        .hosted_sidecar
+        .revise(|hosted| *hosted = Some(sidecar.clone()));
+    assert!(
+        snapshot::active_sidecar(&context, &shared, &owner, &shared.initial_strand_id).is_some()
+    );
+    assert_ne!(shared.selected_realm_id, ambient.as_str());
+    assert_eq!(
+        call_entry::shared_header_call_realm(&shared)
+            .unwrap()
+            .as_str(),
+        shared.selected_realm_id,
+    );
+    let mut private = shared.clone();
+    private.sidecar_session = Some(sidecar);
+    assert!(call_entry::shared_header_call_realm(&private).is_none());
+
+    let peer = arkret_sdk::ActorId::account(
+        crate::test_support::AccountFixture::new("ak:did_core:web:bob.example")
+            .build()
+            .authority,
+    );
+    let route_realm = shared.selected_realm_id.clone();
+    context.state_store.write(|store| {
+        store.save_realm_tree_projection(
+            route_realm.clone(),
+            serde_json::json!({
+                "member_roster_entries": [{"actor_id": peer, "membership": "join"}],
+                "member_roster_entries_limited": false,
+            }),
+        );
+    });
+    let controls_context = context.clone();
+    app.mount(widget(move |scope| {
+        let context = &controls_context;
+        let mut shared_actions = Vec::new();
+        let picker = call_entry::controls(scope, context.clone(), &shared, &mut shared_actions);
+        let mut private_actions = Vec::new();
+        let private_picker =
+            call_entry::controls(scope, context.clone(), &private, &mut private_actions);
+        assert!(private_actions.is_empty());
+        shared_actions.extend([picker, private_picker]);
+        crate::presentation::widgets::line("mixed-call-header-fixture", shared_actions).build(scope)
+    }))
+    .unwrap();
+    pump(&app, &executor);
+    let voice = nodes(&app, "chat-call-voice-button");
+    assert_eq!(voice.len(), 1);
+    assert_eq!(nodes(&app, "chat-call-video-button").len(), 1);
+    app.dispatch(voice[0], Event::Activate).unwrap();
+    pump(&app, &executor);
+    let targets = nodes(&app, "call-target-choice");
+    assert_eq!(targets.len(), 1);
+    app.dispatch(targets[0], Event::CheckedChanged(true))
+        .unwrap();
+    pump(&app, &executor);
+    let start = nodes(&app, "chat-call-start");
+    assert_eq!(start.len(), 1);
+    app.dispatch(start[0], Event::Activate).unwrap();
+    assert!(matches!(
+        context.route.get_untracked(),
+        Route::Call { realm_id, peer: selected, .. }
+            if realm_id == route_realm && selected == peer.to_string()
+    ));
+}

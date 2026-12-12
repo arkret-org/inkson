@@ -4204,6 +4204,21 @@ impl EventSubmitter {
         if header.sender_actor_id.as_account_id() != Some(authority) {
             anyhow::bail!("Signal sender does not match the encryption authority");
         }
+        if let crate::signal::SignalPayload::CallSignal { call_id, .. } = payload {
+            let own = crate::runtime::boxed_future_from(|| {
+                crate::transport::own_station_results::client_for_http(&self.http)
+            })
+            .await?;
+            crate::runtime::boxed_future_from(|| {
+                crate::transport::media::call_scope::require_call_origin(
+                    &own,
+                    &header.scope_ref,
+                    call_id,
+                    authority,
+                )
+            })
+            .await?;
+        }
         // A Signal is sealed under the scope's accepted current group only;
         // the durable send gate decides, and the sealing material must name
         // exactly that current epoch and group-state reference.
@@ -4419,10 +4434,11 @@ impl EventSubmitter {
         payload: &crate::signal::SignalPayload,
         state_store: &crate::runtime::input::StateStoreHandle,
     ) -> anyhow::Result<()> {
+        let arkret_sdk::ScopeRef::Realm { realm_id } = &scope_ref else {
+            anyhow::bail!("Call invitations require an ordinary Realm scope");
+        };
         let holders = state_store
-            .read(|store| {
-                store.complete_joined_member_hint_for_realm(scope_ref.realm_id().as_str())
-            })?
+            .read(|store| store.complete_joined_member_hint_for_realm(realm_id.as_str()))?
             .ok_or_else(|| anyhow::anyhow!("complete holder membership is unavailable"))?;
         anyhow::ensure!(
             !recipients.is_empty()
@@ -4514,6 +4530,11 @@ impl EventSubmitter {
         payload: &crate::signal::SignalPayload,
         state_store: &crate::runtime::input::StateStoreHandle,
     ) -> anyhow::Result<arkret_wire::SignalEnvelope> {
+        if matches!(payload, crate::signal::SignalPayload::CallSignal { .. })
+            && !matches!(&scope_ref, arkret_sdk::ScopeRef::Realm { .. })
+        {
+            anyhow::bail!("Call signals require an ordinary Realm scope");
+        }
         let stream_head_ref = self.current_stream_head_for(&scope_ref).await?;
         let header = crate::signal::SignalHeader::new(
             scope_ref.clone(),
@@ -4544,7 +4565,6 @@ impl EventSubmitter {
             .await
             .map_err(anyhow::Error::from)
     }
-
 }
 
 /// What the replay fence decides about one queued Event.

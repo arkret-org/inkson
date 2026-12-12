@@ -23,7 +23,7 @@ use crate::operation::TypedOperationBuilder;
 /// Build a `ak.call.recording.start` event — durable opt-in recording marker.
 /// The spec REQUIRES this be written before any recording stream begins so
 /// participants have an auditable signal.
-/// Recording freezes the native current winner Q; transcript omits this field.
+/// Recording and transcript Starts freeze the exact native current winning MLS state.
 /// The builder validates shape; the Station independently admits the real cut.
 pub fn build_call_recording_start(
     scope: &arkret_sdk::ScopeRef,
@@ -126,14 +126,12 @@ mod tests {
             "ak:did_core:web:alice".parse().unwrap(),
             "ak:did_core:web:station.example".parse().unwrap(),
         ));
-        let key_ref = (kind == arkret_sdk::RecordingCaptureKind::Recording).then(|| {
-            arkret_sdk::EncryptedAttachmentKeyRef {
-                algorithm: arkret_sdk::EncryptedAttachmentKeyAlgorithm::Mls,
-                group_state_ref: arkret_sdk::EncryptedAttachmentGroupStateRef::Event(
-                    arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [72; 32]),
-                ),
-            }
-        });
+        let key_ref = arkret_sdk::EncryptedAttachmentKeyRef {
+            algorithm: arkret_sdk::EncryptedAttachmentKeyAlgorithm::Mls,
+            group_state_ref: arkret_sdk::EncryptedAttachmentGroupStateRef::Event(
+                arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [72; 32]),
+            ),
+        };
         build_call_recording_start(
             &arkret_sdk::ScopeRef::Realm { realm_id: realm },
             &actor,
@@ -146,7 +144,7 @@ mod tests {
                 [71; 32],
             )),
             &"ak:did_core:web:media.example".parse().unwrap(),
-            key_ref.as_ref(),
+            Some(&key_ref),
             kind,
             mode,
             true,
@@ -230,7 +228,10 @@ mod tests {
         assert_eq!(op.kind(), "ak.call.recording.start");
         assert_eq!(op.payload()["capture_kind"], "transcript");
         assert_eq!(op.payload()["mode"], "audio");
-        assert!(op.payload()["capture_metadata"].get("key_ref").is_none());
+        assert_eq!(
+            op.payload()["capture_metadata"]["key_ref"]["group_state_ref"],
+            arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [72; 32]).as_str()
+        );
         assert!(
             op.payload()["capture_metadata"]
                 .get("recording_start_event_id")

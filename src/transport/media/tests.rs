@@ -66,7 +66,7 @@ fn current() -> Vec<CurrentState> {
                     "token_endpoint": "https://media.example/token",
                     "connect_url": "wss://media.example/rtc"
                 }],
-                "recording_supported": true
+                "recording_supported": true, "transcription_supported": true
             }),
         ),
         entry(
@@ -176,7 +176,7 @@ fn start_uses_exact_actor_grant_media_and_signed_ingress() {
                 &CallRecordingId::new("segment-1").unwrap(),
                 &grant,
                 &source.recorder,
-                source.key_ref.as_ref(),
+                Some(&source.key_ref),
                 kind,
                 arkret_sdk::RecordingMode::AudioOnly,
                 false,
@@ -190,7 +190,7 @@ fn start_uses_exact_actor_grant_media_and_signed_ingress() {
             &CallRecordingId::new("segment-1").unwrap(),
             &grant,
             &source.recorder,
-            source.key_ref.as_ref(),
+            Some(&source.key_ref),
             kind,
             arkret_sdk::RecordingMode::AudioOnly,
             true,
@@ -209,25 +209,18 @@ fn start_uses_exact_actor_grant_media_and_signed_ingress() {
             "ak:did_core:web:media.example"
         );
         assert_eq!(event.payload["visible_notice"], true);
-        if kind == RecordingCaptureKind::Recording {
-            assert_eq!(
-                event.payload["capture_metadata"]["key_ref"],
-                serde_json::to_value(source.key_ref.as_ref().unwrap()).unwrap()
-            );
-            let mut changed = event.clone().into_event();
-            changed.payload.get_mut("capture_metadata").unwrap()["key_ref"]["group_state_ref"] =
-                json!(event_id(13));
-            assert!(
-                changed
-                    .verify_event_id_matches_content_with_digest_suite(
-                        arkret_sdk::DigestSuite::Sha256
-                    )
-                    .is_err()
-            );
-        } else {
-            assert!(source.key_ref.is_none());
-            assert!(event.payload["capture_metadata"].get("key_ref").is_none());
-        }
+        assert_eq!(
+            event.payload["capture_metadata"]["key_ref"],
+            serde_json::to_value(source.key_ref).unwrap()
+        );
+        let mut changed = event.clone().into_event();
+        changed.payload.get_mut("capture_metadata").unwrap()["key_ref"]["group_state_ref"] =
+            json!(event_id(13));
+        assert!(
+            changed
+                .verify_event_id_matches_content_with_digest_suite(arkret_sdk::DigestSuite::Sha256)
+                .is_err()
+        );
         let mut missing = event.clone().into_event();
         missing.authorization_ref = None;
         assert!(arkret_event_draft::validate_event_for_submit(&missing).is_err());
@@ -298,6 +291,11 @@ fn transcript_has_its_own_action_and_does_not_borrow_recording_support() {
     let actor = account_actor("ak:did_core:web:station.example");
     let source =
         call_capture_source(&realm(), &call(), &rows, RecordingCaptureKind::Transcript).unwrap();
+    let CurrentState::Value { value, .. } = &mut rows[2];
+    value["transcription_supported"] = json!(false);
+    assert!(
+        call_capture_source(&realm(), &call(), &rows, RecordingCaptureKind::Transcript).is_err()
+    );
     let recording = grant_snapshot(actor.clone(), arkret_sdk::CapabilityActionId::CallRecord);
     assert!(
         select_capture_grant(
@@ -311,7 +309,7 @@ fn transcript_has_its_own_action_and_does_not_borrow_recording_support() {
 }
 
 #[test]
-fn recording_q_requires_one_current_source_in_the_exact_call_scope() {
+fn capture_requires_one_current_mls_source_in_the_exact_call_scope() {
     let selected = call_capture_source(
         &realm(),
         &call(),
@@ -320,12 +318,7 @@ fn recording_q_requires_one_current_source_in_the_exact_call_scope() {
     )
     .unwrap();
     assert_eq!(
-        selected
-            .key_ref
-            .unwrap()
-            .group_state_ref
-            .event_id()
-            .unwrap(),
+        selected.key_ref.group_state_ref.event_id().unwrap(),
         event_id(12)
     );
     let mut missing = current();
@@ -333,15 +326,23 @@ fn recording_q_requires_one_current_source_in_the_exact_call_scope() {
     assert!(
         call_capture_source(&realm(), &call(), &missing, RecordingCaptureKind::Recording).is_err()
     );
-    // Transcript has no registered recording Q and does not borrow one.
     let transcript = call_capture_source(
         &realm(),
         &call(),
-        &missing,
+        &current(),
         RecordingCaptureKind::Transcript,
     )
     .unwrap();
-    assert!(transcript.key_ref.is_none());
+    assert_eq!(transcript.key_ref, selected.key_ref);
+    assert!(
+        call_capture_source(
+            &realm(),
+            &call(),
+            &missing,
+            RecordingCaptureKind::Transcript
+        )
+        .is_err()
+    );
     let mut duplicate = current();
     duplicate.push(duplicate[3].clone());
     assert!(
@@ -376,11 +377,15 @@ fn recording_q_requires_one_current_source_in_the_exact_call_scope() {
             4 => value["epoch"] = json!("0"),
             _ => unreachable!(),
         }
-        assert!(
-            call_capture_source(&realm(), &call(), &wrong, RecordingCaptureKind::Recording)
-                .is_err(),
-            "axis {axis}"
-        );
+        for kind in [
+            RecordingCaptureKind::Recording,
+            RecordingCaptureKind::Transcript,
+        ] {
+            assert!(
+                call_capture_source(&realm(), &call(), &wrong, kind).is_err(),
+                "axis {axis}, kind {kind:?}"
+            );
+        }
     }
 }
 
@@ -431,13 +436,15 @@ fn recording_current_winner_and_revision_are_fenced_between_real_snapshot_reads(
     )
     .unwrap();
     let mut after = current();
-    after.remove(3);
-    before_transcript
-        .require_unchanged(
-            &call_capture_source(&realm(), &call(), &after, RecordingCaptureKind::Transcript)
-                .unwrap(),
-        )
-        .unwrap();
+    let CurrentState::Value { value, .. } = &mut after[3];
+    value["current_mls_commit_event_ref"] = json!(event_id(13));
+    let next_transcript =
+        call_capture_source(&realm(), &call(), &after, RecordingCaptureKind::Transcript).unwrap();
+    assert!(
+        before_transcript
+            .require_unchanged(&next_transcript)
+            .is_err()
+    );
 }
 
 #[test]
