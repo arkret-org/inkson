@@ -307,35 +307,39 @@ test("rendered mention chips keep their controls separate on desktop and narrow 
   await expect(chips).toHaveCount(2);
   const self = chips.filter({ has: page.locator(".mention-chip-label").filter({ hasText: /^@me$/ }) });
   const removeSelf = self.getByRole("button");
-  const label = self.locator(".mention-chip-label");
-  const subtitle = self.locator(".mention-chip-subtitle");
-  const chipRow = composer.locator(".mention-chip-row");
+  await expect(self.locator(".mention-chip-subtitle")).toBeVisible();
 
   for (const width of [900, 360]) {
     await page.setViewportSize({ width, height: 780 });
-    await expect(chipRow).toBeVisible();
-    await expect(subtitle).toBeVisible();
-    const [bounds, labelBox, subtitleBox, removeBox] = await Promise.all(
-      [chipRow, label, subtitle, removeSelf].map((element) => element.boundingBox()),
-    );
-    expect(bounds).not.toBeNull();
-    expect(labelBox).not.toBeNull();
-    expect(subtitleBox).not.toBeNull();
-    expect(removeBox).not.toBeNull();
-    expect(subtitleBox!.x - labelBox!.x - labelBox!.width).toBeGreaterThanOrEqual(5);
-    expect(removeBox!.x - subtitleBox!.x - subtitleBox!.width).toBeGreaterThanOrEqual(5);
-    expect(removeBox!.width).toBe(24);
-    expect(removeBox!.height).toBe(24);
-    // Resize can animate the sidebar. Compare the row and every chip in the
-    // same layout frame rather than mixing coordinates from successive frames.
-    await expect.poll(() => chipRow.evaluate((row, viewportWidth) => {
-      const bounds = row.getBoundingClientRect();
-      const overflows = Array.from(row.querySelectorAll(".mention-chip"), (chip) => {
-        const box = chip.getBoundingClientRect();
-        return Math.max(bounds.left - box.left, box.right - bounds.right, box.right - viewportWidth);
-      });
-      return overflows.length === 2 ? Math.max(...overflows) : Infinity;
-    }, width)).toBeLessThanOrEqual(1);
+    // The sidebar can animate on resize. Sample every boundary in the same
+    // frame and require containment by the real composer, not only the row.
+    await expect.poll(() => composer.evaluate((root) => {
+      const row = root.querySelector(".mention-chip-row");
+      if (!row) return false;
+      const chips = Array.from(row.querySelectorAll(".mention-chip"));
+      const self = chips.find((chip) => chip.querySelector(".mention-chip-label")?.textContent?.trim() === "@me");
+      const label = self?.querySelector(".mention-chip-label");
+      const subtitle = self?.querySelector(".mention-chip-subtitle");
+      const remove = self?.querySelector(".mention-chip-remove");
+      if (chips.length !== 2 || !label || !subtitle || !remove) return false;
+      const outer = root.getBoundingClientRect();
+      const inner = row.getBoundingClientRect();
+      const tag = label.getBoundingClientRect();
+      const hint = subtitle.getBoundingClientRect();
+      const button = remove.getBoundingClientRect();
+      const epsilon = 1;
+      const contained = (box: DOMRect, bounds: DOMRect) =>
+        box.width > 0 && box.height > 0 &&
+        box.left >= bounds.left - epsilon && box.right <= bounds.right + epsilon &&
+        box.top >= bounds.top - epsilon && box.bottom <= bounds.bottom + epsilon;
+      return contained(inner, outer) &&
+        outer.left >= -epsilon && outer.right <= window.innerWidth + epsilon &&
+        chips.every((chip) => contained(chip.getBoundingClientRect(), inner) &&
+          contained(chip.getBoundingClientRect(), outer)) &&
+        tag.width > 0 && hint.width > 0 &&
+        hint.left - tag.right >= 5 && button.left - hint.right >= 5 &&
+        button.width === 24 && button.height === 24;
+    })).toBe(true);
     await removeSelf.focus();
     await expect(removeSelf).toBeFocused();
   }
