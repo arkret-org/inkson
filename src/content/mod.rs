@@ -19,9 +19,9 @@ mod semantic;
 pub use blob_widgets::authenticated_blob_image;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use blob_widgets::media_url;
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) use blob_widgets::open_saved_media;
 pub(crate) use blob_widgets::{blob_source as authenticated_blob_source, scoped_image_url};
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use blob_widgets::{native_media as media_url, open_saved_media};
 pub(crate) use renderer::encode_long_text_marker;
 pub use renderer::{
     ContentBlock, parse_local_preview_body, parse_message_body, parse_message_body_with_format,

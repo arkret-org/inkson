@@ -281,7 +281,7 @@ pub(crate) fn open_saved_media(path: &std::path::Path) -> std::result::Result<()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn native_media(scope: &Scope, source: String, video: bool) -> View {
+pub(crate) fn native_media(scope: &Scope, source: String, video: bool) -> View {
     let busy = scope.cage(false);
     let status = scope.cage(String::new());
     let owner = scope.downgrade();

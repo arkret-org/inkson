@@ -31,6 +31,36 @@ pub(super) fn controls(
     props: &ChatPanelProps,
     actions: &mut Vec<View>,
 ) -> View {
+    let picker = live_controls(scope, context.clone(), props, actions);
+    let Some(session) = &props.sidecar_session else {
+        return picker;
+    };
+    if props.embedded
+        || context
+            .active_account
+            .get_untracked()
+            .is_none_or(|a| a.authority != session.controller_account_id)
+    {
+        return picker;
+    }
+    // A restored owner can still read accepted captures when no Agent
+    // remains in the audience and this Device cannot join the live group.
+    let history = crate::views::call::capture_history(
+        scope,
+        context,
+        arkret_sdk::ScopeRef::Sidecar {
+            sidecar_id: session.sidecar_id.clone(),
+        },
+    );
+    widgets::stack("private-call-history", vec![picker, history])
+}
+
+fn live_controls(
+    scope: &Scope,
+    context: Rc<InksonContext>,
+    props: &ChatPanelProps,
+    actions: &mut Vec<View>,
+) -> View {
     let private = props.sidecar_session.is_some();
     let realm = if let Some(session) = &props.sidecar_session {
         if props.embedded

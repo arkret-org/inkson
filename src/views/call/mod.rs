@@ -15,6 +15,8 @@
 //! (`crate::views::call::*`) and item visibility are preserved via the
 //! re-exports below.
 
+mod history;
+pub(crate) use history::panel as capture_history;
 mod media;
 mod moderator;
 mod panel;

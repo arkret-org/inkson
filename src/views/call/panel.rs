@@ -2147,9 +2147,9 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
             transport.borrow_mut().close();
         }
     });
-    super::surface::surface(
+    let controls = super::surface::surface(
         scope,
-        context,
+        context.clone(),
         super::surface::CallSurface {
             chat_mode,
             outgoing: !incoming,
@@ -2176,5 +2176,11 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
         media_plaintext_confirmation_required,
         principal_id,
         device_id,
-    )
+    );
+    let Ok(sidecar_id) = arkret_sdk::SidecarId::new(selected_realm_id) else {
+        return controls;
+    };
+    let history =
+        super::history::panel(scope, context, arkret_sdk::ScopeRef::Sidecar { sidecar_id });
+    crate::presentation::widgets::stack("call-with-history", vec![controls, history])
 }
