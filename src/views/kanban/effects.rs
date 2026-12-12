@@ -138,15 +138,6 @@ pub(super) fn mount_effects(
         lifecycle_container_projection,
         lifecycle_strand_projection,
         selected_card,
-        card_edit_title,
-        card_edit_description,
-        card_edit_body,
-        card_edit_synthesis,
-        card_edit_synthesis_target_id,
-        card_edit_labels,
-        card_edit_assignee,
-        card_edit_due,
-        card_edit_calendar,
         calendar_rsvp_occurrence,
         editing_card_detail,
         card_edit_scope,
@@ -466,43 +457,8 @@ pub(super) fn mount_effects(
                 }
                 if let Some(card) = find_card_by_strand_id(&columns.get(), &strand_id) {
                     let draft = card_detail_draft_from_card(&card);
-                    card_edit_title.revise(|value| {
-                        let next = draft.title;
-                        *value = next;
-                    });
-                    card_edit_description.revise(|value| {
-                        let next = draft.description;
-                        *value = next;
-                    });
-                    card_edit_body.revise(|value| {
-                        let next = draft.description_body;
-                        *value = next;
-                    });
-                    card_edit_synthesis.revise(|value| {
-                        let next = draft.synthesis;
-                        *value = next;
-                    });
-                    card_edit_synthesis_target_id.revise(|value| {
-                        let next = None;
-                        *value = next;
-                    });
-                    card_edit_labels.revise(|value| {
-                        let next = draft.labels.join(", ");
-                        *value = next;
-                    });
-                    card_edit_assignee.revise(|value| {
-                        let next = draft.assignee;
-                        *value = next;
-                    });
-                    card_edit_due.revise(|value| {
-                        let next = draft.due;
-                        *value = next;
-                    });
                     let calendar = draft.calendar.clone();
-                    card_edit_calendar.revise(|value| {
-                        let next = calendar.clone();
-                        *value = next;
-                    });
+                    controller.apply_card_detail_draft(draft);
                     calendar_rsvp_occurrence.revise(|value| {
                         let next = calendar_occurrence_hint(&calendar);
                         *value = next;

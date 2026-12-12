@@ -283,76 +283,21 @@ pub(super) fn synthesis_body_after_entry_edit(
     join_synthesis_entry_bodies(bodies)
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn reset_card_detail_edit(
-    current: &KanbanCard,
-    card_edit_title: Cage<String>,
-    card_edit_description: Cage<String>,
-    card_edit_body: Cage<String>,
-    card_edit_synthesis: Cage<String>,
-    card_edit_synthesis_target_id: Cage<Option<String>>,
-    card_edit_labels: Cage<String>,
-    card_edit_assignee: Cage<String>,
-    card_edit_due: Cage<String>,
-    editing_card_detail: Cage<bool>,
-    card_detail_actions_open: Cage<bool>,
-    card_synthesis_history_open_id: Cage<Option<String>>,
-    card_synthesis_selected_revision_id: Cage<Option<String>>,
-    card_detail_edit_status: Cage<String>,
-) {
-    let draft = card_detail_draft_from_card(current);
-    card_edit_title.revise(|value| {
-        let next = draft.title;
-        *value = next;
-    });
-    card_edit_description.revise(|value| {
-        let next = draft.description;
-        *value = next;
-    });
-    card_edit_body.revise(|value| {
-        let next = draft.description_body;
-        *value = next;
-    });
-    card_edit_synthesis.revise(|value| {
-        let next = draft.synthesis;
-        *value = next;
-    });
-    card_edit_synthesis_target_id.revise(|value| {
-        let next = None;
-        *value = next;
-    });
-    card_edit_labels.revise(|value| {
-        let next = draft.labels.join(", ");
-        *value = next;
-    });
-    card_edit_assignee.revise(|value| {
-        let next = draft.assignee;
-        *value = next;
-    });
-    card_edit_due.revise(|value| {
-        let next = draft.due;
-        *value = next;
-    });
-    editing_card_detail.revise(|value| {
-        let next = false;
-        *value = next;
-    });
-    card_detail_actions_open.revise(|value| {
-        let next = false;
-        *value = next;
-    });
-    card_synthesis_history_open_id.revise(|value| {
-        let next = None;
-        *value = next;
-    });
-    card_synthesis_selected_revision_id.revise(|value| {
-        let next = None;
-        *value = next;
-    });
-    card_detail_edit_status.revise(|value| {
-        let next = String::new();
-        *value = next;
-    });
+pub(super) fn reset_card_detail_edit(current: &KanbanCard, controller: super::KanbanController) {
+    controller.apply_card_detail_draft(card_detail_draft_from_card(current));
+    controller
+        .editing_card_detail
+        .revise(|value| *value = false);
+    controller
+        .card_detail_actions_open
+        .revise(|value| *value = false);
+    controller
+        .card_synthesis_history_open_id
+        .revise(|value| *value = None);
+    controller
+        .card_synthesis_selected_revision_id
+        .revise(|value| *value = None);
+    controller.card_detail_edit_status.revise(String::clear);
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -19,6 +19,8 @@ pub(super) use crate::state::isolated_store_for_tests;
 mod board_header;
 mod calendar_event;
 mod card_detail_routes;
+#[cfg(not(target_arch = "wasm32"))]
+mod draft_application;
 mod due_calendar;
 mod encrypted_scope;
 mod lifecycle;

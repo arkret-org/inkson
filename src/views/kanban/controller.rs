@@ -241,6 +241,34 @@ impl KanbanController {
     }
 }
 
+impl KanbanController {
+    pub(super) fn apply_card_detail_draft(self, draft: CardDetailDraft) {
+        let CardDetailDraft {
+            title,
+            description,
+            description_body,
+            synthesis,
+            labels,
+            assignee,
+            due,
+            calendar,
+        } = draft;
+        self.card_edit_title.revise(|value| *value = title);
+        self.card_edit_description
+            .revise(|value| *value = description);
+        self.card_edit_body
+            .revise(|value| *value = description_body);
+        self.card_edit_synthesis.revise(|value| *value = synthesis);
+        self.card_edit_synthesis_target_id
+            .revise(|value| *value = None);
+        self.card_edit_labels
+            .revise(|value| *value = labels.join(", "));
+        self.card_edit_assignee.revise(|value| *value = assignee);
+        self.card_edit_due.revise(|value| *value = due);
+        self.card_edit_calendar.revise(|value| *value = calendar);
+    }
+}
+
 pub(super) fn new_kanban_controller(
     scope: &Scope,
     route: &Route,

@@ -237,14 +237,7 @@ impl Detail {
             return;
         }
         prepare_selected_card_for_edit(c.selected_card);
-        let draft = card_detail_draft_from_card(&current);
-        c.card_edit_title.revise(|v| *v = draft.title);
-        c.card_edit_description.revise(|v| *v = draft.description);
-        c.card_edit_body.revise(|v| *v = draft.description_body);
-        c.card_edit_labels.revise(|v| *v = draft.labels.join(", "));
-        c.card_edit_assignee.revise(|v| *v = draft.assignee);
-        c.card_edit_due.revise(|v| *v = draft.due);
-        c.card_edit_calendar.revise(|v| *v = draft.calendar);
+        c.apply_card_detail_draft(card_detail_draft_from_card(&current));
         if scope == CardEditScope::Synthesis {
             c.card_edit_synthesis.revise(|v| {
                 *v = entry
@@ -254,9 +247,6 @@ impl Detail {
             });
             c.card_edit_synthesis_target_id
                 .revise(|v| *v = entry.map(|entry| entry.id));
-        } else {
-            c.card_edit_synthesis.revise(|v| *v = draft.synthesis);
-            c.card_edit_synthesis_target_id.revise(|v| *v = None);
         }
         c.card_edit_scope.revise(|v| *v = scope);
         c.card_detail_edit_status.revise(|v| v.clear());
@@ -268,22 +258,7 @@ impl Detail {
         let Some(current) = c.selected_card.get_untracked() else {
             return;
         };
-        reset_card_detail_edit(
-            &current,
-            c.card_edit_title,
-            c.card_edit_description,
-            c.card_edit_body,
-            c.card_edit_synthesis,
-            c.card_edit_synthesis_target_id,
-            c.card_edit_labels,
-            c.card_edit_assignee,
-            c.card_edit_due,
-            c.editing_card_detail,
-            c.card_detail_actions_open,
-            c.card_synthesis_history_open_id,
-            c.card_synthesis_selected_revision_id,
-            c.card_detail_edit_status,
-        );
+        reset_card_detail_edit(&current, c);
     }
     fn save(&self) {
         let c = self.c;

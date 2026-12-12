@@ -1578,11 +1578,6 @@ impl Board {
         let card_detail_resize_start_x = controller.card_detail_resize_start_x;
         let card_detail_resize_start_width = controller.card_detail_resize_start_width;
         let member_handle_fetching = controller.member_handle_fetching;
-        let card_edit_title = controller.card_edit_title;
-        let card_edit_description = controller.card_edit_description;
-        let card_edit_body = controller.card_edit_body;
-        let card_edit_synthesis = controller.card_edit_synthesis;
-        let card_edit_synthesis_target_id = controller.card_edit_synthesis_target_id;
         let card_detail_edit_status = controller.card_detail_edit_status;
         let assignee_picker_open = controller.assignee_picker_open;
         let assignee_filter = controller.assignee_filter;
@@ -1592,13 +1587,9 @@ impl Board {
         let due_edit_value = controller.due_edit_value;
         let due_calendar_month = controller.due_calendar_month;
         let due_edit_status = controller.due_edit_status;
-        let card_edit_calendar = controller.card_edit_calendar;
         let calendar_rsvp_occurrence = controller.calendar_rsvp_occurrence;
         let card_synthesis_history_open_id = controller.card_synthesis_history_open_id;
         let card_synthesis_selected_revision_id = controller.card_synthesis_selected_revision_id;
-        let card_edit_labels = controller.card_edit_labels;
-        let card_edit_assignee = controller.card_edit_assignee;
-        let card_edit_due = controller.card_edit_due;
         let dragging_card = controller.dragging_card;
         let dragging_column = controller.dragging_column;
         let drop_target_column = controller.drop_target_column;
@@ -1611,43 +1602,8 @@ impl Board {
             let route_realm_id = card_detail_route_realm_id(&selected_realm_id);
             move |_| {
                 let draft = card_detail_draft_from_card(&c);
-                card_edit_title.revise(|value| {
-                    let next = draft.title;
-                    *value = next;
-                });
-                card_edit_description.revise(|value| {
-                    let next = draft.description;
-                    *value = next;
-                });
-                card_edit_body.revise(|value| {
-                    let next = draft.description_body;
-                    *value = next;
-                });
-                card_edit_synthesis.revise(|value| {
-                    let next = draft.synthesis;
-                    *value = next;
-                });
-                card_edit_synthesis_target_id.revise(|value| {
-                    let next = None;
-                    *value = next;
-                });
-                card_edit_labels.revise(|value| {
-                    let next = draft.labels.join(", ");
-                    *value = next;
-                });
-                card_edit_assignee.revise(|value| {
-                    let next = draft.assignee;
-                    *value = next;
-                });
-                card_edit_due.revise(|value| {
-                    let next = draft.due;
-                    *value = next;
-                });
                 let calendar = draft.calendar.clone();
-                card_edit_calendar.revise(|value| {
-                    let next = calendar.clone();
-                    *value = next;
-                });
+                controller.apply_card_detail_draft(draft);
                 calendar_rsvp_occurrence.revise(|value| {
                     let next = calendar_occurrence_hint(&calendar);
                     *value = next;
