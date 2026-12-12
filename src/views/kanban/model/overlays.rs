@@ -374,7 +374,10 @@ pub(crate) fn overlay_local_card_assignment_records(
         .iter()
         .filter(|record| raw_operation_allows_overlay(&record.payload))
     {
-        if raw_operation_kind_matches(&record.payload, event_kind_str::RELATION_CREATE) {
+        if raw_operation_kind_matches(&record.payload, event_kind_str::RELATION_REPLACE) {
+            overlay_local_assignment_tombstone(&mut columns, &record.payload);
+            overlay_local_assignment_create(&mut columns, &record.payload);
+        } else if raw_operation_kind_matches(&record.payload, event_kind_str::RELATION_CREATE) {
             overlay_local_assignment_create(&mut columns, &record.payload);
         } else if raw_operation_kind_matches(&record.payload, event_kind_str::RELATION_TOMBSTONE) {
             overlay_local_assignment_tombstone(&mut columns, &record.payload);
@@ -438,6 +441,7 @@ fn overlay_local_assignment_create(columns: &mut [KanbanColumn], payload: &Value
 fn overlay_local_assignment_tombstone(columns: &mut [KanbanColumn], payload: &Value) {
     let body = payload.get("body").or_else(|| payload.get("payload"));
     let Some(relation_id) = json_path_string(body, &["relation_id"])
+        .or_else(|| json_path_string(body, &["old_relation_id"]))
         .or_else(|| json_path_string(Some(payload), &["assignment_relation_id"]))
     else {
         return;

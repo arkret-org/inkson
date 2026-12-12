@@ -418,7 +418,7 @@ fn accepted_poll_revisions_and_redactions_rebuild_only_effective_messages() {
             assert!(!cards[0].provisional, "{edit}");
             assert_eq!(
                 (cards[0].votes_for(0), cards[0].votes_for(1)),
-                (1, 0),
+                if edit == "nonpoll" { (0, 1) } else { (1, 0) },
                 "{edit}"
             );
         }

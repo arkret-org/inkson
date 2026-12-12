@@ -17,7 +17,11 @@ pub fn account_data_namespace_key_from_secret(account_secret: &str) -> anyhow::R
     if secret.len() != 32 {
         anyhow::bail!("account secret must be 32 bytes");
     }
-    let hk = Hkdf::<Sha256>::new(None, &secret);
+    namespace_from_bytes(&secret)
+}
+
+fn namespace_from_bytes(secret: &[u8]) -> anyhow::Result<[u8; 32]> {
+    let hk = Hkdf::<Sha256>::new(None, secret);
     let mut namespace_key = [0u8; 32];
     hk.expand(ACCOUNT_DATA_NAMESPACE_INFO, &mut namespace_key)
         .map_err(|_| anyhow::anyhow!("account-data namespace HKDF expand failed"))?;
@@ -56,6 +60,7 @@ pub fn encrypt_account_data_value(
     let secret: [u8; 32] = secret
         .try_into()
         .map_err(|_| anyhow::anyhow!("account secret must be 32 bytes"))?;
+    validate_index_manifest(&secret, account_data_key, plaintext)?;
     let envelope = arkret_sdk::account_data_crypto::seal_account_data_value(
         &secret,
         &arkret_sdk::ActorId::account(authority.clone()),
@@ -83,13 +88,25 @@ pub fn decrypt_account_data_value(
     let secret: [u8; 32] = secret
         .try_into()
         .map_err(|_| anyhow::anyhow!("account secret must be 32 bytes"))?;
-    arkret_sdk::account_data_crypto::open_account_data_value(
+    let plaintext = arkret_sdk::account_data_crypto::open_account_data_value(
         &secret,
         &arkret_sdk::ActorId::account(authority.clone()),
         account_data_key,
         &envelope,
-    )
-    .map_err(Into::into)
+    )?;
+    validate_index_manifest(&secret, account_data_key, &plaintext)?;
+    Ok(plaintext)
+}
+
+fn validate_index_manifest(secret: &[u8; 32], key: &str, value: &Value) -> anyhow::Result<()> {
+    if super::private_account_data_key_prefix(key)
+        == Some(arkret_wire::AccountDataKey::SEARCH_INDEX_MANIFEST_V1)
+    {
+        let manifest: arkret_models_collaboration::objects::productivity::EncryptedIndexManifest =
+            serde_json::from_value(value.clone())?;
+        manifest.validate_for_account_data_key(&namespace_from_bytes(secret)?, key)?;
+    }
+    Ok(())
 }
 
 pub fn decrypt_account_data_entry<T: Serialize>(
@@ -126,4 +143,36 @@ mod tests {
             .is_err()
         );
     }
+}
+
+#[test]
+fn account_index_preserves_both_upload_references_for_the_chat_scope() {
+    let secret = [47_u8; 32];
+    let scope = arkret_wire::ScopeRef::Sidecar {
+        sidecar_id: arkret_wire::SidecarId::new(
+            "ak:sidecar:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
+        )
+        .unwrap(),
+    };
+    let key = super::search_index_manifest_account_data_key(
+        &namespace_from_bytes(&secret).unwrap(),
+        &scope,
+    )
+    .unwrap();
+    let manifest = serde_json::json!({"scope_ref":scope,"index_generation":1,"updated_hlc":"2026-01-01T00:00:00.000Z",
+        "shards":[{"shard_key":"first_opaque_key_0001","blob_ref":format!("ak:blob:sha256:{}","14".repeat(32))},
+        {"shard_key":"second_opaque_key_0002","blob_ref":format!("ak:blob:blake3:{}","23".repeat(32))}]});
+    let actor = arkret_sdk::ActorId::account(crate::test_support::authority_at_station(
+        "ak:did_core:web:alice.example",
+        crate::test_support::SERVER_STATION_ID,
+    ));
+    validate_index_manifest(&secret, &key, &manifest).unwrap();
+    let envelope =
+        arkret_sdk::account_data_crypto::seal_account_data_value(&secret, &actor, &key, &manifest)
+            .unwrap();
+    let opened =
+        arkret_sdk::account_data_crypto::open_account_data_value(&secret, &actor, &key, &envelope)
+            .unwrap();
+    validate_index_manifest(&secret, &key, &opened).unwrap();
+    assert_eq!(opened, manifest);
 }

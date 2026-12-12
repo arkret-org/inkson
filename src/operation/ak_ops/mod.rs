@@ -166,6 +166,8 @@ pub(super) fn strand_move_payload(
             list_space_id: space_id_value(expected_space)?,
             rank: expected_rank.to_owned(),
         });
+    } else if from_space_id.is_none() {
+        payload = payload.with_expected_absence();
     }
     Ok(payload)
 }

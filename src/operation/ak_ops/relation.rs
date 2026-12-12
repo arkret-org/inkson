@@ -121,3 +121,39 @@ pub(crate) fn relation_tombstone_for_actor(
         .target_ref(relation_id.as_str()),
     )
 }
+
+/// Reassign a tuple in one commit, with both exact Current revisions.
+pub(crate) fn replace_assignee(
+    realm_id: &str,
+    actor: &str,
+    strand: &str,
+    old: (
+        &arkret_sdk::ActorId,
+        &crate::event_submit::VerifiedRelationCurrent,
+    ),
+    new: (
+        &arkret_sdk::ActorId,
+        &crate::event_submit::VerifiedRelationCurrent,
+    ),
+) -> anyhow::Result<TypedOperationBuilder> {
+    let old_domain = relation_actor_domain("assigned_to", strand, old.0)?;
+    let (revision, relation) = old.1.present(&old_domain)?;
+    let old_id = relation
+        .id
+        .clone()
+        .ok_or_else(|| anyhow::anyhow!("exact assignment lacks its materialized id"))?;
+    let new_domain = relation_actor_domain("assigned_to", strand, new.0)?;
+    let payload = arkret_models_collaboration::events_payloads::relation::RelationReplacePayload {
+        old_primary_conflict_domain: old_domain,
+        old_expected_commit_id: revision.commit_id.clone(),
+        old_relation_id: old_id,
+        new_expected_commit_id: new.1.expected_commit_id_for_create(&new_domain)?,
+        new_primary_conflict_domain: new_domain,
+        relation: relation_definition("assigned_to", strand.into(), new.0.clone().into())?,
+        reason: None,
+    };
+    payload.validate()?;
+    Ok(TypedOperationBuilder::new::<
+        arkret_sdk::event_spec::RelationReplace,
+    >(realm_id, actor, payload))
+}

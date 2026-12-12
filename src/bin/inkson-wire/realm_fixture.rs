@@ -1264,7 +1264,12 @@ impl Builder {
                         (p.board_space_id, p.strand_id, p.target_space_id, p.rank)
                     } else {
                         let p: StrandReorderPayload = serde_json::from_value(payload)?;
-                        (p.board_space_id, p.strand_id, p.space_id, p.rank)
+                        (
+                            p.board_space_id,
+                            p.strand_id,
+                            Some(p.space_id),
+                            Some(p.rank),
+                        )
                     };
                 self.row(
                     full,
@@ -1272,12 +1277,16 @@ impl Builder {
                         board_space_id,
                         strand_id,
                     },
-                    Some(
-                        arkret_models_collaboration::objects::strand::StrandPositionCurrent {
-                            list_space_id,
-                            rank,
-                        },
-                    ),
+                    match (list_space_id, rank) {
+                        (Some(list_space_id), Some(rank)) => Some(
+                            arkret_models_collaboration::objects::strand::StrandPositionCurrent {
+                                list_space_id,
+                                rank,
+                            },
+                        ),
+                        (None, None) => None,
+                        _ => anyhow::bail!("invalid Strand move destination"),
+                    },
                 )?;
             }
             EventKind::RealmSetDefaultStrand => {
@@ -1888,7 +1897,8 @@ pub(super) fn build(input: Value) -> Result<Value> {
                     id.clone(),
                     spaces[list].clone(),
                     rank,
-                ),
+                )
+                .with_expected_absence(),
             )?;
         }
         // Navigation tests need actual standalone Chats, separately from Cards'

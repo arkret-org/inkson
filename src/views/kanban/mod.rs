@@ -92,6 +92,7 @@ pub(crate) enum StrandPositionExpectation {
 /// Placement this write asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum StrandPositionEffect {
+    Clear,
     SetPosition { list_space_id: String, rank: String },
 }
 
@@ -175,6 +176,7 @@ struct Board {
     authority: arkret_sdk::AccountId,
     device: arkret_sdk::DeviceId,
     columns: glory::Bond<Vec<KanbanColumn>>,
+    cleared_cards: glory::Bond<Vec<(String, String)>>,
     pre_join_titles: glory::Bond<Rc<BTreeSet<String>>>,
     security: glory::Bond<Option<bool>>,
     ready: glory::Bond<bool>,
@@ -573,6 +575,14 @@ pub fn page(scope: &Scope, app: Rc<InksonContext>, route: Route) -> View {
         authority: account.authority.clone(),
         device: account.device_id.clone(),
         columns,
+        cleared_cards: scope.bond(move || {
+            inventory
+                .get()
+                .ok()
+                .flatten()
+                .map(|v| v.cleared_cards)
+                .unwrap_or_default()
+        }),
         pre_join_titles,
         security,
         ready,
@@ -1339,6 +1349,42 @@ impl Board {
             }
         };
         handler(());
+    }
+    fn place_cleared_card(&self, board: &arkret_sdk::SpaceId, id: &str, list: &str) {
+        if !self.structural_rank_ready()
+            || self.controller.selected_board.get_untracked().as_ref() != Some(board)
+            || !self.cleared_cards.get().iter().any(|(held, _)| held == id)
+        {
+            return;
+        }
+        let columns = self.columns.get();
+        let Some(column) = columns
+            .iter()
+            .find(|c| c.id == list && c.state == SpaceContainerLifecycleState::Active)
+        else {
+            return;
+        };
+        let last = column.cards.iter().map(|card| card.rank.clone()).max();
+        dispatch_strand_position_move(
+            self.app.clone(),
+            self.app.base_url.get_untracked(),
+            self.app.token,
+            self.realm.clone(),
+            board.to_string(),
+            self.principal.to_string(),
+            DraggedCard {
+                card_id: id.to_owned(),
+                from_column_id: String::new(),
+                from_rank: String::new(),
+            },
+            list.to_owned(),
+            ColumnNeighbours {
+                prev_rank: last,
+                next_rank: None,
+            },
+            self.app.state_store.clone(),
+            self.controller.board_status,
+        );
     }
     fn archive_board(&self) {
         let app = self.app.clone();

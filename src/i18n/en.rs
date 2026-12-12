@@ -1175,6 +1175,7 @@ pub fn english_translations() -> TranslationDict {
     dict.set("realm_admin.leave_confirm_cancel", "Cancel");
     dict.set("settings.register_push", "Register Push");
     dict.set("settings.unregister_push", "Unregister Push");
+    dict.set("kanban.remove_from_board", "Remove from board");
     dict.set("kanban.archive_action", "Archive");
     dict.set("kanban.title_pending", "Title pending sync");
     dict.set(
@@ -1233,6 +1234,8 @@ pub fn english_translations() -> TranslationDict {
     dict.set("realm.navigation.previous_page", "Previous page");
     dict.set("realm.navigation.next_page", "Next page");
     dict.set("kanban.archive.menu", "Archive");
+    dict.set("kanban.cleared_cards", "Removed from this board");
+    dict.set("kanban.place_here", "Place here");
     dict.set("kanban.archive.open", "Archived items");
     dict.set(
         "kanban.archive.empty",

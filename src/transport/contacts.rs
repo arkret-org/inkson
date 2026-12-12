@@ -606,11 +606,17 @@ impl crate::transport::TransportClient {
             anyhow::bail!("at least one Contact scope is required");
         }
         let http = self.sdk_http_client()?;
+        if let Some(text) = message {
+            anyhow::ensure!(
+                (1..=2000).contains(&text.chars().count()),
+                "contact message must contain 1–2000 Unicode code points"
+            );
+        }
         let pending = pending::PendingOperation::begin(Some(serde_json::json!([
             "request",
             target.trim(),
             granted_to_peer_scopes,
-            message.map(str::trim)
+            message
         ])))
         .await?;
         if let Some(outcome) = pending.resume(&http).await? {
@@ -627,10 +633,7 @@ impl crate::transport::TransportClient {
             },
             granted_to_peer_scopes,
             introduction_evidence: addressing.introduction_evidence,
-            message: message
-                .map(str::trim)
-                .filter(|message| !message.is_empty())
-                .map(ToOwned::to_owned),
+            message: message.map(ToOwned::to_owned),
         });
         let (prepared_operation_id, reservation_handle, event_draft) = prepared_contact_request(
             http.contacts_request(&arkret_sdk::VerifiedSubmission::from_verified_events(
@@ -643,6 +646,16 @@ impl crate::transport::TransportClient {
         if prepared_operation_id != operation_id {
             anyhow::bail!("Contact prepare changed operation_id");
         }
+        let prepared =
+            event_draft.unsigned_event_for_kind(arkret_wire::event_kind_str::CONTACT_REQUESTED)?;
+        use arkret_sdk::EventPayloadExt as _;
+        let request = prepared
+            .event()
+            .typed_payload::<arkret_wire::event_spec::ContactRequested>()?;
+        anyhow::ensure!(
+            request.message.as_deref() == message,
+            "prepared contact request changed the introduction"
+        );
         let signed_event = sign_prepared_contact_event(
             &http,
             &event_draft,

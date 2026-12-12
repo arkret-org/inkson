@@ -132,6 +132,22 @@ pub fn strand_position_update(
     let expected: Option<arkret_sdk::StrandPositionCurrent> =
         serde_json::from_value(expected_position)
             .map_err(|error| anyhow::anyhow!("invalid complete expected position: {error}"))?;
+    if kind == event_kind_str::STRAND_MOVE && effect_position.is_null() {
+        let current = expected.ok_or_else(|| {
+            anyhow::anyhow!("requires complete effect_position or an observed position to clear")
+        })?;
+        let payload = arkret_sdk::StrandMovePayload::clear(
+            super::space_id_value(board_space_id)?,
+            strand_id_value(strand_id)?,
+            current,
+        );
+        return Ok(
+            TypedOperationBuilder::new::<arkret_sdk::event_spec::StrandMove>(
+                realm_id, actor, payload,
+            )
+            .target_ref(strand_id),
+        );
+    }
     let effect: arkret_sdk::StrandPositionCurrent = serde_json::from_value(effect_position)
         .map_err(|error| anyhow::anyhow!("requires complete effect_position: {error}"))?;
     let effect_space = effect.list_space_id.as_str();

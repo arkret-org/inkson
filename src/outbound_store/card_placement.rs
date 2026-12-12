@@ -45,6 +45,7 @@ impl CardPlacement {
             self.list_space_id.clone(),
             self.rank.clone(),
         )
+        .with_expected_absence()
     }
 }
 

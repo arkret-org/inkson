@@ -795,7 +795,7 @@ pub fn contact_new_panel(
                 .iter()
                 .map(|scope| (*scope).to_owned())
                 .collect::<Vec<_>>();
-            let greeting = message.get().trim().to_owned();
+            let greeting = message.get();
             sending.revise(|value| {
                 *value = true;
             });
@@ -1038,7 +1038,10 @@ fn contact_row(
                 ..Default::default()
             }))),
     ) as View];
-    if let Some(message) = &contact.request_message {
+    if contact.state == arkret_sdk::ContactState::PendingIncoming
+        && contact.request_event_ref.is_some()
+        && let Some(message) = &contact.request_message
+    {
         nodes.push(paragraph("contact-request-message", message.clone()));
     }
     nodes.push(line(
@@ -2197,9 +2200,12 @@ mod feedback_tests {
             peer: arkret_sdk::contact_operations::ContactPeer::Human {
                 account_id: crate::test_support::authority("did:web:bob.example"),
             },
-            state: arkret_sdk::ContactState::PendingOutgoing,
-            request_event_ref: None,
-            request_message: None,
+            state: arkret_sdk::ContactState::PendingIncoming,
+            request_event_ref: Some(arkret_sdk::EventId::from_digest(
+                arkret_sdk::DigestSuite::Sha256,
+                [8; 32],
+            )),
+            request_message: Some("  欢迎👋  ".to_owned()),
             response_event_ref: None,
             tombstone_event_ref: None,
             next_prepare_input: None,
@@ -2228,7 +2234,7 @@ mod feedback_tests {
             },
         ))
         .unwrap();
-        let message_node = || {
+        let class_node = |name: &str| {
             let tree = app.tree();
             let mut nodes = tree.roots().to_vec();
             while let Some(id) = nodes.pop() {
@@ -2238,7 +2244,7 @@ mod feedback_tests {
                     .view()
                     .classes
                     .iter()
-                    .any(|class| class == "contact-message")
+                    .any(|class| class == name)
                 {
                     return Some(id);
                 }
@@ -2247,18 +2253,20 @@ mod feedback_tests {
             None
         };
         app.flush().unwrap();
-        assert!(message_node().is_none());
+        assert!(class_node("contact-message").is_none());
+        assert!(class_node("contact-request-message").is_some());
         let accepted = ContactView {
             state: arkret_sdk::ContactState::Accepted,
             ..contact
         };
         contacts.revise(|rows| *rows = vec![accepted.clone()]);
         app.flush().unwrap();
-        let first = message_node().expect("the open Contact detail exposes Message on acceptance");
+        let first = class_node("contact-message")
+            .expect("the open Contact detail exposes Message on acceptance");
         contacts.revise(|rows| *rows = vec![accepted]);
         app.flush().unwrap();
         assert_eq!(
-            message_node(),
+            class_node("contact-message"),
             Some(first),
             "an identical inbox read preserves the mounted controls"
         );

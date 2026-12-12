@@ -410,6 +410,44 @@ impl Detail {
             c.assignee_filter.revise(String::clear);
         }
     }
+    fn observed_position(&self) -> Option<(String, String, StrandPositionExpectation)> {
+        let card = self.c.selected_card.get()?;
+        let board = self.c.selected_board.get()?;
+        let rows = self.c.lifecycle_strand_projection.get();
+        let view = rows.iter().find(|row| {
+            row.strand_id == card.id
+                && row.board_space_id.as_deref() == Some(board.as_str())
+                && row.rank.as_deref() == Some(&card.rank)
+        })?;
+        Some((
+            board.to_string(),
+            card.id,
+            StrandPositionExpectation::At {
+                list_space_id: view.list_space_id.clone()?,
+                rank: card.rank,
+            },
+        ))
+    }
+    fn clear_position(&self) {
+        let Some((board, id, current)) = self.observed_position() else {
+            return;
+        };
+        submit_strand_position_move(
+            self.app.clone(),
+            self.app.base_url.get_untracked(),
+            self.app.token,
+            self.context.selected_realm_id.clone(),
+            board,
+            self.context.principal_id.to_string(),
+            id,
+            arkret_wire::event_kind_str::STRAND_MOVE,
+            current,
+            StrandPositionEffect::Clear,
+            self.app.state_store.clone(),
+            self.c.board_status,
+        );
+        self.close();
+    }
     fn lifecycle(&self, target: StrandLifecycleState) {
         let Some(card) = self.c.selected_card.get_untracked() else {
             return;
@@ -969,6 +1007,18 @@ fn detail_contents(scope: &Scope, detail: Detail, card: KanbanCard) -> View {
                     } else {
                         StrandLifecycleState::Archived
                     };
+                    if !restore && detail.observed_position().is_some() {
+                        let target = detail.clone();
+                        actions.push(action(
+                            scope,
+                            detail.app.clone(),
+                            "card-detail-unplace-button",
+                            "kanban.remove_from_board",
+                            "secondary card-detail-action-menu-item",
+                            ready,
+                            move || target.clear_position(),
+                        ));
+                    }
                     let lifecycle = detail.clone();
                     actions.push(action(
                         scope,

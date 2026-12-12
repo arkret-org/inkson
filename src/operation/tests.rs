@@ -542,27 +542,27 @@ fn strand_update_builders_match_registered_object_patch_schema() {
 }
 
 #[test]
-fn strand_position_update_rejects_incomplete_effect_position() {
-    let error = ak_ops::strand_position_update(
-        "ak:realm:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-",
-        "did:web:alice",
-        "ak.strand.move",
-        "ak:space:AVFSR4O2uTcP6zGsyewp0OdaGeDZBXQAUZ9VIEKLSXYo",
-        "ak:strand:AUuXpUO-yBwwyCNB7AS1IIm5_sgsxyEsG7PBmmkXdFog",
-        json!({
-            "list_space_id": "ak:space:ASnqpJQi0G5Ljanp7UQXjmcIaFVqDSvBNupH4kpQaTzc",
-            "rank": "a1"
-        }),
-        Value::Null,
-    )
-    .expect_err("missing effect position fields are rejected");
-
-    assert!(
-        error
-            .to_string()
-            .contains("requires complete effect_position"),
-        "{error:#}"
-    );
+fn clearing_and_replacing_a_card_compare_their_observed_position() {
+    let placed = json!({"list_space_id":"ak:space:ASnqpJQi0G5Ljanp7UQXjmcIaFVqDSvBNupH4kpQaTzc","rank":"a1"});
+    let build = |before, after| {
+        ak_ops::strand_position_update(
+            "ak:realm:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-",
+            "did:web:alice",
+            "ak.strand.move",
+            "ak:space:AVFSR4O2uTcP6zGsyewp0OdaGeDZBXQAUZ9VIEKLSXYo",
+            "ak:strand:AUuXpUO-yBwwyCNB7AS1IIm5_sgsxyEsG7PBmmkXdFog",
+            before,
+            after,
+        )
+        .unwrap()
+        .build("node")
+    };
+    let clear = build(placed.clone(), json!(null));
+    assert_eq!(clear.payload()["expected_position"], placed);
+    assert_eq!(clear.payload()["target_space_id"], json!(null));
+    let place = build(json!(null), placed);
+    assert_eq!(place.payload()["expected_position"], json!(null));
+    assert_eq!(place.payload()["rank"], "a1");
 }
 
 #[test]

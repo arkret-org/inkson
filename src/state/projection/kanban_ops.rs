@@ -17,6 +17,12 @@ use crate::state::RawOperationRecord;
 #[derive(Clone, Debug)]
 enum LocalKanbanEvent {
     SpaceCreate(arkret_sdk::SpaceCreatePayload),
+    RelationReplace(arkret_models_collaboration::events_payloads::relation::RelationReplacePayload),
+    SpaceParent(arkret_models_collaboration::events_payloads::space::SpaceParentPayload),
+    SpaceTombstone(arkret_models_collaboration::object_lifecycle::SpaceObjectTombstonePayload),
+    SpaceRebalanceRanks(
+        arkret_models_collaboration::events_payloads::space::SpaceRebalanceRanksPayload,
+    ),
     SpaceUpdate(arkret_sdk::SpacePatchPayload),
     SpaceArchive(arkret_sdk::SpaceStateTransitionPayload),
     SpaceRestore(arkret_sdk::SpaceStateTransitionPayload),
@@ -37,6 +43,26 @@ impl LocalKanbanEvent {
             arkret_sdk::EventKind::SpaceCreate => Self::SpaceCreate(
                 event
                     .typed_payload::<arkret_wire::event_spec::SpaceCreate>()
+                    .ok()?,
+            ),
+            arkret_sdk::EventKind::RelationReplace => Self::RelationReplace(
+                event
+                    .typed_payload::<arkret_wire::event_spec::RelationReplace>()
+                    .ok()?,
+            ),
+            arkret_sdk::EventKind::SpaceParent => Self::SpaceParent(
+                event
+                    .typed_payload::<arkret_wire::event_spec::SpaceParent>()
+                    .ok()?,
+            ),
+            arkret_sdk::EventKind::SpaceTombstone => Self::SpaceTombstone(
+                event
+                    .typed_payload::<arkret_wire::event_spec::SpaceTombstone>()
+                    .ok()?,
+            ),
+            arkret_sdk::EventKind::SpaceRebalanceRanks => Self::SpaceRebalanceRanks(
+                event
+                    .typed_payload::<arkret_wire::event_spec::SpaceRebalanceRanks>()
                     .ok()?,
             ),
             arkret_sdk::EventKind::SpaceUpdate => Self::SpaceUpdate(
@@ -120,6 +146,10 @@ impl LocalKanbanEvent {
         }
         match self {
             Self::SpaceCreate(payload) => serialize_record!(SpaceCreate, payload),
+            Self::RelationReplace(payload) => serialize_record!(RelationReplace, payload),
+            Self::SpaceParent(payload) => serialize_record!(SpaceParent, payload),
+            Self::SpaceTombstone(payload) => serialize_record!(SpaceTombstone, payload),
+            Self::SpaceRebalanceRanks(payload) => serialize_record!(SpaceRebalanceRanks, payload),
             Self::SpaceUpdate(payload) => serialize_record!(SpaceUpdate, payload),
             Self::SpaceArchive(payload) => serialize_record!(SpaceArchive, payload),
             Self::SpaceRestore(payload) => serialize_record!(SpaceRestore, payload),
@@ -206,6 +236,16 @@ fn kanban_operation_from_typed(event: &arkret_sdk::Event) -> Option<RawOperation
         payload
             .as_object_mut()?
             .insert("event".to_owned(), serde_json::to_value(event).ok()?);
+    }
+    if matches!(
+        event.kind,
+        arkret_sdk::EventKind::RelationCreate | arkret_sdk::EventKind::RelationReplace
+    ) {
+        let id = arkret_wire::RelationId::from_event_id(&event.event_id);
+        payload.as_object_mut()?.insert(
+            "assignment_relation_id".into(),
+            serde_json::to_value(id).ok()?,
+        );
     }
     Some(RawOperationRecord {
         operation_id: operation_id.clone(),

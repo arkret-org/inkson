@@ -1449,8 +1449,65 @@ fn maintenance(scope: &Scope, board: Board, archived: bool) -> View {
         });
         columns
     });
-    reactive_distinct(relevant_columns, move |scope, columns| {
+    let state = scope.bond({
+        let selected = board.controller.selected_board;
+        let cleared = board.cleared_cards;
+        move || {
+            let slots = if archived { cleared.get() } else { Vec::new() };
+            let destinations = if slots.is_empty() {
+                Vec::new()
+            } else {
+                columns
+                    .get()
+                    .into_iter()
+                    .filter(|c| c.state == SpaceContainerLifecycleState::Active)
+                    .map(|c| (c.id, c.title))
+                    .collect()
+            };
+            (relevant_columns.get(), selected.get(), slots, destinations)
+        }
+    });
+    reactive_distinct(state, move |scope, data| {
+        let (columns, selected, cleared, destinations) = data;
         let mut sections = vec![];
+        if let Some(id) = selected
+            && !cleared.is_empty()
+        {
+            let mut rows = vec![plain(crate::i18n::tr("kanban.cleared_cards"))];
+            for (strand, title) in cleared {
+                let mut items = vec![paragraph(
+                    "entity-title",
+                    if title.is_empty() {
+                        strand.clone()
+                    } else {
+                        title
+                    },
+                )];
+                for (list, name) in &destinations {
+                    let target = list.clone();
+                    let strand = strand.clone();
+                    let id = id.clone();
+                    let st = board.clone();
+                    items.push(line(
+                        "event-head",
+                        vec![
+                            plain(name.clone()),
+                            action(
+                                scope,
+                                board.app.clone(),
+                                "card-place-again",
+                                "kanban.place_here",
+                                "secondary",
+                                board.ready,
+                                move || st.place_cleared_card(&id, &strand, &target),
+                            ),
+                        ],
+                    ));
+                }
+                rows.push(stack("event kanban-cleared-card", items));
+            }
+            sections.push(stack("kanban-cleared-cards", rows));
+        }
         let unavailable = columns
             .iter()
             .flat_map(|column| column.cards.iter())

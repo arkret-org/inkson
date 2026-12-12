@@ -890,11 +890,27 @@ fn productivity_account_data_keys_use_sdk_private_derivation() {
     let saved = saved_account_data_key(ns, "Focus", target_ref).unwrap();
     let manifest = search_index_manifest_account_data_key(
         ns,
-        "ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
+        &arkret_wire::ScopeRef::Realm {
+            realm_id: arkret_wire::RealmId::new(
+                "ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
+            )
+            .unwrap(),
+        },
     )
     .unwrap();
+    let private = search_index_manifest_account_data_key(
+        ns,
+        &arkret_wire::ScopeRef::Sidecar {
+            sidecar_id: arkret_wire::SidecarId::new(
+                "ak:sidecar:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
+            )
+            .unwrap(),
+        },
+    )
+    .unwrap();
+    assert_ne!(manifest, private);
 
-    for key in [&snooze, &saved, &manifest] {
+    for key in [&snooze, &saved, &manifest, &private] {
         assert!(validate_private_account_data_key(key).is_ok());
         assert!(!key.contains("ak:strand:"));
         assert!(!key.contains("Focus"));

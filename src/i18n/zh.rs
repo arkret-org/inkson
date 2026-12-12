@@ -1165,6 +1165,7 @@ pub fn chinese_translations() -> TranslationDict {
 
     // T5.2 — signer DID / key id / freshness panel
     dict.set("settings.signer.label", "活跃签名者");
+    dict.set("kanban.remove_from_board", "从当前看板移出");
     dict.set("kanban.archive_action", "归档");
     dict.set("kanban.title_pending", "标题待同步");
     dict.set("kanban.title_before_join", "加入前的加密标题不可读");
@@ -1214,6 +1215,8 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("realm.navigation.previous_page", "上一页");
     dict.set("realm.navigation.next_page", "下一页");
     dict.set("kanban.archive.menu", "归档");
+    dict.set("kanban.cleared_cards", "已从本看板移出");
+    dict.set("kanban.place_here", "放入此列表");
     dict.set("kanban.archive.open", "已归档内容");
     dict.set("kanban.archive.empty", "此看板还没有已归档的卡片或列表。");
     dict.set("kanban.archived_lists_empty", "暂无已归档列表。");

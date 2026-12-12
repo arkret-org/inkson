@@ -53,6 +53,8 @@ pub(crate) fn overlay_local_card_assignment_records_at_current(
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct KanbanCurrentInventory {
     pub realm_stream_position: Option<u64>,
+    /// Only explicitly cleared slots on the selected board, never a missing position.
+    pub cleared_cards: Vec<(String, String)>,
     pub since_join_floor: Option<u64>,
     pub pre_join_titles: std::rc::Rc<BTreeSet<String>>,
     pub containers: Vec<crate::state::projection_views::SpaceContainerProjectionView>,
@@ -78,6 +80,7 @@ pub(crate) fn kanban_inventory_from_current(
         .cloned()
         .or_else(|| boards.first().map(|board| board.id.clone()));
     let mut strands = BTreeMap::<arkret_sdk::StrandId, StrandProjectionView>::new();
+    let mut cleared = BTreeSet::new();
     let mut positions = BTreeMap::<
         arkret_sdk::StrandId,
         Vec<(
@@ -160,6 +163,8 @@ pub(crate) fn kanban_inventory_from_current(
                         .entry(strand_id.clone())
                         .or_default()
                         .push((board_space_id.clone(), position));
+                } else if Some(board_space_id) == preferred.as_ref() {
+                    cleared.insert(strand_id.clone());
                 }
             }
             CurrentSelector::Relation {
@@ -217,6 +222,14 @@ pub(crate) fn kanban_inventory_from_current(
     }
     Ok(Some(KanbanCurrentInventory {
         realm_stream_position: view.realm_stream_position,
+        cleared_cards: cleared
+            .into_iter()
+            .filter_map(|id| {
+                let row = strands.get(&id)?;
+                (row.state == arkret_wire::ObjectState::Active)
+                    .then(|| (id.to_string(), row.title.clone()))
+            })
+            .collect(),
         since_join_floor: view.since_join_floor,
         pre_join_titles: std::rc::Rc::new(pre_join_encrypted_titles(view)),
         containers,
@@ -791,11 +804,16 @@ mod tests {
             if matches!(selector, CurrentSelector::StrandPosition { strand_id, .. } if strand_id == &id)
             {
                 *value = Value::Null;
+            } else if matches!(selector, CurrentSelector::Strand { strand_id } if strand_id == &id)
+            {
+                value["state"] = json!("active");
             }
         }
         let inventory = kanban_inventory_from_current(&view, Some(&board))
             .unwrap()
             .unwrap();
+        assert_eq!(inventory.cleared_cards.len(), 1);
+        assert_eq!(inventory.cleared_cards[0].0, id.as_str());
         assert!(
             inventory
                 .strands

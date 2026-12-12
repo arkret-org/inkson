@@ -16,7 +16,7 @@ use crate::state::VerifiedPollInput;
 
 struct PollMessage<'a> {
     original: &'a VerifiedPollInput,
-    body_source: &'a VerifiedPollInput,
+    revisions: Vec<(&'a VerifiedPollInput, PollContentBlock)>,
     strand_id: arkret_sdk::StrandId,
     block: Option<PollContentBlock>,
     original_unresolved: bool,
@@ -156,7 +156,7 @@ pub(super) fn verified_poll_cards(
                     arkret_sdk::MessageId::from_event_id(&event.event_id),
                     PollMessage {
                         original: input,
-                        body_source: input,
+                        revisions: Vec::new(),
                         strand_id: match payload.strand_id {
                             Some(id) => id,
                             None => continue,
@@ -180,7 +180,8 @@ pub(super) fn verified_poll_cards(
                 };
                 if current.redacted
                     || current.original_unresolved
-                    || matches!(&current.block, Some(PollContentBlock::Definition(_)))
+                    || current.original.event.actor_id != event.actor_id
+                    || !matches!(&current.block, Some(PollContentBlock::Response(_)))
                     || (payload.content.is_none() && payload.encrypted_content.is_none())
                 {
                     continue;
@@ -192,16 +193,26 @@ pub(super) fn verified_poll_cards(
                     payload.content,
                     payload.encrypted_content,
                 );
-                current.unresolved = block.is_err();
-                if current.unresolved {
-                    unknown.push(input.accepted_ref.clone());
+                // The original Message fixes the response class, actor and poll.
+                // An unresolved revision makes the tally provisional. Only a
+                // valid same-poll response may replace the last eligible one.
+                let next = match block {
+                    Err(()) => {
+                        unknown.push(input.accepted_ref.clone());
+                        continue;
+                    }
+                    Ok(None) => continue,
+                    Ok(Some(block)) => block,
+                };
+                if let (
+                    Some(PollContentBlock::Response(previous)),
+                    PollContentBlock::Response(revision),
+                ) = (&current.block, &next)
+                    && current.original.event.scope_ref == event.scope_ref
+                    && previous.poll_response.poll_ref == revision.poll_response.poll_ref
+                {
+                    current.revisions.push((input, next));
                 }
-                // Only the creation Event can establish a poll's definition.
-                current.block = block
-                    .ok()
-                    .flatten()
-                    .filter(|block| matches!(block, PollContentBlock::Response(_)));
-                current.body_source = input;
             }
             arkret_sdk::EventKind::MessageRedact => {
                 let Ok(payload) = serde_json::from_value::<MessageRedactPayload>(
@@ -394,18 +405,47 @@ pub(super) fn verified_poll_cards(
             let Some(PollContentBlock::Response(response)) = &message.block else {
                 return None;
             };
-            Some((message, response))
+            let index = *indexes.get(&response.poll_response.poll_ref)?;
+            let card = &cards[index];
+            let answers = card
+                .options
+                .iter()
+                .map(|option| option.id.clone())
+                .collect();
+            // Determine eligibility before choosing the latest revision. A
+            // late or quarantined edit cannot erase the last eligible vote.
+            let latest = message.revisions.iter().rev().find_map(|(source, block)| {
+                let PollContentBlock::Response(candidate) = block else {
+                    return None;
+                };
+                if cutoffs
+                    .get(&candidate.poll_response.poll_ref)
+                    .is_some_and(|cutoff| source.accepted_ref.stream_position >= *cutoff)
+                    || quarantined.contains(source.event.event_id.as_str())
+                    || arkret_models_collaboration::poll::validate_poll_selections(
+                        &candidate.poll_response.selections,
+                        &answers,
+                        card.max_selection_count as usize,
+                    )
+                    .is_err()
+                {
+                    return None;
+                }
+                Some((*source, candidate))
+            });
+            let (source, response) = latest.unwrap_or((message.original, response));
+            Some((message, source, response))
         })
         .collect::<Vec<_>>();
-    responses.sort_by_key(|(message, _)| {
+    responses.sort_by_key(|(_, body_source, _)| {
         (
-            &message.body_source.accepted_ref.stream_ref,
-            message.body_source.accepted_ref.stream_position,
+            &body_source.accepted_ref.stream_ref,
+            body_source.accepted_ref.stream_position,
         )
     });
     let mut reduced = PollResponseSet::default();
     let mut accepted = BTreeMap::new();
-    for (message, response) in responses {
+    for (message, body_source, response) in responses {
         let Some(index) = indexes.get(&response.poll_response.poll_ref).copied() else {
             continue;
         };
@@ -416,10 +456,11 @@ pub(super) fn verified_poll_cards(
             >= message.original.accepted_ref.stream_position
             || poll.original.event.scope_ref != message.original.event.scope_ref
             || poll.strand_id != message.strand_id
-            || quarantined.contains(message.body_source.event.event_id.as_str())
+            || quarantined.contains(message.original.event.event_id.as_str())
+            || quarantined.contains(body_source.event.event_id.as_str())
             || cutoffs
                 .get(&response.poll_response.poll_ref)
-                .is_some_and(|cutoff| message.body_source.accepted_ref.stream_position >= *cutoff)
+                .is_some_and(|cutoff| body_source.accepted_ref.stream_position >= *cutoff)
         {
             continue;
         }
@@ -428,14 +469,14 @@ pub(super) fn verified_poll_cards(
                 Some(id) => id,
                 None => continue,
             },
-            stream_ref: message.body_source.accepted_ref.stream_ref.clone(),
+            stream_ref: body_source.accepted_ref.stream_ref.clone(),
             poll_ref: response.poll_response.poll_ref.clone(),
             poll_event_ref: poll.original.event.event_id.clone(),
             actor_id: message.original.event.actor_id.clone(),
         };
-        let heads = if message.body_source.event.kind == arkret_sdk::EventKind::MessageCreate {
+        let heads = if body_source.event.kind == arkret_sdk::EventKind::MessageCreate {
             serde_json::from_value::<MessageCreatePayload>(serde_json::json!(
-                &message.body_source.event.payload
+                &body_source.event.payload
             ))
             .map(|payload| payload.poll_response_heads)
             .unwrap_or_default()
@@ -447,7 +488,7 @@ pub(super) fn verified_poll_cards(
             .iter()
             .map(|option| option.id.clone())
             .collect();
-        let source = message.body_source.accepted_ref.clone();
+        let source = body_source.accepted_ref.clone();
         let Ok(vote) = VerifiedPollVote::new(
             partition.clone(),
             source.clone(),

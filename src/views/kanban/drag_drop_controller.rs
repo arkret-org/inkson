@@ -1548,6 +1548,7 @@ pub(super) fn submit_strand_position_move(
         }
     };
     let effect_json = match &effect {
+        StrandPositionEffect::Clear => serde_json::Value::Null,
         StrandPositionEffect::SetPosition {
             list_space_id,
             rank,
@@ -1610,6 +1611,7 @@ pub(super) fn submit_strand_position_move(
             } => json!({"list_space_id": list_space_id, "rank": rank}),
         },
         target_position: match &effect {
+            StrandPositionEffect::Clear => serde_json::Value::Null,
             StrandPositionEffect::SetPosition {
                 list_space_id,
                 rank,

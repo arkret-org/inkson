@@ -68,6 +68,9 @@ fn dispatch(
     {
         return;
     }
+    if action == MessageMenuAction::Edit && is_poll_message(controller, &message) {
+        return;
+    }
     let command = command_context(&context, private);
     match action {
         MessageMenuAction::Reply => {
@@ -91,6 +94,12 @@ fn dispatch(
     }
 }
 
+fn is_poll_message(controller: ChatController, message: &ChatMessage) -> bool {
+    controller.poll_cards.get().iter().any(|card| {
+        poll_card_matches_render_ids(card, &message.id, message.protocol_message_id.as_deref())
+    })
+}
+
 fn entries(
     scope: &Scope,
     app: Rc<crate::presentation::InksonContext>,
@@ -102,11 +111,10 @@ fn entries(
 ) -> Vec<MessageMenuEntry> {
     let mut actions = Vec::new();
     if !redacted && !private {
-        actions.extend([
-            MessageMenuAction::Reply,
-            MessageMenuAction::React,
-            MessageMenuAction::Edit,
-        ]);
+        actions.extend([MessageMenuAction::Reply, MessageMenuAction::React]);
+        if !is_poll_message(controller, &row.get()) {
+            actions.push(MessageMenuAction::Edit);
+        }
     }
     if !private {
         actions.push(MessageMenuAction::SharedPin);

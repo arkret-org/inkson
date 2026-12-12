@@ -16,6 +16,10 @@ pub(super) enum CardAssignmentMutation {
         actor_id: arkret_sdk::ActorId,
         operation: crate::operation::LocalOperation,
     },
+    Replace {
+        actor_id: arkret_sdk::ActorId,
+        operation: crate::operation::LocalOperation,
+    },
     /// Removing an existing assignment, which already has a Relation id.
     Tombstone {
         actor_id: arkret_sdk::ActorId,
@@ -28,20 +32,24 @@ impl CardAssignmentMutation {
     /// The Relation this mutation acts on, when it already exists.
     pub(super) fn relation_id(&self) -> Option<&str> {
         match self {
-            Self::Create { .. } => None,
+            Self::Create { .. } | Self::Replace { .. } => None,
             Self::Tombstone { relation_id, .. } => Some(relation_id),
         }
     }
 
     pub(super) fn actor_id(&self) -> &arkret_sdk::ActorId {
         match self {
-            Self::Create { actor_id, .. } | Self::Tombstone { actor_id, .. } => actor_id,
+            Self::Replace { actor_id, .. }
+            | Self::Create { actor_id, .. }
+            | Self::Tombstone { actor_id, .. } => actor_id,
         }
     }
 
     pub(super) fn operation(&self) -> &crate::operation::LocalOperation {
         match self {
-            Self::Create { operation, .. } | Self::Tombstone { operation, .. } => operation,
+            Self::Replace { operation, .. }
+            | Self::Create { operation, .. }
+            | Self::Tombstone { operation, .. } => operation,
         }
     }
 }
@@ -53,6 +61,7 @@ impl CardAssignmentMutation {
 #[serde(untagged)]
 enum QueuedAssignmentBody {
     Create(Box<arkret_sdk::RelationCreatePayload>),
+    Replace(Box<arkret_models_collaboration::events_payloads::relation::RelationReplacePayload>),
     Tombstone(Box<arkret_sdk::RelationTombstonePayload>),
 }
 
@@ -75,6 +84,9 @@ fn queued_assignment_body(
     mutation: &CardAssignmentMutation,
 ) -> anyhow::Result<QueuedAssignmentBody> {
     Ok(match mutation {
+        CardAssignmentMutation::Replace { operation, .. } => QueuedAssignmentBody::Replace(
+            Box::new(operation.typed_payload::<arkret_wire::event_spec::RelationReplace>()?),
+        ),
         CardAssignmentMutation::Create { operation, .. } => QueuedAssignmentBody::Create(Box::new(
             operation.typed_payload::<arkret_wire::event_spec::RelationCreate>()?,
         )),
@@ -105,10 +117,34 @@ pub(super) fn card_assignment_mutations(
     // `actor_id` (the acting user / event author, an principal_id) signs the
     // assignment events; `assignee_id` is the person being assigned/unassigned
     // and only appears as the relation target.
-    // A changed endpoint retires its old domain before creating the new
-    // edge (relation.md section 6.3). Construction and submission share this
-    // order, including the durable queue's operation timestamps.
-    for assignee_id in current_actor_ids.difference(selected_actor_ids) {
+    // Pair the changed assignees in canonical order. Each pair is one atomic handover.
+    let mut removed = current_actor_ids.difference(selected_actor_ids).peekable();
+    let mut added = selected_actor_ids.difference(&current_actor_ids).peekable();
+    while let (Some(&old), Some(&new)) = (removed.peek(), added.peek()) {
+        let old_basis = current_by_actor
+            .get(old)
+            .ok_or("missing exact previous assignment")?;
+        let new_basis = current_by_actor
+            .get(new)
+            .ok_or("missing exact new assignment")?;
+        let operation = crate::operation::ak_ops::replace_assignee(
+            realm_id,
+            actor_id,
+            &current.id,
+            (old, old_basis),
+            (new, new_basis),
+        )
+        .map_err(|err| format!("cannot build reassignment: {err:#}"))?
+        .build_sdk_event("inkson")
+        .map_err(|err| format!("cannot build reassignment event: {err}"))?;
+        mutations.push(CardAssignmentMutation::Replace {
+            actor_id: new.clone(),
+            operation,
+        });
+        removed.next();
+        added.next();
+    }
+    for assignee_id in removed {
         let current_basis = current_by_actor.get(assignee_id).ok_or_else(|| {
             format!(
                 "assignment for {} lacks a verified exact current result",
@@ -137,7 +173,7 @@ pub(super) fn card_assignment_mutations(
             operation,
         });
     }
-    for assignee_id in selected_actor_ids.difference(&current_actor_ids) {
+    for assignee_id in added {
         let current_basis = current_by_actor.get(assignee_id).ok_or_else(|| {
             format!(
                 "assignment for {} lacks a verified exact current result",
@@ -223,7 +259,11 @@ pub(super) fn assignment_relations_after_mutations(
         .cloned()
         .collect::<Vec<_>>();
     for mutation in mutations {
-        if let CardAssignmentMutation::Create {
+        if let CardAssignmentMutation::Replace {
+            actor_id,
+            operation,
+        }
+        | CardAssignmentMutation::Create {
             actor_id,
             operation,
         } = mutation

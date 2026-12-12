@@ -254,6 +254,17 @@ fn apply_move_to_view(
     record: &RawOperationRecord,
 ) {
     let body = op_body(record);
+    if body
+        .and_then(|v| v.get("target_space_id"))
+        .is_some_and(serde_json::Value::is_null)
+    {
+        if json_path_string(body, &["board_space_id"]) == view.board_space_id {
+            view.list_space_id = None;
+            view.rank = None;
+            view.board_space_id = None;
+        }
+        return;
+    }
     if let Some(target) = json_path_string(body, &["target_space_id"]) {
         view.list_space_id = Some(target);
     }
@@ -461,6 +472,31 @@ fn strand_views_with_aliases(
                     by_id.insert(view.strand_id.clone(), view);
                 }
             }
+            event_kind_str::SPACE_REBALANCE_RANKS => {
+                let Some(payload)=op_body(record).and_then(|body|serde_json::from_value::<arkret_models_collaboration::events_payloads::space::SpaceRebalanceRanksPayload>(body.clone()).ok()) else {continue};
+                let positions = by_id
+                    .values()
+                    .filter(|row| {
+                        row.board_space_id.as_deref() == Some(payload.board_space_id.as_str())
+                            && row.list_space_id.as_deref() == Some(payload.list_space_id.as_str())
+                    })
+                    .map(|row| {
+                        Some((
+                            arkret_wire::StrandId::new(row.strand_id.clone()).ok()?,
+                            row.rank.clone()?,
+                        ))
+                    })
+                    .collect::<Option<Vec<_>>>();
+                if let Some(positions) = positions
+                    && let Ok(ranks) = arkret_event_draft::apply_rank_rebalance(&payload, positions)
+                {
+                    for (id, rank) in ranks {
+                        if let Some(view) = by_id.get_mut(id.as_str()) {
+                            view.rank = Some(rank);
+                        }
+                    }
+                }
+            }
             event_kind_str::STRAND_MOVE => {
                 if let Some(id) = op_strand_target_id(record)
                     .map(|id| resolve_event_derived_target_alias(aliases, &id))
@@ -560,7 +596,7 @@ pub(crate) fn space_container_views_from_projection_and_ops(
     realm_id: &str,
     current_entries: &[arkret_wire::CurrentState],
 ) -> Vec<crate::state::projection_views::SpaceContainerProjectionView> {
-    let terminal_ids = terminal_space_ids_from_current(current_entries, realm_id);
+    let mut terminal_ids = terminal_space_ids_from_current(current_entries, realm_id);
     let aliases = event_derived_target_aliases(ops);
     let mut order = projected
         .iter()
@@ -680,6 +716,21 @@ pub(crate) fn space_container_views_from_projection_and_ops(
                     && view.state != arkret_sdk::SpaceState::Tombstoned
                 {
                     apply_space_update_to_view(view, record);
+                }
+            }
+            event_kind_str::SPACE_PARENT => {
+                if let Some(id) = op_space_target_id(record)
+                    && let Some(view) = by_id.get_mut(&id)
+                    && view.state != arkret_sdk::SpaceState::Tombstoned
+                    && let Some(parent) =
+                        op_body(record).and_then(|body| body.get("parent_space_id"))
+                {
+                    view.parent_space_id = parent.as_str().map(str::to_owned);
+                }
+            }
+            event_kind_str::SPACE_TOMBSTONE => {
+                if let Some(id) = op_space_target_id(record) {
+                    terminal_ids.insert(id);
                 }
             }
             event_kind_str::SPACE_ARCHIVE => {
@@ -1671,6 +1722,75 @@ mod tests {
         assert!(todos.cards.is_empty(), "card left the origin list");
         assert_eq!(doing.cards.len(), 1, "card moved into the target list");
         assert_eq!(doing.cards[0].title, "moving card");
+    }
+
+    #[test]
+    fn accepted_space_events_replay_rebalance_parent_and_tombstone() {
+        let board = arkret_wire::SpaceId::new(BOARD).unwrap();
+        let list = arkret_wire::SpaceId::new(LIST_A).unwrap();
+        let a =
+            arkret_wire::StrandId::new("ak:strand:AUifoAUG8AEOHYXp999WnI7WlLt19ByDoqYUsFwbw4A4")
+                .unwrap();
+        let b =
+            arkret_wire::StrandId::new("ak:strand:AY6DJbBwavsGTQuBZZiqqw9MVcqPZ8QX8invQ3i2kpi7")
+                .unwrap();
+        let mut events = vec![
+            space_create_event(BOARD, "board", "Board", None),
+            space_create_event(LIST_A, "list", "One", Some(BOARD)),
+            space_create_event(LIST_B, "list", "Two", Some(BOARD)),
+        ];
+        for id in [&a, &b] {
+            events.extend(strand_create_and_place_events(
+                id.as_str(),
+                "ak:did_core:web:alice.example",
+                "card",
+                BOARD,
+                LIST_A,
+                "P",
+                "2026-06-28T00:01:00.000Z",
+            ));
+        }
+        let positions = vec![(a, "P".into()), (b, "P".into())];
+        let rebalance =
+            arkret_event_draft::prepare_rank_rebalance(board, list, positions.clone()).unwrap();
+        let expected = arkret_event_draft::apply_rank_rebalance(&rebalance, positions).unwrap();
+        for (i, kind, body) in [
+            (4, "ak.space.rebalance_ranks", json!(rebalance)),
+            (
+                5,
+                "ak.space.parent",
+                json!({"space_id":LIST_B,"parent_space_id":null,"expected_parent_space_id":BOARD}),
+            ),
+            (6, "ak.space.tombstone", json!({"space_id":LIST_A})),
+        ] {
+            let id = arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [i; 32]);
+            events.push(sdk_event(
+                id.as_str(),
+                kind,
+                u64::from(i),
+                &format!("2026-06-28T00:0{i}:00.000Z"),
+                body,
+            ));
+        }
+        let ops = kanban_operations_from_events(&events);
+        let strands = strand_views_from_ops(&ops);
+        for (id, rank) in expected {
+            let row = strands
+                .iter()
+                .find(|row| row.strand_id == id.as_str())
+                .unwrap();
+            assert_eq!(row.rank.as_ref(), Some(&rank));
+        }
+        let spaces = space_container_views_from_ops(&ops, REALM);
+        assert_eq!(spaces.len(), 2);
+        assert!(
+            spaces
+                .iter()
+                .find(|row| row.space_id == LIST_B)
+                .unwrap()
+                .parent_space_id
+                .is_none()
+        );
     }
 
     #[test]

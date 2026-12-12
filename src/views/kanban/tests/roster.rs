@@ -256,17 +256,21 @@ fn assignment_mutations_preserve_same_principal_accounts_at_different_stations()
         &handover_bases,
     )
     .unwrap();
-    assert_eq!(handover.len(), 2);
+    assert_eq!(handover.len(), 1);
     assert_eq!(
         handover
             .iter()
             .map(|mutation| mutation.operation().kind().as_str())
             .collect::<Vec<_>>(),
-        ["ak.relation.tombstone", "ak.relation.create"]
+        ["ak.relation.replace"]
     );
-    assert_eq!(handover[0].relation_id(), Some(removed_relation_id));
-    assert_eq!(handover[0].actor_id(), &first);
-    assert_eq!(handover[1].actor_id(), &second);
+    let replacement = handover[0]
+        .operation()
+        .typed_payload::<arkret_wire::event_spec::RelationReplace>()
+        .unwrap();
+    assert_eq!(replacement.old_relation_id.as_str(), removed_relation_id);
+    assert_eq!(handover[0].actor_id(), &second);
+    assert_eq!(replacement.relation.to_ref, second.clone().into());
 }
 
 #[test]

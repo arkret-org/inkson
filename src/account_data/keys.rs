@@ -128,11 +128,9 @@ pub fn saved_account_data_key(
 
 pub fn search_index_manifest_account_data_key(
     namespace_key: &[u8],
-    realm_id: &str,
+    scope_ref: &arkret_wire::ScopeRef,
 ) -> anyhow::Result<String> {
-    let realm_id = arkret_sdk::RealmId::new(realm_id.to_owned())
-        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
-    arkret_sdk::search_index_manifest_account_data_key(namespace_key, &realm_id)
+    arkret_sdk::search_index_manifest_account_data_key(namespace_key, scope_ref)
         .map_err(|error| anyhow::anyhow!(error.to_string()))
 }
 
