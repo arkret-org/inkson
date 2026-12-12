@@ -2,7 +2,7 @@
 //!
 //! A write finishes at one boundary: finalized producer content yields one
 //! content-derived `event_id`. The Station assigns the independent stream
-//! position only in its RealmCommit; test timestamps disambiguate unit members.
+//! position only in its StreamCommit; test timestamps disambiguate unit members.
 //!
 //! Deliberately built only from `inkson`'s public surface: the crate's own
 //! `cfg(test)` helpers are unreachable here, and a test-only escape hatch in the

@@ -191,12 +191,11 @@ pub(crate) fn build_admission_events_with_binding(
     claim_receipt: &arkret_sdk::PeerKeyPackageClaimReceipt,
     pinned_binding: Option<&arkret_sdk::MlsGovernanceBindingPayload>,
 ) -> Result<RealmMlsAdmissionEvents, String> {
-    let realm_id = effective_scope
-        .realm_id_opt()
-        .ok_or_else(|| "MLS admission scope has no Realm".to_owned())?
-        .clone();
+    let scope_key = effective_scope
+        .effective_scope_key()
+        .map_err(|e| e.to_string())?;
     let (actor_id, requester) =
-        admission_actor_and_requester(state_store, realm_id.as_str(), actor_id, device_id)?;
+        admission_actor_and_requester(state_store, scope_key, actor_id, device_id)?;
     validate_claim_receipt_for_admission(
         state_store,
         effective_scope,
@@ -232,7 +231,10 @@ pub(crate) fn build_admission_events_with_binding(
         )?,
         None => crate::mls::group_events::mls_commit_event_from_store_for_effective_scope(
             state_store,
-            realm_id.as_str(),
+            effective_scope
+                .require_realm_id()
+                .map_err(|e| e.to_string())?
+                .as_str(),
             authority,
             &staged,
         )?,
@@ -248,7 +250,6 @@ pub(crate) fn build_admission_events_with_binding(
             );
         }
         Ok(vec![build_welcome_delivery(
-            &realm_id,
             &welcome_scope,
             &commit_event.event_id,
             &target_actor,
@@ -274,18 +275,15 @@ fn validate_claim_receipt_for_admission(
     claim_request_id: &str,
     receipt: &arkret_sdk::PeerKeyPackageClaimReceipt,
 ) -> Result<(), String> {
-    let expected_realm = effective_scope
-        .realm_id_opt()
-        .ok_or_else(|| "MLS admission scope has no Realm".to_owned())?;
     // The receipt names the requester as a complete account; it is compared as
     // one value, never by principal alone.
     if receipt.request.requester_account_id.as_ref() != Some(authority)
         || receipt.request.target_principal_id().as_ref() != Some(&claim.principal_id)
-        || &receipt.request.intended_realm_id != expected_realm
+        || &receipt.request.intended_scope != effective_scope
         || receipt.request.claim_request_id.as_str() != claim_request_id
     {
         return Err(
-            "KeyPackage claim receipt does not match the exact requester, target, Realm, MLS group, and claim request id"
+            "KeyPackage claim receipt does not match the exact requester, target, scope, MLS group, and claim request id"
                 .to_owned(),
         );
     }
@@ -305,20 +303,20 @@ fn validate_claim_receipt_for_admission(
 /// The wire recipient endpoint one Welcome draft is addressed to.
 fn welcome_recipient_endpoint(
     recipient: &arkret_sdk::MlsEndpointIdentity,
-) -> Result<arkret_wire::MlsWelcomeRecipientEndpoint, String> {
+) -> Result<arkret_wire::EndpointId, String> {
     match recipient {
         arkret_sdk::MlsEndpointIdentity::HumanDevice { device_id, .. } => {
-            Ok(arkret_wire::MlsWelcomeRecipientEndpoint::Device {
+            Ok(arkret_wire::EndpointId::Device {
                 device_id: device_id.clone(),
             })
         }
         arkret_sdk::MlsEndpointIdentity::AgentRuntime {
             verification_method,
             ..
-        } => Ok(arkret_wire::MlsWelcomeRecipientEndpoint::AgentRuntime {
+        } => Ok(arkret_wire::EndpointId::AgentRuntime {
             verification_method: verification_method.clone(),
         }),
-        // `MlsWelcomeRecipientEndpoint` has no minimal-metadata pairwise
+        // `EndpointId` has no minimal-metadata pairwise
         // variant, so a delivery cannot be addressed to a pairwise endpoint.
         // Fail closed rather than mislabel the recipient as a device.
     }
@@ -330,7 +328,6 @@ fn welcome_recipient_endpoint(
 /// atomic submission is what makes it deliverable; a delivery whose Commit is
 /// rejected is never queued.
 fn build_welcome_delivery(
-    realm_id: &arkret_sdk::RealmId,
     effective_scope: &arkret_sdk::ScopeRef,
     commit_event_ref: &arkret_sdk::EventId,
     recipient_actor_id: &arkret_sdk::ActorId,
@@ -345,7 +342,7 @@ fn build_welcome_delivery(
     .map_err(|error| format!("invalid Welcome delivery id: {error}"))?;
     let unsigned = UnsignedWelcomeDelivery {
         welcome_id,
-        realm_id: realm_id.clone(),
+
         effective_scope: effective_scope.clone(),
         commit_event_ref: commit_event_ref.clone(),
         recipient_actor_id: recipient_actor_id.clone(),
@@ -387,11 +384,10 @@ fn build_welcome_delivery(
 /// The Welcome delivery body before its producer proof is attached.
 struct UnsignedWelcomeDelivery {
     welcome_id: arkret_wire::MlsWelcomeDeliveryId,
-    realm_id: arkret_sdk::RealmId,
     effective_scope: arkret_sdk::ScopeRef,
     commit_event_ref: arkret_sdk::EventId,
     recipient_actor_id: arkret_sdk::ActorId,
-    recipient_endpoint: arkret_wire::MlsWelcomeRecipientEndpoint,
+    recipient_endpoint: arkret_wire::EndpointId,
     keypackage_claim_ref: arkret_wire::KeypackageClaimId,
     ciphertext_base64url: arkret_sdk::Base64UrlString,
 }
@@ -403,7 +399,6 @@ impl UnsignedWelcomeDelivery {
     fn unsigned_body(&self) -> serde_json::Value {
         serde_json::json!({
             "welcome_id": self.welcome_id,
-            "realm_id": self.realm_id,
             "effective_scope": self.effective_scope,
             "commit_event_ref": self.commit_event_ref,
             "recipient_actor_id": self.recipient_actor_id,
@@ -419,7 +414,7 @@ impl UnsignedWelcomeDelivery {
     ) -> arkret_wire::MlsWelcomeDelivery {
         arkret_wire::MlsWelcomeDelivery {
             welcome_id: self.welcome_id,
-            realm_id: self.realm_id,
+
             effective_scope: self.effective_scope,
             commit_event_ref: self.commit_event_ref,
             recipient_actor_id: self.recipient_actor_id,
@@ -583,10 +578,10 @@ mod tests {
             claim_request_id: arkret_sdk::Base64UrlString::new(claim_request_id.to_owned())
                 .unwrap(),
             target_account_id: Some(claim.actor_id.as_account_id().unwrap().clone()),
-            effective_scope: arkret_sdk::ScopeRef::Realm {
+            intended_scope: arkret_sdk::ScopeRef::Realm {
                 realm_id: intended_realm_id.clone(),
             },
-            intended_realm_id,
+
             requester_account_id: Some(arkret_sdk::AccountId::new(
                 crate::mls_api_helpers::principal_core_id(requester).unwrap(),
                 arkret_sdk::DidCoreId::new("ak:did_core:web:ps.example").unwrap(),
@@ -676,7 +671,7 @@ mod tests {
                 device_id.clone()
             ))
             .unwrap(),
-            arkret_wire::MlsWelcomeRecipientEndpoint::Device { device_id }
+            arkret_wire::EndpointId::Device { device_id }
         );
         let method = arkret_sdk::DidUrl::new("did:web:agent.example#runtime-1").unwrap();
         let agent = arkret_sdk::MlsEndpointIdentity::agent_runtime(
@@ -688,7 +683,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             welcome_recipient_endpoint(&agent).unwrap(),
-            arkret_wire::MlsWelcomeRecipientEndpoint::AgentRuntime {
+            arkret_wire::EndpointId::AgentRuntime {
                 verification_method: method
             }
         );
@@ -701,7 +696,7 @@ mod tests {
                 "ak:mls_welcome_delivery:01904100-0000-7000-8000-000000000009".to_owned(),
             )
             .unwrap(),
-            realm_id: arkret_sdk::RealmId::new(REALM.to_owned()).unwrap(),
+
             effective_scope: arkret_sdk::ScopeRef::Realm {
                 realm_id: arkret_sdk::RealmId::new(REALM.to_owned()).unwrap(),
             },
@@ -713,7 +708,7 @@ mod tests {
                 crate::mls_api_helpers::principal_core_id("did:web:bob.example").unwrap(),
                 arkret_sdk::DidCoreId::new("ak:did_core:web:ps.example").unwrap(),
             )),
-            recipient_endpoint: arkret_wire::MlsWelcomeRecipientEndpoint::Device {
+            recipient_endpoint: arkret_wire::EndpointId::Device {
                 device_id: arkret_sdk::DeviceId::new(
                     "ak:device:01904100-0000-7000-8000-0000000000b1".to_owned(),
                 )
@@ -737,7 +732,6 @@ mod tests {
                 "commit_event_ref",
                 "effective_scope",
                 "keypackage_claim_ref",
-                "realm_id",
                 "recipient_actor_id",
                 "recipient_endpoint",
                 "welcome_id",
@@ -775,7 +769,7 @@ mod tests {
             serde_json::from_value(case["host_object"].clone()).unwrap();
         let unsigned = UnsignedWelcomeDelivery {
             welcome_id: delivery.welcome_id.clone(),
-            realm_id: delivery.realm_id.clone(),
+
             effective_scope: delivery.effective_scope.clone(),
             commit_event_ref: delivery.commit_event_ref.clone(),
             recipient_actor_id: delivery.recipient_actor_id.clone(),

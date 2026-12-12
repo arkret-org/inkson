@@ -10,7 +10,7 @@ own signing key.
 1. Sign in to the already-bound account and retain the Bound Account Handoff.
 2. Inkson requests a recovery session for the principal, replacement device and
    trust domain. The server snapshots the current DID/PCR generation, accepted
-   PCR stream head (`RealmCommit`) and recovery policy.
+   PCR stream head (`StreamCommit`) and recovery policy.
 3. Enter the Recovery Key locally. Inkson derives independent identity-root,
    recovery-proof and backup-HPKE keys and verifies their public commitments.
 

@@ -72,7 +72,7 @@ pub(crate) fn mls_authoring_intent(
             && intent.executed_by().is_none()
             && genesis.kind == arkret_sdk::EventKind::RealmCreate
             && genesis.scope_ref == arkret_sdk::ScopeRef::RealmGenesis
-            && genesis.realm_id == *realm
+            && genesis.require_realm_id()? == *realm
             && arkret_sdk::RealmId::from_event_id(&genesis.event_id) == *realm,
         "Direct MLS authoring and verified genesis differ"
     );
@@ -429,7 +429,7 @@ pub(crate) fn accepted_pair_commit<'a>(
     epoch: u64,
 ) -> anyhow::Result<&'a arkret_sdk::Event> {
     let matches = events.iter().filter(|event| {
-        event.realm_id.as_str() == realm_id
+        event.realm_id().is_some_and(|id|id.as_str()==realm_id)
             && event.kind == arkret_sdk::EventKind::MlsCommit
             && serde_json::from_value::<arkret_sdk::MlsCommitPayload>(
                 serde_json::to_value(&event.payload).unwrap_or_default(),
@@ -462,7 +462,7 @@ fn founding_genesis_prefix(
     keys: &arkret_identity::RealmAuthorityKeyMap,
 ) -> anyhow::Result<[arkret_sdk::Event; 4]> {
     let verified = arkret_identity::verify_realm_authority_bundle(bundle, freshness, keys)?;
-    let expected_stream = arkret_wire::CommitStreamRef::Realm {
+    let expected_stream = arkret_wire::StreamRef::Realm {
         realm_id: arkret_sdk::RealmId::new(realm_id.to_owned())?,
     };
     anyhow::ensure!(
@@ -529,7 +529,6 @@ async fn founding_own_station_prefix_inner(
         .restore_bound_anchor(&client, &reference, genesis)
         .await?;
     let request = arkret_sdk::StreamScanRequestBody {
-        realm_id: realm.clone(),
         stream_ref: reference.stream_ref.clone(),
         direction: arkret_sdk::StreamScanDirection::After(Some(0)),
         limit: 3,
@@ -745,7 +744,7 @@ pub(crate) async fn ensure_binding(
         events
             .iter()
             .any(|event| event.event_id == initial_state_ref
-                && event.realm_id == realm
+                && event.realm_id().as_ref() == Some(&realm)
                 && event.kind == EventKind::MlsCommit),
         "initial exact-pair reference is absent from accepted Realm history"
     );
@@ -1146,13 +1145,13 @@ mod tests {
         if let arkret_wire::CommittedEventView::Full(item) =
             &mut invalid_commit.0.committed_events[2]
         {
-            item.commit.commit_id = arkret_sdk::RealmCommitId::from_digest([99; 32]);
+            item.commit.commit_id = arkret_sdk::StreamCommitId::from_digest([99; 32]);
         }
         candidates.push(invalid_commit);
         let mut fork = backfill.clone();
         if let arkret_wire::CommittedEventView::Full(item) = &mut fork.0.committed_events[1] {
             item.commit.previous_commit_ref =
-                Some(arkret_sdk::RealmCommitId::from_digest([98; 32]));
+                Some(arkret_sdk::StreamCommitId::from_digest([98; 32]));
             item.commit = crate::test_support::committed_event::FixtureStation::did_web()
                 .seal_commit(item.commit.clone());
         }
@@ -1223,13 +1222,13 @@ mod tests {
         .unwrap()
         .expect_verifiable();
         let intent: crate::operation::EventIntent = serde_json::from_value(json!({
-            "kind":"ak.mls.commit", "scope_ref":{"kind":"realm","realm_id":create.realm_id},
+            "kind":"ak.mls.commit", "scope_ref":{"kind":"realm","realm_id":create.require_realm_id().unwrap()},
             "actor_id":founder, "created_at":"2026-05-19T00:00:00.000Z", "payload":{}
         }))
         .unwrap();
         let coordinates: arkret_sdk::direct_conversation::DirectConversationCoordinates =
             serde_json::from_value(json!({
-                "pair_key": format!("sha256:{}", "ab".repeat(32)), "realm_id":create.realm_id,
+                "pair_key": format!("sha256:{}", "ab".repeat(32)), "realm_id":create.require_realm_id().unwrap(),
                 "main_strand_id":"ak:strand:AWgGCEbMHnelRQfzqg1C_onV9Ej_FdpdAZyM_JoFgAd3"
             }))
             .unwrap();

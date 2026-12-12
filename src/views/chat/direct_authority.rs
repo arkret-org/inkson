@@ -498,9 +498,9 @@ pub(super) fn direct_authority(
                             .ok()
                             .and_then(|realm_id| {
                                 store
-                                    .verified_commit_stream_cursor(
-                                        &arkret_sdk::CommitStreamRef::Realm { realm_id },
-                                    )
+                                    .verified_commit_stream_cursor(&arkret_sdk::StreamRef::Realm {
+                                        realm_id,
+                                    })
                                     .ok()
                                     .flatten()
                             });

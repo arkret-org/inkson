@@ -63,7 +63,7 @@ pub(crate) fn kanban_inventory_from_current(
     view: &crate::current_projection::RealmCurrentView,
     preferred_board: Option<&arkret_sdk::SpaceId>,
 ) -> anyhow::Result<Option<KanbanCurrentInventory>> {
-    use arkret_wire::{CommitStreamRef, CurrentSelector, CurrentState};
+    use arkret_wire::{CurrentSelector, CurrentState, StreamRef};
 
     use crate::state::projection_views::{AssignedToRelationProjectionView, StrandProjectionView};
 
@@ -94,7 +94,7 @@ pub(crate) fn kanban_inventory_from_current(
             ..
         } = row;
         anyhow::ensure!(
-            source_stream_ref.realm_id() == &realm,
+            source_stream_ref.realm_id() == Some(&realm),
             "Kanban current row belongs to another Realm"
         );
         match selector {
@@ -104,7 +104,7 @@ pub(crate) fn kanban_inventory_from_current(
                     strand.id.as_ref() == Some(strand_id) && strand.realm_id == realm,
                     "Kanban current Strand differs from its selector"
                 );
-                let scope_matches = matches!(source_stream_ref, CommitStreamRef::Realm { .. });
+                let scope_matches = matches!(source_stream_ref, StreamRef::Realm { .. });
                 anyhow::ensure!(
                     scope_matches,
                     "Kanban current Strand differs from its source scope"
@@ -149,7 +149,7 @@ pub(crate) fn kanban_inventory_from_current(
                 strand_id,
             } => {
                 anyhow::ensure!(
-                    matches!(source_stream_ref, CommitStreamRef::Realm { .. }),
+                    matches!(source_stream_ref, StreamRef::Realm { .. }),
                     "Kanban position must be selected by its Realm"
                 );
                 let position: Option<
@@ -266,7 +266,7 @@ pub(crate) fn hide_unreadable_pre_join_cards(
 fn pre_join_encrypted_titles(
     view: &crate::current_projection::RealmCurrentView,
 ) -> BTreeSet<String> {
-    use arkret_wire::{CommitStreamRef, CurrentSelector, CurrentState};
+    use arkret_wire::{CurrentSelector, CurrentState, StreamRef};
     let Some(floor) = view.since_join_floor.filter(|_| view.complete_cut) else {
         return BTreeSet::new();
     };
@@ -295,7 +295,7 @@ fn pre_join_encrypted_titles(
                 revision,
                 value,
             } = entry;
-            let CommitStreamRef::Realm { realm_id } = source_stream_ref else {
+            let StreamRef::Realm { realm_id } = source_stream_ref else {
                 return None;
             };
             if realm_id.as_str() != view.realm_id {
@@ -363,7 +363,7 @@ mod tests {
         accepted.payload["write_state"] = json!("accepted");
         accepted.payload["card_display_commit"] = json!({
             "stream_ref":{"kind":"realm","realm_id":REALM},
-            "revision":{"stream_position":11,"commit_id":arkret_sdk::RealmCommitId::from_digest([11;32])}
+            "revision":{"stream_position":11,"commit_id":arkret_sdk::StreamCommitId::from_digest([11;32])}
         });
         let history = operation(
             40_002,
@@ -422,11 +422,11 @@ mod tests {
     fn row(selector: CurrentSelector, value: impl serde::Serialize) -> CurrentState {
         CurrentState::Value {
             selector,
-            source_stream_ref: arkret_sdk::CommitStreamRef::Realm {
+            source_stream_ref: arkret_sdk::StreamRef::Realm {
                 realm_id: arkret_sdk::RealmId::new(REALM).unwrap(),
             },
             revision: CurrentRevision {
-                commit_id: arkret_sdk::RealmCommitId::from_digest([9; 32]),
+                commit_id: arkret_sdk::StreamCommitId::from_digest([9; 32]),
                 stream_position: 9,
             },
             value: serde_json::to_value(value).unwrap(),
@@ -565,7 +565,7 @@ mod tests {
         } = &mut paired;
         let source = arkret_wire::CommittedEventRef {
             event_id: event(4),
-            commit_id: arkret_sdk::RealmCommitId::from_digest([4; 32]),
+            commit_id: arkret_sdk::StreamCommitId::from_digest([4; 32]),
             stream_ref: source_stream_ref.clone(),
             stream_position: 4,
         };
@@ -679,7 +679,7 @@ mod tests {
                 card.title = card.id.clone();
                 card.state = CardState::Synced;
                 card.authoring_basis = Some(CurrentRevision {
-                    commit_id: arkret_sdk::RealmCommitId::from_digest([9; 32]),
+                    commit_id: arkret_sdk::StreamCommitId::from_digest([9; 32]),
                     stream_position: 5,
                 });
                 card
@@ -878,7 +878,7 @@ mod tests {
         let stream = json!({"kind":"realm","realm_id":REALM});
         create.payload["card_display_commit"] = json!({
             "stream_ref":stream, "revision":{"stream_position":11,
-            "commit_id":arkret_sdk::RealmCommitId::from_digest([11;32])}
+            "commit_id":arkret_sdk::StreamCommitId::from_digest([11;32])}
         });
         assert_eq!(
             shown(&current, &create),

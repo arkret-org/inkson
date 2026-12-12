@@ -124,7 +124,7 @@ pub fn action_approve_dialog(
                                         crate::operation::TypedOperationBuilder::new::<
                                             arkret_sdk::event_spec::AgentActionApprove,
                                         >(
-                                            &publication.realm_id.to_string(),
+                                            &publication.require_realm_id()?.to_string(),
                                             &props.actor_id,
                                             payload,
                                         )
@@ -274,7 +274,9 @@ pub fn draft_approval_panel(
                                         crate::operation::TypedOperationBuilder::new::<
                                             arkret_sdk::event_spec::AgentActionApprove,
                                         >(
-                                            &publication.realm_id.to_string(), &actor, payload
+                                            &publication.require_realm_id()?.to_string(),
+                                            &actor,
+                                            payload,
                                         )
                                         .build_sdk_event("inkson")?
                                         .with_publication_event(publication)

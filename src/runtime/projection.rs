@@ -88,7 +88,7 @@ pub struct AdmittedSignal {
     /// The scope authorization basis retained from the verified envelope.
     pub product_authority: Option<Box<arkret_sdk::SignalProductAuthority>>,
     pub call_invitation: Option<Box<arkret_sdk::CallInvitationDeliveryView>>,
-    pub authority_commit_id: arkret_sdk::RealmCommitId,
+    pub authority_commit_id: arkret_sdk::StreamCommitId,
     /// Each stream binds its own authority cut.
 
     /// The registered closed profile this plaintext parsed as. Consumers match

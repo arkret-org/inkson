@@ -96,7 +96,7 @@ impl ConfirmedBackupBasis {
             "backup device generation must be positive"
         );
         Ok(arkret_sdk::KeyBackupSourceCommitRef {
-            realm_commit_id: self.state.authority_commit_id.clone(),
+            stream_commit_id: self.state.authority_commit_id.clone(),
             device_generation_ref: self.trust_anchor.generation_ref,
         })
     }
@@ -211,7 +211,7 @@ pub(super) async fn verify_envelope_source(
     anyhow::ensure!(
         original.event.event_id == *authorization
             && original.event.kind == arkret_sdk::EventKind::DeviceAuthorize
-            && original.event.realm_id == *control_realm
+            && original.event.realm_id().as_ref() == Some(control_realm)
             && original.event.scope_ref
                 == (arkret_sdk::ScopeRef::Realm {
                     realm_id: control_realm.clone()
@@ -329,7 +329,7 @@ mod tests {
             control_realm_id: arkret_sdk::RealmId::from_event_id(
                 &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [3; 32]),
             ),
-            authority_commit_id: arkret_sdk::RealmCommitId::from_digest([7; 32]),
+            authority_commit_id: arkret_sdk::StreamCommitId::from_digest([7; 32]),
             secret_storage: arkret_sdk::BackupActiveSeriesPointer::Absent {},
         }
     }
@@ -710,7 +710,7 @@ mod tests {
                     [99; 32],
                 ))
             } else {
-                genesis.realm_id.clone()
+                genesis.require_realm_id().unwrap().clone()
             };
             let mut body = backup.clone();
             if refusal == "wrong_envelope_key" {

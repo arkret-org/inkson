@@ -120,7 +120,7 @@ pub(crate) fn active_agents_only(
             matches!(agent.lifecycle, arkret_sdk::AgentLifecycleState::Active)
                 && matches!(
                     crate::views::agents::model::agent_projection_runtime_state(agent),
-                    arkret_sdk::AgentRuntimeState::Ready | arkret_sdk::AgentRuntimeState::Replacing
+                    arkret_sdk::AgentRuntimeState::Ready
                 )
         })
         .collect()

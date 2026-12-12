@@ -397,7 +397,7 @@ test('Personal Board and Chat orders use encrypted own-Station data and override
   for (const event of privateEvents) {
     expect(event.kind).toBe('ak.account_data.set');
     expect(event.payload.key).toBe('ak.client.ui_state');
-    expect(event.realm_id).not.toBe(DEMO_REALM);
+    expect(event.scope_ref.realm_id).not.toBe(DEMO_REALM);
     expect(event.payload.encrypted_payload.ciphertext).toEqual(expect.any(String));
     expect(event.payload.body).toBeUndefined();
   }

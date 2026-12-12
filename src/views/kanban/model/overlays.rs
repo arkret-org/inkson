@@ -288,9 +288,11 @@ pub(crate) fn overlay_pending_card_updates(
                 else {
                     continue;
                 };
-                let Some(stream) = marker.get("stream_ref").cloned().and_then(|value| {
-                    serde_json::from_value::<arkret_wire::CommitStreamRef>(value).ok()
-                }) else {
+                let Some(stream) = marker
+                    .get("stream_ref")
+                    .cloned()
+                    .and_then(|value| serde_json::from_value::<arkret_wire::StreamRef>(value).ok())
+                else {
                     continue;
                 };
                 let Some(accepted) = marker.get("revision").cloned().and_then(|value| {

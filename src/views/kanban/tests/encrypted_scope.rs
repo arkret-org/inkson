@@ -43,14 +43,14 @@ fn pending_welcome_delivery(
     );
     let delivery = arkret_wire::MlsWelcomeDelivery {
         welcome_id: arkret_wire::MlsWelcomeDeliveryId::new(welcome_id).unwrap(),
-        realm_id: scope.realm_id_opt().unwrap().clone(),
+
         effective_scope: scope.clone(),
         commit_event_ref: arkret_sdk::EventId::new(
             "ak:event:AZEvldDJcWI9IRHqP2BMibDDfc59Ax_LwrbsrQmeD6Ml",
         )
         .unwrap(),
         recipient_actor_id: arkret_sdk::ActorId::account(fixture::authority(recipient_actor)),
-        recipient_endpoint: arkret_wire::MlsWelcomeRecipientEndpoint::Device {
+        recipient_endpoint: arkret_wire::EndpointId::Device {
             device_id: recipient_device,
         },
         keypackage_claim_ref: draft.keypackage_claim_ref.clone(),
@@ -1239,7 +1239,6 @@ async fn sidecar_track_patch_encrypts_with_only_the_native_sidecar_snapshot() {
     )
     .unwrap();
     let effective_scope = arkret_sdk::ScopeRef::Sidecar {
-        realm_id: arkret_sdk::RealmId::new(realm.to_owned()).unwrap(),
         sidecar_id: sidecar_id.clone(),
     };
     let identity = arkret_sdk::ArkretMlsIdentity::new_test_human_device(

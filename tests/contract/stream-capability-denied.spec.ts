@@ -28,7 +28,6 @@ type Handler = ReturnType<ReturnType<typeof captureRouteHandler>["handler"]>;
 type Response = { status: number; contentType: string; body: Record<string, any> };
 
 const scanRequest = (realm: string) => ({
-  realm_id: realm,
   stream_ref: { kind: "realm", realm_id: realm },
   after_position: null,
   limit: 1000,
@@ -85,7 +84,7 @@ test("Unapproved stream scans emit a registered closed capability Problem while 
   expect(accepted.body.readable_floor.floor_commit_id).toBe(accepted.body.committed_events[0].commit.commit_id);
   expect(accepted.body.readable_floor.oldest_position).toBe(accepted.body.committed_events[0].commit.stream_position);
   for (const [index, row] of accepted.body.committed_events.entries()) {
-    expect(row.commit.realm_id).toBe(DEMO_REALM);
+    expect(row.commit.stream_ref.realm_id).toBe(DEMO_REALM);
     expect(row.commit.stream_ref).toEqual(knownRequest.stream_ref);
     expect(row.commit.signature.signature).toEqual(expect.any(String));
     expect(row.event.event_id).toBe(row.commit.event_ref);

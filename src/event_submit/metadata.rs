@@ -518,7 +518,7 @@ mod tests {
             }))
             .unwrap();
         let head = serde_json::json!([{"stream_ref":scope(),"stream_position":1,
-            "commit_id":arkret_sdk::RealmCommitId::from_digest([0x37;32])}]);
+            "commit_id":arkret_sdk::StreamCommitId::from_digest([0x37;32])}]);
         let make_frame = |cursor: &str, snapshot: &str, cut: u64| {
             serde_json::from_value::<arkret_sdk::sync::AccountSubscribeFrame>(serde_json::json!({
                 "kind":"delta","cursor":cursor,"realms":{REALM:{
@@ -885,7 +885,7 @@ mod tests {
     fn encrypted_calendar_patch_validates_private_fields_and_public_profile_before_sealing() {
         let source = arkret_sdk::EventId::from_digest(
             scope()
-                .realm_id_opt()
+                .realm_id()
                 .unwrap()
                 .digest_suite_code()
                 .digest_suite(),

@@ -2,35 +2,75 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::types::{CallStage, SharedTransport};
-use crate::media::rtc::{JoinedMediaSession, MediaJoinRequest, PerSenderFrameKeys, RtcClientError};
+use crate::media::rtc::{
+    JoinedMediaSession, MediaJoinRequest, PerSenderFrameKeys, RtcClientError,
+    VerifiedFocusCredentials,
+};
 use crate::rtc_transport::new_transport;
+use crate::runtime::input::StateStoreHandle;
 use crate::transport::auth::with_authed_api;
 
 // ── Controller helpers ──────────────────────────────────────────────────
 
-/// Run the media join and wrap the resulting transport in shared state.
-///
-/// `realm_mls_checkpoint` is this device's persisted MLS snapshot for the
-/// call's realm, read by the caller (and the store read-guard dropped)
-/// before this async fn runs so the snapshot restore never holds a `Signal`
-/// guard across an `.await`. It is `None` when the realm has not synced an
-/// MLS group on this device, which makes the SFrame key derivation fail
-/// closed.
+/// Wait for the accepted roster and local call group before installing media.
 pub(super) async fn join_and_build_transport(
     base: &str,
     api_token: &str,
-    join: &MediaJoinRequest,
-    authority: &arkret_sdk::AccountId,
-    device: &arkret_sdk::DeviceId,
-    realm_mls_checkpoint: Option<garth::mls::checkpoint::MlsLocalCheckpointEnvelope>,
+    join: &mut MediaJoinRequest,
+    store: &StateStoreHandle,
+    credentials: VerifiedFocusCredentials,
+    plaintext_confirmed: bool,
 ) -> Result<(JoinedMediaSession, SharedTransport, Rc<PerSenderFrameKeys>), RtcClientError> {
+    let device = arkret_sdk::DeviceId::new(join.device_id.clone())
+        .map_err(|_| RtcClientError::FocusMismatch)?;
+    let mut installed = None;
+    for _ in 0..240 {
+        if credentials.outcome.expires_at <= chrono::Utc::now() {
+            return Err(RtcClientError::ParticipantBindingInvalid);
+        }
+        installed = store.read(|state| {
+            let matched =
+                super::projection::call_roster_participants(state, &join.realm_id, &join.call_id)
+                    .ok()??
+                    .iter()
+                    .any(|p| {
+                        p.actor_id == credentials.outcome.actor_id
+                            && p.endpoint == credentials.outcome.endpoint
+                            && p.participant_id.as_ref()
+                                == Some(&credentials.outcome.participant_id)
+                            && p.participant_binding.as_ref()
+                                == Some(&credentials.outcome.participant_binding)
+                    });
+            if !matched {
+                return None;
+            }
+            let evidence = super::projection::media_governance_evidence(
+                state,
+                &join.realm_id,
+                &join.call_id,
+                &join.device_id,
+                plaintext_confirmed,
+            )?;
+            let checkpoint =
+                crate::media::rtc::call_checkpoint(state, &join.realm_id, &join.call_id)?;
+            Some((evidence, checkpoint))
+        });
+        if installed.is_some() {
+            break;
+        }
+        crate::runtime_helpers::sleep_for(std::time::Duration::from_millis(250)).await;
+    }
+    let (evidence, checkpoint) = installed.ok_or(RtcClientError::E2eeKeySourceUnauthorised)?;
+    join.media_service_decryption_requested = evidence.media_service_decrypts_enabled();
+    join.governance_evidence = Some(evidence);
     let (session, per_sender_keys) = join_via_api(
         base,
         api_token,
         join,
-        authority,
-        device,
-        realm_mls_checkpoint,
+        &join.account_id,
+        &device,
+        Some(checkpoint),
+        Some(credentials),
     )
     .await?;
     let transport = new_transport(&session);
@@ -41,36 +81,24 @@ pub(super) async fn join_and_build_transport(
     ))
 }
 
-/// Build an authed API client and run `join_call_media`. The MLS exporter
-/// is the realm's live, synchronised MLS group restored from this device's
-/// persisted snapshot (the same group the message E2EE path uses), so the
-/// SFrame exporter secret matches every other member's. When the realm has
-/// not synced an MLS group on this device yet, the exporter construction
-/// fails closed (`e2ee_key_source_unauthorised`) instead of fabricating an
-/// isolated group.
-///
-/// This path is platform-uniform: the browser (wasm) build links the same SDK
-/// MLS stack the chat/reaction send path already uses to restore the group and
-/// read its epoch exporter secret, so the web call surface derives the SFrame
-/// keyprovider seed in-process from the realm's real exporter secret — never a
-/// self-minted key and never a backend bridge. A realm with no synced snapshot
-/// on this device still fails closed on every platform.
+/// Restore the installed call-specific checkpoint for SFrame derivation.
 async fn join_via_api(
     base: &str,
     api_token: &str,
     join: &MediaJoinRequest,
     authority: &arkret_sdk::AccountId,
     device: &arkret_sdk::DeviceId,
-    realm_mls_checkpoint: Option<garth::mls::checkpoint::MlsLocalCheckpointEnvelope>,
+    call_mls_checkpoint: Option<garth::mls::checkpoint::MlsLocalCheckpointEnvelope>,
+    credentials: Option<VerifiedFocusCredentials>,
 ) -> Result<(JoinedMediaSession, PerSenderFrameKeys), RtcClientError> {
     let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
-    let exporter = crate::media::rtc::RealmMlsExporter::for_realm(
-        realm_mls_checkpoint,
+    let exporter = crate::media::rtc::CallMlsExporter::for_call(
+        call_mls_checkpoint,
         secure_store.as_ref(),
         authority,
         device,
     )?;
-    // Bind the SFrame frame key to the realm group's real MLS epoch instead
+    // Bind the SFrame frame key to the call group's real MLS epoch instead
     // of the hard-coded `0` the dialer seeds the request with, so the key
     // rotates with the group epoch.
     let mut join = join.clone();
@@ -78,7 +106,12 @@ async fn join_via_api(
     let api = crate::transport::auth::authed_api_ready(base, api_token.to_owned())
         .await
         .map_err(|_| RtcClientError::FocusUnavailableForClient)?;
-    let session = crate::media::rtc::join_call_media(&api, &join, &exporter).await?;
+    let session = match credentials {
+        Some(credentials) => {
+            crate::media::rtc::install_focus_media(&api, &join, &exporter, credentials).await?
+        }
+        None => crate::media::rtc::join_call_media(&api, &join, &exporter).await?,
+    };
     // Retain the live MLS exporter (and the leg's static SFrame context) so the
     // transport can recompute every remote sender's frame key on
     // ParticipantConnected (§8.1). Building the deriver here keeps the exporter
@@ -145,6 +178,7 @@ pub(super) async fn incoming_call_focus(
 ) -> anyhow::Result<(
     Option<arkret_sdk::CallFocus>,
     Vec<arkret_sdk::CallParticipant>,
+    arkret_sdk::CallLifecycleState,
 )> {
     let http = crate::identity::session_refresh::provide_authenticated_sdk_client(base).await?;
     let own = crate::transport::own_station_results::client_for_http(&http).await?;
@@ -155,23 +189,33 @@ pub(super) async fn incoming_call_focus(
     };
     let account = own.session()?.account_id().clone();
     crate::transport::media::call_scope::require_call_origin(&own, &scope, &call, &account).await?;
-    let response = own.snapshot_head(&realm).await?;
-    garth::own_station_results::consume_bound_snapshot(&response, &realm)?;
+    let response = own
+        .snapshot_head(&arkret_sdk::StreamRef::Realm {
+            realm_id: realm.clone(),
+        })
+        .await?;
+    garth::own_station_results::consume_bound_snapshot(&response, response.request())?;
     let view = crate::current_projection::RealmCurrentView::new(
         realm.as_str(),
         response.value()?.current_state_entries.clone(),
         true,
     )?;
+    let lifecycle = view.entries.iter().find_map(|row|{
+        let arkret_wire::CurrentState::Value{selector,value,..}=row;
+        if !matches!(selector,arkret_wire::CurrentSelector::CallState{call_id} if call_id==&call){return None;}
+        serde_json::from_value::<arkret_sdk::CallStateCurrentValue>(value.clone()).ok()
+    }).ok_or_else(||anyhow::anyhow!("Call state is unavailable"))?;
+    lifecycle.validate().map_err(anyhow::Error::msg)?;
     Ok((
         view.call_focus(&call)?,
         view.call_roster(&call)?
             .ok_or_else(|| anyhow::anyhow!("Call roster is unavailable"))?,
+        lifecycle.to,
     ))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum FocusChange {
-    Start,
     Join,
     Activate,
 }
@@ -186,7 +230,7 @@ pub(super) async fn submit_call_state_participant(
     device: &str,
     change: FocusChange,
     session: &JoinedMediaSession,
-) -> Result<arkret_sdk::RealmCommitId, String> {
+) -> Result<arkret_sdk::StreamCommitId, String> {
     let call_id = arkret_sdk::CallId::new(call_id.to_owned()).map_err(|err| err.to_string())?;
     let authenticated_actor =
         crate::mls_api_helpers::local_account_actor_id(actor).map_err(|err| err.to_string())?;
@@ -197,9 +241,8 @@ pub(super) async fn submit_call_state_participant(
     {
         return Err("call participant session differs from the authenticated leg".to_owned());
     }
-    use arkret_sdk::CallLifecycleState::{Active, Connecting, Ringing};
+    use arkret_sdk::CallLifecycleState::{Active, Connecting};
     let state_transition = match change {
-        FocusChange::Start => Some((Ringing, Connecting)),
         FocusChange::Activate => Some((Connecting, Active)),
         FocusChange::Join => None,
     }
@@ -215,7 +258,10 @@ pub(super) async fn submit_call_state_participant(
         let participant = arkret_sdk::CallParticipant {
             answer_invitation: None,
             actor_id: session.actor_id.clone(),
-            device_id: session.device_id.clone(),
+            endpoint: arkret_wire::EndpointId::Device {
+                device_id: arkret_sdk::DeviceId::new(session.device_id.clone())
+                    .map_err(|e| e.to_string())?,
+            },
             joined_at: None,
             foci_preferred: Some(vec![session.focus_id.clone()]),
             participant_id: Some(session.participant_id.clone()),
@@ -228,13 +274,7 @@ pub(super) async fn submit_call_state_participant(
             }),
         };
         (
-            (change == FocusChange::Start).then_some(arkret_sdk::CallFocus {
-                mode: arkret_models_collaboration::events_payloads::call::CallMode::Sfu,
-                session_focus: Some(
-                    arkret_sdk::NonEmptyString::new(session.focus_id.clone())
-                        .map_err(|err| err.to_string())?,
-                ),
-            }),
+            None,
             Some(arkret_sdk::CallRosterDelta::Join { participant }),
         )
     } else {
@@ -252,17 +292,95 @@ pub(super) async fn submit_call_state_participant(
     submit_call_payload(base, api_token, realm_id, actor, payload).await
 }
 
+pub(super) enum FocusAdmission {
+    Origin,
+    Invitation {
+        proof: arkret_sdk::CallAnswerInvitation,
+        first: bool,
+    },
+    Existing,
+}
+
+/// The binding authorizes the roster write that precedes the call group.
+pub(super) async fn admit_focus_leg(
+    base: &str,
+    token: &str,
+    join: &MediaJoinRequest,
+    admission: FocusAdmission,
+) -> Result<(VerifiedFocusCredentials, arkret_sdk::StreamCommitId), String> {
+    let api = crate::transport::auth::authed_api_ready(base, token.to_owned())
+        .await
+        .map_err(|e| e.to_string())?;
+    let credentials = crate::media::rtc::exchange_focus_credentials(&api, join)
+        .await
+        .map_err(media_error_label)?;
+    let outcome = &credentials.outcome;
+    let (focus, state_transition, answer_invitation) = match admission {
+        FocusAdmission::Origin => (
+            Some(arkret_sdk::CallFocus {
+                mode: arkret_sdk::CallMode::Sfu,
+                session_focus: Some(
+                    arkret_sdk::NonEmptyString::new(join.focus_id.clone())
+                        .map_err(|e| e.to_string())?,
+                ),
+            }),
+            None,
+            None,
+        ),
+        FocusAdmission::Invitation { proof, first } => (
+            None,
+            first.then_some(arkret_sdk::CallStateTransition {
+                from: arkret_sdk::CallLifecycleState::Ringing,
+                to: arkret_sdk::CallLifecycleState::Connecting,
+                timeout_basis: None,
+                failure_reason_code: None,
+            }),
+            Some(proof),
+        ),
+        FocusAdmission::Existing => (None, None, None),
+    };
+    let participant = arkret_sdk::CallParticipant {
+        answer_invitation,
+        actor_id: outcome.actor_id.clone(),
+        endpoint: outcome.endpoint.clone(),
+        joined_at: None,
+        foci_preferred: Some(vec![outcome.focus_id.clone()]),
+        participant_id: Some(outcome.participant_id.clone()),
+        participant_binding: Some(outcome.participant_binding.clone()),
+        focus_id: Some(outcome.focus_id.clone()),
+        media: Some(arkret_sdk::CallParticipantMedia {
+            audio: Some(join.desired_media.audio),
+            video: Some(join.desired_media.video),
+            screen: Some(join.desired_media.screen),
+        }),
+    };
+    let payload = arkret_sdk::CallStatePayload {
+        call_id: outcome.call_id.clone(),
+        focus,
+        state_transition,
+        recording_transition: None,
+        transcript_transition: None,
+        moderation_delta: None,
+        roster_delta: Some(arkret_sdk::CallRosterDelta::Join { participant }),
+    };
+    let receipt = submit_call_payload(base, token, &join.realm_id, &join.actor_id, payload).await?;
+    Ok((credentials, receipt))
+}
+
 pub(super) async fn submit_peer_leg(
     base: &str,
     token: &str,
     join: &MediaJoinRequest,
     answer: Option<arkret_sdk::CallAnswerInvitation>,
-) -> Result<arkret_sdk::RealmCommitId, String> {
+) -> Result<arkret_sdk::StreamCommitId, String> {
     use arkret_sdk::CallLifecycleState::{Connecting, Ringing};
     let originating = answer.is_none();
     let participant = arkret_sdk::CallParticipant {
         actor_id: arkret_sdk::ActorId::account(join.account_id.clone()),
-        device_id: join.device_id.clone(),
+        endpoint: arkret_wire::EndpointId::Device {
+            device_id: arkret_sdk::DeviceId::new(join.device_id.clone())
+                .map_err(|e| e.to_string())?,
+        },
         joined_at: None,
         focus_id: None,
         foci_preferred: None,
@@ -277,7 +395,7 @@ pub(super) async fn submit_peer_leg(
     };
     let payload = arkret_sdk::CallStatePayload {
         call_id: arkret_sdk::CallId::new(join.call_id.clone()).map_err(|e| e.to_string())?,
-        state_transition: originating.then_some(arkret_sdk::CallStateTransition {
+        state_transition: (!originating).then_some(arkret_sdk::CallStateTransition {
             from: Ringing,
             to: Connecting,
             failure_reason_code: None,
@@ -419,7 +537,7 @@ pub(super) fn prepare_sfu_epoch_change(
 
 struct CallMediaEpochCut {
     group: arkret_wire::MlsGroupValue,
-    authorization_revisions: Vec<arkret_wire::RealmCommitId>,
+    authorization_revisions: Vec<arkret_wire::StreamCommitId>,
     roster: arkret_models_collaboration::events_payloads::call::CallRosterCurrentValue,
     scope_members: std::collections::BTreeSet<arkret_sdk::ActorId>,
 }
@@ -434,7 +552,7 @@ impl CallMediaEpochCut {
     fn has_accepted_refresh(
         &self,
         session: &JoinedMediaSession,
-        commit: &arkret_wire::RealmCommitId,
+        commit: &arkret_wire::StreamCommitId,
     ) -> bool {
         self.roster.entries.iter().any(|entry| {
             &entry.source_commit.commit_id == commit && roster_entry_matches(&entry.value, session)
@@ -444,7 +562,7 @@ impl CallMediaEpochCut {
 
 fn roster_entry_matches(delta: &arkret_sdk::CallRosterDelta, session: &JoinedMediaSession) -> bool {
     matches!(delta, arkret_sdk::CallRosterDelta::Join { participant }
-        if participant.actor_id == session.actor_id && participant.device_id == session.device_id
+        if participant.actor_id == session.actor_id && matches!(&participant.endpoint, arkret_wire::EndpointId::Device {device_id} if device_id.as_str()==session.device_id)
         && participant.participant_id.as_deref() == Some(session.participant_id.as_str())
         && participant.focus_id.as_deref() == Some(session.focus_id.as_str()))
 }
@@ -463,7 +581,10 @@ fn call_media_epoch_cut(
         realm_id: arkret_sdk::RealmId::new(session.realm_id.clone()).ok()?,
     };
     let call_id = arkret_sdk::CallId::new(session.call_id.clone()).ok()?;
-    let group = crate::current_projection::current_mls_group(&view.entries, &scope)?;
+    let group = crate::current_projection::current_mls_group(
+        &view.entries,
+        &crate::media::rtc::call_scope(&session.realm_id, &session.call_id)?,
+    )?;
     let focus = view.call_focus(&call_id).ok()??;
     if focus.session_focus.as_ref()?.as_str() != session.focus_id {
         return None;
@@ -518,6 +639,7 @@ fn call_media_epoch_cut(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn renew_sfu_credentials(
     transport: &SharedTransport,
     mut session: JoinedMediaSession,
@@ -525,6 +647,7 @@ pub(super) async fn renew_sfu_credentials(
     token: &str,
     join: &MediaJoinRequest,
     store: &crate::runtime::input::StateStoreHandle,
+    invited: Option<&std::collections::BTreeSet<arkret_sdk::AccountId>>,
     controls: &SfuMediaControls,
 ) -> Result<(), String> {
     let mut request = join.clone();
@@ -535,6 +658,10 @@ pub(super) async fn renew_sfu_credentials(
         },
     ));
     let mut renew_at = next_sfu_renewal(&session);
+    // A later accepted leg needs a new Add. Only the original inviter
+    // may authorize the invited accounts; focus refreshes keep their own
+    // current source commit and do not create duplicate membership.
+    let mut admitted_legs = Vec::new();
     let mut previous = store.read(|store| call_media_epoch_cut(store, &session));
     let mut exclusions = Vec::<ExcludedEndpoint>::new();
     let mut paused = false;
@@ -559,6 +686,45 @@ pub(super) async fn renew_sfu_credentials(
                     }
                 }
             }
+            if let Some(invited) = invited
+                && let Some(entry) = cut
+                    .roster
+                    .entries
+                    .iter()
+                    .find(|e| roster_entry_matches(&e.value, &session))
+                && cut.group.current_key_access_revision == cut.group.covered_key_access_revision
+                && cut.group.epoch == session.epoch_id
+                && !paused
+                && exclusions.is_empty()
+            {
+                let current: Vec<_> = cut
+                    .roster
+                    .entries
+                    .iter()
+                    .filter_map(|e| {
+                        let arkret_sdk::CallRosterDelta::Join { participant } = &e.value else {
+                            return None;
+                        };
+                        invited
+                            .contains(participant.actor_id.as_account_id()?)
+                            .then(|| e.source_commit.commit_id.clone())
+                    })
+                    .collect();
+                if !current.is_empty() && current != admitted_legs {
+                    crate::mls::call::admit_peer(
+                        base,
+                        token,
+                        store,
+                        join,
+                        &entry.source_commit.commit_id,
+                        invited,
+                    )
+                    .await
+                    .map_err(|err| err.to_string())?;
+                    admitted_legs = current;
+                    continue;
+                }
+            }
             if prepare_sfu_epoch_change(
                 transport,
                 controls,
@@ -572,10 +738,15 @@ pub(super) async fn renew_sfu_credentials(
                     .map_err(|err| err.to_string())?;
                 let (checkpoint, evidence) = store.read(|store| {
                     (
-                        store.mls_checkpoint_for(&request.realm_id),
+                        crate::media::rtc::call_checkpoint(
+                            store,
+                            &request.realm_id,
+                            &request.call_id,
+                        ),
                         crate::media::rtc::current_media_governance_evidence(
                             store,
                             &request.realm_id,
+                            &request.call_id,
                             device.as_str(),
                             request
                                 .governance_evidence
@@ -586,7 +757,7 @@ pub(super) async fn renew_sfu_credentials(
                 });
                 let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
                 if let (Some(checkpoint), Some(evidence)) = (checkpoint, evidence)
-                    && let Ok(exporter) = crate::media::rtc::RealmMlsExporter::for_realm(
+                    && let Ok(exporter) = crate::media::rtc::CallMlsExporter::for_call(
                         Some(checkpoint.clone()),
                         secure_store.as_ref(),
                         &join.account_id,
@@ -607,6 +778,7 @@ pub(super) async fn renew_sfu_credentials(
                         &join.account_id,
                         &device,
                         Some(checkpoint),
+                        None,
                     )
                     .await;
                     let (next, keys) = match renewed {
@@ -696,7 +868,12 @@ pub(super) async fn renew_sfu_credentials(
                         .filter_map(|participant| {
                             Some((
                                 participant.participant_id.clone()?,
-                                participant.device_id.clone(),
+                                match &participant.endpoint {
+                                    arkret_wire::EndpointId::Device { device_id } => {
+                                        device_id.to_string()
+                                    }
+                                    _ => return None,
+                                },
                             ))
                         })
                         .collect::<std::collections::BTreeMap<_, _>>();
@@ -756,10 +933,12 @@ pub(super) async fn renew_sfu_credentials(
         )
         .await
         .map_err(|e| e.to_string())?;
-        let (outcome, backend_token) =
-            crate::media::rtc::exchange_focus_credentials(&api, &request)
-                .await
-                .map_err(media_error_label)?;
+        let VerifiedFocusCredentials {
+            outcome,
+            backend_token,
+        } = crate::media::rtc::exchange_focus_credentials(&api, &request)
+            .await
+            .map_err(media_error_label)?;
         if outcome.participant_id != session.participant_id
             || outcome.connect_url != session.connect_url
         {
@@ -886,7 +1065,7 @@ pub(super) fn accepted_leave(
     call_id: &str,
     account: &arkret_sdk::AccountId,
     device_id: &str,
-) -> Option<(arkret_sdk::CallStatePayload, arkret_sdk::RealmCommitId)> {
+) -> Option<(arkret_sdk::CallStatePayload, arkret_sdk::StreamCommitId)> {
     let view = store
         .current_product_view()
         .filter(|view| view.realm_id == realm_id && view.complete_cut)?;
@@ -898,7 +1077,7 @@ pub(super) fn accepted_leave(
         .iter()
         .find(|entry| {
             matches!(&entry.value, arkret_sdk::CallRosterDelta::Join { participant }
-            if participant.actor_id == actor_id && participant.device_id == device_id)
+            if participant.actor_id == actor_id && matches!(&participant.endpoint,arkret_wire::EndpointId::Device{device_id:id} if id.as_str()==device_id))
         })?
         .source_commit
         .commit_id
@@ -909,7 +1088,9 @@ pub(super) fn accepted_leave(
             state_transition: None,
             roster_delta: Some(arkret_sdk::CallRosterDelta::Leave {
                 actor_id,
-                device_id: device_id.to_owned(),
+                endpoint: arkret_wire::EndpointId::Device {
+                    device_id: arkret_sdk::DeviceId::new(device_id.to_owned()).ok()?,
+                },
                 expected_commit_id: roster.last_source.source_commit.commit_id,
             }),
             focus: None,
@@ -927,7 +1108,7 @@ pub(super) async fn submit_call_payload(
     realm_id: &str,
     actor: &str,
     payload: arkret_sdk::CallStatePayload,
-) -> Result<arkret_sdk::RealmCommitId, String> {
+) -> Result<arkret_sdk::StreamCommitId, String> {
     let call_id = payload.call_id.clone();
     payload.validate().map_err(str::to_owned)?;
     let op = crate::operation::TypedOperationBuilder::new::<arkret_sdk::event_spec::CallState>(
@@ -961,4 +1142,64 @@ pub(super) async fn submit_call_payload(
 
 pub(super) fn media_error_label(err: RtcClientError) -> String {
     format!("call failed: {} ({})", err.as_wire(), err.i18n_key())
+}
+
+/// Require an unexpired leg lease before capture or connection. Weak ownership
+/// prevents the watchdog from keeping an abandoned transport alive.
+pub(super) async fn bind_media_lease(
+    transport: &SharedTransport,
+    store: &crate::runtime::input::StateStoreHandle,
+    join: &MediaJoinRequest,
+) -> Result<(), String> {
+    let realm = join.realm_id.clone();
+    let call = join.call_id.clone();
+    let requested = join.desired_media.clone();
+    let store = store.clone();
+    let initial = |grant: &arkret_sdk::CallInvitationMedia| {
+        (!requested.audio || grant.audio)
+            && (!requested.video || grant.video)
+            && (!requested.screen || grant.screen)
+    };
+    for _ in 0..120 {
+        if let Some(grant) = store.read(|s| crate::call_media_lease::current(s, &realm, &call)) {
+            if !initial(&grant) {
+                return Err("Media lease does not cover the requested capture".into());
+            }
+            let weak = Rc::downgrade(transport);
+            let context =
+                crate::presentation::require_current_context().map_err(|e| e.to_string())?;
+            context
+                .spawn(async move {
+                    let mut prior = grant;
+                    loop {
+                        crate::runtime_helpers::sleep_for(std::time::Duration::from_millis(100))
+                            .await;
+                        let Some(transport) = weak.upgrade() else {
+                            return;
+                        };
+                        let mut media = transport.borrow_mut();
+                        let Some(grant) =
+                            store.read(|s| crate::call_media_lease::current(s, &realm, &call))
+                        else {
+                            media.close();
+                            return;
+                        };
+                        if (prior.audio && !grant.audio && media.set_audio_muted(true).is_err())
+                            || (prior.video && !grant.video && media.set_video_muted(true).is_err())
+                            || (prior.screen
+                                && !grant.screen
+                                && media.set_screen_share(false).is_err())
+                        {
+                            media.close();
+                            return;
+                        }
+                        prior = grant;
+                    }
+                })
+                .map_err(|_| "Media lease watchdog unavailable".to_owned())?;
+            return Ok(());
+        }
+        crate::runtime_helpers::sleep_for(std::time::Duration::from_millis(100)).await;
+    }
+    Err("No current media lease for this call leg".into())
 }

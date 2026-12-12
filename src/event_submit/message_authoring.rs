@@ -151,7 +151,7 @@ impl EventSubmitter {
     ) -> std::result::Result<MessageAuthoringPlan, MessageAuthoringFailure> {
         let account = self.authority().map_err(failure)?.clone();
         let realm_id = arkret_sdk::RealmId::new(realm_id.to_owned()).map_err(failure)?;
-        if scope.realm_id_opt() != Some(&realm_id) {
+        if scope.realm_id() != Some(&realm_id) {
             return Err(failure("the message scope belongs to another Realm"));
         }
         Ok(MessageAuthoringPlan {

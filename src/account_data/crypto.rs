@@ -40,6 +40,11 @@ pub fn encrypt_account_data_value(
     account_data_key: &str,
     plaintext: &Value,
 ) -> anyhow::Result<Value> {
+    if account_data_key == arkret_wire::AccountDataKey::PUSH_RULES {
+        let rules: crate::notification_rules::PushRulesConfiguration =
+            serde_json::from_value(plaintext.clone())?;
+        rules.validate().map_err(anyhow::Error::msg)?;
+    }
     let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
     let account_secret =
         crate::mls::runtime::load_account_mls_secret(secure_store.as_ref(), authority)?

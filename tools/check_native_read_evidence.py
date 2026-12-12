@@ -152,7 +152,7 @@ def validate(corpus, manifest, fixture_digest=None):
         for item in originals:
             if "event" in item and "commit" in item:
                 validate_schema(registry, "schemas/event-envelope.schema.json", item["event"], f"{identifier}: original Event")
-                validate_schema(registry, "schemas/realm-commit.schema.json", item["commit"], f"{identifier}: original RealmCommit")
+                validate_schema(registry, "schemas/stream-commit.schema.json", item["commit"], f"{identifier}: original StreamCommit")
                 assert item["event"]["event_id"] == item["commit"]["event_ref"], identifier
                 assert item["event"].get("producer_proof") and item["commit"].get("signature"), identifier
         body = row["response_body"]

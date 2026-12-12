@@ -271,7 +271,11 @@ impl AccountTransportProvider {
                 .ctx
                 .state_store
                 .read(|store| store.current_product_view_ready(&selected_realm_id))
-            && let Err(error) = http.realm_state_snapshot_head(&realm_id).await
+            && let Err(error) = http
+                .realm_state_snapshot_head(&arkret_sdk::StreamRef::Realm {
+                    realm_id: realm_id.clone(),
+                })
+                .await
         {
             // A new invite may be selected before membership is committed.
             // Keep the Account rail available, then retry on its next attempt.
@@ -485,7 +489,10 @@ impl NativeAccountHost {
         // Issue the registered signed head for this Account before its first
         // bounded detail request. The Account projector independently verifies
         // the resulting window basis; this response is never installed here.
-        http.realm_state_snapshot_head(&realm_id).await?;
+        http.realm_state_snapshot_head(&arkret_sdk::StreamRef::Realm {
+            realm_id: realm_id.clone(),
+        })
+        .await?;
         Self::new_with_selected_realm(http, authority, device_id, store, realm_id.to_string()).await
     }
 
@@ -1287,7 +1294,7 @@ impl InksonAccountProjector {
             .state_store
             .write(|store| -> anyhow::Result<()> {
                 verified.require_current_own_checkpoints(store, false)?;
-                for snapshot in verified.current_snapshots().values() {
+                for snapshot in verified.private_snapshots.values() {
                     store.require_sidecar_current_not_superseded(snapshot.snapshot())?;
                 }
                 Ok(())
@@ -1311,15 +1318,13 @@ impl InksonAccountProjector {
                 if frame.kind == arkret_sdk::sync::AccountSubscribeFrameKind::ResyncRequired {
                     store.invalidate_sidecar_current(None);
                 }
-                if let Some(invalidations) = &frame.realm_invalidations {
-                    for invalidation in invalidations {
-                        store.invalidate_sidecar_current(Some(invalidation.realm_id.as_str()));
-                    }
+                for admission in frame.sidecar_admissions.iter().flatten() {
+                    store.invalidate_sidecar_current(Some(admission.sidecar_id.as_str()));
                 }
                 for (realm, role) in verified.genesis_roles() {
                     store.save_realm_collaboration_role(realm.clone(), *role);
                 }
-                for snapshot in verified.current_snapshots().values() {
+                for snapshot in verified.private_snapshots.values() {
                     // Retain the highest observed signed cut even when its
                     // history is pending. Private fold remains fail-closed
                     // until the exact prefix is complete; no older cut can
@@ -2202,7 +2207,7 @@ fn selected_account_filter(ctx: &SyncEngineContext) -> AccountFilter {
 /// Install the selected Realm's product view from the durable current index.
 ///
 /// A current result is authority-signed: the Station computed it and named the
-/// exact `RealmCommit` revision it holds at, so nothing here re-runs a reducer,
+/// exact `StreamCommit` revision it holds at, so nothing here re-runs a reducer,
 /// replays Event order, or reads a Cell projection. The rows are read in
 /// bounded pages of the index the frame was just committed to and held only in
 /// memory; account records carry no copy of them.
@@ -3549,7 +3554,7 @@ fn membership_operation_from_event(event: &arkret_sdk::Event) -> Option<RawOpera
 
     Some(RawOperationRecord {
         operation_id,
-        realm_id: Some(event.realm_id.as_str().to_owned()),
+        realm_id: Some(event.realm_id()?.to_string()),
         received_at: event.created_at,
         payload,
     })
@@ -5125,11 +5130,10 @@ mod tests {
             "{}\n{}\n{}\n",
             json!({
                 "kind": "committed_event",
-                "realm_id": realm_id,
                 "cursor": "ak:cursor:realmframe1",
                 "payload": {"commit": accepted.commit, "event": accepted.event}
             }),
-            json!({ "kind": "catchup_complete", "realm_id": realm_id,
+            json!({ "kind": "catchup_complete", "stream_ref":accepted.commit.stream_ref,
                 "cursor": "ak:cursor:realmframe1" }),
             json!({ "kind": "heartbeat" }),
         );

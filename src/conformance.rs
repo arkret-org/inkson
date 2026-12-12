@@ -67,14 +67,10 @@ pub fn retained_sidecar_cut(
     arkret_sdk::RealmStateSnapshot,
     Vec<arkret_sdk::CommittedEventFullView>,
 )> {
-    let arkret_sdk::ScopeRef::Sidecar {
-        realm_id,
-        sidecar_id,
-    } = scope
-    else {
+    let arkret_sdk::ScopeRef::Sidecar { sidecar_id } = scope else {
         anyhow::bail!("private cut inspection requires a Sidecar scope");
     };
-    let (snapshot, histories) = store.verified_sidecar_inputs(realm_id.as_str())?;
+    let (snapshot, histories) = store.verified_sidecar_inputs(sidecar_id.as_str())?;
     let history = histories
         .get(sidecar_id.as_str())
         .ok_or_else(|| anyhow::anyhow!("the admitted cut does not cover this Sidecar"))?;
@@ -582,18 +578,14 @@ pub fn encrypt_private_sidecar_request(
     content_material: arkret_models_crypto::EventContentMaterial,
     metadata_material: arkret_models_crypto::EventContentMaterial,
 ) -> anyhow::Result<(arkret_sdk::EncryptedPayload, arkret_sdk::EncryptedPayload)> {
-    let arkret_sdk::ScopeRef::Sidecar {
-        realm_id,
-        sidecar_id,
-    } = scope
-    else {
+    let arkret_sdk::ScopeRef::Sidecar { sidecar_id } = scope else {
         anyhow::bail!("native Sidecar required");
     };
     let secure = crate::secure_key_store::default_secure_key_store("inkson");
     let encrypted = crate::mls::runtime::encrypt_message_with_device_snapshot(
         store,
         secure.as_ref(),
-        realm_id.as_str(),
+        sidecar_id.as_str(),
         account,
         device,
         "application/vnd.arkret.message+json",
@@ -646,18 +638,13 @@ pub async fn read_back_native_accepted_sidecar(
     event: &arkret_sdk::EventId,
     store: crate::runtime::input::StateStoreHandle,
 ) -> anyhow::Result<()> {
-    let arkret_sdk::ScopeRef::Sidecar {
-        realm_id,
-        sidecar_id,
-    } = scope
-    else {
+    let arkret_sdk::ScopeRef::Sidecar { sidecar_id } = scope else {
         anyhow::bail!("accepted private readback requires a Sidecar scope");
     };
     crate::realm_events_engine::refresh_accepted_sidecar(
         http,
         account,
         crate::identity::device_directory::session_cache_epoch(),
-        realm_id,
         sidecar_id,
         event,
         store,
@@ -676,16 +663,20 @@ pub fn private_sidecar_response_plaintext(
     scope: &arkret_sdk::ScopeRef,
     event_id: &arkret_sdk::EventId,
 ) -> anyhow::Result<Vec<u8>> {
-    let realm = scope.realm_id();
-    let projections =
-        crate::sidecar::cached_sidecar_exchange_projections(store, account, realm.as_str())?;
+    let (snapshot, history) = retained_sidecar_cut(store, scope)?;
+    let (_, definition) = snapshot.sidecar_history_definition()?;
+    let sidecar: arkret_sdk::Sidecar = serde_json::from_value(definition.clone())?;
+    let projections = crate::sidecar::cached_sidecar_exchange_projections(
+        store,
+        account,
+        sidecar.source_realm_id.as_str(),
+    )?;
     anyhow::ensure!(
         projections
             .iter()
             .any(|p| p.user_facing_response_event_ids.contains(event_id)),
         "response has no authenticated user-facing exchange projection"
     );
-    let (_, history) = retained_sidecar_cut(store, scope)?;
     let event = history
         .iter()
         .find(|row| &row.event.event_id == event_id)
@@ -713,7 +704,7 @@ pub fn private_sidecar_response_plaintext(
     crate::mls::runtime::decrypt_application_payload_for_scope_from_verified_sender(
         store,
         secure.as_ref(),
-        realm.as_str(),
+        sidecar.id.as_str(),
         account,
         &device.device_id,
         &payload,
@@ -804,24 +795,31 @@ pub async fn join_native_call_media(
         .as_account_id()
         .ok_or_else(|| anyhow::anyhow!("media subject is not an Account"))?;
     let store = host.state_store();
+    let arkret_wire::ScopeRef::Realm { realm_id } = &request.scope_ref else {
+        anyhow::bail!("Realm join requires its Realm scope")
+    };
+    let arkret_wire::EndpointId::Device { device_id } = &request.endpoint else {
+        anyhow::bail!("Account join requires its device endpoint")
+    };
     let evidence = crate::media::rtc::current_media_governance_evidence(
         &store,
-        request.realm_id.as_str(),
-        request.device_id.as_str(),
+        realm_id.as_str(),
+        request.call_id.as_str(),
+        device_id.as_str(),
         false,
     )
     .ok_or_else(|| {
         anyhow::anyhow!("complete current and authenticated checkpoint do not cover media join")
     })?;
-    let binding =
-        crate::media::service_route::binding_for_http(&http, &request.realm_id, issuer).await?;
-    let checkpoint = store.mls_checkpoint_for(request.realm_id.as_str());
+    let binding = crate::media::service_route::binding_for_http(&http, realm_id, issuer).await?;
+    let checkpoint =
+        crate::media::rtc::call_checkpoint(&store, realm_id.as_str(), request.call_id.as_str());
     let secure = crate::secure_key_store::default_secure_key_store("inkson");
-    let exporter = crate::media::rtc::RealmMlsExporter::for_realm(
+    let exporter = crate::media::rtc::CallMlsExporter::for_call(
         checkpoint,
         secure.as_ref(),
         account,
-        &request.device_id,
+        device_id,
     )
     .map_err(|e| anyhow::anyhow!("actual MLS exporter: {e:?}"))?;
     let desired = request
@@ -831,10 +829,10 @@ pub async fn join_native_call_media(
     let join = crate::media::rtc::MediaJoinRequest {
         account_id: account.clone(),
         join_context: Some(request.join_context.clone()),
-        realm_id: request.realm_id.to_string(),
+        realm_id: realm_id.to_string(),
         call_id: request.call_id.to_string(),
         actor_id: account.principal_id.to_string(),
-        device_id: request.device_id.to_string(),
+        device_id: device_id.to_string(),
         focus_id: request.focus_id.clone(),
         epoch_id: exporter.epoch(),
         desired_media: crate::media::rtc::DesiredMedia {

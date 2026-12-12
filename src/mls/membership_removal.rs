@@ -97,7 +97,7 @@ pub(crate) fn build_remove_scope_rotate_draft(
 ) -> Result<MembershipRemovalDraft, String> {
     let effective_scope = frozen.effective_scope.clone();
     let realm_id = effective_scope
-        .realm_id_opt()
+        .realm_id()
         .ok_or("MLS removal has no Realm")?
         .as_str()
         .to_owned();

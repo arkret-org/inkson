@@ -24,7 +24,8 @@ fn sidecar_epoch_zero_restores_only_its_pinned_authority_and_creator_device() {
     let device = fixture::device_id("ak:device:01904100-0000-7000-8000-000000000001");
     let realm = genesis_governance_binding()
         .effective_scope()
-        .realm_id()
+        .require_realm_id()
+        .unwrap()
         .clone();
     super::seed_human_creator_authorization(actor, device.as_str());
     ensure_creator_mls_checkpoint(&mut state, &secure, realm.as_str(), &authority, &device)
@@ -33,18 +34,28 @@ fn sidecar_epoch_zero_restores_only_its_pinned_authority_and_creator_device() {
         arkret_sdk::EventId::from_digest(arkret_sdk::canonical::DigestSuite::Sha256, [17; 32]);
     let sidecar = arkret_sdk::SidecarId::from_event_id(&create);
     let scope = arkret_sdk::ScopeRef::Sidecar {
-        realm_id: realm.clone(),
         sidecar_id: sidecar.clone(),
     };
     let desired = [arkret_sdk::SidecarParticipantAuthorityAgent {
-        agent_id: arkret_sdk::DidCoreId::new("ak:did_core:web:agent.example").unwrap(),
-        join_event_ref: arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [19; 32]),
+        agent_account_id: arkret_sdk::AccountId::new(
+            arkret_sdk::DidCoreId::new("ak:did_core:web:agent.example").unwrap(),
+            authority.station_id.clone(),
+        ),
+        admission_generation: 1,
+        agent_join_event_ref: arkret_sdk::EventId::from_digest(
+            arkret_sdk::DigestSuite::Sha256,
+            [19; 32],
+        ),
     }];
-    let digest =
-        arkret_sdk::sidecar_participant_authority_digest(&sidecar, &realm, &authority, &desired)
-            .unwrap();
+    let digest = arkret_sdk::sidecar_participant_authority_digest(
+        &sidecar,
+        &realm,
+        &authority,
+        &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [81; 32]),
+        &desired,
+    )
+    .unwrap();
     let binding = arkret_sdk::MlsGovernanceBindingPayload::sidecar(
-        realm.clone(),
         sidecar.clone(),
         None,
         0,
@@ -76,10 +87,9 @@ fn sidecar_epoch_zero_restores_only_its_pinned_authority_and_creator_device() {
     assert_eq!(restored.group_info_bytes, original.group_info_bytes);
     assert_eq!(restored.ratchet_tree_bytes, original.ratchet_tree_bytes);
     let mut changed_desired = desired;
-    changed_desired[0].join_event_ref =
+    changed_desired[0].agent_join_event_ref =
         arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [18; 32]);
     let changed_cut = arkret_sdk::MlsGovernanceBindingPayload::sidecar(
-        realm.clone(),
         sidecar.clone(),
         None,
         0,
@@ -89,6 +99,7 @@ fn sidecar_epoch_zero_restores_only_its_pinned_authority_and_creator_device() {
             &sidecar,
             &realm,
             &authority,
+            &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [81; 32]),
             &changed_desired,
         )
         .unwrap(),
@@ -125,7 +136,8 @@ fn sidecar_add_keeps_exact_binding_and_stages_private_state_until_acceptance() {
     let device = fixture::device_id("ak:device:01904100-0000-7000-8000-000000000001");
     let realm = genesis_governance_binding()
         .effective_scope()
-        .realm_id()
+        .require_realm_id()
+        .unwrap()
         .clone();
     super::seed_human_creator_authorization("did:web:alice.example", device.as_str());
     ensure_creator_mls_checkpoint(&mut state, &secure, realm.as_str(), &authority, &device)
@@ -133,14 +145,17 @@ fn sidecar_add_keeps_exact_binding_and_stages_private_state_until_acceptance() {
     let create = arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [21; 32]);
     let sidecar = arkret_sdk::SidecarId::from_event_id(&create);
     let scope = arkret_sdk::ScopeRef::Sidecar {
-        realm_id: realm.clone(),
         sidecar_id: sidecar.clone(),
     };
-    let digest =
-        arkret_sdk::sidecar_participant_authority_digest(&sidecar, &realm, &authority, &[])
-            .unwrap();
+    let digest = arkret_sdk::sidecar_participant_authority_digest(
+        &sidecar,
+        &realm,
+        &authority,
+        &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [81; 32]),
+        &[],
+    )
+    .unwrap();
     let genesis = arkret_sdk::MlsGovernanceBindingPayload::sidecar(
-        realm.clone(),
         sidecar.clone(),
         None,
         0,
@@ -182,7 +197,6 @@ fn sidecar_add_keeps_exact_binding_and_stages_private_state_until_acceptance() {
         device_authorize_event_id: Some(create.clone()),
     };
     let binding = arkret_sdk::MlsGovernanceBindingPayload::sidecar(
-        realm.clone(),
         sidecar.clone(),
         Some(base.clone()),
         0,
@@ -218,7 +232,6 @@ fn sidecar_add_keeps_exact_binding_and_stages_private_state_until_acceptance() {
             .unwrap();
     assert_eq!(payload.governance_binding(), &binding);
     let wrong_base = arkret_sdk::MlsGovernanceBindingPayload::sidecar(
-        realm.clone(),
         sidecar,
         Some(create.clone()),
         0,
@@ -280,7 +293,7 @@ fn build_mls_genesis_payload_has_required_fields() {
     );
     assert_eq!(
         typed_payload.creator_leaf_authority.endpoint,
-        arkret_sdk::MlsWelcomeRecipientEndpoint::Device {
+        arkret_sdk::EndpointId::Device {
             device_id: fixture::device_id(device),
         }
     );
@@ -354,7 +367,8 @@ fn sidecar_withdrawal_keeps_the_other_agent_and_recovers_the_pending_commit() {
     let device = fixture::device_id("ak:device:01904100-0000-7000-8000-000000000001");
     let realm = genesis_governance_binding()
         .effective_scope()
-        .realm_id()
+        .require_realm_id()
+        .unwrap()
         .clone();
     super::seed_human_creator_authorization("did:web:alice.example", device.as_str());
     ensure_creator_mls_checkpoint(&mut state, &secure, realm.as_str(), &authority, &device)
@@ -364,7 +378,6 @@ fn sidecar_withdrawal_keeps_the_other_agent_and_recovers_the_pending_commit() {
         |seed| arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [seed; 32]);
     let sidecar = arkret_sdk::SidecarId::from_event_id(&event(71));
     let scope = arkret_sdk::ScopeRef::Sidecar {
-        realm_id: realm.clone(),
         sidecar_id: sidecar.clone(),
     };
     let agents = [
@@ -374,21 +387,34 @@ fn sidecar_withdrawal_keeps_the_other_agent_and_recovers_the_pending_commit() {
     .map(|id| arkret_sdk::DidCoreId::new(id).unwrap());
     let desired_agents = [
         arkret_sdk::SidecarParticipantAuthorityAgent {
-            agent_id: agents[0].clone(),
-            join_event_ref: event(69),
+            agent_account_id: arkret_sdk::AccountId::new(
+                agents[0].clone(),
+                authority.station_id.clone(),
+            ),
+            admission_generation: 1,
+            agent_join_event_ref: event(69),
         },
         arkret_sdk::SidecarParticipantAuthorityAgent {
-            agent_id: agents[1].clone(),
-            join_event_ref: event(70),
+            agent_account_id: arkret_sdk::AccountId::new(
+                agents[1].clone(),
+                authority.station_id.clone(),
+            ),
+            admission_generation: 1,
+            agent_join_event_ref: event(70),
         },
     ];
     let digest = |desired: &[arkret_sdk::SidecarParticipantAuthorityAgent]| {
-        arkret_sdk::sidecar_participant_authority_digest(&sidecar, &realm, &authority, desired)
-            .unwrap()
+        arkret_sdk::sidecar_participant_authority_digest(
+            &sidecar,
+            &realm,
+            &authority,
+            &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [81; 32]),
+            desired,
+        )
+        .unwrap()
     };
     let binding = |base, epoch, desired: &[arkret_sdk::SidecarParticipantAuthorityAgent]| {
         arkret_sdk::MlsGovernanceBindingPayload::sidecar(
-            realm.clone(),
             sidecar.clone(),
             base,
             epoch,
@@ -582,7 +608,6 @@ fn sidecar_withdrawal_keeps_the_other_agent_and_recovers_the_pending_commit() {
         )
         .unwrap();
     let rotation = arkret_sdk::MlsGovernanceBindingPayload::sidecar(
-        realm.clone(),
         sidecar.clone(),
         Some(accepted.event.event_id.clone()),
         3,

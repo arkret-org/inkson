@@ -80,7 +80,7 @@ is fine for low-stakes testing or read-only browsing.
 principal control commit (`NoAcceptedPrincipalControlCommit`).
 
 **Fix**: complete the recovery-policy step and allow the covering principal
-control commit (`RealmCommit`) to be accepted. The gate requires the accepted
+control commit (`StreamCommit`) to be accepted. The gate requires the accepted
 principal control commit plus the active recovery policy; it does not require a
 separate DID-recovery backup envelope (that wire class does not exist in
 Arkret v1).

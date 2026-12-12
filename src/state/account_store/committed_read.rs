@@ -65,6 +65,16 @@ impl CommittedAccountRead {
             rows.get(&key).cloned()
         })
     }
+    pub(crate) async fn sidecar_current(
+        &self,
+        id: &str,
+    ) -> anyhow::Result<arkret_sdk::RealmStateSnapshot> {
+        let rows: imbl::OrdMap<String, arkret_sdk::RealmStateSnapshot> =
+            self.map("verified_sidecar_current", Some(id)).await?;
+        rows.get(id)
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("Private current is not durable"))
+    }
     pub(crate) async fn pending_consumes(
         &self,
     ) -> anyhow::Result<Vec<(String, arkret_sdk::KeyPackagesConsumeRequestBody)>> {

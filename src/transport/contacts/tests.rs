@@ -74,7 +74,7 @@ pub(super) fn event(kind: &str) -> arkret_sdk::Event {
     }
     let event: arkret_sdk::Event = serde_json::from_value(json!({
         "event_id":"ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
-        "kind":kind,"realm_id":"ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
+        "kind":kind,
         "scope_ref":{"kind":"realm","realm_id":"ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19"},
         "actor_id":actor,"created_at":"2026-09-12T12:00:00.000Z",
         "payload":payload

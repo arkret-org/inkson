@@ -102,12 +102,6 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
             .invite_credentials
             .values()
             .filter_map(|entry| entry.expires_at)
-            .chain(
-                snapshot
-                    .notification_projection
-                    .iter()
-                    .filter_map(|item| item.approval_expires_at()),
-            )
             .filter(|expiry| *expiry > now)
             .min();
         async move {

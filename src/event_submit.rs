@@ -6,7 +6,7 @@
 //! authoring boundary can change the identity. The frozen
 //! [`arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody`] is what the
 //! durable queue stores, and the current governance Station's authority-signed
-//! [`arkret_wire::RealmCommit`] is the only finality signal.
+//! [`arkret_wire::StreamCommit`] is the only finality signal.
 //!
 //! Retry, backoff and terminal classification belong to
 //! [`garth::OutboundEngine`]. This module owns the host-side concerns the
@@ -129,12 +129,11 @@ pub(crate) fn is_own_station_session_changed(error: &anyhow::Error) -> bool {
 /// is entitled to read.
 pub(crate) async fn scan_stream_with(
     http: &arkret_sdk::http_client::Client,
-    stream_ref: &arkret_wire::CommitStreamRef,
+    stream_ref: &arkret_wire::StreamRef,
     after_position: Option<u64>,
     limit: u16,
 ) -> anyhow::Result<BackfillView> {
     let request = arkret_wire::StreamScanRequestBody {
-        realm_id: stream_ref.realm_id().clone(),
         stream_ref: stream_ref.clone(),
         direction: arkret_wire::StreamScanDirection::After(after_position),
         limit: limit.clamp(1, 1000),
@@ -151,7 +150,7 @@ pub(crate) async fn scan_stream_with(
 /// Compare a producer-authored Event with its accepted projection.
 ///
 /// Acceptance retains the exact producer envelope: the current governance
-/// Station answers an Event with its own signed `RealmCommit` and never appends
+/// Station answers an Event with its own signed `StreamCommit` and never appends
 /// an admission proof to, or rewrites any signed field of, the Event itself.
 /// Callers that re-read an Event they authored use this to prove that.
 pub(crate) fn accepted_event_preserves_authored_envelope(
@@ -207,7 +206,7 @@ enum InteractiveRetryScope {
 
 pub(crate) struct CommittedRealmBootstrap {
     pub(crate) realm_id: arkret_sdk::RealmId,
-    pub(crate) first_commit: arkret_wire::RealmCommit,
+    pub(crate) first_commit: arkret_wire::StreamCommit,
 }
 
 /// The closed local selector is derived before any scope-create write. It never
@@ -219,7 +218,7 @@ pub(crate) fn creator_intent_for_submission(
     let create = submission.primary_event();
     let scope = match create.kind {
         arkret_sdk::EventKind::RealmCreate => arkret_sdk::ScopeRef::Realm {
-            realm_id: create.realm_id.clone(),
+            realm_id: create.require_realm_id()?,
         },
         _ => anyhow::bail!("creator intent requires a Realm create"),
     };
@@ -427,23 +426,25 @@ pub(crate) async fn retained_sidecar_control_request(
             continue;
         }
         let event = queued_event(item);
-        if event.kind != arkret_sdk::EventKind::AgentSidecarExchangeControl
+        if event.kind != arkret_sdk::EventKind::SidecarExchangeControl
             || !matches!(&event.scope_ref, arkret_sdk::ScopeRef::Sidecar { sidecar_id, .. } if sidecar_id == sidecar)
             || event.actor_id.as_account_id() != Some(authority)
         {
             continue;
         }
-        let payload: arkret_sdk::AgentSidecarExchangeControlPayload =
+        let payload: arkret_sdk::SidecarExchangeControlPayload =
             serde_json::from_value(serde_json::to_value(&event.payload)?)?;
-        let digest = payload.encrypted_payload.payload_digest()?;
+        let digest = payload
+            .encrypted_payload
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("MLS Sidecar control requires ciphertext"))?
+            .payload_digest()?;
         let plaintext = store
-            .read(|store| {
-                store.mls_decrypted_plaintext_for(event.realm_id.as_str(), digest.as_str())
-            })
+            .read(|store| store.mls_decrypted_plaintext_for(sidecar.as_str(), digest.as_str()))
             .ok_or_else(|| {
                 anyhow::anyhow!("frozen Sidecar control awaits its retained authored plaintext")
             })?;
-        let control: arkret_sdk::AgentSidecarExchangeControl = serde_json::from_slice(&plaintext)?;
+        let control: arkret_sdk::SidecarExchangeControl = serde_json::from_slice(&plaintext)?;
         control.validate_shape()?;
         if &control.request_event_id == request {
             return Ok(true);
@@ -465,7 +466,7 @@ async fn ensure_direct_confirmation_settled(
     for item in &outbound.snapshot().await?.items {
         let event = queued_event(item);
         if event.kind == arkret_sdk::EventKind::DirectConversationBound
-            && &event.realm_id == realm
+            && event.realm_id().as_ref() == Some(realm)
             && item.status != SendQueueStatus::Committed
             && !item.is_definitively_rejected()
         {
@@ -571,7 +572,7 @@ fn pending_chat_items<'a>(
         let event = queued_event(item);
         is_unsettled(item.status)
             && event.kind == arkret_sdk::EventKind::MessageCreate
-            && event.realm_id.as_str() == realm_id
+            && event.realm_id().is_some_and(|id| id.as_str() == realm_id)
             && event.payload.get("strand_id").and_then(Value::as_str) == Some(strand_id)
     })
 }
@@ -630,7 +631,7 @@ fn pending_mls_commit_for_realm_from_snapshot(
 ) -> bool {
     snapshot.items.iter().any(|item| {
         let event = queued_event(item);
-        event.realm_id.as_str() == realm_id
+        event.realm_id().is_some_and(|id| id.as_str() == realm_id)
             && (is_unsettled(item.status)
                 || (item.status == SendQueueStatus::Committed && !installed(event))
                 || (matches!(
@@ -697,7 +698,11 @@ fn record_queued_operation_identity(
             }
             return state_store.upsert_raw_operation(
                 local_operation_id,
-                Some(event.realm_id.to_string()),
+                event
+                    .scope_ref
+                    .effective_scope_key()
+                    .ok()
+                    .map(str::to_owned),
                 payload,
             );
         }
@@ -726,7 +731,11 @@ fn record_queued_operation_identity(
     // exists. Keep its signed bytes separate from local lifecycle metadata.
     state_store.upsert_raw_operation(
         local_operation_id,
-        Some(event.realm_id.to_string()),
+        event
+            .scope_ref
+            .effective_scope_key()
+            .ok()
+            .map(str::to_owned),
         serde_json::json!({
             "event": event,
             "event_id": event.event_id,
@@ -774,7 +783,7 @@ pub(crate) fn pending_chat_message_identities(
         if event.kind != arkret_sdk::EventKind::MessageCreate
             || record.payload.get("event_id").and_then(Value::as_str)
                 != Some(event.event_id.as_str())
-            || record.realm_id.as_deref() != Some(event.realm_id.as_str())
+            || record.realm_id.as_deref() != event.scope_ref.effective_scope_key().ok()
             || event
                 .verify_event_id_matches_content_with_digest_suite(
                     event.event_id.digest_suite_code().digest_suite(),
@@ -940,7 +949,11 @@ fn reconcile_settled_outbound_item(
         let event = queued_event(item);
         return state_store.upsert_raw_operation(
             operation_id.unwrap_or_else(|| event_id.to_string()),
-            Some(event.realm_id.to_string()),
+            event
+                .scope_ref
+                .effective_scope_key()
+                .ok()
+                .map(str::to_owned),
             serde_json::json!({
                 "event": event,
                 "event_id": event_id,
@@ -1050,7 +1063,7 @@ impl VerifiedRelationCurrent {
     pub(crate) fn expected_commit_id_for_create(
         &self,
         domain: &arkret_sdk::RelationPrimaryConflictDomain,
-    ) -> anyhow::Result<Option<arkret_wire::RealmCommitId>> {
+    ) -> anyhow::Result<Option<arkret_wire::StreamCommitId>> {
         anyhow::ensure!(
             &self.primary_conflict_domain == domain,
             "verified Relation current basis belongs to another primary conflict domain"
@@ -1109,7 +1122,7 @@ impl VerifiedModerationCurrent {
         &self,
         target_ref: &str,
         decision_ref: &arkret_sdk::EventId,
-    ) -> anyhow::Result<arkret_wire::RealmCommitId> {
+    ) -> anyhow::Result<arkret_wire::StreamCommitId> {
         anyhow::ensure!(
             self.target_ref.as_str() == target_ref,
             "verified moderation current basis belongs to another target"
@@ -1196,9 +1209,11 @@ impl EventSubmitter {
             })
         })
         .await?;
-        let progress = index.read_progress(request.realm_id.as_str()).await?;
+        let progress = index
+            .read_progress(request.stream_ref.require_realm_id()?.as_str())
+            .await?;
         let governance_generation =
-            progress.exact_current_governance_generation(&request.realm_id)?;
+            progress.exact_current_governance_generation(request.stream_ref.require_realm_id()?)?;
         self.http
             .exact_current_state(request, governance_generation)
             .await
@@ -1217,10 +1232,13 @@ impl EventSubmitter {
 
         let selector = RelationExactCurrentSelector::new(primary_conflict_domain.clone())?;
         let request = ExactCurrentStateReadRequestBody {
-            realm_id,
+            stream_ref: arkret_sdk::StreamRef::Realm { realm_id },
             selector: ExactCurrentStateSelector::Relation(selector),
         };
         match self.exact_current_state(&request).await? {
+            ExactCurrentStateReadResponseBody::MemberCleanupBasis { .. } => {
+                anyhow::bail!("unexpected member cleanup basis")
+            }
             ExactCurrentStateReadResponseBody::NeverWritten { .. } => Ok(VerifiedRelationCurrent {
                 primary_conflict_domain,
                 revision: None,
@@ -1253,7 +1271,7 @@ impl EventSubmitter {
 
         let target_ref = ExactModerationTargetRef::new(target_ref.to_owned())?;
         let request = ExactCurrentStateReadRequestBody {
-            realm_id,
+            stream_ref: arkret_sdk::StreamRef::Realm { realm_id },
             selector: ExactCurrentStateSelector::ModerationState(
                 ModerationStateExactCurrentSelector {
                     kind: ModerationStateExactCurrentSelectorKind::ModerationState,
@@ -1262,6 +1280,9 @@ impl EventSubmitter {
             ),
         };
         match self.exact_current_state(&request).await? {
+            ExactCurrentStateReadResponseBody::MemberCleanupBasis { .. } => {
+                anyhow::bail!("unexpected member cleanup basis")
+            }
             ExactCurrentStateReadResponseBody::Present {
                 current_state: ExactCurrentState::ModerationState(entry),
                 ..
@@ -1356,7 +1377,7 @@ impl EventSubmitter {
     /// own stream, and the caller drives the tail of each one it is entitled to read.
     pub async fn scan_stream(
         &self,
-        stream_ref: &arkret_wire::CommitStreamRef,
+        stream_ref: &arkret_wire::StreamRef,
         after_position: Option<u64>,
         limit: u16,
     ) -> anyhow::Result<BackfillView> {
@@ -1368,7 +1389,7 @@ impl EventSubmitter {
     /// This is the Realm stream, not a Realm-wide ordering: personal Sidecar
     /// streams are scanned separately through [`Self::scan_stream`].
     pub async fn backfill(&self, realm_id: &str) -> anyhow::Result<BackfillView> {
-        let stream_ref = arkret_wire::CommitStreamRef::Realm {
+        let stream_ref = arkret_wire::StreamRef::Realm {
             realm_id: arkret_sdk::RealmId::new(realm_id.to_owned())?,
         };
         self.scan_stream(&stream_ref, None, STREAM_SCAN_PAGE).await
@@ -1377,7 +1398,7 @@ impl EventSubmitter {
     /// Every Event committed to the Realm's own stream, following pagination
     /// to the tail.
     async fn realm_stream_events(&self, realm_id: &str) -> anyhow::Result<Vec<arkret_sdk::Event>> {
-        let stream_ref = arkret_wire::CommitStreamRef::Realm {
+        let stream_ref = arkret_wire::StreamRef::Realm {
             realm_id: arkret_sdk::RealmId::new(realm_id.to_owned())?,
         };
         let mut events = Vec::new();
@@ -1468,8 +1489,14 @@ impl EventSubmitter {
         &self,
         intent: &EventIntent,
     ) -> anyhow::Result<arkret_sdk::DigestSuite> {
-        if intent.kind() == &arkret_sdk::EventKind::RealmCreate {
+        if matches!(
+            intent.scope_ref(),
+            arkret_sdk::ScopeRef::RealmGenesis | arkret_sdk::ScopeRef::SidecarGenesis
+        ) {
             return Ok(arkret_sdk::DigestSuite::Sha256);
+        }
+        if let arkret_sdk::ScopeRef::Sidecar { sidecar_id } = intent.scope_ref() {
+            return Ok(sidecar_id.event_id().event_digest().digest_suite()?);
         }
         let realm_id = intent.realm_id_opt().ok_or_else(|| {
             anyhow::anyhow!(
@@ -1815,7 +1842,7 @@ impl EventSubmitter {
         arkret_bootstrap::validate_self_principal_pcr_create(accepted_create, true)
             .map_err(|error| anyhow::anyhow!("accepted self-principal PCR create: {error}"))?;
         anyhow::ensure!(
-            event.realm_id == accepted_create.realm_id,
+            event.require_realm_id()? == accepted_create.require_realm_id()?,
             "authority-authored self-principal Event is scoped to another Realm"
         );
         validate_signed_sdk_event_for_submit(event.event(), event.digest_suite())?;
@@ -2092,21 +2119,21 @@ impl EventSubmitter {
                     && signature.input.operation
                         == arkret_wire::ServiceOperationId::SELF_EVENTS_COMMAND_SUBMIT_V1
                     && signature.input.action == action
-                    && signature.input.realm_id == event.realm_id
+                    && signature.input.realm_id == event.require_realm_id()?
                     && signature.input.initiating_actor_id == event.actor_id,
                 "Approval does not bind the exact frozen management Event"
             );
         }
         let authored = arkret_sdk::AuthoredEvent::from_verified_with_digest_suite(
             event.clone(),
-            event.realm_id.digest_suite_code().digest_suite(),
+            event.event_id.digest_suite_code().digest_suite(),
         )?;
         validate_signed_sdk_event_for_submit(event, authored.digest_suite())?;
         let intent = EventIntent::from_authored(&authored);
         self.ensure_recovery_material_ready(&intent).await?;
         self.ensure_application_send_gate(&intent).await?;
         let mut writer = OutboundWriter::acquire().await;
-        self.ensure_realm_detail_current(event.realm_id.as_str())
+        self.ensure_realm_detail_current(event.scope_ref.effective_scope_key()?)
             .await?;
         check_session()?;
         // Original Event/proof and approval set are retained byte-for-byte.
@@ -2142,7 +2169,7 @@ impl EventSubmitter {
     /// governance Station.
     ///
     /// There is no batch submission in the authority protocol: a founding unit
-    /// is a sequence of ordinary Events, each answered by its own RealmCommit.
+    /// is a sequence of ordinary Events, each answered by its own StreamCommit.
     /// The sequence stops at the first Event the Station refuses.
     pub(crate) async fn submit_signed_sdk_events_in_order(
         &self,
@@ -2162,7 +2189,7 @@ impl EventSubmitter {
         #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
         let _trace = OutboundWriterTrace::acquired("submit_ordered");
         for event in sdk_events {
-            self.ensure_realm_detail_current(event.realm_id.as_str())
+            self.ensure_realm_detail_current(event.scope_ref.effective_scope_key()?)
                 .await?;
             let submission = event_submission(event)?;
             let item = self
@@ -2201,7 +2228,7 @@ impl EventSubmitter {
         let realm_id = events
             .first()
             .ok_or_else(|| anyhow::anyhow!("Realm bootstrap unit is empty"))?
-            .realm_id
+            .require_realm_id()?
             .clone();
         let unit = arkret_models_collaboration::authority_commit::OrdinaryRealmBootstrapUnitSubmission {
             unit_kind: arkret_models_collaboration::authority_commit::OrdinaryRealmBootstrapUnitKind::OrdinaryRealmBootstrap,
@@ -2587,7 +2614,7 @@ impl EventSubmitter {
         let mut salt = [0_u8; 16];
         getrandom::fill(&mut salt)?;
         let mut checkpoint = garth::mls::checkpoint::encrypt_state(
-            &checkpoint.realm_id,
+            &checkpoint.scope_key,
             &record.group_id,
             record.epoch,
             &serde_json::to_vec(&record)?,
@@ -3138,7 +3165,7 @@ impl EventSubmitter {
         &self,
         post_accept: &PostAccept,
         item: &garth::SendQueueItem,
-        commit: &arkret_wire::RealmCommit,
+        commit: &arkret_wire::StreamCommit,
     ) -> anyhow::Result<()> {
         match post_accept {
             PostAccept::None => Ok(()),
@@ -3411,7 +3438,7 @@ impl EventSubmitter {
             .map_err(|error| anyhow::anyhow!("MLS checkpoint salt: {error}"))?;
         let record = group.export_state_record()?;
         let mut checkpoint = garth::mls::checkpoint::encrypt_state(
-            &local.realm_id,
+            &local.scope_key,
             &local.group_id,
             local.epoch,
             &serde_json::to_vec(&record)?,
@@ -3836,7 +3863,7 @@ impl EventSubmitter {
         let controller = self.authority()?.clone();
         let member = arkret_sdk::ActorId::account(controller.clone());
         let revision = self.read_parent_membership_revision(realm, &member).await?;
-        let stream = arkret_wire::CommitStreamRef::Realm {
+        let stream = arkret_wire::StreamRef::Realm {
             realm_id: realm.clone(),
         };
         let page = self
@@ -3857,7 +3884,7 @@ impl EventSubmitter {
             .reducer_input()
             .ok_or_else(|| anyhow::anyhow!("controller membership Event is not disclosed"))?;
         anyhow::ensure!(
-            event.realm_id == *realm,
+            event.realm_id().as_ref() == Some(realm),
             "controller membership belongs to another Realm"
         );
         match event.kind {
@@ -4069,17 +4096,12 @@ impl EventSubmitter {
     pub(crate) async fn current_stream_head_for(
         &self,
         scope_ref: &arkret_sdk::ScopeRef,
-    ) -> anyhow::Result<arkret_wire::RealmCommitId> {
-        let realm_id = scope_ref
-            .realm_id_opt()
-            .cloned()
-            .ok_or_else(|| anyhow::anyhow!("a Signal scope must name its Realm"))?;
-        let stream_ref =
-            arkret_wire::CommitStreamRef::from_scope(scope_ref, Some(realm_id.clone()))
-                .map_err(anyhow::Error::from)?;
+    ) -> anyhow::Result<arkret_wire::StreamCommitId> {
+        let stream_ref = arkret_wire::StreamRef::from_scope(scope_ref.authority_scope(), None)?;
         let client = crate::transport::own_station_results::client_for_http(&self.http).await?;
-        let response = client.snapshot_head(&realm_id).await?;
-        let mut replica = garth::own_station_results::OwnStationReplica::new(realm_id);
+        let response = client.snapshot_head(&stream_ref).await?;
+        let mut replica =
+            garth::own_station_results::OwnStationReplica::for_stream(stream_ref.clone());
         replica.install_bound_snapshot(&response)?;
         let head = response
             .value()?
@@ -4212,7 +4234,7 @@ impl EventSubmitter {
             crate::runtime::boxed_future_from(|| {
                 crate::transport::media::call_scope::require_call_origin(
                     &own,
-                    &header.scope_ref,
+                    header.scope_ref.authority_scope(),
                     call_id,
                     authority,
                 )
@@ -4502,6 +4524,8 @@ impl EventSubmitter {
             "call invitation signer changed during encryption"
         );
         let mut invitation = arkret_sdk::CallInvitationEnvelope {
+            holder_admission_generation: None,
+            inviter_admission_generation: None,
             inviter_actor_id: envelope.sender_actor_id.clone(),
             holder_account_id: holder,
             scope_ref,
@@ -4530,10 +4554,17 @@ impl EventSubmitter {
         payload: &crate::signal::SignalPayload,
         state_store: &crate::runtime::input::StateStoreHandle,
     ) -> anyhow::Result<arkret_wire::SignalEnvelope> {
-        if matches!(payload, crate::signal::SignalPayload::CallSignal { .. })
-            && !matches!(&scope_ref, arkret_sdk::ScopeRef::Realm { .. })
+        if let crate::signal::SignalPayload::CallSignal {
+            call_id, signal, ..
+        } = payload
         {
-            anyhow::bail!("Call signals require an ordinary Realm scope");
+            let valid = match signal {
+                arkret_sdk::CallSignalData::Invite(_) | arkret_sdk::CallSignalData::Reject(_) => {
+                    scope_ref.validate_chat().is_ok()
+                }
+                _ => matches!(&scope_ref,arkret_sdk::ScopeRef::Call{call_id:id,..} if id==call_id),
+            };
+            anyhow::ensure!(valid, "Call signal does not use the matching MLS scope");
         }
         let stream_head_ref = self.current_stream_head_for(&scope_ref).await?;
         let header = crate::signal::SignalHeader::new(
@@ -4732,7 +4763,8 @@ fn mls_genesis_event_id_from_events(
     events
         .iter()
         .find(|event| {
-            event.realm_id.as_str() == realm_id && event.kind == arkret_sdk::EventKind::MlsGenesis
+            event.realm_id().is_some_and(|id| id.as_str() == realm_id)
+                && event.kind == arkret_sdk::EventKind::MlsGenesis
         })
         .map(|event| event.event_id.clone())
 }

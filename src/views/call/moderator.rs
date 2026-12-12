@@ -18,10 +18,11 @@ fn moderation_signal(
                 .map(serde_json::from_str::<arkret_sdk::ActorId>)
                 .transpose()
                 .ok()?,
-            target_device_id: target_device_id
+            target_endpoint: target_device_id
                 .map(arkret_sdk::DeviceId::new)
                 .transpose()
-                .ok()?,
+                .ok()?
+                .map(|device_id| arkret_wire::EndpointId::Device { device_id }),
             reason: None,
         },
     ))

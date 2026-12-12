@@ -8,7 +8,10 @@
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PersonalSidecarEnrollment {
     pub owner: arkret_sdk::AccountId,
-    pub realm: arkret_sdk::RealmId,
+    pub audience:
+        arkret_models_collaboration::events_payloads::sidecar::SidecarAudienceConfirmPayload,
+    pub permissions:
+        Vec<arkret_models_collaboration::events_payloads::sidecar::SidecarPermissionSetPayload>,
     pub sidecar: arkret_sdk::SidecarId,
     pub project: String,
     pub strand: String,
@@ -21,15 +24,13 @@ pub struct HostedSidecarState {
     pub controller_account_id: arkret_sdk::AccountId,
     pub addressed_agent_ids: Vec<String>,
     pub addressed_agent_label: String,
-    pub home_realm_id: arkret_sdk::RealmId,
     pub source_realm_id: String,
     pub source_strand_id: String,
     pub sidecar_id: arkret_sdk::SidecarId,
-    pub access_readiness: arkret_sdk::AgentSidecarAccessReadiness,
-    pub pending_access_reconciliations: Vec<arkret_sdk::PendingSidecarAccessReconciliation>,
-    pub mls_context: arkret_sdk::AgentSidecarMlsContext,
+    pub access_readiness: arkret_sdk::SidecarAccessReadiness,
+    pub mls_context: Option<arkret_sdk::SidecarMlsContext>,
     /// True only after this device has restored a snapshot keyed by the
-    /// native `(realm_id, sidecar_id, mls_group_id)` scope. A server `ready`
+    /// native `(sidecar_id, mls_group_id)` scope. A server `ready`
     /// projection alone must never authorize a store this device cannot open.
     pub native_mls_ready: bool,
     pub migrated_draft: String,
@@ -42,19 +43,19 @@ impl HostedSidecarState {
     }
 
     pub fn membership_ready(&self) -> bool {
-        self.access_readiness == arkret_sdk::AgentSidecarAccessReadiness::Ready
-            && self.pending_access_reconciliations.is_empty()
-            && self.mls_context.current_controller_device_ready
+        self.access_readiness == arkret_sdk::SidecarAccessReadiness::Ready
+            && self
+                .mls_context
+                .as_ref()
+                .is_some_and(|context| context.current_controller_device_ready)
             && self.native_mls_ready
     }
 
     pub fn mls_scope_sidecar_id(&self) -> arkret_sdk::Result<arkret_sdk::SidecarId> {
-        self.mls_context.validate_shape()?;
+        self.mls_context
+            .as_ref()
+            .ok_or_else(|| arkret_sdk::Error::Protocol("Sidecar MLS is not active".into()))?;
         Ok(self.sidecar_id.clone())
-    }
-
-    pub fn pending_reconciliation_count(&self) -> usize {
-        self.pending_access_reconciliations.len()
     }
 
     pub fn diagnostic_summary(
@@ -71,10 +72,7 @@ impl HostedSidecarState {
             if self.membership_ready() {
                 "complete".to_owned()
             } else {
-                format!(
-                    "reconciling ({} pending)",
-                    self.pending_reconciliation_count()
-                )
+                "reconciling".to_owned()
             },
             encryption_state,
             message_submit_state,
@@ -85,34 +83,121 @@ impl HostedSidecarState {
     }
 }
 
-pub(crate) fn validate_agent_sidecar_view(
-    view: &arkret_sdk::AgentSidecarView,
-) -> arkret_sdk::Result<()> {
-    view.sidecar.validate_shape()?;
-    view.mls_context.validate_shape()?;
-    if view
-        .effective_agent_ids
-        .iter()
-        .any(|agent| !view.desired_agent_ids.contains(agent))
-    {
-        return Err(arkret_sdk::Error::Protocol(
-            "effective Sidecar Agent set is not a subset of desired Agents".to_owned(),
-        ));
+pub(crate) fn validate_sidecar_view(view: &arkret_sdk::SidecarView) -> arkret_sdk::Result<()> {
+    Ok(view.validate()?)
+}
+
+impl PersonalSidecarEnrollment {
+    pub fn from_view(
+        view: &arkret_sdk::SidecarView,
+        agents: Vec<arkret_sdk::AccountId>,
+        strand: String,
+        store: &crate::state::LocalStateStore,
+    ) -> anyhow::Result<Option<Self>> {
+        use arkret_models_collaboration::events_payloads::sidecar::{
+            SidecarAudienceConfirmPayload, SidecarPermissionSetPayload,
+        };
+        view.validate()?;
+        let target = &view.participant_authority;
+        let audience = SidecarAudienceConfirmPayload {
+            participant_authority: target.clone(),
+            participant_authority_digest: target.digest()?,
+            encryption_mode: view.sidecar.encryption_mode,
+            genesis_event_ref: view
+                .mls_context
+                .as_ref()
+                .map(|c| c.genesis_event_ref.clone()),
+        };
+        let mut confirmed = false;
+        let mut permissions = Vec::new();
+        let (_, histories) = store.verified_sidecar_inputs(view.sidecar.id.as_str())?;
+        let history = histories
+            .get(view.sidecar.id.as_str())
+            .ok_or_else(|| anyhow::anyhow!("Private history is pending"))?;
+        if let Some(latest) = history
+            .iter()
+            .rev()
+            .find(|row| row.event.kind == arkret_sdk::EventKind::SidecarAudienceConfirm)
+        {
+            let prior: SidecarAudienceConfirmPayload =
+                serde_json::from_value(serde_json::to_value(&latest.event.payload)?)?;
+            confirmed = prior.encryption_mode == audience.encryption_mode
+                && prior.genesis_event_ref == audience.genesis_event_ref
+                && prior.participant_authority.controller_join_event_ref
+                    == target.controller_join_event_ref
+                && target
+                    .desired_agents
+                    .iter()
+                    .all(|agent| prior.participant_authority.desired_agents.contains(agent));
+        }
+        for agent in &agents {
+            let recipient = target
+                .desired_agents
+                .iter()
+                .find(|a| &a.agent_account_id == agent)
+                .ok_or_else(|| anyhow::anyhow!("Selected Agent does not have project access"))?;
+            let mut grant = SidecarPermissionSetPayload {
+                agent_account_id: agent.clone(),
+                agent_join_event_id: recipient.agent_join_event_ref.clone(),
+                controller_join_event_id: target.controller_join_event_ref.clone(),
+                admission_generation: recipient.admission_generation,
+                expected_commit_id: None,
+                reply_allowed: false,
+                call_initiate_allowed: false,
+                allowed_call_media:
+                    arkret_models_collaboration::call_invitation::CallInvitationMedia {
+                        audio: false,
+                        video: false,
+                        screen: false,
+                    },
+                recording_allowed: false,
+                transcription_allowed: false,
+            };
+            for row in history
+                .iter()
+                .rev()
+                .filter(|row| row.event.kind == arkret_sdk::EventKind::SidecarPermissionSet)
+            {
+                let prior: SidecarPermissionSetPayload =
+                    serde_json::from_value(serde_json::to_value(&row.event.payload)?)?;
+                if prior.agent_account_id == *agent
+                    && prior.admission_generation == grant.admission_generation
+                    && prior.agent_join_event_id == grant.agent_join_event_id
+                    && prior.controller_join_event_id == grant.controller_join_event_id
+                {
+                    grant = prior;
+                    grant.expected_commit_id = Some(row.commit.commit_id.clone());
+                    break;
+                }
+            }
+            if !grant.reply_allowed {
+                grant.reply_allowed = true;
+                permissions.push(grant);
+            }
+        }
+        Ok((!confirmed || !permissions.is_empty()).then(|| Self {
+            owner: view.sidecar.controller_account_id.clone(),
+            audience,
+            permissions,
+            sidecar: view.sidecar.id.clone(),
+            project: view.sidecar.source_realm_id.to_string(),
+            strand,
+            agents,
+        }))
     }
-    Ok(())
 }
 
 pub(crate) fn native_mls_ready_for_view(
     store: &crate::state::LocalStateStore,
-    view: &arkret_sdk::AgentSidecarView,
+    view: &arkret_sdk::SidecarView,
 ) -> bool {
     let scope = arkret_sdk::ScopeRef::Sidecar {
-        realm_id: view.sidecar.realm_id.clone(),
         sidecar_id: view.sidecar.id.clone(),
     };
-    view.mls_context.mls_group_id.as_ref().is_some_and(|group| {
+    view.mls_context.as_ref().is_some_and(|context| {
+        let group = context.mls_group_id.as_str();
         let current = store
-            .verified_sidecar_inputs(view.sidecar.realm_id.as_str())
+            .verified_sidecar_inputs(view.sidecar.id.as_str())
             .ok()
             .and_then(|(snapshot, _)| {
                 crate::current_projection::current_mls_group(
@@ -123,7 +208,7 @@ pub(crate) fn native_mls_ready_for_view(
         store
             .mls_checkpoint_for_scope_and_group(&scope, group)
             .is_some_and(|checkpoint| {
-                Some(checkpoint.epoch) == view.mls_context.epoch
+                checkpoint.epoch == context.epoch
                     && current.is_some_and(|current| {
                         current.epoch == checkpoint.epoch
                             && checkpoint.group_state_event_id.as_ref()
@@ -149,13 +234,13 @@ fn sidecar_view_state_account_data_key_for_context(
         arkret_sdk::derive_account_data_key(account_data_namespace_key, controller_account_id)?;
     Ok(format!(
         "{}:{controller_account_key}:{realm_id}:{strand_id}",
-        arkret_sdk::AccountDataKey::AGENT_SIDECAR_VIEW_STATE_V1
+        arkret_sdk::AccountDataKey::SIDECAR_VIEW_STATE_V1
     ))
 }
 
 fn sidecar_view_state_account_data_key(
     account_data_namespace_key: &[u8],
-    view_state: &arkret_sdk::AgentSidecarViewState,
+    view_state: &arkret_sdk::SidecarViewState,
 ) -> arkret_sdk::Result<String> {
     view_state.validate_shape()?;
     sidecar_view_state_account_data_key_for_context(
@@ -169,7 +254,7 @@ fn sidecar_view_state_account_data_key(
 fn validate_sidecar_view_state_account_data_key(
     account_data_namespace_key: &[u8],
     account_data_key: &str,
-    view_state: &arkret_sdk::AgentSidecarViewState,
+    view_state: &arkret_sdk::SidecarViewState,
 ) -> arkret_sdk::Result<()> {
     let expected = sidecar_view_state_account_data_key(account_data_namespace_key, view_state)?;
     if account_data_key != expected {
@@ -182,8 +267,8 @@ fn validate_sidecar_view_state_account_data_key(
 }
 
 fn compare_sidecar_view_state_stamp(
-    left: &arkret_sdk::AgentSidecarViewState,
-    right: &arkret_sdk::AgentSidecarViewState,
+    left: &arkret_sdk::SidecarViewState,
+    right: &arkret_sdk::SidecarViewState,
 ) -> arkret_sdk::Result<std::cmp::Ordering> {
     Ok(
         arkret_sdk::compare_hlc(left.updated_hlc.as_str(), right.updated_hlc.as_str())?.then_with(
@@ -201,7 +286,7 @@ fn sidecar_view_state_merge_decision(
     current_plaintext: Option<&serde_json::Value>,
     account_data_namespace_key: &[u8],
     account_data_key: &str,
-    candidate: &arkret_sdk::AgentSidecarViewState,
+    candidate: &arkret_sdk::SidecarViewState,
 ) -> anyhow::Result<SidecarViewStateMergeDecision> {
     validate_sidecar_view_state_account_data_key(
         account_data_namespace_key,
@@ -212,7 +297,7 @@ fn sidecar_view_state_merge_decision(
         return Ok(SidecarViewStateMergeDecision::UseCandidate);
     };
     let current =
-        serde_json::from_value::<arkret_sdk::AgentSidecarViewState>(current_plaintext.clone())?;
+        serde_json::from_value::<arkret_sdk::SidecarViewState>(current_plaintext.clone())?;
     validate_sidecar_view_state_account_data_key(
         account_data_namespace_key,
         account_data_key,
@@ -241,7 +326,7 @@ fn sidecar_view_state_merge_decision(
 fn apply_sidecar_view_state_checked(
     store: &mut crate::state::LocalStateStore,
     account_data_namespace_key: &[u8],
-    view_state: &arkret_sdk::AgentSidecarViewState,
+    view_state: &arkret_sdk::SidecarViewState,
 ) -> anyhow::Result<bool> {
     let current = store.sidecar_view_state(
         &view_state.controller_account_id,
@@ -270,7 +355,7 @@ fn cache_sidecar_view_state_with_namespace(
     store: &mut crate::state::LocalStateStore,
     authority: &arkret_sdk::AccountId,
     namespace_key: &[u8],
-    view_state: &arkret_sdk::AgentSidecarViewState,
+    view_state: &arkret_sdk::SidecarViewState,
 ) -> anyhow::Result<bool> {
     if &view_state.controller_account_id != authority {
         anyhow::bail!("Sidecar view-state controller does not match the account holder");
@@ -278,7 +363,7 @@ fn cache_sidecar_view_state_with_namespace(
     let key = sidecar_view_state_account_data_key(namespace_key, view_state)?;
     if let Some(persisted) = store
         .load_plain_local_data(&key)
-        .and_then(|raw| serde_json::from_str::<arkret_sdk::AgentSidecarViewState>(&raw).ok())
+        .and_then(|raw| serde_json::from_str::<arkret_sdk::SidecarViewState>(&raw).ok())
     {
         let persisted_plaintext = serde_json::to_value(&persisted)?;
         if sidecar_view_state_merge_decision(
@@ -306,11 +391,11 @@ pub fn ingest_sidecar_view_state_account_data(
 ) -> anyhow::Result<bool> {
     if !account_data_key.starts_with(&format!(
         "{}:",
-        arkret_sdk::AccountDataKey::AGENT_SIDECAR_VIEW_STATE_V1
+        arkret_sdk::AccountDataKey::SIDECAR_VIEW_STATE_V1
     )) {
         return Ok(false);
     }
-    let view_state: arkret_sdk::AgentSidecarViewState = serde_json::from_value(
+    let view_state: arkret_sdk::SidecarViewState = serde_json::from_value(
         crate::account_data::decrypt_account_data_entry(authority, account_data_key, entry)?,
     )?;
     let namespace_key = crate::account_data::account_data_namespace_key(authority)?;
@@ -335,14 +420,13 @@ pub fn ingest_sidecar_view_state_account_data(
 /// consumer; the ordinary read surface below does not expose this fold yet.
 #[derive(Clone, Debug, Default)]
 pub struct SidecarProjectionFold {
-    view_states:
-        std::collections::BTreeMap<(String, String, String), arkret_sdk::AgentSidecarViewState>,
+    view_states: std::collections::BTreeMap<(String, String, String), arkret_sdk::SidecarViewState>,
 }
 
 impl SidecarProjectionFold {
     /// Last-writer-wins on `(updated_hlc, origin_device_id)`. Returns whether
     /// the candidate replaced the stored value.
-    pub fn apply_view_state(&mut self, value: arkret_sdk::AgentSidecarViewState) -> bool {
+    pub fn apply_view_state(&mut self, value: arkret_sdk::SidecarViewState) -> bool {
         let key = (
             value.controller_account_id.to_string(),
             value.context_ref.realm_id.to_string(),
@@ -362,7 +446,7 @@ impl SidecarProjectionFold {
         controller_account_key: &str,
         realm_id: &arkret_sdk::RealmId,
         strand_id: &arkret_sdk::StrandId,
-    ) -> Option<&arkret_sdk::AgentSidecarViewState> {
+    ) -> Option<&arkret_sdk::SidecarViewState> {
         self.view_states.get(&(
             controller_account_key.to_owned(),
             realm_id.to_string(),
@@ -385,23 +469,16 @@ const SIDECAR_EXCHANGE_REQUEST_FACT_PREFIX: &str = "sidecar_exchange_request_fac
 const SIDECAR_AUTO_CLOSE_INTENT_PREFIX: &str = "sidecar_exchange_auto_close_intent";
 /// Older local locator records are privacy-scanned but never trusted as current.
 const SIDECAR_CONTEXT_LOCATOR_PREFIX: &str = "sidecar_context_locator";
-const SIDECAR_EXCHANGE_BINDING_FIELD: &str = "sidecar_exchange_binding";
-
-/// Mount the one canonical Sidecar exchange binding into encrypted Message
-/// metadata. `MessageMetadata.extra` is the SDK's exact top-level carrier for
-/// registered extension members; this helper accepts no legacy key or shape.
+/// Install a typed exchange binding in encrypted message metadata.
 pub(crate) fn set_sidecar_exchange_binding(
     metadata: &mut arkret_sdk::MessageMetadata,
-    binding: &arkret_sdk::AgentSidecarEventExchangeBinding,
+    binding: &arkret_sdk::SidecarEventExchangeBinding,
 ) -> anyhow::Result<()> {
     binding.validate_shape()?;
-    if metadata.extra.contains_key(SIDECAR_EXCHANGE_BINDING_FIELD) {
+    if metadata.sidecar_exchange_binding.is_some() {
         anyhow::bail!("Sidecar exchange metadata already carries a binding");
     }
-    metadata.extra.insert(
-        SIDECAR_EXCHANGE_BINDING_FIELD.to_owned(),
-        serde_json::to_value(binding)?,
-    );
+    metadata.sidecar_exchange_binding = Some(binding.clone());
     Ok(())
 }
 
@@ -409,23 +486,20 @@ pub(crate) fn set_sidecar_exchange_binding(
 /// fail closed to non-echo.
 pub(crate) fn sidecar_exchange_binding(
     metadata: &arkret_sdk::MessageMetadata,
-) -> Option<arkret_sdk::AgentSidecarEventExchangeBinding> {
-    let binding = serde_json::from_value::<arkret_sdk::AgentSidecarEventExchangeBinding>(
-        metadata.extra.get(SIDECAR_EXCHANGE_BINDING_FIELD)?.clone(),
-    )
-    .ok()?;
+) -> Option<arkret_sdk::SidecarEventExchangeBinding> {
+    let binding = metadata.sidecar_exchange_binding.clone()?;
     binding.validate_shape().ok()?;
     Some(binding)
 }
 
 /// No exchange projection is exposed until it is rebuilt from a verified
-/// contiguous Sidecar Commit stream and the Station's typed current controls.
+/// contiguous Sidecar Commit stream through its authenticated head.
 /// Persisted old fold entries are not current authority.
 pub fn cached_sidecar_exchange_projections(
     store: &crate::state::LocalStateStore,
     controller_account_id: &arkret_sdk::AccountId,
     source_realm_id: &str,
-) -> anyhow::Result<Vec<arkret_sdk::AgentSidecarExchangeProjection>> {
+) -> anyhow::Result<Vec<arkret_sdk::SidecarExchangeProjection>> {
     crate::sidecar_fold::rebuild(store, controller_account_id, source_realm_id)
 }
 
@@ -508,13 +582,13 @@ impl SidecarPrivacyGate {
                         ..
                     } = row
                         && let Ok(sidecar) =
-                            serde_json::from_value::<arkret_sdk::AgentSidecar>(value.clone())
+                            serde_json::from_value::<arkret_sdk::Sidecar>(value.clone())
                         && sidecar.controller_account_id == local.account_id
                     {
                         private_identifiers.insert(sidecar_id.to_string());
                         for rows in state.verified_sidecar_history.values() {
                             for row in rows {
-                                if matches!(&row.commit().stream_ref, arkret_sdk::CommitStreamRef::Sidecar { sidecar_id: id, .. } if id == sidecar_id)
+                                if matches!(&row.commit().stream_ref, arkret_sdk::StreamRef::Sidecar { sidecar_id: id, .. } if id == sidecar_id)
                                 {
                                     private_identifiers.insert(row.commit().event_ref.to_string());
                                 }
@@ -693,7 +767,7 @@ pub(crate) struct PendingSidecarSubmission {
     pub sidecar_id: arkret_sdk::SidecarId,
     pub source_strand_id: String,
     pub exchange_id: String,
-    pub request_context: arkret_sdk::AgentSidecarExchangeRequestContext,
+    pub request_context: arkret_sdk::SidecarExchangeRequestContext,
     /// Message id of the latest submit attempt (used to recognise the
     /// accepted request Event in the synced timeline after a crash).
     pub message_id: String,
@@ -846,39 +920,46 @@ mod tests {
         [7; 32]
     }
 
-    fn session(pending: Vec<arkret_sdk::PendingSidecarAccessReconciliation>) -> HostedSidecarState {
+    fn session(pending: bool) -> HostedSidecarState {
         HostedSidecarState {
             trace_id: "019f0000-0000-7000-8000-000000000001".to_owned(),
             controller_account_id: controller_account(),
             addressed_agent_ids: vec!["ak:did_core:web:agents.example:assistant".to_owned()],
             addressed_agent_label: "Assistant".to_owned(),
-            home_realm_id: arkret_sdk::RealmId::from_event_id(&arkret_sdk::EventId::from_digest(
-                arkret_sdk::DigestSuite::Sha256,
-                [0x29; 32],
-            )),
+
             source_realm_id: "ak:realm:AUqzNZlfuL-7z087TbZhKOdYyKUNPAa2o_neyoFRh3o2".to_owned(),
             source_strand_id: "ak:strand:AUvEs_-d1tc81yDszBZAVWapgIr3Gs6ofbmtZSLQNejL".to_owned(),
             sidecar_id: arkret_sdk::SidecarId::new(
                 "ak:sidecar:Abbk-ALq9nZszIh8qJC26XasNIx9TYjU5-BzXWyqwDVx".to_owned(),
             )
             .unwrap(),
-            access_readiness: if pending.is_empty() {
-                arkret_sdk::AgentSidecarAccessReadiness::Ready
+            access_readiness: if !pending {
+                arkret_sdk::SidecarAccessReadiness::Ready
             } else {
-                arkret_sdk::AgentSidecarAccessReadiness::KeyMaterialPending
+                arkret_sdk::SidecarAccessReadiness::KeyMaterialPending
             },
-            pending_access_reconciliations: pending,
-            mls_context: arkret_sdk::AgentSidecarMlsContext {
+
+            mls_context: Some(arkret_sdk::SidecarMlsContext {
                 participant_authority_digest: arkret_sdk::Hash::new(format!(
                     "sha256:{}",
                     "1".repeat(64)
                 ))
                 .unwrap(),
-                mls_group_id: None,
-                epoch: None,
-                genesis_event_ref: None,
+                mls_group_id: arkret_sdk::ScopeRef::Sidecar {
+                    sidecar_id: arkret_sdk::SidecarId::new(
+                        "ak:sidecar:Abbk-ALq9nZszIh8qJC26XasNIx9TYjU5-BzXWyqwDVx".to_owned(),
+                    )
+                    .unwrap(),
+                }
+                .canonical_mls_group_id()
+                .unwrap(),
+                epoch: 0,
+                genesis_event_ref: arkret_sdk::EventId::from_digest(
+                    arkret_sdk::DigestSuite::Sha256,
+                    [55; 32],
+                ),
                 current_controller_device_ready: false,
-            },
+            }),
             native_mls_ready: true,
             migrated_draft: String::new(),
             opened_at: chrono::Utc::now(),
@@ -890,13 +971,13 @@ mod tests {
         pinned: bool,
         hlc: &str,
         device: &str,
-    ) -> arkret_sdk::AgentSidecarViewState {
-        arkret_sdk::AgentSidecarViewState {
-            schema: arkret_sdk::SchemaId::AGENT_SIDECAR_VIEW_STATE_V1.to_owned(),
+    ) -> arkret_sdk::SidecarViewState {
+        arkret_sdk::SidecarViewState {
+            schema: arkret_sdk::SchemaId::SIDECAR_VIEW_STATE_V1.to_owned(),
             controller_account_id: controller_account(),
             sidecar_id: session.sidecar_id.clone(),
             context_ref: arkret_sdk::SidecarStrandContextRef {
-                realm_id: session.home_realm_id.clone(),
+                realm_id: arkret_sdk::RealmId::new(session.source_realm_id.clone()).unwrap(),
                 strand_id: arkret_sdk::StrandId::new(session.source_strand_id.clone()).unwrap(),
             },
             pinned: Some(pinned),
@@ -907,8 +988,8 @@ mod tests {
     }
 
     fn merge_decision(
-        current: &arkret_sdk::AgentSidecarViewState,
-        candidate: &arkret_sdk::AgentSidecarViewState,
+        current: &arkret_sdk::SidecarViewState,
+        candidate: &arkret_sdk::SidecarViewState,
     ) -> anyhow::Result<SidecarViewStateMergeDecision> {
         sidecar_view_state_merge_decision(
             Some(&serde_json::to_value(current).unwrap()),
@@ -920,13 +1001,12 @@ mod tests {
 
     #[test]
     fn pending_reconciliation_is_not_ready() {
-        let session = session(vec![arkret_sdk::PendingSidecarAccessReconciliation {
-            agent_id: crate::mls_api_helpers::principal_core_id("did:web:agents.example:assistant")
-                .unwrap(),
-            provisioning_phase: arkret_sdk::SidecarAccessProvisioningPhase::MlsWelcome,
-        }]);
+        let session = session(true);
         assert!(!session.membership_ready());
-        assert_eq!(session.pending_reconciliation_count(), 1);
+        assert_eq!(
+            session.access_readiness,
+            arkret_sdk::SidecarAccessReadiness::KeyMaterialPending
+        );
         assert!(
             session
                 .diagnostic_summary(
@@ -936,15 +1016,19 @@ mod tests {
                     "not reported",
                     "12:00:00",
                 )
-                .contains("reconciling (1 pending)")
+                .contains("reconciling")
         );
     }
 
     #[test]
     fn sidecar_readiness_and_mls_scope_require_the_current_device() {
-        let mut session = session(Vec::new());
+        let mut session = session(false);
         assert!(!session.membership_ready());
-        session.mls_context.current_controller_device_ready = true;
+        session
+            .mls_context
+            .as_mut()
+            .unwrap()
+            .current_controller_device_ready = true;
         assert!(session.membership_ready());
 
         let sidecar_id = session.mls_scope_sidecar_id().unwrap();
@@ -953,14 +1037,14 @@ mod tests {
 
     #[test]
     fn exchange_binding_uses_only_the_canonical_encrypted_metadata_member() {
-        let binding = arkret_sdk::AgentSidecarEventExchangeBinding {
-            schema: arkret_sdk::SchemaId::AGENT_SIDECAR_EVENT_EXCHANGE_BINDING_V1.to_owned(),
+        let binding = arkret_sdk::SidecarEventExchangeBinding {
+            schema: arkret_sdk::SchemaId::SIDECAR_EVENT_EXCHANGE_BINDING_V1.to_owned(),
             exchange_id: "exchange-01964137000000000008".to_owned(),
-            role: arkret_sdk::AgentSidecarExchangeRole::Request,
+            role: arkret_sdk::SidecarExchangeRole::Request,
             request_event_id: None,
             completes_exchange: None,
             coordinator_assignment_event_id: None,
-            request_context: Some(arkret_sdk::AgentSidecarExchangeRequestContext {
+            request_context: Some(arkret_sdk::SidecarExchangeRequestContext {
                 source_track_ref: arkret_sdk::SidecarSourceTrackRef {
                     realm_id: arkret_sdk::RealmId::new(
                         "ak:realm:AUqzNZlfuL-7z087TbZhKOdYyKUNPAa2o_neyoFRh3o2".to_owned(),
@@ -987,12 +1071,12 @@ mod tests {
 
         assert_eq!(sidecar_exchange_binding(&metadata), Some(binding));
         assert!(metadata.fields.is_empty());
-        assert_eq!(metadata.extra.len(), 1);
+        assert!(metadata.sidecar_exchange_binding.is_some());
     }
 
     #[test]
     fn route_match_requires_realm_and_source_strand() {
-        let session = session(Vec::new());
+        let session = session(false);
         assert!(session.matches_route(&session.source_realm_id, &session.source_strand_id));
         assert!(!session.matches_route(
             &session.source_realm_id,
@@ -1008,7 +1092,7 @@ mod tests {
             crate::operation::uuid_v7()
         ));
         let mut store = crate::state::LocalStateStore::with_path(path);
-        let session = session(Vec::new());
+        let session = session(false);
         let newer = view_state(
             &session,
             true,
@@ -1061,7 +1145,7 @@ mod tests {
 
     #[test]
     fn sidecar_view_state_lww_uses_device_tie_break_and_is_idempotent() {
-        let session = session(Vec::new());
+        let session = session(false);
         let state = |device| view_state(&session, false, "01970e589d21-0001-a13f9c2e", device);
         let lower = state("ak:device:01964137-0000-7000-8000-000000000001");
         let higher = state("ak:device:01964137-0000-7000-8000-000000000002");
@@ -1131,7 +1215,7 @@ mod tests {
 
     #[test]
     fn sidecar_view_state_merge_rejects_malformed_remote_plaintext() {
-        let session = session(Vec::new());
+        let session = session(false);
         let candidate = view_state(
             &session,
             false,
@@ -1165,10 +1249,10 @@ mod tests {
 
     fn exchange_request_context(
         session: &HostedSidecarState,
-    ) -> arkret_sdk::AgentSidecarExchangeRequestContext {
-        arkret_sdk::AgentSidecarExchangeRequestContext {
+    ) -> arkret_sdk::SidecarExchangeRequestContext {
+        arkret_sdk::SidecarExchangeRequestContext {
             source_track_ref: arkret_sdk::SidecarSourceTrackRef {
-                realm_id: session.home_realm_id.clone(),
+                realm_id: arkret_sdk::RealmId::new(session.source_realm_id.clone()).unwrap(),
                 strand_id: arkret_sdk::StrandId::new(session.source_strand_id.clone()).unwrap(),
                 track_name: "discussion".to_owned(),
             },
@@ -1197,7 +1281,7 @@ mod tests {
     #[test]
     fn pending_sidecar_submission_is_client_local_and_reused_for_retry() {
         let mut store = exchange_test_store("pending");
-        let session = session(Vec::new());
+        let session = session(false);
         let pending = exchange_pending_submission(&session);
         let intent = sidecar_submission_intent_digest(
             &session.source_strand_id,
@@ -1262,7 +1346,7 @@ mod tests {
     #[test]
     fn legacy_exchange_cache_never_becomes_current_projection() {
         let mut store = exchange_test_store("legacy-cache");
-        let session = session(Vec::new());
+        let session = session(false);
         store.save_plain_local_data(
             format!(
                 "{SIDECAR_EXCHANGE_FOLD_CACHE_PREFIX}:{EXCHANGE_ACCOUNT}:{}:legacy",
@@ -1284,7 +1368,7 @@ mod tests {
     #[test]
     fn fold_evidence_rejects_unverified_history() {
         let store = exchange_test_store("unverified-fold");
-        let session = session(Vec::new());
+        let session = session(false);
         assert!(
             sidecar_fold_evidence_canonical_json(
                 &store,
@@ -1319,7 +1403,7 @@ mod tests {
     #[test]
     fn one_privacy_gate_blocks_private_sidecar_data_on_every_shared_surface() {
         let mut store = exchange_test_store("privacy-gate");
-        let session = session(Vec::new());
+        let session = session(false);
         let pending = exchange_pending_submission(&session);
         save_pending_sidecar_submission(&mut store, "privacy-gate", &pending).unwrap();
         let gate = SidecarPrivacyGate::from_store(&store, EXCHANGE_ACCOUNT);
@@ -1363,7 +1447,7 @@ mod tests {
     #[test]
     fn explicit_publish_requires_verified_exchange_current() {
         let mut store = exchange_test_store("explicit-publish");
-        let session = session(Vec::new());
+        let session = session(false);
         let pending = exchange_pending_submission(&session);
         save_pending_sidecar_submission(&mut store, "explicit-publish", &pending).unwrap();
         let gate = SidecarPrivacyGate::from_store(&store, EXCHANGE_ACCOUNT);

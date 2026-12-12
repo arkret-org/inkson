@@ -52,18 +52,15 @@ async fn personal_sidecar_preview_has_no_full_current_or_pcr_reads() {
     let (client, server) =
         crate::transport::own_station_results::test_http::client(&account, vec![]);
     server.join().unwrap();
-    let (realm, sidecar_id, _) = readback_ids();
-    let target = CommitStreamRef::Sidecar {
-        realm_id: realm.clone(),
-        sidecar_id,
-    };
+    let (_, sidecar_id, _) = readback_ids();
+    let target = StreamRef::Sidecar { sidecar_id };
     let frame = serde_json::from_value(json!({
         "kind": "delta", "cursor": "ak:cursor:Yg",
-        "realms": { (realm.as_str()): { "streams": [{
-            "stream_ref": target, "head_commit_ref": arkret_wire::RealmCommitId::from_digest([42;32]),
+        "sidecar_windows":[{"window":{
+            "stream_ref": target, "head_commit_ref": arkret_wire::StreamCommitId::from_digest([42;32]),
             "next_position": 8, "limited": true, "max_window_event_count": 2,
             "complete": true, "preview_only": true
-        }]}}
+        },"committed_events":[]}]
     })).unwrap();
     let proof = account_frame(client, &frame, &mut Default::default())
         .await
@@ -136,7 +133,7 @@ fn accepted_identity_and_author_plaintext_cannot_replace_verified_native_history
     );
     assert_eq!(store.load().raw_operations.len(), 1);
     assert!(store.verified_sidecar_inputs(realm.as_str()).is_err());
-    assert!(require_accepted_sidecar_event(&store, &account, &realm, &sidecar, &event).is_err());
+    assert!(require_accepted_sidecar_event(&store, &account, &sidecar, &event).is_err());
     assert_eq!(store.load().raw_operations.len(), 1);
     assert_eq!(store.active_authority().as_ref(), Some(&account));
 }

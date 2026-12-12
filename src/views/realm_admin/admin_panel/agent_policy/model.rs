@@ -388,7 +388,7 @@ mod tests {
     }
     fn revision() -> CurrentRevision {
         CurrentRevision {
-            commit_id: arkret_sdk::RealmCommitId::from_digest([13; 32]),
+            commit_id: arkret_sdk::StreamCommitId::from_digest([13; 32]),
             stream_position: 9,
         }
     }

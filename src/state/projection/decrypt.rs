@@ -35,7 +35,7 @@ pub(crate) fn try_local_mls_decrypt_from_verified_original_with_secure_store(
     verified_sender_domain: &[u8],
     secure_store: &dyn crate::secure_key_store::SecureKeyStore,
 ) -> Option<Vec<u8>> {
-    if original.realm_id.as_str() != realm_id {
+    if original.scope_ref.effective_scope_key().ok() != Some(realm_id) {
         return None;
     }
     // Network Events must use the canonical EncryptedEnvelope. Falling back to

@@ -120,7 +120,7 @@ fn card_placement_projection_updates(
             payload.remove("error");
             updates.push((
                 plan.local_operation_id.clone(),
-                Some(create.primary_event().realm_id.to_string()),
+                create.primary_event().realm_id().map(|id| id.to_string()),
                 Value::Object(payload),
             ));
         }
@@ -155,7 +155,7 @@ fn card_placement_projection_updates(
         let strand = arkret_sdk::StrandId::from_event_id(&create.event_id);
         updates.push((
             id.clone(),
-            Some(event.realm_id.to_string()),
+            event.scope_ref.effective_scope_key().ok().map(str::to_owned),
             serde_json::json!({
                 "kind": event_kind_str::STRAND_MOVE,
                 "move_id": id,
@@ -481,7 +481,13 @@ mod tests {
         let mut state = crate::state::LocalStateStore::with_path(&path);
         state.upsert_raw_operation(
             plan.local_operation_id.clone(),
-            Some(create.primary_event().realm_id.to_string()),
+            Some(
+                create
+                    .primary_event()
+                    .require_realm_id()
+                    .unwrap()
+                    .to_string(),
+            ),
             serde_json::json!({"kind":"ak.strand.create", "write_state":"queued"}),
         );
         let updates = card_placement_projection_updates(&state, &work);
@@ -521,7 +527,7 @@ mod tests {
         ] {
             state.upsert_raw_operation(
                 id,
-                Some(event.realm_id.to_string()),
+                Some(event.require_realm_id().unwrap().to_string()),
                 serde_json::to_value(event).unwrap(),
             );
         }

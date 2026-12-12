@@ -80,7 +80,7 @@ fn keypackage_claim_request_carries_required_capabilities() {
         Some("ak:device:0196419b-0000-7000-8000-000000000001"),
         group_id.as_str(),
         None,
-        Some(&arkret_sdk::RealmCommitId::from_digest([7; 32])),
+        Some(&arkret_sdk::StreamCommitId::from_digest([7; 32])),
         None,
     )
     .expect("claim request builds");
@@ -88,10 +88,10 @@ fn keypackage_claim_request_carries_required_capabilities() {
     let expected = mls_api_helpers::mls_keypackage_claim_required_capabilities().unwrap();
     assert_eq!(
         body.target_membership_commit_id,
-        Some(arkret_sdk::RealmCommitId::from_digest([7; 32]))
+        Some(arkret_sdk::StreamCommitId::from_digest([7; 32]))
     );
-    assert_eq!(body.effective_scope, scope);
-    assert_eq!(body.unsigned_request().effective_scope, scope);
+    assert_eq!(body.intended_scope, scope);
+    assert_eq!(body.unsigned_request().intended_scope, scope);
     assert_eq!(body.required_capabilities, expected);
     assert_eq!(
         body.requester_account_id
@@ -242,7 +242,6 @@ fn keypackage_claim_preserves_subscope_and_rejects_mismatched_group() {
             realm_id: arkret_sdk::RealmId::from_event_id(&authorize),
         },
         arkret_sdk::ScopeRef::Sidecar {
-            realm_id,
             sidecar_id: arkret_sdk::SidecarId::from_event_id(&authorize),
         },
     ];
@@ -268,8 +267,8 @@ fn keypackage_claim_preserves_subscope_and_rejects_mismatched_group() {
     for scope in scopes {
         let group = scope.canonical_mls_group_id().unwrap();
         let body = build(&scope, group.as_str()).unwrap();
-        assert_eq!(body.effective_scope, scope);
-        assert_eq!(body.unsigned_request().effective_scope, scope);
+        assert_eq!(body.intended_scope, scope);
+        assert_eq!(body.unsigned_request().intended_scope, scope);
         let unsigned = body.unsigned_request();
         let input = arkret_sdk::keypackage_claim_authorization_signing_bytes(
             &unsigned,
@@ -290,8 +289,7 @@ fn keypackage_claim_preserves_subscope_and_rejects_mismatched_group() {
         .unwrap();
         key.verify(&input, &proof).unwrap();
         let mut redirected = unsigned;
-        redirected.intended_realm_id = realm_scope.realm_id().clone();
-        redirected.effective_scope = realm_scope.clone();
+        redirected.intended_scope = realm_scope.clone();
         redirected.mls_group_id = realm_group.clone();
         let altered = arkret_sdk::keypackage_claim_authorization_signing_bytes(
             &redirected,
@@ -347,7 +345,7 @@ fn ordinary_claim_signs_and_carries_the_complete_private_authority() {
                 .unwrap()
                 .principal_id
                 .as_str(),
-            &model.effective_scope,
+            &model.intended_scope,
             model
                 .requester_account_id
                 .as_ref()

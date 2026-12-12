@@ -104,7 +104,7 @@ mod tests {
 
     fn revision() -> arkret_wire::CurrentRevision {
         arkret_wire::CurrentRevision {
-            commit_id: arkret_wire::RealmCommitId::from_digest([7; 32]),
+            commit_id: arkret_wire::StreamCommitId::from_digest([7; 32]),
             stream_position: 9,
         }
     }

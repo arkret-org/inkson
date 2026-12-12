@@ -5,38 +5,49 @@ use super::*;
 
 fn attach_request() -> arkret_sdk::SidecarEnsureRequestBody {
     let realm = "ak:realm:AS8XThowW7JnZc80U10gJh-_lqkA-iSQ-LAvBXj6_9O5";
-    let sidecar = "ak:sidecar:AQdmOQIzsGDs6LjeW5Icy92GXh1n9_6SGgVCJJ_2a3FV";
-    let event = signed_chat_event_in_scope(
+    let owner = serde_json::to_value(local_fixture_actor("did:web:alice.example")).unwrap();
+    let create_event: arkret_sdk::Event = serde_json::from_value(signed_chat_event_in_scope(
+        "ak.sidecar.create",
+        json!(arkret_sdk::ScopeRef::SidecarGenesis),
+        owner.clone(),
+        "2026-07-08T01:44:38.000Z",
+        json!({"source_realm_id":realm, "encryption_mode":"mls_required",
+            "encryption_backup_strategy":arkret_sdk::EncryptionBackupStrategy::EpochContentRoots}),
+    ))
+    .unwrap();
+    let sidecar_id = arkret_sdk::SidecarId::from_event_id(&create_event.event_id);
+    let context_attach_event = serde_json::from_value(signed_chat_event_in_scope(
         "ak.sidecar.context.attach",
-        json!({"kind":"sidecar","realm_id":realm,"sidecar_id":sidecar}),
-        serde_json::to_value(local_fixture_actor("did:web:alice.example")).unwrap(),
+        json!(arkret_sdk::ScopeRef::Sidecar{sidecar_id}),
+        owner,
         "2026-07-08T01:44:39.000Z",
         json!({
-            "sidecar_id":sidecar,
             "source_context_ref":{"kind":"strand","strand_id":"ak:strand:ARbUzETAsZ3suuQ0GSmBWTsNjmUnTEEl_ZnDOUWRPm-N"},
             "version":1
         }),
-    );
-    serde_json::from_value(json!({
-        "phase":"attach",
-        "operation_id":"ak:operation:01964137-0000-7000-8000-0000000000a1",
-        "idempotency_key":"sidecar-frozen-fixture",
-        "reservation_handle":"sidecar-frozen-reservation",
-        "context_attach_event":event
-    }))
-    .unwrap()
+    )).unwrap();
+    arkret_sdk::SidecarEnsureRequestBody {
+        idempotency_key: arkret_sdk::IdempotencyKey::new("sidecar-frozen-fixture").unwrap(),
+        create_event,
+        context_attach_event,
+    }
 }
 
-fn accepted() -> arkret_sdk::SidecarEnsureResponseBody {
-    serde_json::from_value(json!({
-        "status":"accepted",
-        "operation_id":"ak:operation:01964137-0000-7000-8000-0000000000a1",
-        "accepted_phase":"attach",
-        "sidecar_id":"ak:sidecar:AQdmOQIzsGDs6LjeW5Icy92GXh1n9_6SGgVCJJ_2a3FV",
-        "source_context_ref":{"kind":"strand","strand_id":"ak:strand:ARbUzETAsZ3suuQ0GSmBWTsNjmUnTEEl_ZnDOUWRPm-N"},
-        "access_readiness":"opening",
-        "pending_access_reconciliations":[]
-    })).unwrap()
+fn accepted(
+    request: &arkret_sdk::SidecarEnsureRequestBody,
+) -> arkret_sdk::SidecarEnsureResponseBody {
+    let committed = |event: &arkret_sdk::Event, position: u8| arkret_sdk::CommittedEventRef {
+        event_id: event.event_id.clone(),
+        commit_id: arkret_sdk::StreamCommitId::from_digest([position + 1; 32]),
+        stream_ref: event.stream_ref().unwrap(),
+        stream_position: u64::from(position),
+    };
+    arkret_sdk::SidecarEnsureResponseBody::Committed {
+        committed_event_refs: [
+            committed(&request.create_event, 0),
+            committed(&request.context_attach_event, 1),
+        ],
+    }
 }
 
 fn problem(status: u16, code: &str) -> arkret_sdk::http_client::Error {
@@ -47,65 +58,17 @@ fn problem(status: u16, code: &str) -> arkret_sdk::http_client::Error {
 }
 
 #[test]
-fn sidecar_operation_uses_canonical_id_and_restores_the_exact_reservation_binding() {
-    let operation_id = new_native_sidecar_operation_id().unwrap();
-    let canonical: arkret_sdk::OperationId = operation_id.as_str().parse().unwrap();
-    assert_eq!(canonical.as_str(), operation_id.as_str());
-    assert!(
-        "ak:operation:sidecar.ensure.01964137-0000-7000-8000-0000000000a1"
-            .parse::<arkret_sdk::OperationId>()
-            .is_err()
-    );
-
-    let mut request = attach_request();
-    let arkret_sdk::SidecarEnsureRequestBody::Attach(attach) = &mut request else {
-        unreachable!()
-    };
-    attach.operation_id = operation_id.clone();
+fn private_creation_restores_both_original_proofs_and_idempotency_key() {
     let pending = PendingNativeSidecarCommit {
-        operation_id: operation_id.clone(),
-        sidecar_id: "ak:sidecar:AQdmOQIzsGDs6LjeW5Icy92GXh1n9_6SGgVCJJ_2a3FV"
-            .parse()
-            .unwrap(),
-        source_context_ref: arkret_sdk::SidecarContextRef::Strand {
-            strand_id: "ak:strand:ARbUzETAsZ3suuQ0GSmBWTsNjmUnTEEl_ZnDOUWRPm-N"
-                .parse()
-                .unwrap(),
-        },
-        expected_phase: arkret_sdk::SidecarEnsureAcceptedPhase::Attach,
-        expires_at: crate::clock::now_utc() + chrono::Duration::minutes(5),
-        request,
+        request: attach_request(),
     };
     let bytes = serde_json::to_vec(&pending).unwrap();
     let restored: PendingNativeSidecarCommit = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(serde_json::to_vec(&restored).unwrap(), bytes);
-    assert_eq!(restored.request.operation_id(), &operation_id);
-    let mut outcome = accepted();
-    let arkret_sdk::SidecarEnsureResponseBody::Accepted(result) = &mut outcome else {
-        unreachable!()
-    };
-    result.operation_id = operation_id.clone();
-    assert_eq!(
-        accepted_native_sidecar_id(
-            &outcome,
-            &restored.operation_id,
-            restored.expected_phase,
-            &restored.sidecar_id,
-            &restored.source_context_ref
-        )
-        .unwrap(),
-        restored.sidecar_id
-    );
-    assert!(
-        accepted_native_sidecar_id(
-            &outcome,
-            &new_native_sidecar_operation_id().unwrap(),
-            restored.expected_phase,
-            &restored.sidecar_id,
-            &restored.source_context_ref
-        )
-        .is_err()
-    );
+    restored.request.validate_shape().unwrap();
+    accepted(&restored.request)
+        .validate_for_request(&pending.request)
+        .unwrap();
 }
 
 #[tokio::test]
@@ -118,11 +81,10 @@ async fn sidecar_cut_conflict_and_lost_response_replay_the_original_proofs_and_k
         Err(arkret_sdk::http_client::Error::Http(
             "lost accepted response".into(),
         )),
-        Ok(accepted()),
+        Ok(accepted(&request)),
     ]));
     let outcome = submit_frozen_sidecar_ensure(
         &request,
-        crate::clock::now_utc() + chrono::Duration::minutes(5),
         || Ok(()),
         |request| {
             calls
@@ -137,7 +99,7 @@ async fn sidecar_cut_conflict_and_lost_response_replay_the_original_proofs_and_k
         *calls.borrow(),
         vec![expected.clone(), expected.clone(), expected]
     );
-    assert_eq!(outcome.operation_id(), request.operation_id());
+    outcome.validate_for_request(&request).unwrap();
 }
 
 #[tokio::test]
@@ -153,7 +115,6 @@ async fn sidecar_replay_stops_on_terminal_problems_and_after_its_bounded_attempt
         assert!(
             submit_frozen_sidecar_ensure(
                 &request,
-                crate::clock::now_utc() + chrono::Duration::minutes(5),
                 || Ok(()),
                 |_| {
                     calls.set(calls.get() + 1);
@@ -168,14 +129,13 @@ async fn sidecar_replay_stops_on_terminal_problems_and_after_its_bounded_attempt
 }
 
 #[tokio::test]
-async fn sidecar_replay_stops_before_sending_after_session_replacement_or_expiry() {
+async fn sidecar_replay_stops_before_sending_after_session_replacement() {
     let request = attach_request();
     let active = Cell::new(true);
     let calls = Cell::new(0);
     assert!(
         submit_frozen_sidecar_ensure(
             &request,
-            crate::clock::now_utc() + chrono::Duration::minutes(5),
             || {
                 anyhow::ensure!(active.get(), "session replaced");
                 Ok(())
@@ -190,19 +150,4 @@ async fn sidecar_replay_stops_before_sending_after_session_replacement_or_expiry
         .is_err()
     );
     assert_eq!(calls.get(), 1);
-    calls.set(0);
-    assert!(
-        submit_frozen_sidecar_ensure(
-            &request,
-            crate::clock::now_utc() - chrono::Duration::seconds(1),
-            || Ok(()),
-            |_| {
-                calls.set(calls.get() + 1);
-                std::future::ready(Ok(accepted()))
-            },
-        )
-        .await
-        .is_err()
-    );
-    assert_eq!(calls.get(), 0);
 }

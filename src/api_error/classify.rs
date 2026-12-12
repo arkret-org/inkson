@@ -314,7 +314,7 @@ pub(crate) fn mls_send_refusal(error: &anyhow::Error) -> Option<garth::MlsSendRe
 }
 
 /// The governance Station refused an `ak.agent.action_approve` confirmation
-/// because its covering RealmCommit would commit after the payload
+/// because its covering StreamCommit would commit after the payload
 /// `expires_at` (`constraint-schema.md` §9.2.6): a top-level
 /// `failed_precondition` with no dedicated reason, zero writes and no nonce
 /// allocation. The Station's signed `committed_at` is the only clock, so this
@@ -333,7 +333,7 @@ pub(crate) fn is_agent_confirmation_expired_error(error: &anyhow::Error) -> bool
 }
 
 /// The governance Station refused an approved Event whose covering
-/// RealmCommit would commit after the approval's `expires_at`
+/// StreamCommit would commit after the approval's `expires_at`
 /// (`constraint-schema.md` §9.2.6): the Event lacks a valid confirmation,
 /// reported as `claim_required` with reason `approval_required` and zero
 /// writes. The controller must confirm again before the Event can publish.

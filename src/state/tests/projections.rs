@@ -127,7 +127,7 @@ fn mls_encrypted_projection_reads_the_installed_realm_genesis_value() {
         "selector": {"kind": "mls_group", "scope_ref": {"kind": "realm", "realm_id": realm}},
         "source_stream_ref": {"kind": "realm", "realm_id": realm},
         "revision": {
-            "commit_id": arkret_wire::RealmCommitId::from_digest([0x31; 32]),
+            "commit_id": arkret_wire::StreamCommitId::from_digest([0x31; 32]),
             "stream_position": 1
         },
         "value": {
@@ -307,21 +307,25 @@ fn retain_realm_tree_projections_prunes_per_realm_caches() {
     let state = store.load();
     assert_eq!(state.realm_tree_projections.len(), 1);
     assert!(state.realm_tree_projections.contains_key(KEEP));
-    let surviving_streams: Vec<&arkret_wire::CommitStreamRef> = state
+    let surviving_streams: Vec<&arkret_wire::StreamRef> = state
         .stream_cursors
         .values()
         .map(|head| &head.stream_ref)
         .collect();
     assert!(
-        !surviving_streams
-            .iter()
-            .any(|stream_ref| stream_ref.realm_id().as_str() == DROP_A),
+        !surviving_streams.iter().any(|stream_ref| stream_ref
+            .scope_ref()
+            .effective_scope_key()
+            .unwrap()
+            == DROP_A),
         "pruned realm stream cursor should be gone: {surviving_streams:?}",
     );
     assert!(
-        surviving_streams
-            .iter()
-            .any(|stream_ref| stream_ref.realm_id().as_str() == KEEP),
+        surviving_streams.iter().any(|stream_ref| stream_ref
+            .scope_ref()
+            .effective_scope_key()
+            .unwrap()
+            == KEEP),
         "kept realm stream cursor should survive: {surviving_streams:?}",
     );
     assert!(!state.realm_watch_levels.contains_key(DROP_B));

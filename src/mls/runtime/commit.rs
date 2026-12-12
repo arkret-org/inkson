@@ -113,7 +113,9 @@ pub(crate) fn build_sidecar_access_commit(
         state_store,
         secure_store,
         scope,
-        scope.realm_id().as_str(),
+        scope
+            .effective_scope_key()
+            .map_err(|e| MlsRuntimeError::Commit(e.to_string()))?,
         authority,
         device_id,
     )?;
@@ -152,7 +154,13 @@ pub(crate) fn build_sidecar_access_commit(
             .pending_public_group_state_bytes(&envelope, binding)
             .map_err(|e| MlsRuntimeError::Commit(e.to_string()))?,
         envelope,
-        staged_checkpoint: staged_checkpoint(&group, scope.realm_id().as_str(), &secret)?,
+        staged_checkpoint: staged_checkpoint(
+            &group,
+            scope
+                .effective_scope_key()
+                .map_err(|e| MlsRuntimeError::Commit(e.to_string()))?,
+            &secret,
+        )?,
     })
 }
 
@@ -161,14 +169,13 @@ fn scope_for(
 
     sidecar_id: Option<&arkret_sdk::SidecarId>,
 ) -> Result<arkret_sdk::ScopeRef, MlsRuntimeError> {
-    let realm = arkret_sdk::RealmId::new(realm_id.to_owned())
-        .map_err(|error| MlsRuntimeError::Commit(format!("invalid Realm id: {error}")))?;
     if let Some(sidecar_id) = sidecar_id {
         return Ok(arkret_sdk::ScopeRef::Sidecar {
-            realm_id: realm,
             sidecar_id: sidecar_id.clone(),
         });
     }
+    let realm = arkret_sdk::RealmId::new(realm_id.to_owned())
+        .map_err(|error| MlsRuntimeError::Commit(format!("invalid Realm id: {error}")))?;
     Ok(arkret_sdk::ScopeRef::Realm { realm_id: realm })
 }
 
@@ -243,7 +250,9 @@ pub(crate) fn force_epoch_rotation_commit_with_binding(
     device_id: &DeviceId,
 ) -> Result<StagedMlsCommit, MlsRuntimeError> {
     let scope = binding.effective_scope();
-    let realm_id = scope.realm_id().as_str();
+    let realm_id = scope
+        .effective_scope_key()
+        .map_err(|e| MlsRuntimeError::Commit(e.to_string()))?;
     let (mut group, secret) = restore_for_commit(
         state_store,
         secure_store,
@@ -294,9 +303,8 @@ pub(crate) fn build_mls_remove_actors_commit_for_scope(
         ));
     }
     let realm_id = effective_scope
-        .realm_id_opt()
-        .ok_or_else(|| MlsRuntimeError::Commit("MLS removal has no Realm scope".to_owned()))?
-        .as_str()
+        .effective_scope_key()
+        .map_err(|e| MlsRuntimeError::Commit(e.to_string()))?
         .to_owned();
     let (mut group, secret) = restore_for_commit(
         state_store,
@@ -349,9 +357,8 @@ pub(crate) fn build_add_member_commit_with_binding(
     pinned_binding: Option<&arkret_sdk::MlsGovernanceBindingPayload>,
 ) -> Result<(arkret_sdk::MlsMemberAdditionArtifacts, StagedMlsCommit), MlsRuntimeError> {
     let realm_id = effective_scope
-        .realm_id_opt()
-        .ok_or_else(|| MlsRuntimeError::Commit("MLS Add has no Realm scope".to_owned()))?
-        .as_str()
+        .effective_scope_key()
+        .map_err(|e| MlsRuntimeError::Commit(e.to_string()))?
         .to_owned();
     let (mut group, secret) = restore_for_commit(
         state_store,
@@ -536,7 +543,9 @@ pub(crate) fn build_sidecar_reconciliation_commit_with_binding(
     binding
         .validate()
         .map_err(|e| MlsRuntimeError::Commit(e.to_string()))?;
-    let realm = scope.realm_id().as_str();
+    let realm = scope
+        .effective_scope_key()
+        .map_err(|e| MlsRuntimeError::Commit(e.to_string()))?;
     let (mut group, secret) =
         restore_for_commit(state_store, secure_store, scope, realm, authority, device)?;
     let base = state_store

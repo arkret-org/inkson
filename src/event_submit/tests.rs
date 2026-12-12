@@ -36,14 +36,12 @@ fn event_with_kind(event_id: &str, realm: &str, kind: &str, payload: Value) -> a
     let mut value = json!({
         "event_id": event_id,
         "kind": kind,
-        "realm_id": realm,
         "scope_ref": {"kind": "realm", "realm_id": realm},
         "actor_id": account_actor(),
         "created_at": "2026-05-19T00:00:00.000Z",
         "payload": payload
     });
     if kind == "ak.realm.create" {
-        value.as_object_mut().unwrap().remove("realm_id");
         value["scope_ref"] = json!({ "kind": "realm_genesis" });
     }
     serde_json::from_value(value).unwrap()
@@ -456,16 +454,19 @@ async fn device_authoring_requeries_only_across_a_same_session_device_refresh() 
                 arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [17; 32]);
             let sidecar = arkret_sdk::SidecarId::from_event_id(&create);
             let scope = arkret_sdk::ScopeRef::Sidecar {
-                realm_id: realm.clone(),
                 sidecar_id: sidecar.clone(),
             };
-            let digest =
-                arkret_sdk::sidecar_participant_authority_digest(&sidecar, &realm, &account, &[])
-                    .unwrap();
-            let binding = arkret_sdk::MlsGovernanceBindingPayload::sidecar(
-                realm, sidecar, None, 0, 0, 0, digest,
+            let digest = arkret_sdk::sidecar_participant_authority_digest(
+                &sidecar,
+                &realm,
+                &account,
+                &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [81; 32]),
+                &[],
             )
             .unwrap();
+            let binding =
+                arkret_sdk::MlsGovernanceBindingPayload::sidecar(sidecar, None, 0, 0, 0, digest)
+                    .unwrap();
             let (checkpoint, summary) = crate::mls::runtime::generate_creator_epoch_zero(
                 &scope,
                 &account,
@@ -482,7 +483,7 @@ async fn device_authoring_requeries_only_across_a_same_session_device_refresh() 
             );
             assert_eq!(
                 summary.creator_leaf_authority.endpoint,
-                arkret_sdk::MlsWelcomeRecipientEndpoint::Device {
+                arkret_sdk::EndpointId::Device {
                     device_id: device.clone()
                 }
             );
@@ -537,28 +538,28 @@ fn detached_signature(
 
 /// One authority-signed commit that covers `event` at `position` of the
 /// Event's own scope stream.
-pub(super) fn commit_for(event: &arkret_sdk::Event, position: u64) -> arkret_wire::RealmCommit {
-    arkret_wire::RealmCommit {
-        commit_id: arkret_wire::RealmCommitId::from_digest([position as u8 + 1; 32]),
-        realm_id: event.realm_id.clone(),
-        stream_ref: arkret_wire::CommitStreamRef::from_scope(
+pub(super) fn commit_for(event: &arkret_sdk::Event, position: u64) -> arkret_wire::StreamCommit {
+    arkret_wire::StreamCommit {
+        commit_id: arkret_wire::StreamCommitId::from_digest([position as u8 + 1; 32]),
+
+        stream_ref: arkret_wire::StreamRef::from_scope(
             &event.scope_ref,
-            Some(event.realm_id.clone()),
+            Some(event.require_realm_id().unwrap().clone()),
         )
         .unwrap(),
         stream_position: position,
         previous_commit_ref: (position > 0)
-            .then(|| arkret_wire::RealmCommitId::from_digest([position as u8; 32])),
+            .then(|| arkret_wire::StreamCommitId::from_digest([position as u8; 32])),
         event_ref: event.event_id.clone(),
         governance_generation: 0,
-        authority_ref: arkret_wire::RealmCommitAuthorityRef::GenesisOrChangeEvent(
+        authority_ref: arkret_wire::StreamCommitAuthorityRef::GenesisOrChangeEvent(
             arkret_wire::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [9; 32]),
         ),
         committed_at: chrono::DateTime::parse_from_rfc3339("2026-05-19T00:00:02.000Z")
             .unwrap()
             .with_timezone(&chrono::Utc),
         producer_signer_fact_digest: None,
-        signature: detached_signature(arkret_wire::DetachedSignatureContext::RealmCommit),
+        signature: detached_signature(arkret_wire::DetachedSignatureContext::StreamCommit),
     }
 }
 
@@ -803,7 +804,7 @@ fn the_genesis_lane_projection_counts_committed_and_unsettled_attempts() {
             ),
         )
         .unwrap(),
-        endpoint: arkret_sdk::MlsWelcomeRecipientEndpoint::Device {
+        endpoint: arkret_sdk::EndpointId::Device {
             device_id: arkret_sdk::DeviceId::new(DEVICE).unwrap(),
         },
         authorization_event_ref: arkret_sdk::EventId::from_digest(
@@ -1557,14 +1558,14 @@ fn a_committed_item_yields_the_commit_that_covers_exactly_this_event() {
     assert_eq!(result.stream_position(), Some(0));
     assert_eq!(
         result.stream_ref(),
-        Some(&arkret_wire::CommitStreamRef::Realm {
+        Some(&arkret_wire::StreamRef::Realm {
             realm_id: realm_id(REALM)
         })
     );
 }
 
 #[test]
-fn queued_and_forwarding_items_never_report_realm_commit_acceptance() {
+fn queued_and_forwarding_items_never_report_stream_commit_acceptance() {
     let signer = test_signer();
     let event = author_and_sign(
         message_intent(
@@ -1835,11 +1836,11 @@ async fn a_station_refusal_settles_the_item_with_its_exact_reason_code() {
 fn welcome_delivery(commit_event: &arkret_sdk::Event, nth: u64) -> arkret_wire::MlsWelcomeDelivery {
     arkret_wire::MlsWelcomeDelivery {
         welcome_id: arkret_wire::MlsWelcomeDeliveryId::new_v7_at(1_760_000_000_000 + nth),
-        realm_id: commit_event.realm_id.clone(),
+
         effective_scope: commit_event.scope_ref.clone(),
         commit_event_ref: commit_event.event_id.clone(),
         recipient_actor_id: account_actor(),
-        recipient_endpoint: arkret_wire::MlsWelcomeRecipientEndpoint::Device {
+        recipient_endpoint: arkret_wire::EndpointId::Device {
             device_id: arkret_wire::DeviceId::new(DEVICE.to_owned()).unwrap(),
         },
         keypackage_claim_ref: arkret_wire::KeypackageClaimId::new_v7_at(1_760_000_000_000 + nth),
@@ -2250,8 +2251,10 @@ async fn realm_bootstrap_queue_restores_the_whole_unit_and_rejects_partial_recei
     );
     let mut wrong_realm = outcome.clone();
     for commit in &mut wrong_realm.commits {
-        commit.realm_id = realm_id(OTHER_REALM);
-        commit.stream_ref = arkret_wire::CommitStreamRef::Realm {
+        commit.stream_ref = arkret_sdk::StreamRef::Realm {
+            realm_id: realm_id(OTHER_REALM),
+        };
+        commit.stream_ref = arkret_wire::StreamRef::Realm {
             realm_id: realm_id(OTHER_REALM),
         };
     }
@@ -2394,8 +2397,10 @@ async fn direct_founding_queue_restores_all_events_and_binds_every_receipt() {
     );
     let mut wrong_realm = outcome.clone();
     for commit in &mut wrong_realm.commits {
-        commit.realm_id = realm_id(OTHER_REALM);
-        commit.stream_ref = arkret_wire::CommitStreamRef::Realm {
+        commit.stream_ref = arkret_sdk::StreamRef::Realm {
+            realm_id: realm_id(OTHER_REALM),
+        };
+        commit.stream_ref = arkret_wire::StreamRef::Realm {
             realm_id: realm_id(OTHER_REALM),
         };
     }
@@ -2675,7 +2680,7 @@ async fn application_authoring_waits_for_detail_even_with_a_complete_durable_cut
     let heads = json!([{
         "stream_ref": {"kind": "realm", "realm_id": REALM},
         "stream_position": 1,
-        "commit_id": "ak:realm_commit:AT33EWBTXdTx5CjY-ogbIIF2T4vh-v7jCMCQ80Fss2Rq"
+        "commit_id": "ak:stream_commit:AT33EWBTXdTx5CjY-ogbIIF2T4vh-v7jCMCQ80Fss2Rq"
     }]);
     let frame: arkret_sdk::sync::AccountSubscribeFrame = serde_json::from_value(json!({
         "kind": "delta", "cursor": "ak:cursor:YQ", "realms": {REALM: {
@@ -2900,7 +2905,10 @@ async fn blocklist_unknown_freshness_withholds_privacy_signals_before_transport(
             .unwrap(),
         },
         crate::signal::SignalPayload::Typing {
-            strand_id: strand,
+            target_ref:
+                arkret_models_collaboration::signal_message_stream::SignalTargetRef::Strand {
+                    strand_id: strand,
+                },
             typing: true,
         },
     ] {

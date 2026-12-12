@@ -540,7 +540,7 @@ pub fn prepare_account_mls_secret_rotation(
         // Re-wrapping does not advance the epoch: carry the epoch-start clock
         // so a secret rotation never resets the minimal-metadata epoch-age cap.
         let rotated = persistence::encrypt_state(
-            &checkpoint.realm_id,
+            &checkpoint.scope_key,
             &checkpoint.group_id,
             checkpoint.epoch,
             &plaintext,

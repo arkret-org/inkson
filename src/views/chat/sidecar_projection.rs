@@ -2,10 +2,10 @@ use super::*;
 
 #[derive(Clone, PartialEq)]
 pub(super) struct SidecarTimelineProjection {
-    pub current: std::result::Result<Vec<arkret_sdk::AgentSidecarExchangeProjection>, String>,
+    pub current: std::result::Result<Vec<arkret_sdk::SidecarExchangeProjection>, String>,
     pub closes: Vec<(
-        arkret_sdk::AgentSidecarExchangeProjection,
-        arkret_sdk::AgentSidecarExchangeControl,
+        arkret_sdk::SidecarExchangeProjection,
+        arkret_sdk::SidecarExchangeControl,
     )>,
     pub close_cut: Option<SidecarCloseCutFence>,
     pub private_event_ids: std::collections::BTreeSet<String>,
@@ -57,8 +57,10 @@ pub(super) fn sidecar_timeline_projection(
                 .collect::<std::collections::BTreeSet<_>>();
             let messages = if current.is_ok() {
                 store
-                    .verified_sidecar_inputs(&realm)
+                    .private_stream_for_project(&authority, &realm)
                     .ok()
+                    .flatten()
+                    .and_then(|id| store.verified_sidecar_inputs(&id).ok())
                     .into_iter()
                     .flat_map(|(_, histories)| histories.into_values().flatten())
                     .filter(|full| private_event_ids.contains(full.event.event_id.as_str()))

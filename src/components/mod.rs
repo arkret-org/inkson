@@ -50,7 +50,6 @@ pub mod visibility_pill;
 pub mod write_state;
 
 pub use agent_identity::{AgentIdentityProps, agent_identity};
-
 pub use avatar_uploader::{AvatarUploaderProps, avatar_uploader};
 pub use device_authorization_prompt::device_authorization_prompt;
 pub use did_resolution_health_banner::{DidResolutionHealth, did_resolution_health_banner};

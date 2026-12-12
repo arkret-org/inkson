@@ -254,34 +254,6 @@ fn raw_operation_upsert_replaces_message_timeline_projection_by_message_id() {
 }
 
 #[test]
-fn realm_destroy_receipt_tracks_destroy_without_raw_operation_scan() {
-    let path = temp_state_path("realm-lifecycle");
-    let mut store = LocalStateStore::with_path(path.clone());
-    let realm_id = "ak:realm:A1DWRbYpSLqaz1EXdp9PmxYNU_btez6laT2_ddyijO3g";
-
-    assert!(!store.realm_is_destroyed(realm_id));
-    store.append_raw_operation(
-        "ak:operation:destroy",
-        Some(realm_id.to_owned()),
-        serde_json::json!({"kind": "ak.realm.destroy"}),
-    );
-
-    assert!(store.realm_is_destroyed(realm_id));
-    let lifecycle = store.load().realm_destroy_receipts;
-    assert!(lifecycle[realm_id].destroyed);
-    assert_eq!(
-        lifecycle[realm_id].destroyed_operation_id.as_deref(),
-        Some("ak:operation:destroy")
-    );
-
-    let reader = LocalStateStore::with_path(path);
-    assert!(reader.realm_is_destroyed(realm_id));
-
-    store.forget_realm_tree_projection(realm_id);
-    assert!(!store.realm_is_destroyed(realm_id));
-}
-
-#[test]
 fn local_state_store_persists_to_disk_between_instances() {
     let path = temp_state_path("persisted");
     let mut writer = LocalStateStore::with_path(path.clone());

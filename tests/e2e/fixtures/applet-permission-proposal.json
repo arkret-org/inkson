@@ -91,7 +91,6 @@
     "registration_event": {
       "event_id": "ak:event:AY789mrKRCQEVlbVgiTgLdjVO5oCMJiUCrF-D-JlRNxI",
       "kind": "ak.applet.registration",
-      "realm_id": "ak:realm:AY789mrKRCQEVlbVgiTgLdjVO5oCMJiUCrF-D-JlRNxI",
       "scope_ref": {
         "kind": "realm",
         "realm_id": "ak:realm:AY789mrKRCQEVlbVgiTgLdjVO5oCMJiUCrF-D-JlRNxI"
@@ -185,7 +184,6 @@
       {
         "event_id": "ak:event:AY789mrKRCQEVlbVgiTgLdjVO5oCMJiUCrF-D-JlRNxI",
         "kind": "ak.applet.registration",
-        "realm_id": "ak:realm:AY789mrKRCQEVlbVgiTgLdjVO5oCMJiUCrF-D-JlRNxI",
         "scope_ref": {
           "kind": "realm",
           "realm_id": "ak:realm:AY789mrKRCQEVlbVgiTgLdjVO5oCMJiUCrF-D-JlRNxI"

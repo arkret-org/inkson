@@ -49,7 +49,7 @@ pub(crate) async fn refresh_joined_realm(
             &client,
             http,
             realm,
-            &CommitStreamRef::Realm {
+            &StreamRef::Realm {
                 realm_id: realm.clone(),
             },
             &projector,
@@ -75,7 +75,6 @@ pub(crate) async fn refresh_accepted_sidecar<F: Fn() -> bool>(
     http: &arkret_sdk::http_client::Client,
     account: &arkret_sdk::AccountId,
     request_epoch: u64,
-    realm: &arkret_sdk::RealmId,
     sidecar: &arkret_sdk::SidecarId,
     event: &arkret_sdk::EventId,
     state_store: crate::runtime::input::StateStoreHandle,
@@ -85,12 +84,12 @@ pub(crate) async fn refresh_accepted_sidecar<F: Fn() -> bool>(
         http,
         account,
         request_epoch,
-        realm,
+        sidecar,
         state_store.clone(),
         &active,
     )
     .await?;
-    state_store.read(|store| require_accepted_sidecar_event(store, account, realm, sidecar, event))
+    state_store.read(|store| require_accepted_sidecar_event(store, account, sidecar, event))
 }
 
 /// Obtain native private originals through the existing verified follower.
@@ -100,7 +99,7 @@ pub(crate) async fn refresh_sidecar_history<F: Fn() -> bool>(
     http: &arkret_sdk::http_client::Client,
     account: &arkret_sdk::AccountId,
     request_epoch: u64,
-    realm: &arkret_sdk::RealmId,
+    sidecar: &arkret_sdk::SidecarId,
     state_store: crate::runtime::input::StateStoreHandle,
     active: F,
 ) -> garth::Result<()> {
@@ -116,42 +115,8 @@ pub(crate) async fn refresh_sidecar_history<F: Fn() -> bool>(
             "accepted Sidecar readback belongs to a replaced session",
         ));
     }
-    // Store writes directly invalidate the UI's exact timeline basis. This
-    // local notification value lets the same follower resolve dependencies
-    // without creating another app-wide epoch or persistent checkpoint.
-    let revision = std::rc::Rc::new(std::cell::Cell::new(0_u64));
-    let read_revision = revision.clone();
-    let write_revision = revision.clone();
-    let projector = RealmIngestProjector {
-        state_store,
-        realm_id: realm.to_string(),
-        digest_suite: realm_live_digest_suite(realm),
-        realm_live_epoch: crate::runtime::input::ValueCell::new(
-            move || read_revision.get(),
-            move |value| write_revision.set(value),
-            move |update| {
-                let mut value = revision.get();
-                update(&mut value);
-                revision.set(value);
-            },
-        ),
-        message_stream_hub: None,
-    };
-    let mut replica = OwnStationReplica::new(realm.clone());
-    // The follower also checks its callback while holding the store write
-    // guard. Its bound host session covers Account, Device and ABA generation
-    // without re-borrowing the caller's store signal; current installation
-    // additionally checks the actual account namespace in that transaction.
     let session_active = || require_readback_session(&client, account, request_epoch).is_ok();
-    super::own_live::refresh_sidecars(
-        &client,
-        http,
-        realm,
-        &projector,
-        &session_active,
-        &mut replica,
-    )
-    .await?;
+    super::own_live::read_sidecar(&client, http, sidecar, &state_store, &session_active).await?;
     require_readback_session(&client, account, request_epoch)?;
     if !active() {
         return Err(protocol(
@@ -180,12 +145,11 @@ fn require_readback_session(
 fn require_accepted_sidecar_event(
     store: &crate::state::LocalStateStore,
     account: &arkret_sdk::AccountId,
-    realm: &arkret_sdk::RealmId,
     sidecar: &arkret_sdk::SidecarId,
     event: &arkret_sdk::EventId,
 ) -> garth::Result<()> {
     let projections =
-        crate::sidecar::cached_sidecar_exchange_projections(store, account, realm.as_str())
+        crate::sidecar::cached_sidecar_exchange_projections(store, account, sidecar.as_str())
             .map_err(protocol)?;
     if !projections.iter().any(|projection| {
         projection.sidecar_id == *sidecar && projection.private_request_event_id == *event
@@ -218,21 +182,13 @@ pub(super) async fn account_frame(
             continue;
         }
         let realm_id = arkret_sdk::RealmId::new(realm.clone()).map_err(protocol)?;
-        let private_history_only = entry.current.is_none()
-            && entry.baseline.is_none()
-            && entry.streams.as_ref().is_some_and(|windows| {
-                !windows.is_empty()
-                    && windows.iter().all(|window| {
-                        matches!(window.stream_ref, CommitStreamRef::Sidecar { .. })
-                            && (window.preview_only == Some(true)
-                                || snapshot_window_basis(window).is_some())
-                    })
-            });
-        let response = if private_history_only {
-            None
-        } else {
-            Some(client.snapshot_head(&realm_id).await?)
-        };
+        let response = Some(
+            client
+                .snapshot_head(&StreamRef::Realm {
+                    realm_id: realm_id.clone(),
+                })
+                .await?,
+        );
         let session = client.session()?;
         let mut current_replica = recovery
             .current_by_realm
@@ -255,110 +211,15 @@ pub(super) async fn account_frame(
         let mut claimed = claimed_rows_by_stream(&realm_id, entry)?;
         for window in entry.streams.iter().flatten() {
             let rows = claimed.remove(&window.stream_ref).unwrap_or_default();
-            // Exact frozen windows may reuse their already admitted capabilities.
-            // A different local provider/grant or window requires fresh self reads.
-            if private_history_only && window.preview_only == Some(true) {
-                accepted.preview_streams.insert(window.stream_ref.clone());
-                continue;
-            }
-            let cached = recovery.windows.remove(&window.stream_ref).filter(|saved| {
-                // Retrying private history must recheck the exact basis at H even when a
-                // later current cut or local session happens to look identical.
-                !matches!(window.stream_ref, CommitStreamRef::Sidecar { .. })
-                    && saved.window == *window
-                    && &saved.session == session
-                    && saved.replica.snapshot() == snapshot
-                    && saved.pages.iter().all(|page| page.session() == session)
-            });
-            let (mut replica, cached_pages) = match cached {
-                Some(saved) => (saved.replica, Some(saved.pages)),
-                None => (OwnStationReplica::new(realm_id.clone()), None),
-            };
-            // Fresh current disclosure must still cover the admitted history;
-            // install_bound_snapshot rejects a changed session, rollback or fork.
-            if let Some(response) = &response {
-                replica.install_bound_snapshot(response)?;
-            }
-            let pages = match cached_pages {
-                Some(pages) => Some(pages),
-                None => {
-                    match crate::runtime::boxed_future_from(|| {
-                        window_pages(&client, &realm_id, response.as_ref(), &mut replica, window)
-                    })
-                    .await
-                    {
-                        Err(error) if error.is_stream_interruption() => {
-                            accepted.stream_interruption.get_or_insert(error);
-                            continue;
-                        }
-                        other => other?,
-                    }
-                }
-            };
-            let Some(pages) = pages else {
-                accepted.preview_streams.insert(window.stream_ref.clone());
-                continue;
-            };
-            let mut scanned = Vec::new();
-            for page in &pages {
-                scanned.extend(page.rows()?);
-            }
-            // Conflicting disclosed originals are terminal even when a later
-            // row is missing. Absence alone is settled by the authenticated
-            // window head below before requiring the complete exact row set.
-            for claimed in &rows {
-                if scanned.iter().any(|row| {
-                    row.commit().stream_ref == claimed.commit().stream_ref
-                        && row.commit().stream_position == claimed.commit().stream_position
-                }) {
-                    require_exact_claimed_rows(std::slice::from_ref(claimed), &scanned)?;
-                }
-            }
-            let expected = window
-                .next_position
-                .checked_sub(1)
-                .ok_or_else(|| protocol("Account independent window has no head"))?;
-            if replica.head(&window.stream_ref).is_none_or(|head| {
-                head.stream_position != expected || head.commit_id != window.head_commit_ref
-            }) {
-                if replica.head(&window.stream_ref).is_some_and(|head| {
-                    head.stream_position < expected
-                        && (head.commit_id == window.head_commit_ref
-                            || snapshot.is_some_and(|snapshot| {
-                                snapshot.visible_stream_heads.iter().any(|signed| {
-                                    signed.stream_ref == window.stream_ref
-                                        && signed.stream_position == expected
-                                        && signed.commit_id == window.head_commit_ref
-                                })
-                            }))
-                }) {
-                    accepted.stream_interruption.get_or_insert(
-                        garth::Error::StreamTailIncomplete {
-                            stream_ref: window.stream_ref.clone(),
-                        },
-                    );
-                    continue;
-                }
-                return Err(protocol(
-                    "Account window differs from own Station continuous stream",
-                ));
-            }
-            require_exact_claimed_rows(&rows, &scanned)?;
-            if snapshot_window_basis(window).is_some() && rows.len() != scanned.len() {
-                return Err(protocol(
-                    "Account snapshot tail differs from its original disclosed rows",
-                ));
-            }
-            if window.preview_only == Some(true) {
-                accepted
-                    .resolved_preview_streams
-                    .insert(window.stream_ref.clone());
-            }
-            accepted
-                .own_replicas
-                .insert(window.stream_ref.clone(), replica);
-            accepted.own_windows.push((window.clone(), pages.len()));
-            accepted.own_pages.extend(pages);
+            admit_window(
+                &client,
+                response.as_ref(),
+                recovery,
+                &mut accepted,
+                window,
+                rows,
+            )
+            .await?;
         }
         if !claimed.is_empty() {
             return Err(protocol("Account originals have no independent window"));
@@ -441,7 +302,159 @@ pub(super) async fn account_frame(
             );
         }
     }
+    for entry in frame.sidecar_windows.iter().flatten() {
+        let window = &entry.window;
+        let StreamRef::Sidecar { sidecar_id } = &window.stream_ref else {
+            return Err(protocol(
+                "Private subscription window does not select a Sidecar",
+            ));
+        };
+        let response =
+            if window.preview_only == Some(true) || snapshot_window_basis(window).is_some() {
+                None
+            } else {
+                Some(client.snapshot_head(&window.stream_ref).await?)
+            };
+        admit_window(
+            &client,
+            response.as_ref(),
+            recovery,
+            &mut accepted,
+            window,
+            entry.committed_events.iter().collect(),
+        )
+        .await?;
+        if let Some(snapshot) = response {
+            accepted.private_snapshots.insert(
+                sidecar_id.clone(),
+                VerifiedCurrentSnapshot {
+                    snapshot: snapshot.into_value()?,
+                },
+            );
+        }
+    }
     client.check_session()?;
     accepted.own_client = Some(client);
     Ok(accepted)
+}
+
+async fn admit_window(
+    client: &OwnStationStateClient,
+    response: Option<&super::CreatorOwnSnapshot>,
+    recovery: &mut super::AccountRecoveryHistory,
+    accepted: &mut VerifiedAccountFrame,
+    window: &arkret_models_collaboration::sync_frames::account_sync::RealmStreamWindow,
+    rows: Vec<&CommittedEventView>,
+) -> garth::Result<()> {
+    let session = client.session()?;
+    let snapshot = response.map(|r| r.value()).transpose()?;
+    // Exact frozen windows may reuse their already admitted capabilities.
+    // A different local provider/grant or window requires fresh self reads.
+    if response.is_none() && window.preview_only == Some(true) {
+        accepted.preview_streams.insert(window.stream_ref.clone());
+        return Ok(());
+    }
+    let cached = recovery.windows.remove(&window.stream_ref).filter(|saved| {
+        // Retrying private history must recheck the exact basis at H even when a
+        // later current cut or local session happens to look identical.
+        !matches!(window.stream_ref, StreamRef::Sidecar { .. })
+            && saved.window == *window
+            && &saved.session == session
+            && saved.replica.snapshot() == snapshot
+            && saved.pages.iter().all(|page| page.session() == session)
+    });
+    let (mut replica, cached_pages) = match cached {
+        Some(saved) => (saved.replica, Some(saved.pages)),
+        None => (
+            OwnStationReplica::for_stream(window.stream_ref.clone()),
+            None,
+        ),
+    };
+    // Fresh current disclosure must still cover the admitted history;
+    // install_bound_snapshot rejects a changed session, rollback or fork.
+    if let Some(response) = response {
+        replica.install_bound_snapshot(response)?;
+    }
+    let pages = match cached_pages {
+        Some(pages) => Some(pages),
+        None => {
+            match crate::runtime::boxed_future_from(|| {
+                window_pages(client, response, &mut replica, window)
+            })
+            .await
+            {
+                Err(error) if error.is_stream_interruption() => {
+                    accepted.stream_interruption.get_or_insert(error);
+                    return Ok(());
+                }
+                other => other?,
+            }
+        }
+    };
+    let Some(pages) = pages else {
+        accepted.preview_streams.insert(window.stream_ref.clone());
+        return Ok(());
+    };
+    let mut scanned = Vec::new();
+    for page in &pages {
+        scanned.extend(page.rows()?);
+    }
+    // Conflicting disclosed originals are terminal even when a later
+    // row is missing. Absence alone is settled by the authenticated
+    // window head below before requiring the complete exact row set.
+    for claimed in &rows {
+        if scanned.iter().any(|row| {
+            row.commit().stream_ref == claimed.commit().stream_ref
+                && row.commit().stream_position == claimed.commit().stream_position
+        }) {
+            require_exact_claimed_rows(std::slice::from_ref(claimed), &scanned)?;
+        }
+    }
+    let expected = window
+        .next_position
+        .checked_sub(1)
+        .ok_or_else(|| protocol("Account independent window has no head"))?;
+    if replica.head(&window.stream_ref).is_none_or(|head| {
+        head.stream_position != expected || head.commit_id != window.head_commit_ref
+    }) {
+        if replica.head(&window.stream_ref).is_some_and(|head| {
+            head.stream_position < expected
+                && (head.commit_id == window.head_commit_ref
+                    || snapshot.is_some_and(|snapshot| {
+                        snapshot.visible_stream_heads.iter().any(|signed| {
+                            signed.stream_ref == window.stream_ref
+                                && signed.stream_position == expected
+                                && signed.commit_id == window.head_commit_ref
+                        })
+                    }))
+        }) {
+            accepted
+                .stream_interruption
+                .get_or_insert(garth::Error::StreamTailIncomplete {
+                    stream_ref: window.stream_ref.clone(),
+                });
+            return Ok(());
+        }
+        return Err(protocol(
+            "Account window differs from own Station continuous stream",
+        ));
+    }
+    require_exact_claimed_rows(&rows, &scanned)?;
+    if snapshot_window_basis(window).is_some() && rows.len() != scanned.len() {
+        return Err(protocol(
+            "Account snapshot tail differs from its original disclosed rows",
+        ));
+    }
+    if window.preview_only == Some(true) {
+        accepted
+            .resolved_preview_streams
+            .insert(window.stream_ref.clone());
+    }
+    accepted
+        .own_replicas
+        .insert(window.stream_ref.clone(), replica);
+    accepted.own_windows.push((window.clone(), pages.len()));
+    accepted.own_pages.extend(pages);
+
+    Ok(())
 }

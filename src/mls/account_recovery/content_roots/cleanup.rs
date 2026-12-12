@@ -136,6 +136,7 @@ async fn rekeyed(
         .verify_human_recovery_leaves(&middle, &after, entry, &coverage.inventory.replacement)
         .map_err(anyhow::Error::msg)?;
     Ok(ContentScopeCleanup::Rekeyed {
+        state: arkret_models_crypto::content_history::RekeyedState::Rekeyed,
         effective_scope: scope.clone(),
         genesis_event_ref: entry.genesis_event_ref.clone(),
         winning_commit: CommittedEventRef {

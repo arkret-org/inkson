@@ -128,7 +128,7 @@ pub struct RealmCreationView {
     pub realm_id: String,
     /// The governance Station's first commit for this Realm. UI completion is
     /// gated on this proof, never on a queued/forwarding transport state.
-    pub first_commit: arkret_wire::RealmCommit,
+    pub first_commit: arkret_wire::StreamCommit,
     pub owner: String,
     #[serde(default)]
     pub members: Vec<String>,
@@ -258,11 +258,11 @@ impl AccountSyncStep {
     /// Every independent commit stream this step delivered items for, with the
     /// last position it carried.
     ///
-    /// The key is the exact [`arkret_wire::CommitStreamRef`]; there is
+    /// The key is the exact [`arkret_wire::StreamRef`]; there is
     /// deliberately no Realm-global position, so a caller advances each stream's
     /// own cursor and nothing else.
-    pub fn stream_heads(&self) -> BTreeMap<arkret_wire::CommitStreamRef, u64> {
-        let mut heads: BTreeMap<arkret_wire::CommitStreamRef, u64> = BTreeMap::new();
+    pub fn stream_heads(&self) -> BTreeMap<arkret_wire::StreamRef, u64> {
+        let mut heads: BTreeMap<arkret_wire::StreamRef, u64> = BTreeMap::new();
         for entry in self.realm_entries.values() {
             let Some(committed_events) = entry.committed_events.as_ref() else {
                 continue;
@@ -660,6 +660,8 @@ mod tests {
         }))
         .unwrap();
         let frame = arkret_sdk::sync::AccountSubscribeFrame {
+            sidecar_windows: None,
+            sidecar_admissions: None,
             kind: arkret_sdk::sync::AccountSubscribeFrameKind::Delta,
             cursor: Some("ak:cursor:account".to_owned()),
             realms: Some(arkret_sdk::sync::AccountSubscribeRealms {
@@ -719,7 +721,7 @@ mod tests {
             serde_json::json!({
                 "selector":{"kind":"member_state","actor_id":actor},
                 "source_stream_ref":{"kind":"realm","realm_id":"ak:realm:AYlS_mnxn8_f65A0YrWEeLzd0F1vnM347xZzMSQEcrlz"},
-                "revision":{"commit_id":"ak:realm_commit:AT33EWBTXdTx5CjY-ogbIIF2T4vh-v7jCMCQ80Fss2Rq","stream_position":1},
+                "revision":{"commit_id":"ak:stream_commit:AT33EWBTXdTx5CjY-ogbIIF2T4vh-v7jCMCQ80Fss2Rq","stream_position":1},
                 "value":{"membership":membership}
             })
         };
@@ -972,7 +974,7 @@ mod tests {
     }
 }
 
-/// One authorized commit-stream page: the authority-signed `RealmCommit` and
+/// One authorized commit-stream page: the authority-signed `StreamCommit` and
 /// the exact Event it covers, in stream order.
 ///
 /// There is deliberately no Realm-global page here. A Realm, each
@@ -984,7 +986,7 @@ pub struct BackfillView(pub arkret_wire::StreamScanResponseBody);
 
 impl BackfillView {
     /// The stream this page belongs to, or `None` for an empty page.
-    pub fn stream_ref(&self) -> Option<&arkret_wire::CommitStreamRef> {
+    pub fn stream_ref(&self) -> Option<&arkret_wire::StreamRef> {
         self.0
             .committed_events
             .first()
@@ -1095,7 +1097,7 @@ pub struct RealmPolicyView {
 /// `ak.self.events.command.submit.v1` result, as this client holds it.
 ///
 /// The Station answers one submitted Event with either an authority-signed
-/// `RealmCommit` or a rejection reason code; the durable outbound queue adds the
+/// `StreamCommit` or a rejection reason code; the durable outbound queue adds the
 /// pre-answer lifecycle (`Queued` / `Forwarding`) and the local terminal states.
 /// `status` is therefore garth's queue vocabulary, and `commit` is the only
 /// evidence that the Event is final.
@@ -1108,14 +1110,14 @@ pub struct EventSubmissionProgress {
     pub status: garth::SendQueueStatus,
     /// The authority-signed commit that covers this Event. Present exactly when
     /// `status` is [`garth::SendQueueStatus::Committed`].
-    pub commit: Option<arkret_wire::RealmCommit>,
+    pub commit: Option<arkret_wire::StreamCommit>,
     /// The Station's reason code. Present exactly when `status` is
     /// [`garth::SendQueueStatus::Rejected`].
     pub rejection_reason_code: Option<String>,
 }
 
 impl EventSubmissionProgress {
-    pub fn committed(event_id: String, commit: arkret_wire::RealmCommit) -> Self {
+    pub fn committed(event_id: String, commit: arkret_wire::StreamCommit) -> Self {
         Self {
             event_id,
             status: garth::SendQueueStatus::Committed,
@@ -1147,7 +1149,7 @@ impl EventSubmissionProgress {
     }
 
     /// The independent stream this Event was committed to.
-    pub fn stream_ref(&self) -> Option<&arkret_wire::CommitStreamRef> {
+    pub fn stream_ref(&self) -> Option<&arkret_wire::StreamRef> {
         self.commit.as_ref().map(|commit| &commit.stream_ref)
     }
 

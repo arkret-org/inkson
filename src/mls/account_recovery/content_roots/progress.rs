@@ -1,7 +1,7 @@
 //! Read the holder's own recovery progress after reload or sign-in.
 use anyhow::{Context as _, Result, ensure};
 use arkret_models_crypto::ContentRecoveryPreparationState;
-use arkret_sdk::{AccountId, ActorId, DeviceId, MlsWelcomeRecipientEndpoint};
+use arkret_sdk::{AccountId, ActorId, DeviceId, EndpointId};
 use garth::mls::content_roots::ContentRootVault;
 
 pub(crate) enum PersonalHistoryProgress {
@@ -29,7 +29,7 @@ pub(crate) async fn personal_history_progress(
     )
     .await?;
     let actor = ActorId::account(account.clone());
-    let endpoint = MlsWelcomeRecipientEndpoint::Device {
+    let endpoint = EndpointId::Device {
         device_id: device.clone(),
     };
     let principal = source

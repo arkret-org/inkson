@@ -4642,6 +4642,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "wasm-bindgen-test",
  "web-sys",
+ "web-time",
  "wingy-win32",
  "wry 0.57.0",
  "wry 0.58.2",

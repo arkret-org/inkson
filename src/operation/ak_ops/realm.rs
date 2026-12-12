@@ -154,7 +154,7 @@ pub fn realm_organization_statement(
         expires_at: None,
         supersedes_statement_id: None,
         revokes_statement_id,
-        realm_commit_ref: None,
+        stream_commit_ref: None,
         organization_policy_ref: None,
         authorization,
     };

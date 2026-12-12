@@ -256,7 +256,7 @@ pub(super) fn push_notification_rules_account_data(
                 "enabled": true,
                 "evaluation_locus": "client",
                 "conditions": [
-                    {"kind": "field_match", "field": "realm_id", "pattern": realm_id}
+                    {"kind": "field_match", "field": "scope_ref.realm_id", "pattern": realm_id}
                 ],
                 "actions": ["dont_notify"]
             }));
@@ -280,7 +280,7 @@ pub(super) fn push_notification_rules_account_data(
                 "enabled": true,
                 "evaluation_locus": "client",
                 "conditions": [
-                    {"kind": "field_match", "field": "realm_id", "pattern": realm_id}
+                    {"kind": "field_match", "field": "scope_ref.realm_id", "pattern": realm_id}
                 ],
                 "actions": ["dont_notify"]
             }));
@@ -295,7 +295,7 @@ pub(super) fn push_notification_rules_account_data(
                 "enabled": true,
                 "evaluation_locus": "client",
                 "conditions": [
-                    {"kind": "field_match", "field": "realm_id", "pattern": realm_id}
+                    {"kind": "field_match", "field": "scope_ref.realm_id", "pattern": realm_id}
                 ],
                 "actions": ["notify"]
             }));

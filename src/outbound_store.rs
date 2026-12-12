@@ -1056,7 +1056,7 @@ impl InksonOutboundStore {
             let payload: arkret_sdk::MlsCommitPayload =
                 serde_json::from_value(serde_json::to_value(&event.payload)?)?;
             let binding = payload.governance_binding();
-            if checkpoint.realm_id != event.realm_id.as_str()
+            if checkpoint.scope_key != event.scope_ref.effective_scope_key()?
                 || checkpoint.group_id != binding.mls_group_id()?.as_str()
                 || checkpoint.epoch != binding.previous_epoch()
                 || checkpoint.group_state_event_id.as_ref() != binding.base_group_state_ref()
@@ -1359,7 +1359,7 @@ impl InksonOutboundStore {
                 arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::OrdinaryRealmBootstrap(_)) {
                 return Err(garth::Error::Protocol("Realm initializer requires an ordinary founding unit".into()));
             }
-            let realm = intent.effective_scope().realm_id().clone();
+            let realm = intent.effective_scope().require_realm_id()?.clone();
             state.freeze_creator_intent(intent, submission)?;
             state.creator_realm_discussions.entry(realm).or_default();
             Ok(())
@@ -2028,7 +2028,7 @@ impl OutboundQueueStore for InksonOutboundStore {
                         for attachment in &mut state.attachments {
                             if attachment.submitted_operation.is_none() && attachment.uploaded
                                 && attachment.scope == submission.event.scope_ref
-                                && attachment.strand_id == payload.strand_id
+                                && Some(&attachment.strand_id) == payload.strand_id.as_ref()
                                 && attachment.prepared.as_ref().is_some_and(|p| payload.blob_refs.iter().any(|r| r == p.blob_ref.as_str()))
                             {
                                 attachment.submitted_operation = Some(item.event_id().to_string());
@@ -2287,20 +2287,20 @@ mod tests {
             created_at: time,
             signature: Base64UrlString::new("AA").unwrap(),
         };
-        let commit = RealmCommit {
-            commit_id: RealmCommitId::from_digest([7; 32]),
-            realm_id: event.realm_id.clone(),
-            stream_ref: CommitStreamRef::Realm {
-                realm_id: event.realm_id.clone(),
+        let commit = StreamCommit {
+            commit_id: StreamCommitId::from_digest([7; 32]),
+
+            stream_ref: StreamRef::Realm {
+                realm_id: event.require_realm_id().unwrap().clone(),
             },
             stream_position: 0,
             previous_commit_ref: None,
             event_ref: event.event_id.clone(),
             governance_generation: 0,
-            authority_ref: RealmCommitAuthorityRef::GenesisOrChangeEvent(event.event_id.clone()),
+            authority_ref: StreamCommitAuthorityRef::GenesisOrChangeEvent(event.event_id.clone()),
             committed_at: time,
             producer_signer_fact_digest: None,
-            signature: signature(DetachedSignatureContext::RealmCommit),
+            signature: signature(DetachedSignatureContext::StreamCommit),
         };
         let head = CommitStreamHead {
             stream_ref: commit.stream_ref.clone(),
@@ -2308,7 +2308,7 @@ mod tests {
             commit_id: commit.commit_id.clone(),
         };
         let root = RealmAuthorityBundle {
-            realm_id: event.realm_id.clone(),
+            realm_id: event.require_realm_id().unwrap().clone(),
             genesis_event: event.clone(),
             genesis_commit: commit.clone(),
             producer_signer_fact: None,
@@ -2319,7 +2319,7 @@ mod tests {
             realm_stream_head: head.clone(),
             bundle_issued_at: time,
             current_assertion: RealmAuthorityCurrentAssertion {
-                realm_id: event.realm_id.clone(),
+                realm_id: event.require_realm_id().unwrap().clone(),
                 current_generation: 0,
                 current_service_id: fixture::core_id(fixture::STATION_ID),
                 last_handoff_ref: None,
@@ -2333,7 +2333,7 @@ mod tests {
             purpose: arkret_wire::RealmSnapshotPurpose::FullRecovery,
             history_basis: None,
             snapshot_id: RealmSnapshotId::from_digest([3; 32]),
-            realm_id: event.realm_id.clone(),
+            realm_id: Some(event.require_realm_id().unwrap().clone()),
             governance_generation: 0,
             visible_stream_heads: vec![head],
             current_state_entries: vec![],
@@ -2916,7 +2916,7 @@ mod tests {
                 assert!(garth::mls::checkpoint::decrypt_envelope(&envelope, &secret).is_err());
             } else {
                 envelope = garth::mls::checkpoint::encrypt_state(
-                    &envelope.realm_id,
+                    &envelope.scope_key,
                     &envelope.group_id,
                     0,
                     b"invalid MLS private state",
@@ -3686,7 +3686,7 @@ mod tests {
                 ])
                 .unwrap();
             let advanced = garth::mls::checkpoint::encrypt_state(
-                intent.effective_scope().realm_id().as_str(),
+                intent.effective_scope().effective_scope_key().unwrap(),
                 intent.mls_group_id().as_str(),
                 group.epoch(),
                 &serde_json::to_vec(&group.export_state_record().unwrap()).unwrap(),
@@ -3948,7 +3948,7 @@ mod tests {
                     .map(|(index, event)| {
                         commit.event_ref = event.event.event_id.clone();
                         commit.commit_id =
-                            arkret_sdk::RealmCommitId::from_digest([index as u8 + 10; 32]);
+                            arkret_sdk::StreamCommitId::from_digest([index as u8 + 10; 32]);
                         commit.stream_position = index as u64;
                         commit.previous_commit_ref = previous.clone();
                         previous = Some(commit.commit_id.clone());
@@ -3987,7 +3987,7 @@ mod tests {
         let path = directory.path().join("standard.json");
         let store = InksonOutboundStore::for_test_path(path.clone());
         let (intent, create) = creator_fixture(CREATOR_DEVICE);
-        let realm = intent.effective_scope().realm_id().clone();
+        let realm = intent.effective_scope().require_realm_id().unwrap().clone();
         store
             .freeze_realm_creator_intent(intent.clone(), create.clone())
             .await
@@ -4097,7 +4097,7 @@ mod tests {
         let path = directory.path().join("standard.json");
         let store = InksonOutboundStore::for_test_path(path.clone());
         let (intent, create) = creator_fixture(CREATOR_DEVICE);
-        let realm = intent.effective_scope().realm_id().clone();
+        let realm = intent.effective_scope().require_realm_id().unwrap().clone();
         store
             .freeze_realm_creator_intent(intent, create.clone())
             .await
@@ -4174,7 +4174,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("standard.json");
         let (intent, create) = creator_fixture(CREATOR_DEVICE);
-        let realm = intent.effective_scope().realm_id().clone();
+        let realm = intent.effective_scope().require_realm_id().unwrap().clone();
         tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap()
@@ -4235,7 +4235,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let store = InksonOutboundStore::for_test_path(directory.path().join("standard.json"));
         let (intent, create) = creator_fixture(CREATOR_DEVICE);
-        let realm = intent.effective_scope().realm_id().clone();
+        let realm = intent.effective_scope().require_realm_id().unwrap().clone();
         store
             .freeze_realm_creator_intent(intent, create.clone())
             .await

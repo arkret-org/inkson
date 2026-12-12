@@ -4,7 +4,7 @@ use super::*;
 fn uncertain_card_delivery_blocks_a_second_event_without_rebasing_the_open_draft() {
     let mut current = test_card(DEMO_STRAND_LEGAL_REVIEW_ID, "U");
     current.authoring_basis = Some(arkret_wire::CurrentRevision {
-        commit_id: arkret_wire::RealmCommitId::from_digest([0x61; 32]),
+        commit_id: arkret_wire::StreamCommitId::from_digest([0x61; 32]),
         stream_position: 4,
     });
     current.synthesis_basis = current.authoring_basis.clone();
@@ -44,7 +44,7 @@ fn uncertain_card_delivery_blocks_a_second_event_without_rebasing_the_open_draft
     ));
     let mut remote = current.clone();
     remote.authoring_basis = Some(arkret_wire::CurrentRevision {
-        commit_id: arkret_wire::RealmCommitId::from_digest([0x62; 32]),
+        commit_id: arkret_wire::StreamCommitId::from_digest([0x62; 32]),
         stream_position: 5,
     });
     remote.synthesis_basis = remote.authoring_basis.clone();
@@ -68,7 +68,7 @@ fn card_edit_waits_for_the_complete_accepted_current() {
     card.state = CardState::Synced;
     assert!(!card_detail_write_ready(&card));
     card.authoring_basis = Some(arkret_wire::CurrentRevision {
-        commit_id: arkret_wire::RealmCommitId::from_digest([0x24; 32]),
+        commit_id: arkret_wire::StreamCommitId::from_digest([0x24; 32]),
         stream_position: 1,
     });
     assert!(card_detail_write_ready(&card));
@@ -93,7 +93,7 @@ fn card_edit_waits_for_the_complete_accepted_current() {
 fn pending_card_can_open_a_draft_and_acquire_the_next_current_basis() {
     let mut card = test_card(DEMO_STRAND_LEGAL_REVIEW_ID, "U");
     card.authoring_basis = Some(arkret_wire::CurrentRevision {
-        commit_id: arkret_wire::RealmCommitId::from_digest([1; 32]),
+        commit_id: arkret_wire::StreamCommitId::from_digest([1; 32]),
         stream_position: 1,
     });
     for state in [
@@ -132,7 +132,7 @@ fn accepted_card_route_migrates_only_its_local_handle_with_a_complete_basis() {
     let mut card = test_card(strand_id.as_str(), "U");
     card.state = CardState::Synced;
     card.authoring_basis = Some(arkret_wire::CurrentRevision {
-        commit_id: arkret_wire::RealmCommitId::from_digest([0x25; 32]),
+        commit_id: arkret_wire::StreamCommitId::from_digest([0x25; 32]),
         stream_position: 1,
     });
     let receipt = RawOperationRecord {
@@ -196,7 +196,7 @@ fn accepted_card_route_migrates_only_its_local_handle_with_a_complete_basis() {
         None
     );
     card.authoring_basis = Some(arkret_wire::CurrentRevision {
-        commit_id: arkret_wire::RealmCommitId::from_digest([0x25; 32]),
+        commit_id: arkret_wire::StreamCommitId::from_digest([0x25; 32]),
         stream_position: 1,
     });
     card.state = CardState::Accepted;
@@ -224,7 +224,7 @@ fn discussion_waits_for_accepted_strand_current() {
     canonical.state = CardState::Synced;
     assert!(!card_discussion_target_ready(&canonical));
     canonical.authoring_basis = Some(arkret_wire::CurrentRevision {
-        commit_id: arkret_wire::RealmCommitId::from_digest([0x24; 32]),
+        commit_id: arkret_wire::StreamCommitId::from_digest([0x24; 32]),
         stream_position: 1,
     });
     assert!(card_discussion_target_ready(&canonical));
@@ -481,7 +481,7 @@ fn open_pending_card_editor_resolves_its_receipt_without_rebasing_accepted_edits
     accepted.id = strand_id.to_string();
     accepted.primary_strand_id = strand_id.to_string();
     accepted.authoring_basis = Some(arkret_wire::CurrentRevision {
-        commit_id: arkret_wire::RealmCommitId::from_digest([1; 32]),
+        commit_id: arkret_wire::StreamCommitId::from_digest([1; 32]),
         stream_position: 1,
     });
     let mut columns = seed_columns();
@@ -560,7 +560,7 @@ fn detail_refresh_retains_content_without_retaining_write_authority() {
     current.description_body = "saved description".to_owned();
     current.synthesis = "saved synthesis".to_owned();
     current.authoring_basis = Some(arkret_wire::CurrentRevision {
-        commit_id: arkret_wire::RealmCommitId::from_digest([1; 32]),
+        commit_id: arkret_wire::StreamCommitId::from_digest([1; 32]),
         stream_position: 1,
     });
     let mut columns = seed_columns();
@@ -641,7 +641,7 @@ fn selected_card_refresh_does_not_publish_an_unchanged_retained_presentation() {
     // A genuinely new complete accepted basis still publishes and replaces old content.
     replacement.state = CardState::Synced;
     replacement.authoring_basis = Some(arkret_wire::CurrentRevision {
-        commit_id: arkret_wire::RealmCommitId::from_digest([3; 32]),
+        commit_id: arkret_wire::StreamCommitId::from_digest([3; 32]),
         stream_position: 3,
     });
     columns[0].cards = vec![replacement.clone()];

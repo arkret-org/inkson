@@ -69,7 +69,7 @@ fn operation(
     anyhow::ensure!(
         review
             .scope
-            .realm_id_opt()
+            .realm_id()
             .is_some_and(|realm| realm.as_str() == context.selected_realm_id),
         "reaction review belongs to another Realm"
     );

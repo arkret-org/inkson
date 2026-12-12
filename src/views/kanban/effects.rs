@@ -831,7 +831,7 @@ mod projection_read_tests {
             } else {
                 realm
             };
-            let commit = "ak:realm_commit:AT33EWBTXdTx5CjY-ogbIIF2T4vh-v7jCMCQ80Fss2Rq";
+            let commit = "ak:stream_commit:AT33EWBTXdTx5CjY-ogbIIF2T4vh-v7jCMCQ80Fss2Rq";
             let directory = tempfile::tempdir().unwrap();
             let mut store =
                 crate::state::LocalStateStore::with_path(directory.path().join("state.json"));

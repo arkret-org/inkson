@@ -114,8 +114,9 @@ fn original_selects_private_field(
     field_path: &str,
     value: &Value,
 ) -> bool {
-    if event.realm_id.as_str() != ctx.realm_id
-        || event.scope_ref.realm_id_opt() != Some(&event.realm_id)
+    if event
+        .realm_id()
+        .is_none_or(|id| id.as_str() != ctx.realm_id)
     {
         return false;
     }

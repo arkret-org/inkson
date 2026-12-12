@@ -4,10 +4,9 @@ pub(crate) mod custody;
 use anyhow::{Context, ensure};
 use arkret_sdk::http_client::Client;
 use arkret_wire::{
-    ActorId, Base64UrlString, Event, MlsJoinAdmissionReceipt, MlsJoinCommitment,
+    ActorId, Base64UrlString, EndpointId, Event, MlsJoinAdmissionReceipt, MlsJoinCommitment,
     MlsJoinReceiptIssueRequestBody as Request, MlsJoinReceiptIssueResponseBody as Response,
-    MlsJoinReservation, MlsJoinSigner, MlsLeafAllocation, MlsWelcomeRecipientEndpoint,
-    RealmCommitId,
+    MlsJoinReservation, MlsJoinSigner, MlsLeafAllocation, StreamCommitId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -132,7 +131,7 @@ async fn participant(
     Ok((
         MlsJoinSigner {
             actor_id: ActorId::account(scope.authority.clone()),
-            endpoint: MlsWelcomeRecipientEndpoint::Device {
+            endpoint: EndpointId::Device {
                 device_id: scope.device_id.clone(),
             },
             authorization_event_ref,
@@ -160,7 +159,7 @@ fn designated_endpoint(json: &str, default: &MlsJoinSigner) -> anyhow::Result<Ml
         .actor_id
         .as_account_id()
         .context("expected an account device")?;
-    let MlsWelcomeRecipientEndpoint::Device { device_id } = &signer.endpoint else {
+    let EndpointId::Device { device_id } = &signer.endpoint else {
         anyhow::bail!("expected a device endpoint")
     };
     ensure!(
@@ -203,7 +202,8 @@ pub async fn sign_reservation(
     let event: Event = serde_json::from_str(event_json)?;
     let settings: ReservationSettings = serde_json::from_str(settings_json)?;
     ensure!(
-        event.realm_id.as_str() == realm && settings.group.effective_scope == event.scope_ref,
+        event.scope_ref.effective_scope_key()? == realm
+            && settings.group.effective_scope == event.scope_ref,
         "Realm or scope differs"
     );
     let lock = super::admission::mls_admission_authoring_lock(realm);
@@ -236,7 +236,7 @@ pub async fn sign_reservation(
         admission_id: crate::operation::uuid_v7(),
         join_event_ref: event.event_id.clone(),
         join_event_envelope_digest: digest.clone(),
-        realm_id: event.realm_id.clone(),
+        realm_id: event.require_realm_id()?,
         effective_scope: event.scope_ref.clone(),
         mls_group_id: event.scope_ref.canonical_mls_group_id()?,
         governance_generation: settings.governance_generation,
@@ -356,7 +356,7 @@ pub(crate) async fn renew_join_claim(
 ) -> anyhow::Result<()> {
     let event: Event = serde_json::from_str(event_json)?;
     ensure!(
-        event.realm_id.as_str() == realm,
+        event.scope_ref.effective_scope_key()? == realm,
         "original belongs to another Realm"
     );
     let guard = super::admission::mls_admission_authoring_lock(realm);
@@ -531,7 +531,7 @@ pub(crate) async fn import_leaf(
     ensure!(
         grant
             .effective_scope
-            .realm_id_opt()
+            .realm_id()
             .is_some_and(|r| r.as_str() == realm),
         "grant names another Realm"
     );
@@ -547,7 +547,7 @@ pub(crate) async fn import_leaf(
             .actor_id
             .as_account_id()
             .context("leaf target is not an account")?;
-        let MlsWelcomeRecipientEndpoint::Device { device_id } = &grant.target.endpoint else {
+        let EndpointId::Device { device_id } = &grant.target.endpoint else {
             anyhow::bail!("leaf target is not a device")
         };
         let key = authorized_device_key(
@@ -602,12 +602,11 @@ pub(crate) async fn import_leaf(
 
 pub(crate) fn selected_leaf(
     scope: &ActiveDeviceSeedScope,
-    revision: &RealmCommitId,
+    revision: &StreamCommitId,
     target: &ActorId,
 ) -> anyhow::Result<Option<PrivateClaim>> {
     let key = slot("selected-leaf", &(revision, target))?;
-    let Some(MlsWelcomeRecipientEndpoint::Device { device_id }) = read(&local(scope)?, &key)?
-    else {
+    let Some(EndpointId::Device { device_id }) = read(&local(scope)?, &key)? else {
         return Ok(None);
     };
     load_leaf(scope, revision, target, &device_id)
@@ -622,11 +621,11 @@ pub(crate) fn load_join(
 
 pub(crate) fn load_leaf(
     scope: &ActiveDeviceSeedScope,
-    revision: &RealmCommitId,
+    revision: &StreamCommitId,
     target: &ActorId,
     device: &arkret_sdk::DeviceId,
 ) -> anyhow::Result<Option<PrivateClaim>> {
-    let endpoint = MlsWelcomeRecipientEndpoint::Device {
+    let endpoint = EndpointId::Device {
         device_id: device.clone(),
     };
     read(
@@ -763,7 +762,7 @@ pub async fn capture_prepared_original(
         scope.authority == *account,
         "active account changed before membership preparation"
     );
-    let key = local(&scope)?.secret_key(&slot("prepare-original", &event.realm_id)?);
+    let key = local(&scope)?.secret_key(&slot("prepare-original", &event.require_realm_id()?)?);
     let store = default_secure_key_store("inkson");
     let Some(value) = store.read_secret_bytes_durable(&key).await? else {
         return Ok(false);
@@ -797,7 +796,7 @@ pub fn export_original(scope: &ActiveDeviceSeedScope, realm: &str) -> anyhow::Re
 }
 
 async fn complete_original(scope: &ActiveDeviceSeedScope, event: &Event) -> anyhow::Result<()> {
-    let key = local(scope)?.secret_key(&slot("prepare-original", &event.realm_id)?);
+    let key = local(scope)?.secret_key(&slot("prepare-original", &event.require_realm_id()?)?);
     let old = serde_json::to_vec(&PreparedOriginal::Ready(Box::new(event.clone())))?;
     default_secure_key_store("inkson")
         .compare_exchange_secret_bytes_durable(
@@ -866,7 +865,7 @@ mod tests {
                     .await
                     .unwrap()
             );
-            prepare_original(&owner, event.realm_id.as_str())
+            prepare_original(&owner, event.require_realm_id().unwrap().as_str())
                 .await
                 .unwrap();
             assert!(
@@ -879,21 +878,22 @@ mod tests {
                     .await
                     .unwrap()
             );
-            let restored: Event =
-                serde_json::from_str(&export_original(&owner, event.realm_id.as_str()).unwrap())
-                    .unwrap();
+            let restored: Event = serde_json::from_str(
+                &export_original(&owner, event.require_realm_id().unwrap().as_str()).unwrap(),
+            )
+            .unwrap();
             assert_eq!(
                 arkret_sdk::canonical::canonical_sha256(&restored).unwrap(),
                 arkret_sdk::canonical::canonical_sha256(&event).unwrap()
             );
             assert!(
-                end_preparation(&owner, event.realm_id.as_str(), "{}")
+                end_preparation(&owner, event.require_realm_id().unwrap().as_str(), "{}")
                     .await
                     .is_err()
             );
             end_preparation(
                 &owner,
-                event.realm_id.as_str(),
+                event.require_realm_id().unwrap().as_str(),
                 &serde_json::to_string(&restored).unwrap(),
             )
             .await
@@ -925,7 +925,7 @@ mod tests {
             arkret_sdk::canonical::canonical_json_bytes(&first).unwrap(),
             arkret_sdk::canonical::canonical_json_bytes(&replay).unwrap()
         );
-        retry.target_membership_commit_id = Some(RealmCommitId::from_digest([9; 32]));
+        retry.target_membership_commit_id = Some(StreamCommitId::from_digest([9; 32]));
         assert!(freeze_claim(retry).await.is_err());
     }
 }

@@ -607,27 +607,26 @@ fn ordinary_chat_event_proof(
                 .and_then(actor_principal_from_value)
                 .is_some_and(|actor| !actor.trim().is_empty())
     })?;
-    let signed_realm_id = envelope.get("realm_id").and_then(Value::as_str)?;
-    if !realm_id.is_empty() && realm_id != signed_realm_id {
+    let arkret_sdk::ScopeRef::Realm {
+        realm_id: signed_realm_id,
+    } = serde_json::from_value::<arkret_sdk::ScopeRef>(envelope.get("scope_ref")?.clone()).ok()?
+    else {
+        return None;
+    };
+    if !realm_id.is_empty() && realm_id != signed_realm_id.as_str() {
         return None;
     }
-    let proof =
-        verify_chat_envelope_proof_for_realm(signed_realm_id, event, state_store, decrypt_identity);
-    if !matches!(
+    let proof = verify_chat_envelope_proof_for_realm(
+        signed_realm_id.as_str(),
+        event,
+        state_store,
+        decrypt_identity,
+    );
+    matches!(
         proof,
         ChatProofVerdict::Verified | ChatProofVerdict::Unresolved
-    ) {
-        return None;
-    }
-    let scope = envelope
-        .get("scope_ref")
-        .and_then(|value| serde_json::from_value::<arkret_sdk::ScopeRef>(value.clone()).ok())?;
-    match scope {
-        arkret_sdk::ScopeRef::Realm {
-            realm_id: scope_realm_id,
-        } if scope_realm_id.as_str() == signed_realm_id => Some(proof),
-        _ => None,
-    }
+    )
+    .then_some(proof)
 }
 
 /// An unverified tombstone cannot be rendered as an attributed row. Its only
@@ -755,7 +754,7 @@ fn fold_event_list_into_chat_messages(
             replacement.event_id.as_str() == replacement_ref
                 && replacement.kind == arkret_sdk::EventKind::MessageCreate
                 && replacement.actor_id == previous.actor_id
-                && replacement.realm_id == previous.realm_id
+                && replacement.scope_ref == previous.scope_ref
                 && replacement.scope_ref == previous.scope_ref
                 && replacement.payload.get("strand_id") == previous.payload.get("strand_id")
                 && messages.iter().any(|message| {
@@ -950,7 +949,7 @@ pub(super) fn decrypt_verified_chat_content(
     envelope: &arkret_sdk::EncryptedEnvelope,
     verified_sender_domain: Option<&[u8]>,
 ) -> Option<Vec<u8>> {
-    if original.realm_id.as_str() != realm_id {
+    if original.scope_ref.effective_scope_key().ok() != Some(realm_id) {
         return None;
     }
     let verified_sender_domain = verified_sender_domain.or_else(|| {
@@ -1388,7 +1387,7 @@ pub(crate) fn poll_cards_from_events_with_sidecar(
     source_events.extend(
         verified_inputs
             .iter()
-            .filter(|input| &input.event.realm_id == realm_id)
+            .filter(|input| input.event.realm_id().as_ref() == Some(realm_id))
             .filter_map(|input| serde_json::to_value(&input.event).ok()),
     );
     let mut responses = Vec::<(
@@ -1540,10 +1539,12 @@ pub(crate) fn poll_cards_from_events_with_sidecar(
                             )
                         })
                         .transpose();
-                    if let (Some(poll), Ok(heads)) = (original_poll, heads) {
+                    if let (Some(poll), Ok(heads), Some(realm_id)) =
+                        (original_poll, heads, input.event.realm_id())
+                    {
                         responses.push((
                             PollPartition {
-                                realm_id: input.event.realm_id.clone(),
+                                realm_id,
                                 stream_ref: input.accepted_ref.stream_ref.clone(),
                                 poll_ref: block.poll_response.poll_ref,
                                 poll_event_ref: poll.event.event_id.clone(),
@@ -1615,7 +1616,7 @@ pub(crate) fn poll_cards_from_events_with_sidecar(
     let mut reduced = PollResponseSet::default();
     for (partition, accepted_ref, selections, heads) in responses {
         if partition.stream_ref
-            != (arkret_sdk::CommitStreamRef::Realm {
+            != (arkret_sdk::StreamRef::Realm {
                 realm_id: partition.realm_id.clone(),
             })
         {
@@ -1651,7 +1652,7 @@ pub(crate) fn poll_cards_from_events_with_sidecar(
     }
     for (partition, projection) in reduced.project(true) {
         if partition.stream_ref
-            != (arkret_sdk::CommitStreamRef::Realm {
+            != (arkret_sdk::StreamRef::Realm {
                 realm_id: partition.realm_id.clone(),
             })
         {
@@ -1680,7 +1681,7 @@ pub(crate) fn poll_cards_from_events_with_sidecar(
         }
     }
     for ((realm_id, poll_ref), index) in card_scopes {
-        let stream = arkret_sdk::CommitStreamRef::Realm { realm_id };
+        let stream = arkret_sdk::StreamRef::Realm { realm_id };
         if let Some(poll) = verified_inputs
             .iter()
             .find(|input| arkret_sdk::MessageId::from_event_id(&input.event.event_id) == poll_ref)
@@ -1710,7 +1711,10 @@ pub(crate) fn shared_message_pins_from_current(
         return Some(Vec::new());
     };
     let roster: PinCurrentValue = serde_json::from_value(value.clone()).ok()?;
-    if source_stream_ref.realm_id().as_str() != realm_id {
+    if source_stream_ref
+        .realm_id()
+        .is_none_or(|id| id.as_str() != realm_id)
+    {
         return None;
     }
     roster.validate_at(source_stream_ref, revision).ok()?;
@@ -1980,7 +1984,8 @@ pub(crate) fn chat_messages_from_local_state_with_sidecar(
         .iter()
         .map(|record| {
             let mut payload = record.payload.clone();
-            if payload.get("realm_id").is_none()
+            if payload.get("scope_ref").is_none()
+                && payload.get("realm_id").is_none()
                 && let Some(realm_id) = record.realm_id.as_deref()
                 && let Some(object) = payload.as_object_mut()
             {
@@ -2044,7 +2049,9 @@ pub(crate) fn fold_local_state_into_chat_messages_with_sidecar(
         }
         if let Some(message) = seed.iter_mut().find(|message| {
             message.id == record.operation_id
-                && message.realm_id == event.realm_id.as_str()
+                && event
+                    .realm_id()
+                    .is_some_and(|id| message.realm_id == id.as_str())
                 && message.local_scope.as_ref() == Some(&event.scope_ref)
                 && event.payload.get("strand_id").and_then(Value::as_str)
                     == Some(message.strand_id.as_str())
@@ -2059,7 +2066,8 @@ pub(crate) fn fold_local_state_into_chat_messages_with_sidecar(
         .iter()
         .map(|record| {
             let mut payload = record.payload.clone();
-            if payload.get("realm_id").is_none()
+            if payload.get("scope_ref").is_none()
+                && payload.get("realm_id").is_none()
                 && let Some(realm_id) = record.realm_id.as_deref()
                 && let Some(object) = payload.as_object_mut()
             {

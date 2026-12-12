@@ -314,7 +314,7 @@ fn strand_read_position(
     // this view rewrite an id prefix by hand.
     Some((
         ReadPositionKey {
-            realm_id: signal.scope_ref().realm_id().as_str().to_owned(),
+            realm_id: signal.scope_ref().realm_id()?.as_str().to_owned(),
             scope_ref: scope_ref.to_owned(),
             actor_id: receipt.actor_id.clone(),
         },

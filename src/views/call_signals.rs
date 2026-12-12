@@ -64,15 +64,7 @@ pub struct CallSignalHub {
     /// Cleared by `CallPanel` once the ring is presented / answered, or when
     /// the call ends.
     pub incoming_call: Cage<Option<IncomingCallInfo>>,
-    pub invitation_contexts: Cage<
-        BTreeMap<
-            String,
-            (
-                arkret_sdk::CallInvitationDeliveryView,
-                arkret_sdk::SessionDescription,
-            ),
-        >,
-    >,
+    pub invitation_contexts: Cage<BTreeMap<String, arkret_sdk::CallInvitationDeliveryView>>,
     /// Per-call FIFO inbox of non-invite signals awaiting `CallPanel`.
     pub inbox: Cage<BTreeMap<String, VecDeque<CallSignalInboxItem>>>,
     /// Processed-signal dedup set.
@@ -174,7 +166,7 @@ pub fn decode_call_signal(signal: &AdmittedSignal) -> Option<DecodedCallSignal> 
     let arkret_sdk::SignalPlaintext::CallSignal(body) = &signal.payload else {
         return None;
     };
-    let arkret_sdk::ScopeRef::Realm { realm_id } = signal.scope_ref() else {
+    let arkret_sdk::ScopeRef::Realm { realm_id } = signal.scope_ref().authority_scope() else {
         return None;
     };
     let sender_endpoint = match signal.sender_endpoint() {
@@ -222,7 +214,7 @@ pub async fn route_decrypted_call_signals(
         if is_local_echo(&decoded, local_actor, local_device) {
             continue;
         }
-        let context = if let arkret_sdk::CallSignalData::Invite(invite) = &decoded.signal {
+        let context = if let arkret_sdk::CallSignalData::Invite(_) = &decoded.signal {
             let Some(delivery) = signal.call_invitation.as_deref() else {
                 continue;
             };
@@ -235,7 +227,7 @@ pub async fn route_decrypted_call_signals(
             {
                 continue;
             }
-            Some((delivery.clone(), invite.offer.clone()))
+            Some(delivery.clone())
         } else {
             None
         };
@@ -354,10 +346,7 @@ pub fn route_decoded_signal(
     decoded: DecodedCallSignal,
     local_actor: &str,
     local_device: &str,
-    context: Option<(
-        arkret_sdk::CallInvitationDeliveryView,
-        arkret_sdk::SessionDescription,
-    )>,
+    context: Option<arkret_sdk::CallInvitationDeliveryView>,
 ) {
     let key: SignalDedupKey = (
         decoded.realm_id.clone(),
@@ -441,10 +430,7 @@ mod tests {
     fn invite(video: bool) -> arkret_sdk::CallSignalData {
         arkret_sdk::CallSignalData::Invite(arkret_sdk::CallInviteSignalData {
             lifetime_ms: 60_000,
-            offer: arkret_sdk::SessionDescription {
-                sdp_type: arkret_sdk::SessionDescriptionType::Offer,
-                sdp: "v=0".to_owned(),
-            },
+
             media: media(video),
         })
     }
@@ -544,7 +530,6 @@ mod tests {
         // This fixture exercises only the product boundary. No envelope is
         // signed, delivered or admitted as a Sidecar Signal by this test.
         envelope.scope_ref = arkret_sdk::ScopeRef::Sidecar {
-            realm_id: arkret_sdk::RealmId::new(TEST_REALM).unwrap(),
             sidecar_id: arkret_sdk::SidecarId::from_event_id(&arkret_sdk::EventId::from_digest(
                 arkret_sdk::DigestSuite::Sha256,
                 [41; 32],
@@ -587,7 +572,7 @@ mod tests {
             json!({
                 "kind": "ak.typing",
                 "payload_sequence": "1",
-                "strand_id": "ak:strand:Aa6k_ga4nHTT-mJwrlDP8oeaq3P1Wg9B6K8RtTXZyUY0",
+                "target_ref":{"kind":"strand","strand_id":"ak:strand:Aa6k_ga4nHTT-mJwrlDP8oeaq3P1Wg9B6K8RtTXZyUY0"},
                 "typing": true,
                 "ttl_ms": 30_000
             }),

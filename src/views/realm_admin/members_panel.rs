@@ -218,9 +218,9 @@ fn member_agent_state_label(state: &str) -> String {
     let key = match state {
         "pending" | "pending_runtime_key" => "realm_admin.roster.agent_awaiting",
         "ready" => "realm_admin.roster.agent_ready",
-        "replacing" => "realm_admin.roster.agent_replacing",
+
         "active" => "realm_admin.roster.agent_active",
-        "pairing_expired" => "realm_admin.roster.agent_expired",
+
         "paused" => "realm_admin.roster.agent_paused",
         "deactivated" => "realm_admin.roster.agent_deactivated",
         other => return other.to_owned(),
@@ -1846,9 +1846,7 @@ mod retained_locale_tests {
             "pending",
             "pending_runtime_key",
             "ready",
-            "replacing",
             "active",
-            "pairing_expired",
             "paused",
             "deactivated",
             ORIGINAL,
@@ -1907,9 +1905,7 @@ mod retained_locale_tests {
             "@ policy unknown",
             "Awaiting runtime",
             "Ready",
-            "Awaiting replacement runtime",
             "Active",
-            "Pairing expired",
             "Paused",
             "Deactivated",
             ORIGINAL,
@@ -1945,9 +1941,7 @@ mod retained_locale_tests {
                     "@提及策略未知",
                     "等待运行时",
                     "就绪",
-                    "等待替换运行时",
                     "活跃",
-                    "配对已过期",
                     "已暂停",
                     "已停用",
                 ] {

@@ -40,9 +40,6 @@ function terminalAgentNote(page: Page) {
   return byClass(page, "agent-admin-agent-actions").locator(".agent-admin-terminal-note");
 }
 
-function expiredPairingMessage(page: Page) {
-  return byClass(page, "agent-admin-pairing-card").locator(".agent-admin-status.error");
-}
 
 async function chooseImage(page: Page, trigger: Locator, file: { name: string; mimeType: string; buffer: Buffer }) {
   const directory = test.info().outputPath("avatar-files", randomUUID());
@@ -927,7 +924,7 @@ test("Agent lifecycle keeps its switch at the end of the row on wide and narrow 
   }
 });
 
-test("active Agents never expose stale pairing credentials", async ({ page }) => {
+test("keyed Agent reports ready independently of lifecycle", async ({ page }) => {
   await writeSessionGrantInjection(page);
   await page.reload({ waitUntil: "domcontentloaded" });
   await dismissBlockingRecoveryModal(page);
@@ -937,41 +934,11 @@ test("active Agents never expose stale pairing credentials", async ({ page }) =>
 
   await byClass(page, "agent-admin-row").filter({ hasText: "assistant" }).click();
   await expect(byClass(page, "agent-admin-enabled-switch").getByRole("switch")).toBeVisible();
-  await expect(byClass(page, "agent-admin-pairing-card")).toHaveCount(0);
-  await expect(byClass(page, "agent-admin-pairing-qr")).toHaveCount(0);
-  await expect(byClass(page, "agent-admin-pairing-url")).toHaveCount(0);
-  await expect(byClass(page, "agent-admin-renew-pairing-button")).toHaveCount(0);
-
-  // Two orthogonal axes (key-management.md §3.6.1): the derived runtime
-  // readiness badge shows Ready, and an active keyed agent can replace its
-  // runtime directly — the forced-pause gate and its guidance are gone.
   await expect(byClass(page, "agent-admin-runtime-state-badge")).toContainText("Ready");
-  await expect(byClass(page, "agent-admin-replace-runtime-guidance")).toHaveCount(0);
-  await expect(byClass(page, "agent-admin-replace-runtime-button")).toBeVisible();
-
-  // Replace runtime asks for explicit confirmation stating the atomic-revoke
-  // fact; the lifecycle switch is never interlocked with the open replacement.
-  await byClass(page, "agent-admin-replace-runtime-button").click();
-  await expect(byClass(page, "agent-admin-replace-runtime-confirm")).toContainText(
-    "atomically revokes",
-  );
-  await expect(byClass(page, "agent-admin-enabled-switch").getByRole("switch")).toBeEnabled();
-
-  const renewRequestPromise = page.waitForRequest(
-    (request) =>
-      request.method() === "POST" &&
-      new URL(request.url()).pathname.endsWith("/renew-pairing"),
-  );
-  await byClass(page, "agent-admin-replace-runtime-confirm-button").click();
-  await renewRequestPromise;
-  await expect(byClass(page, "agent-admin-pairing-card")).toBeVisible();
-  // Lifecycle intent is preserved: the agent stays active with no forced pause
-  // and no resume, while the replacement handle is open.
   await expect(byClass(page, "agent-admin-enabled-switch").getByRole("switch")).toBeChecked();
-  await expect(byClass(page, "agent-admin-enabled-switch").getByRole("switch")).toBeEnabled();
 });
 
-test("expired Agent pairing renews in place with a fresh handle", async ({ page }) => {
+test("unkeyed Agent reports pending independently of lifecycle", async ({ page }) => {
   await writeSessionGrantInjection(page);
   await page.reload({ waitUntil: "domcontentloaded" });
   await dismissBlockingRecoveryModal(page);
@@ -979,28 +946,8 @@ test("expired Agent pairing renews in place with a fresh handle", async ({ page 
   await gotoAndDismissRecovery(page, "/agents");
   await expect(byClass(page, "agent-admin")).toBeVisible();
   await byClass(page, "agent-admin-row").filter({ hasText: "summary" }).click();
-  await expect(byClass(page, "agent-admin-pairing-card")).toBeVisible();
-  await expect(byClass(page, "agent-admin-pairing-card")).toContainText("Expired");
-  await expect(byClass(page, "agent-admin-pairing-bootstrap-json")).toHaveCount(0);
-  await expect(byClass(page, "agent-admin-runtime-key-request-json")).toHaveCount(0);
-  await expect(byClass(page, "agent-admin-pairing-card").locator("pre, code")).toHaveCount(0);
-  await expect(expiredPairingMessage(page)).toContainText(
-    /pair again/i,
-  );
-
-  // Pair again renews pairing on the SAME agent: no create form, no
-  // replacement principal, and the card returns to awaiting a runtime with a fresh
-  // QR + deep link carrying the renewed handle.
-  await byClass(page, "agent-admin-renew-pairing-button").click();
-  await expect(agentCreation(page)).toHaveCount(0);
-  await expect(byClass(page, "agent-admin-pairing-card")).toContainText("Awaiting runtime");
-  await expect(expiredPairingMessage(page)).toHaveCount(0);
-  await expect(byClass(page, "agent-admin-pairing-qr")).toBeVisible();
-  await expect(byClass(page, "agent-admin-pairing-url")).not.toHaveValue("");
-  await expect(
-    byClass(page, "agent-admin-row").filter({ hasText: "summary" }),
-  ).toHaveCount(1);
-  await expect(agentLastOperation(page)).toContainText("Pairing renewed");
+  await expect(byClass(page, "agent-admin-runtime-state-badge")).toContainText("Awaiting runtime");
+  await expect(byClass(page, "agent-admin-enabled-switch").getByRole("switch")).toBeChecked();
 });
 
 test("diagnostic and preview surfaces stay behind clear user-facing states", async ({ page }) => {

@@ -700,7 +700,9 @@ impl CommittedRailSource {
         after: Option<String>,
     ) -> garth::Result<Self> {
         let parameters = WebSocketOpenParameters::Events(WebSocketEventsOpenParameters {
-            realm_ids: Some(vec![realm.clone()]),
+            stream_refs: Some(vec![arkret_sdk::StreamRef::Realm {
+                realm_id: realm.clone(),
+            }]),
             actor_ids: None,
             catchup: after.as_ref().map(|_| true),
             after: after.clone(),
@@ -708,8 +710,8 @@ impl CommittedRailSource {
         if let Some(channel) = rail.open_preferred(parameters.clone()).await? {
             return Ok(Self::Socket { channel, trace: arkret_models_collaboration::sync_frames::committed_event_subscribe::CommittedEventStreamTrace::new(after.is_some(), after) });
         }
-        let mut options =
-            arkret_sdk::http_client::CommittedEventSubscribeOptions::new().realm(realm);
+        let mut options = arkret_sdk::http_client::CommittedEventSubscribeOptions::new()
+            .stream(arkret_sdk::StreamRef::Realm { realm_id: realm });
         if let Some(after) = after {
             options = options.after(after).catchup(true);
         }
@@ -823,9 +825,12 @@ mod tests {
     }
     fn events() -> WebSocketOpenParameters {
         WebSocketOpenParameters::Events(WebSocketEventsOpenParameters {
-            realm_ids: Some(vec![arkret_sdk::RealmId::from_event_id(
-                &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [7; 32]),
-            )]),
+            stream_refs: Some(vec![arkret_sdk::StreamRef::Realm {
+                realm_id: arkret_sdk::RealmId::from_event_id(&arkret_sdk::EventId::from_digest(
+                    arkret_sdk::DigestSuite::Sha256,
+                    [7; 32],
+                )),
+            }]),
             actor_ids: None,
             after: None,
             catchup: None,
@@ -835,9 +840,12 @@ mod tests {
         let WebSocketOpenParameters::Events(mut parameters) = events() else {
             unreachable!()
         };
-        parameters.realm_ids = Some(vec![arkret_sdk::RealmId::from_event_id(
-            &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [8; 32]),
-        )]);
+        parameters.stream_refs = Some(vec![arkret_sdk::StreamRef::Realm {
+            realm_id: arkret_sdk::RealmId::from_event_id(&arkret_sdk::EventId::from_digest(
+                arkret_sdk::DigestSuite::Sha256,
+                [8; 32],
+            )),
+        }]);
         WebSocketOpenParameters::Events(parameters)
     }
     #[test]

@@ -1,4 +1,4 @@
-use arkret_sdk::{CurrentRevision, RealmCommitId};
+use arkret_sdk::{CurrentRevision, StreamCommitId};
 use serde_json::{Value, json};
 
 use super::*;
@@ -24,7 +24,7 @@ fn account_actor(station: &str) -> ActorId {
 
 fn revision(position: u8) -> CurrentRevision {
     CurrentRevision {
-        commit_id: RealmCommitId::from_digest([position; 32]),
+        commit_id: StreamCommitId::from_digest([position; 32]),
         stream_position: u64::from(position),
     }
 }
@@ -32,7 +32,7 @@ fn revision(position: u8) -> CurrentRevision {
 fn entry(selector: CurrentSelector, position: u8, value: Value) -> CurrentState {
     CurrentState::Value {
         selector,
-        source_stream_ref: arkret_sdk::CommitStreamRef::Realm { realm_id: realm() },
+        source_stream_ref: arkret_sdk::StreamRef::Realm { realm_id: realm() },
         revision: revision(position),
         value,
     }
@@ -71,10 +71,10 @@ fn current() -> Vec<CurrentState> {
         ),
         entry(
             CurrentSelector::MlsGroup {
-                scope_ref: ScopeRef::Realm { realm_id: realm() },
+                scope_ref: ScopeRef::call(ScopeRef::Realm { realm_id: realm() }, call()).unwrap(),
             },
             6,
-            json!({"effective_scope":{"kind":"realm","realm_id":realm()},
+            json!({"effective_scope":{"kind":"call","parent_scope":{"kind":"realm","realm_id":realm()},"call_id":call()},
                 "genesis_event_ref":event_id(11),
                 "cipher_suite":"MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519",
                 "current_mls_commit_event_ref":event_id(12),"epoch":"3",
@@ -205,7 +205,7 @@ fn start_uses_exact_actor_grant_media_and_signed_ingress() {
             grant.as_str()
         );
         assert_eq!(
-            event.payload["recording_agent_id"],
+            event.payload["capture_producer"]["service_id"],
             "ak:did_core:web:media.example"
         );
         assert_eq!(event.payload["visible_notice"], true);
@@ -264,7 +264,7 @@ fn start_requires_active_focus_and_real_current_media_source() {
     let CurrentState::Value {
         source_stream_ref, ..
     } = &mut rows[2];
-    *source_stream_ref = arkret_sdk::CommitStreamRef::Realm {
+    *source_stream_ref = arkret_sdk::StreamRef::Realm {
         realm_id: RealmId::from_event_id(&event_id(99)),
     };
     assert!(
@@ -363,12 +363,13 @@ fn capture_requires_one_current_mls_source_in_the_exact_call_scope() {
         } = &mut wrong[3];
         match axis {
             0 => {
-                *source_stream_ref = arkret_sdk::CommitStreamRef::Realm {
+                *source_stream_ref = arkret_sdk::StreamRef::Realm {
                     realm_id: RealmId::from_event_id(&event_id(90)),
                 }
             }
             1 => {
-                value["effective_scope"]["realm_id"] = json!(RealmId::from_event_id(&event_id(90)))
+                value["effective_scope"]["parent_scope"]["realm_id"] =
+                    json!(RealmId::from_event_id(&event_id(90)))
             }
             2 => value["covered_key_access_revision"] = json!("1"),
             3 => {
@@ -449,7 +450,7 @@ fn recording_current_winner_and_revision_are_fenced_between_real_snapshot_reads(
 
 #[test]
 fn recording_rejects_mls_current_from_another_realm() {
-    let stream = arkret_sdk::CommitStreamRef::Realm {
+    let stream = arkret_sdk::StreamRef::Realm {
         realm_id: RealmId::from_event_id(&event_id(91)),
     };
     let mut rows = current();
@@ -600,7 +601,7 @@ fn queued_or_rejected_stop_never_reports_native_stopped() {
     let event = signed(operation);
     // The submitter verifies actual authority signatures. This structural
     // receipt only tests its local progress-to-visible-state binding.
-    let commit = arkret_wire::test_support::structural_realm_commit_at(
+    let commit = arkret_wire::test_support::structural_stream_commit_at(
         &event,
         realm(),
         11,

@@ -46,7 +46,7 @@ pub(crate) fn authority_rejection_reason(error: &anyhow::Error) -> Option<&str> 
 /// typed refusal above.
 pub(crate) fn ensure_authority_accepted(
     outcome: arkret_wire::AuthoritySubmitResponseBody,
-) -> anyhow::Result<arkret_wire::RealmCommit> {
+) -> anyhow::Result<arkret_wire::StreamCommit> {
     match outcome {
         arkret_wire::AuthoritySubmitResponseBody::Accepted { commit, .. } => Ok(commit),
         arkret_wire::AuthoritySubmitResponseBody::Rejected {

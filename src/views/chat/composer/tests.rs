@@ -96,29 +96,36 @@ fn prior_private_session(controller: arkret_sdk::AccountId) -> crate::sidecar::H
         controller_account_id: controller,
         addressed_agent_ids: vec!["ak:did_core:web:agents.example:previous".into()],
         addressed_agent_label: "Previous".into(),
-        home_realm_id: arkret_sdk::RealmId::from_event_id(&arkret_sdk::EventId::from_digest(
-            arkret_sdk::DigestSuite::Sha256,
-            [0x29; 32],
-        )),
+
         source_realm_id: "ak:realm:AUqzNZlfuL-7z087TbZhKOdYyKUNPAa2o_neyoFRh3o2".into(),
         source_strand_id: "ak:strand:AUvEs_-d1tc81yDszBZAVWapgIr3Gs6ofbmtZSLQNejL".into(),
         sidecar_id: arkret_sdk::SidecarId::new(
             "ak:sidecar:Abbk-ALq9nZszIh8qJC26XasNIx9TYjU5-BzXWyqwDVx",
         )
         .unwrap(),
-        access_readiness: arkret_sdk::AgentSidecarAccessReadiness::KeyMaterialPending,
-        pending_access_reconciliations: vec![],
-        mls_context: arkret_sdk::AgentSidecarMlsContext {
+        access_readiness: arkret_sdk::SidecarAccessReadiness::KeyMaterialPending,
+
+        mls_context: Some(arkret_sdk::SidecarMlsContext {
             participant_authority_digest: arkret_sdk::Hash::new(format!(
                 "sha256:{}",
                 "1".repeat(64)
             ))
             .unwrap(),
-            mls_group_id: None,
-            epoch: None,
-            genesis_event_ref: None,
+            mls_group_id: arkret_sdk::ScopeRef::Sidecar {
+                sidecar_id: arkret_sdk::SidecarId::new(
+                    "ak:sidecar:Abbk-ALq9nZszIh8qJC26XasNIx9TYjU5-BzXWyqwDVx",
+                )
+                .unwrap(),
+            }
+            .canonical_mls_group_id()
+            .unwrap(),
+            epoch: 0,
+            genesis_event_ref: arkret_sdk::EventId::from_digest(
+                arkret_sdk::DigestSuite::Sha256,
+                [55; 32],
+            ),
             current_controller_device_ready: false,
-        },
+        }),
         native_mls_ready: false,
         migrated_draft: "an old private draft".into(),
         opened_at: chrono::Utc::now(),
@@ -239,7 +246,7 @@ fn private_history_does_not_supply_a_draft_target_or_block_original_send() {
 #[test]
 fn installed_sidecar_requires_its_own_private_group_without_parent_scope_keys() {
     let current: arkret_wire::MlsGroupValue = serde_json::from_value(serde_json::json!({
-        "effective_scope": {"kind":"sidecar", "realm_id":"ak:realm:AeEFmfOZxsx5kLi2kpOJu8m7TFXZ_G8E4019rUp4wmT6", "sidecar_id":"ak:sidecar:Abbk-ALq9nZszIh8qJC26XasNIx9TYjU5-BzXWyqwDVx"},
+        "effective_scope": {"kind":"sidecar", "sidecar_id":"ak:sidecar:Abbk-ALq9nZszIh8qJC26XasNIx9TYjU5-BzXWyqwDVx"},
         "genesis_event_ref": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
         "current_mls_commit_event_ref": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
         "cipher_suite": "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519", "epoch": "4",
@@ -424,7 +431,6 @@ fn private_echoes_and_unconfirmed_rows_cannot_anchor_the_next_private_request() 
         let content = private.protocol_content.as_mut().unwrap();
         content.source = id(4);
         content.scope = arkret_sdk::ScopeRef::Sidecar {
-            realm_id: realm.clone(),
             sidecar_id: arkret_sdk::SidecarId::from_event_id(&id(5)),
         };
         let mut unknown = source.clone();

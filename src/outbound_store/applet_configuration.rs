@@ -192,8 +192,8 @@ impl InksonOutboundStore {
                 record.authority == candidate.authority
                     && record.applet_id == candidate.applet_id
                     && record.intent.service_id == candidate.intent.service_id
-                    && record.intent.effective_scope.realm_id()
-                        == candidate.intent.effective_scope.realm_id()
+                    && record.intent.effective_scope.authority_scope()
+                        == candidate.intent.effective_scope.authority_scope()
                     && record.pending()
             }) {
                 if original.intent.effective_scope != candidate.intent.effective_scope

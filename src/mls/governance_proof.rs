@@ -2,7 +2,7 @@
 //! `ak.mls.commit` Event carries, plus the verified leaf attribution that a
 //! group needs after every transition.
 //!
-//! There is no governance proof round-trip any more: the accepted `RealmCommit`
+//! There is no governance proof round-trip any more: the accepted `StreamCommit`
 //! on the scope's own stream is the ordering and governance authority, so the
 //! coordinates a producer must bind come straight from the scope's current MLS
 //! group state (`CurrentSelector::MlsGroup`) in the authority-signed Realm

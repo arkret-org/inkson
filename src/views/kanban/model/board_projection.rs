@@ -867,7 +867,7 @@ fn display_commit_ahead_of_current(
     let (Some(stream), Some(position)) = (
         marker
             .get("stream_ref")
-            .and_then(|v| serde_json::from_value::<arkret_wire::CommitStreamRef>(v.clone()).ok()),
+            .and_then(|v| serde_json::from_value::<arkret_wire::StreamRef>(v.clone()).ok()),
         marker
             .pointer("/revision/stream_position")
             .and_then(Value::as_u64),
@@ -1057,7 +1057,7 @@ pub(crate) fn project_board_with_current_inventory_for_actor(
 /// Readiness of the Station's current state for one Strand.
 ///
 /// The snapshot carries the whole Strand object under
-/// `CurrentSelector::Strand`, signed at an exact `RealmCommit` revision, so
+/// `CurrentSelector::Strand`, signed at an exact `StreamCommit` revision, so
 /// this is what an authoring surface consults before it writes: it must never
 /// author against a Strand it has not observed, and it never re-derives the
 /// value from Event order.
@@ -1142,7 +1142,7 @@ pub(crate) fn card_current_page(
 /// Install object content and its authority-signed revision for each card.
 ///
 /// The Realm snapshot's `CurrentSelector::Strand` result is the complete Strand
-/// object the governance Station selected, signed at an exact `RealmCommit`
+/// object the governance Station selected, signed at an exact `StreamCommit`
 /// revision. Placement, lifecycle and assignment stay on the projection rows
 /// this card was folded from; they are not re-derived here.
 pub(crate) fn install_current_card_sources(
@@ -1259,7 +1259,7 @@ pub(crate) fn install_current_card_sources(
                 let (stream, paired_revision, value) = sources.next()?;
                 if sources.next().is_some() || stream != source_stream || paired_revision != &revision { return None; }
                 let source: arkret_wire::CalendarScheduleSourceValue = serde_json::from_value(value.clone()).ok()?;
-                source.validate_for_current(stream.realm_id(), stream, &revision).ok()?;
+                source.validate_for_current(stream.realm_id()?, stream, &revision).ok()?;
                 source.source.map(|source| source.event_id.event_digest().to_string())
             });
             let mut complete = card_from_strand_projection_for_actor(&view, decrypt_ctx, actor);
@@ -1734,11 +1734,11 @@ mod tests {
         strand.state = Some(arkret_sdk::ObjectState::Archived);
         let entries = vec![arkret_wire::CurrentState::Value {
             selector: arkret_wire::CurrentSelector::Strand { strand_id: id },
-            source_stream_ref: arkret_wire::CommitStreamRef::Realm {
+            source_stream_ref: arkret_wire::StreamRef::Realm {
                 realm_id: arkret_sdk::RealmId::new(REALM).unwrap(),
             },
             revision: arkret_wire::CurrentRevision {
-                commit_id: arkret_wire::RealmCommitId::from_digest([9; 32]),
+                commit_id: arkret_wire::StreamCommitId::from_digest([9; 32]),
                 stream_position: 9,
             },
             value: serde_json::to_value(strand).unwrap(),
@@ -2111,7 +2111,7 @@ mod tests {
             arkret_sdk::DigestSuite::Sha256,
             [12; 32],
         ));
-        let stream = arkret_wire::CommitStreamRef::Realm {
+        let stream = arkret_wire::StreamRef::Realm {
             realm_id: sdk_realm_id(),
         };
         let row = local_op(
@@ -2121,7 +2121,7 @@ mod tests {
                 "kind": "ak.strand.move", "write_state": "effective",
                 "body": {"strand_id": strand, "board_space_id": BOARD, "target_space_id": LIST_A, "rank": "U"},
                 "card_display_commit": {"stream_ref": stream, "revision": {
-                    "stream_position": 7, "commit_id": arkret_sdk::RealmCommitId::from_digest([7;32])}}
+                    "stream_position": 7, "commit_id": arkret_sdk::StreamCommitId::from_digest([7;32])}}
             }),
         );
         let cell = |board: &str, position: u64| arkret_wire::CurrentState::Value {
@@ -2131,7 +2131,7 @@ mod tests {
             },
             source_stream_ref: stream.clone(),
             revision: arkret_wire::CurrentRevision {
-                commit_id: arkret_sdk::RealmCommitId::from_digest([position as u8; 32]),
+                commit_id: arkret_sdk::StreamCommitId::from_digest([position as u8; 32]),
                 stream_position: position,
             },
             value: Value::Null,

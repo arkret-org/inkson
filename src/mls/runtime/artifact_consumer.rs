@@ -55,9 +55,9 @@ pub(crate) async fn install_accepted_transition(
             .map_err(|error| error.to_string())?;
     }
     if state.read(|store| {
-        store.realm_projection_has_retired_minimal_metadata_marker(
-            transition.effective_scope.realm_id().as_str(),
-        )
+        transition.effective_scope.realm_id().is_some_and(|id| {
+            store.realm_projection_has_retired_minimal_metadata_marker(id.as_str())
+        })
     }) {
         return Err(
             "retired minimal-metadata Realm marker cannot install an MLS transition".to_owned(),
@@ -286,9 +286,9 @@ pub(crate) async fn install_accepted_welcome(
     let _welcome_install = welcome_install_lock().lock().await;
     state.read(|store| accepted_source.check_install(store, authority))?;
     if state.read(|store| {
-        store.realm_projection_has_retired_minimal_metadata_marker(
-            transition.effective_scope.realm_id().as_str(),
-        )
+        transition.effective_scope.realm_id().is_some_and(|id| {
+            store.realm_projection_has_retired_minimal_metadata_marker(id.as_str())
+        })
     }) {
         return Err("retired minimal-metadata Realm marker cannot install a Welcome".to_owned());
     }
@@ -517,7 +517,7 @@ pub(crate) fn has_pending_mls_welcome_for_endpoint(
         .iter()
         .any(|delivery| {
             let endpoint = garth::LocalMlsEndpoint::device(
-                delivery.realm_id.clone(),
+                delivery.effective_scope.clone(),
                 arkret_sdk::ActorId::account(authority.clone()),
                 device_id.clone(),
             );
@@ -558,7 +558,7 @@ pub(crate) async fn converge_accepted_mls_artifacts(
     let mut applied = 0;
     for delivery in deliveries {
         let endpoint = garth::LocalMlsEndpoint::device(
-            delivery.realm_id.clone(),
+            delivery.effective_scope.clone(),
             actor_id.clone(),
             device_id.clone(),
         );
@@ -649,7 +649,7 @@ pub(crate) async fn converge_accepted_mls_artifacts(
 const MAX_RECOVERY_MATERIAL_BYTES: usize = 8 * 1024 * 1024;
 
 type RecoverySnapshot = arkret_sdk::http_client::own_station_results::BoundOwnStationResponse<
-    arkret_sdk::RealmId,
+    arkret_sdk::StreamRef,
     arkret_wire::RealmStateSnapshot,
 >;
 type RecoveryAnchor = arkret_sdk::http_client::own_station_results::BoundOwnStationResponse<
@@ -742,7 +742,7 @@ pub(super) fn refreeze_recovery_base(
     actual: &garth::mls::checkpoint::MlsLocalCheckpointEnvelope,
     requested: &garth::mls::checkpoint::MlsLocalCheckpointEnvelope,
 ) -> Result<garth::mls::checkpoint::MlsLocalCheckpointEnvelope, String> {
-    if actual.realm_id != requested.realm_id
+    if actual.scope_key != requested.scope_key
         || actual.group_id != requested.group_id
         || actual.epoch != requested.epoch
         || actual.admission_epoch != requested.admission_epoch
@@ -777,12 +777,10 @@ async fn own_recovery_tail(
     scope: &arkret_sdk::ScopeRef,
     base_ref: &arkret_sdk::EventId,
 ) -> Result<OwnRecoveryTail, String> {
-    let realm = scope
-        .realm_id_opt()
-        .ok_or("MLS recovery scope has no Realm")?;
-    let stream = arkret_wire::CommitStreamRef::from_scope(scope, None).map_err(describe)?;
-    let snapshot = client.snapshot_head(realm).await.map_err(describe)?;
-    let mut replica = garth::own_station_results::OwnStationReplica::new(realm.clone());
+    let stream =
+        arkret_wire::StreamRef::from_scope(scope.authority_scope(), None).map_err(describe)?;
+    let snapshot = client.snapshot_head(&stream).await.map_err(describe)?;
+    let mut replica = garth::own_station_results::OwnStationReplica::for_stream(stream.clone());
     replica
         .install_bound_snapshot(&snapshot)
         .map_err(describe)?;
@@ -847,7 +845,6 @@ async fn own_recovery_tail(
     };
     let anchor = client
         .scan_commit_stream(&arkret_wire::StreamScanRequestBody {
-            realm_id: realm.clone(),
             stream_ref: stream.clone(),
             direction: arkret_wire::StreamScanDirection::Before(Some(
                 reference
@@ -898,7 +895,6 @@ async fn own_recovery_tail(
         let remaining = head.stream_position - after;
         let response = client
             .scan_commit_stream(&arkret_wire::StreamScanRequestBody {
-                realm_id: realm.clone(),
                 stream_ref: stream.clone(),
                 direction: arkret_wire::StreamScanDirection::After(Some(after)),
                 limit: remaining.min(200) as u16,
@@ -1191,13 +1187,12 @@ async fn accepted_welcome_original(
     client: arkret_sdk::http_client::own_station_results::OwnStationStateClient,
     delivery: &arkret_wire::MlsWelcomeDelivery,
 ) -> Result<Option<AcceptedWelcomeCommit>, String> {
-    let stream_ref = arkret_wire::CommitStreamRef::from_scope(&delivery.effective_scope, None)
-        .map_err(describe)?;
+    let stream_ref =
+        arkret_wire::StreamRef::from_scope(&delivery.effective_scope, None).map_err(describe)?;
     let mut after_position = None;
     loop {
         let response = client
             .scan_commit_stream(&arkret_wire::StreamScanRequestBody {
-                realm_id: delivery.realm_id.clone(),
                 stream_ref: stream_ref.clone(),
                 direction: arkret_wire::StreamScanDirection::After(after_position),
                 limit: WELCOME_COMMIT_SCAN_PAGE,
@@ -1224,7 +1219,6 @@ async fn accepted_welcome_original(
             };
             let exact = client
                 .scan_commit_stream(&arkret_wire::StreamScanRequestBody {
-                    realm_id: delivery.realm_id.clone(),
                     stream_ref: stream_ref.clone(),
                     direction: arkret_wire::StreamScanDirection::Before(Some(
                         reference
@@ -1268,7 +1262,7 @@ fn welcome_endpoint_identity(
     device_id: &arkret_sdk::DeviceId,
 ) -> Result<arkret_sdk::MlsEndpointIdentity, String> {
     match &delivery.recipient_endpoint {
-        arkret_wire::MlsWelcomeRecipientEndpoint::Device {
+        arkret_wire::EndpointId::Device {
             device_id: recipient,
         } => {
             if recipient != device_id
@@ -1283,7 +1277,7 @@ fn welcome_endpoint_identity(
         }
         // An Agent runtime Welcome is installed by that Agent's own runtime,
         // never by a human device acting on its behalf.
-        arkret_wire::MlsWelcomeRecipientEndpoint::AgentRuntime { .. } => {
+        arkret_wire::EndpointId::AgentRuntime { .. } => {
             Err("an Agent runtime Welcome is not installable by a human device endpoint".to_owned())
         }
     }
@@ -1402,11 +1396,10 @@ fn sealed_checkpoint(
     group: &arkret_sdk::ArkretMlsGroup,
     snapshot_secret: &str,
 ) -> Result<garth::mls::checkpoint::MlsLocalCheckpointEnvelope, String> {
-    let realm_id = transition
+    let scope_key = transition
         .effective_scope
-        .realm_id_opt()
-        .ok_or_else(|| "accepted MLS transition has no Realm scope".to_owned())?
-        .clone();
+        .effective_scope_key()
+        .map_err(describe)?;
     let post_state = group.export_state_record().map_err(describe)?;
     validate_installed_coordinate(
         &post_state.group_id,
@@ -1418,7 +1411,7 @@ fn sealed_checkpoint(
     getrandom::fill(&mut salt).map_err(describe)?;
     let encoded = serde_json::to_vec(&post_state).map_err(describe)?;
     Ok(garth::mls::checkpoint::encrypt_state(
-        realm_id.as_str(),
+        scope_key,
         post_state.group_id.as_str(),
         post_state.epoch,
         &encoded,
@@ -1493,15 +1486,13 @@ mod tests {
         )
     }
 
-    fn welcome_delivery(
-        recipient: arkret_wire::MlsWelcomeRecipientEndpoint,
-    ) -> arkret_wire::MlsWelcomeDelivery {
+    fn welcome_delivery(recipient: arkret_wire::EndpointId) -> arkret_wire::MlsWelcomeDelivery {
         arkret_wire::MlsWelcomeDelivery {
             welcome_id: arkret_wire::MlsWelcomeDeliveryId::new(
                 "ak:mls_welcome_delivery:01904100-0000-7000-8000-000000000009".to_owned(),
             )
             .unwrap(),
-            realm_id: realm_id(),
+
             effective_scope: arkret_sdk::ScopeRef::Realm {
                 realm_id: realm_id(),
             },
@@ -1534,14 +1525,13 @@ mod tests {
         let other =
             arkret_sdk::DeviceId::new("ak:device:01904100-0000-7000-8000-000000000002".to_owned())
                 .unwrap();
-        let delivery =
-            welcome_delivery(arkret_wire::MlsWelcomeRecipientEndpoint::Device { device_id: other });
+        let delivery = welcome_delivery(arkret_wire::EndpointId::Device { device_id: other });
         assert!(welcome_endpoint_identity(&delivery, &authority(), &device_id()).is_err());
     }
 
     #[test]
     fn an_agent_runtime_welcome_is_not_installable_by_a_human_device() {
-        let delivery = welcome_delivery(arkret_wire::MlsWelcomeRecipientEndpoint::AgentRuntime {
+        let delivery = welcome_delivery(arkret_wire::EndpointId::AgentRuntime {
             verification_method: arkret_sdk::DidUrl::new("did:web:agent.example#key-1").unwrap(),
         });
         assert!(welcome_endpoint_identity(&delivery, &authority(), &device_id()).is_err());
@@ -1549,7 +1539,7 @@ mod tests {
 
     #[test]
     fn a_welcome_with_the_right_principal_but_wrong_station_is_rejected() {
-        let mut delivery = welcome_delivery(arkret_wire::MlsWelcomeRecipientEndpoint::Device {
+        let mut delivery = welcome_delivery(arkret_wire::EndpointId::Device {
             device_id: device_id(),
         });
         delivery.recipient_actor_id = arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
@@ -1561,7 +1551,7 @@ mod tests {
 
     #[test]
     fn this_devices_own_welcome_resolves_to_its_human_device_endpoint() {
-        let delivery = welcome_delivery(arkret_wire::MlsWelcomeRecipientEndpoint::Device {
+        let delivery = welcome_delivery(arkret_wire::EndpointId::Device {
             device_id: device_id(),
         });
         assert_eq!(
@@ -1580,7 +1570,7 @@ mod tests {
             signature_algorithm: Some(arkret_sdk::NonEmptyString::new("Ed25519").unwrap()),
             signature: arkret_sdk::Base64UrlString::new("A".repeat(86)).unwrap(),
         };
-        let delivery = welcome_delivery(arkret_wire::MlsWelcomeRecipientEndpoint::Device {
+        let delivery = welcome_delivery(arkret_wire::EndpointId::Device {
             device_id: device_id(),
         });
         arkret_sdk::KeyPackagesConsumeRequestBody {
@@ -1603,7 +1593,9 @@ mod tests {
                     device_verification_method: method.clone(),
                 },
                 recipient_id: authority().station_id,
-                realm_id: realm_id(),
+                effective_scope: arkret_sdk::ScopeRef::Realm {
+                    realm_id: realm_id(),
+                },
                 mls_group_id: garth::mls::mls_group_id_for_realm(&realm_id()).unwrap(),
                 mls_epoch: 1,
                 welcome_ref: delivery.welcome_id.clone(),
@@ -1841,7 +1833,6 @@ mod tests {
         let create = arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [51; 32]);
         let sidecar = arkret_sdk::SidecarId::from_event_id(&create);
         let scope = arkret_sdk::ScopeRef::Sidecar {
-            realm_id: realm_id(),
             sidecar_id: sidecar.clone(),
         };
         let identity =
@@ -1853,14 +1844,19 @@ mod tests {
             .unwrap();
         let base = arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [52; 32]);
         let binding = arkret_sdk::MlsGovernanceBindingPayload::sidecar(
-            realm_id(),
             sidecar.clone(),
             Some(base.clone()),
             0,
             1,
             0,
-            arkret_sdk::sidecar_participant_authority_digest(&sidecar, &realm_id(), &account, &[])
-                .unwrap(),
+            arkret_sdk::sidecar_participant_authority_digest(
+                &sidecar,
+                &realm_id(),
+                &account,
+                &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [81; 32]),
+                &[],
+            )
+            .unwrap(),
         )
         .unwrap();
         let before = group.export_state_record().unwrap();
@@ -2007,18 +2003,18 @@ mod tests {
         serde_json::to_value(payload).unwrap()
     }
 
-    fn recovery_seal_commit(mut commit: arkret_sdk::RealmCommit) -> arkret_sdk::RealmCommit {
+    fn recovery_seal_commit(mut commit: arkret_sdk::StreamCommit) -> arkret_sdk::StreamCommit {
         let mut body = serde_json::to_value(&commit).unwrap();
         body.as_object_mut().unwrap().remove("commit_id");
         body.as_object_mut().unwrap().remove("signature");
         commit.commit_id =
-            arkret_sdk::RealmCommitId::from_digest(arkret_sdk::canonical::sha256_bytes(
+            arkret_sdk::StreamCommitId::from_digest(arkret_sdk::canonical::sha256_bytes(
                 arkret_sdk::canonical::canonical_json_bytes(&body).unwrap(),
             ));
         let commit =
             crate::test_support::committed_event::FixtureStation::did_web().seal_commit(commit);
         commit.verify_commit_id_matches_content().unwrap();
-        let wire: arkret_sdk::RealmCommit =
+        let wire: arkret_sdk::StreamCommit =
             serde_json::from_value(serde_json::to_value(&commit).unwrap()).unwrap();
         assert_eq!(
             wire, commit,
@@ -2033,7 +2029,7 @@ mod tests {
     /// permissions; the real historical query and Event Ed verifier remain active.
     fn recovery_original_source(
         event: &arkret_sdk::Event,
-        template: &arkret_sdk::RealmCommit,
+        template: &arkret_sdk::StreamCommit,
     ) -> (arkret_sdk::ResolvedSignerKey, chrono::DateTime<chrono::Utc>) {
         let create = arkret_sdk::EventId::from_digest(
             arkret_sdk::DigestSuite::Sha256,
@@ -2044,15 +2040,15 @@ mod tests {
             arkret_sdk::canonical::sha256_bytes(b"artifact recovery original Device authorization"),
         );
         let mut genesis = template.clone();
-        genesis.realm_id = arkret_sdk::RealmId::from_event_id(&create);
-        genesis.stream_ref = arkret_sdk::CommitStreamRef::Realm {
-            realm_id: genesis.realm_id.clone(),
+
+        genesis.stream_ref = arkret_sdk::StreamRef::Realm {
+            realm_id: arkret_sdk::RealmId::from_event_id(&create),
         };
         genesis.event_ref = create.clone();
         genesis.stream_position = 0;
         genesis.previous_commit_ref = None;
         genesis.producer_signer_fact_digest = None;
-        genesis.authority_ref = arkret_sdk::RealmCommitAuthorityRef::GenesisOrChangeEvent(create);
+        genesis.authority_ref = arkret_sdk::StreamCommitAuthorityRef::GenesisOrChangeEvent(create);
         genesis.committed_at = crate::test_support::committed_event::fixture_time(50);
         let genesis = recovery_seal_commit(genesis);
         let mut source = genesis.clone();
@@ -2187,7 +2183,7 @@ mod tests {
             purpose: arkret_wire::RealmSnapshotPurpose::FullRecovery,
             history_basis: None,
             snapshot_id: arkret_sdk::RealmSnapshotId::from_digest([0; 32]),
-            realm_id: recovery_realm_id(),
+            realm_id: Some(recovery_realm_id()),
             governance_generation: 0,
             retention_and_history_floor: arkret_wire::RetentionAndHistoryFloor {
                 history_access: arkret_wire::HistoryAccess::SinceJoin,
@@ -2322,7 +2318,7 @@ mod tests {
                     serde_json::to_value(arkret_sdk::SignerKeyQueryResponseBody {
                         recipient_actor_id: None,
                         request_id: request.request_id,
-                        realm_id: request.realm_id,
+                        stream_ref: request.stream_ref,
                         recipient_account_id: request.recipient_account_id,
                         resolutions: vec![arkret_sdk::SignerKeyResolution::HistoricalResolved {
                             selector: request.queries[0].clone(),
@@ -2425,10 +2421,9 @@ mod tests {
             json!({"__key":true}),
         ];
         let (client, source, server) = recovery_http(bodies, &item);
-        let mut delivery = welcome_delivery(arkret_wire::MlsWelcomeRecipientEndpoint::Device {
+        let mut delivery = welcome_delivery(arkret_wire::EndpointId::Device {
             device_id: device_id(),
         });
-        delivery.realm_id = item.event.realm_id.clone();
         delivery.effective_scope = item.event.scope_ref.clone();
         delivery.commit_event_ref = item.event.event_id.clone();
         let accepted = accepted_welcome_original(client, &delivery)
@@ -2458,7 +2453,7 @@ mod tests {
             realm_id: recovery_realm_id(),
         };
         let mut staged_checkpoint = checkpoint();
-        staged_checkpoint.realm_id = scope.realm_id().to_string();
+        staged_checkpoint.scope_key = scope.require_realm_id().unwrap().to_string();
         let error = record_joined_welcome_guarded(
             &state,
             &scope,
@@ -2524,7 +2519,7 @@ mod tests {
             match field {
                 0 => changed.epoch += 1,
                 1 => changed.group_state_event_id = None,
-                2 => changed.realm_id.push('x'),
+                2 => changed.scope_key.push('x'),
                 3 => changed.group_id.push('x'),
                 _ => changed.admission_epoch += 1,
             }

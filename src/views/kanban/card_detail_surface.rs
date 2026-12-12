@@ -515,9 +515,9 @@ pub(super) fn card_detail(
                         .ok()
                         .and_then(|realm_id| {
                             store
-                                .verified_commit_stream_cursor(
-                                    &arkret_sdk::CommitStreamRef::Realm { realm_id },
-                                )
+                                .verified_commit_stream_cursor(&arkret_sdk::StreamRef::Realm {
+                                    realm_id,
+                                })
                                 .ok()
                                 .flatten()
                         }),
@@ -3357,7 +3357,7 @@ mod production_retention_tests {
             let mut card = super::super::tests::test_card(&id, "U");
             card.primary_strand_id = id;
             card.authoring_basis = Some(arkret_wire::CurrentRevision {
-                commit_id: arkret_wire::RealmCommitId::from_digest([byte; 32]),
+                commit_id: arkret_wire::StreamCommitId::from_digest([byte; 32]),
                 stream_position: 1,
             });
             card

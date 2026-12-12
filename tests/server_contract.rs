@@ -255,7 +255,7 @@ fn inkson_accepts_server_contract_payloads() {
                 "issued_at": "2026-04-28T12:00:00.000Z"
             },
             "revision": {
-                "commit_id": arkret_wire::RealmCommitId::from_digest([0x52; 32]),
+                "commit_id": arkret_wire::StreamCommitId::from_digest([0x52; 32]),
                 "stream_position": 2
             }
         }],

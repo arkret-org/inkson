@@ -72,7 +72,8 @@ fn build_recovery_vault_backup_body_signed(
         "recovery_vault",
         &SecretStorageContentIndex {
             item_kind: SecretStorageItemKind::PrivateAccountState,
-            secret_id: "inkson_recovery_vault_payload".to_owned(),
+            capture_segment: None,
+            secret_id: Some("inkson_recovery_vault_payload".to_owned()),
             root_ref: None,
             root_context: None,
         },
@@ -168,7 +169,7 @@ fn successor_binds_the_current_device_without_breaking_the_series() {
     let predecessor =
         build_recovery_vault_backup_body(BACKUP_ID, ACTOR, DEVICE, &root, b"first").unwrap();
     let source_commit_ref = arkret_sdk::KeyBackupSourceCommitRef {
-        realm_commit_id: arkret_sdk::RealmCommitId::from_digest([7; 32]),
+        stream_commit_id: arkret_sdk::StreamCommitId::from_digest([7; 32]),
         device_generation_ref: 2,
     };
     let successor = build_passphrase_kdf_backup_successor_body(
@@ -179,7 +180,8 @@ fn successor_binds_the_current_device_without_breaking_the_series() {
         b"second",
         &SecretStorageContentIndex {
             item_kind: SecretStorageItemKind::PrivateAccountState,
-            secret_id: "inkson_recovery_vault_payload".to_owned(),
+            capture_segment: None,
+            secret_id: Some("inkson_recovery_vault_payload".to_owned()),
             root_ref: None,
             root_context: None,
         },
@@ -477,7 +479,8 @@ fn recovery_public_key_backup_round_trips_and_validates() {
         "recovery_vault",
         &SecretStorageContentIndex {
             item_kind: SecretStorageItemKind::MlsAccountSecret,
-            secret_id: "inkson_mls_account_secret".to_owned(),
+            capture_segment: None,
+            secret_id: Some("inkson_mls_account_secret".to_owned()),
             root_ref: None,
             root_context: None,
         },

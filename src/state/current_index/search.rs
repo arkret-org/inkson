@@ -74,7 +74,7 @@ struct SearchRecord {
     revision: Option<CommittedEventFullView>,
     redacted: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    redaction_stream: Option<arkret_sdk::CommitStreamRef>,
+    redaction_stream: Option<arkret_sdk::StreamRef>,
 }
 
 // Keep the existing boolean disclosure bytes and physical key. Event cropping
@@ -84,7 +84,7 @@ struct SearchRecord {
 enum SearchDisclosure {
     Withheld(bool),
     Redacted {
-        source_stream_ref: arkret_sdk::CommitStreamRef,
+        source_stream_ref: arkret_sdk::StreamRef,
     },
 }
 
@@ -121,7 +121,7 @@ impl MemberReadGrantCut {
         recheck_at: &mut Option<chrono::DateTime<chrono::Utc>>,
     ) -> anyhow::Result<arkret_policy::grant_evaluation::SensitiveReadFields> {
         use arkret_wire::{ResourceSelectorKind, WireResourceSelector};
-        let realm = &full.event.realm_id;
+        let realm = &full.event.require_realm_id()?;
         let mut message = WireResourceSelector::realm(realm.clone());
         message.kind = ResourceSelectorKind::Message;
         message.message_id = target(full)?;
@@ -225,9 +225,8 @@ fn target(full: &CommittedEventFullView) -> anyhow::Result<Option<MessageId>> {
     full.validate_shape()?;
     anyhow::ensure!(
         full.commit.event_ref == event.event_id
-            && full.commit.realm_id == event.realm_id
-            && full.commit.stream_ref
-                == arkret_sdk::CommitStreamRef::from_scope(&event.scope_ref, None)?,
+            && full.event.stream_ref().as_ref().ok() == Some(&full.commit.stream_ref)
+            && full.commit.stream_ref == arkret_sdk::StreamRef::from_scope(&event.scope_ref, None)?,
         "search original and covering Commit disagree"
     );
     Ok(Some(message))
@@ -348,7 +347,7 @@ impl CurrentIndex {
             );
             if let Some(create) = &record.create {
                 anyhow::ensure!(
-                    create.event.realm_id == full.event.realm_id
+                    create.event.scope_ref == full.event.scope_ref
                         && create.event.scope_ref == full.event.scope_ref
                         && create.commit.stream_ref == full.commit.stream_ref,
                     "search control crosses the target security scope"
@@ -356,7 +355,7 @@ impl CurrentIndex {
             }
             if let Some(revision) = &record.revision {
                 anyhow::ensure!(
-                    revision.event.realm_id == full.event.realm_id
+                    revision.event.scope_ref == full.event.scope_ref
                         && revision.event.scope_ref == full.event.scope_ref,
                     "search original crosses a retained revision scope"
                 );
@@ -616,7 +615,7 @@ impl CurrentIndex {
         let mut cuts = BTreeMap::new();
         let mut sensitive = BTreeMap::new();
         for full in &rows {
-            let realm = &full.event.realm_id;
+            let realm = &full.event.require_realm_id()?;
             if !cuts.contains_key(realm) {
                 cuts.insert(
                     realm.clone(),
@@ -701,7 +700,7 @@ impl CurrentIndex {
             ..
         }) = self
             .ready_selector(
-                carrier.event.realm_id.as_str(),
+                carrier.event.scope_ref.effective_scope_key()?,
                 &CurrentSelector::MessageRevision {
                     message_id: message.clone(),
                 },
@@ -736,7 +735,7 @@ impl CurrentIndex {
                 return Ok(false);
             }};
         }
-        let realm = &full.event.realm_id;
+        let realm = &full.event.require_realm_id()?;
         if full
             .event
             .verify_producer_proof_self_consistency(realm.digest_suite_code().digest_suite())
@@ -856,11 +855,14 @@ impl CurrentIndex {
         };
         let payload: arkret_sdk::MessageCreatePayload =
             serde_json::from_value(serde_json::to_value(&create.event.payload)?)?;
-        if payload.track_name != "discussion" {
+        let Some(strand_id) = payload.strand_id.as_ref() else {
+            reject_search_candidate!(15);
+        };
+        if payload.track_name.as_deref() != Some("discussion") {
             reject_search_candidate!(15);
         }
         let Some(strand) = self
-            .read_strand_at_generation(realm, &payload.strand_id, generation)
+            .read_strand_at_generation(realm, strand_id, generation)
             .await?
         else {
             reject_search_candidate!(16);
@@ -916,10 +918,9 @@ impl CurrentIndex {
                 active.push(policy)
             }
         }
-        let resource =
-            arkret_sdk::WireResourceSelector::strand(realm.clone(), payload.strand_id.clone());
+        let resource = arkret_sdk::WireResourceSelector::strand(realm.clone(), strand_id.clone());
         let facts = arkret_policy::grant_evaluation::OperationFacts {
-            strand_id: Some(payload.strand_id.to_string()),
+            strand_id: Some(strand_id.to_string()),
             track: Some("discussion".into()),
             object_kind: Some("strand".into()),
             ..Default::default()
@@ -985,7 +986,10 @@ pub(crate) mod tests {
                 Some(&frame),
                 None,
                 &Default::default(),
-                &BTreeMap::from([(fixture.snapshot.realm_id.to_string(), &fixture.snapshot)]),
+                &BTreeMap::from([(
+                    fixture.snapshot.realm_id.as_ref().unwrap().to_string(),
+                    &fixture.snapshot,
+                )]),
                 &|| Ok(()),
                 None,
                 None,
@@ -1007,10 +1011,11 @@ pub(crate) mod tests {
             .finish();
         let read = || index.read_search_page(&fixture.actor, None, realm_fixture::at(20));
         assert_eq!(read().await.unwrap().rows, vec![fixture.message.clone()]);
-        let frame: AccountSubscribeFrame = serde_json::from_str(
-            &realm_fixture::account_scope_removal_frame(&fixture.snapshot.realm_id),
-        )
-        .unwrap();
+        let frame: AccountSubscribeFrame =
+            serde_json::from_str(&realm_fixture::account_scope_removal_frame(
+                fixture.snapshot.realm_id.as_ref().unwrap(),
+            ))
+            .unwrap();
         let resets =
             super::super::super::demand_sync::initial_account_scope_resets(&frame).unwrap();
         for abandon in [true, false] {
@@ -1048,7 +1053,7 @@ pub(crate) mod tests {
                 .is_empty()
         );
         let rejoin: AccountSubscribeFrame = serde_json::from_str(
-            &realm_fixture::account_scope_rejoin_frame(&fixture.snapshot.realm_id),
+            &realm_fixture::account_scope_rejoin_frame(fixture.snapshot.realm_id.as_ref().unwrap()),
         )
         .unwrap();
         reopened.stage_frame(2, &rejoin).await.unwrap().finish();
@@ -1126,7 +1131,10 @@ pub(crate) mod tests {
                         Some(&frame),
                         None,
                         &Default::default(),
-                        &BTreeMap::from([(snapshot.realm_id.to_string(), &snapshot)]),
+                        &BTreeMap::from([(
+                            snapshot.realm_id.as_ref().unwrap().to_string(),
+                            &snapshot,
+                        )]),
                         &|| Ok(()),
                         None,
                         None,
@@ -1208,7 +1216,10 @@ pub(crate) mod tests {
                         Some(&frame),
                         None,
                         &Default::default(),
-                        &BTreeMap::from([(snapshot.realm_id.to_string(), &snapshot)]),
+                        &BTreeMap::from([(
+                            snapshot.realm_id.as_ref().unwrap().to_string(),
+                            &snapshot,
+                        )]),
                         &|| Ok(()),
                         None,
                         None,
@@ -1346,7 +1357,7 @@ pub(crate) mod tests {
                         None,
                         &Default::default(),
                         &BTreeMap::from([(
-                            fixture.snapshot.realm_id.to_string(),
+                            fixture.snapshot.realm_id.as_ref().unwrap().to_string(),
                             &fixture.snapshot,
                         )]),
                         &|| Ok(()),
@@ -1538,7 +1549,7 @@ pub(crate) mod tests {
                 }
                 _ => {
                     let head = &fixture.snapshot.visible_stream_heads[0];
-                    *source_stream_ref = arkret_wire::CommitStreamRef::Realm {
+                    *source_stream_ref = arkret_wire::StreamRef::Realm {
                         realm_id: arkret_wire::RealmId::from_event_id(
                             &fixture.message.event.event_id,
                         ),
@@ -1559,7 +1570,7 @@ pub(crate) mod tests {
                         None,
                         &Default::default(),
                         &BTreeMap::from([(
-                            fixture.snapshot.realm_id.to_string(),
+                            fixture.snapshot.realm_id.as_ref().unwrap().to_string(),
                             &fixture.snapshot
                         )]),
                         &|| Ok(()),
@@ -1598,7 +1609,7 @@ pub(crate) mod tests {
             }
             let frame: arkret_sdk::sync::AccountSubscribeFrame =
                 serde_json::from_str(&fixture.frame(true)).unwrap();
-            let realm = fixture.snapshot.realm_id.to_string();
+            let realm = fixture.snapshot.realm_id.as_ref().unwrap().to_string();
             let staged = index
                 .stage_current_install(
                     || Ok(0),
@@ -1718,7 +1729,10 @@ pub(crate) mod tests {
                     Some(&frame),
                     None,
                     &Default::default(),
-                    &BTreeMap::from([(fixture.snapshot.realm_id.to_string(), &fixture.snapshot)]),
+                    &BTreeMap::from([(
+                        fixture.snapshot.realm_id.as_ref().unwrap().to_string(),
+                        &fixture.snapshot,
+                    )]),
                     &|| Ok(()),
                     None,
                     None,
@@ -1908,7 +1922,7 @@ pub(crate) mod tests {
         for row in &mut snapshot.current_state_entries {
             *row = index
                 .ready_selector(
-                    snapshot.realm_id.as_str(),
+                    snapshot.realm_id.as_ref().unwrap().as_str(),
                     selector_of(row),
                     store.current_generation(),
                 )
@@ -1919,7 +1933,10 @@ pub(crate) mod tests {
         // Replaying a Full changes disclosure, not the already observed head.
         // Keep the latest accepted cut even when exercising an omitted crop.
         snapshot.visible_stream_heads = index
-            .progress_at(snapshot.realm_id.as_str(), store.current_generation())
+            .progress_at(
+                snapshot.realm_id.as_ref().unwrap().as_str(),
+                store.current_generation(),
+            )
             .await
             .unwrap()
             .signed_snapshot
@@ -1959,7 +1976,7 @@ pub(crate) mod tests {
         let policy: arkret_models_collaboration::governance::operation_wire::Policy =
             serde_json::from_value(json!({
                 "id":"ak:policy:0198ff00-0000-7000-8000-000000000001",
-                "schema":"ak.schema.policy.v1", "realm_id":original.event.realm_id,
+                "schema":"ak.schema.policy.v1", "realm_id":original.event.require_realm_id().unwrap(),
                 "policy_kind":kind,"default_effect":"allow",
                 "rules":[{"rule_id":"read","kind":"action","effect":"deny","actions":["ak.strand.read"]}],
                 "created_by":original.event.actor_id,
@@ -1977,7 +1994,7 @@ pub(crate) mod tests {
     ) {
         let (_directory, _unused, mut snapshot, originals, actor) = setup().await;
         let original = &originals[0];
-        let arkret_wire::RealmCommitAuthorityRef::GenesisOrChangeEvent(root_event) =
+        let arkret_wire::StreamCommitAuthorityRef::GenesisOrChangeEvent(root_event) =
             &original.commit.authority_ref
         else {
             panic!("fixture must have a genesis authority")
@@ -2026,7 +2043,7 @@ pub(crate) mod tests {
         for entry in &mut snapshot.current_state_entries {
             *entry = index
                 .ready_selector(
-                    snapshot.realm_id.as_str(),
+                    snapshot.realm_id.as_ref().unwrap().as_str(),
                     selector_of(entry),
                     store.current_generation(),
                 )
@@ -2058,7 +2075,7 @@ pub(crate) mod tests {
         let mut entries = vec![("ak.message.create".into(), json!(original.event.payload))];
         entries.extend(policies.iter().map(|policy| {
             policy.validate().unwrap();
-            assert_eq!(policy.realm_id.as_ref(), Some(&snapshot.realm_id));
+            assert_eq!(policy.realm_id.as_ref(), snapshot.realm_id.as_ref());
             (
                 "ak.policy.set".into(),
                 json!({"policy_id":policy.id,"value":policy}),
@@ -2083,7 +2100,10 @@ pub(crate) mod tests {
         let previous = &later[later.len() - 2];
         assert_eq!(
             index
-                .progress_at(snapshot.realm_id.as_str(), store.current_generation())
+                .progress_at(
+                    snapshot.realm_id.as_ref().unwrap().as_str(),
+                    store.current_generation()
+                )
                 .await
                 .unwrap()
                 .signed_snapshot
@@ -2095,7 +2115,7 @@ pub(crate) mod tests {
         for row in &mut snapshot.current_state_entries {
             *row = index
                 .ready_selector(
-                    snapshot.realm_id.as_str(),
+                    snapshot.realm_id.as_ref().unwrap().as_str(),
                     selector_of(row),
                     store.current_generation(),
                 )
@@ -2187,7 +2207,7 @@ pub(crate) mod tests {
             if !matches!(selector_of(row), CurrentSelector::ObjectRedaction { .. }) {
                 *row = index
                     .ready_selector(
-                        snapshot.realm_id.as_str(),
+                        snapshot.realm_id.as_ref().unwrap().as_str(),
                         selector_of(row),
                         store.current_generation(),
                     )
@@ -2249,7 +2269,7 @@ pub(crate) mod tests {
             } else {
                 *current = index
                     .ready_selector(
-                        snapshot.realm_id.as_str(),
+                        snapshot.realm_id.as_ref().unwrap().as_str(),
                         selector_of(current),
                         store.current_generation(),
                     )
@@ -2303,7 +2323,7 @@ pub(crate) mod tests {
             purpose: arkret_wire::RealmSnapshotPurpose::FullRecovery,
             history_basis: None,
             snapshot_id: arkret_sdk::RealmSnapshotId::from_digest([0; 32]),
-            realm_id: bundle.realm_id.clone(),
+            realm_id: Some(bundle.realm_id.clone()),
             governance_generation: 0,
             visible_stream_heads: vec![arkret_sdk::CommitStreamHead {
                 stream_ref: create.commit.stream_ref.clone(),
@@ -2362,7 +2382,7 @@ pub(crate) mod tests {
         rows: Vec<arkret_sdk::CommittedEventView>,
         generation: u64,
     ) -> CurrentStage {
-        let realm = snapshot.realm_id.to_string();
+        let realm = snapshot.realm_id.as_ref().unwrap().to_string();
         let frame = serde_json::from_value(json!({"kind":"delta", "cursor":"ak:cursor:YQ", "realms":{&realm:{"current":{"realm_id":snapshot.realm_id,"governance_generation":"0","stream_heads":snapshot.visible_stream_heads,"entries":snapshot.current_state_entries},"committed_events":rows}}})).unwrap();
         index
             .stage_current_install(
@@ -2510,11 +2530,11 @@ pub(crate) mod tests {
                 }
                 let CurrentState::Value { revision, .. } = row;
                 revision.stream_position += 1;
-                revision.commit_id = arkret_sdk::RealmCommitId::from_digest([83; 32]);
+                revision.commit_id = arkret_sdk::StreamCommitId::from_digest([83; 32]);
             }
             snapshot.visible_stream_heads[0].stream_position += 1;
             snapshot.visible_stream_heads[0].commit_id =
-                arkret_sdk::RealmCommitId::from_digest([83; 32]);
+                arkret_sdk::StreamCommitId::from_digest([83; 32]);
             FixtureStation::did_web().sign_snapshot(&mut snapshot);
             let rows = if scenario == "withheld" {
                 vec![serde_json::from_value(json!({"commit":originals[0].commit,"event_disclosure":{"status":"withheld"}})).unwrap()]

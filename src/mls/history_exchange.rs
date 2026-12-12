@@ -68,7 +68,7 @@ async fn current_endpoint(
         .actor_id
         .as_account_id()
         .ok_or_else(|| anyhow::anyhow!("history Device requires complete Account"))?;
-    let arkret_sdk::MlsWelcomeRecipientEndpoint::Device { device_id } = &endpoint.endpoint else {
+    let arkret_sdk::EndpointId::Device { device_id } = &endpoint.endpoint else {
         anyhow::bail!("history Device native source unavailable");
     };
     let outcome =
@@ -121,7 +121,7 @@ pub(super) async fn publish(
     );
     let authored = arkret_sdk::AuthoredEvent::from_verified_with_digest_suite(
         event.clone(),
-        event.realm_id.digest_suite_code().digest_suite(),
+        event.event_id.digest_suite_code().digest_suite(),
     )?;
     crate::event_submit::EventSubmitter::new(source.http_client()?)
         .with_state_store(state.clone())
@@ -142,7 +142,7 @@ pub(crate) async fn reconcile(
 ) -> anyhow::Result<()> {
     let active = require_reader(source, state)?;
     let actor = ActorId::account(active.authority.clone());
-    let endpoint = arkret_sdk::MlsWelcomeRecipientEndpoint::Device {
+    let endpoint = arkret_sdk::EndpointId::Device {
         device_id: active.device_id.clone(),
     };
     let secure = crate::secure_key_store::default_secure_key_store("inkson");
@@ -159,7 +159,7 @@ pub(crate) async fn reconcile(
         )
     });
     anyhow::ensure!(
-        snapshot.value()?.realm_id == *realm,
+        snapshot.value()?.realm_id.as_ref() == Some(realm),
         "history current Realm differs"
     );
     let input = idle::Input::capture(source, state, snapshot, &originals)?;
@@ -333,7 +333,7 @@ pub(crate) async fn reconcile(
     controls.sort_by_key(|control| control.commit.stream_position);
     for control in controls.iter().filter(|control| {
         control.commit.stream_ref
-            == arkret_sdk::CommitStreamRef::Realm {
+            == arkret_sdk::StreamRef::Realm {
                 realm_id: realm.clone(),
             }
     }) {
@@ -386,7 +386,7 @@ pub(crate) async fn reconcile(
                 }
                 if matches!(
                     request.recipient.endpoint,
-                    arkret_sdk::MlsWelcomeRecipientEndpoint::Device { .. }
+                    arkret_sdk::EndpointId::Device { .. }
                 ) {
                     current_endpoint(source, &request.recipient).await?;
                 }

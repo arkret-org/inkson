@@ -61,12 +61,8 @@ pub(super) async fn fetch_owned_agent_rows(
         else {
             continue;
         };
-        // Deactivated agents (lifecycle terminal) and never-keyed agents whose
-        // bootstrap window lapsed (runtime_state pairing_expired) can never join
-        // a Realm. Pending agents stay because Realm membership/grants are
-        // independent from key pairing (key-management.md §3.6.1), although the
-        // agent cannot act until it has an authorized runtime key.
-        if row.status == "deactivated" || row.runtime_state == "pairing_expired" {
+        // Runtime authorization and Realm membership are independent.
+        if row.status == "deactivated" {
             continue;
         }
         match crate::identity::agent_participation::view(http, &row.agent_id, session).await {

@@ -72,7 +72,7 @@ impl LocalStateStore {
 
     /// Fold one authority submission outcome into the tracked Move.
     ///
-    /// The governance Station's `RealmCommit` (or its typed rejection) is the
+    /// The governance Station's `StreamCommit` (or its typed rejection) is the
     /// only state source: there is no per-Event "state" field on a sync
     /// projection to read, and a Move that has not been committed stays
     /// pending. `PendingMlsBinding` is preserved because it is a local

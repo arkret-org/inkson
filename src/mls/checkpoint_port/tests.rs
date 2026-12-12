@@ -25,7 +25,7 @@ fn fixture() -> (LocalStateStore, arkret_sdk::ScopeRef, Checkpoint) {
 
 fn checkpoint(scope: &arkret_sdk::ScopeRef, epoch: u64) -> Checkpoint {
     garth::mls::checkpoint::encrypt_state(
-        scope.realm_id().as_str(),
+        scope.effective_scope_key().unwrap(),
         scope.canonical_mls_group_id().unwrap().as_str(),
         epoch,
         &[epoch as u8],

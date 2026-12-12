@@ -215,7 +215,7 @@ fn realm_remark_pinned_builder_preserves_private_fields() {
         tags: vec!["work".to_owned()],
         pinned: false,
         verified_title_at_save: Some("Engineering".to_owned()),
-        verified_owning_organization_ids_at_save: vec![
+        verified_owning_organization_at_save_ids: vec![
             crate::mls_api_helpers::principal_core_id("did:web:acme.example").unwrap(),
         ],
         saved_at: "2026-06-01T00:00:00.000Z".parse().unwrap(),
@@ -235,8 +235,8 @@ fn realm_remark_pinned_builder_preserves_private_fields() {
     assert_eq!(next.tags, existing.tags);
     assert_eq!(next.verified_title_at_save, existing.verified_title_at_save);
     assert_eq!(
-        next.verified_owning_organization_ids_at_save,
-        existing.verified_owning_organization_ids_at_save
+        next.verified_owning_organization_at_save_ids,
+        existing.verified_owning_organization_at_save_ids
     );
     assert_eq!(next.saved_at, existing.saved_at);
     assert_eq!(
@@ -750,7 +750,7 @@ fn client_ui_patches_preserve_unrelated_fields() {
         "theme": "light",
         "language": "en",
         "avatar_blob_ref": "ak:blob:sha256:old",
-        "recent_realms": ["ak:realm:one"],
+        "recent_realm_ids": ["ak:realm:one"],
         "sidebar_collapsed": true,
         "per_realm_view": {"ak:realm:one": "kanban"},
         "future_field": {"owned_by": "another-client"}
@@ -761,7 +761,7 @@ fn client_ui_patches_preserve_unrelated_fields() {
     assert_eq!(body["theme"], "night");
     assert_eq!(body["language"], "en");
     assert_eq!(body["avatar_blob_ref"], "ak:blob:sha256:old");
-    assert_eq!(body["recent_realms"], json!(["ak:realm:one"]));
+    assert_eq!(body["recent_realm_ids"], json!(["ak:realm:one"]));
     assert_eq!(body["sidebar_collapsed"], true);
     assert_eq!(body["per_realm_view"]["ak:realm:one"], "kanban");
     assert_eq!(body["future_field"]["owned_by"], "another-client");
@@ -773,7 +773,7 @@ fn client_ui_avatar_tombstone_and_language_patch_preserve_other_preferences() {
         "theme": "system",
         "language": "en",
         "avatar_blob_ref": "ak:blob:sha256:old",
-        "recent_realms": ["ak:realm:one"]
+        "recent_realm_ids": ["ak:realm:one"]
     });
 
     apply_client_ui_state_patches(
@@ -788,7 +788,7 @@ fn client_ui_avatar_tombstone_and_language_patch_preserve_other_preferences() {
     assert!(avatar_blob_ref_tombstoned_from_client_ui(&body));
     assert_eq!(body["language"], "zh");
     assert_eq!(body["theme"], "system");
-    assert_eq!(body["recent_realms"], json!(["ak:realm:one"]));
+    assert_eq!(body["recent_realm_ids"], json!(["ak:realm:one"]));
 }
 
 #[test]
@@ -1055,9 +1055,10 @@ fn contact_and_realm_remarks_are_encrypted_account_data() {
 #[test]
 fn notification_inbox_uses_encrypted_account_data() {
     let realm_id = "ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19";
-    let inbox_key =
-        notification_inbox_account_data_key("ak:notification:01904100-0000-7000-8000-848727f328ff")
-            .expect("valid notification id");
+    let inbox_key = notification_inbox_account_data_key(
+        "ak:notification_projection:AdaNq4qN-xTAcv8kCT3P9mL5AsSzg0PFlSELggvhw2Pw",
+    )
+    .expect("valid notification id");
 
     assert_eq!(
         private_account_data_key_prefix(&inbox_key),

@@ -3,18 +3,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use arkret_sdk::{
-    AccountId, AgentSidecar, AgentSidecarEventExchangeBinding, AgentSidecarExchangeAction,
-    AgentSidecarExchangeControl, AgentSidecarExchangeControlPayload,
-    AgentSidecarExchangeControlsValue, AgentSidecarExchangeProjection, AgentSidecarExchangeRole,
-    AgentSidecarExchangeStatus, AgentSidecarFoldedCheckpoint, CurrentSelector, CurrentState,
-    EncryptedEnvelope, Event, EventId, EventKind, Hash, MessageMetadata, ScopeRef,
-    SidecarContextRef,
+    AccountId, CurrentSelector, CurrentState, EncryptedEnvelope, Event, EventId, EventKind, Hash,
+    MessageMetadata, ScopeRef, Sidecar, SidecarContextRef, SidecarEventExchangeBinding,
+    SidecarExchangeAction, SidecarExchangeControl, SidecarExchangeControlPayload,
+    SidecarExchangeProjection, SidecarExchangeRole, SidecarExchangeStatus, SidecarFoldedCheckpoint,
 };
 
 use crate::state::LocalStateStore;
 
 struct Exchange {
-    projection: AgentSidecarExchangeProjection,
+    projection: SidecarExchangeProjection,
     parents: BTreeMap<EventId, BTreeSet<EventId>>,
     completion_requested: bool,
 }
@@ -128,7 +126,7 @@ fn decrypt_with_secure_store(
 ) -> anyhow::Result<Vec<u8>> {
     envelope.validate()?;
     event.validate_proof_bindings_with_digest_suite(
-        event.realm_id.digest_suite_code().digest_suite(),
+        event.event_id.digest_suite_code().digest_suite(),
     )?;
     let local = validation
         .device
@@ -192,7 +190,7 @@ fn decrypt_with_secure_store(
     crate::mls::runtime::decrypt_application_payload_for_scope_from_verified_sender(
         store,
         secure_store,
-        event.realm_id.as_str(),
+        event.scope_ref.effective_scope_key()?,
         controller,
         &local.device_id,
         &payload,
@@ -274,13 +272,13 @@ pub(crate) fn rebuild(
     store: &LocalStateStore,
     controller: &AccountId,
     realm: &str,
-) -> anyhow::Result<Vec<AgentSidecarExchangeProjection>> {
+) -> anyhow::Result<Vec<SidecarExchangeProjection>> {
     Ok(rebuild_with_closes(store, controller, realm)?.0)
 }
 
 type RebuiltExchanges = (
-    Vec<AgentSidecarExchangeProjection>,
-    Vec<(AgentSidecarExchangeProjection, AgentSidecarExchangeControl)>,
+    Vec<SidecarExchangeProjection>,
+    Vec<(SidecarExchangeProjection, SidecarExchangeControl)>,
 );
 
 pub(crate) fn rebuild_with_closes(
@@ -288,7 +286,10 @@ pub(crate) fn rebuild_with_closes(
     controller: &AccountId,
     realm: &str,
 ) -> anyhow::Result<RebuiltExchanges> {
-    let (snapshot, histories) = store.verified_sidecar_inputs(realm)?;
+    let id = store
+        .private_stream_for_project(controller, realm)?
+        .ok_or_else(|| anyhow::anyhow!("Private project cut has not been verified"))?;
+    let (snapshot, histories) = store.verified_sidecar_inputs(&id)?;
     let mut validation = FoldValidationCache::new(store);
     let mut result = Vec::new();
     let mut closes = Vec::new();
@@ -301,10 +302,12 @@ pub(crate) fn rebuild_with_closes(
         else {
             continue;
         };
-        let sidecar: AgentSidecar = serde_json::from_value(value.clone())?;
+        let sidecar: Sidecar = serde_json::from_value(value.clone())?;
         sidecar.validate_shape()?;
         anyhow::ensure!(
-            &sidecar.id == sidecar_id && sidecar.realm_id == snapshot.realm_id,
+            &sidecar.id == sidecar_id
+                && sidecar.source_realm_id.as_str() == realm
+                && snapshot.realm_id.is_none(),
             "Sidecar current selector differs from its value"
         );
         if &sidecar.controller_account_id != controller {
@@ -314,77 +317,8 @@ pub(crate) fn rebuild_with_closes(
             anyhow::anyhow!("controller Sidecar has no complete verified history")
         })?;
         let scope = ScopeRef::Sidecar {
-            realm_id: sidecar.realm_id.clone(),
             sidecar_id: sidecar_id.clone(),
         };
-        let mut controls = BTreeMap::new();
-        let mut attached = BTreeSet::new();
-        for row in &snapshot.current_state_entries {
-            let CurrentState::Value {
-                selector,
-                source_stream_ref,
-                revision,
-                value,
-            } = row;
-            match selector {
-                CurrentSelector::SidecarContext {
-                    sidecar_id: candidate,
-                    source_context_ref,
-                } if candidate == sidecar_id => {
-                    attached.insert(arkret_sdk::canonical::canonical_json_string(
-                        source_context_ref,
-                    )?);
-                }
-                CurrentSelector::AgentSidecarExchangeControls {
-                    sidecar_id: candidate,
-                    source_context_ref,
-                } if candidate == sidecar_id => {
-                    let current: AgentSidecarExchangeControlsValue =
-                        serde_json::from_value(value.clone())?;
-                    current.validate_for_context(sidecar_id, source_context_ref)?;
-                    anyhow::ensure!(
-                        !current.assertions().is_empty()
-                            && *source_stream_ref
-                                == arkret_sdk::CommitStreamRef::from_scope(
-                                    &scope,
-                                    Some(sidecar.realm_id.clone())
-                                )?,
-                        "Sidecar controls current has an invalid source or empty set"
-                    );
-                    let latest = current
-                        .assertions()
-                        .iter()
-                        .filter_map(|assertion| {
-                            history
-                                .iter()
-                                .find(|full| full.event.event_id == *assertion.tag_id.event_id())
-                        })
-                        .max_by_key(|full| full.commit.stream_position)
-                        .ok_or_else(|| {
-                            anyhow::anyhow!(
-                                "Sidecar control current has no verified covering Event"
-                            )
-                        })?;
-                    anyhow::ensure!(
-                        latest.commit.commit_id == revision.commit_id
-                            && latest.commit.stream_position == revision.stream_position,
-                        "Sidecar control current differs from its verified covering Commit"
-                    );
-                    for assertion in current.assertions() {
-                        anyhow::ensure!(
-                            controls
-                                .insert(
-                                    assertion.tag_id.event_id().clone(),
-                                    assertion.value.clone()
-                                )
-                                .is_none(),
-                            "Sidecar controls current repeats an Event across contexts"
-                        );
-                    }
-                }
-                _ => {}
-            }
-        }
         let mut exchanges = BTreeMap::<String, Exchange>::new();
         let mut accepted_contexts = BTreeSet::new();
         for full in history {
@@ -401,8 +335,7 @@ pub(crate) fn rebuild_with_closes(
                     serde_json::from_value(serde_json::to_value(&event.payload)?)?;
                 payload.validate()?;
                 anyhow::ensure!(
-                    payload.sidecar_id == *sidecar_id
-                        && event.actor_id.as_account_id() == Some(controller),
+                    event.actor_id.as_account_id() == Some(controller),
                     "Sidecar attached context differs from its controller and native identity"
                 );
                 accepted_contexts.insert(arkret_sdk::canonical::canonical_json_string(
@@ -428,7 +361,7 @@ pub(crate) fn rebuild_with_closes(
                     continue;
                 }
                 match binding.role {
-                    AgentSidecarExchangeRole::Request => {
+                    SidecarExchangeRole::Request => {
                         if event.actor_id.as_account_id() != Some(controller) {
                             continue;
                         }
@@ -442,15 +375,8 @@ pub(crate) fn rebuild_with_closes(
                         if context.source_track_ref.realm_id != sidecar.source_realm_id
                             || context.source_track_ref.track_name.is_empty()
                             || context.addressed_agent_ids.is_empty()
-                            || !attached
-                                .contains(&arkret_sdk::canonical::canonical_json_string(&source)?)
                             || !accepted_contexts
                                 .contains(&arkret_sdk::canonical::canonical_json_string(&source)?)
-                            || event
-                                .payload
-                                .get("strand_id")
-                                .and_then(serde_json::Value::as_str)
-                                != Some(context.source_track_ref.strand_id.as_str())
                         {
                             continue;
                         }
@@ -481,9 +407,8 @@ pub(crate) fn rebuild_with_closes(
                             !exchanges.contains_key(&binding.exchange_id),
                             "Sidecar exchange identity has conflicting accepted requests"
                         );
-                        let projection = AgentSidecarExchangeProjection {
-                            schema: arkret_sdk::SchemaId::AGENT_SIDECAR_EXCHANGE_PROJECTION_V1
-                                .to_owned(),
+                        let projection = SidecarExchangeProjection {
+                            schema: arkret_sdk::SchemaId::SIDECAR_EXCHANGE_PROJECTION_V1.to_owned(),
                             controller_account_id: controller.clone(),
                             sidecar_id: sidecar_id.clone(),
                             exchange_id: binding.exchange_id.clone(),
@@ -497,10 +422,10 @@ pub(crate) fn rebuild_with_closes(
                             participating_agent_ids: Vec::new(),
                             private_request_event_id: event.event_id.clone(),
                             user_facing_response_event_ids: Vec::new(),
-                            status: AgentSidecarExchangeStatus::Delivered,
+                            status: SidecarExchangeStatus::Delivered,
                             failure_reason_code: None,
                             terminal_event_id: None,
-                            folded_checkpoint: AgentSidecarFoldedCheckpoint {
+                            folded_checkpoint: SidecarFoldedCheckpoint {
                                 event_ids: Vec::new(),
                                 event_set_digest: Hash::new(
                                     arkret_sdk::canonical::canonical_sha256(&Vec::<EventId>::new())?,
@@ -516,30 +441,30 @@ pub(crate) fn rebuild_with_closes(
                         exchange.contribute(event, BTreeSet::new())?;
                         exchanges.insert(binding.exchange_id.clone(), exchange);
                     }
-                    AgentSidecarExchangeRole::UserFacingResponse
-                    | AgentSidecarExchangeRole::Internal => {
+                    SidecarExchangeRole::UserFacingResponse | SidecarExchangeRole::Internal => {
                         let Some(exchange) = exchanges.get_mut(&binding.exchange_id) else {
                             continue;
                         };
                         accept_response(exchange, event, &binding)?;
                     }
                 }
-            } else if event.kind == EventKind::AgentSidecarExchangeControl {
-                let payload: AgentSidecarExchangeControlPayload =
+            } else if event.kind == EventKind::SidecarExchangeControl {
+                let payload: SidecarExchangeControlPayload =
                     serde_json::from_value(serde_json::to_value(&event.payload)?)?;
                 anyhow::ensure!(
-                    controls.remove(&event.event_id).as_ref() == Some(&payload)
-                        && payload.sidecar_id == *sidecar_id
-                        && event.actor_id.as_account_id() == Some(controller)
+                    event.actor_id.as_account_id() == Some(controller)
                         && event.executed_by.is_none()
                         && event.applet_id.is_none(),
-                    "Sidecar control differs from its exact current assertion or controller"
+                    "Sidecar control differs from its owner"
                 );
-                let control: AgentSidecarExchangeControl = serde_json::from_slice(&decrypt(
+                let control: SidecarExchangeControl = serde_json::from_slice(&decrypt(
                     store,
                     controller,
                     event,
-                    &payload.encrypted_payload,
+                    payload
+                        .encrypted_payload
+                        .as_ref()
+                        .ok_or_else(|| anyhow::anyhow!("MLS control requires encrypted payload"))?,
                     &mut validation,
                 )?)?;
                 control.validate_shape()?;
@@ -549,7 +474,12 @@ pub(crate) fn rebuild_with_closes(
                             store,
                             controller,
                             event,
-                            &payload.encrypted_payload,
+                            payload
+                                .encrypted_payload
+                                .as_ref()
+                                .ok_or_else(|| anyhow::anyhow!(
+                                    "MLS control requires encrypted payload"
+                                ))?,
                             std::slice::from_ref(coordinator),
                             &mut validation,
                         )?,
@@ -569,23 +499,19 @@ pub(crate) fn rebuild_with_closes(
                 accept_control(exchange, event, &control)?;
             }
         }
-        anyhow::ensure!(
-            controls.is_empty(),
-            "Sidecar current includes controls outside its complete verified history"
-        );
         for exchange in exchanges.into_values() {
             exchange.projection.validate_shape()?;
             if exchange.completion_requested
-                && exchange.projection.status == AgentSidecarExchangeStatus::Responding
+                && exchange.projection.status == SidecarExchangeStatus::Responding
             {
                 closes.push((
                     exchange.projection.clone(),
-                    AgentSidecarExchangeControl {
-                        schema: arkret_sdk::SchemaId::AGENT_SIDECAR_EXCHANGE_CONTROL_V1.to_owned(),
+                    SidecarExchangeControl {
+                        schema: arkret_sdk::SchemaId::SIDECAR_EXCHANGE_CONTROL_V1.to_owned(),
                         exchange_id: exchange.projection.exchange_id.clone(),
                         request_event_id: exchange.projection.private_request_event_id.clone(),
                         basis_event_ids: exchange.heads(),
-                        action: AgentSidecarExchangeAction::Close,
+                        action: SidecarExchangeAction::Close,
                         response_event_ids: Some(
                             exchange.projection.user_facing_response_event_ids.clone(),
                         ),
@@ -607,7 +533,7 @@ pub(crate) fn rebuild_with_closes(
 fn accept_response(
     exchange: &mut Exchange,
     event: &Event,
-    binding: &AgentSidecarEventExchangeBinding,
+    binding: &SidecarEventExchangeBinding,
 ) -> anyhow::Result<()> {
     binding.validate_shape()?;
     let projection = &exchange.projection;
@@ -637,14 +563,14 @@ fn accept_response(
     {
         return Ok(());
     }
-    if binding.role == AgentSidecarExchangeRole::UserFacingResponse {
+    if binding.role == SidecarExchangeRole::UserFacingResponse {
         exchange.completion_requested |= binding.completes_exchange == Some(true);
         exchange
             .projection
             .user_facing_response_event_ids
             .push(event.event_id.clone());
         exchange.projection.user_facing_response_event_ids.sort();
-        exchange.projection.status = AgentSidecarExchangeStatus::Responding;
+        exchange.projection.status = SidecarExchangeStatus::Responding;
     }
     if !exchange
         .projection
@@ -666,7 +592,7 @@ mod mls_tests;
 fn accept_control(
     exchange: &mut Exchange,
     event: &Event,
-    control: &AgentSidecarExchangeControl,
+    control: &SidecarExchangeControl,
 ) -> anyhow::Result<()> {
     control.validate_shape()?;
     anyhow::ensure!(
@@ -707,7 +633,7 @@ fn accept_control(
         "Sidecar control basis does not cover its request and assignment as maximal heads"
     );
     match control.action {
-        AgentSidecarExchangeAction::ReassignCoordinator => {
+        SidecarExchangeAction::ReassignCoordinator => {
             let coordinator = control
                 .coordinator_agent_id
                 .as_ref()
@@ -725,9 +651,9 @@ fn accept_control(
             exchange.projection.coordinator_assignment_event_id = event.event_id.clone();
             exchange.completion_requested = false;
         }
-        AgentSidecarExchangeAction::Close
-        | AgentSidecarExchangeAction::Cancel
-        | AgentSidecarExchangeAction::Fail => {
+        SidecarExchangeAction::Close
+        | SidecarExchangeAction::Cancel
+        | SidecarExchangeAction::Fail => {
             let responses = exchange
                 .projection
                 .user_facing_response_event_ids
@@ -740,7 +666,7 @@ fn accept_control(
                 "Sidecar terminal control does not carry its exact causal response set"
             );
             anyhow::ensure!(
-                control.action == AgentSidecarExchangeAction::Close || responses.is_empty(),
+                control.action == SidecarExchangeAction::Close || responses.is_empty(),
                 "Sidecar fail/cancel cannot retain user-facing responses"
             );
             exchange.projection.user_facing_response_event_ids = responses;
@@ -749,22 +675,22 @@ fn accept_control(
                 .user_facing_response_event_ids
                 .is_empty()
             {
-                exchange.projection.status = AgentSidecarExchangeStatus::Failed;
+                exchange.projection.status = SidecarExchangeStatus::Failed;
                 exchange.projection.failure_reason_code = Some(match control.action {
-                    AgentSidecarExchangeAction::Close => {
+                    SidecarExchangeAction::Close => {
                         arkret_sdk::SIDECAR_EXCHANGE_CLOSED_EMPTY_REASON.to_owned()
                     }
-                    AgentSidecarExchangeAction::Cancel => {
+                    SidecarExchangeAction::Cancel => {
                         arkret_sdk::SIDECAR_EXCHANGE_CANCELLED_REASON.to_owned()
                     }
-                    AgentSidecarExchangeAction::Fail => control
+                    SidecarExchangeAction::Fail => control
                         .failure_reason_code
                         .clone()
                         .ok_or_else(|| anyhow::anyhow!("Sidecar failure has no reason"))?,
                     _ => unreachable!(),
                 });
             } else {
-                exchange.projection.status = AgentSidecarExchangeStatus::Complete;
+                exchange.projection.status = SidecarExchangeStatus::Complete;
             }
             exchange.projection.terminal_event_id = Some(event.event_id.clone());
         }
@@ -783,13 +709,11 @@ mod tests {
     // These fixtures isolate causal reduction. The production entry point
     // obtains its Events exclusively from VerifiedScanPage and authenticated MLS.
     fn event(byte: u8, actor: arkret_sdk::ActorId, parents: &[EventId]) -> Event {
-        let realm = arkret_sdk::RealmId::from_event_id(&id(8));
         Event {
             event_id: id(byte),
             kind: EventKind::MessageCreate,
-            realm_id: realm.clone(),
+
             scope_ref: ScopeRef::Sidecar {
-                realm_id: realm,
                 sidecar_id: arkret_sdk::SidecarId::from_event_id(&id(9)),
             },
             actor_id: actor,
@@ -812,7 +736,7 @@ mod tests {
         let controller = actor.as_account_id().unwrap();
         let mut exchange = Exchange {
             projection:serde_json::from_value(serde_json::json!({
-                "schema":"ak.schema.agent_sidecar_exchange_projection.v1","controller_account_id":controller,
+                "schema":"ak.schema.sidecar_exchange_projection.v1","controller_account_id":controller,
                 "sidecar_id":arkret_sdk::SidecarId::from_event_id(&id(9)),"exchange_id":"fold-exchange-0000000001",
                 "source_track_ref":{"realm_id":arkret_sdk::RealmId::from_event_id(&id(8)),"strand_id":arkret_sdk::StrandId::from_event_id(&id(10)),"track_name":"discussion"},
                 "source_hlc":"0198ff000000-0001-0a0b0c0d","client_order_key":"order-1",
@@ -828,9 +752,9 @@ mod tests {
         exchange
     }
 
-    fn binding(role: AgentSidecarExchangeRole) -> AgentSidecarEventExchangeBinding {
-        AgentSidecarEventExchangeBinding {
-            schema: arkret_sdk::SchemaId::AGENT_SIDECAR_EVENT_EXCHANGE_BINDING_V1.to_owned(),
+    fn binding(role: SidecarExchangeRole) -> SidecarEventExchangeBinding {
+        SidecarEventExchangeBinding {
+            schema: arkret_sdk::SchemaId::SIDECAR_EVENT_EXCHANGE_BINDING_V1.to_owned(),
             exchange_id: "fold-exchange-0000000001".to_owned(),
             role,
             request_event_id: Some(id(1)),
@@ -840,13 +764,13 @@ mod tests {
         }
     }
 
-    fn close(exchange: &Exchange) -> AgentSidecarExchangeControl {
-        AgentSidecarExchangeControl {
-            schema: arkret_sdk::SchemaId::AGENT_SIDECAR_EXCHANGE_CONTROL_V1.to_owned(),
+    fn close(exchange: &Exchange) -> SidecarExchangeControl {
+        SidecarExchangeControl {
+            schema: arkret_sdk::SchemaId::SIDECAR_EXCHANGE_CONTROL_V1.to_owned(),
             exchange_id: exchange.projection.exchange_id.clone(),
             request_event_id: id(1),
             basis_event_ids: exchange.heads(),
-            action: AgentSidecarExchangeAction::Close,
+            action: SidecarExchangeAction::Close,
             response_event_ids: Some(exchange.projection.user_facing_response_event_ids.clone()),
             failure_reason_code: None,
             expected_coordinator_agent_id: None,
@@ -858,13 +782,13 @@ mod tests {
     fn response_completion_waits_for_a_durable_controller_close() {
         let mut exchange = exchange();
         let actor = crate::test_support::account_actor("did:web:agent.example");
-        let mut response = binding(AgentSidecarExchangeRole::UserFacingResponse);
+        let mut response = binding(SidecarExchangeRole::UserFacingResponse);
         response.completes_exchange = Some(true);
         response.coordinator_assignment_event_id = Some(id(1));
         accept_response(&mut exchange, &event(2, actor, &[id(1)]), &response).unwrap();
         assert_eq!(
             exchange.projection.status,
-            AgentSidecarExchangeStatus::Responding
+            SidecarExchangeStatus::Responding
         );
         assert!(exchange.projection.terminal_event_id.is_none());
         assert!(exchange.completion_requested);
@@ -876,10 +800,7 @@ mod tests {
             &control,
         )
         .unwrap();
-        assert_eq!(
-            exchange.projection.status,
-            AgentSidecarExchangeStatus::Complete
-        );
+        assert_eq!(exchange.projection.status, SidecarExchangeStatus::Complete);
         assert_eq!(exchange.projection.folded_checkpoint.event_ids, vec![id(3)]);
         let mut contributing = vec![id(1), id(2), id(3)];
         contributing.sort();
@@ -901,14 +822,14 @@ mod tests {
         accept_response(
             &mut exchange,
             &event(2, actor.clone(), &[]),
-            &binding(AgentSidecarExchangeRole::UserFacingResponse),
+            &binding(SidecarExchangeRole::UserFacingResponse),
         )
         .unwrap();
         assert_eq!(exchange.parents.len(), 1);
         accept_response(
             &mut exchange,
             &event(3, actor, &[id(1)]),
-            &binding(AgentSidecarExchangeRole::Internal),
+            &binding(SidecarExchangeRole::Internal),
         )
         .unwrap();
         assert!(
@@ -917,10 +838,7 @@ mod tests {
                 .user_facing_response_event_ids
                 .is_empty()
         );
-        assert_eq!(
-            exchange.projection.status,
-            AgentSidecarExchangeStatus::Delivered
-        );
+        assert_eq!(exchange.projection.status, SidecarExchangeStatus::Delivered);
         let control = close(&exchange);
         let controller = crate::test_support::account_actor("did:web:controller.example");
         accept_control(
@@ -929,10 +847,7 @@ mod tests {
             &control,
         )
         .unwrap();
-        assert_eq!(
-            exchange.projection.status,
-            AgentSidecarExchangeStatus::Failed
-        );
+        assert_eq!(exchange.projection.status, SidecarExchangeStatus::Failed);
         assert_eq!(
             exchange.projection.failure_reason_code.as_deref(),
             Some(arkret_sdk::SIDECAR_EXCHANGE_CLOSED_EMPTY_REASON)
@@ -958,7 +873,7 @@ mod tests {
             .is_err()
         );
         assert_eq!(exchange.projection, before);
-        let mut response = binding(AgentSidecarExchangeRole::UserFacingResponse);
+        let mut response = binding(SidecarExchangeRole::UserFacingResponse);
         response.completes_exchange = Some(true);
         response.coordinator_assignment_event_id = Some(id(7));
         accept_response(

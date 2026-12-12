@@ -69,7 +69,7 @@ const mockCommitId = (value: unknown): string => {
   const digest = createHash("sha256").update(JSON.stringify(value)).digest();
   // The suite byte and all digest octets form one canonical identifier token.
   const token = Buffer.concat([Buffer.from([0x01]), digest]);
-  return `ak:realm_commit:${token.toString("base64url")}`;
+  return `ak:stream_commit:${token.toString("base64url")}`;
 };
 const mockMlsGroupId = (scope: string): string =>
   createHash("sha256").update(`ak.mls.group_id.v1\0${scope}`).digest("base64url");
@@ -136,7 +136,7 @@ type MockArkretApiOptions = {
   includeDemoRealms?: boolean;
   includeLowFloorRealm?: boolean;
   includePrincipalControlRealm?: boolean;
-  personalAgentPairingExpiresAt?: string;
+  includeUnkeyedAgent?: boolean;
   preseedRecoveryMaterial?: boolean;
   seedDefaultActiveAgent?: boolean;
   assistantKeyBinding?: "missing" | "mismatched";
@@ -1307,7 +1307,7 @@ export async function mockArkretApi(
   const includeDemoRealms = options.includeDemoRealms ?? true;
   const includeLowFloorRealm = options.includeLowFloorRealm ?? false;
   const personalAgentPairingExpiresAt =
-    options.personalAgentPairingExpiresAt ?? "2099-07-06T00:10:00.000Z";
+    "2099-07-06T00:10:00.000Z";
   const accountDevices = new Map<string, MockAccountDevice>();
   const deviceSigningKeys = new Map<string, string>();
   if (options.currentDeviceSigningSeedB64url) {
@@ -1390,35 +1390,37 @@ export async function mockArkretApi(
   const ownsSidecar = canonicalJson(accountId) === canonicalJson(CURRENT_ACCOUNT_ID);
   const sidecarId = "ak:sidecar:ARtoYyyaAqwT8z7xX2YLO-x_zdkPXEy8ygoDx-tu-5fm";
   function sidecarView() {
-    const desiredAgentIds = ["ak:did_core:web:agents.example:assistant"];
-    // Stable page fixture entries represent this Sidecar's private joins.
-    const desiredAgents = desiredAgentIds.map(agentId => ({
-      agent_id: agentId,
-      join_event_ref: mockCommitId(["ak.sidecar.member.state", PRINCIPAL_CONTROL_REALM, sidecarId, accountId, agentId, "join"])
-        .replace("ak:realm_commit:", "ak:event:"),
-    }));
+    const joinRef = (member: typeof accountId) =>
+      mockCommitId(["ak.member.state", DEMO_REALM, member, "join"]).replace("ak:stream_commit:", "ak:event:");
+    const authority = {
+      domain: "ak.sidecar.participant_authority.v1", sidecar_id: sidecarId,
+      source_realm_id: DEMO_REALM, controller_account_id: accountId,
+      controller_join_event_ref: joinRef(accountId),
+      desired_agents: [{
+        agent_account_id: CURRENT_ASSISTANT_ACCOUNT_ID,
+        agent_join_event_ref: joinRef(CURRENT_ASSISTANT_ACCOUNT_ID),
+        admission_generation: "1",
+      }],
+    };
     return {
       sidecar: {
         id: sidecarId,
-        schema: "ak.schema.agent_sidecar.v1",
-        realm_id: PRINCIPAL_CONTROL_REALM,
+        schema: "ak.schema.sidecar.v1",
+        encryption_mode: "mls_required",
         source_realm_id: DEMO_REALM,
         controller_account_id: accountId,
         state: "active",
         created_at: "2026-07-20T00:00:00.000Z",
       },
-      desired_agent_ids: desiredAgentIds,
-      effective_agent_ids: desiredAgentIds,
+      participant_authority: authority,
+      effective_endpoints: [],
       mls_context: {
-        participant_authority_digest: canonicalSha256({
-          domain: "ak.sidecar.participant_authority.v1", sidecar_id: sidecarId,
-          realm_id: PRINCIPAL_CONTROL_REALM, controller_account_id: accountId, desired_agents: desiredAgents,
-        }),
+        participant_authority_digest: canonicalSha256(authority),
         mls_group_id: mockMlsGroupId(sidecarId), epoch: "1",
         genesis_event_ref: "ak:event:ASxjW4aTY3IHG1S2ppEjlCLLjAWhegQuSyKadYw7T3oh",
         current_controller_device_ready: true,
       },
-      access_readiness: "ready", pending_access_reconciliations: [],
+      access_readiness: "key_material_pending",
     };
   }
   const seededRecoveryPolicyId =
@@ -1467,19 +1469,13 @@ export async function mockArkretApi(
   const managedPcrRealmIds = new Set<string>();
   let personalAgentCounter = 0;
   // Two orthogonal axes (key-management.md §3.6.1). Store lifecycle intent on
-  // the Agent projection and derive runtime readiness only from key/pairing
+  // the Agent projection and derive runtime readiness only from active authorization
   // facts, matching the public SDK model.
   const projectAgentAxes = (
     agentId: string,
   ): { lifecycle: string; runtime_state: string } => {
     const stored = String(personalAgents.get(agentId)?.lifecycle ?? "active");
-    if (stored === "deactivated") {
-      return { lifecycle: "deactivated", runtime_state: "pairing_expired" };
-    }
-    if (stored === "pending_runtime_key" || stored === "pairing_expired") {
-      return { lifecycle: "active", runtime_state: stored };
-    }
-    const lifecycle = stored === "paused" ? "paused" : "active";
+    const lifecycle = stored === "deactivated" ? "deactivated" : stored === "paused" ? "paused" : "active";
     const ks = personalAgentKeyStates.get(agentId);
     const keyed = Boolean(
       ks &&
@@ -1487,20 +1483,7 @@ export async function mockArkretApi(
         (Array.isArray(ks.active_authorizations) &&
           ks.active_authorizations.length > 0)),
     );
-    const pairingExpiresAt = String(ks?.pairing_expires_at ?? "");
-    const pairingOpen =
-      Boolean(ks?.pairing_request_id) &&
-      pairingExpiresAt > "2026-08-03T00:00:00.000Z";
-    if (keyed) {
-      return {
-        lifecycle,
-        runtime_state: pairingOpen ? "replacing" : "ready",
-      };
-    }
-    return {
-      lifecycle,
-      runtime_state: pairingOpen ? "pending_runtime_key" : "pairing_expired",
-    };
+    return { lifecycle, runtime_state: keyed ? "ready" : "pending_runtime_key" };
   };
   const projectAgent = (agentId: string): Record<string, unknown> => {
     const axes = projectAgentAxes(agentId);
@@ -1509,11 +1492,7 @@ export async function mockArkretApi(
         ? { state: "ready", blockers: [] }
         : {
             state: "not_ready",
-            blockers: [
-              axes.runtime_state === "replacing"
-                ? "pairing_open"
-                : "runtime_key_missing",
-            ],
+            blockers: ["runtime_key_missing"],
           };
     return {
       ...personalAgents.get(agentId),
@@ -1563,11 +1542,11 @@ export async function mockArkretApi(
     created_at: "2026-07-05T00:00:00.000Z",
     updated_at: "2026-07-06T00:10:00.000Z",
   });
-  if (personalAgentPairingExpiresAt.startsWith("2000-")) {
-    const expiredAgentId = "ak:did_core:web:agents.example:summary";
-    const expiredRealmId =
+  if (options.includeUnkeyedAgent) {
+    const unkeyedAgentId = "ak:did_core:web:agents.example:summary";
+    const unkeyedRealmId =
       "ak:realm:AQ4lJ43jR05ytJIf7AGNbPU_MuY1FqT_ny_e8MhCCnwc";
-    const expiredScope = {
+    const unkeyedScope = {
       actions: [
         "ak.event.read",
         "ak.message.create",
@@ -1583,25 +1562,24 @@ export async function mockArkretApi(
         },
       ],
     };
-    personalAgents.set(expiredAgentId, {
-      agent_id: expiredAgentId,
+    personalAgents.set(unkeyedAgentId, {
+      agent_id: unkeyedAgentId,
       slug: "summary",
       lifecycle: "active",
       created_at: "2026-07-06T00:00:00.000Z",
       updated_at: "2026-07-06T00:10:00.000Z",
     });
-    personalAgentKeyStates.set(expiredAgentId, {
-      agent_id: expiredAgentId,
+    personalAgentKeyStates.set(unkeyedAgentId, {
+      agent_id: unkeyedAgentId,
       controller_account_id: accountId,
-      principal_control_realm_id: expiredRealmId,
-      controller_authorization_ref: `${didFromCoreId(expiredAgentId)}#managed-controller`,
-      requested_scope: expiredScope,
+      principal_control_realm_id: unkeyedRealmId,
+      controller_authorization_ref: `${didFromCoreId(unkeyedAgentId)}#managed-controller`,
+      requested_scope: unkeyedScope,
     });
-    personalAgentGrants.set(expiredAgentId, []);
+    personalAgentGrants.set(unkeyedAgentId, []);
   }
   const eventRealmId = (event: Record<string, unknown>) => {
-    const explicitRealm = event.realm_id ??
-      (event.scope_ref as Record<string, unknown> | undefined)?.realm_id;
+    const explicitRealm = (event.scope_ref as Record<string, unknown> | undefined)?.realm_id;
     if (explicitRealm !== undefined) {
       return String(explicitRealm);
     }
@@ -1611,7 +1589,7 @@ export async function mockArkretApi(
         (full) => full.event.event_id === event.event_id,
       );
       if (full) {
-        return String(full.commit.realm_id);
+        return String(full.commit.stream_ref.realm_id);
       }
     }
     throw new Error(`no exact SDK fixture Realm for ${String(event.event_id)}`);
@@ -2022,7 +2000,7 @@ export async function mockArkretApi(
         const id = lifecycle.actor_id?.account_id?.principal_id;
         const agent = personalAgents.get(id);
         const keys = personalAgentKeyStates.get(id);
-        if (!agent || !keys || lifecycle.realm_id !== keys.principal_control_realm_id ||
+        if (!agent || !keys || lifecycle.scope_ref.realm_id !== keys.principal_control_realm_id ||
           canonicalJson(lifecycle.executed_by) !== canonicalJson(accountActorId) ||
           lifecycle.authorization_ref !== keys.controller_authorization_ref) {
           return mockProblem(route, "capability_denied", "Agent controller or PCR mismatch");
@@ -2065,11 +2043,11 @@ export async function mockArkretApi(
       const submittedEvents = submittedEntries.map(
         (entry: Record<string, any>) => entry.event ?? entry,
       );
-      const explicitRealm = submittedEvents.map((event: Record<string, any>) => event.realm_id)
+      const explicitRealm = submittedEvents.map((event: Record<string, any>) => event.scope_ref.realm_id)
         .find((realm: unknown) => typeof realm === "string");
       const existingCommit = Array.from(nativeFixtures.values()).flatMap(fixture => fixture.committed_events)
         .find(full => full.event.event_id === submittedEvents[0]?.event_id);
-      const requestedRealm = explicitRealm ?? existingCommit?.commit.realm_id;
+      const requestedRealm = explicitRealm ?? existingCommit?.commit.stream_ref.realm_id;
       const accepted = inksonWire<{
         fixture: NativeRealmFixture; outcome: Record<string, any>; problem?: Record<string, any>;
       }>("mock-realm-submit", {
@@ -2083,8 +2061,7 @@ export async function mockArkretApi(
       }
       const realmId = String(accepted.fixture.snapshot.realm_id);
       if ((requestedRealm !== undefined && String(requestedRealm) !== realmId)
-        || accepted.fixture.committed_events.some(full => full.commit.realm_id !== realmId
-          || full.commit.stream_ref.realm_id !== realmId)) {
+        || accepted.fixture.committed_events.some(full => full.commit.stream_ref.realm_id !== realmId)) {
         throw new Error("native accepted fixture has inconsistent Realm/stream bindings");
       }
       nativeFixtures.set(realmId, accepted.fixture);
@@ -2144,7 +2121,7 @@ export async function mockArkretApi(
           event.event_id.startsWith("ak:event:")
             ? `ak:realm:${event.event_id.slice("ak:event:".length)}`
             : undefined) ??
-          event.realm_id ??
+          event.scope_ref?.realm_id ??
           event.payload?.realm_id ??
           event.payload?.object?.realm_id ??
           // `common-ids.schema.json`: a Realm id is `ak:realm:` plus a 44-char
@@ -2258,7 +2235,7 @@ export async function mockArkretApi(
           (row) => row.commit.commit_id === current.revision.commit_id
             && row.commit.stream_position === current.revision.stream_position,
         );
-        if (!currentFull || currentFull.commit.realm_id !== realmId) {
+        if (!currentFull || currentFull.commit.stream_ref.realm_id !== realmId) {
           throw new Error("Strand display projection requires its accepted current revision");
         }
         const positions = isPlacement
@@ -2707,10 +2684,10 @@ export async function mockArkretApi(
       route.request().method() === "GET"
     ) {
       const epoch = committedCutEpoch;
-      const requestedRealms = url.searchParams
-        .getAll("realm_ids")
-        .map((realm) => realm.trim())
-        .filter(Boolean).sort();
+      const requestedStreams = url.searchParams.getAll("stream_refs")
+        .map(raw => JSON.parse(raw))
+        .sort((left,right) => canonicalJson(left).localeCompare(canonicalJson(right)));
+      const requestedRealms = requestedStreams.map(stream => stream.realm_id);
       const requestedActors = url.searchParams.getAll("actor_ids").map(actor => {
         const value = JSON.parse(actor);
         validateMockSchema("schemas/common-ids.schema.json#/$defs/actor_id", value);
@@ -2722,7 +2699,8 @@ export async function mockArkretApi(
       const selected = Array.from(nativeFixtures.values()).filter(nativeReadable)
         .filter(fixture => canonicalJson(fixture.invite_recipient?.identity.account_id ?? fixture.identity.account_id) === canonicalJson(accountId))
         .filter(fixture => requestedRealms.length === 0 || requestedRealms.includes(String(fixture.snapshot.realm_id)));
-      if (selected.length === 0 || requestedRealms.some(realm => !selected.some(fixture => fixture.snapshot.realm_id === realm))) {
+      if (selected.length === 0 || requestedStreams.some(stream => !selected.some(fixture =>
+        fixture.snapshot.visible_stream_heads.some((head: any) => canonicalJson(head.stream_ref) === canonicalJson(stream))))) {
         return mockProblem(route, "capability_denied", "The requested event stream is not available to this account.");
       }
       for (const fixture of selected) {
@@ -2733,7 +2711,7 @@ export async function mockArkretApi(
       const cuts = selected
         .map(fixture => ({ realm_id: fixture.snapshot.realm_id, snapshot_id: fixture.snapshot.snapshot_id }))
         .sort((left, right) => String(left.realm_id).localeCompare(String(right.realm_id)));
-      const selector = { account_id: accountId, device_id: currentDeviceId, realm_ids: requestedRealms, actor_ids: requestedActors };
+      const selector = { account_id: accountId, device_id: currentDeviceId, stream_refs: requestedStreams, actor_ids: requestedActors };
       const scope = JSON.stringify(selector);
       const cut = { ...selector, cuts };
       const cursor = `ak:cursor:e2e-events-${canonicalSha256(cut).replace(/^sha256:/, "")}`;
@@ -2745,7 +2723,9 @@ export async function mockArkretApi(
         throw new Error("committed Event replay from this cursor is not implemented");
       }
       const facts = new Map(selected.map(fixture => [String(fixture.snapshot.realm_id),
-        fixture.committed_events.filter(full => requestedActors.length === 0 || requestedActors.includes(canonicalJson(full.event.actor_id))),
+        fixture.committed_events.filter(full =>
+          (requestedStreams.length === 0 || requestedStreams.some(stream => canonicalJson(stream) === canonicalJson(full.commit.stream_ref)))
+          && (requestedActors.length === 0 || requestedActors.includes(canonicalJson(full.event.actor_id)))),
       ]));
       const replay: Array<Record<string, any>> = [];
       if (catchup && previous) {
@@ -2763,7 +2743,7 @@ export async function mockArkretApi(
       await new Promise((resolve) => setTimeout(resolve, 5_000));
       if (epoch !== committedCutEpoch) return route.abort("aborted");
       const frames = [
-        ...replay.map(full => ({ kind: "committed_event", realm_id: full.commit.realm_id, cursor, payload: structuredClone(full) })),
+        ...replay.map(full => ({ kind: "committed_event", cursor, payload: structuredClone(full) })),
         { kind: "checkpoint", cursor },
         ...(catchup ? [{ kind: "catchup_complete", cursor }] : []),
       ];
@@ -2786,7 +2766,7 @@ export async function mockArkretApi(
         unknown
       >;
       const requestedRealm =
-        typeof requestBody.realm_id === "string" ? requestBody.realm_id : "";
+        String((requestBody.stream_ref as Record<string, unknown>).realm_id);
       const fixture = nativeFixtures.get(requestedRealm);
       if (!fixture || !nativeReadable(fixture)) return json(route, {
         type: streamScanCapabilityDeniedDescriptor.type_uri,
@@ -2876,7 +2856,7 @@ export async function mockArkretApi(
 
     if (url.pathname === "/_arkret/self/current-state/exact" && route.request().method() === "POST") {
       const request = route.request().postDataJSON();
-      const fixture = nativeFixtures.get(String(request.realm_id));
+      const fixture = nativeFixtures.get(String(request.stream_ref.realm_id));
       if (!fixture || !nativeReadable(fixture)) throw new Error("exact current request has no readable native Realm");
       return json(route, inksonWire("mock-exact-current", { fixture, request }));
     }
@@ -2931,16 +2911,16 @@ export async function mockArkretApi(
     }
 
     if (url.pathname === "/_arkret/self/realm-state-snapshot/head" && route.request().method() === "GET") {
-      const fixture = nativeFixtures.get(url.searchParams.get("realm_id") ?? "");
+      const fixture = nativeFixtures.get(JSON.parse(url.searchParams.get("stream_ref") ?? "{}").realm_id);
       return fixture && nativeReadable(fixture) ? json(route, fixture.snapshot) : snapshotUnavailable(route);
     }
     if (/^\/_arkret\/self\/realm-state-snapshot\/[^/]+$/.test(url.pathname) && route.request().method() === "GET") {
-      const fixture = nativeFixtures.get(url.searchParams.get("realm_id") ?? "");
+      const fixture = nativeFixtures.get(JSON.parse(url.searchParams.get("stream_ref") ?? "{}").realm_id);
       return fixture && nativeReadable(fixture) && fixture.snapshot.snapshot_id === decodeURIComponent(url.pathname.split("/").at(-1) ?? "") ? json(route, fixture.snapshot) : snapshotUnavailable(route);
     }
     if (url.pathname === "/_arkret/self/signer-keys/query" && route.request().method() === "POST") {
       const request = await route.request().postDataJSON();
-      const fixture = nativeFixtures.get(request.realm_id);
+      const fixture = nativeFixtures.get(request.stream_ref.realm_id);
       // The submitter can verify its own decline receipt after the invite closes.
       // A historical query for that receipt does not grant access to the Realm.
       const ownDeclines = fixture?.committed_events.filter(({ event }) =>
@@ -3370,7 +3350,7 @@ export async function mockArkretApi(
     }
 
     if (
-      url.pathname === "/_arkret/self/agent-sidecars/ensure" &&
+      url.pathname === "/_arkret/self/sidecars/ensure" &&
       route.request().method() === "POST"
     ) {
       // This page fixture has no home-Station reservation or accepted signed context attachment.
@@ -3378,14 +3358,14 @@ export async function mockArkretApi(
     }
 
     if (
-      url.pathname === "/_arkret/self/agent-sidecars" &&
+      url.pathname === "/_arkret/self/sidecars" &&
       route.request().method() === "GET"
     ) {
       return json(route, { sidecars: ownsSidecar ? [sidecarView()] : [], has_more: false });
     }
 
     if (
-      url.pathname.startsWith("/_arkret/self/agent-sidecars/") &&
+      url.pathname.startsWith("/_arkret/self/sidecars/") &&
       route.request().method() === "GET"
     ) {
       if (!ownsSidecar || decodeURIComponent(url.pathname.split("/").at(-1) ?? "") !== sidecarId) {

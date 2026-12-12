@@ -227,7 +227,7 @@ mod tests {
             settled
         );
         let mut wrong_commit = accepted.clone();
-        wrong_commit.commit.commit_id = arkret_wire::RealmCommitId::from_digest([99; 32]);
+        wrong_commit.commit.commit_id = arkret_wire::StreamCommitId::from_digest([99; 32]);
         let before = queue.snapshot();
         assert!(restore_application_outcome(&mut queue, &original, &wrong_commit).is_err());
         assert_eq!(queue.snapshot(), before);

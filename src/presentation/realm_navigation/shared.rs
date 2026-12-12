@@ -430,7 +430,7 @@ mod tests {
             },
             source_stream_ref: serde_json::from_value(stream.clone()).unwrap(),
             revision: arkret_sdk::CurrentRevision {
-                commit_id: arkret_sdk::RealmCommitId::from_digest([5; 32]),
+                commit_id: arkret_sdk::StreamCommitId::from_digest([5; 32]),
                 stream_position: 5,
             },
             value: serde_json::json!({}),

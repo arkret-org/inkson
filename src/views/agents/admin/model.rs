@@ -1,6 +1,6 @@
 //! Pure derivations behind the Agent settings panel.
 //!
-//! Directory row merging, the pairing-renewal reconciliation, the two runtime
+//! Directory row merging, the two runtime
 //! gates and the list filter. None of it touches the network or a Signal, so
 //! every rule below is reachable without mounting [`AgentAdminPanel`].
 
@@ -166,14 +166,6 @@ pub(super) fn update_agent_status(rows: &mut [AgentView], id: &str, status: Agen
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum PairingActionPhase {
-    #[default]
-    Idle,
-    IssuingPairing,
-    RefreshingAgent,
-}
-
 pub(super) const AGENT_LIST_FILTERS: [(&str, &str); 3] = [
     ("all", "agents.filter.all"),
     ("active", "realm_admin.roster.agent_active"),
@@ -241,11 +233,6 @@ pub(super) fn agent_empty_state(
 }
 
 /// Everything the panel reads off the Agent directory and the selected row.
-///
-/// This ran inline between the panel's `use_signal` declarations and its
-/// `rsx!`. It only reads, so none of the gates below — which runtime state may
-/// renew pairing, which may replace a runtime, when the pairing card appears —
-/// was reachable without mounting the component.
 pub(super) struct AgentAdminView {
     pub(super) selected_grants: Vec<serde_json::Value>,
     pub(super) selected_title: String,
@@ -292,10 +279,7 @@ pub(super) fn build_agent_admin_view(
     let selected_key_state = selected_agent
         .as_ref()
         .and_then(|agent| agent.key_state.as_ref());
-    // The detailed key-state projection carries the authoritative live pairing
-    // handle and expiry. Prefer it over reconstructing the runtime axis from
-    // directory readiness blockers, which are intentionally a summary and can
-    // otherwise turn a live bootstrap handle into a false `pairing_expired`.
+    // Prefer current active authorizations to the directory summary.
     let selected_runtime_state = selected_agent
         .as_ref()
         .map(|agent| agent_runtime_state_wire(agent_view_runtime_state(agent)).to_owned())

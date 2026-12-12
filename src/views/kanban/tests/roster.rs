@@ -193,7 +193,7 @@ fn assignment_mutations_preserve_same_principal_accounts_at_different_stations()
     let removed_domain =
         crate::operation::ak_ops::relation_actor_domain("assigned_to", &card.id, &first).unwrap();
     let removed_revision = arkret_sdk::CurrentRevision {
-        commit_id: arkret_sdk::RealmCommitId::from_digest([42; 32]),
+        commit_id: arkret_sdk::StreamCommitId::from_digest([42; 32]),
         stream_position: 42,
     };
     let bases = std::collections::BTreeMap::from([(

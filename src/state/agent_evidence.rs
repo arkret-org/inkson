@@ -75,19 +75,17 @@ impl LocalStateStore {
         {
             return Err("historical Agent candidate belongs to another recipient".to_owned());
         }
-        if entry.realm_id != entry.accepted_event.realm_id
-            || entry.target_ref.event_id != entry.accepted_event.event_id
-            || entry.target_ref.stream_ref.realm_id() != &entry.realm_id
+        if entry.target_ref.event_id != entry.accepted_event.event_id
+            || entry.target_ref.stream_ref != entry.stream_ref
         {
             return Err(
                 "historical Agent candidate does not match its exact committed Event".to_owned(),
             );
         }
-        let expected_stream = arkret_wire::CommitStreamRef::from_scope(
-            &entry.accepted_event.scope_ref,
-            Some(entry.realm_id.clone()),
-        )
-        .map_err(|error| error.to_string())?;
+        let expected_stream = entry
+            .accepted_event
+            .stream_ref()
+            .map_err(|error| error.to_string())?;
         if entry.target_ref.stream_ref != expected_stream {
             return Err("historical Agent candidate names the wrong stream".to_owned());
         }
@@ -166,7 +164,10 @@ impl LocalStateStore {
             .values()
             .filter(|entry| {
                 recipient.as_ref() == Some(&entry.recipient_account_id)
-                    && entry.realm_id.as_str() == realm
+                    && entry
+                        .stream_ref
+                        .realm_id()
+                        .is_some_and(|id| id.as_str() == realm)
                     && trusted_targets.contains(&entry.target_ref)
             })
             .map(|entry| (**entry).clone())
@@ -182,7 +183,7 @@ impl LocalStateStore {
         {
             return Err("historical Agent key belongs to another recipient".to_owned());
         }
-        if entry.target_ref.stream_ref.realm_id() != &entry.realm_id
+        if entry.target_ref.stream_ref != entry.stream_ref
             || entry.authorization_ref.stream_position > entry.revision.stream_position
         {
             return Err("historical Agent key carries inconsistent commit coordinates".to_owned());
@@ -206,7 +207,7 @@ impl LocalStateStore {
                 .into_iter()
                 .any(|candidate| {
                     candidate.recipient_account_id == entry.recipient_account_id
-                        && candidate.realm_id == entry.realm_id
+                        && candidate.stream_ref == entry.stream_ref
                         && candidate.target_ref == entry.target_ref
                         && candidate.receiver_id == entry.receiver_id
                         && candidate.agent_actor_id == entry.actor
@@ -217,7 +218,7 @@ impl LocalStateStore {
         }
         let identity = serde_json::json!([
             entry.recipient_account_id,
-            entry.realm_id,
+            entry.stream_ref,
             entry.target_ref,
             entry.receiver_id,
             entry.actor,

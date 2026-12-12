@@ -1178,7 +1178,10 @@ fn authenticated_schedule_source(
         .encrypted_originals_for(ctx.realm_id)
         .into_iter()
         .find(|event| event.event_id.event_digest() == *source)?;
-    if event.realm_id.as_str() != ctx.realm_id {
+    if event
+        .realm_id()
+        .is_none_or(|id| id.as_str() != ctx.realm_id)
+    {
         return None;
     }
     let original = serde_json::to_value(&event).ok()?;
@@ -1373,7 +1376,9 @@ pub(crate) fn decrypt_rsvp_winner_with_secure_store(
         _ => return None,
     };
     if event.kind != arkret_sdk::EventKind::RsvpSet
-        || event.realm_id.as_str() != ctx.realm_id
+        || event
+            .realm_id()
+            .is_none_or(|id| id.as_str() != ctx.realm_id)
         || event.scope_ref != scope
         || event.event_id.as_str() != winner.source_event_id
         || event.event_id.event_digest().as_str() != winner.source_event_digest

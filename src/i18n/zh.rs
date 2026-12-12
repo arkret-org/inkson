@@ -2568,7 +2568,11 @@ pub fn chinese_translations() -> TranslationDict {
     );
     dict.set(
         "chat.sidecar.enable_private_reply",
-        "允许 {agents} 加入此私聊并回复",
+        "允许 {agents} 加入此私聊并回复。全部 Agent 为 {audience}。要求 MLS 加密。",
+    );
+    dict.set(
+        "chat.sidecar.enable_private_reply_plaintext",
+        "允许 {agents} 加入此私聊并回复。全部 Agent 为 {audience}。允许明文。",
     );
     dict.set(
         "chat.direct_structure.allow_agent_reply",
@@ -3478,7 +3482,7 @@ fn setup_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("setup.error.create_failed", "创建失败:{error}");
     dict.set(
         "setup.error.non_genesis_commit",
-        "Realm 创建返回了非创世 RealmCommit {commit}",
+        "Realm 创建返回了非创世 StreamCommit {commit}",
     );
     dict.set("setup.error.created_then_failed", "已创建 {id};{error}");
     dict.set(

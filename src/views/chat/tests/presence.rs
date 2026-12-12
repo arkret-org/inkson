@@ -214,14 +214,14 @@ fn presence_members_follow_complete_current_and_drop_stale_roster_members() {
         selector: arkret_wire::CurrentSelector::MemberState {
             actor_id: peer.clone(),
         },
-        source_stream_ref: arkret_wire::CommitStreamRef::Realm {
+        source_stream_ref: arkret_wire::StreamRef::Realm {
             realm_id: realm.parse().unwrap(),
         },
         revision: arkret_wire::CurrentRevision {
-            commit_id: arkret_wire::RealmCommitId::from_digest([3; 32]),
+            commit_id: arkret_wire::StreamCommitId::from_digest([3; 32]),
             stream_position: 2,
         },
-        value: json!({"membership":"join","joined_at":"2026-09-27T00:00:00.000Z"}),
+        value: json!({"membership":"join"}),
     }];
     store
         .install_current_product_view(

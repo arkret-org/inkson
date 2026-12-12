@@ -762,7 +762,7 @@ mod tests {
         let realm_id =
             arkret_sdk::RealmId::new("ak:realm:AS8XThowW7JnZc80U10gJh-_lqkA-iSQ-LAvBXj6_9O5")
                 .unwrap();
-        let commit_id = arkret_sdk::RealmCommitId::from_digest([9; 32]);
+        let commit_id = arkret_sdk::StreamCommitId::from_digest([9; 32]);
         let now = crate::clock::now_utc_canonical();
         let mut session_value = json!({
             "schema": "ak.schema.recovery_session.v1",

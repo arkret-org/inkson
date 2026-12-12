@@ -311,7 +311,7 @@ fn progress_is_complete_cut(
                 && cut
                     .stream_heads
                     .iter()
-                    .all(|head| head.stream_ref.realm_id() == realm_id)
+                    .all(|head| head.stream_ref.realm_id() == Some(realm_id))
         })
     {
         return true;
@@ -555,7 +555,7 @@ fn cached_typed_value_valid(entry: &CurrentState) -> bool {
 /// and was not `resolved` as exact by a verified replay from genesis.
 pub(crate) fn current_reads_preview_stream(
     entry: &arkret_sdk::sync::RealmSyncEntry,
-    resolved: &std::collections::BTreeSet<arkret_sdk::CommitStreamRef>,
+    resolved: &std::collections::BTreeSet<arkret_sdk::StreamRef>,
 ) -> bool {
     let preview = entry
         .streams
@@ -573,7 +573,7 @@ pub(crate) fn current_reads_preview_stream(
 /// coverage reads one of `streams`.
 pub(crate) fn current_reads_any_stream(
     entry: &arkret_sdk::sync::RealmSyncEntry,
-    preview: &std::collections::BTreeSet<&arkret_sdk::CommitStreamRef>,
+    preview: &std::collections::BTreeSet<&arkret_sdk::StreamRef>,
 ) -> bool {
     if preview.is_empty() {
         return false;
@@ -1526,7 +1526,7 @@ impl CurrentIndex {
         scope: &arkret_sdk::ScopeRef,
     ) -> anyhow::Result<arkret_sdk::ReadReceiptPolicy> {
         let realm = scope
-            .realm_id_opt()
+            .realm_id()
             .ok_or_else(|| anyhow::anyhow!("receipt scope has no Realm"))?;
         anyhow::ensure!(
             matches!(scope, arkret_sdk::ScopeRef::Realm { .. }),
@@ -1616,7 +1616,7 @@ impl CurrentIndex {
             progress_is_complete_cut(&progress, realm),
             "MLS admission requires a complete verified Realm current cut"
         );
-        let stream = arkret_wire::CommitStreamRef::Realm {
+        let stream = arkret_wire::StreamRef::Realm {
             realm_id: realm.clone(),
         };
         let prefix = format!("{}target/{}/", self.prefix, hash(&realm.as_str())?);
@@ -1762,7 +1762,7 @@ impl CurrentIndex {
         scope_ref: &arkret_sdk::ScopeRef,
     ) -> anyhow::Result<Option<arkret_wire::MlsGroupValue>> {
         let realm_id = scope_ref
-            .realm_id_opt()
+            .realm_id()
             .ok_or_else(|| anyhow::anyhow!("MLS current scope has no Realm"))?;
         let _lease = self.acquire_lease().await?;
         anyhow::ensure!(
@@ -1925,7 +1925,7 @@ impl CurrentIndex {
                         && current.schema == arkret_wire::SchemaId::STRAND_V1,
                     "Strand current differs from its selected subject"
                 );
-                let expected_stream = arkret_sdk::CommitStreamRef::Realm {
+                let expected_stream = arkret_sdk::StreamRef::Realm {
                     realm_id: current.realm_id.clone(),
                 };
                 anyhow::ensure!(
@@ -1957,7 +1957,7 @@ impl CurrentIndex {
             !self.is_poisoned(),
             "current pointer durability is unresolved"
         );
-        let realm = scope.realm_id();
+        let realm = scope.require_realm_id()?;
         let generation = self.generation.load(Ordering::Acquire);
         let progress = self.progress_at(realm.as_str(), generation).await?;
         anyhow::ensure!(
@@ -2004,7 +2004,7 @@ impl CurrentIndex {
         let arkret_sdk::ScopeRef::Realm { realm_id: realm } = scope else {
             anyhow::bail!("Call current requires an ordinary Realm scope");
         };
-        let expected_stream = arkret_sdk::CommitStreamRef::Realm {
+        let expected_stream = arkret_sdk::StreamRef::Realm {
             realm_id: realm.clone(),
         };
         let _lease = self.acquire_lease().await?;
@@ -2115,13 +2115,13 @@ impl CurrentIndex {
     /// A frame cannot overrule a newer locally verified governance observation.
     pub(crate) async fn signal_product_cut_current(
         &self,
-        material: &arkret_sdk::SignalProductAuthority,
+        material: &arkret_models_collaboration::RealmSignalProductAuthority,
     ) -> anyhow::Result<bool> {
         let _lease = self.acquire_lease().await?;
         if self.is_poisoned() {
             return Ok(false);
         }
-        let realm = material.current_realm_head.stream_ref.realm_id();
+        let realm = material.current_realm_head.stream_ref.require_realm_id()?;
         let progress = self
             .progress_at(realm.as_str(), self.generation.load(Ordering::Acquire))
             .await?;
@@ -2234,7 +2234,7 @@ impl CurrentIndex {
             .and_then(|cut| cut.search_floor.as_ref())
             .filter(|floor| complete && floor.history_access == arkret_sdk::HistoryAccess::SinceJoin)
             .and_then(|floor| floor.stream_floors.iter().find(|row| matches!(
-                &row.stream_ref, arkret_wire::CommitStreamRef::Realm { realm_id } if realm_id.as_str() == realm
+                &row.stream_ref, arkret_wire::StreamRef::Realm { realm_id } if realm_id.as_str() == realm
             )))
             .map(|row| row.oldest_position)
             .filter(|position| *position > 0 && entries.iter().any(|entry| matches!(
@@ -2245,7 +2245,7 @@ impl CurrentIndex {
             .map(|cut| &cut.stream_heads)
             .or_else(|| progress.baseline.as_ref().map(|baseline| &baseline.coverage.stream_heads))
             .and_then(|heads| heads.iter().find(|head| matches!(
-                &head.stream_ref, arkret_wire::CommitStreamRef::Realm { realm_id } if realm_id.as_str() == realm
+                &head.stream_ref, arkret_wire::StreamRef::Realm { realm_id } if realm_id.as_str() == realm
             )))
             .map(|head| head.stream_position);
         Ok(CurrentRealmRead {
@@ -2332,7 +2332,7 @@ impl CurrentIndex {
         &self,
         expected_generation: u64,
         frame: &AccountSubscribeFrame,
-        resolved_preview_streams: &std::collections::BTreeSet<arkret_sdk::CommitStreamRef>,
+        resolved_preview_streams: &std::collections::BTreeSet<arkret_sdk::StreamRef>,
     ) -> anyhow::Result<CurrentStage> {
         self.stage_verified_frame_with_snapshots(
             expected_generation,
@@ -2348,7 +2348,7 @@ impl CurrentIndex {
         &self,
         expected_generation: u64,
         frame: &AccountSubscribeFrame,
-        resolved_preview_streams: &std::collections::BTreeSet<arkret_sdk::CommitStreamRef>,
+        resolved_preview_streams: &std::collections::BTreeSet<arkret_sdk::StreamRef>,
         snapshots: &BTreeMap<String, crate::realm_events_engine::VerifiedCurrentSnapshot>,
     ) -> anyhow::Result<CurrentStage> {
         self.stage_committed_frame_with_snapshots(
@@ -2368,7 +2368,7 @@ impl CurrentIndex {
         &self,
         committed_generation: impl FnOnce() -> anyhow::Result<u64>,
         frame: &AccountSubscribeFrame,
-        resolved_preview_streams: &std::collections::BTreeSet<arkret_sdk::CommitStreamRef>,
+        resolved_preview_streams: &std::collections::BTreeSet<arkret_sdk::StreamRef>,
         snapshots: &BTreeMap<String, crate::realm_events_engine::VerifiedCurrentSnapshot>,
         account_scope_changes: Option<&dyn Fn() -> anyhow::Result<BTreeSet<String>>>,
         verified_history: Option<&crate::realm_events_engine::VerifiedAccountFrame>,
@@ -2404,7 +2404,7 @@ impl CurrentIndex {
         &self,
         expected_generation: u64,
         response: &arkret_sdk::http_client::own_station_results::BoundOwnStationResponse<
-            arkret_sdk::RealmId,
+            arkret_sdk::StreamRef,
             arkret_sdk::RealmStateSnapshot,
         >,
         guard: &dyn Fn() -> anyhow::Result<()>,
@@ -2418,7 +2418,7 @@ impl CurrentIndex {
         &self,
         committed_generation: impl FnOnce() -> anyhow::Result<u64>,
         response: &arkret_sdk::http_client::own_station_results::BoundOwnStationResponse<
-            arkret_sdk::RealmId,
+            arkret_sdk::StreamRef,
             arkret_sdk::RealmStateSnapshot,
         >,
         guard: &dyn Fn() -> anyhow::Result<()>,
@@ -2437,7 +2437,7 @@ impl CurrentIndex {
         &self,
         committed_generation: impl FnOnce() -> anyhow::Result<u64>,
         response: &arkret_sdk::http_client::own_station_results::BoundOwnStationResponse<
-            arkret_sdk::RealmId,
+            arkret_sdk::StreamRef,
             arkret_sdk::RealmStateSnapshot,
         >,
         transition: Option<crate::realm_events_engine::PinDisclosureTransition>,
@@ -2456,7 +2456,8 @@ impl CurrentIndex {
         };
         check()?;
         let snapshot = response.value()?;
-        let realm = snapshot.realm_id.to_string();
+        let realm_id = response.request().require_realm_id()?;
+        let realm = realm_id.to_string();
         let mut originals = Vec::new();
         for page in pages {
             anyhow::ensure!(
@@ -2469,7 +2470,7 @@ impl CurrentIndex {
             committed_events: (!originals.is_empty()).then_some(originals),
             current: Some(
                 arkret_models_collaboration::sync_frames::current_states::AccountStateView {
-                    realm_id: snapshot.realm_id.clone(),
+                    realm_id: realm_id.clone(),
                     governance_generation: snapshot.governance_generation,
                     stream_heads: snapshot.visible_stream_heads.clone(),
                     entries: snapshot.current_state_entries.clone(),
@@ -2551,7 +2552,7 @@ impl CurrentIndex {
         committed_generation: impl FnOnce() -> anyhow::Result<u64>,
         frame: Option<&AccountSubscribeFrame>,
         standalone: Option<(String, arkret_sdk::sync::RealmSyncEntry)>,
-        resolved_preview_streams: &std::collections::BTreeSet<arkret_sdk::CommitStreamRef>,
+        resolved_preview_streams: &std::collections::BTreeSet<arkret_sdk::StreamRef>,
         snapshots: &BTreeMap<String, &arkret_sdk::RealmStateSnapshot>,
         guard: &dyn Fn() -> anyhow::Result<()>,
         bound: Option<(
@@ -2586,7 +2587,7 @@ impl CurrentIndex {
         committed_generation: impl FnOnce() -> anyhow::Result<u64>,
         frame: Option<&AccountSubscribeFrame>,
         standalone: Option<(String, arkret_sdk::sync::RealmSyncEntry)>,
-        resolved_preview_streams: &std::collections::BTreeSet<arkret_sdk::CommitStreamRef>,
+        resolved_preview_streams: &std::collections::BTreeSet<arkret_sdk::StreamRef>,
         snapshots: &BTreeMap<String, &arkret_sdk::RealmStateSnapshot>,
         guard: &dyn Fn() -> anyhow::Result<()>,
         bound: Option<(
@@ -3928,13 +3929,13 @@ mod tests {
         let storage_path = path();
         let store = index(&storage_path, 0).await;
         let head = arkret_wire::CommitStreamHead {
-            stream_ref: arkret_wire::CommitStreamRef::Realm {
+            stream_ref: arkret_wire::StreamRef::Realm {
                 realm_id: REALM.parse().unwrap(),
             },
             commit_id: COMMIT.parse().unwrap(),
             stream_position: 1,
         };
-        let material = arkret_sdk::SignalProductAuthority {
+        let material = arkret_models_collaboration::RealmSignalProductAuthority {
             authority_commit_id: head.commit_id.clone(),
 
             current_realm_head: head.clone(),
@@ -3999,7 +4000,7 @@ mod tests {
                 selector: CurrentSelector::MemberState {
                     actor_id: actor.clone(),
                 },
-                source_stream_ref: arkret_sdk::CommitStreamRef::Realm {
+                source_stream_ref: arkret_sdk::StreamRef::Realm {
                     realm_id: realm.clone(),
                 },
                 revision: arkret_wire::CurrentRevision {
@@ -4053,7 +4054,7 @@ mod tests {
                     selector: CurrentSelector::Strand {
                         strand_id: strand_id.clone(),
                     },
-                    source_stream_ref: arkret_sdk::CommitStreamRef::Realm {
+                    source_stream_ref: arkret_sdk::StreamRef::Realm {
                         realm_id: realm.clone(),
                     },
                     revision: arkret_wire::CurrentRevision {
@@ -4116,7 +4117,7 @@ mod tests {
     }
     static NEXT_TEST_PATH: AtomicU64 = AtomicU64::new(0);
     const REALM: &str = "ak:realm:AY789mrKRCQEVlbVgiTgLdjVO5oCMJiUCrF-D-JlRNxI";
-    const COMMIT: &str = "ak:realm_commit:AT33EWBTXdTx5CjY-ogbIIF2T4vh-v7jCMCQ80Fss2Rq";
+    const COMMIT: &str = "ak:stream_commit:AT33EWBTXdTx5CjY-ogbIIF2T4vh-v7jCMCQ80Fss2Rq";
     #[test]
     fn exact_current_generation_accepts_signed_snapshot_and_preserves_invalidation_guards() {
         let realm: arkret_sdk::RealmId = REALM.parse().unwrap();
@@ -4129,7 +4130,7 @@ mod tests {
                 search_grants: None,
                 snapshot_id: arkret_wire::RealmSnapshotId::from_digest([7; 32]),
                 stream_heads: vec![arkret_wire::CommitStreamHead {
-                    stream_ref: arkret_wire::CommitStreamRef::Realm {
+                    stream_ref: arkret_wire::StreamRef::Realm {
                         realm_id: realm.clone(),
                     },
                     stream_position: 8,
@@ -4210,11 +4211,11 @@ mod tests {
             CurrentTarget::Realm
         );
     }
-    fn commit_at(position: u64) -> arkret_sdk::RealmCommitId {
+    fn commit_at(position: u64) -> arkret_sdk::StreamCommitId {
         if position == 1 {
             COMMIT.parse().unwrap()
         } else {
-            arkret_sdk::RealmCommitId::from_digest(arkret_sdk::canonical::sha256_bytes(
+            arkret_sdk::StreamCommitId::from_digest(arkret_sdk::canonical::sha256_bytes(
                 position.to_be_bytes(),
             ))
         }
@@ -4442,14 +4443,14 @@ mod tests {
                 )
                 .unwrap(),
             },
-            source_stream_ref: arkret_wire::CommitStreamRef::Realm {
+            source_stream_ref: arkret_wire::StreamRef::Realm {
                 realm_id: arkret_wire::RealmId::new(
                     "ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
                 )
                 .unwrap(),
             },
             revision: CurrentRevision {
-                commit_id: arkret_sdk::RealmCommitId::from_digest([1; 32]),
+                commit_id: arkret_sdk::StreamCommitId::from_digest([1; 32]),
                 stream_position: 1,
             },
             value: json!({"status":"value","value":null}),
@@ -4593,7 +4594,7 @@ mod tests {
             }))
             .unwrap()
         };
-        let preview_stream = arkret_sdk::CommitStreamRef::Realm {
+        let preview_stream = arkret_sdk::StreamRef::Realm {
             realm_id: arkret_sdk::RealmId::new(REALM).unwrap(),
         };
 
@@ -4978,7 +4979,7 @@ mod tests {
             assert_eq!(heads.len(), 1);
             assert_eq!(heads[0].stream_position, 1);
             assert_eq!(heads[0].commit_id.as_str(), COMMIT);
-            assert_eq!(heads[0].stream_ref.realm_id(), &realm);
+            assert_eq!(heads[0].stream_ref.require_realm_id().unwrap(), &realm);
         }
         assert_eq!(index.read_progress(REALM).await.unwrap(), before);
         assert_eq!(index.generation.load(Ordering::Acquire), generation);
@@ -5278,7 +5279,7 @@ mod tests {
         value["epoch"] = json!(2);
         assert!(plan_current_entry(&progress, None, &conflict, Some(&fresh), true).is_err());
         let CurrentState::Value { revision, .. } = &mut conflict;
-        revision.commit_id = "ak:realm_commit:Aaurq6urq6urq6urq6urq6urq6urq6urq6urq6urq6ur"
+        revision.commit_id = "ak:stream_commit:Aaurq6urq6urq6urq6urq6urq6urq6urq6urq6urq6ur"
             .parse()
             .unwrap();
         assert!(plan_current_entry(&progress, None, &conflict, Some(&invalid), true).is_err());
@@ -5286,7 +5287,7 @@ mod tests {
         let CurrentState::Value {
             source_stream_ref, ..
         } = &mut foreign;
-        *source_stream_ref = arkret_sdk::CommitStreamRef::Realm {
+        *source_stream_ref = arkret_sdk::StreamRef::Realm {
             realm_id: OTHER_REALM.parse().unwrap(),
         };
         assert!(plan_current_entry(&progress, None, &foreign, Some(&invalid), true).is_err());
@@ -5412,7 +5413,7 @@ mod tests {
         let old = row(7, false);
         let mut value = serde_json::to_value(row(7, false)).unwrap();
         value["revision"]["commit_id"] =
-            json!("ak:realm_commit:Aaurq6urq6urq6urq6urq6urq6urq6urq6urq6urq6ur");
+            json!("ak:stream_commit:Aaurq6urq6urq6urq6urq6urq6urq6urq6urq6urq6ur");
         let fork: CurrentState = serde_json::from_value(value).unwrap();
         assert!(
             plan_current_entry(
@@ -5711,11 +5712,11 @@ mod tests {
         let store = index(&path, 0).await;
         let c = CURSORS[0];
         let head = |position: u64| arkret_sdk::CommitStreamHead {
-            stream_ref: arkret_sdk::CommitStreamRef::Realm {
+            stream_ref: arkret_sdk::StreamRef::Realm {
                 realm_id: REALM.parse().unwrap(),
             },
             stream_position: position,
-            commit_id: arkret_sdk::RealmCommitId::from_digest([position as u8; 32]),
+            commit_id: arkret_sdk::StreamCommitId::from_digest([position as u8; 32]),
         };
         let at = |mut row: CurrentState, position: u64| {
             let CurrentState::Value { revision, .. } = &mut row;
@@ -6100,7 +6101,7 @@ mod tests {
                 source_stream_ref, ..
             } = entry;
             source_stream_ref
-                == &arkret_sdk::CommitStreamRef::Realm {
+                == &arkret_sdk::StreamRef::Realm {
                     realm_id: arkret_sdk::RealmId::new(REALM).unwrap(),
                 }
         }));
@@ -6529,7 +6530,7 @@ mod tests {
             .as_mut()
             .unwrap()
             .stream_heads[0]
-            .commit_id = arkret_sdk::RealmCommitId::from_digest([9; 32]);
+            .commit_id = arkret_sdk::StreamCommitId::from_digest([9; 32]);
         let error = index.stage_frame(1, &fork).await.err().unwrap();
         assert!(!error.is::<CurrentCutSuperseded>());
         assert_eq!(index.generation.load(Ordering::Acquire), 1);

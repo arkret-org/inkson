@@ -34,6 +34,8 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use arkret_models_collaboration::signal_message_stream::SignalTargetRef;
+use arkret_models_collaboration::{SidecarSignalSender, SignalProductAuthority};
 use chrono::{DateTime, Utc};
 use garth::RetrySchedule;
 use garth::signal::{
@@ -333,7 +335,12 @@ impl LiveSignalProjection {
 pub fn live_signal_projection_key(signal: &AdmittedSignal) -> garth::Result<String> {
     let target = match &signal.payload {
         arkret_sdk::SignalPlaintext::Presence(_) => String::new(),
-        arkret_sdk::SignalPlaintext::Typing(typing) => typing.strand_id.to_string(),
+        arkret_sdk::SignalPlaintext::Typing(typing) => format!(
+            "{}|{}",
+            signal.scope_ref().effective_scope_key()?,
+            serde_json::to_string(&typing.target_ref)
+                .map_err(|e| garth::Error::Protocol(e.to_string()))?
+        ),
         _ => {
             return Err(garth::Error::Protocol(
                 "only presence and typing have a live projection key".to_owned(),
@@ -485,10 +492,57 @@ impl InksonSignalSink {
 
 /// Containment is a separate recipient check after genuine MLS decryption.
 /// It grants no action permission; the existing product gates remain in place.
+fn product_target(signal: &AdmittedSignal) -> Option<&SignalTargetRef> {
+    match &signal.payload {
+        arkret_sdk::SignalPlaintext::Typing(value) => Some(&value.target_ref),
+        arkret_sdk::SignalPlaintext::MessageStream(value) => Some(value.target_ref()),
+        _ => None,
+    }
+}
+
+pub(crate) fn preview_authorized(signal: &AdmittedSignal, now: DateTime<Utc>) -> bool {
+    use arkret_policy::signal_authorization as policy;
+    if signal.expires_at <= now {
+        return false;
+    }
+    match (signal.product_authority.as_deref(), product_target(signal)) {
+        (
+            Some(SignalProductAuthority::Realm(material)),
+            Some(SignalTargetRef::Strand { strand_id }),
+        ) => {
+            material.authority_commit_id == signal.authority_commit_id
+                && policy::message_stream_allowed(
+                    material,
+                    signal.actor_id(),
+                    signal.scope_ref(),
+                    strand_id,
+                    now,
+                )
+        }
+        (
+            Some(SignalProductAuthority::Sidecar(material)),
+            Some(SignalTargetRef::SidecarContext { source_context_ref }),
+        ) => {
+            material.authority_commit_id == signal.authority_commit_id
+                && policy::sidecar_message_stream_allowed(
+                    material,
+                    signal.scope_ref(),
+                    source_context_ref,
+                    now,
+                )
+        }
+        _ => false,
+    }
+}
+
 fn plaintext_strand_target(signal: &AdmittedSignal) -> garth::Result<Option<arkret_sdk::StrandId>> {
     match &signal.payload {
-        arkret_sdk::SignalPlaintext::Typing(value) => Ok(Some(value.strand_id.clone())),
-        arkret_sdk::SignalPlaintext::MessageStream(value) => Ok(Some(value.strand_id().clone())),
+        arkret_sdk::SignalPlaintext::Typing(_) | arkret_sdk::SignalPlaintext::MessageStream(_) => {
+            Ok(match product_target(signal) {
+                Some(SignalTargetRef::Strand { strand_id }) => Some(strand_id.clone()),
+                _ => None,
+            })
+        }
         arkret_sdk::SignalPlaintext::ReadReceipt(value)
             if value.read_scope.kind == arkret_sdk::ReadScopeKind::Strand =>
         {
@@ -555,10 +609,16 @@ fn call_current_attempt_matches(
 impl InksonSignalSink {
     fn typing_blocked(&self, signal: &AdmittedSignal, now: DateTime<Utc>) -> bool {
         self.state_store.read(|store| {
+            let Some(realm_id) = signal.scope_ref().realm_id() else {
+                return crate::account_data::hides_typing(
+                    &store.client_blocklist(),
+                    signal,
+                    &[],
+                    now,
+                );
+            };
             let row = garth::mls::membership::validated_realm_roster_entries(
-                store
-                    .realm_tree_projection(signal.scope_ref().realm_id().as_str())
-                    .as_ref(),
+                store.realm_tree_projection(realm_id.as_str()).as_ref(),
             )
             .into_iter()
             .find(|row| row.actor_id == *signal.actor_id());
@@ -570,7 +630,7 @@ impl InksonSignalSink {
                     let policies =
                         crate::identity::member_identity_store::realm_handle_issuer_policies(
                             store,
-                            signal.scope_ref().realm_id().as_str(),
+                            realm_id.as_str(),
                         );
                     row.handle_claims
                         .as_deref()
@@ -580,7 +640,7 @@ impl InksonSignalSink {
                             arkret_sdk::identity::select_primary_handle(
                                 &arkret_sdk::identity::PrimaryHandleSelectInput {
                                     account_id: account,
-                                    context: Some(signal.scope_ref().realm_id().as_str()),
+                                    context: Some(realm_id.as_str()),
                                     claim_set_snapshot: std::slice::from_ref(claim),
                                     handle_issuer_policies: &policies,
                                     holder_primary_handle_at_as_of: None,
@@ -599,7 +659,7 @@ impl InksonSignalSink {
     fn typing_product_allowed(
         &self,
         signal: &AdmittedSignal,
-        strand: &arkret_sdk::StrandId,
+        target: &SignalTargetRef,
         now: DateTime<Utc>,
     ) -> bool {
         let Some(recipient) = self.state_store.read(|store| store.active_authority()) else {
@@ -608,6 +668,13 @@ impl InksonSignalSink {
         signal.expires_at > now
             && !self.typing_blocked(signal, now)
             && signal.product_authority.as_deref().is_some_and(|material| {
+                let (
+                    SignalProductAuthority::Realm(material),
+                    SignalTargetRef::Strand { strand_id: strand },
+                ) = (material, target)
+                else {
+                    return self.private_product_allowed(signal, now);
+                };
                 material.authority_commit_id == signal.authority_commit_id
                     && arkret_policy::signal_authorization::typing_visible(
                         material,
@@ -624,6 +691,56 @@ impl InksonSignalSink {
                         now,
                     )
             })
+    }
+
+    fn private_product_allowed(&self, signal: &AdmittedSignal, now: DateTime<Utc>) -> bool {
+        let (
+            Some(SignalProductAuthority::Sidecar(material)),
+            Some(SignalTargetRef::SidecarContext { source_context_ref }),
+            Some(id),
+        ) = (
+            signal.product_authority.as_deref(),
+            product_target(signal),
+            signal.scope_ref().sidecar_id(),
+        )
+        else {
+            return false;
+        };
+        if signal.expires_at <= now || material.authority_commit_id != signal.authority_commit_id {
+            return false;
+        }
+        let permitted = match &signal.payload {
+            arkret_sdk::SignalPlaintext::Typing(_) => {
+                arkret_policy::signal_authorization::sidecar_typing_allowed(
+                    material,
+                    signal.scope_ref(),
+                    source_context_ref,
+                    now,
+                )
+            }
+            arkret_sdk::SignalPlaintext::MessageStream(_) => preview_authorized(signal, now),
+            _ => false,
+        };
+        permitted && self.state_store.read(|store| {
+            if store.current_reset_required() || crate::account_data::is_blocked(&store.client_blocklist(),&signal.actor_id().to_string()) {return false}
+            let Ok((snapshot,history)) = store.verified_sidecar_inputs(id.as_str()) else {return false};
+            if !snapshot.visible_stream_heads.contains(&material.current_scope_head) ||
+               !snapshot.current_state_entries.iter().any(|row| matches!(row,arkret_sdk::CurrentState::Value {
+                   selector:arkret_sdk::CurrentSelector::SidecarContext {sidecar_id,source_context_ref:context},
+                   source_stream_ref,..} if sidecar_id == id && context==source_context_ref && source_stream_ref == &material.current_scope_head.stream_ref)) {
+                return false;
+            }
+            let Some(creation) = history.get(id.as_str()).and_then(|rows|rows.first()) else { return false };
+            let Some(owner) = creation.event.actor_id.as_account_id() else { return false };
+            if creation.event.kind != arkret_sdk::EventKind::SidecarCreate || store.active_authority().as_ref()!=Some(owner) { return false; }
+            match (&material.current_sender, signal.sender_endpoint()) {
+                (SidecarSignalSender::Owner {..},arkret_sdk::SignalSequenceEndpoint::AccountDevice {..}) =>
+                    signal.actor_id() == &creation.event.actor_id,
+                (SidecarSignalSender::Agent {..},arkret_sdk::SignalSequenceEndpoint::AgentKey {..}) =>
+                    signal.actor_id().as_account_id().is_some_and(|account| account != owner),
+                _ => false,
+            }
+        })
     }
 
     /// Recheck retained authenticated Typing without waiting for a peer frame.
@@ -682,7 +799,7 @@ impl InksonSignalSink {
     async fn refresh_message_streams(&self, now: DateTime<Utc>) {
         let mut eligible = Vec::new();
         for signal in self.products.retained_message_streams() {
-            let arkret_sdk::SignalPlaintext::MessageStream(frame) = &signal.payload else {
+            let arkret_sdk::SignalPlaintext::MessageStream(_) = &signal.payload else {
                 continue;
             };
             if signal.expires_at > now
@@ -690,15 +807,7 @@ impl InksonSignalSink {
                     .strand_target_at_verified_cut(&signal)
                     .await
                     .unwrap_or(false)
-                && signal.product_authority.as_deref().is_some_and(|material| {
-                    arkret_policy::signal_authorization::message_stream_allowed(
-                        material,
-                        signal.actor_id(),
-                        signal.scope_ref(),
-                        frame.strand_id(),
-                        now,
-                    )
-                })
+                && preview_authorized(&signal, now)
             {
                 eligible.push(signal);
             }
@@ -707,6 +816,15 @@ impl InksonSignalSink {
     }
 
     async fn strand_target_at_verified_cut(&self, signal: &AdmittedSignal) -> garth::Result<bool> {
+        if product_target(signal).is_some()
+            && (signal.scope_ref().sidecar_id().is_some()
+                || matches!(
+                    product_target(signal),
+                    Some(SignalTargetRef::SidecarContext { .. })
+                ))
+        {
+            return Ok(self.private_product_allowed(signal, crate::clock::now_utc()));
+        }
         let Some(strand) = plaintext_strand_target(signal)? else {
             return Ok(true);
         };
@@ -736,7 +854,8 @@ impl InksonSignalSink {
             arkret_sdk::SignalPlaintextKind::MessageStream
                 | arkret_sdk::SignalPlaintextKind::Typing
         ) {
-            let Some(material) = signal.product_authority.as_deref() else {
+            let Some(SignalProductAuthority::Realm(material)) = signal.product_authority.as_deref()
+            else {
                 return Ok(false);
             };
             if !index
@@ -754,7 +873,7 @@ impl InksonSignalSink {
             }
         }
         if let arkret_sdk::SignalPlaintext::Typing(typing) = &signal.payload
-            && !self.typing_product_allowed(signal, &typing.strand_id, crate::clock::now_utc())
+            && !self.typing_product_allowed(signal, &typing.target_ref, crate::clock::now_utc())
         {
             return Ok(false);
         }
@@ -773,7 +892,7 @@ impl InksonSignalSink {
                 .await
         } else {
             index
-                .read_strand_ready(signal.scope_ref().realm_id(), &strand)
+                .read_strand_ready(signal.scope_ref().require_realm_id()?, &strand)
                 .await
         }
         .map_err(|_| garth::Error::Protocol("Signal Strand current is not ready".to_owned()))?;
@@ -805,13 +924,14 @@ impl InksonSignalSink {
         };
         let now = crate::clock::now_utc();
         let actor = serde_json::to_value(signal.actor_id()).ok();
+        let target = serde_json::to_value(&typing.target_ref).ok();
         let visible_count = self.state_store.read(|store| {
             store
                 .load()
                 .presence_projection
                 .iter()
                 .filter(|body| {
-                    body.get("strand_id").and_then(Value::as_str) == Some(typing.strand_id.as_str())
+                    body.get("target_ref") == target.as_ref()
                         && body.get("actor_id") == actor.as_ref()
                         && body.get("typing").and_then(Value::as_bool) == Some(true)
                         && body
@@ -826,12 +946,12 @@ impl InksonSignalSink {
             principal,
             epoch,
             serde_json::json!({
-                "scope_ref": signal.scope_ref(), "strand_id": typing.strand_id,
+                "scope_ref": signal.scope_ref(), "target_ref": typing.target_ref,
                 "sender_actor_id": signal.actor_id(), "sender_endpoint": signal.sender_endpoint(),
                 "payload_sequence": signal.payload_sequence(), "typing": typing.typing,
                 "observed_at": now, "expires_at": signal.expires_at,
                 "product_authority_present": signal.product_authority.is_some(),
-                "typing_product_allowed": self.typing_product_allowed(signal, &typing.strand_id, now),
+                "typing_product_allowed": self.typing_product_allowed(signal, &typing.target_ref, now),
                 "admitted_and_decrypted": true, "target_scope_matches": target_scope_matches,
                 "target_scope_error": target_scope_error,
                 "live_applied": live_applied, "visible_count": visible_count
@@ -840,7 +960,10 @@ impl InksonSignalSink {
     }
 
     async fn call_ready_for_dispatch(&self, signal: &AdmittedSignal) -> garth::Result<bool> {
-        if !matches!(signal.scope_ref(), arkret_sdk::ScopeRef::Realm { .. }) {
+        if !matches!(
+            signal.scope_ref().authority_scope(),
+            arkret_sdk::ScopeRef::Realm { .. }
+        ) {
             return Ok(false);
         }
         let (arkret_sdk::SignalPlaintext::CallSignal(call), Some(account)) =
@@ -848,6 +971,17 @@ impl InksonSignalSink {
         else {
             return Ok(false);
         };
+        let scoped = match &call.signal {
+            arkret_sdk::CallSignalData::Invite(_) | arkret_sdk::CallSignalData::Reject(_) => {
+                signal.scope_ref().validate_chat().is_ok()
+            }
+            _ => {
+                matches!(signal.scope_ref(),arkret_sdk::ScopeRef::Call{call_id,..} if call_id==&call.call_id)
+            }
+        };
+        if !scoped {
+            return Ok(false);
+        }
         let valid_until = signal
             .call_invitation
             .as_ref()
@@ -869,7 +1003,10 @@ impl InksonSignalSink {
         if let Some(delivery) = &signal.call_invitation
             && (!matches!(&call.signal, arkret_sdk::CallSignalData::Invite(_))
                 || delivery.invitation.holder_account_id != account.authority
-                || delivery.request.subject_device_id != account.device_id
+                || delivery.request.subject_endpoint
+                    != (arkret_wire::EndpointId::Device {
+                        device_id: account.device_id.clone(),
+                    })
                 || delivery.invitation.call_id != call.call_id
                 || delivery.invitation.scope_ref != *signal.scope_ref())
         {
@@ -893,7 +1030,7 @@ impl InksonSignalSink {
         let own = crate::transport::own_station_results::client_for_http(&http).await?;
         if crate::transport::media::call_scope::require_call_origin(
             &own,
-            signal.scope_ref(),
+            signal.scope_ref().authority_scope(),
             &call.call_id,
             &account.authority,
         )
@@ -916,7 +1053,7 @@ impl InksonSignalSink {
         crate::realm_events_engine::refresh_joined_realm(
             &http,
             &account.authority,
-            signal.scope_ref().realm_id(),
+            signal.scope_ref().require_realm_id()?,
             self.state_store.clone(),
         )
         .await?;
@@ -955,7 +1092,7 @@ impl InksonSignalSink {
         .await
         .map_err(|error| garth::Error::Protocol(format!("Call current is unavailable: {error}")))?;
         let current = index
-            .read_call_state_ready(signal.scope_ref(), &call.call_id)
+            .read_call_state_ready(signal.scope_ref().authority_scope(), &call.call_id)
             .await
             .map_err(|error| {
                 garth::Error::Protocol(format!("Call current is not ready: {error}"))
@@ -1044,7 +1181,10 @@ impl InksonSignalSink {
             || delivery.invitation.call_id != call.call_id
             || delivery.invitation.scope_ref != *signal.scope_ref()
             || delivery.invitation.inviter_actor_id != *signal.actor_id()
-            || delivery.request.subject_device_id != account.device_id
+            || delivery.request.subject_endpoint
+                != (arkret_wire::EndpointId::Device {
+                    device_id: account.device_id.clone(),
+                })
             || delivery.invitation.media
                 != (arkret_sdk::CallInvitationMedia {
                     audio: invite.media.audio,
@@ -1061,7 +1201,10 @@ impl InksonSignalSink {
                 delivery.invitation.call_id == call.call_id,
                 delivery.invitation.scope_ref == *signal.scope_ref(),
                 delivery.invitation.inviter_actor_id == *signal.actor_id(),
-                delivery.request.subject_device_id == account.device_id,
+                delivery.request.subject_endpoint
+                    == arkret_wire::EndpointId::Device {
+                        device_id: account.device_id.clone()
+                    },
                 delivery.invitation.media
                     == (arkret_sdk::CallInvitationMedia {
                         audio: invite.media.audio,
@@ -1223,7 +1366,10 @@ impl InksonSignalSink {
         .ok()?;
         let holder = arkret_sdk::ActorId::account(authority.clone());
         index
-            .read_parent_membership_revision_at_complete_cut(signal.scope_ref().realm_id(), &holder)
+            .read_parent_membership_revision_at_complete_cut(
+                signal.scope_ref().realm_id()?,
+                &holder,
+            )
             .await
             .ok()??;
 
@@ -1246,7 +1392,7 @@ impl InksonSignalSink {
 
     fn apply_live_body(&self, signal: &AdmittedSignal) -> garth::Result<bool> {
         if let arkret_sdk::SignalPlaintext::Typing(typing) = &signal.payload
-            && !self.typing_product_allowed(signal, &typing.strand_id, crate::clock::now_utc())
+            && !self.typing_product_allowed(signal, &typing.target_ref, crate::clock::now_utc())
         {
             return Ok(false);
         }
@@ -1607,6 +1753,7 @@ async fn run_signal_receive_attempt(
                         Ok(SignalReceiveOutcome::Accepted { .. }) => "admitted",
                         Ok(SignalReceiveOutcome::Expired) => "expired",
                         Ok(SignalReceiveOutcome::StaleSequence) => "stale_sequence",
+                        Ok(SignalReceiveOutcome::CallMediaLease(_)) => "call_media_lease",
                         Err(_) => "rejected",
                     };
                     let rejected_at = outcome.is_err().then(|| decryptor.observed_gate.get());
@@ -1624,6 +1771,11 @@ async fn run_signal_receive_attempt(
                 };
                 sink.handle(outcome).await?;
                 *healthy_progress = true;
+            }
+            lease @ arkret_models_collaboration::SignalStreamFrame::CallMediaLease { .. } => {
+                if signal_engine_is_active(ctx, generation, start_generation, start_profile_id) {
+                    crate::call_media_lease::observe(ctx, lease);
+                }
             }
             arkret_models_collaboration::SignalStreamFrame::Heartbeat => {
                 // The initial heartbeat alone must not reset a rapid failure
@@ -1858,7 +2010,7 @@ mod tests {
             signer_verification_method: arkret_sdk::DidUrl::new("did:web:alice.example#device-1")
                 .unwrap(),
             product_authority: None,
-            authority_commit_id: arkret_sdk::RealmCommitId::from_digest([41; 32]),
+            authority_commit_id: arkret_sdk::StreamCommitId::from_digest([41; 32]),
 
             expires_at: at(30),
             domain: arkret_sdk::SignalSequenceDomain {
@@ -1917,13 +2069,13 @@ mod tests {
         ));
         let signal = plaintext_of(
             "ak.typing",
-            json!({"kind":"ak.typing", "strand_id":id, "typing":true}),
+            json!({"kind":"ak.typing", "target_ref":{"kind":"strand","strand_id":id}, "typing":true}),
         );
         assert_eq!(
             plaintext_strand_target(&signal).unwrap().as_ref(),
             Some(&id)
         );
-        let realm = signal.scope_ref().realm_id().clone();
+        let realm = signal.scope_ref().require_realm_id().unwrap().clone();
         let strand =
             arkret_sdk::Strand::discussion(id, realm.clone(), "Target", signal.actor_id().clone());
         assert!(strand_scope_matches(&strand, signal.scope_ref()));
@@ -1938,7 +2090,7 @@ mod tests {
 
     fn authorize_typing(signal: &mut AdmittedSignal) {
         let head = arkret_sdk::CommitStreamHead {
-            stream_ref: arkret_sdk::CommitStreamRef::from_scope(signal.scope_ref(), None).unwrap(),
+            stream_ref: arkret_sdk::StreamRef::from_scope(signal.scope_ref(), None).unwrap(),
             commit_id: signal.authority_commit_id.clone(),
             stream_position: 1,
         };
@@ -1952,20 +2104,24 @@ mod tests {
             "authority_root_ref":{"kind":"realm_root", "realm_id":signal.scope_ref().realm_id(), "authority_event_ref":arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256,[73;32]), "authority_generation":"0"},
             "authority_depth":1, "status":"active", "issued_at":"2026-01-01T00:00:00.000Z"
         })).unwrap();
-        signal.product_authority = Some(Box::new(arkret_sdk::SignalProductAuthority {
-            authority_commit_id: signal.authority_commit_id.clone(),
+        signal.product_authority = Some(Box::new(
+            arkret_models_collaboration::SignalProductAuthority::Realm(
+                arkret_models_collaboration::RealmSignalProductAuthority {
+                    authority_commit_id: signal.authority_commit_id.clone(),
 
-            current_realm_head: head.clone(),
-            current_scope_head: head,
-            sent_at: crate::clock::now_utc(),
-            grants: vec![grant.clone()],
-            current_grants: vec![grant],
-            historical_product_policies: vec![],
-            current_product_policies: vec![],
-            owner_actions: vec![],
-            profile_actions: vec![],
-            agent: None,
-        }));
+                    current_realm_head: head.clone(),
+                    current_scope_head: head,
+                    sent_at: crate::clock::now_utc(),
+                    grants: vec![grant.clone()],
+                    current_grants: vec![grant],
+                    historical_product_policies: vec![],
+                    current_product_policies: vec![],
+                    owner_actions: vec![],
+                    profile_actions: vec![],
+                    agent: None,
+                },
+            ),
+        ));
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -2003,22 +2159,22 @@ mod tests {
         ));
         let mut signal = plaintext_of(
             "ak.typing",
-            json!({"kind":"ak.typing","strand_id":strand,"typing":true}),
+            json!({"kind":"ak.typing","target_ref":{"kind":"strand","strand_id":strand},"typing":true}),
         );
         signal.expires_at = crate::clock::now_utc() + chrono::Duration::seconds(5);
         assert!(!sink.apply_live_body(&signal).unwrap());
         assert!(store.lock().unwrap().load().presence_projection.is_empty());
         authorize_typing(&mut signal);
-        let realm = signal.scope_ref().realm_id().clone();
-        let stream = arkret_sdk::CommitStreamRef::Realm {
+        let realm = signal.scope_ref().require_realm_id().unwrap().clone();
+        let stream = arkret_sdk::StreamRef::Realm {
             realm_id: realm.clone(),
         };
-        let head = signal
-            .product_authority
-            .as_ref()
-            .unwrap()
-            .current_realm_head
-            .clone();
+        let arkret_models_collaboration::SignalProductAuthority::Realm(material) =
+            signal.product_authority.as_deref().unwrap()
+        else {
+            unreachable!()
+        };
+        let head = material.current_realm_head.clone();
         let row = |selector, value| arkret_sdk::CurrentState::Value {
             selector,
             source_stream_ref: stream.clone(),
@@ -2060,7 +2216,7 @@ mod tests {
                 commit_id: if position == 1 {
                     head.commit_id.clone()
                 } else {
-                    arkret_sdk::RealmCommitId::from_digest([79; 32])
+                    arkret_sdk::StreamCommitId::from_digest([79; 32])
                 },
                 stream_position: position,
             };
@@ -2085,12 +2241,12 @@ mod tests {
         assert_eq!(sink.live.lock().unwrap().len(), 1);
         let cached = store.lock().unwrap().load().presence_projection;
         let mut revoked = signal.clone();
-        revoked
-            .product_authority
-            .as_mut()
-            .unwrap()
-            .current_grants
-            .clear();
+        let arkret_models_collaboration::SignalProductAuthority::Realm(material) =
+            revoked.product_authority.as_deref_mut().unwrap()
+        else {
+            unreachable!()
+        };
+        material.current_grants.clear();
         assert!(!sink.apply_live_body(&revoked).unwrap());
         // An accepted governance advance invalidates the retained authority cut.
         // No new Typing frame is delivered and the original TTL is still live.
@@ -2128,7 +2284,7 @@ mod tests {
         ));
         let signal = plaintext_of(
             "ak.typing",
-            json!({"kind":"ak.typing","strand_id":strand,"typing":true}),
+            json!({"kind":"ak.typing","target_ref":{"kind":"strand","strand_id":strand},"typing":true}),
         );
         let now = crate::clock::now_utc();
         let device = match signal.sender_endpoint() {
@@ -2222,8 +2378,12 @@ mod tests {
         ));
         let mut direct = signal.clone();
         authorize_typing(&mut direct);
-        direct.product_authority.as_mut().unwrap().profile_actions =
-            vec![arkret_sdk::CapabilityActionId::TYPING_BROADCAST.into()];
+        let arkret_models_collaboration::SignalProductAuthority::Realm(material) =
+            direct.product_authority.as_deref_mut().unwrap()
+        else {
+            unreachable!()
+        };
+        material.profile_actions = vec![arkret_sdk::CapabilityActionId::TYPING_BROADCAST.into()];
         assert!(crate::account_data::hides_typing(
             &[entry],
             &direct,
@@ -2271,7 +2431,7 @@ mod tests {
         ));
         let mut signal = plaintext_of(
             "ak.typing",
-            json!({"kind":"ak.typing", "strand_id":id, "typing":true}),
+            json!({"kind":"ak.typing", "target_ref":{"kind":"strand","strand_id":id}, "typing":true}),
         );
         signal.expires_at = crate::clock::now_utc() + chrono::Duration::seconds(30);
         authorize_typing(&mut signal);
@@ -2322,7 +2482,7 @@ mod tests {
         ));
         let signal = plaintext_of(
             "ak.typing",
-            json!({"kind":"ak.typing", "strand_id":id, "typing":true}),
+            json!({"kind":"ak.typing", "target_ref":{"kind":"strand","strand_id":id}, "typing":true}),
         );
         // Accepted fixture isolates product containment; it claims no transport/MLS proof.
         sink.handle(SignalReceiveOutcome::Accepted {
@@ -2435,10 +2595,7 @@ mod tests {
             7,
             arkret_sdk::CallSignalData::Invite(arkret_sdk::CallInviteSignalData {
                 lifetime_ms: 30_000,
-                offer: arkret_sdk::SessionDescription {
-                    sdp_type: arkret_sdk::SessionDescriptionType::Offer,
-                    sdp: "v=0".to_owned(),
-                },
+
                 media: arkret_sdk::CallMediaSelection {
                     audio: true,
                     video: false,
@@ -2567,10 +2724,7 @@ mod tests {
             7,
             arkret_sdk::CallSignalData::Invite(arkret_sdk::CallInviteSignalData {
                 lifetime_ms: 30_000,
-                offer: arkret_sdk::SessionDescription {
-                    sdp_type: arkret_sdk::SessionDescriptionType::Offer,
-                    sdp: "v=0".to_owned(),
-                },
+
                 media: arkret_sdk::CallMediaSelection {
                     audio: true,
                     video: true,

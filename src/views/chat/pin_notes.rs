@@ -47,7 +47,7 @@ fn source_note(
     target: &str,
 ) -> anyhow::Result<Option<String>> {
     anyhow::ensure!(
-        full.event.realm_id.as_str() == realm
+        full.event.scope_ref.effective_scope_key()? == realm
             && full.event.event_id == source.event_id
             && full.commit.commit_id == source.commit_id
             && full.commit.stream_ref == source.stream_ref
@@ -339,7 +339,7 @@ mod tests {
                 "target_ref":target, "rank":"r100", "note":"<plain note>"
             }),
         );
-        let realm = full.event.realm_id.clone();
+        let realm = full.event.require_realm_id().unwrap().clone();
         let source = arkret_sdk::CommittedEventRef {
             event_id: full.event.event_id.clone(),
             commit_id: full.commit.commit_id.clone(),
@@ -351,7 +351,7 @@ mod tests {
             Some("<plain note>".into())
         );
         let mut stale = source.clone();
-        stale.commit_id = arkret_sdk::RealmCommitId::from_digest([64; 32]);
+        stale.commit_id = arkret_sdk::StreamCommitId::from_digest([64; 32]);
         assert!(source_note(&full, &stale, realm.as_str(), &scope, &target).is_err());
         let other_scope = SharedPinScope {
             kind: SharedPinScopeKind::Realm,

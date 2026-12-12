@@ -44,7 +44,7 @@ fn creator_leaf_authority_from_group(
     }
     let (endpoint, authorization_event_ref) = match &creator.endpoint {
         arkret_sdk::MlsEndpointIdentity::HumanDevice { device_id, .. } => (
-            arkret_sdk::MlsWelcomeRecipientEndpoint::Device {
+            arkret_sdk::EndpointId::Device {
                 device_id: device_id.clone(),
             },
             creator.device_authorize_event_id.clone().ok_or_else(|| {
@@ -58,7 +58,7 @@ fn creator_leaf_authority_from_group(
             agent_key_authorize_event_id,
             ..
         } => (
-            arkret_sdk::MlsWelcomeRecipientEndpoint::AgentRuntime {
+            arkret_sdk::EndpointId::AgentRuntime {
                 verification_method: verification_method.clone(),
             },
             agent_key_authorize_event_id.clone(),
@@ -169,17 +169,17 @@ fn ensure_creator_mls_checkpoint_with_binding_inner(
             "realm_id is required for initial MLS group setup".to_owned(),
         ));
     }
-    super::reject_retired_minimal_metadata_realm(state_store, realm)?;
+    if sidecar_id.is_none() {
+        super::reject_retired_minimal_metadata_realm(state_store, realm)?;
+    }
 
-    let realm_typed = arkret_sdk::RealmId::new(realm.to_owned())
-        .map_err(|error| MlsRuntimeError::Genesis(format!("invalid Realm id: {error}")))?;
     let effective_scope = match sidecar_id.as_ref() {
         Some(sidecar_id) => arkret_sdk::ScopeRef::Sidecar {
-            realm_id: realm_typed.clone(),
             sidecar_id: sidecar_id.clone(),
         },
         None => arkret_sdk::ScopeRef::Realm {
-            realm_id: realm_typed.clone(),
+            realm_id: arkret_sdk::RealmId::new(realm.to_owned())
+                .map_err(|error| MlsRuntimeError::Genesis(format!("invalid Realm id: {error}")))?,
         },
     };
     let group_id = effective_scope
@@ -310,7 +310,9 @@ pub(crate) fn generate_creator_epoch_zero(
     getrandom::fill(&mut salt)
         .map_err(|err| MlsRuntimeError::Genesis(format!("MLS checkpoint salt: {err}")))?;
     let snapshot = garth::mls::checkpoint::encrypt_state(
-        effective_scope.realm_id().as_str(),
+        effective_scope
+            .effective_scope_key()
+            .map_err(|e| MlsRuntimeError::Genesis(e.to_string()))?,
         &post_state.group_id,
         post_state.epoch,
         &serialized_state,
@@ -318,7 +320,10 @@ pub(crate) fn generate_creator_epoch_zero(
         &salt,
     );
     let summary = InitialMlsCheckpointSummary {
-        realm_id: effective_scope.realm_id().to_string(),
+        realm_id: effective_scope
+            .effective_scope_key()
+            .map_err(|e| MlsRuntimeError::Genesis(e.to_string()))?
+            .to_string(),
         group_id: post_state.group_id.as_str().to_owned(),
         epoch: post_state.epoch,
         group_info_bytes,
@@ -343,7 +348,8 @@ pub(crate) fn freeze_creator_genesis_core(
     let created_at = payload.created_at;
     let suite = intent
         .effective_scope()
-        .realm_id()
+        .require_realm_id()
+        .map_err(|e| MlsRuntimeError::Genesis(e.to_string()))?
         .digest_suite_code()
         .digest_suite();
     arkret_sdk::TypedEventDraft::<arkret_sdk::event_spec::MlsGenesis>::new(
@@ -370,7 +376,11 @@ pub(crate) fn restore_creator_epoch_zero(
     if snapshot.epoch != 0
         || snapshot.admission_epoch != 0
         || snapshot.group_state_event_id.is_some()
-        || snapshot.realm_id != intent.effective_scope().realm_id().as_str()
+        || snapshot.scope_key
+            != intent
+                .effective_scope()
+                .effective_scope_key()
+                .map_err(|e| MlsRuntimeError::Genesis(e.to_string()))?
         || snapshot.group_id != intent.mls_group_id().as_str()
     {
         return Err(MlsRuntimeError::Genesis(
@@ -412,7 +422,7 @@ pub(crate) fn restore_creator_epoch_zero(
     Ok((
         raw,
         InitialMlsCheckpointSummary {
-            realm_id: snapshot.realm_id,
+            realm_id: snapshot.scope_key,
             group_id: snapshot.group_id,
             epoch: 0,
             group_info_bytes: group_info,
@@ -498,15 +508,13 @@ pub(crate) fn initial_mls_checkpoint_summary_with_pinned_binding(
         ));
     }
 
-    let realm_typed = arkret_sdk::RealmId::new(realm.to_owned())
-        .map_err(|error| MlsRuntimeError::Genesis(format!("invalid Realm id: {error}")))?;
     let effective_scope = match sidecar_id.as_ref() {
         Some(sidecar_id) => arkret_sdk::ScopeRef::Sidecar {
-            realm_id: realm_typed.clone(),
             sidecar_id: sidecar_id.clone(),
         },
         None => arkret_sdk::ScopeRef::Realm {
-            realm_id: realm_typed.clone(),
+            realm_id: arkret_sdk::RealmId::new(realm.to_owned())
+                .map_err(|error| MlsRuntimeError::Genesis(format!("invalid Realm id: {error}")))?,
         },
     };
     let expected_group_id = effective_scope
@@ -573,7 +581,7 @@ pub(crate) fn initial_mls_checkpoint_summary_with_pinned_binding(
     let creator_leaf_authority = creator_leaf_authority_from_group(&group, authority)?;
     if matches!(effective_scope, arkret_sdk::ScopeRef::Sidecar { .. })
         && creator_leaf_authority.endpoint
-            != (arkret_sdk::MlsWelcomeRecipientEndpoint::Device {
+            != (arkret_sdk::EndpointId::Device {
                 device_id: device_id.clone(),
             })
     {
@@ -582,7 +590,10 @@ pub(crate) fn initial_mls_checkpoint_summary_with_pinned_binding(
         ));
     }
     Ok(Some(InitialMlsCheckpointSummary {
-        realm_id: realm.to_owned(),
+        realm_id: effective_scope
+            .effective_scope_key()
+            .map_err(|e| MlsRuntimeError::Genesis(e.to_string()))?
+            .to_string(),
         group_id: group_id.as_str().to_owned(),
         epoch: group.epoch(),
         group_info_bytes,
@@ -624,6 +635,7 @@ pub fn build_mls_genesis_payload(
         ));
     }
     let payload = arkret_sdk::MlsGenesisPayload {
+        encryption_backup_strategy: None,
         cipher_suite: arkret_sdk::NonEmptyString::new(summary.cipher_suite.clone()).map_err(
             |error| MlsRuntimeError::Genesis(format!("invalid MLS cipher suite: {error}")),
         )?,

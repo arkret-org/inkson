@@ -214,6 +214,9 @@ pub struct LocalStateStore {
     /// [`MlsReceiveOverlay`]). Shared across clones like `persist_health` so
     /// a decrypt recorded through any handle is visible to every reader.
     mls_receive_overlay: Arc<Mutex<MlsReceiveOverlay>>,
+    // Reuse only the authenticated prefix admitted by this live account session.
+    // Never serialize these capabilities or recreate them from stored cursor bytes.
+    sidecar_replicas: sidecar_commits::LivePrivateReplicas,
     /// Process-only hydration fences for in-flight secure-cache clears.
     /// Shared by clones and bound to the exact account cache key.
     e2ee_cache_clears: Arc<Mutex<e2ee_secure_cache::CacheClearFences>>,
@@ -288,6 +291,7 @@ impl Clone for LocalStateStore {
             persist_health: Arc::clone(&self.persist_health),
             corrupt_account_scopes: Arc::clone(&self.corrupt_account_scopes),
             mls_receive_overlay: Arc::clone(&self.mls_receive_overlay),
+            sidecar_replicas: self.sidecar_replicas.clone(),
             e2ee_cache_clears: Arc::clone(&self.e2ee_cache_clears),
             e2ee_cache_reconciliations_seen: self.e2ee_cache_reconciliations_seen.clone(),
             e2ee_cache_clear_generations_seen: self.e2ee_cache_clear_generations_seen.clone(),
@@ -370,6 +374,7 @@ impl Default for LocalStateStore {
             persist_health: Arc::new(Mutex::new(None)),
             corrupt_account_scopes: Arc::new(Mutex::new(std::collections::BTreeSet::new())),
             mls_receive_overlay: Arc::new(Mutex::new(MlsReceiveOverlay::default())),
+            sidecar_replicas: Default::default(),
             e2ee_cache_clears: Arc::new(Mutex::new(Default::default())),
             e2ee_cache_reconciliations_seen: imbl::OrdSet::new(),
             e2ee_cache_clear_generations_seen: imbl::OrdMap::new(),
@@ -411,7 +416,7 @@ impl LocalStateStore {
 
     pub(crate) fn apply_sidecar_view_state(
         &mut self,
-        view_state: arkret_sdk::AgentSidecarViewState,
+        view_state: arkret_sdk::SidecarViewState,
     ) -> bool {
         self.sidecar_projection_fold.apply_view_state(view_state)
     }
@@ -421,7 +426,7 @@ impl LocalStateStore {
         controller_account_id: &arkret_sdk::AccountId,
         realm_id: &arkret_sdk::RealmId,
         strand_id: &arkret_sdk::StrandId,
-    ) -> Option<arkret_sdk::AgentSidecarViewState> {
+    ) -> Option<arkret_sdk::SidecarViewState> {
         self.sidecar_projection_fold
             .view_state(&controller_account_id.to_string(), realm_id, strand_id)
             .cloned()
@@ -702,6 +707,7 @@ impl LocalStateStore {
             persist_health: Arc::new(Mutex::new(None)),
             corrupt_account_scopes: Arc::new(Mutex::new(std::collections::BTreeSet::new())),
             mls_receive_overlay: Arc::new(Mutex::new(MlsReceiveOverlay::default())),
+            sidecar_replicas: Default::default(),
             e2ee_cache_clears: Arc::new(Mutex::new(Default::default())),
             e2ee_cache_reconciliations_seen: imbl::OrdSet::new(),
             e2ee_cache_clear_generations_seen: imbl::OrdMap::new(),

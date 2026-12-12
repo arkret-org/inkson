@@ -97,7 +97,7 @@ test("global search results preserve local text and routes across language chang
     const link = byClass(row, "global-search-result-link");
     const seal = byClass(row, "global-search-result-seal");
     await assertSearchSource(row);
-    await expect(searchReference(row, "commit")).toHaveText(/^ak:realm_commit:/);
+    await expect(searchReference(row, "commit")).toHaveText(/^ak:stream_commit:/);
     const realm = byClass(row, "global-search-result-realm");
     if (originalHref === null) {
       originalHref = await link.getAttribute("href");

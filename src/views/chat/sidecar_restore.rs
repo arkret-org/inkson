@@ -68,7 +68,7 @@ struct RestoreRetryEntry {
 
 #[derive(Default)]
 struct RestoreRetryBook {
-    // This book serves only agent_sidecar_get. Complete AccountId includes the
+    // This book serves only sidecar_get. Complete AccountId includes the
     // Station/service identity; cards, devices and remounts share its budget.
     endpoints: std::collections::BTreeMap<arkret_sdk::AccountId, RestoreRetryEntry>,
 }
@@ -198,7 +198,7 @@ pub(super) fn sidecar_reconciliation(
         let key = format!(
             "{base_url}|{authority}|{device_id}|{realm_id}|{strand_id}|{}|{}|{}|{credential}",
             session.trace_id,
-            session.mls_context.participant_authority_digest,
+            session.mls_context.as_ref().map(|c|c.participant_authority_digest.to_string()).unwrap_or_default(),
             session.membership_ready(),
         );
         if seen.get_untracked() == key {
@@ -238,9 +238,9 @@ pub(super) fn sidecar_reconciliation(
                     fence.check()?;
                     let view = api
                         .sdk_http_client()?
-                        .agent_sidecar_get(&session.sidecar_id)
+                        .sidecar_get(&session.sidecar_id)
                         .await?;
-                    crate::sidecar::validate_agent_sidecar_view(&view)?;
+                    crate::sidecar::validate_sidecar_view(&view)?;
                     anyhow::ensure!(
                         view.sidecar.id == session.sidecar_id
                             && view.sidecar.source_realm_id.as_str() == realm_id
@@ -270,7 +270,7 @@ pub(super) fn sidecar_reconciliation(
                         open.native_mls_ready =
                             state_store.read(|store|crate::sidecar::native_mls_ready_for_view(store,&view));
                         open.access_readiness = view.access_readiness;
-                        open.pending_access_reconciliations = view.pending_access_reconciliations;
+
                         open.mls_context = view.mls_context;
                         let ready = open.membership_ready();
                         if hosted.get_untracked().as_ref() != Some(&open) {
@@ -368,13 +368,13 @@ pub(super) fn sidecar_restore(
                             .await?;
                     let view = api
                         .sdk_http_client()?
-                        .agent_sidecar_get(&candidate.id)
+                        .sidecar_get(&candidate.id)
                         .await?;
-                    crate::sidecar::validate_agent_sidecar_view(&view)?;
+                    crate::sidecar::validate_sidecar_view(&view)?;
                     fence.check()?;
                     anyhow::ensure!(
                         view.sidecar.id == candidate.id
-                            && view.sidecar.realm_id == candidate.realm_id
+                            && view.sidecar.id == candidate.id
                             && view.sidecar.source_realm_id.as_str() == realm_id
                             && view.sidecar.controller_account_id == authority,
                         "Sidecar restore read changed its controller or native identity"
@@ -430,21 +430,19 @@ pub(super) fn sidecar_restore(
                             controller_account_id: authority.clone(),
                             addressed_agent_ids: last_addressed,
                             addressed_agent_label: "No agents addressed".to_owned(),
-                            home_realm_id: view.sidecar.realm_id.clone(),
+
                             source_realm_id: realm_id.clone(),
                             source_strand_id: strand_id.clone(),
                             sidecar_id: candidate.id.clone(),
                             access_readiness: view.access_readiness,
-                            pending_access_reconciliations: view
-                                .pending_access_reconciliations
-                                .clone(),
+
                             mls_context: view.mls_context.clone(),
                             native_mls_ready: false,
                             migrated_draft: String::new(),
                             opened_at: crate::clock::now_utc(),
                         });
                     session.access_readiness = view.access_readiness;
-                    session.pending_access_reconciliations = view.pending_access_reconciliations;
+
                     session.mls_context = view.mls_context;
                     session.native_mls_ready = native_ready;
 

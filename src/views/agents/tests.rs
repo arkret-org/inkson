@@ -2,7 +2,6 @@
 mod agent_tests {
     use super::super::*;
 
-
     #[test]
     fn actor_kind_label_maps_canonical_variants() {
         assert_eq!(actor_kind_label(Some("user")), Some("User"));
@@ -37,10 +36,6 @@ mod agent_tests {
     #[test]
     fn agent_state_badges_cover_management_lifecycle() {
         assert_eq!(agent_state_label("pending_runtime_key"), "Awaiting runtime");
-        assert_eq!(
-            agent_state_label("replacing"),
-            "Awaiting replacement runtime"
-        );
         assert_eq!(agent_state_label("active"), "Active");
         assert_eq!(agent_state_label("paused"), "Paused");
         assert_eq!(agent_state_label("deactivated"), "Deactivated");

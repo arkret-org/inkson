@@ -160,14 +160,7 @@ fn test_agent_projection(
             },
             blockers: match runtime_state {
                 AgentRuntimeState::Ready => Vec::new(),
-                AgentRuntimeState::Replacing => {
-                    vec![arkret_sdk::AgentReadinessBlocker::PairingOpen]
-                }
-                AgentRuntimeState::PendingRuntimeKey => vec![
-                    arkret_sdk::AgentReadinessBlocker::RuntimeKeyMissing,
-                    arkret_sdk::AgentReadinessBlocker::PairingOpen,
-                ],
-                AgentRuntimeState::PairingExpired => {
+                AgentRuntimeState::PendingRuntimeKey => {
                     vec![arkret_sdk::AgentReadinessBlocker::RuntimeKeyMissing]
                 }
             },
@@ -224,7 +217,7 @@ fn requested_scope_restores_configured_content_capabilities() {
 
 #[test]
 fn selected_agent_binding_compares_stable_core_ids_directly() {
-    let row = test_pairing_view(AgentLifecycleState::Active, AgentRuntimeState::Ready);
+    let row = test_agent_view(AgentLifecycleState::Active, AgentRuntimeState::Ready);
     let key_state = row.key_state.as_ref().unwrap();
 
     assert!(selected_agent_binding_matches(
@@ -244,7 +237,7 @@ fn selected_agent_binding_compares_stable_core_ids_directly() {
     ));
 }
 
-fn test_pairing_view(status: AgentLifecycleState, runtime_state: AgentRuntimeState) -> AgentView {
+fn test_agent_view(status: AgentLifecycleState, runtime_state: AgentRuntimeState) -> AgentView {
     let agent_id = arkret_sdk::project_did_to_core_id(
         &arkret_sdk::Did::new("did:web:agents.example:summary").unwrap(),
     )
@@ -258,10 +251,10 @@ fn test_pairing_view(status: AgentLifecycleState, runtime_state: AgentRuntimeSta
     )
     .unwrap();
     // Keyed agents (ready/replacing) carry an active authorization; never-keyed
-    // agents (pending_runtime_key/pairing_expired) do not.
+    // agents (pending_runtime_key) do not.
     let active_authorizations = match runtime_state {
-        AgentRuntimeState::Ready | AgentRuntimeState::Replacing => keyed_authorizations(),
-        AgentRuntimeState::PendingRuntimeKey | AgentRuntimeState::PairingExpired => Vec::new(),
+        AgentRuntimeState::Ready => keyed_authorizations(),
+        AgentRuntimeState::PendingRuntimeKey => Vec::new(),
     };
     AgentView {
         agent: test_agent_projection(status, runtime_state),
@@ -288,7 +281,7 @@ fn test_pairing_view(status: AgentLifecycleState, runtime_state: AgentRuntimeSta
             signer_resolution_evidence_ref: None,
             current_signer_evidence: None,
             current_key_authorization: None,
-            control_commit_id: arkret_sdk::RealmCommitId::from_digest([1; 32]),
+            control_commit_id: arkret_sdk::StreamCommitId::from_digest([1; 32]),
         }),
     }
 }
@@ -299,16 +292,16 @@ fn now_before_expiry() -> String {
 
 #[test]
 fn panel_view_picks_the_empty_state_copy_from_the_same_filter_the_list_uses() {
-    let deactivated = test_pairing_view(
+    let deactivated = test_agent_view(
         AgentLifecycleState::Deactivated,
-        AgentRuntimeState::PairingExpired,
+        AgentRuntimeState::PendingRuntimeKey,
     );
     assert_eq!(
         agent_empty_state(&[deactivated], "all", "", AgentListPhase::Ready),
         Some(AgentEmptyState::FirstUse)
     );
 
-    let paused = test_pairing_view(AgentLifecycleState::Paused, AgentRuntimeState::Ready);
+    let paused = test_agent_view(AgentLifecycleState::Paused, AgentRuntimeState::Ready);
     let rows = [paused];
     assert_eq!(
         agent_empty_state(&rows, "active", "", AgentListPhase::Ready),
@@ -330,7 +323,7 @@ fn panel_view_picks_the_empty_state_copy_from_the_same_filter_the_list_uses() {
 
 #[test]
 fn panel_view_drops_a_selection_the_active_filter_excludes() {
-    let rows = vec![test_pairing_view(
+    let rows = vec![test_agent_view(
         AgentLifecycleState::Paused,
         AgentRuntimeState::Ready,
     )];
@@ -350,13 +343,13 @@ fn panel_view_drops_a_selection_the_active_filter_excludes() {
 
 #[test]
 fn panel_view_projects_the_configured_capability_ceiling_onto_the_preset_rows() {
-    let rows = vec![test_pairing_view(
+    let rows = vec![test_agent_view(
         AgentLifecycleState::Active,
         AgentRuntimeState::Ready,
     )];
     let view = build_agent_admin_view(&rows, &agent_id(&rows[0]), "all", &now_before_expiry());
 
-    // `test_pairing_view` configures Read plus the default service scopes.
+    // `test_agent_view` configures Read plus the default service scopes.
     let content: Vec<_> = view
         .selected_content_capabilities
         .iter()

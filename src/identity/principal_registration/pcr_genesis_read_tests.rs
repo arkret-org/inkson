@@ -3,7 +3,7 @@
 
 use arkret_sdk::{
     ActorId, CommittedEventFullView, CurrentPrincipalRequestBody, PcrGenesisUnit,
-    PrincipalRegistrationAnchor, RealmCommit, RealmCommitId,
+    PrincipalRegistrationAnchor, StreamCommit, StreamCommitId,
 };
 use serde_json::json;
 
@@ -21,32 +21,31 @@ fn committed(unit: &PcrGenesisUnit) -> Vec<CommittedEventFullView> {
     ))
     .unwrap();
     let signing = ed25519_dalek::SigningKey::from_bytes(&[57; 32]);
-    let mut previous: Option<RealmCommitId> = None;
+    let mut previous: Option<StreamCommitId> = None;
     unit.events
         .iter()
         .enumerate()
         .map(|(position, event)| {
             let mut body = json!({
-                "realm_id":event.realm_id,
-                "stream_ref":arkret_sdk::CommitStreamRef::Realm { realm_id:event.realm_id.clone() },
+                "stream_ref":arkret_sdk::StreamRef::Realm { realm_id:event.require_realm_id().unwrap().clone() },
                 "stream_position":position, "previous_commit_ref":previous,
                 "event_ref":event.event_id, "governance_generation":"0",
                 "authority_ref":unit.create().event_id,
                 "committed_at":arkret_sdk::canonical::format_timestamp_canonical(event.created_at),
             });
             let bytes = arkret_sdk::canonical::canonical_json_bytes(&body).unwrap();
-            let id = RealmCommitId::from_digest(arkret_sdk::canonical::sha256_bytes(&bytes));
+            let id = StreamCommitId::from_digest(arkret_sdk::canonical::sha256_bytes(&bytes));
             body["commit_id"] = serde_json::to_value(&id).unwrap();
             let signature = arkret_sdk::sign_detached_object(
                 &body,
-                arkret_sdk::DetachedSignatureContext::RealmCommit,
+                arkret_sdk::DetachedSignatureContext::StreamCommit,
                 method.clone(),
                 event.created_at,
                 &signing,
             )
             .unwrap();
             body["signature"] = serde_json::to_value(signature).unwrap();
-            let commit: RealmCommit = serde_json::from_value(body).unwrap();
+            let commit: StreamCommit = serde_json::from_value(body).unwrap();
             commit.validate_content_address().unwrap();
             previous = Some(id);
             CommittedEventFullView {
@@ -71,7 +70,7 @@ pub(super) async fn assert_original_read(
     };
     let rows = committed(unit);
     let current = json!({
-        "request_id":request.request_id,"account_id":account,"principal_control_realm_id":unit.create().realm_id,
+        "request_id":request.request_id,"account_id":account,"principal_control_realm_id":unit.create().require_realm_id().unwrap(),
         "resolution_projection": {
             "did":resolution.did,"method_history_head":resolution.method_history_head,"version_id":resolution.version_id,
             "resolution_event_ref":unit.create().event_id,"updated_at":arkret_sdk::canonical::format_timestamp_canonical(unit.create().created_at),
@@ -137,7 +136,10 @@ pub(super) async fn assert_original_read(
         if case == "valid" {
             let read = read.unwrap_or_else(|error| panic!("valid private PCR read: {error}"));
             assert_eq!(read.account().unwrap(), account);
-            assert_eq!(read.realm().unwrap(), &unit.create().realm_id);
+            assert_eq!(
+                read.realm().unwrap(),
+                &unit.create().require_realm_id().unwrap()
+            );
             assert_eq!(read.unit().unwrap(), unit);
             assert_eq!(read.genesis().unwrap(), &rows[0]);
             let verified = arkret_sdk::verify_pcr_genesis_events(

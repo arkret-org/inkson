@@ -155,7 +155,6 @@ fn signed_sidecar_event_with_source_strand_id_never_enters_ordinary_timeline() {
     private["event_id"] = json!("ak:event:AQ4lJ43jR05ytJIf7AGNbPU_MuY1FqT_ny_e8MhCCnwc");
     private["scope_ref"] = json!({
         "kind": "sidecar",
-        "realm_id": realm,
         "sidecar_id": "ak:sidecar:AWea2MtI5dOI1LSRyI266_gQVrWUd0po0dxZiJNsH8kN"
     });
     private["payload"]["content"]["body"] = json!("private");
@@ -203,7 +202,6 @@ fn signed_sidecar_event_with_source_strand_id_never_enters_ordinary_timeline() {
     accepted_private.id = "ak:event:AQ4lJ43jR05ytJIf7AGNbPU_MuY1FqT_ny_e8MhCCnwc".into();
     accepted_private.body = "private accepted body".into();
     accepted_private.local_scope = Some(arkret_sdk::ScopeRef::Sidecar {
-        realm_id: arkret_sdk::RealmId::new(realm.to_owned()).unwrap(),
         sidecar_id: arkret_sdk::SidecarId::new(
             "ak:sidecar:AWea2MtI5dOI1LSRyI266_gQVrWUd0po0dxZiJNsH8kN",
         )
@@ -380,7 +378,7 @@ fn unverified_projection_tombstone_suppresses_exact_visible_body() {
 /// message payload carries no plaintext `metadata` at all.
 #[test]
 fn routed_request_binding_travels_only_in_encrypted_metadata_plaintext() {
-    let context = arkret_sdk::AgentSidecarExchangeRequestContext {
+    let context = arkret_sdk::SidecarExchangeRequestContext {
         source_track_ref: arkret_sdk::SidecarSourceTrackRef {
             realm_id: arkret_sdk::RealmId::new(
                 "ak:realm:AS8XThowW7JnZc80U10gJh-_lqkA-iSQ-LAvBXj6_9O5",
@@ -403,10 +401,10 @@ fn routed_request_binding_travels_only_in_encrypted_metadata_plaintext() {
         coordinator_agent_id: None,
         source_checkpoint_anchor_id: None,
     };
-    let binding = arkret_sdk::AgentSidecarEventExchangeBinding {
-        schema: arkret_sdk::SchemaId::AGENT_SIDECAR_EVENT_EXCHANGE_BINDING_V1.to_owned(),
+    let binding = arkret_sdk::SidecarEventExchangeBinding {
+        schema: arkret_sdk::SchemaId::SIDECAR_EVENT_EXCHANGE_BINDING_V1.to_owned(),
         exchange_id: "exchange-01964137000000000008".to_owned(),
-        role: arkret_sdk::AgentSidecarExchangeRole::Request,
+        role: arkret_sdk::SidecarExchangeRole::Request,
         request_event_id: None,
         completes_exchange: None,
         coordinator_assignment_event_id: None,
@@ -453,13 +451,13 @@ fn sidecar_native_message_never_appears_in_the_source_without_a_projection() {
 fn timeline_exchange_fixture(
     request: &str,
     response: &str,
-) -> arkret_sdk::AgentSidecarExchangeProjection {
+) -> arkret_sdk::SidecarExchangeProjection {
     let request = arkret_sdk::EventId::new(request).unwrap();
     let response = arkret_sdk::EventId::new(response).unwrap();
     let agent =
         crate::mls_api_helpers::principal_core_id("did:web:example.test:agents:assistant").unwrap();
-    arkret_sdk::AgentSidecarExchangeProjection {
-        schema: arkret_sdk::SchemaId::AGENT_SIDECAR_EXCHANGE_PROJECTION_V1.to_owned(),
+    arkret_sdk::SidecarExchangeProjection {
+        schema: arkret_sdk::SchemaId::SIDECAR_EXCHANGE_PROJECTION_V1.to_owned(),
         controller_account_id: local_fixture_account("did:web:alice.example"),
         sidecar_id: arkret_sdk::SidecarId::new(
             "ak:sidecar:AWea2MtI5dOI1LSRyI266_gQVrWUd0po0dxZiJNsH8kN",
@@ -486,10 +484,10 @@ fn timeline_exchange_fixture(
         participating_agent_ids: vec![agent],
         private_request_event_id: request.clone(),
         user_facing_response_event_ids: vec![response.clone()],
-        status: arkret_sdk::AgentSidecarExchangeStatus::Responding,
+        status: arkret_sdk::SidecarExchangeStatus::Responding,
         failure_reason_code: None,
         terminal_event_id: None,
-        folded_checkpoint: arkret_sdk::AgentSidecarFoldedCheckpoint {
+        folded_checkpoint: arkret_sdk::SidecarFoldedCheckpoint {
             event_ids: vec![request, response],
             event_set_digest: arkret_sdk::Hash::new(format!("sha256:{}", "00".repeat(32))).unwrap(),
             max_hlc: arkret_sdk::Hlc::from_components(15_000, 0, "a13f9c2e").unwrap(),

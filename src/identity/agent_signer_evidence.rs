@@ -2,10 +2,12 @@
 
 use std::collections::BTreeSet;
 
+use arkret_sdk::DidUrl;
+#[cfg(test)]
+use arkret_sdk::RealmId;
 use arkret_sdk::signatures::PublicKeyMaterial;
 #[cfg(test)]
 use arkret_sdk::{DidCoreId, SignerKeyResolution, SignerKeysQueryRequestBody};
-use arkret_sdk::{DidUrl, RealmId};
 #[cfg(test)]
 use garth::historical_agent_keys::{EventAgentSelector, query_selector};
 use garth::historical_agent_keys::{
@@ -92,17 +94,16 @@ pub(crate) async fn prefetch_durable_historical_agent_keys(
 /// cannot pass its ordinary `CommittedEventView` directly.
 fn index_verified_committed_event(
     store: &mut LocalStateStore,
-    realm_id: &RealmId,
     view: &arkret_wire::CommittedEventView,
 ) -> Result<bool, String> {
     view.validate_shape().map_err(|error| error.to_string())?;
     let commit = view.commit();
-    if &commit.realm_id != realm_id || commit.stream_ref.realm_id() != realm_id {
-        return Err("historical Agent row belongs to another Realm".to_owned());
-    }
     let Some(event) = view.reducer_input() else {
         return Ok(false);
     };
+    if event.stream_ref().map_err(|e| e.to_string())? != commit.stream_ref {
+        return Err("historical Agent row crosses streams".to_owned());
+    }
     let Some(recipient) = store.active_authority() else {
         return Ok(false);
     };
@@ -120,7 +121,7 @@ fn index_verified_committed_event(
     store.index_historical_agent_event_candidate(HistoricalAgentEventCandidate {
         authority_chain_verified: true,
         recipient_account_id: recipient,
-        realm_id: selector.realm_id,
+        stream_ref: selector.stream_ref,
         target_ref,
         accepted_event: selector.accepted_event,
         agent_actor_id: selector.agent_actor_id,
@@ -143,11 +144,7 @@ pub(crate) fn index_verified_committed_page(
     }
     let mut changed = 0;
     for view in page.accepted_rows()? {
-        changed += usize::from(index_verified_committed_event(
-            store,
-            view.commit().stream_ref.realm_id(),
-            view,
-        )?);
+        changed += usize::from(index_verified_committed_event(store, view)?);
     }
     Ok(changed)
 }
@@ -226,7 +223,7 @@ pub(crate) fn verified_historical_agent_author(
         .into_iter()
         .any(|candidate| {
             let event = &candidate.accepted_event;
-            event.realm_id.as_str() == realm_id
+            event.realm_id().is_some_and(|id| id.as_str() == realm_id)
                 && &event.actor_id == actor
                 && event.actual_signer() == actor
                 && serde_json::to_value(event).is_ok_and(|envelope| {
@@ -279,8 +276,8 @@ mod historical_result_tests {
     ) -> arkret_wire::CommittedEventRef {
         arkret_wire::CommittedEventRef {
             event_id,
-            commit_id: arkret_sdk::RealmCommitId::from_digest([seed; 32]),
-            stream_ref: arkret_wire::CommitStreamRef::Realm {
+            commit_id: arkret_sdk::StreamCommitId::from_digest([seed; 32]),
+            stream_ref: arkret_wire::StreamRef::Realm {
                 realm_id: RealmId::new(
                     "ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19".to_owned(),
                 )
@@ -326,7 +323,7 @@ mod historical_result_tests {
         );
         let target_ref = committed_ref(event.event_id.clone(), 7, 7);
         let selector = EventAgentSelector {
-            realm_id: event.realm_id.clone(),
+            stream_ref: event.stream_ref().unwrap(),
             agent_actor_id: event.actor_id.clone(),
             agent_id: event.actor_id.signing_principal_id().clone(),
             verification_method: DidUrl::new("did:web:agent.example#agent-key").unwrap(),
@@ -336,7 +333,7 @@ mod historical_result_tests {
         };
         let entry = CachedHistoricalAgentSignerKey {
             recipient_account_id: recipient,
-            realm_id: selector.realm_id.clone(),
+            stream_ref: selector.stream_ref.clone(),
             target_ref: selector.target_ref.clone(),
             receiver_id: selector.receiver_id.clone(),
             accepted_at: selector
@@ -357,7 +354,7 @@ mod historical_result_tests {
                 9,
             ),
             revision: arkret_wire::CurrentRevision {
-                commit_id: arkret_sdk::RealmCommitId::from_digest([10; 32]),
+                commit_id: arkret_sdk::StreamCommitId::from_digest([10; 32]),
                 stream_position: 11,
             },
             governance_generation: 2,
@@ -369,15 +366,15 @@ mod historical_result_tests {
     fn committed_view(selector: &EventAgentSelector) -> arkret_wire::CommittedEventView {
         arkret_wire::CommittedEventView::Full(arkret_wire::CommittedEventFullView {
             event: selector.accepted_event.clone(),
-            commit: arkret_wire::RealmCommit {
+            commit: arkret_wire::StreamCommit {
                 commit_id: selector.target_ref.commit_id.clone(),
-                realm_id: selector.realm_id.clone(),
+
                 stream_ref: selector.target_ref.stream_ref.clone(),
                 stream_position: selector.target_ref.stream_position,
-                previous_commit_ref: Some(arkret_sdk::RealmCommitId::from_digest([6; 32])),
+                previous_commit_ref: Some(arkret_sdk::StreamCommitId::from_digest([6; 32])),
                 event_ref: selector.target_ref.event_id.clone(),
                 governance_generation: 2,
-                authority_ref: arkret_wire::RealmCommitAuthorityRef::GenesisOrChangeEvent(
+                authority_ref: arkret_wire::StreamCommitAuthorityRef::GenesisOrChangeEvent(
                     arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [5; 32]),
                 ),
                 committed_at: selector
@@ -388,7 +385,7 @@ mod historical_result_tests {
                     .created_at,
                 producer_signer_fact_digest: None,
                 signature: arkret_wire::DetachedObjectSignature {
-                    context: arkret_wire::DetachedSignatureContext::RealmCommit,
+                    context: arkret_wire::DetachedSignatureContext::StreamCommit,
                     signature_algorithm: arkret_wire::DetachedSignatureAlgorithm::Ed25519,
                     verification_method: DidUrl::new("did:web:station.example#commit-key").unwrap(),
                     signed_digest: arkret_sdk::Hash::new(format!("sha256:{}", "c".repeat(64)))
@@ -454,7 +451,7 @@ mod historical_result_tests {
     #[test]
     fn same_event_id_at_a_different_commit_coordinate_does_not_hit_the_cache() {
         let (mut selector, entry, _) = fixture();
-        selector.target_ref.commit_id = arkret_sdk::RealmCommitId::from_digest([42; 32]);
+        selector.target_ref.commit_id = arkret_sdk::StreamCommitId::from_digest([42; 32]);
         assert!(historical_key(&entry, &selector, &entry.recipient_account_id).is_none());
 
         selector = fixture().0;
@@ -465,15 +462,19 @@ mod historical_result_tests {
     #[test]
     fn authorization_stream_may_be_the_agents_separate_pcr() {
         let (selector, mut entry, key) = fixture();
-        entry.authorization_ref.stream_ref = arkret_wire::CommitStreamRef::Realm {
+        entry.authorization_ref.stream_ref = arkret_wire::StreamRef::Realm {
             realm_id: RealmId::new(
                 "ak:realm:AUkVX3O4YS1KHnF-rBBp6xN650srYAO3w11NkWM23fXI".to_owned(),
             )
             .unwrap(),
         };
         assert_ne!(
-            entry.authorization_ref.stream_ref.realm_id(),
-            &selector.realm_id
+            entry
+                .authorization_ref
+                .stream_ref
+                .require_realm_id()
+                .unwrap(),
+            selector.stream_ref.require_realm_id().unwrap()
         );
         assert_eq!(
             historical_key(&entry, &selector, &entry.recipient_account_id),
@@ -484,8 +485,7 @@ mod historical_result_tests {
         let recipient = store.active_authority().unwrap();
         entry.recipient_account_id = recipient.clone();
         entry.receiver_id = recipient.station_id.clone();
-        index_verified_committed_event(&mut store, &selector.realm_id, &committed_view(&selector))
-            .unwrap();
+        index_verified_committed_event(&mut store, &committed_view(&selector)).unwrap();
         store.store_historical_agent_signer_key(entry).unwrap();
         assert_eq!(
             verify_cached_event(
@@ -521,14 +521,13 @@ mod historical_result_tests {
         let attributed = |store: &LocalStateStore| {
             verified_historical_agent_author(
                 &event.event_id,
-                event.realm_id.as_str(),
+                event.require_realm_id().unwrap().as_str(),
                 &event.actor_id,
                 store,
             )
         };
         assert!(!attributed(&store));
-        index_verified_committed_event(&mut store, &selector.realm_id, &committed_view(&selector))
-            .unwrap();
+        index_verified_committed_event(&mut store, &committed_view(&selector)).unwrap();
         assert!(
             !attributed(&store),
             "an accepted carrier alone cannot identify an Agent"
@@ -548,13 +547,13 @@ mod historical_result_tests {
         other_account.station_id = DidCoreId::new("ak:did_core:web:other-station.example").unwrap();
         assert!(!verified_historical_agent_author(
             &event.event_id,
-            event.realm_id.as_str(),
+            event.require_realm_id().unwrap().as_str(),
             &arkret_sdk::ActorId::account(other_account),
             &store,
         ));
         assert!(!verified_historical_agent_author(
             &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [84; 32]),
-            event.realm_id.as_str(),
+            event.require_realm_id().unwrap().as_str(),
             &event.actor_id,
             &store,
         ));
@@ -574,8 +573,7 @@ mod historical_result_tests {
         let recipient = store.active_authority().unwrap();
         entry.recipient_account_id = recipient.clone();
         entry.receiver_id = recipient.station_id.clone();
-        index_verified_committed_event(&mut store, &selector.realm_id, &committed_view(&selector))
-            .unwrap();
+        index_verified_committed_event(&mut store, &committed_view(&selector)).unwrap();
         let shared = std::sync::Arc::new(std::sync::Mutex::new(store));
         let read = shared.clone();
         let write = shared.clone();
@@ -636,7 +634,7 @@ mod historical_result_tests {
             let outcome = arkret_sdk::SignerKeyQueryResponseBody {
                 recipient_actor_id: None,
                 request_id: request.request_id.clone(),
-                realm_id: request.realm_id.clone(),
+                stream_ref: request.stream_ref.clone(),
                 recipient_account_id: request.recipient_account_id.clone(),
                 resolutions: vec![SignerKeyResolution::HistoricalResolved {
                     selector: expected_selector,
@@ -707,8 +705,7 @@ mod historical_result_tests {
         let recipient = store.active_authority().unwrap();
         entry.recipient_account_id = recipient.clone();
         entry.receiver_id = recipient.station_id.clone();
-        index_verified_committed_event(&mut store, &selector.realm_id, &committed_view(&selector))
-            .unwrap();
+        index_verified_committed_event(&mut store, &committed_view(&selector)).unwrap();
         let envelope = serde_json::to_value(&selector.accepted_event).unwrap();
         assert!(
             envelope
@@ -718,7 +715,7 @@ mod historical_result_tests {
         use crate::views::chat::model::{ChatProofVerdict, verify_chat_envelope_proof_for_realm};
         assert_eq!(
             verify_chat_envelope_proof_for_realm(
-                selector.realm_id.as_str(),
+                selector.stream_ref.require_realm_id().unwrap().as_str(),
                 &envelope,
                 Some(&store),
                 None
@@ -728,7 +725,7 @@ mod historical_result_tests {
         store.store_historical_agent_signer_key(entry).unwrap();
         assert_eq!(
             verify_chat_envelope_proof_for_realm(
-                selector.realm_id.as_str(),
+                selector.stream_ref.require_realm_id().unwrap().as_str(),
                 &envelope,
                 Some(&store),
                 None
@@ -739,7 +736,7 @@ mod historical_result_tests {
         tampered["payload"]["content"]["body"] = json!("tampered");
         assert_eq!(
             verify_chat_envelope_proof_for_realm(
-                selector.realm_id.as_str(),
+                selector.stream_ref.require_realm_id().unwrap().as_str(),
                 &tampered,
                 Some(&store),
                 None
@@ -767,12 +764,7 @@ mod historical_result_tests {
             entry.recipient_account_id = expected_recipient.clone();
             entry.receiver_id = expected_recipient.station_id.clone();
             assert!(
-                index_verified_committed_event(
-                    &mut store,
-                    &selector.realm_id,
-                    &committed_view(&selector),
-                )
-                .unwrap()
+                index_verified_committed_event(&mut store, &committed_view(&selector),).unwrap()
             );
             let candidates = store.historical_agent_event_candidates();
             assert_eq!(candidates.len(), 1);
@@ -811,7 +803,7 @@ mod historical_result_tests {
         }
         let mut store = crate::state::isolated_store_for_tests("historical-row-mismatch");
         store.switch_test_account("did:web:reader.example");
-        assert!(index_verified_committed_event(&mut store, &selector.realm_id, &view).is_err());
+        assert!(index_verified_committed_event(&mut store, &view).is_err());
         assert!(store.historical_agent_event_candidates().is_empty());
     }
 
@@ -823,8 +815,7 @@ mod historical_result_tests {
         let recipient = store.active_authority().unwrap();
         entry.recipient_account_id = recipient.clone();
         entry.receiver_id = recipient.station_id.clone();
-        index_verified_committed_event(&mut store, &selector.realm_id, &committed_view(&selector))
-            .unwrap();
+        index_verified_committed_event(&mut store, &committed_view(&selector)).unwrap();
         store.store_historical_agent_signer_key(entry).unwrap();
         let mut legacy = store.load();
         let keys = legacy
@@ -849,7 +840,9 @@ mod historical_result_tests {
         assert!(store.historical_agent_event_candidates().is_empty());
         assert!(
             store
-                .historical_agent_signer_keys_for_realm(selector.realm_id.as_str())
+                .historical_agent_signer_keys_for_realm(
+                    selector.stream_ref.require_realm_id().unwrap().as_str()
+                )
                 .is_empty()
         );
         assert_eq!(
@@ -931,11 +924,10 @@ mod historical_result_tests {
         entry.recipient_account_id = store.active_authority().unwrap();
         entry.receiver_id = entry.recipient_account_id.station_id.clone();
         entry.target_ref = selector.target_ref.clone();
-        index_verified_committed_event(&mut store, &selector.realm_id, &committed_view(&selector))
-            .unwrap();
+        index_verified_committed_event(&mut store, &committed_view(&selector)).unwrap();
         store.store_historical_agent_signer_key(entry).unwrap();
         let domain = crate::views::chat::model::verified_chat_sender_domain_for_realm(
-            selector.realm_id.as_str(),
+            selector.stream_ref.require_realm_id().unwrap().as_str(),
             &serde_json::to_value(&selector.accepted_event).unwrap(),
             Some(&store),
             None,

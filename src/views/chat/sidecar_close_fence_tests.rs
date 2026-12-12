@@ -7,13 +7,17 @@ fn fixture() -> (
     arkret_sdk::DeviceId,
     String,
 ) {
-    use crate::test_support::committed_event::{
-        FixtureStation, fixture_time, verified_realm_fixture_as,
-    };
+    use crate::test_support::committed_event::{fixture_time, verified_realm_fixture_as};
 
     let directory = tempfile::tempdir().unwrap();
     let mut store = LocalStateStore::with_path(directory.path().join("state.json"));
-    store.switch_test_account("did:web:alice.example");
+    store
+        .switch_active_account(
+            &crate::test_support::AccountFixture::new("did:web:alice.example")
+                .station("ak:did_core:web:station.example")
+                .build(),
+        )
+        .unwrap();
     let authority = store.active_authority().unwrap();
     let device =
         arkret_sdk::DeviceId::new("ak:device:01964137-0000-7000-8000-000000000001").unwrap();
@@ -23,23 +27,10 @@ fn fixture() -> (
     ));
     let (bundle, ..) =
         verified_realm_fixture_as(realm.clone(), Vec::new(), "alice.example", device.as_str());
-    let realm = bundle.realm_id.clone();
-    let mut snapshot = arkret_sdk::RealmStateSnapshot {
-        purpose: arkret_wire::RealmSnapshotPurpose::FullRecovery,
-        history_basis: None,
-        snapshot_id: arkret_sdk::RealmSnapshotId::from_digest([0; 32]),
-        realm_id: realm.clone(),
-        governance_generation: 0,
-        visible_stream_heads: Vec::new(),
-        current_state_entries: Vec::new(),
-        retention_and_history_floor: arkret_sdk::RetentionAndHistoryFloor {
-            history_access: arkret_sdk::HistoryAccess::SinceJoin,
-            stream_floors: Vec::new(),
-        },
-        created_at: fixture_time(10),
-        signature: bundle.genesis_commit.signature.clone(),
-    };
-    FixtureStation::did_web().sign_snapshot(&mut snapshot);
+    let (snapshot, rows) = crate::realm_events_engine::private_cut(1);
+    let (_, definition) = snapshot.sidecar_history_definition().unwrap();
+    let sidecar: arkret_sdk::Sidecar = serde_json::from_value(definition.clone()).unwrap();
+    let realm = sidecar.source_realm_id;
     let mut state = store.load();
     state.device_authoring_authority = Some(crate::state::PersistedDeviceAuthoringAuthority {
         account_id: authority.clone(),
@@ -67,12 +58,13 @@ fn fixture() -> (
             generation_ref: "generation-0".to_owned(),
         },
     });
-    // Signature admission is covered by the native Sidecar replay tests. This
-    // fixture isolates the disposable author's exact-cut comparison with a
-    // signed complete empty private cut, without rebuilding any MLS history.
+    state.verified_sidecar_history.insert(
+        serde_json::to_string(&snapshot.visible_stream_heads[0].stream_ref).unwrap(),
+        rows.into(),
+    );
     state
         .verified_sidecar_current
-        .insert(realm.to_string(), snapshot.into());
+        .insert(sidecar.id.to_string(), snapshot.into());
     store.save(state);
     (directory, store, authority, device, realm.to_string())
 }
@@ -84,7 +76,11 @@ async fn close_cut_refuses_changed_signed_current_after_a_suspension() {
     captured.check(&store, &authority, &device, &realm).unwrap();
     tokio::task::yield_now().await;
     let mut state = store.load();
-    let snapshot = state.verified_sidecar_current.get_mut(&realm).unwrap();
+    let id = store
+        .private_stream_for_project(&authority, &realm)
+        .unwrap()
+        .unwrap();
+    let snapshot = state.verified_sidecar_current.get_mut(&id).unwrap();
     snapshot.created_at += chrono::Duration::seconds(1);
     crate::test_support::committed_event::FixtureStation::did_web().sign_snapshot(snapshot);
     store.save(state);
@@ -125,17 +121,21 @@ fn close_cut_requires_complete_history_and_current_authoring_generation() {
     let mut state = store.load();
     state
         .verified_sidecar_current
-        .get_mut(&realm)
+        .get_mut(
+            &store
+                .private_stream_for_project(&authority, &realm)
+                .unwrap()
+                .unwrap(),
+        )
         .unwrap()
         .visible_stream_heads
         .push(arkret_sdk::CommitStreamHead {
-            stream_ref: arkret_sdk::CommitStreamRef::Sidecar {
-                realm_id: arkret_sdk::RealmId::new(realm.clone()).unwrap(),
+            stream_ref: arkret_sdk::StreamRef::Sidecar {
                 sidecar_id: arkret_sdk::SidecarId::from_event_id(
                     &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [74; 32]),
                 ),
             },
-            commit_id: arkret_sdk::RealmCommitId::from_digest([75; 32]),
+            commit_id: arkret_sdk::StreamCommitId::from_digest([75; 32]),
             stream_position: 0,
         });
     store.save(state);

@@ -430,9 +430,9 @@ test("fresh Sidecar rejection preserves its bound draft without publishing to th
   let ensureRequests = 0;
   let messageSubmissions = 0;
   const ensureBodies: Record<string, any>[] = [];
-  await page.route("**/_arkret/self/agent-sidecars/ensure", async (route) => {
+  await page.route("**/_arkret/self/sidecars/ensure", async (route) => {
     const body = route.request().postDataJSON();
-    validateMockSchema("schemas/principal-operations.schema.json#/$defs/agent_sidecar_ensure_request_body", body);
+    validateMockSchema("schemas/principal-operations.schema.json#/$defs/sidecar_ensure_request_body", body);
     ensureBodies.push(body);
     const problem = {
       type: "https://arkret.org/problems/service_unavailable",
@@ -443,7 +443,7 @@ test("fresh Sidecar rejection preserves its bound draft without publishing to th
     await route.fulfill({status: 503, contentType: "application/problem+json", body: JSON.stringify(problem)});
   });
   page.on("request", (request) => {
-    if (request.url().includes("/_arkret/self/agent-sidecars/ensure")) {
+    if (request.url().includes("/_arkret/self/sidecars/ensure")) {
       ensureRequests += 1;
     }
     if (
@@ -476,10 +476,9 @@ test("fresh Sidecar rejection preserves its bound draft without publishing to th
   expect(ensureRequests).toBeGreaterThanOrEqual(1);
   expect(ensureBodies.length).toBeGreaterThanOrEqual(1);
   for (const body of ensureBodies) {
-    expect(body.phase).toBe("prepare");
-    expect(body.controller_account_id).toEqual(CURRENT_ACCOUNT_ID);
-    expect(body.source_realm_id).toBe(sourceRealm);
-    expect(body.context_ref).toEqual({kind: "strand", strand_id: sourceStrand});
+    expect(body.create_event.actor_id.account_id).toEqual(CURRENT_ACCOUNT_ID);
+    expect(body.create_event.payload.source_realm_id).toBe(sourceRealm);
+    expect(body.context_attach_event.payload.source_context_ref).toEqual({kind: "strand", strand_id: sourceStrand});
   }
   expect(messageSubmissions).toBe(0);
   await expect(inputByClass(detailPopup, "chat-input")).toHaveValue("@me/assistant hello");

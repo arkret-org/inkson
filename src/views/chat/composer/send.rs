@@ -127,11 +127,11 @@ pub(super) fn plaintext(
                     source_realm_id = %realm,
                     source_strand_id = %channel.strand_id,
                 );
-                commands::route_to_owned_agent_sidecar(
+                commands::route_to_owned_sidecar(
                     controller,
                     sidecar_session,
                     sidecar_route_pending,
-                    commands::OwnedAgentSidecarRoute {
+                    commands::OwnedSidecarRoute {
                         base_url: base.clone(),
                         api_token: token.get(),
                         trace_id,
@@ -386,11 +386,11 @@ pub(super) fn secure(
                     source_realm_id = %realm,
                     source_strand_id = %strand_id,
                 );
-                commands::route_to_owned_agent_sidecar(
+                commands::route_to_owned_sidecar(
                     controller,
                     sidecar_session,
                     sidecar_route_pending,
-                    commands::OwnedAgentSidecarRoute {
+                    commands::OwnedSidecarRoute {
                         base_url: base.clone(),
                         api_token: token.get(),
                         trace_id,

@@ -470,11 +470,11 @@ fn shared_pin_projection_reads_the_authorized_current_without_event_history() {
     let row = |pin_scope: arkret_sdk::PinScope, position: u64, entries: Value| {
         arkret_wire::CurrentState::Value {
             selector: arkret_wire::CurrentSelector::Pin { pin_scope },
-            source_stream_ref: arkret_sdk::CommitStreamRef::Realm {
+            source_stream_ref: arkret_sdk::StreamRef::Realm {
                 realm_id: realm.clone(),
             },
             revision: arkret_wire::CurrentRevision {
-                commit_id: arkret_sdk::RealmCommitId::from_digest([position as u8; 32]),
+                commit_id: arkret_sdk::StreamCommitId::from_digest([position as u8; 32]),
                 stream_position: position,
             },
             value: json!({"entries": entries}),

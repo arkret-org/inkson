@@ -121,8 +121,7 @@ async fn submit_mls_admission_for_invitee(
                 target.actor_id == invitee_actor,
                 "receipt names another member"
             );
-            let arkret_wire::MlsWelcomeRecipientEndpoint::Device { device_id } = &target.endpoint
-            else {
+            let arkret_wire::EndpointId::Device { device_id } = &target.endpoint else {
                 anyhow::bail!("receipt has no human device endpoint")
             };
             MemberJoinKeyPackageRoute {
@@ -367,7 +366,7 @@ async fn current_member_original(
 ) -> anyhow::Result<crate::models::BackfillView> {
     api.event_submitter()?
         .scan_stream(
-            &arkret_sdk::CommitStreamRef::Realm {
+            &arkret_sdk::StreamRef::Realm {
                 realm_id: realm.clone(),
             },
             source.stream_position.checked_sub(1),
@@ -381,7 +380,7 @@ fn exact_member_original<'a>(
     realm: &arkret_sdk::RealmId,
     source: &arkret_wire::CurrentRevision,
 ) -> anyhow::Result<&'a arkret_wire::Event> {
-    let stream = arkret_sdk::CommitStreamRef::Realm {
+    let stream = arkret_sdk::StreamRef::Realm {
         realm_id: realm.clone(),
     };
     anyhow::ensure!(
@@ -407,7 +406,7 @@ fn member_join_route_from_current_original(
 ) -> anyhow::Result<MemberJoinKeyPackageRoute> {
     let event = exact_member_original(page, realm, source)?;
     anyhow::ensure!(
-        event.realm_id == *realm
+        event.realm_id().as_ref() == Some(realm)
             && matches!(&event.scope_ref, arkret_sdk::ScopeRef::Realm { realm_id } if realm_id == realm)
             && event.actor_id == *invitee,
         "MLS admission join original belongs to another Realm or Actor"

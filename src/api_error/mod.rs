@@ -489,7 +489,7 @@ mod tests {
     fn snapshot_capacity_rejection_has_explicit_non_retry_guidance() {
         let envelope = Problem::from_code(
             arkret_sdk::error_codes::ErrorCode::FAILED_PRECONDITION,
-            "candidate RealmCommit would exceed the inline snapshot budget",
+            "candidate StreamCommit would exceed the inline snapshot budget",
         )
         .with_extension(
             "reason_code",

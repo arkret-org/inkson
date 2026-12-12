@@ -338,7 +338,7 @@ impl super::SetupDraft {
                                                         // RealmCreationView with the new
                                                         // `ak:realm:*` id under `realm_id`.
                                                         let realm_id = realm.realm_id.clone();
-                                                        if realm.first_commit.realm_id.as_str() != realm_id
+                                                        if realm.first_commit.realm_id().is_none_or(|id|id.as_str()!=realm_id)
                                                             || realm.first_commit.stream_position != 0
                                                         {
                                                             let error = tr("setup.error.non_genesis_commit")
@@ -401,7 +401,7 @@ impl super::SetupDraft {
                                                             realm_id.clone(),
                                                             projection_body,
                                                         ));
-                                                        // The first authority-signed RealmCommit is the sole
+                                                        // The first authority-signed StreamCommit is the sole
                                                         // completion boundary. Keep the committed Realm
                                                         // reachable even when later product initialization
                                                         // (default discussion / MLS artifacts) needs recovery.

@@ -43,7 +43,7 @@ struct SendReadinessKey {
     creator_revision: u64,
     ui_generation: u64,
     scope_current: Option<crate::current_projection::ScopeMlsCurrent>,
-    scope_current_source: Option<(arkret_sdk::CommitStreamRef, arkret_sdk::CurrentRevision)>,
+    scope_current_source: Option<(arkret_sdk::StreamRef, arkret_sdk::CurrentRevision)>,
     checkpoint: Option<(
         u64,
         Option<arkret_sdk::EventId>,
@@ -56,7 +56,7 @@ fn scope_current_evidence(
     scope: &arkret_sdk::ScopeRef,
 ) -> (
     crate::current_projection::ScopeMlsCurrent,
-    Option<(arkret_sdk::CommitStreamRef, arkret_sdk::CurrentRevision)>,
+    Option<(arkret_sdk::StreamRef, arkret_sdk::CurrentRevision)>,
 ) {
     let current = view
         .map(|view| view.scope_mls_current(scope))
@@ -64,7 +64,7 @@ fn scope_current_evidence(
     let source = view
         .and_then(|view| {
             scope
-                .realm_id_opt()
+                .realm_id()
                 .and_then(|realm| view.entries_for(realm.as_str()))
         })
         .and_then(|entries| {
@@ -152,15 +152,40 @@ pub(crate) fn scope_send_probe(
                 });
             let detail_invalidated = scope
                 .as_ref()
-                .and_then(arkret_sdk::ScopeRef::realm_id_opt)
-                .is_none_or(|realm_id| state.realm_detail_invalidated(realm_id.as_str()));
+                .and_then(arkret_sdk::ScopeRef::realm_id)
+                .is_some_and(|realm_id| state.realm_detail_invalidated(realm_id.as_str()));
             // The verified view can finish at the same account generation. Its
             // exact scope value/source must wake an Unknown probe and fence any
             // in-flight result from the previous MLS epoch or current revision.
             let view = state.current_product_view();
-            let evidence = scope
-                .as_ref()
-                .map(|scope| scope_current_evidence(view.as_ref(), scope));
+            let evidence = scope.as_ref().map(|scope| {
+                if let arkret_sdk::ScopeRef::Sidecar { sidecar_id } = scope {
+                    use crate::current_projection::{ScopeMlsCurrent, current_mls_group};
+                    if let Ok((snapshot, _)) = state.verified_sidecar_inputs(sidecar_id.as_str()) {
+                        let current = current_mls_group(&snapshot.current_state_entries, scope)
+                            .map(ScopeMlsCurrent::Activated)
+                            .unwrap_or(ScopeMlsCurrent::NotActivated);
+                        let source =
+                            snapshot
+                                .current_state_entries
+                                .iter()
+                                .find_map(|entry| match entry {
+                                    arkret_sdk::CurrentState::Value {
+                                        selector:
+                                            arkret_sdk::CurrentSelector::MlsGroup { scope_ref },
+                                        source_stream_ref,
+                                        revision,
+                                        ..
+                                    } if scope_ref == scope => {
+                                        Some((source_stream_ref.clone(), revision.clone()))
+                                    }
+                                    _ => None,
+                                });
+                        return (current, source);
+                    }
+                }
+                scope_current_evidence(view.as_ref(), scope)
+            });
             let captured = SendReadinessKey {
                 scope,
                 device,
@@ -182,7 +207,7 @@ pub(crate) fn scope_send_probe(
                 let view_matches_scope = captured
                     .scope
                     .as_ref()
-                    .and_then(|scope| scope.realm_id_opt())
+                    .and_then(|scope| scope.realm_id())
                     .is_some_and(|realm| {
                         view.as_ref()
                             .is_some_and(|view| view.realm_id == realm.as_str())
@@ -277,7 +302,7 @@ pub(crate) fn scope_send_probe(
                     && matches!(scope, arkret_sdk::ScopeRef::Realm { .. })
                     && store.read(|state| state.active_authority() == captured.authority)
                     && store.read(|state| {
-                        scope.realm_id_opt().is_some_and(|realm| {
+                        scope.realm_id().is_some_and(|realm| {
                             state.mls_coverage_stale_reason(realm.as_str()).is_none()
                         })
                     })
@@ -428,19 +453,17 @@ pub(crate) fn run_local_mls_encrypt_for_event(
     metadata_material: Option<arkret_models_crypto::EventContentMaterial>,
 ) -> Result<LocalMlsEncryptResult, crate::mls::runtime::MlsRuntimeError> {
     let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
-    let realm_id_typed = arkret_sdk::RealmId::new(realm_id.to_owned()).map_err(|error| {
-        crate::mls::runtime::MlsRuntimeError::Serialize(format!(
-            "invalid Realm id for encrypted content: {error:?}"
-        ))
-    })?;
     let effective_scope = if let Some(sidecar_id) = sidecar_id {
         arkret_sdk::ScopeRef::Sidecar {
-            realm_id: realm_id_typed,
             sidecar_id: sidecar_id.clone(),
         }
     } else {
         arkret_sdk::ScopeRef::Realm {
-            realm_id: realm_id_typed,
+            realm_id: arkret_sdk::RealmId::new(realm_id.to_owned()).map_err(|error| {
+                crate::mls::runtime::MlsRuntimeError::Serialize(format!(
+                    "invalid Realm id for encrypted content: {error:?}"
+                ))
+            })?,
         }
     };
     let snapshot = state_store
@@ -557,16 +580,14 @@ pub(crate) async fn build_secure_send(
     {
         return Err("retired minimal-metadata Realm marker cannot authorize MLS send".to_owned());
     }
-    let typed_realm_id = arkret_sdk::RealmId::new(realm_id.to_owned())
-        .map_err(|error| format!("invalid MLS Realm id: {error}"))?;
     let effective_scope = if let Some(sidecar_id) = sidecar_id.as_ref() {
         arkret_sdk::ScopeRef::Sidecar {
-            realm_id: typed_realm_id.clone(),
             sidecar_id: sidecar_id.clone(),
         }
     } else {
         arkret_sdk::ScopeRef::Realm {
-            realm_id: typed_realm_id,
+            realm_id: arkret_sdk::RealmId::new(realm_id.to_owned())
+                .map_err(|error| format!("invalid MLS Realm id: {error}"))?,
         }
     };
     crate::mls::creator_bootstrap::ensure_local_mls_transition_ready(
@@ -753,7 +774,7 @@ pub(crate) async fn build_sidecar_exchange_control_send(
     device_id: &arkret_sdk::DeviceId,
     source_strand_id: &str,
     sidecar_id: arkret_sdk::SidecarId,
-    control: &arkret_sdk::AgentSidecarExchangeControl,
+    control: &arkret_sdk::SidecarExchangeControl,
 ) -> Result<SecureSendBuild, String> {
     control
         .validate_shape()
@@ -761,11 +782,10 @@ pub(crate) async fn build_sidecar_exchange_control_send(
     let plaintext = serde_json::to_vec(control)
         .map_err(|error| format!("Sidecar exchange control encode failed: {error}"))?;
     let effective_scope = arkret_sdk::ScopeRef::Sidecar {
-        realm_id: arkret_sdk::RealmId::new(realm_id.to_owned()).map_err(|e| e.to_string())?,
         sidecar_id: sidecar_id.clone(),
     };
     let draft =
-        arkret_sdk::EventContentDraft::<arkret_sdk::event_spec::AgentSidecarExchangeControl>::new(
+        arkret_sdk::EventContentDraft::<arkret_sdk::event_spec::SidecarExchangeControl>::new(
             effective_scope.clone(),
             arkret_sdk::ActorId::account(authority.clone()),
             crate::clock::now_utc_millis(),
@@ -794,7 +814,7 @@ pub(crate) async fn build_sidecar_exchange_control_send(
         state_store,
         draft.intent(),
         "/payload/encrypted_payload",
-        "application/vnd.arkret.agent-sidecar-exchange-control+json",
+        "application/vnd.arkret.sidecar-exchange-control+json",
         &plaintext,
     )
     .await
@@ -804,8 +824,8 @@ pub(crate) async fn build_sidecar_exchange_control_send(
         realm_id,
         authority,
         device_id,
-        "application/vnd.arkret.agent-sidecar-exchange-control+json",
-        arkret_sdk::EventKind::AgentSidecarExchangeControl.as_str(),
+        "application/vnd.arkret.sidecar-exchange-control+json",
+        arkret_sdk::EventKind::SidecarExchangeControl.as_str(),
         &plaintext,
         None,
         None,
@@ -830,7 +850,6 @@ pub(crate) async fn build_sidecar_exchange_control_send(
         .to_string();
     let source_strand_id = arkret_sdk::StrandId::new(source_strand_id.to_owned())
         .map_err(|error| format!("Sidecar close source Strand invalid: {error}"))?;
-    let plan_sidecar_id = sidecar_id;
     let message_local_operation_id = crate::operation::LocalOperationId::new();
     let plan_local_operation_id = message_local_operation_id.clone();
     let message_plan: SecureControlPlan = Box::new(move |_accepted_commit| {
@@ -846,12 +865,12 @@ pub(crate) async fn build_sidecar_exchange_control_send(
             &encrypted_payload,
         )
         .map_err(|error| format!("Sidecar close encrypted envelope build failed: {error}"))?;
-        let payload = arkret_sdk::AgentSidecarExchangeControlPayload {
-            sidecar_id: plan_sidecar_id,
+        let payload = arkret_sdk::SidecarExchangeControlPayload {
             source_context_ref: arkret_sdk::SidecarContextRef::Strand {
                 strand_id: source_strand_id,
             },
-            encrypted_payload,
+            encrypted_payload: Some(encrypted_payload),
+            plaintext_control: None,
         };
         draft
             .install_payload(payload)
@@ -1042,7 +1061,7 @@ pub(crate) async fn submit_secure_send(
 
 #[cfg(test)]
 mod readiness_current_tests {
-    use arkret_sdk::{CommitStreamRef, CurrentRevision, CurrentSelector, CurrentState};
+    use arkret_sdk::{CurrentRevision, CurrentSelector, CurrentState, StreamRef};
 
     use super::*;
     use crate::current_projection::RealmCurrentView;
@@ -1083,11 +1102,11 @@ mod readiness_current_tests {
             selector: CurrentSelector::MlsGroup {
                 scope_ref: scope.clone(),
             },
-            source_stream_ref: CommitStreamRef::Realm {
-                realm_id: scope.realm_id_opt().unwrap().clone(),
+            source_stream_ref: StreamRef::Realm {
+                realm_id: scope.require_realm_id().unwrap().clone(),
             },
             revision: CurrentRevision {
-                commit_id: arkret_sdk::RealmCommitId::from_digest([position as u8; 32]),
+                commit_id: arkret_sdk::StreamCommitId::from_digest([position as u8; 32]),
                 stream_position: position,
             },
             value: serde_json::json!({
@@ -1103,7 +1122,7 @@ mod readiness_current_tests {
 
     #[test]
     fn verified_scope_current_wakes_unknown_probe_and_fences_same_generation_results() {
-        let realm = scope().realm_id_opt().unwrap().to_string();
+        let realm = scope().effective_scope_key().unwrap().to_string();
         let partial = RealmCurrentView::new(&realm, vec![], false).unwrap();
         let plaintext = RealmCurrentView::new(&realm, vec![], true).unwrap();
         let encrypted = RealmCurrentView::new(&realm, vec![row(4, 9)], true).unwrap();

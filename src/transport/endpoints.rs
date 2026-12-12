@@ -226,7 +226,7 @@ impl MlsEndpoints<'_> {
             .map_err(anyhow::Error::msg)?;
         let owner = arkret_wire::MlsJoinSigner {
             actor_id: first.actor_id.clone(),
-            endpoint: arkret_wire::MlsWelcomeRecipientEndpoint::Device {
+            endpoint: arkret_wire::EndpointId::Device {
                 device_id: device_id.clone(),
             },
             authorization_event_ref,
@@ -368,7 +368,7 @@ impl MlsEndpoints<'_> {
         target_device_id: Option<&str>,
         mls_group_id: &str,
         target_agent: Option<&arkret_sdk::MlsEndpointIdentity>,
-        target_membership_commit_id: Option<&arkret_sdk::RealmCommitId>,
+        target_membership_commit_id: Option<&arkret_sdk::StreamCommitId>,
         authority: Option<&crate::mls::private_admission::ClaimAuthority>,
     ) -> anyhow::Result<arkret_sdk::KeyPackagesClaimResponseBody> {
         let destination_id = destination_id

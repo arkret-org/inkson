@@ -226,13 +226,13 @@ pub(crate) fn space_container_views_from_current(
     entries: &[arkret_wire::CurrentState],
     realm_id: &str,
 ) -> Vec<crate::state::projection_views::SpaceContainerProjectionView> {
-    use arkret_wire::{CommitStreamRef, CurrentSelector, CurrentState};
+    use arkret_wire::{CurrentSelector, CurrentState, StreamRef};
 
     let value_for = |selector: &CurrentSelector| {
         entries.iter().find_map(|entry| {
             let CurrentState::Value {
                 selector: candidate,
-                source_stream_ref: CommitStreamRef::Realm { realm_id: source },
+                source_stream_ref: StreamRef::Realm { realm_id: source },
                 value,
                 ..
             } = entry
@@ -247,7 +247,7 @@ pub(crate) fn space_container_views_from_current(
         .filter_map(|entry| {
             let CurrentState::Value {
                 selector: CurrentSelector::Space { space_id },
-                source_stream_ref: CommitStreamRef::Realm { realm_id: source },
+                source_stream_ref: StreamRef::Realm { realm_id: source },
                 value,
                 ..
             } = entry
@@ -435,7 +435,7 @@ pub(crate) fn terminal_space_ids_from_current(
             let arkret_wire::CurrentState::Value {
                 selector: arkret_wire::CurrentSelector::Space { space_id },
                 source_stream_ref:
-                    arkret_wire::CommitStreamRef::Realm {
+                    arkret_wire::StreamRef::Realm {
                         realm_id: source_realm,
                     },
                 value,

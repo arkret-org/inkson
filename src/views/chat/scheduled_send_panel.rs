@@ -45,7 +45,13 @@ impl ScheduledSendPlanView {
         Self {
             scheduled_send_id: plan.value.scheduled_send_id.to_string(),
             account_data_key: plan.account_data_key.clone(),
-            strand_id: plan.value.message_payload.strand_id.to_string(),
+            strand_id: plan
+                .value
+                .message_payload
+                .strand_id
+                .as_ref()
+                .map(ToString::to_string)
+                .unwrap_or_default(),
             send_at: plan.value.send_at.clone(),
             body: plan_body_preview(&plan.value),
         }
@@ -87,7 +93,13 @@ pub(super) fn scheduled_send_panel(
         plan_store.read(|store| {
             crate::scheduled_send::staged_scheduled_send_plans(&plan_authority, store)
                 .iter()
-                .filter(|plan| plan.value.message_payload.strand_id.as_str() == plan_strand)
+                .filter(|plan| {
+                    plan.value
+                        .message_payload
+                        .strand_id
+                        .as_ref()
+                        .is_some_and(|id| id.as_str() == plan_strand)
+                })
                 .map(ScheduledSendPlanView::from_plan)
                 .collect::<Vec<_>>()
         })

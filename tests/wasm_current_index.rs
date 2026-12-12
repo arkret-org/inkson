@@ -13,7 +13,7 @@ use wasm_bindgen_test::*;
 wasm_bindgen_test_configure!(run_in_browser);
 
 const REALM: &str = "ak:realm:AY789mrKRCQEVlbVgiTgLdjVO5oCMJiUCrF-D-JlRNxI";
-const COMMIT: &str = "ak:realm_commit:AT33EWBTXdTx5CjY-ogbIIF2T4vh-v7jCMCQ80Fss2Rq";
+const COMMIT: &str = "ak:stream_commit:AT33EWBTXdTx5CjY-ogbIIF2T4vh-v7jCMCQ80Fss2Rq";
 
 #[path = "support/search_realm.rs"]
 mod search_realm;
@@ -35,7 +35,9 @@ async fn account_scope_removal_requires_fresh_current_without_mixing_list_and_st
     index
         .commit_account_scope_change(
             1,
-            &search_realm::account_scope_removal_frame(&fixture.snapshot.realm_id),
+            &search_realm::account_scope_removal_frame(
+                &fixture.snapshot.realm_id.as_ref().unwrap(),
+            ),
         )
         .await
         .unwrap();
@@ -54,7 +56,7 @@ async fn account_scope_removal_requires_fresh_current_without_mixing_list_and_st
     reopened
         .commit_account_scope_change(
             2,
-            &search_realm::account_scope_rejoin_frame(&fixture.snapshot.realm_id),
+            &search_realm::account_scope_rejoin_frame(&fixture.snapshot.realm_id.as_ref().unwrap()),
         )
         .await
         .unwrap();
@@ -408,7 +410,7 @@ async fn search_current_message_redaction_rejects_bad_evidence_without_publicati
             }
             _ => {
                 let head = &fixture.snapshot.visible_stream_heads[0];
-                *source_stream_ref = arkret_wire::CommitStreamRef::Realm {
+                *source_stream_ref = arkret_wire::StreamRef::Realm {
                     realm_id: arkret_wire::RealmId::from_event_id(&fixture.message.event.event_id),
                 };
                 *revision = arkret_sdk::CurrentRevision {

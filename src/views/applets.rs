@@ -185,7 +185,7 @@ fn applet_capability_issuer_basis(
 fn build_formal_applet_install_events(
     package: &AppletPackage,
     registration_epoch_evidence: &AppletRegistrationEpochEvidence,
-    expected_commit_id: Option<arkret_sdk::RealmCommitId>,
+    expected_commit_id: Option<arkret_sdk::StreamCommitId>,
     effective_scope: &ScopeRef,
     approved_actions: &[String],
     actor_id: &str,
@@ -203,7 +203,7 @@ fn build_formal_applet_install_events(
         package.to_registration(registration_epoch_evidence, expected_commit_id)?;
     let registration = operation_builder_for_scope::<arkret_sdk::event_spec::AppletRegistration>(
         &ScopeRef::Realm {
-            realm_id: effective_scope.realm_id().clone(),
+            realm_id: effective_scope.require_realm_id()?.clone(),
         },
         actor_id,
         registration_payload,
@@ -559,7 +559,7 @@ impl AppletPage {
                                                    let authority = crate::transport::own_station_results::current_realm_authority(
                                                        submitter.http(), &realm_typed,
                                                    ).await?;
-                                                   let committed_ref = |event: &arkret_sdk::Event, commit: &arkret_sdk::RealmCommit| arkret_sdk::CommittedEventRef {
+                                                   let committed_ref = |event: &arkret_sdk::Event, commit: &arkret_sdk::StreamCommit| arkret_sdk::CommittedEventRef {
                                                        event_id: event.event_id.clone(), commit_id: commit.commit_id.clone(),
                                                        stream_ref: commit.stream_ref.clone(), stream_position: commit.stream_position,
                                                    };
@@ -578,7 +578,7 @@ impl AppletPage {
                                                    };
                                                    let registration_current = submitter.http().exact_current_state(
                                                        &ExactCurrentStateReadRequestBody {
-                                                           realm_id: authored_scope.realm_id().clone(),
+                                                           stream_ref: arkret_sdk::StreamRef::Realm {realm_id: authored_scope.require_realm_id()?.clone()},
                                                            selector: ExactCurrentStateSelector::AppletRegistration(AppletRegistrationExactCurrentSelector {
                                                                kind: AppletRegistrationExactCurrentSelectorKind::AppletRegistration,
                                                                applet_id: authored_package.applet_id.clone(), service_id: authored_package.service_id.clone(),
@@ -712,8 +712,9 @@ impl AppletPage {
                     return;
                 };
                 if snapshot.basis.install_actor_id.as_account_id() != Some(&account)
-                    || snapshot.basis.effective_scope.realm_id().as_str()
-                        != crate::operation::trim_realm_id(&self.realm)
+                    || snapshot.basis.effective_scope.realm_id().is_none_or(|id| {
+                        id.as_str() != crate::operation::trim_realm_id(&self.realm)
+                    })
                 {
                     install_status
                         .revise(|value| *value = Some(AppletInstallFeedback::ScopeMismatch));
@@ -870,7 +871,7 @@ impl AppletPage {
                                                                let grant_count = revoke_events.len();
                                                                for intent in &preview.revoke_plan.membership_removals {
                                                                    use arkret_models_collaboration::governance::membership_invite::{MembershipPayload, MembershipPayloadState};
-                                                                   anyhow::ensure!(intent.event_kind == "ak.member.state" && revoke_mode != AppletRevokeMode::RevokeWidgetOnly && matches!(&intent.member_id, arkret_sdk::ActorId::Realm {realm_actor_id} if &realm_actor_id.realm_id == effective_scope.realm_id()), "unexpected membership removal");
+                                                                   anyhow::ensure!(intent.event_kind == "ak.member.state" && revoke_mode != AppletRevokeMode::RevokeWidgetOnly && matches!(&intent.member_id, arkret_sdk::ActorId::Realm {realm_actor_id} if Some(&realm_actor_id.realm_id) == effective_scope.realm_id()), "unexpected membership removal");
                                                                    let payload = MembershipPayload::transition(MembershipPayloadState::Leave, intent.member_id.clone(), intent.reason_code.as_str());
                                                                    revoke_events.push(operation_builder_for_scope::<arkret_sdk::event_spec::MemberState>(&effective_scope, principal_id.as_str(), payload).build_sdk_event("inkson")?);
                                                                }
@@ -1102,8 +1103,7 @@ fn applet_service_ids(
                 serde_json::from_value(observed_applet_event(&r.payload).get("scope_ref")?.clone())
                     .ok()?;
             if !matches!(scope, ScopeRef::Realm { .. })
-                || scope.realm_id_opt()?.as_str()
-                    != crate::operation::trim_realm_id(selected_realm_id)
+                || scope.realm_id()?.as_str() != crate::operation::trim_realm_id(selected_realm_id)
             {
                 return None;
             }
@@ -1200,7 +1200,7 @@ fn active_grant_counts(
             continue;
         };
         if grant.id != grant_id || grant.validate_authority_shape().is_err() || grant.status != arkret_models_collaboration::governance::grant_constraint::CapabilityGrantStatus::Active
-            || source_stream_ref.scope_ref() != scope || grant.realm_id.as_ref() != Some(scope.realm_id()) || !grant.resources.iter().any(|r| r.is_exact_scope(&scope)) {continue;}
+            || source_stream_ref.scope_ref() != scope || grant.realm_id.as_ref() != scope.realm_id() || !grant.resources.iter().any(|r| r.is_exact_scope(&scope)) {continue;}
         for constraint in &grant.constraints {
             let Some(applet) = &constraint.applet_id else {
                 continue;
@@ -1793,7 +1793,7 @@ fn management_page(scope: &Scope, state: AppletPage) -> View {
                             .and_then(|scope| {
                                 serde_json::from_value::<ScopeRef>(scope.clone()).ok()
                             })
-                            .and_then(|scope| scope.realm_id_opt().map(ToString::to_string))
+                            .and_then(|scope| scope.realm_id().map(ToString::to_string))
                             .as_deref()
                             == Some(state.realm.as_str())
                 })
@@ -2092,10 +2092,10 @@ mod tests {
                 .unwrap();
         let committed = |event_id, position| arkret_wire::CommittedEventRef {
             event_id,
-            commit_id: arkret_wire::RealmCommitId::from_digest(
+            commit_id: arkret_wire::StreamCommitId::from_digest(
                 [u8::try_from(position).expect("fixture position fits a digest byte") + 1; 32],
             ),
-            stream_ref: arkret_wire::CommitStreamRef::Realm {
+            stream_ref: arkret_wire::StreamRef::Realm {
                 realm_id: realm_id.clone(),
             },
             stream_position: position,

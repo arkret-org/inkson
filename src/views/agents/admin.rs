@@ -113,8 +113,7 @@ pub(crate) fn page_with_header(
         provision_operation_id: scope.cage(None),
         deactivate_dialog_open: scope.cage(false),
         deactivate_confirm: scope.cage(String::new()),
-        pairing_action_agent_id: scope.cage(String::new()),
-        pairing_action_phase: scope.cage(PairingActionPhase::default()),
+
         owned_agents_rev: context.owned_agents_rev,
         state_store: context.state_store.clone(),
     };
@@ -130,23 +129,10 @@ pub(crate) fn page_with_header(
     let refresh_context = context.clone();
     let previous = Rc::new(std::cell::RefCell::new(None));
     scope.effect(move || {
-        let _ = refresh_context.state_revision.get();
-        let mut approvals = refresh_context.state_store.read(|store| {
-            store
-                .notification_projection()
-                .into_iter()
-                .filter_map(|value| {
-                    let (id, data) = value.agent_runtime_approval()?;
-                    Some(format!("{}:{}", id.as_str(), data.id))
-                })
-                .collect::<Vec<_>>()
-        });
-        approvals.sort();
         let key = (
             refresh_context.token.get(),
             refresh_context.session_generation.get(),
             refresh_context.owned_agents_rev.get(),
-            approvals,
         );
         if previous.borrow().as_ref() == Some(&key) {
             return;
@@ -544,9 +530,9 @@ fn agent_state_key(state: &str) -> &str {
     match state {
         "pending" | "pending_runtime_key" => "realm_admin.roster.agent_awaiting",
         "ready" => "realm_admin.roster.agent_ready",
-        "replacing" => "realm_admin.roster.agent_replacing",
+
         "active" => "realm_admin.roster.agent_active",
-        "pairing_expired" => "realm_admin.roster.agent_expired",
+
         "paused" => "realm_admin.roster.agent_paused",
         "deactivated" => "realm_admin.roster.agent_deactivated",
         other => other,

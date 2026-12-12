@@ -107,14 +107,14 @@ fn direct_authority_refreshes_after_current_publication_without_cursor_change() 
         let current = props.control.borrow().unwrap();
         let mut key = current.get_untracked().clone();
         key.verified_realm_head = Some(arkret_sdk::CommitStreamHead {
-            stream_ref: arkret_sdk::CommitStreamRef::Realm {
+            stream_ref: arkret_sdk::StreamRef::Realm {
                 realm_id: arkret_sdk::RealmId::new(
                     "ak:realm:AWgGCEbMHnelRQfzqg1C_onV9Ej_FdpdAZyM_JoFgAd3",
                 )
                 .unwrap(),
             },
-            commit_id: arkret_sdk::RealmCommitId::new(
-                "ak:realm_commit:AWgGCEbMHnelRQfzqg1C_onV9Ej_FdpdAZyM_JoFgAd3",
+            commit_id: arkret_sdk::StreamCommitId::new(
+                "ak:stream_commit:AWgGCEbMHnelRQfzqg1C_onV9Ej_FdpdAZyM_JoFgAd3",
             )
             .unwrap(),
             stream_position: 7,

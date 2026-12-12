@@ -6,7 +6,7 @@ fn current_space_siblings(
     title: &str,
     parent: Option<&str>,
 ) -> Vec<arkret_wire::CurrentState> {
-    use arkret_wire::{CommitStreamRef, CurrentRevision, CurrentSelector, CurrentState};
+    use arkret_wire::{CurrentRevision, CurrentSelector, CurrentState, StreamRef};
     let space_id = arkret_sdk::SpaceId::new(id).unwrap();
     let space = arkret_sdk::Space::new(
         space_id.clone(),
@@ -32,11 +32,11 @@ fn current_space_siblings(
     .into_iter()
     .map(|(selector, value)| CurrentState::Value {
         selector,
-        source_stream_ref: CommitStreamRef::Realm {
+        source_stream_ref: StreamRef::Realm {
             realm_id: arkret_sdk::RealmId::new(PENDING_TEST_REALM).unwrap(),
         },
         revision: CurrentRevision {
-            commit_id: arkret_wire::RealmCommitId::from_digest([9; 32]),
+            commit_id: arkret_wire::StreamCommitId::from_digest([9; 32]),
             stream_position: 9,
         },
         value,
@@ -162,7 +162,7 @@ fn current_space_requires_exact_realm_and_complete_resolved_siblings() {
     let arkret_wire::CurrentState::Value {
         source_stream_ref, ..
     } = &mut foreign[1];
-    *source_stream_ref = arkret_wire::CommitStreamRef::Realm {
+    *source_stream_ref = arkret_wire::StreamRef::Realm {
         realm_id: arkret_sdk::RealmId::new("ak:realm:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-")
             .unwrap(),
     };
@@ -804,11 +804,11 @@ fn terminal_current_suppresses_history_when_projection_omits_the_board() {
         selector: arkret_wire::CurrentSelector::Space {
             space_id: space.id.clone().unwrap(),
         },
-        source_stream_ref: arkret_wire::CommitStreamRef::Realm {
+        source_stream_ref: arkret_wire::StreamRef::Realm {
             realm_id: space.realm_id.clone(),
         },
         revision: arkret_wire::CurrentRevision {
-            commit_id: arkret_wire::RealmCommitId::from_digest([9; 32]),
+            commit_id: arkret_wire::StreamCommitId::from_digest([9; 32]),
             stream_position: 9,
         },
         value: serde_json::to_value(&space).unwrap(),
@@ -845,7 +845,7 @@ fn terminal_current_suppresses_history_when_projection_omits_the_board() {
     let arkret_wire::CurrentState::Value {
         source_stream_ref, ..
     } = &mut foreign[0];
-    *source_stream_ref = arkret_wire::CommitStreamRef::Realm {
+    *source_stream_ref = arkret_wire::StreamRef::Realm {
         realm_id: arkret_sdk::RealmId::new("ak:realm:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-")
             .unwrap(),
     };

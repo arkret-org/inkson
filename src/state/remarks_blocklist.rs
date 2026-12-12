@@ -673,7 +673,7 @@ impl LocalStateStore {
     /// callers must scan from the start rather than assume a position.
     pub fn stream_head(
         &self,
-        stream_ref: &arkret_wire::CommitStreamRef,
+        stream_ref: &arkret_wire::StreamRef,
     ) -> Option<arkret_wire::CommitStreamHead> {
         let key = commit_stream_key(stream_ref)?;
         self.load().stream_cursors.get(&key).cloned()
@@ -805,7 +805,7 @@ mod blocklist_freshness_tests {
         let realm = "ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19";
         let mut entry: arkret_sdk::Event = serde_json::from_value(serde_json::json!({
             "event_id": "ak:event:AcsFZ3o2tOdN3EFpNceeLV-aI3jZkB9S34_4YIwJ5DLy",
-            "kind": "ak.account_data.set", "realm_id": realm,
+            "kind": "ak.account_data.set",
             "scope_ref": {"kind": "realm", "realm_id": realm},
             "actor_id": arkret_sdk::ActorId::account(authority.clone()),
             "created_at": "2026-09-27T00:00:00.000Z",

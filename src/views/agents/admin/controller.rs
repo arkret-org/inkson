@@ -62,8 +62,7 @@ pub(super) struct AgentAdminController {
     /// The one Agent a pairing action is in flight for. Non-empty means every
     /// other pairing button on the panel is refused, so two renewals can never
     /// race for the same runtime key.
-    pub(super) pairing_action_agent_id: Cage<String>,
-    pub(super) pairing_action_phase: Cage<PairingActionPhase>,
+
     /// Bumped so the Contacts sidebar re-pulls `agent_page`.
     pub(super) owned_agents_rev: Cage<u64>,
     pub(super) state_store: SharedStateStore,

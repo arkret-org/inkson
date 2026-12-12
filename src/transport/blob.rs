@@ -58,7 +58,7 @@ impl<'a> BlobEndpoints<'a> {
         let metadata = Self::upload_metadata(
             usize::try_from(size)?,
             mime,
-            object.scope.realm_id_opt().map(|r| r.as_str()),
+            object.scope.realm_id().map(|r| r.as_str()),
             Some(digest),
             filename,
             if encrypted {
@@ -215,7 +215,7 @@ impl<'a> BlobEndpoints<'a> {
         let media_type = (!media_type.trim().is_empty()).then(|| media_type.trim().to_owned());
         Ok(
             arkret_models_collaboration::objects::blob::BlobUploadMetadata {
-                realm_id,
+                scope_ref: realm_id.map(|realm_id| arkret_sdk::ScopeRef::Realm { realm_id }),
                 content_digest,
                 size_bytes: size_bytes as u64,
                 media_type,

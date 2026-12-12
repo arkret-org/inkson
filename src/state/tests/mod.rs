@@ -102,10 +102,10 @@ pub(super) fn temp_state_path(name: &str) -> PathBuf {
 /// per-stream cursor rather than a Realm-global position (there is none).
 pub(super) fn realm_stream_head(realm_id: &str, position: u64) -> arkret_wire::CommitStreamHead {
     arkret_wire::CommitStreamHead {
-        stream_ref: arkret_wire::CommitStreamRef::Realm {
+        stream_ref: arkret_wire::StreamRef::Realm {
             realm_id: arkret_sdk::RealmId::new(realm_id.to_owned()).unwrap(),
         },
         stream_position: position,
-        commit_id: arkret_wire::RealmCommitId::from_digest([position as u8; 32]),
+        commit_id: arkret_wire::StreamCommitId::from_digest([position as u8; 32]),
     }
 }

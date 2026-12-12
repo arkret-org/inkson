@@ -412,9 +412,9 @@ pub fn agent_state_label(state: &str) -> &str {
     match state {
         "pending" | "pending_runtime_key" => "Awaiting runtime",
         "ready" => "Ready",
-        "replacing" => "Awaiting replacement runtime",
+
         "active" => "Active",
-        "pairing_expired" => "Pairing expired",
+
         "paused" => "Paused",
         "deactivated" => "Deactivated",
         other => other,
@@ -428,9 +428,9 @@ pub fn agent_state_badge_class(state: &str) -> &'static str {
     match state {
         "pending" | "pending_runtime_key" => "badge amber",
         "ready" => "badge green",
-        "replacing" => "badge amber",
+
         "active" => "badge green",
-        "pairing_expired" => "badge red",
+
         "paused" => "badge amber",
         "deactivated" => "badge red",
         _ => "badge",
@@ -464,7 +464,7 @@ pub enum ActionApproveDialogState {
     /// The single-use nonce was already consumed by another approve.
     NonceExhausted,
     /// The governance Station refused the confirmation because its covering
-    /// RealmCommit would commit after `expires_at`. Only a new request with a
+    /// StreamCommit would commit after `expires_at`. Only a new request with a
     /// new window can be confirmed.
     Expired,
 }
@@ -534,16 +534,12 @@ pub(crate) fn agent_projection_runtime_state(row: &AgentProjection) -> AgentRunt
         .readiness
         .blockers
         .contains(&AgentReadinessBlocker::RuntimeKeyMissing);
-    let pairing_open = row
-        .readiness
-        .blockers
-        .contains(&AgentReadinessBlocker::PairingOpen);
-    AgentRuntimeState::derive(!key_missing, pairing_open)
+    AgentRuntimeState::derive(!key_missing)
 }
 
 pub(crate) fn key_state_runtime_state(key_state: &KeyState) -> AgentRuntimeState {
     let has_active_authorization = !key_state.active_authorizations.is_empty();
-    AgentRuntimeState::derive(has_active_authorization, false)
+    AgentRuntimeState::derive(has_active_authorization)
 }
 
 /// Wire string for the lifecycle intent axis (`status`, schema `agent_status`).
@@ -558,7 +554,7 @@ pub(crate) fn agent_runtime_state_wire(runtime_state: AgentRuntimeState) -> &'st
 }
 
 /// Build the controller-owned agent identity index used by compact member
-/// surfaces and mention pickers. Terminal and unusable pairing rows are not
+/// surfaces and mention pickers. Deactivated identities are not
 /// candidates; the Realm roster remains responsible for deciding which of
 /// these account-global agents is actually a member of the current Realm.
 pub(crate) fn mentionable_owned_agent_slugs(
@@ -566,13 +562,7 @@ pub(crate) fn mentionable_owned_agent_slugs(
 ) -> std::collections::BTreeMap<String, String> {
     agents
         .into_iter()
-        .filter(|agent| {
-            // Terminal lifecycle intent (deactivated) or a never-keyed agent
-            // whose bootstrap window lapsed (runtime_state pairing_expired) is
-            // not a mention candidate (key-management.md §3.6.1).
-            agent.lifecycle != AgentLifecycleState::Deactivated
-                && agent_projection_runtime_state(agent) != AgentRuntimeState::PairingExpired
-        })
+        .filter(|agent| agent.lifecycle != AgentLifecycleState::Deactivated)
         .filter_map(|agent| {
             let agent_id = agent.agent_id.as_str().trim();
             let slug = agent.slug.trim();
@@ -623,7 +613,7 @@ pub fn approval_publication(request: &Value) -> anyhow::Result<arkret_sdk::Event
 ///
 /// The payload carries no confirmation time: the envelope `created_at` is the
 /// display-only confirmation time, and the governance Station alone judges
-/// `expires_at` against the covering RealmCommit `committed_at`.
+/// `expires_at` against the covering StreamCommit `committed_at`.
 pub fn build_action_approve_payload(
     request: &Value,
     expires_at: &str,

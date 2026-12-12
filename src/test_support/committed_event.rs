@@ -4,10 +4,10 @@ use arkret_identity::{
     RealmAuthorityFreshness, RealmAuthorityKeyMap, verify_realm_authority_bundle,
 };
 use arkret_sdk::{
-    ActorId, Base64UrlString, CommitStreamHead, CommitStreamRef, CommittedEventFullView,
-    DetachedObjectSignature, DetachedSignatureContext, Did, DidCoreId, DidUrl, EventKind,
-    RealmAuthorityBundle, RealmAuthorityCurrentAssertion, RealmCommit, RealmCommitAuthorityRef,
-    RealmCommitId, RealmId, ScopeRef,
+    ActorId, Base64UrlString, CommitStreamHead, CommittedEventFullView, DetachedObjectSignature,
+    DetachedSignatureContext, Did, DidCoreId, DidUrl, EventKind, RealmAuthorityBundle,
+    RealmAuthorityCurrentAssertion, RealmId, ScopeRef, StreamCommit, StreamCommitAuthorityRef,
+    StreamCommitId, StreamRef,
 };
 use arkret_signatures::PublicKeyMaterial;
 use arkret_signatures::detached_object::sign_detached_object;
@@ -84,18 +84,18 @@ impl FixtureStation {
         .unwrap()
     }
 
-    pub(crate) fn seal_commit(&self, mut commit: RealmCommit) -> RealmCommit {
+    pub(crate) fn seal_commit(&self, mut commit: StreamCommit) -> StreamCommit {
         let identity =
             arkret_sdk::canonical::canonical::unsigned_value(&commit, &["commit_id", "signature"])
                 .unwrap();
-        commit.commit_id = RealmCommitId::from_digest(arkret_sdk::canonical::sha256_bytes(
+        commit.commit_id = StreamCommitId::from_digest(arkret_sdk::canonical::sha256_bytes(
             arkret_sdk::canonical::canonical_json_bytes(&identity).unwrap(),
         ));
         let unsigned =
             arkret_sdk::canonical::canonical::unsigned_value(&commit, &["signature"]).unwrap();
         commit.signature = sign_detached_object(
             &unsigned,
-            DetachedSignatureContext::RealmCommit,
+            DetachedSignatureContext::StreamCommit,
             self.method.clone(),
             time(50),
             &self.key,
@@ -317,7 +317,7 @@ pub(crate) fn verified_realm_fixture_from_genesis(
         DidCoreId::new(format!("ak:did_core:web:{principal}")).unwrap(),
         DidCoreId::new("ak:did_core:web:station.example").unwrap(),
     ));
-    let realm_id = genesis.realm_id.clone();
+    let realm_id = genesis.require_realm_id().unwrap().clone();
     let scope = ScopeRef::Realm {
         realm_id: realm_id.clone(),
     };
@@ -349,21 +349,21 @@ pub(crate) fn verified_realm_fixture_from_genesis(
         )
         .unwrap();
     }
-    let stream_ref = CommitStreamRef::Realm {
+    let stream_ref = StreamRef::Realm {
         realm_id: realm_id.clone(),
     };
-    let genesis_commit = station.seal_commit(RealmCommit {
-        commit_id: RealmCommitId::from_digest([0x51; 32]),
-        realm_id: realm_id.clone(),
+    let genesis_commit = station.seal_commit(StreamCommit {
+        commit_id: StreamCommitId::from_digest([0x51; 32]),
+
         stream_ref: stream_ref.clone(),
         stream_position: 0,
         previous_commit_ref: None,
         event_ref: genesis.event_id.clone(),
         governance_generation: 0,
-        authority_ref: RealmCommitAuthorityRef::GenesisOrChangeEvent(genesis.event_id.clone()),
+        authority_ref: StreamCommitAuthorityRef::GenesisOrChangeEvent(genesis.event_id.clone()),
         committed_at: time(50),
         producer_signer_fact_digest: None,
-        signature: station.initial_signature(DetachedSignatureContext::RealmCommit),
+        signature: station.initial_signature(DetachedSignatureContext::StreamCommit),
     });
     let mut previous = genesis_commit.commit_id.clone();
     let items = events
@@ -371,22 +371,22 @@ pub(crate) fn verified_realm_fixture_from_genesis(
         .enumerate()
         .map(|(index, event)| {
             let position = (index + 1) as u64;
-            let commit = station.seal_commit(RealmCommit {
-                commit_id: RealmCommitId::from_digest(
+            let commit = station.seal_commit(StreamCommit {
+                commit_id: StreamCommitId::from_digest(
                     [0x52u8.checked_add(index as u8).unwrap(); 32],
                 ),
-                realm_id: realm_id.clone(),
+
                 stream_ref: stream_ref.clone(),
                 stream_position: position,
                 previous_commit_ref: Some(previous.clone()),
                 event_ref: event.event_id.clone(),
                 governance_generation: 0,
-                authority_ref: RealmCommitAuthorityRef::GenesisOrChangeEvent(
+                authority_ref: StreamCommitAuthorityRef::GenesisOrChangeEvent(
                     genesis.event_id.clone(),
                 ),
                 committed_at: time(50 + position as i64),
                 producer_signer_fact_digest: None,
-                signature: station.initial_signature(DetachedSignatureContext::RealmCommit),
+                signature: station.initial_signature(DetachedSignatureContext::StreamCommit),
             });
             previous = commit.commit_id.clone();
             CommittedEventFullView { commit, event }
@@ -449,7 +449,7 @@ pub(crate) fn verified_realm_fixture_from_genesis(
     for item in &items {
         verified.verify_committed_item(item, &keys).unwrap();
         let mut altered = item.clone();
-        altered.commit.commit_id = RealmCommitId::from_digest([0x73; 32]);
+        altered.commit.commit_id = StreamCommitId::from_digest([0x73; 32]);
         assert!(verified.verify_committed_item(&altered, &keys).is_err());
     }
     (bundle, keys, items)

@@ -291,7 +291,6 @@ impl super::ClientLocalState {
             verified_sidecar_history: _,
             verified_sidecar_current: _,
             verified_sidecar_current_watermarks: _,
-            realm_destroy_receipts: _,
             realm_tree_projections: _,
             realm_collaboration_roles: _,
             realm_state_snapshot_sync: _,
@@ -491,15 +490,6 @@ impl super::ClientLocalState {
             vec!["verified_sidecar_current_watermarks".into()],
             Some(&old.verified_sidecar_current_watermarks),
             Some(&self.verified_sidecar_current_watermarks),
-            |changes, p, a, b| {
-                changes.scalar(p, a, b)?;
-                Ok(())
-            },
-        )?;
-        changes.map(
-            vec!["realm_destroy_receipts".into()],
-            Some(&old.realm_destroy_receipts),
-            Some(&self.realm_destroy_receipts),
             |changes, p, a, b| {
                 changes.scalar(p, a, b)?;
                 Ok(())

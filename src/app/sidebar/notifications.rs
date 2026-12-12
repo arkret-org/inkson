@@ -322,7 +322,7 @@ pub(crate) fn open_event(context: &InksonContext, item: &StoredNotification, dir
             .notification_source
             .revise(|source| *source = Some((route, item.notification_id())));
     }
-    if item.invite().is_some() || item.agent_runtime_approval().is_some() {
+    if item.invite().is_some() {
         context
             .workspace_navigation
             .list_expanded

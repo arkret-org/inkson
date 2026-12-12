@@ -590,7 +590,7 @@ async fn native_search_account_list_removal_withdraws_retained_body_and_cold_ret
     let (context, search) = harness.handles.borrow().clone().unwrap();
     let mut updated = context.state_store.read(|store| store.clone());
     let frame = serde_json::from_value(json!({"kind":"delta","cursor":"ak:cursor:YQ",
-        "realm_list_changes":{"upserts":[],"removals":[{"realm_id":original.event.realm_id,"revision":100_000}]}})).unwrap();
+        "realm_list_changes":{"upserts":[],"removals":[{"realm_id":original.event.require_realm_id().unwrap(),"revision":100_000}]}})).unwrap();
     crate::state::current_index::search::tests::install_account_scope_frame(&mut updated, &frame)
         .await;
     assert!(updated.search_session_matches(&account.authority, &account.device_id));

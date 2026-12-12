@@ -114,7 +114,7 @@ impl AuditRecord {
                 {
                     anyhow::ensure!(
                         submission.event.actor_id.as_account_id() == Some(&self.authority)
-                            && &submission.event.realm_id == self.effective_scope.realm_id(),
+                            && submission.event.scope_ref == self.effective_scope,
                         "Applet revoke producer differs"
                     );
                 }

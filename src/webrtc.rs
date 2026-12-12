@@ -43,7 +43,10 @@ pub fn build_call_recording_start(
     let payload = arkret_sdk::CallRecordingStartPayload {
         call_id: call_id.clone(),
         recording_id: recording_id.clone(),
-        recording_agent_id: recorder.clone(),
+        capture_producer:
+            arkret_models_collaboration::events_payloads::call::CaptureProducer::MediaService {
+                service_id: recorder.clone(),
+            },
         capture_kind,
         mode,
         visible_notice: arkret_sdk::VisibleCaptureNotice,
@@ -180,7 +183,7 @@ mod tests {
         );
         assert_eq!(op.kind(), "ak.call.recording.start");
         assert_eq!(
-            op.payload()["recording_agent_id"],
+            op.payload()["capture_producer"]["service_id"],
             "ak:did_core:web:media.example"
         );
         assert!(op.intent().authorization_ref().is_some());

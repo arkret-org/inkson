@@ -100,7 +100,7 @@ mod selected_key_tests {
         let account = crate::test_support::authority("did:web:alice.example");
         let device = DeviceId::new("ak:device:01904100-0000-7000-8000-0000000000a1").unwrap();
         let actor = arkret_sdk::ActorId::account(account.clone());
-        let endpoint = arkret_sdk::MlsWelcomeRecipientEndpoint::Device {
+        let endpoint = arkret_sdk::EndpointId::Device {
             device_id: device.clone(),
         };
         let identity =
@@ -141,10 +141,10 @@ mod selected_key_tests {
         drop(group);
         let source = arkret_sdk::CommittedEventRef {
             event_id: reference.clone(),
-            commit_id: arkret_sdk::RealmCommitId::from_digest([83; 32]),
-            stream_ref: arkret_sdk::CommitStreamRef::from_scope(
+            commit_id: arkret_sdk::StreamCommitId::from_digest([83; 32]),
+            stream_ref: arkret_sdk::StreamRef::from_scope(
                 &scope,
-                Some(scope.realm_id().clone()),
+                Some(scope.require_realm_id().unwrap().clone()),
             )
             .unwrap(),
             stream_position: 4,
@@ -178,7 +178,7 @@ mod selected_key_tests {
             decrypt_application_payload_for_scope_from_verified_sender(
                 &state,
                 &secure,
-                scope.realm_id().as_str(),
+                scope.effective_scope_key().unwrap(),
                 &account,
                 &device,
                 bound,
@@ -194,7 +194,7 @@ mod selected_key_tests {
             decrypt_application_payload_for_scope_from_verified_sender(
                 &state,
                 &secure,
-                scope.realm_id().as_str(),
+                scope.effective_scope_key().unwrap(),
                 &account,
                 &device,
                 &bound.payload,
@@ -293,7 +293,7 @@ pub fn decrypt_application_payload_for_scope_from_verified_sender(
     .or_else(|| {
         let (source, path) = bound_payload.original_slot()?;
         if state_store.realm_projection_has_retired_minimal_metadata_marker(realm_id)
-            || effective_scope.realm_id_opt()?.as_str() != realm_id
+            || effective_scope.effective_scope_key().ok()? != realm_id
             || payload.pre_encryption_header.effective_scope != *effective_scope
             || payload.pre_encryption_header.sender_domain.as_bytes() != verified_sender_domain
             || payload.scheme != arkret_sdk::EncryptedPayloadScheme::EpochContentAead
@@ -302,7 +302,7 @@ pub fn decrypt_application_payload_for_scope_from_verified_sender(
         }
         payload.verify_payload_digest().ok()?;
         let actor = arkret_sdk::ActorId::account(authority.clone());
-        let endpoint = arkret_sdk::MlsWelcomeRecipientEndpoint::Device {
+        let endpoint = arkret_sdk::EndpointId::Device {
             device_id: device_id.clone(),
         };
         let key =
@@ -364,7 +364,7 @@ fn authenticate_received_identity_link(
         || identity_link.status != arkret_sdk::IdentityLinkStatus::Active
         || pairwise_credential.as_slice() != verified_sender_domain
         || identity_link.trust_domain.as_str() != trusted_domain
-        || effective_scope.realm_id_opt()? != &identity_link.realm_id
+        || effective_scope.realm_id()? != &identity_link.realm_id
         || identity_link.mls_group_id.as_deref() != Some(payload.group_id.as_str())
         || identity_link.mls_epoch != payload.epoch
         || identity_link
@@ -441,7 +441,7 @@ fn decrypt_application_payload_for_scope_internal(
     verified_sender_domain: Option<&[u8]>,
 ) -> Option<Vec<u8>> {
     if state_store.realm_projection_has_retired_minimal_metadata_marker(realm_id)
-        || effective_scope.realm_id_opt()?.as_str() != realm_id
+        || effective_scope.effective_scope_key().ok()? != realm_id
         || !matches!(
             effective_scope,
             arkret_sdk::ScopeRef::Realm { .. } | arkret_sdk::ScopeRef::Sidecar { .. }
@@ -467,7 +467,7 @@ fn decrypt_application_payload_for_scope_internal(
     // authenticating this original's complete header with the retained root.
     let _serial = state_store.mls_decrypt_serial_guard();
     let actor = arkret_sdk::ActorId::account(authority.clone());
-    let endpoint = arkret_sdk::MlsWelcomeRecipientEndpoint::Device {
+    let endpoint = arkret_sdk::EndpointId::Device {
         device_id: device_id.clone(),
     };
     let vault = garth::mls::content_roots::ContentRootVault::new(secure_store, &actor, &endpoint);
@@ -561,7 +561,7 @@ pub(crate) fn current_local_content_endpoint(
         .map_err(|error| MlsRuntimeError::Identity(error.to_string()))?;
     if producer.actor_id != arkret_sdk::ActorId::account(authority.clone())
         || producer.endpoint
-            != (arkret_sdk::MlsWelcomeRecipientEndpoint::Device {
+            != (arkret_sdk::EndpointId::Device {
                 device_id: device_id.clone(),
             })
     {
@@ -1223,14 +1223,13 @@ fn runtime_effective_scope(
     realm_id: &str,
     sidecar_id: Option<&arkret_sdk::SidecarId>,
 ) -> Result<arkret_sdk::ScopeRef, MlsRuntimeError> {
-    let realm_id = arkret_sdk::RealmId::new(realm_id.to_owned())
-        .map_err(|error| MlsRuntimeError::Serialize(format!("invalid MLS Realm id: {error}")))?;
     if let Some(sidecar_id) = sidecar_id {
         return Ok(arkret_sdk::ScopeRef::Sidecar {
-            realm_id,
             sidecar_id: sidecar_id.clone(),
         });
     }
+    let realm_id = arkret_sdk::RealmId::new(realm_id.to_owned())
+        .map_err(|error| MlsRuntimeError::Serialize(format!("invalid MLS Realm id: {error}")))?;
     Ok(arkret_sdk::ScopeRef::Realm { realm_id })
 }
 

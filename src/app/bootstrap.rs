@@ -753,7 +753,7 @@ pub(crate) async fn bootstrap_mls_welcome_for_scope(
         return Err("Account or device changed. Open this Realm again.".into());
     }
     let realm_id = scope
-        .realm_id_opt()
+        .realm_id()
         .ok_or_else(|| "Welcome requires a Realm scope".to_owned())?
         .to_string();
     if session_credential.trim().is_empty() {

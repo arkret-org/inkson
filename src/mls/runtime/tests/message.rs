@@ -1170,7 +1170,7 @@ async fn replaced_device_incarnation_still_needs_its_welcome_at_the_installed_ep
             device_verification_method: method.clone(),
         },
         recipient_id: account.station_id.clone(),
-        realm_id: delivery.realm_id.clone(),
+        effective_scope: delivery.effective_scope.clone(),
         mls_group_id: garth::mls::mls_group_id_for_scope(&scope).unwrap(),
         mls_epoch: joined.epoch(),
         welcome_ref: delivery.welcome_id.clone(),
@@ -1459,7 +1459,6 @@ fn sidecar_author_leaf_view_preserves_exact_scope_and_historical_epoch() {
     let realm =
         arkret_sdk::RealmId::new("ak:realm:AQSS_m6w3ODdIeq8Yzac2ghmcQVOGLXWA5PXFcSnVcgN").unwrap();
     let scope = arkret_sdk::ScopeRef::Sidecar {
-        realm_id: realm.clone(),
         sidecar_id: arkret_sdk::SidecarId::from_event_id(&arkret_sdk::EventId::from_digest(
             arkret_sdk::DigestSuite::Sha256,
             [0x61; 32],
@@ -1538,14 +1537,19 @@ fn sidecar_author_leaf_view_preserves_exact_scope_and_historical_epoch() {
     };
     // This local RFC restoration fixture does not certify Station admission.
     let binding = arkret_sdk::MlsGovernanceBindingPayload::sidecar(
-        realm.clone(),
         sidecar_id.clone(),
         Some(genesis.clone()),
         0,
         1,
         0,
-        arkret_sdk::sidecar_participant_authority_digest(sidecar_id, &realm, &authority, &[])
-            .unwrap(),
+        arkret_sdk::sidecar_participant_authority_digest(
+            sidecar_id,
+            &realm,
+            &authority,
+            &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [81; 32]),
+            &[],
+        )
+        .unwrap(),
     )
     .unwrap();
     let update = group
@@ -1657,7 +1661,6 @@ fn sidecar_content_root_never_borrows_or_advances_the_realm_checkpoint() {
     );
     let realm_checkpoint = state.mls_checkpoint_for(realm).unwrap();
     let scope = arkret_sdk::ScopeRef::Sidecar {
-        realm_id: realm.parse().unwrap(),
         sidecar_id: "ak:sidecar:AZSmUwZFkNevUaVm0adiKDKw0OuAQqfAX6DFwhnIqF9I"
             .parse()
             .unwrap(),
@@ -1695,7 +1698,7 @@ fn sidecar_content_root_never_borrows_or_advances_the_realm_checkpoint() {
         decrypt_application_payload_for_scope_from_verified_sender(
             &state,
             &secure,
-            realm,
+            scope.effective_scope_key().unwrap(),
             &account,
             &device,
             &payload,
@@ -2601,11 +2604,11 @@ fn rsvp_original_survives_a_cold_empty_tail_and_rejects_header_rebinding() {
             selector: arkret_wire::CurrentSelector::Strand {
                 strand_id: strand.clone(),
             },
-            source_stream_ref: arkret_wire::CommitStreamRef::Realm {
+            source_stream_ref: arkret_wire::StreamRef::Realm {
                 realm_id: realm.parse().unwrap(),
             },
             revision: arkret_wire::CurrentRevision {
-                commit_id: arkret_sdk::RealmCommitId::from_digest([94; 32]),
+                commit_id: arkret_sdk::StreamCommitId::from_digest([94; 32]),
                 stream_position: 94,
             },
             value: serde_json::to_value(current_strand).unwrap(),
@@ -2709,7 +2712,7 @@ fn rsvp_original_survives_a_cold_empty_tail_and_rejects_header_rebinding() {
     let selected: arkret_models_collaboration::objects::strand::Strand =
         serde_json::from_value(value.clone()).unwrap();
     assert_eq!(selected.id.as_ref(), Some(&strand));
-    assert_eq!(selected.realm_id, event.realm_id);
+    assert_eq!(selected.realm_id, event.require_realm_id().unwrap());
     assert_eq!(
         event.payload.get("occurrence"),
         Some(&serde_json::Value::Null)
@@ -2830,16 +2833,16 @@ fn calendar_current_projection_cannot_replace_missing_original_encryption_header
     );
     strand.metadata = None;
     strand.encrypted_metadata = Some(envelope.clone());
-    let stream = arkret_sdk::CommitStreamRef::Realm {
+    let stream = arkret_sdk::StreamRef::Realm {
         realm_id: realm_id.clone(),
     };
     let revision = arkret_sdk::CurrentRevision {
-        commit_id: arkret_sdk::RealmCommitId::from_digest([65; 32]),
+        commit_id: arkret_sdk::StreamCommitId::from_digest([65; 32]),
         stream_position: 65,
     };
     let source_ref = arkret_sdk::CommittedEventRef {
         event_id: event(63),
-        commit_id: arkret_sdk::RealmCommitId::from_digest([63; 32]),
+        commit_id: arkret_sdk::StreamCommitId::from_digest([63; 32]),
         stream_ref: stream.clone(),
         stream_position: 63,
     };

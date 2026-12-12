@@ -19,19 +19,12 @@ use crate::notification_rules::{DndSettings, WatchLevel};
 /// Realm and Sidecar streams are separate linear logs; this key keeps
 /// them separate in local state so no code path can accidentally merge two
 /// streams into a single cursor.
-pub fn commit_stream_key(stream_ref: &arkret_wire::CommitStreamRef) -> Option<String> {
+pub fn commit_stream_key(stream_ref: &arkret_wire::StreamRef) -> Option<String> {
     match stream_ref {
-        arkret_wire::CommitStreamRef::Realm { realm_id } => {
-            Some(format!("realm/{}", realm_id.as_str()))
+        arkret_wire::StreamRef::Realm { realm_id } => Some(format!("realm/{}", realm_id.as_str())),
+        arkret_wire::StreamRef::Sidecar { sidecar_id } => {
+            Some(format!("sidecar/{}", sidecar_id.as_str()))
         }
-        arkret_wire::CommitStreamRef::Sidecar {
-            realm_id,
-            sidecar_id,
-        } => Some(format!(
-            "sidecar/{}/{}",
-            realm_id.as_str(),
-            sidecar_id.as_str()
-        )),
         // A future canonical stream kind needs an explicit durable-key design.
         // Do not collapse it into an invented compatibility bucket.
         _ => None,
@@ -64,8 +57,8 @@ impl PersistedRealmAuthorityBasis {
     /// authority. After a handoff the superseded Station keeps its signing key,
     /// so generation equality is the load-bearing check and the authority ref
     /// must name the exact genesis or change Event of that generation.
-    pub fn accepts(&self, commit: &arkret_wire::RealmCommit) -> bool {
-        if commit.realm_id != self.realm_id
+    pub fn accepts(&self, commit: &arkret_wire::StreamCommit) -> bool {
+        if commit.realm_id() != Some(&self.realm_id)
             || commit.governance_generation != self.current_generation
         {
             return false;
@@ -75,7 +68,9 @@ impl PersistedRealmAuthorityBasis {
             .as_ref()
             .unwrap_or(&self.genesis_ref);
         commit.authority_ref
-            == arkret_wire::RealmCommitAuthorityRef::GenesisOrChangeEvent(expected.event_id.clone())
+            == arkret_wire::StreamCommitAuthorityRef::GenesisOrChangeEvent(
+                expected.event_id.clone(),
+            )
     }
 }
 
@@ -122,23 +117,6 @@ pub struct DeviceMessageReceipt {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RealmDestroyReceipt {
-    #[serde(default)]
-    pub destroyed: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub destroyed_operation_id: Option<String>,
-}
-
-impl RealmDestroyReceipt {
-    pub(crate) fn destroyed(operation_id: impl Into<String>) -> Self {
-        Self {
-            destroyed: true,
-            destroyed_operation_id: Some(operation_id.into()),
-        }
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotificationClientState {
     #[serde(default)]
     pub read: bool,
@@ -157,9 +135,6 @@ pub struct NotificationClientState {
 pub enum StoredNotification {
     Event {
         notification: Box<arkret_sdk::Notification>,
-        agent_id: Option<arkret_sdk::DidCoreId>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        approval_expires_at: Option<DateTime<Utc>>,
     },
     Invite {
         invite: StoredInviteNotification,
@@ -214,9 +189,8 @@ impl StoredNotification {
         match self {
             Self::Event { notification, .. } => match &notification.source {
                 arkret_sdk::NotificationSource::Event(source) => {
-                    source.realm_id.as_ref().map(arkret_sdk::RealmId::as_str)
+                    source.scope_ref.realm_id().map(arkret_sdk::RealmId::as_str)
                 }
-                arkret_sdk::NotificationSource::AccountArtifact(_) => None,
             },
             Self::Invite { invite } => Some(invite.realm_id.as_str()),
         }
@@ -228,7 +202,6 @@ impl StoredNotification {
                 arkret_sdk::NotificationSource::Event(source) => {
                     Some(source.source_event_id.as_str())
                 }
-                arkret_sdk::NotificationSource::AccountArtifact(_) => None,
             },
             Self::Invite { .. } => None,
         }
@@ -240,7 +213,6 @@ impl StoredNotification {
                 arkret_sdk::NotificationSource::Event(source) => {
                     source.strand_id.as_ref().map(arkret_sdk::StrandId::as_str)
                 }
-                arkret_sdk::NotificationSource::AccountArtifact(_) => None,
             },
             Self::Invite { .. } => None,
         }
@@ -250,48 +222,6 @@ impl StoredNotification {
         match self {
             Self::Event { notification, .. } => notification.created_at,
             Self::Invite { invite } => invite.created_at,
-        }
-    }
-
-    /// Account-artifact coordinate of an open Agent runtime-key approval.
-    ///
-    /// The display notification retains the artifact kind and account-private
-    /// approval id. Account subscribe also supplies the Agent id for a direct
-    /// authenticated view read; requested scope and pairing expiry come from
-    /// that view.
-    pub fn agent_runtime_approval(
-        &self,
-    ) -> Option<(
-        &arkret_sdk::NotificationIdentity,
-        &arkret_sdk::NotificationAccountArtifact,
-    )> {
-        match self {
-            Self::Event { notification, .. } => match &notification.source {
-                arkret_sdk::NotificationSource::AccountArtifact(source) => {
-                    Some((&notification.id, &source.source_account_artifact))
-                }
-                arkret_sdk::NotificationSource::Event(_) => None,
-            },
-            Self::Invite { .. } => None,
-        }
-    }
-
-    pub(crate) fn approval_expires_at(&self) -> Option<DateTime<Utc>> {
-        match self {
-            Self::Event {
-                approval_expires_at,
-                ..
-            } => *approval_expires_at,
-            _ => None,
-        }
-    }
-
-    pub fn agent_runtime_approval_agent_id(&self) -> Option<&arkret_sdk::DidCoreId> {
-        match self {
-            Self::Event { agent_id, .. } if self.agent_runtime_approval().is_some() => {
-                agent_id.as_ref()
-            }
-            _ => None,
         }
     }
 
@@ -484,7 +414,7 @@ fn encode_did_key(signing_key: &SigningKey) -> String {
 /// Local submission progress derived from authoritative outcomes.
 ///
 /// `Effective` requires an authority-committed result carrying the exact
-/// `RealmCommit`. Queued and forwarding outcomes remain `PendingCommit`, while
+/// `StreamCommit`. Queued and forwarding outcomes remain `PendingCommit`, while
 /// an authority refusal is terminally `Rejected`. `PendingMlsBinding` is a
 /// separate local MLS reconciliation gate and cannot be promoted by an Event
 /// status label.
@@ -500,7 +430,7 @@ pub enum MoveSubmissionState {
 impl MoveSubmissionState {
     /// Map a durable send-queue status onto the user-visible submission state.
     ///
-    /// A Move is effective only with an authority-signed `RealmCommit`.
+    /// A Move is effective only with an authority-signed `StreamCommit`.
     /// An uncertain send stays pending. A refusal or local terminal failure
     /// ends the optimistic Move.
     pub fn from_send_queue_status(status: garth::SendQueueStatus) -> Self {
@@ -707,7 +637,7 @@ pub struct PendingPrincipalRegistration {
     pub initial_session: Option<arkret_sdk::InitialSessionGrantIntent>,
     /// The two authority commits returned with the accepted PCR genesis unit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pcr_genesis_commits: Option<[arkret_wire::RealmCommit; 2]>,
+    pub pcr_genesis_commits: Option<[arkret_wire::StreamCommit; 2]>,
     pub genesis_created_at: String,
     pub genesis_hlc: String,
     /// Random create-time salt committed by `ak.realm.create`. Realm identity
@@ -892,7 +822,7 @@ pub struct ClientLocalState {
     pub verified_commit_stream_cursors: imbl::OrdMap<String, arkret_sdk::CommitStreamHead>,
     #[serde(default)]
     pub(crate) verified_commit_stream_anchors:
-        imbl::OrdMap<String, super::account_items::Shared<arkret_sdk::RealmCommit>>,
+        imbl::OrdMap<String, super::account_items::Shared<arkret_sdk::StreamCommit>>,
     /// Station-CAS revision identity folded through the same durable account
     /// checkpoint as `sync_cursor`.
     #[serde(default)]
@@ -939,8 +869,6 @@ pub struct ClientLocalState {
     #[serde(default)]
     pub(crate) verified_sidecar_current_watermarks:
         imbl::OrdMap<String, ObservedSidecarCurrentWatermark>,
-    #[serde(default)]
-    pub realm_destroy_receipts: imbl::OrdMap<String, RealmDestroyReceipt>,
     pub realm_tree_projections: imbl::OrdMap<String, Value>,
     #[serde(default)]
     pub realm_collaboration_roles: imbl::OrdMap<String, arkret_sdk::CollaborationRealmRole>,
@@ -1540,7 +1468,6 @@ impl Default for ClientLocalState {
             verified_sidecar_history: imbl::OrdMap::new(),
             verified_sidecar_current: imbl::OrdMap::new(),
             verified_sidecar_current_watermarks: imbl::OrdMap::new(),
-            realm_destroy_receipts: imbl::OrdMap::new(),
             realm_tree_projections: imbl::OrdMap::new(),
             realm_collaboration_roles: imbl::OrdMap::new(),
             realm_state_snapshot_sync: imbl::OrdMap::new(),
@@ -1707,7 +1634,7 @@ mod authority_root_tests {
         )
         .unwrap();
         assert_eq!(
-            commit_stream_key(&arkret_wire::CommitStreamRef::Realm {
+            commit_stream_key(&arkret_wire::StreamRef::Realm {
                 realm_id: realm_id.clone(),
             }),
             Some(format!("realm/{}", realm_id.as_str()))

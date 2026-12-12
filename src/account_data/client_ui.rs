@@ -104,7 +104,7 @@ pub fn theme_from_client_ui(value: &Value) -> Option<String> {
 
 /// Set the `language` field (spec `discovery/client-preferences.md` §3.4) on a
 /// decrypted `ak.client.ui_state` body, preserving every other field already
-/// present (theme, recent_realms, avatar_blob_ref, ...).
+/// present (theme, recent_realm_ids, avatar_blob_ref, ...).
 ///
 /// The stored tag is [`UiLocale::code`] — the canonical base language, never a
 /// region variant. A device that writes `zh` and a device that reads it agree

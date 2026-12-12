@@ -10,7 +10,7 @@ fn scope() -> arkret_sdk::ScopeRef {
 fn policy_row(value: serde_json::Value) -> CurrentState {
     CurrentState::Value {
         selector: CurrentSelector::ScopeReadReceiptPolicy,
-        source_stream_ref: arkret_sdk::CommitStreamRef::Realm {
+        source_stream_ref: arkret_sdk::StreamRef::Realm {
             realm_id: REALM.parse().unwrap(),
         },
         revision: arkret_wire::CurrentRevision {

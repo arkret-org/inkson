@@ -86,7 +86,7 @@ pub(crate) fn device_claim_attestation(
         station.to_string().replacen("ak:did_core:", "did:", 1)
     ))
     .unwrap();
-    proof.endpoint = arkret_wire::MlsWelcomeRecipientEndpoint::Device {
+    proof.endpoint = arkret_wire::EndpointId::Device {
         device_id: device_id.clone(),
     };
     proof.authorization_event_ref = arkret_sdk::EventId::new(authorization_ref).unwrap();
@@ -126,7 +126,7 @@ fn detached_signature(
 }
 
 /// Wrap an SDK-produced Commit envelope in the two formal accepted carriers
-/// consumed by MLS clients: the typed Event and its Station RealmCommit.
+/// consumed by MLS clients: the typed Event and its Station StreamCommit.
 /// Signature verification is deliberately outside this fixture's scope; the
 /// consumer APIs take an already verified `CommittedEventFullView`.
 pub(crate) fn accepted_mls_commit(
@@ -177,26 +177,25 @@ pub(crate) fn accepted_mls_commit_with_binding(
     .author_with_digest_suite(at, arkret_sdk::DigestSuite::Sha256)
     .unwrap()
     .into_event();
-    let realm_id = effective_scope.realm_id_opt().unwrap().clone();
+    let realm_id = effective_scope.realm_id().cloned();
     let stream_position = envelope.epoch;
-    let commit = arkret_sdk::RealmCommit {
-        commit_id: arkret_sdk::RealmCommitId::from_digest([commit_seed; 32]),
-        realm_id: realm_id.clone(),
-        stream_ref: arkret_sdk::CommitStreamRef::from_scope(&effective_scope, Some(realm_id))
-            .unwrap(),
+    let commit = arkret_sdk::StreamCommit {
+        commit_id: arkret_sdk::StreamCommitId::from_digest([commit_seed; 32]),
+
+        stream_ref: arkret_sdk::StreamRef::from_scope(&effective_scope, realm_id).unwrap(),
         stream_position,
-        previous_commit_ref: Some(arkret_sdk::RealmCommitId::from_digest(
+        previous_commit_ref: Some(arkret_sdk::StreamCommitId::from_digest(
             [commit_seed.wrapping_sub(1); 32],
         )),
         event_ref: event.event_id.clone(),
         governance_generation: 0,
-        authority_ref: arkret_sdk::RealmCommitAuthorityRef::GenesisOrChangeEvent(
+        authority_ref: arkret_sdk::StreamCommitAuthorityRef::GenesisOrChangeEvent(
             base_group_state_ref,
         ),
         committed_at: at,
         producer_signer_fact_digest: None,
         signature: detached_signature(
-            arkret_sdk::DetachedSignatureContext::RealmCommit,
+            arkret_sdk::DetachedSignatureContext::StreamCommit,
             commit_seed,
         ),
     };
@@ -216,20 +215,20 @@ pub(crate) fn accepted_mls_welcome(
 ) -> arkret_sdk::MlsWelcomeDelivery {
     let recipient_endpoint = match &draft.recipient {
         arkret_sdk::MlsEndpointIdentity::HumanDevice { device_id, .. } => {
-            arkret_sdk::MlsWelcomeRecipientEndpoint::Device {
+            arkret_sdk::EndpointId::Device {
                 device_id: device_id.clone(),
             }
         }
         arkret_sdk::MlsEndpointIdentity::AgentRuntime {
             verification_method,
             ..
-        } => arkret_sdk::MlsWelcomeRecipientEndpoint::AgentRuntime {
+        } => arkret_sdk::EndpointId::AgentRuntime {
             verification_method: verification_method.clone(),
         },
     };
     let delivery = arkret_sdk::MlsWelcomeDelivery {
         welcome_id: arkret_wire::MlsWelcomeDeliveryId::new_v7_at(delivery_time_ms),
-        realm_id: accepted_commit.event.realm_id.clone(),
+
         effective_scope: accepted_commit.event.scope_ref.clone(),
         commit_event_ref: accepted_commit.event.event_id.clone(),
         recipient_actor_id,
@@ -385,14 +384,14 @@ pub(crate) fn install_accepted_mls_group_at_epoch(
     epoch: u64,
     key_access_revision: u64,
 ) {
-    let realm_id = effective_scope.realm_id_opt().unwrap().to_string();
+    let realm_id = effective_scope.effective_scope_key().unwrap().to_string();
     let genesis_ref =
         arkret_sdk::EventId::new("ak:event:AZEvldDJcWI9IRHqP2BMibDDfc59Ax_LwrbsrQmeD6Ml").unwrap();
     let entry = serde_json::json!({
         "selector": {"kind": "mls_group", "scope_ref": effective_scope},
-        "source_stream_ref": arkret_wire::CommitStreamRef::from_scope(effective_scope, None).unwrap(),
+        "source_stream_ref": arkret_wire::StreamRef::from_scope(effective_scope, None).unwrap(),
         "revision": {
-            "commit_id": arkret_wire::RealmCommitId::from_digest([0x31; 32]),
+            "commit_id": arkret_wire::StreamCommitId::from_digest([0x31; 32]),
             "stream_position": 1,
         },
         "value": {
@@ -431,16 +430,15 @@ pub(crate) fn install_complete_joined_members(
     for actor_id in members {
         entries.push(arkret_wire::CurrentState::Value {
             selector: arkret_wire::CurrentSelector::MemberState { actor_id },
-            source_stream_ref: arkret_wire::CommitStreamRef::Realm {
+            source_stream_ref: arkret_wire::StreamRef::Realm {
                 realm_id: arkret_sdk::RealmId::new(realm_id).unwrap(),
             },
             revision: arkret_wire::CurrentRevision {
-                commit_id: arkret_wire::RealmCommitId::from_digest([0x32; 32]),
+                commit_id: arkret_wire::StreamCommitId::from_digest([0x32; 32]),
                 stream_position: 2,
             },
             value: serde_json::to_value(arkret_wire::MemberStateValue {
                 membership: arkret_wire::MembershipState::Join,
-                joined_at: Some("2026-09-27T00:00:00.000Z".parse().unwrap()),
             })
             .unwrap(),
         });

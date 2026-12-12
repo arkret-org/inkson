@@ -67,7 +67,7 @@ pub(super) fn capability_issuer_basis(
     let mut roots = entries.iter().filter_map(|entry| {
         let arkret_wire::CurrentState::Value { selector, source_stream_ref, value, .. } = entry;
         (matches!(selector, arkret_wire::CurrentSelector::RealmAuthorityRoot)
-            && matches!(source_stream_ref, arkret_wire::CommitStreamRef::Realm { realm_id: source } if source == &realm))
+            && matches!(source_stream_ref, arkret_wire::StreamRef::Realm { realm_id: source } if source == &realm))
             .then_some(value)
     });
     let root: arkret_wire::RealmAuthorityRootValue =

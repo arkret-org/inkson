@@ -2879,7 +2879,11 @@ pub fn english_translations() -> TranslationDict {
     dict.set("chat.direct_structure.reply_hint", "Reply preference applies only to the selected Chat. Other permissions and encryption readiness are checked separately.");
     dict.set(
         "chat.sidecar.enable_private_reply",
-        "Allow {agents} to join this private Sidecar and reply",
+        "Allow {agents} to join this private Sidecar and reply. All agents are {audience}. MLS required.",
+    );
+    dict.set(
+        "chat.sidecar.enable_private_reply_plaintext",
+        "Allow {agents} to join this private Sidecar and reply. All agents are {audience}. Plaintext allowed.",
     );
     dict.set(
         "chat.direct_structure.allow_agent_reply",
@@ -4169,7 +4173,7 @@ fn setup_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("setup.error.create_failed", "create failed: {error}");
     dict.set(
         "setup.error.non_genesis_commit",
-        "Realm founding returned a non-genesis RealmCommit {commit}",
+        "Realm founding returned a non-genesis StreamCommit {commit}",
     );
     dict.set("setup.error.created_then_failed", "created {id}; {error}");
     dict.set(

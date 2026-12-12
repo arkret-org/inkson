@@ -1,6 +1,6 @@
 //! Product reads over the typed current results of a Realm state snapshot.
 //!
-//! A current result is authority-signed: it carries the exact `RealmCommit`
+//! A current result is authority-signed: it carries the exact `StreamCommit`
 //! revision it was computed at, so a presentation field derived from it never
 //! has to be re-derived from Event ordering, and there is no Realm-global
 //! position anywhere in this view.
@@ -49,10 +49,10 @@ pub(crate) fn local_authorization_preview(
     use arkret_policy::grant_evaluation::{
         AuthorizationOperation, GrantEvaluation, OperationFacts,
     };
-    use arkret_wire::{CapabilityActionId, CommitStreamRef, PolicyKind, RealmAuthorityRootValue};
+    use arkret_wire::{CapabilityActionId, PolicyKind, RealmAuthorityRootValue, StreamRef};
 
     let realm = target.realm_id.as_ref()?;
-    let stream = CommitStreamRef::Realm {
+    let stream = StreamRef::Realm {
         realm_id: realm.clone(),
     };
     let mut root = None;
@@ -188,7 +188,7 @@ pub(crate) fn read_receipt_policy_from_current(
     complete_cut: bool,
 ) -> anyhow::Result<arkret_sdk::ReadReceiptPolicy> {
     let _realm = scope
-        .realm_id_opt()
+        .realm_id()
         .ok_or_else(|| anyhow::anyhow!("receipt scope has no Realm"))?;
     anyhow::ensure!(
         complete_cut,
@@ -264,7 +264,9 @@ impl RealmCurrentView {
         scope: &arkret_sdk::ScopeRef,
     ) -> anyhow::Result<Option<Vec<arkret_sdk::ReactionCurrentEntry>>> {
         anyhow::ensure!(
-            scope.realm_id().as_str() == self.realm_id,
+            scope
+                .realm_id()
+                .is_some_and(|id| id.as_str() == self.realm_id),
             "reaction target belongs to another Realm"
         );
         if !self.complete_cut {
@@ -280,8 +282,7 @@ impl RealmCurrentView {
         else {
             return Ok(None);
         };
-        let stream =
-            arkret_sdk::CommitStreamRef::from_scope(scope, Some(scope.realm_id().clone()))?;
+        let stream = arkret_sdk::StreamRef::from_scope(scope, scope.realm_id().cloned())?;
         anyhow::ensure!(
             target_stream == &stream,
             "reaction target current differs from its visible scope"
@@ -335,7 +336,7 @@ impl RealmCurrentView {
     ) -> anyhow::Result<arkret_sdk::ReadReceiptPolicy> {
         anyhow::ensure!(
             scope
-                .realm_id_opt()
+                .realm_id()
                 .is_some_and(|realm| realm.as_str() == self.realm_id),
             "receipt-policy view belongs to another Realm"
         );
@@ -359,7 +360,9 @@ impl RealmCurrentView {
             ..
         } = state;
         anyhow::ensure!(
-            call_stream.realm_id().as_str() == self.realm_id,
+            call_stream
+                .realm_id()
+                .is_some_and(|id| id.as_str() == self.realm_id),
             "Call current belongs to another Realm"
         );
         entry_for(
@@ -430,7 +433,9 @@ impl RealmCurrentView {
             return Ok(None);
         };
         anyhow::ensure!(
-            call_stream.realm_id().as_str() == self.realm_id,
+            call_stream
+                .realm_id()
+                .is_some_and(|id| id.as_str() == self.realm_id),
             "Call current belongs to another Realm"
         );
         let lifecycle: arkret_sdk::CallStateCurrentValue =
@@ -456,7 +461,7 @@ impl RealmCurrentView {
         );
         let roster: CallRosterCurrentValue = serde_json::from_value(value.clone())?;
         roster.validate_sources(source_stream_ref, revision)?;
-        arkret_sdk::verify_call_roster_bindings(source_stream_ref.realm_id(), call, &roster)?;
+        arkret_sdk::verify_call_roster_bindings(&source_stream_ref.scope_ref(), call, &roster)?;
         Ok(Some(roster))
     }
 
@@ -477,7 +482,7 @@ impl RealmCurrentView {
         };
         anyhow::ensure!(
             source_stream_ref
-                == &arkret_wire::CommitStreamRef::Realm {
+                == &arkret_wire::StreamRef::Realm {
                     realm_id: RealmId::new(self.realm_id.clone())?
                 },
             "Media service current belongs to another stream"
@@ -505,7 +510,7 @@ impl RealmCurrentView {
             {
                 anyhow::ensure!(
                     source_stream_ref
-                        == &arkret_wire::CommitStreamRef::Realm {
+                        == &arkret_wire::StreamRef::Realm {
                             realm_id: realm.clone()
                         },
                     "current member state belongs to another Realm stream"
@@ -515,7 +520,7 @@ impl RealmCurrentView {
             // the rest are Realm-singletons of the index region they came from.
             if let CurrentSelector::MlsGroup { scope_ref } = selector_of(entry) {
                 anyhow::ensure!(
-                    scope_ref.realm_id_opt() == Some(&realm),
+                    scope_ref.realm_id() == Some(&realm),
                     "current MLS group result belongs to another Realm"
                 );
             }
@@ -534,7 +539,7 @@ impl RealmCurrentView {
     /// irreversible; its absence answers only on a complete cut.
     pub(crate) fn scope_mls_current(&self, scope_ref: &arkret_sdk::ScopeRef) -> ScopeMlsCurrent {
         let Some(entries) = scope_ref
-            .realm_id_opt()
+            .realm_id()
             .and_then(|realm_id| self.entries_for(realm_id.as_str()))
         else {
             return ScopeMlsCurrent::Unknown;
@@ -580,7 +585,11 @@ impl RealmCurrentView {
         &self,
         scope: &arkret_sdk::ScopeRef,
     ) -> anyhow::Result<Option<std::collections::BTreeSet<arkret_sdk::ActorId>>> {
-        if self.realm_id != scope.realm_id().as_str() || !self.complete_cut {
+        if scope
+            .realm_id()
+            .is_none_or(|id| id.as_str() != self.realm_id)
+            || !self.complete_cut
+        {
             return Ok(None);
         }
         if !matches!(scope, arkret_sdk::ScopeRef::Realm { .. }) {
@@ -666,7 +675,7 @@ pub(crate) fn current_realm_policy_bundle_value(entries: &[CurrentState]) -> Opt
 
 #[cfg(test)]
 mod tests {
-    use arkret_wire::{CurrentRevision, RealmCommitId};
+    use arkret_wire::{CurrentRevision, StreamCommitId};
 
     use super::*;
 
@@ -735,19 +744,19 @@ mod tests {
         let device = "ak:device:01904100-0000-7000-8000-00000000000a";
         // Trusted-storage fixture: signatures were verified before publication.
         // This test exercises the consumer fold and provenance, not cryptography.
-        let assertion = |position, previous: RealmCommitId, value| {
+        let assertion = |position, previous: StreamCommitId, value| {
             let event = arkret_sdk::EventId::from_digest(
                 arkret_sdk::canonical::DigestSuite::Sha256,
                 [position as u8; 32],
             );
             let rev = revision(position);
             let mut result = json!({"tag_id":format!("{event}:7"),"value":value,"source_commit":{
-                "commit_id":rev.commit_id,"realm_id":REALM,
+                "commit_id":rev.commit_id,
                 "stream_ref":{"kind":"realm","realm_id":REALM},
                 "stream_position":position,"previous_commit_ref":previous,
                 "event_ref":event,"governance_generation":"0","authority_ref":event,
                 "committed_at":"2026-10-15T00:00:00.000Z",
-                "signature":{"context":"ak.realm_commit_signature.v1","signature_algorithm":"Ed25519",
+                "signature":{"context":"ak.stream_commit_signature.v1","signature_algorithm":"Ed25519",
                     "verification_method":"did:web:authority.example#key-1",
                     "signed_digest":format!("sha256:{}","0".repeat(64)),
                     "created_at":"2026-10-15T00:00:00.000Z",
@@ -756,7 +765,7 @@ mod tests {
             let mut unsigned = result["source_commit"].clone();
             unsigned.as_object_mut().unwrap().remove("commit_id");
             unsigned.as_object_mut().unwrap().remove("signature");
-            result["source_commit"]["commit_id"] = json!(RealmCommitId::from_digest(
+            result["source_commit"]["commit_id"] = json!(StreamCommitId::from_digest(
                 arkret_sdk::canonical::sha256_bytes(
                     arkret_sdk::canonical::canonical_json_bytes(&unsigned).unwrap()
                 )
@@ -766,7 +775,7 @@ mod tests {
         let joined = assertion(
             1,
             revision(0).commit_id,
-            json!({"operation":"join","participant":{"actor_id":actor,"device_id":device}}),
+            json!({"operation":"join","participant":{"actor_id":actor,"endpoint":{"kind":"device","device_id":device}}}),
         );
         let join_revision = CurrentRevision {
             commit_id: serde_json::from_value(joined["source_commit"]["commit_id"].clone())
@@ -776,7 +785,7 @@ mod tests {
         let left = assertion(
             2,
             join_revision.commit_id.clone(),
-            json!({"operation":"leave","actor_id":actor,"device_id":device,"expected_commit_id":join_revision.commit_id}),
+            json!({"operation":"leave","actor_id":actor,"endpoint":{"kind":"device","device_id":device},"expected_commit_id":join_revision.commit_id}),
         );
         let roster_revision = CurrentRevision {
             commit_id: serde_json::from_value(left["source_commit"]["commit_id"].clone()).unwrap(),
@@ -837,7 +846,7 @@ mod tests {
                 actor_id: actor.clone(),
             },
             1,
-            serde_json::json!({"membership":"join","joined_at":"2026-09-27T00:00:00.000Z"}),
+            serde_json::json!({"membership":"join"}),
         )];
         assert_eq!(
             RealmCurrentView::new(REALM, rows.clone(), false)
@@ -857,7 +866,7 @@ mod tests {
         let CurrentState::Value {
             source_stream_ref, ..
         } = &mut stale[0];
-        *source_stream_ref = arkret_wire::CommitStreamRef::Realm {
+        *source_stream_ref = arkret_wire::StreamRef::Realm {
             realm_id: RealmId::new("ak:realm:AV1bzsPGpTD74Cq12d9EOrCkieTddiSndS0kDtK1W2hM")
                 .unwrap(),
         };
@@ -868,7 +877,7 @@ mod tests {
         let mut digest = [0; 32];
         digest[..8].copy_from_slice(&position.to_be_bytes());
         CurrentRevision {
-            commit_id: RealmCommitId::from_digest(digest),
+            commit_id: StreamCommitId::from_digest(digest),
             stream_position: position,
         }
     }
@@ -876,7 +885,7 @@ mod tests {
     fn entry(selector: CurrentSelector, position: u64, value: Value) -> CurrentState {
         CurrentState::Value {
             selector,
-            source_stream_ref: arkret_wire::CommitStreamRef::Realm {
+            source_stream_ref: arkret_wire::StreamRef::Realm {
                 realm_id: RealmId::new(REALM).unwrap(),
             },
             revision: revision(position),
@@ -1127,7 +1136,7 @@ mod tests {
             10,
             serde_json::json!({"entries":[{"actor_id":actor,"key":"👍","source":{
                 "event_id":arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256,[92;32]),
-                "commit_id":arkret_sdk::RealmCommitId::from_digest([2;32]),
+                "commit_id":arkret_sdk::StreamCommitId::from_digest([2;32]),
                 "stream_ref":{"kind":"realm","realm_id":realm},"stream_position":2
             }}]}),
         );

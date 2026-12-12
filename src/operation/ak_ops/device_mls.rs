@@ -6,7 +6,7 @@ use super::TypedOperationBuilder;
 /// Realm (`crypto-media/device-lifecycle.md` §2.2). `realm_id` MUST be the
 /// principal control Realm (`arkret_sdk::auth::principal_control_realm_id`).
 /// The payload binds the exact current device authorization; revocation
-/// becomes effective at the accepted RealmCommit.
+/// becomes effective at the accepted StreamCommit.
 ///
 /// `reason` must match the schema slug form `^[a-z][a-z0-9_]{0,63}$`
 /// (e.g. `user_request`, `device_lost`).

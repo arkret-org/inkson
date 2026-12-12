@@ -76,7 +76,10 @@ pub(crate) fn automatic_read_receipt_plan(
         (target.accepted_ref.event_id.as_str() == event_id
             || arkret_sdk::MessageId::from_event_id(&target.accepted_ref.event_id).as_str()
                 == event_id)
-            && target.scope_ref.realm_id().as_str() == realm
+            && target
+                .scope_ref
+                .realm_id()
+                .is_some_and(|id| id.as_str() == realm)
             && target.strand_id.as_str() == strand
             && target.track_name == "discussion"
     });

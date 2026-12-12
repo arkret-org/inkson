@@ -89,7 +89,7 @@ pub async fn delegate(
         executor_id: executor.actor_id.clone(),
         executor_service_id: executor_station.clone(),
         verification_method: executor.verification_method,
-        resource_realm_id: event.realm_id.clone(),
+        resource_realm_id: event.require_realm_id()?,
         expires_at: r.expires_at,
         action: if author.actor_id == r.target.actor_id {
             MembershipCompensationAction::Leave
@@ -208,7 +208,7 @@ pub async fn publish(
     let event = &submission.event;
     let (author, _) = participant(http, scope).await?;
     ensure!(
-        event.realm_id.as_str() == realm && author.actor_id == event.actor_id,
+        event.scope_ref.effective_scope_key()? == realm && author.actor_id == event.actor_id,
         "different Realm or membership author"
     );
     let method = &event
@@ -266,7 +266,7 @@ pub async fn publish(
         public_key: arkret_signatures::PublicKeyMaterial::Ed25519Raw {
             bytes: public_key.to_vec(),
         },
-        digest_suite: event.realm_id.digest_suite_code().digest_suite(),
+        digest_suite: event.event_id.digest_suite_code().digest_suite(),
     };
     let verified =
         arkret_sdk::VerifiedSubmission::verify(input.submission, |_| Ok(context.clone()))?;

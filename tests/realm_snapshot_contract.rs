@@ -10,16 +10,16 @@ fn hash(seed: u8) -> arkret_sdk::Hash {
 fn snapshot_payload() -> Value {
     let realm_id =
         arkret_sdk::RealmId::new("ak:realm:AeI0Z4D734iPt9RpF51PAg0CRjLSQmxPqv9NgUmBJiQi").unwrap();
-    let commit_id = arkret_sdk::RealmCommitId::from_digest([0x31; 32]);
+    let commit_id = arkret_sdk::StreamCommitId::from_digest([0x31; 32]);
     let created_at = Utc::now();
     serde_json::to_value(arkret_sdk::RealmStateSnapshot {
         purpose: arkret_wire::RealmSnapshotPurpose::FullRecovery,
         history_basis: None,
         snapshot_id: arkret_sdk::RealmSnapshotId::from_digest([0xcc; 32]),
-        realm_id: realm_id.clone(),
+        realm_id: Some(realm_id.clone()),
         governance_generation: 4,
         visible_stream_heads: vec![arkret_sdk::CommitStreamHead {
-            stream_ref: arkret_sdk::CommitStreamRef::Realm {
+            stream_ref: arkret_sdk::StreamRef::Realm {
                 realm_id: realm_id.clone(),
             },
             stream_position: 7,
@@ -27,7 +27,7 @@ fn snapshot_payload() -> Value {
         }],
         current_state_entries: vec![arkret_sdk::CurrentState::Value {
             selector: arkret_sdk::CurrentSelector::RealmProfile,
-            source_stream_ref: arkret_sdk::CommitStreamRef::Realm {
+            source_stream_ref: arkret_sdk::StreamRef::Realm {
                 realm_id: realm_id.clone(),
             },
             revision: arkret_sdk::CurrentRevision {
@@ -76,7 +76,7 @@ fn realm_snapshot_is_one_complete_inline_response_without_paging() {
 fn snapshot_capacity_rejection_is_explicitly_actionable() {
     let problem = arkret_sdk::Problem::from_code(
         arkret_sdk::error_codes::ErrorCode::FAILED_PRECONDITION,
-        "candidate RealmCommit would exceed the inline snapshot budget",
+        "candidate StreamCommit would exceed the inline snapshot budget",
     )
     .with_extension(
         "reason_code",

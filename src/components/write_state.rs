@@ -7,7 +7,7 @@
 //!
 //! Spec sources:
 //! - `sync/operations-sync.md`: offline-first writes; the Event Envelope is the source of truth.
-//! - `sync/authority-commit-log.md`: only the exact Event's covering RealmCommit confirms
+//! - `sync/authority-commit-log.md`: only the exact Event's covering StreamCommit confirms
 //!   admission.
 //! - `governance/content-moderation.md`: quarantined writes remain visible but flow through the
 //!   committed moderation review state.
@@ -43,7 +43,7 @@ pub enum WriteState {
     Submitted,
     /// The original may have reached the Station and has no definitive outcome.
     Unconfirmed,
-    /// The exact Event has a verified covering RealmCommit; its local current
+    /// The exact Event has a verified covering StreamCommit; its local current
     /// projection may still be catching up.
     Accepted,
     /// The submission was refused, or a local submission attempt failed.

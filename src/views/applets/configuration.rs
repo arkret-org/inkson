@@ -97,7 +97,7 @@ impl ConfigurationState {
                     let selection = if self.existing.get() {
                         AppletConfigurationSelection::ExistingRealmActor {
                             actor_id: arkret_sdk::ActorId::realm(arkret_wire::RealmActorId {
-                                realm_id: scope.realm_id().clone(),
+                                realm_id: scope.require_realm_id()?.clone(),
                                 principal_id: self.actor.get().trim().parse()?,
                             }),
                         }
@@ -332,7 +332,11 @@ pub(super) fn page(
                     Ok::<_, anyhow::Error>(records.into_iter().find(|record| {
                         record.applet_id.as_str() == applet
                             && record.intent.service_id.as_str() == service
-                            && record.intent.effective_scope.realm_id().as_str() == realm
+                            && record
+                                .intent
+                                .effective_scope
+                                .realm_id()
+                                .is_some_and(|id| id.as_str() == realm)
                     }))
                 }
                 .await;

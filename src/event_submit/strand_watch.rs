@@ -22,7 +22,7 @@ fn matches_watch_cell(
     let event = submission.primary_event();
     if event.kind != arkret_sdk::EventKind::StrandWatchSet
         || event.actor_id.as_account_id() != Some(authority)
-        || event.realm_id != request.realm_id
+        || event.require_realm_id()? != request.realm_id
     {
         return Ok(false);
     }

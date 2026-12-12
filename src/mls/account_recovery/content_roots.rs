@@ -1,7 +1,7 @@
 //! Fresh HPKE root blocks use the existing native policy and active series.
 
 use arkret_models_crypto::{ContentRootBackupEntry, RecoveryMethod};
-use arkret_sdk::{AccountId, BackupId, MlsWelcomeRecipientEndpoint};
+use arkret_sdk::{AccountId, BackupId, EndpointId};
 use garth::mls::content_roots::ContentRootVault;
 
 mod cleanup;
@@ -66,14 +66,14 @@ pub(crate) async fn restore_replacement_pcr(
         .await?
         .ok_or_else(|| anyhow::anyhow!("replacement history has no active recovery policy"))?;
     let public = arkret_crypto::hpke::x25519_public_key(private)?;
-    let (recipient, ..) = super::upload::active_recovery_backup_recipient(
+    super::upload::active_recovery_backup_recipient(
         &policy,
         account,
         account.principal_id.as_str(),
         &public,
     )?;
     let actor = arkret_sdk::ActorId::account(account.clone());
-    let endpoint = MlsWelcomeRecipientEndpoint::Device {
+    let endpoint = EndpointId::Device {
         device_id: device.clone(),
     };
     let vault = ContentRootVault::new(secure, &actor, &endpoint);
@@ -189,7 +189,7 @@ pub(crate) async fn restore_content_root_backups(
     let http = api.sdk_http_client()?;
     let source = crate::transport::own_station_results::client_for_http(&http).await?;
     let actor = arkret_sdk::ActorId::account(account.clone());
-    let endpoint = MlsWelcomeRecipientEndpoint::Device {
+    let endpoint = EndpointId::Device {
         device_id: device.clone(),
     };
     let vault = ContentRootVault::new(secure, &actor, &endpoint);
@@ -284,7 +284,7 @@ pub(crate) async fn ensure_content_root_backup(
         "root publication belongs to another active Account or Device"
     );
     let actor = arkret_sdk::ActorId::account(account.clone());
-    let endpoint = MlsWelcomeRecipientEndpoint::Device {
+    let endpoint = EndpointId::Device {
         device_id: device.clone(),
     };
     let vault = ContentRootVault::new(secure, &actor, &endpoint);

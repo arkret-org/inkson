@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use arkret_models_crypto::{CurrentListTitle, HistoryGrant, HistoryRequest};
 use arkret_sdk::{AccountId, ActorId, DeviceId, EncryptedEnvelope, Hash, RealmId, SpaceId};
-use arkret_wire::{CommitStreamRef, CurrentRevision, CurrentSelector, CurrentState};
+use arkret_wire::{CurrentRevision, CurrentSelector, CurrentState, StreamRef};
 use garth::mls::content_history::HistoryExchangeVault;
 
 use super::*;
@@ -35,7 +35,7 @@ fn catalog_matching(
     for row in entries {
         let CurrentState::Value {
             selector,
-            source_stream_ref: CommitStreamRef::Realm { realm_id },
+            source_stream_ref: StreamRef::Realm { realm_id },
             revision,
             value,
         } = row
@@ -137,7 +137,7 @@ pub(crate) fn cached_title(
     let realm = RealmId::new(realm).ok()?;
     let list = SpaceId::new(id).ok()?;
     let version = catalog_matching(&realm, &view.entries, Some(&list)).remove(&list)?;
-    let endpoint = arkret_sdk::MlsWelcomeRecipientEndpoint::Device {
+    let endpoint = arkret_sdk::EndpointId::Device {
         device_id: device.clone(),
     };
     let secure = crate::secure_key_store::default_secure_key_store("inkson");
@@ -378,7 +378,7 @@ pub(super) async fn receive(
         anyhow::ensure!(
             grant.recipient.actor_id == ActorId::account(active.authority)
                 && grant.recipient.endpoint
-                    == (arkret_sdk::MlsWelcomeRecipientEndpoint::Device {
+                    == (arkret_sdk::EndpointId::Device {
                         device_id: active.device_id
                     }),
             "current List title recipient changed"
@@ -415,14 +415,14 @@ mod tests {
         };
         let (board, list) = (id(1), id(2));
         let rev = CurrentRevision {
-            commit_id: arkret_sdk::RealmCommitId::from_digest([5; 32]),
+            commit_id: arkret_sdk::StreamCommitId::from_digest([5; 32]),
             stream_position: 5,
         };
         let row = |selector, value| CurrentState::Value {
             selector,
             value,
             revision: rev.clone(),
-            source_stream_ref: CommitStreamRef::Realm {
+            source_stream_ref: StreamRef::Realm {
                 realm_id: realm.clone(),
             },
         };

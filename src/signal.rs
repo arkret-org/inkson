@@ -332,7 +332,7 @@ async fn reserve_signal_nonce(
 #[derive(Clone, Debug, PartialEq)]
 pub enum SignalPayload {
     Typing {
-        strand_id: arkret_sdk::StrandId,
+        target_ref: arkret_models_collaboration::signal_message_stream::SignalTargetRef,
         typing: bool,
     },
     Presence {
@@ -449,9 +449,9 @@ impl SignalPayload {
                 )?;
                 plaintext(arkret_sdk::seal_signal_plaintext(&payload), "call signal")
             }
-            Self::Typing { strand_id, typing } => {
+            Self::Typing { target_ref, typing } => {
                 let payload =
-                    arkret_sdk::TypingPlaintext::new(sequence.get(), strand_id.clone(), *typing)
+                    arkret_sdk::TypingPlaintext::new(sequence.get(), target_ref.clone(), *typing)
                         .map_err(|error| anyhow::anyhow!("typing plaintext rejected: {error}"))?
                         .with_ttl_ms(self.ttl_ms()?)
                         .map_err(|error| anyhow::anyhow!("typing ttl_ms rejected: {error}"))?;
@@ -554,7 +554,7 @@ pub struct SignalHeader {
     pub scope_ref: arkret_sdk::ScopeRef,
     pub sender_actor_id: arkret_sdk::ActorId,
     pub sender_device_id: arkret_sdk::DeviceId,
-    pub authority_commit_id: arkret_sdk::RealmCommitId,
+    pub authority_commit_id: arkret_sdk::StreamCommitId,
 
     pub signal_class: arkret_wire::SignalClass,
     pub sent_at: chrono::DateTime<chrono::Utc>,
@@ -567,7 +567,7 @@ impl SignalHeader {
         scope_ref: arkret_sdk::ScopeRef,
         sender_actor_id: arkret_sdk::ActorId,
         sender_device_id: arkret_sdk::DeviceId,
-        authority_commit_id: arkret_sdk::RealmCommitId,
+        authority_commit_id: arkret_sdk::StreamCommitId,
 
         signal_class: arkret_wire::SignalClass,
         sent_at: chrono::DateTime<chrono::Utc>,
@@ -621,14 +621,26 @@ pub fn key_material_for_scope(
     state_store: &crate::state::LocalStateStore,
     realm_id: &str,
 ) -> Result<SignalKeyMaterial, SignalRailUnavailable> {
+    let scope = arkret_sdk::ScopeRef::Realm {
+        realm_id: arkret_sdk::RealmId::new(realm_id).map_err(|_| SignalRailUnavailable {
+            scope: realm_id.to_owned(),
+        })?,
+    };
+    key_material_for_effective_scope(state_store, &scope)
+}
+
+pub(crate) fn key_material_for_effective_scope(
+    state_store: &crate::state::LocalStateStore,
+    scope: &arkret_sdk::ScopeRef,
+) -> Result<SignalKeyMaterial, SignalRailUnavailable> {
     let unavailable = || SignalRailUnavailable {
-        scope: realm_id.to_owned(),
+        scope: scope.effective_scope_key().unwrap_or_default().to_owned(),
     };
     let snapshot = state_store
-        .mls_checkpoint_for_effective_scope(realm_id)
+        .mls_checkpoint_for_scope(scope)
         .ok_or_else(unavailable)?;
     let group_state_ref = state_store
-        .mls_group_state_ref_for_effective_scope(realm_id, &snapshot.group_id, snapshot.epoch)
+        .mls_group_state_ref_for_scope(scope, &snapshot.group_id, snapshot.epoch)
         .map_err(|_| unavailable())?;
     Ok(SignalKeyMaterial {
         group_state_ref: group_state_ref.to_string(),
@@ -682,20 +694,14 @@ pub fn restore_signal_mls_session(
     device_id: &arkret_sdk::DeviceId,
     expected_epoch: u64,
 ) -> anyhow::Result<SignalMlsSession> {
-    let realm_id = scope_ref.realm_id().as_str();
-    if state_store.realm_projection_has_retired_minimal_metadata_marker(realm_id) {
+    let realm_id = scope_ref.effective_scope_key()?;
+    if scope_ref.realm_id().is_some()
+        && state_store.realm_projection_has_retired_minimal_metadata_marker(realm_id)
+    {
         anyhow::bail!("minimal-metadata endpoints have no registered Signal device carrier");
     }
-    // Realm groups each carry their own Signal key material;
-    // Sidecar rides its separate contract and has no Signal carrier here.
-    // Whether a new Signal may be sent is the durable send gate's decision
-    // (`crate::mls::send_gate`), taken by the sender before sealing; this
-    // restore only binds the installed local group to `expected_epoch`.
-    if !matches!(scope_ref, arkret_sdk::ScopeRef::Realm { .. }) {
-        anyhow::bail!("Signal requires an ordinary Realm MLS scope");
-    }
     let snapshot = state_store
-        .mls_checkpoint_for_effective_scope(realm_id)
+        .mls_checkpoint_for_scope(scope_ref)
         .ok_or_else(|| anyhow::anyhow!("no accepted MLS group state for the signal scope"))?;
     if snapshot.epoch != expected_epoch {
         anyhow::bail!(
@@ -709,6 +715,10 @@ pub fn restore_signal_mls_session(
     let group =
         crate::mls::persistence::restore_envelope(&snapshot, &snapshot_secret, snapshot.epoch)
             .map_err(|error| anyhow::anyhow!("restore Signal MLS snapshot: {error}"))?;
+    anyhow::ensure!(
+        group.scope() == scope_ref,
+        "Signal checkpoint belongs to another MLS scope"
+    );
     Ok(SignalMlsSession {
         group,
         snapshot,
@@ -795,7 +805,7 @@ fn encrypt_signal_payload_with_reserved_nonce_in_store(
     arkret_wire::SignalEncryptedPayload,
     crate::state::LocalStatePersistBarrier,
 )> {
-    let realm_id = header.scope_ref.realm_id().as_str();
+    let realm_id = header.scope_ref.effective_scope_key()?;
     let SignalMlsSession {
         mut group,
         snapshot,
@@ -818,7 +828,6 @@ fn encrypt_signal_payload_with_reserved_nonce_in_store(
         group_state_ref: material.group_state_ref.clone(),
     };
     let binding = arkret_wire::SignalAeadBinding {
-        realm_id: header.scope_ref.realm_id(),
         scope_ref: &header.scope_ref,
         sender_actor_id: &header.sender_actor_id,
         sender_device_id: Some(&header.sender_device_id),
@@ -898,7 +907,6 @@ fn seal_signal_envelope_with_signer(
         anyhow::bail!("signal signer does not control sender_actor_id");
     }
     let mut envelope = arkret_wire::SignalEnvelope {
-        realm_id: header.scope_ref.realm_id().clone(),
         scope_ref: header.scope_ref,
         sender_actor_id: header.sender_actor_id,
         sender_device_id: Some(header.sender_device_id),
@@ -978,7 +986,7 @@ pub(crate) mod test_support {
             },
             actor_id.clone(),
             device_id.clone(),
-            arkret_sdk::RealmCommitId::from_digest([0xab; 32]),
+            arkret_sdk::StreamCommitId::from_digest([0xab; 32]),
             payload.signal_class(),
             sent_at,
         );
@@ -1008,10 +1016,13 @@ mod tests {
     #[test]
     fn typing_body_is_ciphertext_content_not_header_metadata() {
         let payload = SignalPayload::Typing {
-            strand_id: arkret_sdk::StrandId::new(
-                "ak:strand:Aa6k_ga4nHTT-mJwrlDP8oeaq3P1Wg9B6K8RtTXZyUY0".to_owned(),
-            )
-            .unwrap(),
+            target_ref:
+                arkret_models_collaboration::signal_message_stream::SignalTargetRef::Strand {
+                    strand_id: arkret_sdk::StrandId::new(
+                        "ak:strand:Aa6k_ga4nHTT-mJwrlDP8oeaq3P1Wg9B6K8RtTXZyUY0".to_owned(),
+                    )
+                    .unwrap(),
+                },
             typing: true,
         };
         let plaintext = payload
@@ -1021,7 +1032,7 @@ mod tests {
 
         assert_eq!(body["kind"], "ak.typing");
         assert_eq!(
-            body["strand_id"],
+            body["target_ref"]["strand_id"],
             "ak:strand:Aa6k_ga4nHTT-mJwrlDP8oeaq3P1Wg9B6K8RtTXZyUY0"
         );
         // `track_name` is optional on the wire and an absent value resolves to
@@ -1040,8 +1051,12 @@ mod tests {
         let frame = arkret_sdk::MessageStreamFrame::Keyframe(
             arkret_sdk::MessageStreamKeyframe::new(
                 999,
-                arkret_sdk::StrandId::new("ak:strand:Aa6k_ga4nHTT-mJwrlDP8oeaq3P1Wg9B6K8RtTXZyUY0")
+                arkret_models_collaboration::signal_message_stream::SignalTargetRef::Strand {
+                    strand_id: arkret_sdk::StrandId::new(
+                        "ak:strand:Aa6k_ga4nHTT-mJwrlDP8oeaq3P1Wg9B6K8RtTXZyUY0",
+                    )
                     .unwrap(),
+                },
                 arkret_sdk::MessageId::new(
                     "ak:message:AdivMIiemZ8QCSxNhw_XxuE2l2aHRyO5pQ9NSob7hLEO",
                 )
@@ -1153,10 +1168,7 @@ mod tests {
             sequence: 4,
             signal: arkret_sdk::CallSignalData::Invite(arkret_sdk::CallInviteSignalData {
                 lifetime_ms: 60_000,
-                offer: arkret_sdk::SessionDescription {
-                    sdp_type: arkret_sdk::SessionDescriptionType::Offer,
-                    sdp: "v=0".to_owned(),
-                },
+
                 media: arkret_sdk::CallMediaSelection {
                     audio: true,
                     video: true,
@@ -1173,7 +1185,7 @@ mod tests {
             signal: arkret_sdk::CallSignalData::Moderation(arkret_sdk::CallModerationSignalData {
                 action: arkret_sdk::CallModerationAction::EndForAll,
                 target_actor_id: None,
-                target_device_id: None,
+                target_endpoint: None,
                 reason: None,
             }),
         };
@@ -1194,10 +1206,12 @@ mod tests {
                     crate::mls_api_helpers::local_account_actor_id("did:web:target.example")
                         .unwrap(),
                 ),
-                target_device_id: Some(
-                    arkret_sdk::DeviceId::new("ak:device:01904100-0000-7000-8000-000000000099")
-                        .unwrap(),
-                ),
+                target_endpoint: Some(arkret_wire::EndpointId::Device {
+                    device_id: arkret_sdk::DeviceId::new(
+                        "ak:device:01904100-0000-7000-8000-000000000099",
+                    )
+                    .unwrap(),
+                }),
             }),
         };
         assert_eq!(
@@ -1256,7 +1270,7 @@ mod tests {
             arkret_sdk::ScopeRef::Realm { realm_id: realm() },
             actor(),
             arkret_sdk::DeviceId::new(device_id).unwrap(),
-            arkret_sdk::RealmCommitId::from_digest([0xab; 32]),
+            arkret_sdk::StreamCommitId::from_digest([0xab; 32]),
             arkret_wire::SignalClass::Session,
             crate::clock::now_utc(),
         );
@@ -1319,7 +1333,7 @@ mod tests {
                 actor(),
                 arkret_sdk::DeviceId::new("ak:device:01904100-0000-7000-8000-a11ce0000001")
                     .unwrap(),
-                arkret_sdk::RealmCommitId::from_digest([0xab; 32]),
+                arkret_sdk::StreamCommitId::from_digest([0xab; 32]),
                 class,
                 sent_at,
             );

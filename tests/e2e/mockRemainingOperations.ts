@@ -38,7 +38,7 @@ export function remainingOperationMock(context: Context) {
   for (const event of context.initialAccountDataEvents ?? []) {
     verify(event);
     if (event.kind !== "ak.account_data.set" || canonical(event.actor_id) !== canonical(context.actor)
-      || event.realm_id !== context.principalRealmId) throw new Error("private fixture owner mismatch");
+      || event.scope_ref.realm_id !== context.principalRealmId) throw new Error("private fixture owner mismatch");
     const key = event.payload.key;
     const revision = event.payload.expected_server_revision + 1;
     if (revision <= (revisions.get(key) ?? 0)) throw new Error("private fixture revision regressed");
@@ -147,7 +147,7 @@ export function remainingOperationMock(context: Context) {
       const key = event.payload.key;
       const deletion = event.payload.tombstone === true;
       const current = liveEntries().get(key);
-      if (canonical(event.actor_id) !== canonical(context.actor) || event.realm_id !== context.principalRealmId
+      if (canonical(event.actor_id) !== canonical(context.actor) || event.scope_ref.realm_id !== context.principalRealmId
           || canonical(event.scope_ref) !== canonical({ kind: "realm", realm_id: context.principalRealmId }))
         return fail("param_invalid", "account data owner or PCR mismatch");
       const rule = context.accountDataRules.find(row => {
@@ -257,7 +257,7 @@ export function remainingOperationMock(context: Context) {
       const request = body(); context.validate(PRIVATE_REQUEST, request);
       const event = request.event; verify(event); const cursor = event.payload;
       if (canonical(event.actor_id) !== canonical(context.actor) || canonical(cursor.actor_id) !== canonical(context.actor)
-          || cursor.device_id !== context.deviceId || event.realm_id !== cursor.realm_id) return fail("param_invalid", "read cursor owner or scope mismatch");
+          || cursor.device_id !== context.deviceId || event.scope_ref.realm_id !== cursor.realm_id) return fail("param_invalid", "read cursor owner or scope mismatch");
       if (canonical(event.scope_ref) !== canonical({ kind: "realm", realm_id: cursor.realm_id })) return fail("param_invalid", "read cursor envelope scope mismatch");
       const prior = acceptedPrivateEvents.get(event.event_id);
       if (prior) {

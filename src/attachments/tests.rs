@@ -30,7 +30,6 @@ fn scopes() -> Vec<ScopeRef> {
             realm_id: arkret_sdk::RealmId::from_event_id(&event(2)),
         },
         ScopeRef::Sidecar {
-            realm_id,
             sidecar_id: arkret_sdk::SidecarId::from_event_id(&event(3)),
         },
     ]
@@ -90,7 +89,7 @@ fn real_checkpoint_restore_and_registered_kdf_bind_scope_epoch_account_and_devic
             .unwrap();
         let record = group.export_state_record().unwrap();
         let snapshot = garth::mls::checkpoint::encrypt_state(
-            scope.realm_id().as_str(),
+            scope.effective_scope_key().unwrap(),
             &record.group_id,
             record.epoch,
             &serde_json::to_vec(&record).unwrap(),

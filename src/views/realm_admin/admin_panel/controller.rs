@@ -543,16 +543,12 @@ impl RealmAdminController {
         };
     }
 
-    /// Archive or destroy. They share a dialog, a confirmation and a status
-    /// line shape, and differ only in the Event they author.
-    pub(super) fn archive_or_destroy_realm(
+    pub(super) fn archive_realm(
         self,
         base_url: String,
         api_token: String,
         realm_id: String,
         actor_id: String,
-        reason: String,
-        destroy: bool,
     ) {
         let page_owner = self.owner.clone();
         if let Some(scope) = page_owner.upgrade() {
@@ -562,32 +558,14 @@ impl RealmAdminController {
                     &base_url,
                     api_token,
                     |sub| async move {
-                        if destroy {
-                            let reason = if reason.is_empty() {
-                                "operator_request".to_owned()
-                            } else {
-                                reason
-                            };
-                            crate::transport::realm_write::destroy_realm(
-                                &sub, &realm_id, &actor_id, &reason,
-                            )
+                        crate::transport::realm_write::archive_realm(&sub, &realm_id, &actor_id)
                             .await
-                        } else {
-                            crate::transport::realm_write::archive_realm(&sub, &realm_id, &actor_id)
-                                .await
-                        }
                     },
                 )
                 .await;
                 match result {
-                    Ok(_) if destroy => self.status_msg.revise(|value| {
-                        *value = format!("destroyed {}", short_protocol_id(&realm_for_msg));
-                    }),
                     Ok(_) => self.status_msg.revise(|value| {
                         *value = format!("archive event submitted ({realm_for_msg})");
-                    }),
-                    Err(err) if destroy => self.status_msg.revise(|value| {
-                        *value = format!("destroy failed: {}", err.display());
                     }),
                     Err(err) => self.status_msg.revise(|value| {
                         *value = format!("archive failed: {}", err.display());

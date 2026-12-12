@@ -13,7 +13,7 @@ fn account_cursor_transaction_is_bounded_at_realm_and_member_scale() {
             let digest = arkret_sdk::canonical::sha256_bytes(index.to_le_bytes());
             let event = arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, digest);
             let realm = arkret_sdk::RealmId::from_event_id(&event);
-            let stream = arkret_sdk::CommitStreamRef::Realm {
+            let stream = arkret_sdk::StreamRef::Realm {
                 realm_id: realm.clone(),
             };
             let key = realm.to_string();
@@ -46,7 +46,7 @@ fn account_cursor_transaction_is_bounded_at_realm_and_member_scale() {
                     current_generation: 0,
                     genesis_ref: arkret_sdk::CommittedEventRef {
                         event_id: event,
-                        commit_id: arkret_sdk::RealmCommitId::from_digest(digest),
+                        commit_id: arkret_sdk::StreamCommitId::from_digest(digest),
                         stream_ref: stream,
                         stream_position: 0,
                     },

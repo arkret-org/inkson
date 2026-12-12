@@ -104,7 +104,7 @@ mod send_probe_presentation_tests {
             ),
             ScopeMlsCurrent::Activated(current)
         );
-        let realm = scope.realm_id_opt().unwrap().as_str();
+        let realm = scope.effective_scope_key().unwrap();
         let complete = RealmCurrentView::new(realm, vec![], true).unwrap();
         let partial = RealmCurrentView::new(realm, vec![], false).unwrap();
         let other = RealmCurrentView::new(
@@ -269,7 +269,7 @@ fn project_visible_messages(
     selected_channel_id: &str,
     selected_realm_id: &str,
     sidecar_projection: Option<&str>,
-    exchange_projections: &[arkret_sdk::AgentSidecarExchangeProjection],
+    exchange_projections: &[arkret_sdk::SidecarExchangeProjection],
     sidecar_current_available: bool,
 ) -> Vec<ChatMessage> {
     let mut visible = Vec::new();
@@ -358,7 +358,7 @@ fn verified_scope_timeline_seed(rows: &[ChatMessage]) -> Vec<ChatMessage> {
             (row.pending || row.failed)
                 && row.local_scope.as_ref().is_some_and(|scope| {
                     matches!(scope, arkret_sdk::ScopeRef::Realm { .. })
-                        && scope.realm_id().as_str() == row.realm_id
+                        && scope.effective_scope_key().unwrap() == row.realm_id
                 })
         })
         .cloned()
@@ -522,24 +522,18 @@ fn composer_agent_mode_route(
 }
 
 #[derive(Clone, Debug)]
-struct OwnedAgentSidecarEnsureResult {
+struct OwnedSidecarEnsureResult {
     sidecar_id: arkret_sdk::SidecarId,
-    view: arkret_sdk::AgentSidecarView,
+    view: arkret_sdk::SidecarView,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct PendingNativeSidecarCommit {
-    operation_id: arkret_sdk::ProtocolOperationId,
-    sidecar_id: arkret_sdk::SidecarId,
-    source_context_ref: arkret_sdk::SidecarContextRef,
-    expected_phase: arkret_sdk::SidecarEnsureAcceptedPhase,
-    expires_at: chrono::DateTime<chrono::Utc>,
     request: arkret_sdk::SidecarEnsureRequestBody,
 }
 
 async fn submit_frozen_sidecar_ensure<'a, F, Fut>(
     request: &'a arkret_sdk::SidecarEnsureRequestBody,
-    expires_at: chrono::DateTime<chrono::Utc>,
     check_session: impl Fn() -> anyhow::Result<()>,
     mut submit: F,
 ) -> anyhow::Result<arkret_sdk::SidecarEnsureResponseBody>
@@ -549,24 +543,16 @@ where
             Output = arkret_sdk::http_client::Result<arkret_sdk::SidecarEnsureResponseBody>,
         >,
 {
-    anyhow::ensure!(
-        matches!(
-            request,
-            arkret_sdk::SidecarEnsureRequestBody::Commit(_)
-                | arkret_sdk::SidecarEnsureRequestBody::Attach(_)
-        ),
-        "only an already frozen Sidecar commit or attach may be replayed"
-    );
+    request.validate_shape()?;
     for attempt in 0..3 {
         check_session()?;
-        anyhow::ensure!(
-            expires_at > crate::clock::now_utc(),
-            "frozen Sidecar reservation expired"
-        );
         let result = submit(request).await;
         check_session()?;
         match result {
-            Ok(outcome) => return Ok(outcome),
+            Ok(outcome) => {
+                outcome.validate_for_request(request)?;
+                return Ok(outcome);
+            }
             Err(error) => {
                 let unconfirmed = matches!(error, arkret_sdk::http_client::Error::Http(_))
                     || matches!(error, arkret_sdk::http_client::Error::Api { status: 503, .. }
@@ -588,145 +574,26 @@ fn pending_native_sidecar_commit_key(
     format!("ak.local.native_sidecar_commit.v1:{controller_principal_id}:{realm_id}:{strand_id}")
 }
 
-fn validate_native_prepared_sidecar_binding(
-    create_event: Option<&arkret_sdk::Event>,
-    context_attach_event: &arkret_sdk::Event,
-    sidecar_id: &arkret_sdk::SidecarId,
-    source_strand_id: &arkret_sdk::StrandId,
-    controller: &arkret_sdk::AccountId,
-    home_realm: &arkret_sdk::RealmId,
-    source_realm_id: &arkret_sdk::RealmId,
-) -> anyhow::Result<()> {
-    if let Some(create) = create_event
-        && (create.kind != arkret_sdk::EventKind::SidecarCreate
-            || create.actor_id.as_account_id() != Some(controller)
-            || create.realm_id != *home_realm
-            || create.scope_ref
-                != (arkret_sdk::ScopeRef::Realm {
-                    realm_id: home_realm.clone(),
-                })
-            || serde_json::to_value(&create.payload)?
-                != serde_json::json!({"source_realm_id":source_realm_id})
-            || arkret_sdk::SidecarId::from_event_id(&create.event_id) != *sidecar_id)
-    {
-        anyhow::bail!("native Sidecar create draft differs from its reservation");
-    }
-    if context_attach_event.kind != arkret_sdk::EventKind::SidecarContextAttach
-        || context_attach_event.actor_id.as_account_id() != Some(controller)
-        || context_attach_event.realm_id != *home_realm
-        || context_attach_event.scope_ref
-            != (arkret_sdk::ScopeRef::Sidecar {
-                realm_id: home_realm.clone(),
-                sidecar_id: sidecar_id.clone(),
-            })
-    {
-        anyhow::bail!("native Sidecar context attach draft has the wrong signed scope");
-    }
-    let attach: arkret_sdk::SidecarContextAttachPayload = serde_json::from_value(
-        serde_json::Value::Object(context_attach_event.payload.clone().into_iter().collect()),
-    )?;
-    attach.validate()?;
-    if attach.sidecar_id != *sidecar_id
-        || attach.source_context_ref
-            != (arkret_sdk::SidecarContextRef::Strand {
-                strand_id: source_strand_id.clone(),
-            })
-    {
-        anyhow::bail!("native Sidecar context attach changed its reserved source context");
-    }
-    if let Some(create) = create_event
-        && (attach.version != 1
-            || attach.predecessor_event_ref.is_some()
-            || context_attach_event.semantic_refs.len() != 1
-            || context_attach_event.semantic_refs[0].id != create.event_id.as_str()
-            || context_attach_event.semantic_refs[0].role != "after"
-            || !context_attach_event.semantic_refs[0].critical)
-    {
-        anyhow::bail!("new native Sidecar attach does not exactly follow its create Event");
-    }
-    Ok(())
+fn initial_context_operation(
+    actor: arkret_sdk::ActorId,
+    sidecar_id: arkret_sdk::SidecarId,
+    source_context_ref: arkret_sdk::SidecarContextRef,
+) -> anyhow::Result<crate::operation::LocalOperation> {
+    crate::operation::TypedOperationBuilder::new_for_actor::<
+        arkret_sdk::event_spec::SidecarContextAttach,
+    >(
+        arkret_sdk::ScopeRef::Sidecar { sidecar_id },
+        actor,
+        arkret_sdk::SidecarContextAttachPayload {
+            source_context_ref,
+            version: 1,
+            predecessor_event_ref: None,
+        },
+    )
+    .build_sdk_event("inkson")
 }
 
-fn accepted_native_sidecar_id(
-    outcome: &arkret_sdk::SidecarEnsureResponseBody,
-    expected_operation_id: &arkret_sdk::ProtocolOperationId,
-    expected_phase: arkret_sdk::SidecarEnsureAcceptedPhase,
-    expected_sidecar_id: &arkret_sdk::SidecarId,
-    expected_source_context: &arkret_sdk::SidecarContextRef,
-) -> anyhow::Result<arkret_sdk::SidecarId> {
-    match outcome {
-        arkret_sdk::SidecarEnsureResponseBody::Accepted(accepted)
-            if accepted.operation_id == *expected_operation_id
-                && accepted.accepted_phase == expected_phase
-                && accepted.sidecar_id == *expected_sidecar_id
-                && accepted.source_context_ref == *expected_source_context =>
-        {
-            if accepted.access_readiness == arkret_sdk::AgentSidecarAccessReadiness::Failed {
-                anyhow::bail!("native Sidecar ensure completed with failed access readiness");
-            }
-            Ok(accepted.sidecar_id.clone())
-        }
-        arkret_sdk::SidecarEnsureResponseBody::Accepted(_) => {
-            anyhow::bail!("native Sidecar accepted outcome changed its reserved binding")
-        }
-        arkret_sdk::SidecarEnsureResponseBody::PreparedNew(_)
-        | arkret_sdk::SidecarEnsureResponseBody::PreparedExisting(_) => {
-            anyhow::bail!("native Sidecar commit returned another prepared outcome")
-        }
-    }
-}
-
-fn sign_prepared_sidecar_event(
-    draft: &arkret_sdk::PreparedEventDraft,
-    proof_context: crate::event_signer::ProducerProofContext,
-    expected_kind: &str,
-    controller_did: &arkret_sdk::Did,
-    device_id: &str,
-    source_realm_id: &arkret_sdk::RealmId,
-) -> anyhow::Result<arkret_sdk::AuthoredEvent> {
-    let digest_suite = proof_context.digest_suite;
-    let controller_actor = arkret_sdk::project_did_to_core_id(controller_did)?;
-    let mut event = draft.unsigned_event()?;
-    let digest = arkret_sdk::Hash::new(event.event_digest_with_digest_suite(digest_suite)?)?;
-    if event.digest_suite() != digest_suite
-        || event.kind.as_str() != expected_kind
-        || event.realm_id != *source_realm_id
-        || event.actor_id.signing_principal_id() != &controller_actor
-        || digest != draft.event_digest
-        || event.producer_proof.is_some()
-    {
-        anyhow::bail!("prepared Sidecar Event metadata does not match its canonical bytes");
-    }
-    let signer = crate::event_signer::active_signer()
-        .ok_or_else(|| anyhow::anyhow!("active device signer is required for Sidecar commit"))?;
-    let expected_verification_method =
-        arkret_sdk::DidUrl::new(format!("{controller_did}#{device_id}"))
-            .map_err(anyhow::Error::msg)?;
-    if signer.device_id() != Some(device_id)
-        || signer.verification_method_for_principal(controller_did)? != expected_verification_method
-    {
-        anyhow::bail!("active Sidecar signer is not bound to the authenticated controller device");
-    }
-    signer.sign_sdk_event_with_context(&mut event, proof_context)?;
-    let signed_digest = arkret_sdk::Hash::new(event.event_digest_with_digest_suite(digest_suite)?)?;
-    if signed_digest != draft.event_digest
-        || event.producer_proof.is_none()
-        || event.producer_proof.as_ref().is_some_and(|proof| {
-            proof.event_digest != draft.event_digest
-                || proof.verification_method != expected_verification_method
-        })
-    {
-        anyhow::bail!("signed Sidecar Event no longer matches its reservation draft");
-    }
-    Ok(event)
-}
-
-fn new_native_sidecar_operation_id() -> anyhow::Result<arkret_sdk::ProtocolOperationId> {
-    let operation = arkret_sdk::OperationId::new_v7_at(crate::clock::now_unix_ms());
-    arkret_sdk::ProtocolOperationId::new(operation.into_string()).map_err(anyhow::Error::msg)
-}
-
-async fn ensure_owned_agent_sidecar(
+async fn ensure_owned_sidecar(
     base_url: &str,
     api_token: String,
     trace_id: &str,
@@ -737,7 +604,7 @@ async fn ensure_owned_agent_sidecar(
     strand_id: &str,
     addressed_agent_ids: &[String],
     state_store: crate::presentation::SharedStateStore,
-) -> anyhow::Result<Option<OwnedAgentSidecarEnsureResult>> {
+) -> anyhow::Result<Option<OwnedSidecarEnsureResult>> {
     if addressed_agent_ids.is_empty() {
         return Ok(None);
     }
@@ -754,269 +621,113 @@ async fn ensure_owned_agent_sidecar(
         anyhow::bail!("native Sidecar addressed Agents must exclude the controller");
     }
 
-    let nonce = uuid_v7();
     let context_ref = arkret_sdk::SidecarContextRef::Strand {
-        strand_id: source_strand.clone(),
+        strand_id: source_strand,
     };
     let pending_key = pending_native_sidecar_commit_key(controller.as_str(), realm_id, strand_id);
     let pending = state_store
         .read(|value| value.load_plain_local_data(&pending_key))
-        .and_then(|raw| serde_json::from_str::<PendingNativeSidecarCommit>(&raw).ok())
-        .filter(|pending| {
-            pending.expires_at > crate::clock::now_utc()
-                && pending.source_context_ref == context_ref
-        });
-    if pending.is_none()
-        && state_store
-            .read(|value| value.load_plain_local_data(&pending_key))
-            .is_some()
-    {
-        state_store.write(|value| value.remove_plain_local_data(&pending_key));
-    }
-    let operation_id = match pending.as_ref() {
-        Some(pending) => pending.operation_id.clone(),
-        None => new_native_sidecar_operation_id()?,
-    };
-    let prepare = arkret_sdk::SidecarEnsureRequestBody::Prepare(
-        arkret_sdk::SidecarEnsurePrepareRequestBody {
-            phase: arkret_sdk::SidecarEnsurePreparePhase::Prepare,
-            operation_id: operation_id.clone(),
-            idempotency_key: arkret_sdk::IdempotencyKey::new(nonce).map_err(anyhow::Error::msg)?,
-            source_realm_id: source_realm.clone(),
-            controller_account_id: authority.clone(),
-            context_ref: context_ref.clone(),
-        },
-    );
-    tracing::info!(
-        target: "sidecar",
-        event = "sidecar.ensure.started",
-        trace_id,
-        operation_id = %operation_id,
-        addressed_agent_count = addressed.len(),
-    );
-    let ceremony_operation_id = operation_id.clone();
-    let ceremony_controller_account_id = authority.clone();
-    let ceremony_controller_did = controller_did.clone();
-    let ceremony_realm = source_realm.clone();
-    let ceremony_strand = source_strand.clone();
-    let ceremony_context = context_ref.clone();
-    let ceremony_device = device_id.to_string();
-    let ceremony_pending_key = pending_key.clone();
-    let ceremony_fence = crate::transport::auth::AuthoringSessionFence::capture()?;
-    let completion_fence = ceremony_fence.clone();
-    let ceremony_state_store = state_store.clone();
+        .map(|raw| serde_json::from_str::<PendingNativeSidecarCommit>(&raw))
+        .transpose()?;
+    let owner = authority.clone();
+    let expected_method = arkret_sdk::DidUrl::new(format!("{controller_did}#{device_id}"))
+        .map_err(anyhow::Error::msg)?;
+    let fence = crate::transport::auth::AuthoringSessionFence::capture()?;
+    let completion_fence = fence.clone();
+    let frozen_key = pending_key.clone();
+    let store = state_store.clone();
+    tracing::info!(target: "sidecar", event = "sidecar.ensure.started", trace_id, addressed_agent_count = addressed.len());
     let (sidecar_id, view) = crate::transport::auth::with_authed_sdk_client(
         base_url,
         api_token,
         move |http| async move {
-            ceremony_fence.check()?;
-            let home_realm=crate::transport::account::current_principal_for_authority(&http,&ceremony_controller_account_id).await?.principal_control_realm_id;
-            let home_digest_suite=home_realm.digest_suite_code().digest_suite();
-            ceremony_fence.check()?;
-            let (expected_phase, expected_sidecar_id, request, expires_at) = if let Some(pending) = pending {
-                if pending.operation_id != ceremony_operation_id {
-                    anyhow::bail!("durable native Sidecar commit changed its operation binding");
-                }
-                (pending.expected_phase, pending.sidecar_id, pending.request, pending.expires_at)
+            fence.check()?;
+            let actor = arkret_sdk::ActorId::account(owner.clone());
+            let submitter = crate::event_submit::EventSubmitter::new(http.clone())
+                .with_authority(owner.clone()).with_state_store(store.handle());
+            let request = if let Some(pending) = pending {
+                pending.request
             } else {
-                let prepared = http
-                    .agent_sidecar_ensure(&arkret_sdk::VerifiedSubmission::from_verified_events(prepare, &[])?)
-                    .await
-                    .map_err(anyhow::Error::from)?;
-                ceremony_fence.check()?;
-                // Device-list refresh may fence the retained key while prepare
-                // is in flight. Resolve the exact active author through the
-                // ordinary Event authoring path before signing either draft.
-                let proof_context = crate::event_submit::EventSubmitter::new(http.clone())
-                    .with_authority(ceremony_controller_account_id.clone())
-                    .with_state_store(ceremony_state_store.handle())
-                    .event_proof_context(home_digest_suite)
-                    .await?;
-                ceremony_fence.check()?;
-                let idempotency_key =
-                    arkret_sdk::IdempotencyKey::new(uuid_v7()).map_err(anyhow::Error::msg)?;
-                match prepared {
-                arkret_sdk::SidecarEnsureResponseBody::Accepted(_) => {
-                    anyhow::bail!("native Sidecar prepare skipped its signed reservation ceremony")
-                }
-                        arkret_sdk::SidecarEnsureResponseBody::PreparedNew(
-                            arkret_sdk::SidecarEnsurePreparedNewResponseBody {
-                            operation_id,
-                            reservation_handle,
-                            expires_at,
-                            create_event_draft,
-                            context_attach_event_draft,
-                            ..
-                        }) => {
-                            if operation_id != ceremony_operation_id
-                                || expires_at <= crate::clock::now_utc()
-                            {
-                                anyhow::bail!("new native Sidecar prepare returned inconsistent reservation bindings");
-                            }
-                            let create_event = sign_prepared_sidecar_event(
-                                &create_event_draft,
-                                proof_context.clone(),
-                                arkret_sdk::EventKind::SidecarCreate.as_str(),
-                                &ceremony_controller_did,
-                                &ceremony_device,
-                                &home_realm,
-                            )?;
-                            let sidecar_id = arkret_sdk::SidecarId::from_event_id(
-                                create_event.event_id(),
-                            );
-                            let context_attach_event = sign_prepared_sidecar_event(
-                                &context_attach_event_draft,
-                                proof_context,
-                                arkret_sdk::EventKind::SidecarContextAttach.as_str(),
-                                &ceremony_controller_did,
-                                &ceremony_device,
-                                &home_realm,
-                            )?;
-                            validate_native_prepared_sidecar_binding(
-                                Some(&create_event),
-                                &context_attach_event,
-                                &sidecar_id,
-                                &ceremony_strand,
-                                &ceremony_controller_account_id,
-                                &home_realm,
-                                &ceremony_realm,
-                            )?;
-                            let request = arkret_sdk::SidecarEnsureRequestBody::Commit(
-                                arkret_sdk::SidecarEnsureCommitRequestBody {
-                                    phase: arkret_sdk::SidecarEnsureCommitPhase::Commit,
-                                    operation_id: ceremony_operation_id.clone(),
-                                    idempotency_key,
-                                    reservation_handle,
-                                    create_event: create_event.into_event(),
-                                    context_attach_event: context_attach_event.into_event(),
-                                },
-                            );
-                            let pending = PendingNativeSidecarCommit {
-                                operation_id: ceremony_operation_id.clone(),
-                                sidecar_id: sidecar_id.clone(),
-                                source_context_ref: ceremony_context.clone(),
-                                expected_phase: arkret_sdk::SidecarEnsureAcceptedPhase::Commit,
-                                expires_at,
-                                request: request.clone(),
-                            };
-                            {
-                                ceremony_fence.check()?;
-                                let barrier = ceremony_state_store.write(|store| -> anyhow::Result<_> {
-                                    store.save_plain_local_data(ceremony_pending_key.clone(),
-                                        serde_json::to_string(&pending)?,
-                                    );
-                                    store.begin_durable_flush()
-                                })?;
-                                barrier.wait().await?;
-                            }
-                            (
-                                arkret_sdk::SidecarEnsureAcceptedPhase::Commit,
-                                sidecar_id,
-                                request,
-                                expires_at,
-                            )
-                        }
-                        arkret_sdk::SidecarEnsureResponseBody::PreparedExisting(
-                            arkret_sdk::SidecarEnsurePreparedExistingResponseBody {
-                            operation_id,
-                            reservation_handle,
-                            expires_at,
-                            sidecar_id,
-                            context_attach_event_draft,
-                            ..
-                        }) => {
-                            if operation_id != ceremony_operation_id
-                                || expires_at <= crate::clock::now_utc()
-                            {
-                                anyhow::bail!("existing native Sidecar prepare returned inconsistent reservation bindings");
-                            }
-                            let context_attach_event = sign_prepared_sidecar_event(
-                                &context_attach_event_draft,
-                                proof_context,
-                                arkret_sdk::EventKind::SidecarContextAttach.as_str(),
-                                &ceremony_controller_did,
-                                &ceremony_device,
-                                &home_realm,
-                            )?;
-                            validate_native_prepared_sidecar_binding(
-                                None,
-                                &context_attach_event,
-                                &sidecar_id,
-                                &ceremony_strand,
-                                &ceremony_controller_account_id,
-                                &home_realm,
-                                &ceremony_realm,
-                            )?;
-                            let request = arkret_sdk::SidecarEnsureRequestBody::Attach(
-                                arkret_sdk::SidecarEnsureAttachRequestBody {
-                                    phase: arkret_sdk::SidecarEnsureAttachPhase::Attach,
-                                    operation_id: ceremony_operation_id.clone(),
-                                    idempotency_key,
-                                    reservation_handle,
-                                    context_attach_event: context_attach_event.into_event(),
-                                },
-                            );
-                            let pending = PendingNativeSidecarCommit {
-                                operation_id: ceremony_operation_id.clone(),
-                                sidecar_id: sidecar_id.clone(),
-                                source_context_ref: ceremony_context.clone(),
-                                expected_phase: arkret_sdk::SidecarEnsureAcceptedPhase::Attach,
-                                expires_at,
-                                request: request.clone(),
-                            };
-                            {
-                                ceremony_fence.check()?;
-                                let barrier = ceremony_state_store.write(|store| -> anyhow::Result<_> {
-                                    store.save_plain_local_data(ceremony_pending_key.clone(),
-                                        serde_json::to_string(&pending)?,
-                                    );
-                                    store.begin_durable_flush()
-                                })?;
-                                barrier.wait().await?;
-                            }
-                            (
-                                arkret_sdk::SidecarEnsureAcceptedPhase::Attach,
-                                sidecar_id,
-                                request,
-                                expires_at,
-                            )
-                        }
+                let creation = crate::operation::TypedOperationBuilder::new_for_actor::<arkret_sdk::event_spec::SidecarCreate>(
+                    arkret_sdk::ScopeRef::SidecarGenesis, actor.clone(),
+                    arkret_models_collaboration::events_payloads::SidecarCreatePayload {
+                        source_realm_id: source_realm.clone(),
+                        encryption_mode: arkret_sdk::SidecarEncryptionMode::MlsRequired,
+                        encryption_backup_strategy: Some(arkret_sdk::EncryptionBackupStrategy::EpochContentRoots),
+                    },
+                ).build_sdk_event("inkson")?;
+                let create_event = submitter.author_for_direct_submission(&creation).await?.into_event();
+                fence.check()?;
+                let attachment = initial_context_operation(actor.clone(), arkret_sdk::SidecarId::from_event_id(&create_event.event_id), context_ref.clone())?;
+                let context_attach_event = submitter.author_for_direct_submission(&attachment).await?.into_event();
+                fence.check()?;
+                arkret_sdk::SidecarEnsureRequestBody {
+                    idempotency_key: arkret_sdk::IdempotencyKey::new(uuid_v7()).map_err(anyhow::Error::msg)?,
+                    create_event,
+                    context_attach_event,
                 }
             };
-            let producer = ceremony_fence.signer.publication_context(
-                &arkret_sdk::ActorId::account(ceremony_controller_account_id.clone()),
-            )?;
+            request.validate_shape()?;
+            let create: arkret_models_collaboration::events_payloads::SidecarCreatePayload =
+                serde_json::from_value(serde_json::to_value(&request.create_event.payload)?)?;
+            let attach: arkret_sdk::SidecarContextAttachPayload =
+                serde_json::from_value(serde_json::to_value(&request.context_attach_event.payload)?)?;
+            anyhow::ensure!(request.create_event.actor_id == actor && create.source_realm_id == source_realm
+                && create.encryption_mode == arkret_sdk::SidecarEncryptionMode::MlsRequired
+                && attach.source_context_ref == context_ref
+                && [&request.create_event, &request.context_attach_event].iter().all(|event|
+                    event.producer_proof.as_ref().is_some_and(|proof| proof.verification_method == expected_method)),
+                "frozen Sidecar request belongs to a different author, source or protection mode");
+            let producer = fence.signer.publication_context(&actor)?;
             let verified = arkret_sdk::VerifiedSubmission::verify(request.clone(), |_| Ok(producer.clone()))?;
-            let accepted = submit_frozen_sidecar_ensure(
-                &request,
-                expires_at,
-                || ceremony_fence.check(),
-                |_| http.agent_sidecar_ensure(&verified),
+            let barrier = store.write(|store| -> anyhow::Result<_> {
+                store.save_plain_local_data(frozen_key, serde_json::to_string(&PendingNativeSidecarCommit {request: request.clone()})?);
+                store.begin_durable_flush()
+            })?;
+            barrier.wait().await?;
+            let result = submit_frozen_sidecar_ensure(&request, || fence.check(), |_| http.sidecar_ensure(&verified)).await?;
+            let (id, view) = match result {
+                arkret_sdk::SidecarEnsureResponseBody::Existing { existing } => {
+                    let id = existing.sidecar.id.clone();
+                    anyhow::ensure!(existing.sidecar.encryption_mode == arkret_sdk::SidecarEncryptionMode::MlsRequired
+                        || existing.mls_context.is_some(), "activate encryption before attaching this private context");
+                    let stream = arkret_sdk::StreamRef::Sidecar {sidecar_id: id.clone()};
+                    let client = crate::transport::own_station_results::client_for_http(&http).await?;
+                    let current = client.snapshot_head(&stream).await?;
+                    let mut replica = garth::own_station_results::OwnStationReplica::for_stream(stream.clone());
+                    replica.install_bound_snapshot(&current)?;
+                    fence.check()?;
+                    let attached = current.value()?.current_state_entries.iter().any(|row|
+                        matches!(row, arkret_sdk::CurrentState::Value {
+                            selector: arkret_sdk::CurrentSelector::SidecarContext { sidecar_id, source_context_ref },
+                            source_stream_ref, ..
+                        } if sidecar_id == &id && source_context_ref == &context_ref && source_stream_ref == &stream));
+                    if !attached {
+                        let operation = initial_context_operation(actor.clone(), id.clone(), context_ref.clone())?;
+                        let outcome = submitter.submit_sdk_event(&operation).await?;
+                        anyhow::ensure!(outcome.is_committed(), "private context attachment is pending");
+                    }
+                    (id, *existing)
+                }
+                arkret_sdk::SidecarEnsureResponseBody::Committed { .. } |
+                arkret_sdk::SidecarEnsureResponseBody::Duplicate { .. } => {
+                    let id = arkret_sdk::SidecarId::from_event_id(&request.create_event.event_id);
+                    let view = http.sidecar_get(&id).await?;
+                    (id,view)
+                }
+            };
+            fence.check()?;
+            crate::sidecar::validate_sidecar_view(&view)?;
+            anyhow::ensure!(view.sidecar.id == id && view.sidecar.source_realm_id == source_realm
+                && view.sidecar.controller_account_id == owner
+                && (view.sidecar.encryption_mode == arkret_sdk::SidecarEncryptionMode::MlsRequired || view.mls_context.is_some()),
+                "private stream differs from the accepted ownership or protection choice");
+            crate::realm_events_engine::refresh_sidecar_history(
+                &http, &owner, crate::identity::device_directory::session_cache_epoch(), &id, store.handle(), || fence.check().is_ok()
             ).await?;
-            let sidecar_id = accepted_native_sidecar_id(
-                &accepted,
-                &ceremony_operation_id,
-                expected_phase,
-                &expected_sidecar_id,
-                &ceremony_context,
-            )?;
-            let view = http
-                .agent_sidecar_get(&sidecar_id)
-                .await
-                .map_err(anyhow::Error::from)?;
-            ceremony_fence.check()?;
-            crate::sidecar::validate_agent_sidecar_view(&view)?;
-            if view.sidecar.id != sidecar_id
-                || view.sidecar.source_realm_id != ceremony_realm || view.sidecar.realm_id != home_realm
-                || view.sidecar.controller_account_id != ceremony_controller_account_id
-            {
-                anyhow::bail!("native Sidecar view differs from its accepted ceremony");
-            }
-            Ok::<_, anyhow::Error>((sidecar_id, view))
+            Ok::<_, anyhow::Error>((id, view))
         },
-    )
-    .await
-    .map_err(|error| anyhow::anyhow!(error.display()))?;
+    ).await.map_err(|error| anyhow::anyhow!(error.display()))?;
     completion_fence.check()?;
     {
         let barrier = state_store.write(|store| -> anyhow::Result<_> {
@@ -1029,15 +740,14 @@ async fn ensure_owned_agent_sidecar(
         target: "sidecar",
         event = "sidecar.ensure.completed",
         trace_id,
-        operation_id = %operation_id,
         sidecar_id = %sidecar_id,
         access_readiness = ?view.access_readiness,
     );
-    Ok(Some(OwnedAgentSidecarEnsureResult { sidecar_id, view }))
+    Ok(Some(OwnedSidecarEnsureResult { sidecar_id, view }))
 }
 
 /// The native Sidecar scope whose accepted MLS epoch is used for encryption.
-fn sidecar_mls_scope(view: &arkret_sdk::AgentSidecarView) -> arkret_sdk::SidecarId {
+fn sidecar_mls_scope(view: &arkret_sdk::SidecarView) -> arkret_sdk::SidecarId {
     view.sidecar.id.clone()
 }
 
@@ -1109,7 +819,7 @@ async fn submit_source_routed_sidecar_message(
     mentions: &[MentionNode],
     addressed_agent_ids: &[String],
     state_store: crate::presentation::SharedStateStore,
-    view: &arkret_sdk::AgentSidecarView,
+    view: &arkret_sdk::SidecarView,
 ) -> anyhow::Result<SourceRoutedSidecarMessageOutcome> {
     let fence = crate::transport::auth::AuthoringSessionFence::capture()?;
     let request_epoch = crate::identity::device_directory::session_cache_epoch();
@@ -1134,10 +844,10 @@ async fn submit_source_routed_sidecar_message(
         active(),
         "private send belongs to a replaced account session"
     );
-    crate::sidecar::validate_agent_sidecar_view(view)?;
+    crate::sidecar::validate_sidecar_view(view)?;
     let api = crate::transport::auth::authed_api_with_sync(base_url, api_token.clone(), None)?;
     let history_pending =
-        state_store.read(|value| value.has_pending_sidecar_history(view.sidecar.realm_id.as_str()));
+        state_store.read(|value| value.has_pending_sidecar_history(view.sidecar.id.as_str()));
     if history_pending {
         // An authenticated current may advance before its private originals.
         // Complete that cut before creating an intent or consuming the send
@@ -1146,7 +856,7 @@ async fn submit_source_routed_sidecar_message(
             api.http(),
             authority,
             request_epoch,
-            &view.sidecar.realm_id,
+            &view.sidecar.id,
             state_store.handle(),
             &active,
         )
@@ -1160,25 +870,27 @@ async fn submit_source_routed_sidecar_message(
         crate::sidecar::cached_sidecar_exchange_projections(
             store,
             authority,
-            view.sidecar.realm_id.as_str(),
+            view.sidecar.id.as_str(),
         )
     })?;
     if attached_source_strand_id != routed_source_strand_id {
         anyhow::bail!("native Sidecar send source differs from its attached context");
     }
     if view.sidecar.source_realm_id.as_str() != source_realm_id
-        || view.access_readiness != arkret_sdk::AgentSidecarAccessReadiness::Ready
-        || !view.mls_context.current_controller_device_ready
+        || view.access_readiness != arkret_sdk::SidecarAccessReadiness::Ready
+        || !view
+            .mls_context
+            .as_ref()
+            .is_some_and(|c| c.current_controller_device_ready)
     {
         anyhow::bail!("native Sidecar MLS access is not ready for a routed write");
     }
     let group_id = view
         .mls_context
-        .mls_group_id
         .as_ref()
+        .map(|c| &c.mls_group_id)
         .ok_or_else(|| anyhow::anyhow!("native Sidecar has no accepted MLS group"))?;
     let effective_scope = arkret_sdk::ScopeRef::Sidecar {
-        realm_id: view.sidecar.realm_id.clone(),
         sidecar_id: view.sidecar.id.clone(),
     };
     let snapshot = state_store
@@ -1196,10 +908,12 @@ async fn submit_source_routed_sidecar_message(
     if addressed.is_empty() {
         anyhow::bail!("Select an Agent with @ before sending this private message");
     }
-    if addressed
-        .iter()
-        .any(|agent_id| !view.effective_agent_ids.contains(agent_id))
-    {
+    if addressed.iter().any(|agent_id| {
+        !view.effective_endpoints.iter().any(|ep| {
+            &ep.agent_account_id.principal_id == agent_id
+                && ep.agent_account_id.station_id == authority.station_id
+        })
+    }) {
         anyhow::bail!("every addressed Agent must have effective native Sidecar MLS access");
     }
     let content_api = crate::transport::auth::authed_api(base_url, api_token.clone())?;
@@ -1267,7 +981,7 @@ async fn submit_source_routed_sidecar_message(
     let request_context = prior
         .as_ref()
         .map(|pending| pending.request_context.clone())
-        .unwrap_or(arkret_sdk::AgentSidecarExchangeRequestContext {
+        .unwrap_or(arkret_sdk::SidecarExchangeRequestContext {
             source_track_ref: arkret_sdk::SidecarSourceTrackRef {
                 realm_id: view.sidecar.source_realm_id.clone(),
                 strand_id: arkret_sdk::StrandId::new(attached_source_strand_id.to_owned())?,
@@ -1289,10 +1003,10 @@ async fn submit_source_routed_sidecar_message(
         .as_ref()
         .map(|pending| pending.exchange_id.clone())
         .unwrap_or_else(uuid_v7);
-    let binding = arkret_sdk::AgentSidecarEventExchangeBinding {
-        schema: arkret_sdk::SchemaId::AGENT_SIDECAR_EVENT_EXCHANGE_BINDING_V1.to_owned(),
+    let binding = arkret_sdk::SidecarEventExchangeBinding {
+        schema: arkret_sdk::SchemaId::SIDECAR_EVENT_EXCHANGE_BINDING_V1.to_owned(),
         exchange_id: exchange_id.clone(),
-        role: arkret_sdk::AgentSidecarExchangeRole::Request,
+        role: arkret_sdk::SidecarExchangeRole::Request,
         request_event_id: None,
         completes_exchange: None,
         coordinator_assignment_event_id: None,
@@ -1306,7 +1020,7 @@ async fn submit_source_routed_sidecar_message(
     let build = crate::views::secure_send::build_secure_send(
         &api,
         &state_store.handle(),
-        view.sidecar.realm_id.as_str(),
+        view.sidecar.id.as_str(),
         authority,
         controller_principal_id,
         device_id,
@@ -1349,7 +1063,7 @@ async fn submit_source_routed_sidecar_message(
         &api,
         &state_store.handle(),
         build,
-        view.sidecar.realm_id.as_str(),
+        view.sidecar.id.as_str(),
     )
     .await;
     let (event_id, status) = match outcome {
@@ -1386,7 +1100,7 @@ async fn submit_source_routed_sidecar_message(
                 .unwrap_or_else(|| message_id.clone());
             store.append_raw_operation(
                 local_operation_id,
-                Some(view.sidecar.realm_id.to_string()),
+                Some(view.sidecar.id.to_string()),
                 json!({
                     "scope_ref": effective_scope,
                     "event_id": event_id.clone(),
@@ -1399,7 +1113,7 @@ async fn submit_source_routed_sidecar_message(
                 }),
             );
             store.save_private_plaintext(
-                view.sidecar.realm_id.as_str(),
+                view.sidecar.id.as_str(),
                 attached_source_strand_id,
                 &format!("message:{protocol_message_id}"),
                 &content_for_sidecar,
@@ -1428,7 +1142,6 @@ async fn submit_source_routed_sidecar_message(
             api.http(),
             authority,
             request_epoch,
-            &view.sidecar.realm_id,
             &view.sidecar.id,
             &arkret_sdk::EventId::new(event_id.clone())?,
             state_store.handle(),
@@ -1507,7 +1220,8 @@ impl SidecarCloseCutFence {
         if &local.account_id != authority || &local.device_id != device {
             return None;
         }
-        let (snapshot, _) = store.verified_sidecar_inputs(realm).ok()?;
+        let id = store.private_stream_for_project(authority, realm).ok()??;
+        let (snapshot, _) = store.verified_sidecar_inputs(&id).ok()?;
         Some(Self {
             authority: authority.clone(),
             device: device.clone(),
@@ -1562,8 +1276,8 @@ async fn drive_sidecar_completion_closes(
     realm: String,
     state_store: crate::presentation::SharedStateStore,
     closes: Vec<(
-        arkret_sdk::AgentSidecarExchangeProjection,
-        arkret_sdk::AgentSidecarExchangeControl,
+        arkret_sdk::SidecarExchangeProjection,
+        arkret_sdk::SidecarExchangeControl,
     )>,
     close_cut: Option<SidecarCloseCutFence>,
 ) -> anyhow::Result<()> {

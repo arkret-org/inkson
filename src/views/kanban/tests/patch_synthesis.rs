@@ -107,11 +107,11 @@ fn synthesis_history_preserves_explicit_source_and_does_not_restore_cleared_cont
 #[test]
 fn saved_card_content_never_rolls_back_between_receipt_backfill_and_current() {
     let id = DEMO_STRAND_LEGAL_REVIEW_ID;
-    let stream = arkret_wire::CommitStreamRef::Realm {
+    let stream = arkret_wire::StreamRef::Realm {
         realm_id: arkret_sdk::RealmId::new(TEST_REALM_ID).unwrap(),
     };
     let revision = |position| arkret_wire::CurrentRevision {
-        commit_id: arkret_wire::RealmCommitId::from_digest([position as u8; 32]),
+        commit_id: arkret_wire::StreamCommitId::from_digest([position as u8; 32]),
         stream_position: position,
     };
     let current = |position, value: Value| arkret_wire::CurrentState::Value {
@@ -1425,14 +1425,14 @@ fn card_current_keeps_value_and_revision_together_across_remote_replacement() {
     let id = "ak:strand:AbQHDTvS4ZELwYOPkH_Rdpweaio8GKWhHTHvvDJIAgzZ";
     let source = |byte, title: &str| {
         let revision = arkret_wire::CurrentRevision {
-            commit_id: arkret_wire::RealmCommitId::from_digest([byte; 32]),
+            commit_id: arkret_wire::StreamCommitId::from_digest([byte; 32]),
             stream_position: u64::from(byte),
         };
         let entry = arkret_wire::CurrentState::Value {
             selector: arkret_wire::CurrentSelector::Strand {
                 strand_id: arkret_sdk::StrandId::new(id.to_owned()).unwrap(),
             },
-            source_stream_ref: arkret_wire::CommitStreamRef::Realm {
+            source_stream_ref: arkret_wire::StreamRef::Realm {
                 realm_id: arkret_sdk::RealmId::new(TEST_REALM_ID).unwrap(),
             },
             revision: revision.clone(),

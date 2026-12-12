@@ -15,7 +15,7 @@ use arkret_models_crypto::{
 use arkret_sdk::{
     RecoveryTransactionCreateRequestBody, SecurityTransaction, SecurityTransactionCreateRequestBody,
 };
-use arkret_wire::{CommitStreamRef, Hash, NonEmptyString, ReceiptId, TransactionId};
+use arkret_wire::{Hash, NonEmptyString, ReceiptId, StreamRef, TransactionId};
 
 fn non_empty(value: String) -> anyhow::Result<NonEmptyString> {
     NonEmptyString::new(value).map_err(anyhow::Error::msg)
@@ -312,8 +312,8 @@ async fn prepare_verified_pcr_policy_recovery(
     {
         anyhow::bail!("recovery_unlock publication authority does not match the verified proof");
     }
-    let expected_stream_ref = CommitStreamRef::Realm {
-        realm_id: scope_ref.realm_id().clone(),
+    let expected_stream_ref = StreamRef::Realm {
+        realm_id: scope_ref.require_realm_id()?.clone(),
     };
     anyhow::ensure!(
         verified_session.realm_stream_head.stream_ref == expected_stream_ref,

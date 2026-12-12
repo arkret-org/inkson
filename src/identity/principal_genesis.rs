@@ -150,7 +150,7 @@ pub fn build_genesis_unit(
 
     // The PCR Realm exists only after the signed create draft has a stable
     // Event id. The authorize slot must use that exact event-derived id.
-    let realm_id = create.realm_id.clone();
+    let realm_id = create.require_realm_id()?;
     let mut authorize =
         arkret_sdk::TypedEventDraft::<arkret_sdk::event_spec::DeviceAuthorize>::new(
             arkret_sdk::ScopeRef::Realm { realm_id },

@@ -656,23 +656,30 @@ async fn mixed_strand_header_uses_shared_call_route_and_private_surface_has_no_c
         controller_account_id: owner.clone(),
         addressed_agent_ids: vec![],
         addressed_agent_label: String::new(),
-        home_realm_id: arkret_sdk::RealmId::from_event_id(&event_id(37)),
+
         source_realm_id: shared.selected_realm_id.clone(),
         source_strand_id: shared.initial_strand_id.clone(),
         sidecar_id: arkret_sdk::SidecarId::from_event_id(&event_id(38)),
-        access_readiness: arkret_sdk::AgentSidecarAccessReadiness::KeyMaterialPending,
-        pending_access_reconciliations: vec![],
-        mls_context: arkret_sdk::AgentSidecarMlsContext {
+        access_readiness: arkret_sdk::SidecarAccessReadiness::KeyMaterialPending,
+
+        mls_context: Some(arkret_sdk::SidecarMlsContext {
             participant_authority_digest: arkret_sdk::Hash::new(format!(
                 "sha256:{}",
                 "1".repeat(64)
             ))
             .unwrap(),
-            mls_group_id: None,
-            epoch: None,
-            genesis_event_ref: None,
+            mls_group_id: arkret_sdk::ScopeRef::Sidecar {
+                sidecar_id: arkret_sdk::SidecarId::from_event_id(&event_id(38)),
+            }
+            .canonical_mls_group_id()
+            .unwrap(),
+            epoch: 0,
+            genesis_event_ref: arkret_sdk::EventId::from_digest(
+                arkret_sdk::DigestSuite::Sha256,
+                [55; 32],
+            ),
             current_controller_device_ready: false,
-        },
+        }),
         native_mls_ready: false,
         migrated_draft: String::new(),
         opened_at: chrono::Utc::now(),

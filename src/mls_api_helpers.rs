@@ -242,7 +242,7 @@ pub(crate) fn build_mls_keypackage_claim_request(
     target_device_id: Option<&str>,
     mls_group_id: &str,
     target_agent: Option<&arkret_sdk::MlsEndpointIdentity>,
-    target_membership_commit_id: Option<&arkret_sdk::RealmCommitId>,
+    target_membership_commit_id: Option<&arkret_sdk::StreamCommitId>,
     authority: Option<&crate::mls::private_admission::ClaimAuthority>,
 ) -> anyhow::Result<arkret_sdk::KeyPackagesClaimRequestBody> {
     let requester_core_id = principal_core_id(requester)?;
@@ -296,7 +296,7 @@ fn build_mls_keypackage_claim_request_with_requester(
     target_device_id: Option<&str>,
     mls_group_id: &str,
     target_agent: Option<&arkret_sdk::MlsEndpointIdentity>,
-    target_membership_commit_id: Option<&arkret_sdk::RealmCommitId>,
+    target_membership_commit_id: Option<&arkret_sdk::StreamCommitId>,
     authority: Option<&crate::mls::private_admission::ClaimAuthority>,
 ) -> anyhow::Result<arkret_sdk::KeyPackagesClaimRequestBody> {
     let target_device_ids = target_device_id
@@ -363,14 +363,21 @@ fn build_mls_keypackage_claim_request_with_requester(
             .map_err(anyhow::Error::msg)?,
         target_account_id,
         requester_account_id,
-        intended_realm_id: effective_scope
-            .realm_id_opt()
-            .ok_or_else(|| anyhow::anyhow!("KeyPackage claim requires an executable scope"))?
-            .clone(),
-        effective_scope: effective_scope.clone(),
+
+        intended_scope: effective_scope.clone(),
         mls_group_id: arkret_sdk::MlsGroupId::new(mls_group_id.trim())
             .map_err(anyhow::Error::msg)?,
-        claim_purpose: arkret_sdk::PeerKeyPackageClaimPurpose::RealmMembership,
+        claim_purpose: if matches!(effective_scope, arkret_sdk::ScopeRef::Call { .. }) {
+            anyhow::ensure!(
+                target_membership_commit_id.is_some()
+                    && authority.is_none()
+                    && (target_device_ids.len() == 1 || target_agent.is_some()),
+                "Call admission requires one winning roster leg"
+            );
+            arkret_sdk::PeerKeyPackageClaimPurpose::CallParticipation
+        } else {
+            arkret_sdk::PeerKeyPackageClaimPurpose::RealmMembership
+        },
         required_capabilities: mls_keypackage_claim_required_capabilities()?,
         expires_at: signed_at + chrono::Duration::minutes(5),
         target_device_ids,
@@ -437,8 +444,8 @@ fn build_mls_keypackage_claim_request_with_requester(
         claim_request_id: unsigned.claim_request_id,
         target_account_id: unsigned.target_account_id,
         requester_account_id: unsigned.requester_account_id,
-        intended_realm_id: unsigned.intended_realm_id,
-        effective_scope: unsigned.effective_scope,
+
+        intended_scope: unsigned.intended_scope,
         mls_group_id: unsigned.mls_group_id,
         claim_purpose: unsigned.claim_purpose,
         required_capabilities: unsigned.required_capabilities,

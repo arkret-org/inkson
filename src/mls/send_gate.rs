@@ -113,6 +113,36 @@ pub(crate) async fn read_durable_mls_current(
         .authority
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("no active account current index"))?;
+    if let arkret_sdk::ScopeRef::Sidecar { sidecar_id } = scope.authority_scope() {
+        let read = input
+            .store
+            .read(|store| store.capture_committed_account_read())?;
+        let snapshot = read.sidecar_current(sidecar_id.as_str()).await?;
+        anyhow::ensure!(
+            input.store.read(|store| read.matches(store)
+                && store.active_authority().as_ref() == Some(authority)
+                && !store.current_reset_required()
+                && store.persist_error().is_none()
+                && store.holds_complete_private_cut(&snapshot)),
+            "Private send requires a complete durable current for the active account"
+        );
+        let (_, value) = snapshot.sidecar_history_definition()?;
+        let definition: arkret_sdk::Sidecar = serde_json::from_value(value.clone())?;
+        definition.validate_shape()?;
+        anyhow::ensure!(
+            definition.controller_account_id == *authority && &definition.id == sidecar_id,
+            "Private current belongs to another controller"
+        );
+        let current =
+            crate::current_projection::current_mls_group(&snapshot.current_state_entries, scope);
+        if current.is_none() {
+            anyhow::ensure!(matches!(scope,arkret_sdk::ScopeRef::Sidecar{..})
+                && definition.encryption_mode==arkret_sdk::SidecarEncryptionMode::PlaintextAllowed
+                && !snapshot.current_state_entries.iter().any(|row|matches!(row,arkret_sdk::CurrentState::Value{selector:arkret_sdk::CurrentSelector::MlsGroup{scope_ref},..} if scope_ref==scope)),
+                "Private MLS group is unavailable");
+        }
+        return Ok(current);
+    }
     let index = CurrentIndex::open_committed(authority, input.location.clone(), || {
         input.store.read(|state| {
             anyhow::ensure!(
@@ -399,9 +429,6 @@ pub(crate) async fn resolve_restorable_mls_send_gate(
 ) -> anyhow::Result<MlsSendGate> {
     let gate = resolve_mls_send_gate(input, scope).await?;
     input.store.read(|state| {
-        let realm_id = scope
-            .realm_id_opt()
-            .ok_or_else(|| anyhow::anyhow!("scope has no Realm"))?;
         anyhow::ensure!(
             !state.current_reset_required() && state.active_authority() == input.authority,
             "the account current changed"
@@ -410,7 +437,10 @@ pub(crate) async fn resolve_restorable_mls_send_gate(
             state.persist_error().is_none(),
             "local persistence has failed"
         );
-        if state.realm_detail_invalidated(realm_id.as_str()) {
+        if scope
+            .realm_id()
+            .is_some_and(|id| state.realm_detail_invalidated(id.as_str()))
+        {
             return Err(MlsSendGateBlocked::DetailBaselinePending.into());
         }
         Ok::<_, anyhow::Error>(())

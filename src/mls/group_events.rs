@@ -79,7 +79,7 @@ pub(crate) fn build_creator_mls_genesis_event_for_sidecar_scope(
     )
 }
 
-fn build_creator_mls_genesis_event_for_scope(
+pub(crate) fn build_creator_mls_genesis_event_for_scope(
     state_store: &mut LocalStateStore,
     effective_scope: &arkret_sdk::ScopeRef,
     realm_id: &str,
@@ -113,15 +113,18 @@ fn build_creator_mls_genesis_event_for_scope(
     };
     let payload = crate::mls::runtime::build_mls_genesis_payload(summary, &governance_binding)
         .map_err(|err| err.user_message())?;
-    let event = crate::operation::ak_ops::mls_genesis_with_governance(
-        realm_id,
-        actor_id,
-        &summary.group_id,
-        &payload,
+    let authority = state_store
+        .active_authority()
+        .filter(|account| account.principal_id.as_str() == actor_id)
+        .ok_or_else(|| "MLS Genesis requires the selected creator Account".to_owned())?;
+    let event = crate::operation::TypedOperationBuilder::new_for_actor::<
+        arkret_sdk::event_spec::MlsGenesis,
+    >(
+        effective_scope.clone(),
+        arkret_sdk::ActorId::account(authority),
+        payload,
     )
-    .map_err(|err| format!("MLS genesis typed payload conversion failed: {err}"))?
-    // Scope narrowing is producer-signed content, so it happens on the intent.
-    .effective_scope(effective_scope.clone())
+    .target_ref(&summary.group_id)
     .build_sdk_event("inkson")
     .map(Some)
     .map_err(|err| format!("MLS genesis SDK Event conversion failed: {err}"))?;
@@ -133,14 +136,13 @@ fn effective_scope_for(
 
     sidecar_id: Option<&arkret_sdk::SidecarId>,
 ) -> Result<arkret_sdk::ScopeRef, String> {
-    let realm = arkret_sdk::RealmId::new(trim_realm_id(realm_id))
-        .map_err(|error| format!("invalid MLS Realm id: {error}"))?;
     if let Some(sidecar_id) = sidecar_id {
         return Ok(arkret_sdk::ScopeRef::Sidecar {
-            realm_id: realm,
             sidecar_id: sidecar_id.clone(),
         });
     }
+    let realm = arkret_sdk::RealmId::new(trim_realm_id(realm_id))
+        .map_err(|error| format!("invalid MLS Realm id: {error}"))?;
     Ok(arkret_sdk::ScopeRef::Realm { realm_id: realm })
 }
 

@@ -77,7 +77,7 @@ pub(crate) fn freeze_contact_commit_context(
     let principal = arkret_sdk::Did::new(signer.signer_did().to_owned())?;
     let principal_id = arkret_sdk::project_did_to_core_id(&principal)?;
     let actor_id = contact_commit_actor(&principal_event.actor_id, &principal_id)?;
-    let control_realm = principal_event.realm_id.clone();
+    let control_realm = principal_event.require_realm_id()?;
     Ok(ContactCommitContext {
         actor_id,
         control_realm,
@@ -146,7 +146,7 @@ async fn run_contact_commit(
     let fence = context.fence.clone();
     anyhow::ensure!(
         commit.signed_event.actor_id == context.actor_id
-            && commit.signed_event.realm_id == context.control_realm,
+            && commit.signed_event.require_realm_id()? == context.control_realm,
         "Contact Event differs from the frozen account/Realm"
     );
     let producer = context
@@ -195,7 +195,7 @@ where
     let mut initial = submit().await;
     check_session()?;
     if matches!(&initial, Err(error) if contact_commit_is_unconfirmed(error)) {
-        // The governance Station owns RealmCommit admission. Re-submit only
+        // The governance Station owns StreamCommit admission. Re-submit only
         // the byte-identical Contact commit; there is no client-side Seal or
         // ControlProposal confirmation plane.
         initial = submit().await;

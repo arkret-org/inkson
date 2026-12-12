@@ -365,7 +365,7 @@ pub fn prepare_genesis_draft(
 
 pub struct IdentityBindingCompletion {
     pub binding_receipt: arkret_sdk::AccountBindingReceipt,
-    pub pcr_genesis_commits: [arkret_wire::RealmCommit; 2],
+    pub pcr_genesis_commits: [arkret_wire::StreamCommit; 2],
     pub session_grant: garth::SessionGrantState,
     pub session_private_key_pem: String,
     pub dpop_device_key: crate::state::DpopDeviceKeyRecord,
@@ -912,7 +912,7 @@ mod tests {
         .unwrap();
         let mut wrong_authorize = arkret_sdk::EventIntent::from_authored(unit.founding_authorize())
             .with_scope_ref(arkret_sdk::ScopeRef::Realm {
-                realm_id: wrong_create.realm_id.clone(),
+                realm_id: wrong_create.require_realm_id().unwrap(),
             })
             .unwrap()
             .author_with_digest_suite(arkret_sdk::DigestSuite::Sha256)

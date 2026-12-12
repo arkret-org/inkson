@@ -96,7 +96,6 @@ test("Plaintext-visible service fixtures reject invalid declarations and signed/
   }
 });
 const scanRequest = (fixture: Fixture) => ({
-  realm_id: fixture.snapshot.realm_id,
   stream_ref: fixture.committed_events[0].commit.stream_ref,
   after_position: null,
   limit: 100,
@@ -106,7 +105,7 @@ const scan = (fixture: Fixture, request = scanRequest(fixture)) =>
 const currentCommittedCursor = (fixture: Fixture) => {
   const { digest } = inksonWire<{ digest: string }>("sha256-canonical-json", { value: {
     account_id: fixture.identity.account_id, device_id: fixture.signer_facts[1].device_id,
-    realm_ids: [fixture.snapshot.realm_id], actor_ids: [],
+    stream_refs: [fixture.committed_events[0].commit.stream_ref], actor_ids: [],
     cuts: [{ realm_id: fixture.snapshot.realm_id, snapshot_id: fixture.snapshot.snapshot_id }],
   } });
   return `ak:cursor:e2e-events-${digest.replace(/^sha256:/, "")}`;
@@ -131,7 +130,7 @@ function signerRequest(fixture: Fixture) {
   const full = fixture.committed_events.find(({ event }) => event.event_id === fact.event_id)!;
   return {
     request_id: "ak:request:01904100-0000-7000-8000-000000000001",
-    realm_id: fixture.snapshot.realm_id,
+    stream_ref: full.commit.stream_ref,
     recipient_account_id: fixture.identity.account_id,
     queries: [{
       verification_mode: "historical_event", sender_kind: "account_device",
@@ -231,10 +230,10 @@ test("Managed Agent native fixture retains its real source chain and full Accoun
   expect(agent.account_id.station_id).toBe(fixture.identity.account_id.station_id);
   expect(agent.account_id.principal_id).not.toBe(fixture.identity.account_id.principal_id);
   // Root RealmCreate omits realm_id on the wire to avoid a content-ID cycle.
-  expect(agent.genesis.commit.realm_id).toBe(agent.principal_control_realm_id);
+  expect(agent.genesis.commit.stream_ref.realm_id).toBe(agent.principal_control_realm_id);
   expect(agent.genesis.event.event_id.replace(/^ak:event:/, "ak:realm:")).toBe(agent.principal_control_realm_id);
   expect(agent.genesis.commit.event_ref).toBe(agent.genesis.event.event_id);
-  expect(agent.runtime_authorization.event.realm_id).toBe(agent.principal_control_realm_id);
+  expect(agent.runtime_authorization.event.scope_ref.realm_id).toBe(agent.principal_control_realm_id);
   expect(agent.runtime_authorization.commit.previous_commit_ref).toBe(agent.genesis.commit.commit_id);
   const actor = { kind: "account", account_id: agent.account_id };
   expect(agent.runtime_authorization.event.actor_id).toEqual(actor);
@@ -288,7 +287,7 @@ test("Historical signer query resolves only the exact accepted Event and Commit"
   const request = signerRequest(fixture);
   const outcome = inksonWire<Record<string, any>>("mock-realm-signer-keys", { fixture, request });
   expect(outcome).toMatchObject({
-    request_id: request.request_id, realm_id: request.realm_id,
+    request_id: request.request_id, stream_ref: request.stream_ref,
     recipient_account_id: request.recipient_account_id,
     resolutions: [{ status: "resolved", selector: request.queries[0],
       key: fixture.signer_facts[1].key, accepted_at: fixture.signer_facts[1].accepted_at }],
@@ -336,12 +335,12 @@ test("Native fixture rejects forged producer Events, current rows and stream con
 test("Native scan and historical signer query reject a different Realm or recipient Account", () => {
   const fixture = build();
   const other = inksonWire<Fixture>("mock-realm-fixture", { salt: 10, title: "Other Realm" });
-  expect(() => scan(fixture, { ...scanRequest(fixture), realm_id: other.snapshot.realm_id })).toThrow();
+  expect(() => scan(fixture, { ...scanRequest(fixture), stream_ref: other.committed_events[0].commit.stream_ref })).toThrow();
   const request = signerRequest(fixture);
   const wrongRecipient = structuredClone(request);
   wrongRecipient.recipient_account_id.principal_id = "ak:did_core:web:mallory.example";
   expect(() => inksonWire("mock-realm-signer-keys", { fixture, request: wrongRecipient })).toThrow();
-  const wrongRealm = { ...request, realm_id: other.snapshot.realm_id };
+  const wrongRealm = { ...request, stream_ref: other.committed_events[0].commit.stream_ref };
   expect(() => inksonWire("mock-realm-signer-keys", { fixture, request: wrongRealm })).toThrow();
 });
 
@@ -452,7 +451,7 @@ test("Watch read controls delay only the exact response and keep failures and ot
   expect(refused?.body).not.toHaveProperty("result");
   expect(scenario.watchReads.count(target)).toBe(3);
   expect(await driveOnce(route, {
-    url: `https://local.host/_arkret/self/realm-state-snapshot/head?realm_id=${encodeURIComponent(target.realmId)}`, method: "GET",
+    url: `https://local.host/_arkret/self/realm-state-snapshot/head?stream_ref=${encodeURIComponent(JSON.stringify({kind: "realm", realm_id: target.realmId}))}`, method: "GET",
   })).toEqual({ status: 200, contentType: "application/json", body: fixture.snapshot });
 });
 
@@ -512,10 +511,10 @@ test("New Root bootstrap registers its native Realm before exact historical read
   const outcome = submitted?.body as any;
   expect(outcome.status).toBe("committed");
   expect(outcome.commits).toEqual(original.map(full => full.commit));
-  const realm = outcome.commits[0].realm_id;
+  const realm = outcome.commits[0].stream_ref.realm_id;
   expect(realm).toBe(fixture.snapshot.realm_id);
   const head = await driveOnce(route, {
-    url: `https://local.host/_arkret/self/realm-state-snapshot/head?realm_id=${encodeURIComponent(realm)}`, method: "GET",
+    url: `https://local.host/_arkret/self/realm-state-snapshot/head?stream_ref=${encodeURIComponent(JSON.stringify({kind: "realm", realm_id: realm}))}`, method: "GET",
   });
   expect(head?.status).toBe(200);
   const snapshot = head?.body as any;
@@ -541,12 +540,12 @@ test("New Root bootstrap registers its native Realm before exact historical read
   });
   expect(keys?.status).toBe(200);
   expect(keys?.body).toMatchObject({
-    request_id: keyRequest.request_id, realm_id: realm, recipient_account_id: fixture.identity.account_id,
+    request_id: keyRequest.request_id, stream_ref: keyRequest.stream_ref, recipient_account_id: fixture.identity.account_id,
     resolutions: [{ status: "resolved", key: fixture.signer_facts[1].key, accepted_at: fixture.signer_facts[1].accepted_at }],
   });
   const other = inksonWire<Fixture>("mock-realm-fixture", { salt: 11, title: "Unregistered Realm" });
   for (const [bad, status] of [
-    [{ ...keyRequest, realm_id: other.snapshot.realm_id }, 404],
+    [{ ...keyRequest, stream_ref: other.committed_events[0].commit.stream_ref }, 404],
     [{ ...keyRequest, recipient_account_id: { ...fixture.identity.account_id, station_id: "ak:did_core:web:other.example" } }, 403],
   ] as const) {
     const rejected = await driveOnce(route, {
@@ -562,15 +561,15 @@ test("Exact managed Agent current read proves never-written at the unchanged ver
   const { fixture, route } = await mockReadFixture();
   const original = structuredClone(fixture);
   const request = {
-    realm_id: fixture.snapshot.realm_id,
+    stream_ref: fixture.committed_events[0].commit.stream_ref,
     selector: { kind: "agent_interaction", agent_account_id: fixture.managed_agent.account_id },
   };
   const outcome = inksonWire<Record<string, any>>("mock-exact-current", { fixture, request });
   expect(outcome).toEqual({
-    status: "never_written", realm_id: request.realm_id,
+    status: "never_written",
     governance_generation: fixture.snapshot.governance_generation,
     effective_stream_head: fixture.snapshot.visible_stream_heads.find((head: any) => head.stream_ref.kind === "realm"
-      && head.stream_ref.realm_id === request.realm_id),
+      && head.stream_ref.realm_id === request.stream_ref.realm_id),
     selector: request.selector,
   });
   expect(() => validateMockSchema("schemas/exact-current-state-read.schema.json#/$defs/exact_current_state_read_response_body", outcome)).not.toThrow();
@@ -587,12 +586,12 @@ test("Exact managed Agent current read proves never-written at the unchanged ver
 test("Exact current read rejects foreign Realm, Agent Account, selector and altered head evidence", () => {
   const fixture = build();
   const request = {
-    realm_id: fixture.snapshot.realm_id,
+    stream_ref: fixture.committed_events[0].commit.stream_ref,
     selector: { kind: "agent_interaction", agent_account_id: fixture.managed_agent.account_id },
   };
   const other = inksonWire<Fixture>("mock-realm-fixture", { salt: 10, title: "Other current Realm" });
   for (const invalid of [
-    { ...request, realm_id: other.snapshot.realm_id },
+    { ...request, stream_ref: other.committed_events[0].commit.stream_ref },
     { ...request, selector: { ...request.selector, agent_account_id: fixture.identity.account_id } },
     { ...request, selector: { ...request.selector, agent_account_id: {
       ...fixture.managed_agent.account_id, station_id: fixture.identity.account_id.principal_id,
@@ -616,7 +615,7 @@ test("Exact current read rejects foreign Realm, Agent Account, selector and alte
 
 test("Mock read routes preserve the native snapshot, original Event and exact signer query", async () => {
   const { fixture, route } = await mockReadFixture();
-  const realmQuery = `?realm_id=${encodeURIComponent(fixture.snapshot.realm_id)}`;
+  const realmQuery = `?stream_ref=${encodeURIComponent(JSON.stringify(fixture.committed_events[0].commit.stream_ref))}`;
   for (const path of ["head", encodeURIComponent(fixture.snapshot.snapshot_id)]) {
     const response = await driveOnce(route, {
       url: `https://local.host/_arkret/self/realm-state-snapshot/${path}${realmQuery}`, method: "GET",
@@ -664,7 +663,7 @@ test("Mock account and committed Event streams retain the native Realm cut witho
   expect(realm.committed_events).toEqual(fixture.committed_events);
   expect(realm.current).toEqual(fixture.account_entry.current);
   const stream = await driveOnce(route, {
-    url: `https://local.host/_arkret/self/committed-events/subscribe?realm_ids=${encodeURIComponent(fixture.snapshot.realm_id)}`,
+    url: `https://local.host/_arkret/self/committed-events/subscribe?stream_refs=${encodeURIComponent(JSON.stringify(fixture.committed_events[0].commit.stream_ref))}`,
     method: "GET",
   });
   expect(stream?.status).toBe(200);
@@ -675,7 +674,7 @@ test("Mock account and committed Event streams retain the native Realm cut witho
 
 test("Mock committed Event live-only subscriptions never replay history or complete catchup", async () => {
   const { fixture, route } = await mockReadFixture();
-  const base = `https://local.host/_arkret/self/committed-events/subscribe?realm_ids=${encodeURIComponent(fixture.snapshot.realm_id)}`;
+  const base = `https://local.host/_arkret/self/committed-events/subscribe?stream_refs=${encodeURIComponent(JSON.stringify(fixture.committed_events[0].commit.stream_ref))}`;
   const cursor = currentCommittedCursor(fixture);
   for (const after of ["", `&after=${encodeURIComponent(cursor)}`]) {
     const response = await driveOnce(route, { url: `${base}&catchup=false${after}`, method: "GET" });
@@ -688,7 +687,7 @@ test("Mock committed Event live-only subscriptions never replay history or compl
 
 test("Mock empty committed Event continuation defaults to live-only and completes only explicit catchup", async () => {
   const { fixture, route } = await mockReadFixture();
-  const base = `https://local.host/_arkret/self/committed-events/subscribe?realm_ids=${encodeURIComponent(fixture.snapshot.realm_id)}`;
+  const base = `https://local.host/_arkret/self/committed-events/subscribe?stream_refs=${encodeURIComponent(JSON.stringify(fixture.committed_events[0].commit.stream_ref))}`;
   const initial = await driveOnce(route, { url: base, method: "GET" });
   expect(initial?.status).toBe(200);
   const checkpoint = decodeStreamFrames(initial?.body);
@@ -710,7 +709,7 @@ test("Mock empty committed Event continuation defaults to live-only and complete
     await expect(driveOnce(route, { url: `${base}${query}`, method: "GET" })).rejects.toThrow();
   }
   const other = inksonWire<Fixture>("mock-realm-fixture", { salt: 11, title: "Other selector Realm" });
-  const otherScope = `https://local.host/_arkret/self/committed-events/subscribe?realm_ids=${encodeURIComponent(other.snapshot.realm_id)}`;
+  const otherScope = `https://local.host/_arkret/self/committed-events/subscribe?stream_refs=${encodeURIComponent(JSON.stringify(other.committed_events[0].commit.stream_ref))}`;
   expect((await driveOnce(route, { url: otherScope, method: "GET" }))?.status).toBe(200);
   await expect(driveOnce(route, {
     url: `${otherScope}&catchup=true&after=${encodeURIComponent(cursor)}`, method: "GET",
@@ -732,7 +731,7 @@ test("Mock empty committed Event continuation defaults to live-only and complete
   };
   const missing = inksonWire<Fixture>("mock-realm-fixture", { salt: 13, title: "Unregistered native Realm" });
   assertDeniedWithoutFacts(await driveOnce(route, {
-    url: `https://local.host/_arkret/self/committed-events/subscribe?realm_ids=${encodeURIComponent(missing.snapshot.realm_id)}&after=${encodeURIComponent(cursor)}&catchup=true`,
+    url: `https://local.host/_arkret/self/committed-events/subscribe?stream_refs=${encodeURIComponent(JSON.stringify(missing.committed_events[0].commit.stream_ref))}&after=${encodeURIComponent(cursor)}&catchup=true`,
     method: "GET",
   }));
   const foreignSubject = captureRouteHandler();
@@ -804,7 +803,7 @@ test("Mock committed Event catchup replays only signed facts actually accepted a
   });
   expect(bootstrap?.status).toBe(200);
   expect((bootstrap?.body as any).commits).toEqual(prefix.map(full => full.commit));
-  const base = `https://local.host/_arkret/self/committed-events/subscribe?realm_ids=${encodeURIComponent(fixture.snapshot.realm_id)}`;
+  const base = `https://local.host/_arkret/self/committed-events/subscribe?stream_refs=${encodeURIComponent(JSON.stringify(fixture.committed_events[0].commit.stream_ref))}`;
   const initial = await driveOnce(route, { url: base, method: "GET" });
   expect(initial?.status).toBe(200);
   const initialFrames = decodeStreamFrames(initial?.body);
@@ -920,10 +919,10 @@ test("founding PCR sources obey the public committed Event schema without privat
   expect(() => validateMockSchema("schemas/service-operation-dtos.schema.json#/$defs/CommittedEventView", invalid)).toThrow();
 });
 
-test("personal Sidecar reads expose the home Realm and keep the source project separate", async () => {
+test("personal Sidecar reads bind an independent identity to the owner and source project", async () => {
   const owner = captureRouteHandler();
   const other = captureRouteHandler();
-  const base = "https://local.host/_arkret/self/agent-sidecars";
+  const base = "https://local.host/_arkret/self/sidecars";
   try {
     await mockArkretApi(owner.page as never);
     await mockArkretApi(other.page as never, { accountPrincipalId: "did:web:bob.example" });
@@ -933,7 +932,7 @@ test("personal Sidecar reads expose the home Realm and keep the source project s
     expect(sidecars).toHaveLength(1);
     const view = sidecars[0];
     expect(view.sidecar).toMatchObject({
-      realm_id: PRINCIPAL_CONTROL_REALM, source_realm_id: DEMO_REALM, controller_account_id: CURRENT_ACCOUNT_ID,
+      source_realm_id: DEMO_REALM, controller_account_id: CURRENT_ACCOUNT_ID,
     });
     const url = base + "/" + encodeURIComponent(view.sidecar.id);
     expect((await driveOnce(owner.handler(), { method: "GET", url }))?.body).toEqual(view);

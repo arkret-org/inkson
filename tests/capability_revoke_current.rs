@@ -52,7 +52,7 @@ fn effective_grants() -> EffectiveGrantSnapshot {
                 "status": "active"
             },
             "revision": {
-                "commit_id": "ak:realm_commit:ARNRmzDi2r78zveOLmoHOb6AephFMwVuGE1fwXmCoeo4",
+                "commit_id": "ak:stream_commit:ARNRmzDi2r78zveOLmoHOb6AephFMwVuGE1fwXmCoeo4",
                 "stream_position": 41
             }
         }],
@@ -141,7 +141,7 @@ fn applet_revoke_copies_the_preview_revision_and_reason_unchanged() {
     let intent: AppletCapabilityRevokeIntent = serde_json::from_value(json!({
         "event_kind": "ak.capability.revoke",
         "grant_id": GRANT_ID,
-        "expected_commit_id": "ak:realm_commit:ARNRmzDi2r78zveOLmoHOb6AephFMwVuGE1fwXmCoeo4",
+        "expected_commit_id": "ak:stream_commit:ARNRmzDi2r78zveOLmoHOb6AephFMwVuGE1fwXmCoeo4",
         "registration_epoch": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
         "reason_code": "operator_revocation"
     }))

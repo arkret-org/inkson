@@ -134,8 +134,6 @@ async fn inactive_readback_preserves_accepted_identity_without_touching_the_repl
         "did:web:alice.example",
         "ak:did_core:web:test-server.example",
     );
-    let realm =
-        arkret_sdk::RealmId::new("ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19").unwrap();
     let sidecar = arkret_sdk::SidecarId::from_event_id(&arkret_sdk::EventId::from_digest(
         arkret_sdk::DigestSuite::Sha256,
         [118; 32],
@@ -149,7 +147,6 @@ async fn inactive_readback_preserves_accepted_identity_without_touching_the_repl
         &http,
         &account,
         0,
-        &realm,
         &sidecar,
         &event,
         untouched,

@@ -117,6 +117,7 @@ fn fixture(scope: &Scope, options: Options) -> crate::presentation::View {
         context,
         CallSurface {
             chat_mode: None,
+            can_confirm_leave: scope.bond(|| false),
             outgoing: true,
             stage,
             status,
@@ -224,7 +225,14 @@ fn session(options: &Options) -> JoinedMediaSession {
         device_id: "ak:device:01904100-0000-7000-8000-000000000005".to_owned(),
         actor_id: actor_id.clone(),
         ice_config: arkret_sdk::IceConfig {
-            realm_id: realm_id.clone(),
+            scope_ref: arkret_sdk::ScopeRef::Realm {
+                realm_id: realm_id.clone(),
+            },
+            endpoint: arkret_wire::EndpointId::Device {
+                device_id: "ak:device:01904100-0000-7000-8000-000000000005"
+                    .parse()
+                    .unwrap(),
+            },
             call_id: call_id.clone(),
             actor_id,
             ice_servers: vec![],

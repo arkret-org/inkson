@@ -34,22 +34,8 @@ impl MessageStreamHub {
         let outcome = self.projection.revise(|projection| projection.apply_plaintext(
             &signal.domain,
             &signal.payload,
-            &|domain: &garth::SignalSequenceDomain, frame: &arkret_models_collaboration::signal_message_stream::MessageStreamFrame| {
-                signal
-                    .product_authority
-                    .as_deref()
-                    .is_some_and(|authority| {
-                        signal.expires_at > observed_at
-                            && authority.authority_commit_id == signal.authority_commit_id
-
-                            && arkret_policy::signal_authorization::message_stream_allowed(
-                                authority,
-                                &domain.sender_actor_id,
-                                &domain.scope_ref,
-                                frame.strand_id(),
-                                observed_at,
-                            )
-                    })
+            &|_: &garth::SignalSequenceDomain, _: &arkret_models_collaboration::signal_message_stream::MessageStreamFrame| {
+                crate::signal_receive_engine::preview_authorized(signal, observed_at)
             },
             observed_at,
         ))?;
@@ -100,8 +86,9 @@ impl MessageStreamHub {
         event: &arkret_sdk::Event,
         verified_sender_endpoint: &arkret_sdk::SignalSequenceEndpoint,
     ) -> garth::Result<Option<garth::MessageStreamPreview>> {
-        self.projection
-            .revise(|projection| projection.bind_committed_final(event, verified_sender_endpoint))
+        self.projection.revise(|projection| {
+            projection.bind_committed_final(event, verified_sender_endpoint, None)
+        })
     }
 
     pub fn maintain(&mut self, now: chrono::DateTime<chrono::Utc>) {
@@ -117,8 +104,8 @@ impl MessageStreamHub {
             projection
                 .previews()
                 .filter(|preview| {
-                    preview.scope_ref.realm_id().as_str() == realm_id
-                        && preview.strand_id.as_str() == strand_id
+                    preview.scope_ref.realm_id().is_some_and(|id| id.as_str() == realm_id)
+                        && matches!(&preview.target_ref, arkret_models_collaboration::signal_message_stream::SignalTargetRef::Strand{strand_id:id} if id.as_str()==strand_id)
                         && matches!(
                             preview.status,
                             garth::MessageStreamPreviewStatus::Active
@@ -182,9 +169,9 @@ impl From<&garth::MessageStreamPreview> for MessageStreamCard {
 #[cfg(test)]
 mod tests {
     use arkret_sdk::{
-        AccountId, ActorId, CapabilityActionId, CommitStreamHead, CommitStreamRef, MessageId,
-        MessageStreamFormat, MessageStreamId, MessageStreamKeyframe, RealmCommitId, ScopeRef,
-        SignalPlaintext, SignalProductAuthority,
+        AccountId, ActorId, CapabilityActionId, CommitStreamHead, MessageId, MessageStreamFormat,
+        MessageStreamId, MessageStreamKeyframe, ScopeRef, SignalPlaintext, SignalProductAuthority,
+        StreamCommitId, StreamRef,
     };
 
     use super::*;
@@ -215,26 +202,28 @@ mod tests {
             "authority_root_ref":{"kind":"realm_root","realm_id":realm,"authority_event_ref":event,"authority_generation":"0"}, "authority_depth":1
         })).unwrap();
         let head = CommitStreamHead {
-            stream_ref: CommitStreamRef::Realm {
+            stream_ref: StreamRef::Realm {
                 realm_id: realm.clone(),
             },
-            commit_id: RealmCommitId::from_digest([9; 32]),
+            commit_id: StreamCommitId::from_digest([9; 32]),
             stream_position: 9,
         };
-        let material = SignalProductAuthority {
-            authority_commit_id: head.commit_id.clone(),
+        let material = arkret_models_collaboration::SignalProductAuthority::Realm(
+            arkret_models_collaboration::RealmSignalProductAuthority {
+                authority_commit_id: head.commit_id.clone(),
 
-            current_realm_head: head.clone(),
-            current_scope_head: head.clone(),
-            sent_at: now,
-            grants: vec![grant.clone()],
-            current_grants: vec![grant],
-            historical_product_policies: vec![],
-            current_product_policies: vec![],
-            owner_actions: vec![],
-            profile_actions: vec![],
-            agent: None,
-        };
+                current_realm_head: head.clone(),
+                current_scope_head: head.clone(),
+                sent_at: now,
+                grants: vec![grant.clone()],
+                current_grants: vec![grant],
+                historical_product_policies: vec![],
+                current_product_policies: vec![],
+                owner_actions: vec![],
+                profile_actions: vec![],
+                agent: None,
+            },
+        );
         let mut admitted = AdmittedSignal {
             domain: arkret_sdk::SignalSequenceDomain {
                 sender_actor_id: actor,
@@ -252,7 +241,9 @@ mod tests {
             payload: SignalPlaintext::MessageStream(arkret_sdk::MessageStreamFrame::Keyframe(
                 MessageStreamKeyframe::new(
                     0,
-                    strand.clone(),
+                    arkret_models_collaboration::signal_message_stream::SignalTargetRef::Strand {
+                        strand_id: strand.clone(),
+                    },
                     MessageId::from_event_id(&event),
                     0,
                     MessageStreamId::new_v7_at(1_790_000_000_000),
@@ -271,12 +262,16 @@ mod tests {
             assert!(hub.apply_admitted(&admitted, now).is_err());
             assert!(hub.visible_for(realm.as_str(), strand.as_str()).is_empty());
             let mut missing = material.clone();
-            missing.grants[0].actions.pop();
+            if let SignalProductAuthority::Realm(m) = &mut missing {
+                m.grants[0].actions.pop();
+            }
             admitted.product_authority = Some(Box::new(missing));
             assert!(hub.apply_admitted(&admitted, now).is_err());
             assert!(hub.visible_for(realm.as_str(), strand.as_str()).is_empty());
             let mut revoked = material.clone();
-            revoked.current_grants.clear();
+            if let SignalProductAuthority::Realm(m) = &mut revoked {
+                m.current_grants.clear();
+            }
             admitted.product_authority = Some(Box::new(revoked));
             assert!(hub.apply_admitted(&admitted, now).is_err());
             assert!(hub.visible_for(realm.as_str(), strand.as_str()).is_empty());

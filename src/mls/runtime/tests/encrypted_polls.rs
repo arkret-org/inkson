@@ -165,7 +165,6 @@ fn accepted_encrypted_poll_is_counted_only_after_receiver_aead() {
     let page = replica
         .apply_verified_scan(
             &StreamScanRequestBody {
-                realm_id: realm.clone(),
                 stream_ref: bundle.realm_stream_head.stream_ref.clone(),
                 direction: StreamScanDirection::After(None),
                 limit: 100,

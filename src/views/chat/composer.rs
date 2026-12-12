@@ -257,7 +257,6 @@ fn preview(
     let mixed = route == arkret_sdk::AgentMentionRoute::BlockedMixedPrivateTargets;
     let private_scope = sidecar_session_for_draft(route, context.active_sidecar_session.as_ref())
         .map(|session| arkret_sdk::ScopeRef::Sidecar {
-            realm_id: session.home_realm_id.clone(),
             sidecar_id: session.sidecar_id.clone(),
         });
     let upload_scope = if private {
@@ -580,7 +579,6 @@ pub(super) fn chat_composer(
         let route = draft_route(controller, &context);
         sidecar_session_for_draft(route, context.active_sidecar_session.as_ref()).map(|session| {
             arkret_sdk::ScopeRef::Sidecar {
-                realm_id: session.home_realm_id.clone(),
                 sidecar_id: session.sidecar_id.clone(),
             }
         })
@@ -1267,14 +1265,27 @@ pub(super) fn chat_composer(
         let label = pending
             .agents
             .iter()
-            .map(|agent| agent.principal_id.to_string())
+            .map(ToString::to_string)
             .collect::<Vec<_>>()
             .join(", ");
+        let all = pending
+            .audience
+            .participant_authority
+            .desired_agents
+            .iter()
+            .map(|a| format!("{} (#{})", a.agent_account_id, a.admission_generation))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let key = match pending.audience.encryption_mode {
+            arkret_sdk::SidecarEncryptionMode::MlsRequired => "chat.sidecar.enable_private_reply",
+            arkret_sdk::SidecarEncryptionMode::PlaintextAllowed => {
+                "chat.sidecar.enable_private_reply_plaintext"
+            }
+        };
         let client_app = enrollment_app.clone();
-        let label =
-            enrollment_app.translated_args(scope, "chat.sidecar.enable_private_reply", move || {
-                vec![("agents", label.clone())]
-            });
+        let label = enrollment_app.translated_args(scope, key, move || {
+            vec![("agents", label.clone()), ("audience", all.clone())]
+        });
         button(label, "secondary", true, move || {
             if controller.sidecar_enrollment.get_untracked().as_ref() != Some(&pending) {
                 return;

@@ -165,7 +165,7 @@ fn scheduled_send_target_realm(
     }
     realm_id_for_strand_from_projections(
         &state.realm_tree_projections,
-        value.message_payload.strand_id.as_str(),
+        value.message_payload.strand_id.as_ref()?.as_str(),
     )
 }
 
@@ -402,7 +402,14 @@ fn scheduled_send_operation(
     let operation = crate::operation::TypedOperationBuilder::new::<
         arkret_sdk::event_spec::MessageCreate,
     >(realm_id, actor_id, value.message_payload.clone())
-    .target_ref(value.message_payload.strand_id.as_str())
+    .target_ref(
+        value
+            .message_payload
+            .strand_id
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("scheduled message requires Strand"))?
+            .as_str(),
+    )
     .build_sdk_event("inkson")?;
     let local_operation_id = operation.local_operation_id().clone();
     Ok(

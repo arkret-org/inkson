@@ -129,7 +129,7 @@ pub(super) async fn encrypt_private_card_detail_patch_values_for_effective_scope
     device_id: &str,
     state_store: SharedStateStore,
     sidecar: Option<&SidecarTrackWriteContext>,
-    expected_synthesis_commit_id: Option<arkret_sdk::RealmCommitId>,
+    expected_synthesis_commit_id: Option<arkret_sdk::StreamCommitId>,
 ) -> Result<(EncryptedPatchPlan, EncryptedWriteMlsEvents), String> {
     let account_scope = crate::secure_key_store::active_device_seed_scope()
         .ok_or_else(|| "active account authority is unavailable".to_owned())?;
@@ -141,7 +141,6 @@ pub(super) async fn encrypt_private_card_detail_patch_values_for_effective_scope
             .map_err(|error| format!("invalid card Realm id: {error}"))?;
         let effective_scope = match sidecar {
             Some(context) => arkret_sdk::ScopeRef::Sidecar {
-                realm_id: realm_id_typed,
                 sidecar_id: context
                     .sidecar_id
                     .clone()
@@ -174,7 +173,6 @@ pub(super) async fn encrypt_private_card_detail_patch_values_for_effective_scope
     let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
     let scope = match sidecar.and_then(|s| s.sidecar_id.as_ref()) {
         Some(id) => arkret_sdk::ScopeRef::Sidecar {
-            realm_id: arkret_sdk::RealmId::new(realm_id).map_err(|e| e.to_string())?,
             sidecar_id: id.clone(),
         },
         None => arkret_sdk::ScopeRef::Realm {
@@ -320,8 +318,6 @@ pub(super) fn encrypt_private_card_detail_patch_values_with_store_for_effective_
     let sidecar_id = sidecar.and_then(|context| context.sidecar_id.as_ref());
     let effective_scope = match sidecar_id {
         Some(sidecar_id) => arkret_sdk::ScopeRef::Sidecar {
-            realm_id: arkret_sdk::RealmId::new(realm_id.to_owned())
-                .map_err(|error| format!("invalid Sidecar Realm id: {error}"))?,
             sidecar_id: sidecar_id.clone(),
         },
         None => arkret_sdk::ScopeRef::Realm {
@@ -467,22 +463,9 @@ pub(super) async fn dispatch_card_detail_update(
         .as_ref()
         .and_then(|context| context.sidecar_id.as_ref())
     {
-        Some(sidecar_id) => {
-            let realm_id = match arkret_sdk::RealmId::new(realm_id.clone()) {
-                Ok(realm_id) => realm_id,
-                Err(error) => {
-                    board_status.revise(|value| {
-                        let next = format!("invalid Sidecar Realm id: {error}");
-                        *value = next;
-                    });
-                    return false;
-                }
-            };
-            Some(arkret_sdk::ScopeRef::Sidecar {
-                realm_id,
-                sidecar_id: sidecar_id.clone(),
-            })
-        }
+        Some(sidecar_id) => Some(arkret_sdk::ScopeRef::Sidecar {
+            sidecar_id: sidecar_id.clone(),
+        }),
         None => None,
     };
     let source_scope = match sidecar_effective_scope.clone() {
@@ -989,7 +972,7 @@ pub(super) fn build_card_detail_update_operation(
     actor_id: &str,
     strand_id: &str,
     patch: Value,
-    expected_synthesis_commit_id: Option<arkret_sdk::RealmCommitId>,
+    expected_synthesis_commit_id: Option<arkret_sdk::StreamCommitId>,
 ) -> anyhow::Result<crate::operation::LocalOperation> {
     let patch: arkret_sdk::Patch = serde_json::from_value(patch)?;
     let strand = arkret_sdk::StrandId::new(strand_id)?;

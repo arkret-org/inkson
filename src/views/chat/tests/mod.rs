@@ -123,6 +123,7 @@ fn sign_chat_fixture(value: &mut Value) {
                 .map(|suffix| format!("did:web:{suffix}"))
                 .unwrap_or_else(|| actor_core_id.as_str().to_owned());
             object.remove("producer_proof");
+            object.remove("realm_id");
             object.remove("unsigned");
             let signer = crate::event_signer::build_ed25519_signer_with_verification_method(
                 CHAT_FIXTURE_SEED,

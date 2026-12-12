@@ -60,7 +60,7 @@ fn contents_from_current(
         };
         let strand: arkret_sdk::Strand = serde_json::from_value(value.clone())?;
         anyhow::ensure!(
-            matches!(source_stream_ref, arkret_sdk::CommitStreamRef::Realm { realm_id } if realm_id.as_str() == realm)
+            matches!(source_stream_ref, arkret_sdk::StreamRef::Realm { realm_id } if realm_id.as_str() == realm)
                 && strand.realm_id.as_str() == realm
                 && strand.id.as_ref() == Some(strand_id),
             "navigation Strand differs from its current selector"
@@ -319,7 +319,7 @@ impl RealmNavigation {
                                 let response = crate::transport::auth::with_authed_sdk_client(
                                     &base, credential, |http| async move {
                                         let bound = crate::transport::own_station_results::client_for_http(&http).await?;
-                                        Ok(bound.snapshot_head(&realm_id).await?)
+                                        Ok(bound.snapshot_head(&arkret_sdk::StreamRef::Realm{realm_id:realm_id.clone()}).await?)
                                     },
                                 ).await.map_err(|error| anyhow::anyhow!(error.display()))?;
                                 snapshots.borrow_mut().install_bound_snapshot(&response)?;

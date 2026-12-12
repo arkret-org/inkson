@@ -209,7 +209,7 @@ fn kanban_operation_from_typed(event: &arkret_sdk::Event) -> Option<RawOperation
     }
     Some(RawOperationRecord {
         operation_id: operation_id.clone(),
-        realm_id: Some(event.realm_id.as_str().to_owned()),
+        realm_id: Some(event.scope_ref.effective_scope_key().ok()?.to_owned()),
         received_at: event.created_at,
         payload,
     })

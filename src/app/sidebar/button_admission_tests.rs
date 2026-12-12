@@ -446,19 +446,22 @@ fn navigation_notifications_agent_withdrawal_and_resolved_device_actions_update_
     let ui = ShellState::new(app.scope(), &context);
     app.mount(sidebar(app.scope(), context.clone(), ui))
         .unwrap();
-    let content: arkret_sdk::OrdinaryProjectionContent = serde_json::from_value(serde_json::json!({
-        "realm_id": "ak:realm:AdF_8ICakbYdEH0Cnl-w5o1WFlnh5rXGWqY_-_G6yM7N",
-        "source_event_id": "ak:event:AT33EWBTXdTx5CjY-ogbIIF2T4vh-v7jCMCQ80Fss2Rq",
-        "notification_kind": "message",
-        "priority": "normal",
-        "created_at": "2026-09-10T10:00:00.000Z"
-    }))
-    .unwrap();
+    let content: arkret_sdk::OrdinaryProjectionContent =
+        serde_json::from_value(serde_json::json!({
+            "scope_ref":{"kind":"realm","realm_id":"ak:realm:AdF_8ICakbYdEH0Cnl-w5o1WFlnh5rXGWqY_-_G6yM7N"},
+            "source_event_id": "ak:event:AT33EWBTXdTx5CjY-ogbIIF2T4vh-v7jCMCQ80Fss2Rq",
+            "notification_kind": "message",
+            "priority": "normal",
+            "created_at": "2026-09-10T10:00:00.000Z"
+        }))
+        .unwrap();
     let derived_id = content.derive_id(actor.as_account_id().unwrap()).unwrap();
     let delta = arkret_sdk::sync::NotificationDelta::try_new(
         arkret_sdk::NotificationIdentity::Projection(derived_id),
         arkret_sdk::sync::NotificationDeltaAction::Upsert,
-        Some(arkret_sdk::sync::NotificationData::OrdinaryProjection(Box::new(content))),
+        Some(arkret_sdk::sync::NotificationData::OrdinaryProjection(
+            Box::new(content),
+        )),
     )
     .unwrap();
 

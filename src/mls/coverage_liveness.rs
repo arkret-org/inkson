@@ -332,7 +332,7 @@ mod tests {
         local
             .record_mls_coverage_stale(REALM, "epoch_update_required")
             .unwrap();
-        let commit = arkret_sdk::RealmCommitId::from_digest([9; 32]);
+        let commit = arkret_sdk::StreamCommitId::from_digest([9; 32]);
         let head = json!([{"stream_ref":scope,"stream_position":1,"commit_id":commit}]);
         let frame: arkret_sdk::sync::AccountSubscribeFrame = serde_json::from_value(json!({
             "kind":"delta", "cursor":"ak:cursor:YQ", "realms":{REALM:{
@@ -549,7 +549,7 @@ mod tests {
         ));
         assert!(
             store
-                .mls_coverage_stale_reason(other.realm_id().as_str())
+                .mls_coverage_stale_reason(other.require_realm_id().unwrap().as_str())
                 .is_some()
         );
         store.clear_mls_coverage_stale(REALM).unwrap();

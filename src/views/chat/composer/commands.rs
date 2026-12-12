@@ -511,7 +511,7 @@ pub(super) fn send_typing_signal(target: TypingSignalTarget, api_token: String, 
                     &device_id,
                     &material,
                     &crate::signal::SignalPayload::Typing {
-                        strand_id: arkret_sdk::StrandId::new(strand_id)?,
+                        target_ref:arkret_models_collaboration::signal_message_stream::SignalTargetRef::Strand {strand_id: arkret_sdk::StrandId::new(strand_id)?},
                         typing,
                     },
                     &store,
@@ -612,7 +612,7 @@ pub(super) fn send_poll(
 ///
 /// The compact and wide layouts each used to build these fifteen values under
 /// their own local names and then run their own copy of the routine below.
-pub(super) struct OwnedAgentSidecarRoute {
+pub(super) struct OwnedSidecarRoute {
     pub base_url: String,
     pub api_token: String,
     /// Correlates the reserve request with its `sidecar.route.requested` log
@@ -633,11 +633,11 @@ pub(super) struct OwnedAgentSidecarRoute {
 
 /// Reserve (or reuse) a private sidecar for already-structured, exact Agent
 /// AccountId mentions, then submit the same unchanged draft in this Send action.
-pub(super) fn route_to_owned_agent_sidecar(
+pub(super) fn route_to_owned_sidecar(
     controller: ChatController,
     sidecar_session: Cage<Option<crate::sidecar::HostedSidecarState>>,
     sidecar_route_pending: Cage<bool>,
-    route: OwnedAgentSidecarRoute,
+    route: OwnedSidecarRoute,
 ) {
     let status_msg = controller.status_msg;
     let Some(application) = application_context(controller) else {
@@ -664,7 +664,7 @@ pub(super) fn route_to_owned_agent_sidecar(
         controller.selected_channel,
     );
     super::super::task::dispatch(async move {
-        let OwnedAgentSidecarRoute {
+        let OwnedSidecarRoute {
             base_url,
             api_token,
             trace_id,
@@ -683,7 +683,7 @@ pub(super) fn route_to_owned_agent_sidecar(
         trace_private_send_stage("private_route_ensure_started");
         let addressed_agent_ids =
             owned_agent_ids_from_composer(mentions_enabled, &mentions, &participants, &actor);
-        let sidecar_outcome = ensure_owned_agent_sidecar(
+        let sidecar_outcome = ensure_owned_sidecar(
             &base_url,
             api_token.clone(),
             &trace_id,
@@ -737,24 +737,33 @@ pub(super) fn route_to_owned_agent_sidecar(
                         && addressed_agent_ids
                             .iter()
                             .any(|id| id == agent.principal_id.as_str())
-                        && !sidecar.view.desired_agent_ids.contains(&agent.principal_id)
                 })
                 .collect::<std::collections::BTreeSet<_>>()
                 .into_iter()
                 .collect::<Vec<_>>();
-            if !agents.is_empty() {
-                controller.sidecar_enrollment.revise(|pending| {
-                    *pending = Some(crate::sidecar::PersonalSidecarEnrollment {
-                        owner: authority.clone(),
-                        realm: sidecar.view.sidecar.realm_id.clone(),
-                        sidecar: sidecar.sidecar_id.clone(),
-                        project: realm_id.clone(),
-                        strand: strand_id.clone(),
-                        agents,
-                    })
-                });
-                sidecar_route_pending.revise(|value| *value = false);
-                return;
+            let enrollment = state_store.read(|store| {
+                crate::sidecar::PersonalSidecarEnrollment::from_view(
+                    &sidecar.view,
+                    agents,
+                    strand_id.clone(),
+                    store,
+                )
+            });
+            match enrollment {
+                Ok(Some(pending)) => {
+                    controller
+                        .sidecar_enrollment
+                        .revise(|value| *value = Some(pending));
+                    sidecar_route_pending.revise(|value| *value = false);
+                    return;
+                }
+                Err(error) => {
+                    status_msg
+                        .revise(|value| *value = format!("Private draft retained: {error:#}"));
+                    sidecar_route_pending.revise(|value| *value = false);
+                    return;
+                }
+                Ok(None) => {}
             }
         }
         if let Err(error) = current_private_mode {
@@ -771,7 +780,7 @@ pub(super) fn route_to_owned_agent_sidecar(
         }
         match sidecar_outcome {
             Ok(Some(sidecar)) => {
-                let OwnedAgentSidecarEnsureResult {
+                let OwnedSidecarEnsureResult {
                     sidecar_id,
                     view: sidecar_view,
                 } = sidecar;
@@ -800,14 +809,12 @@ pub(super) fn route_to_owned_agent_sidecar(
                     controller_account_id: sidecar_view.sidecar.controller_account_id.clone(),
                     addressed_agent_ids: addressed_agent_ids.clone(),
                     addressed_agent_label,
-                    home_realm_id: sidecar_view.sidecar.realm_id.clone(),
+
                     source_realm_id: realm_id.clone(),
                     source_strand_id: strand_id.clone(),
                     sidecar_id: sidecar_id.clone(),
                     access_readiness: sidecar_view.access_readiness,
-                    pending_access_reconciliations: sidecar_view
-                        .pending_access_reconciliations
-                        .clone(),
+
                     mls_context: sidecar_view.mls_context.clone(),
                     native_mls_ready,
                     migrated_draft: String::new(),
@@ -827,24 +834,36 @@ pub(super) fn route_to_owned_agent_sidecar(
                         let api =
                             crate::transport::auth::authed_api_ready(&base_url, api_token.clone())
                                 .await?;
-                        let view = api
-                            .sdk_http_client()?
-                            .agent_sidecar_get(&sidecar_id)
-                            .await?;
-                        crate::sidecar::validate_agent_sidecar_view(&view)?;
+                        let view = api.sdk_http_client()?.sidecar_get(&sidecar_id).await?;
+                        crate::sidecar::validate_sidecar_view(&view)?;
                         anyhow::ensure!(
                             view.sidecar.id == sidecar_id
                                 && view.sidecar.source_realm_id.as_str() == realm_id
                                 && view.sidecar.controller_account_id == authority
+                                && view.participant_authority == sidecar_view.participant_authority
+                                && view.sidecar.encryption_mode
+                                    == sidecar_view.sidecar.encryption_mode
+                                && view.mls_context.as_ref().map(|c| &c.genesis_event_ref)
+                                    == sidecar_view
+                                        .mls_context
+                                        .as_ref()
+                                        .map(|c| &c.genesis_event_ref)
                                 && addressed_agent_ids.iter().all(|id| view
-                                    .desired_agent_ids
+                                    .participant_authority
+                                    .desired_agents
                                     .iter()
-                                    .any(|agent| agent.as_str() == id)),
+                                    .any(|agent| agent.agent_account_id.principal_id.as_str()
+                                        == id
+                                        && agent.agent_account_id.station_id
+                                            == authority.station_id)),
                             "Private Sidecar access or addressed Agent changed"
                         );
                         let ready = view.access_readiness
-                            == arkret_sdk::AgentSidecarAccessReadiness::Ready
-                            && view.mls_context.current_controller_device_ready
+                            == arkret_sdk::SidecarAccessReadiness::Ready
+                            && view
+                                .mls_context
+                                .as_ref()
+                                .is_some_and(|c| c.current_controller_device_ready)
                             && state_store.read(|store| {
                                 crate::sidecar::native_mls_ready_for_view(store, &view)
                             });
@@ -934,7 +953,7 @@ pub(super) fn route_to_owned_agent_sidecar(
                 };
                 let mut session = session;
                 session.access_readiness = ready_view.access_readiness;
-                session.pending_access_reconciliations = ready_view.pending_access_reconciliations;
+
                 session.mls_context = ready_view.mls_context;
                 session.native_mls_ready = true;
                 {
@@ -990,7 +1009,7 @@ pub(super) fn route_to_owned_agent_sidecar(
 }
 
 fn require_current_private_targets(
-    view: &arkret_sdk::AgentSidecarView,
+    view: &arkret_sdk::SidecarView,
     controller: &arkret_sdk::AccountId,
     mentions: &[MentionNode],
     addressed_agent_ids: &[String],
@@ -1008,7 +1027,13 @@ fn require_current_private_targets(
                     &mention.subject_account_id,
                     controller,
                     id,
-                    &view.desired_agent_ids
+                    &view
+                        .participant_authority
+                        .desired_agents
+                        .iter()
+                        .filter(|a| a.agent_account_id.station_id == controller.station_id)
+                        .map(|a| a.agent_account_id.principal_id.clone())
+                        .collect::<Vec<_>>()
                 )),
             "private Agent is not enabled by its controller at the owning Station"
         );
@@ -1567,7 +1592,7 @@ fn send_sidecar_message_with_hosted(
                 .and_then(|api| api.sdk_http_client())
             {
                 Ok(http) => http
-                    .agent_sidecar_get(&session.sidecar_id)
+                    .sidecar_get(&session.sidecar_id)
                     .await
                     .map_err(anyhow::Error::from),
                 Err(error) => Err(error),

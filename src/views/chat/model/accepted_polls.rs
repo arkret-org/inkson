@@ -36,7 +36,7 @@ fn content_block(
     let event = &input.event;
     let original = serde_json::to_value(event).map_err(|_| ())?;
     if verify_chat_envelope_proof_for_realm(
-        event.realm_id.as_str(),
+        event.scope_ref.effective_scope_key().map_err(|_| ())?,
         &original,
         Some(store),
         identity,
@@ -49,7 +49,7 @@ fn content_block(
     } else if let Some(encrypted) = encrypted {
         let (authority, _, device) = identity.ok_or(())?;
         let sender = verified_chat_sender_domain_for_realm(
-            event.realm_id.as_str(),
+            event.scope_ref.effective_scope_key().map_err(|_| ())?,
             &original,
             Some(store),
             identity,
@@ -57,7 +57,7 @@ fn content_block(
         .ok_or(())?;
         if let Some(decrypted) = super::events::decrypt_chat_encrypted_content_value(
             store,
-            event.realm_id.as_str(),
+            event.scope_ref.effective_scope_key().map_err(|_| ())?,
             authority,
             device,
             event,
@@ -77,8 +77,8 @@ fn content_block(
                     .map_err(|_| ())?;
             let plaintext = store
                 .private_plaintext_for(
-                    event.realm_id.as_str(),
-                    payload.strand_id.as_str(),
+                    event.scope_ref.effective_scope_key().map_err(|_| ())?,
+                    payload.strand_id.as_ref().ok_or(())?.as_str(),
                     &format!("message-content:{message_id}"),
                 )
                 .ok_or(())?;
@@ -106,7 +106,7 @@ pub(super) fn verified_poll_cards(
 ) -> Vec<crate::messaging::polls::PollCard> {
     let mut ordered = inputs
         .iter()
-        .filter(|input| &input.event.realm_id == realm)
+        .filter(|input| input.event.realm_id().as_ref() == Some(realm))
         .collect::<Vec<_>>();
     ordered.sort_by_key(|input| {
         (
@@ -121,13 +121,16 @@ pub(super) fn verified_poll_cards(
     let mut lifted = BTreeSet::new();
     for input in ordered {
         let event = &input.event;
+        let Some(realm_id) = event.realm_id() else {
+            continue;
+        };
         if event.scope_ref
             != (arkret_sdk::ScopeRef::Realm {
-                realm_id: event.realm_id.clone(),
+                realm_id: realm_id.clone(),
             })
             || input.accepted_ref.stream_ref
-                != (arkret_sdk::CommitStreamRef::Realm {
-                    realm_id: event.realm_id.clone(),
+                != (arkret_sdk::StreamRef::Realm {
+                    realm_id: realm_id.clone(),
                 })
         {
             continue;
@@ -154,7 +157,10 @@ pub(super) fn verified_poll_cards(
                     PollMessage {
                         original: input,
                         body_source: input,
-                        strand_id: payload.strand_id,
+                        strand_id: match payload.strand_id {
+                            Some(id) => id,
+                            None => continue,
+                        },
                         original_unresolved: block.is_err(),
                         unresolved: block.is_err(),
                         block: block.ok().flatten(),
@@ -418,7 +424,10 @@ pub(super) fn verified_poll_cards(
             continue;
         }
         let partition = PollPartition {
-            realm_id: message.original.event.realm_id.clone(),
+            realm_id: match message.original.event.realm_id() {
+                Some(id) => id,
+                None => continue,
+            },
             stream_ref: message.body_source.accepted_ref.stream_ref.clone(),
             poll_ref: response.poll_response.poll_ref.clone(),
             poll_event_ref: poll.original.event.event_id.clone(),

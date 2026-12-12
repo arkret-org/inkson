@@ -226,14 +226,14 @@ fn current_only_self_participant_keeps_the_account_viewer_handle_without_leaking
     store.set_primary_handle_for_principal_id(principal, handle);
     let entries = [own.clone(), remote.clone()].map(|actor| arkret_wire::CurrentState::Value {
         selector: arkret_wire::CurrentSelector::MemberState { actor_id: actor },
-        source_stream_ref: arkret_wire::CommitStreamRef::Realm {
+        source_stream_ref: arkret_wire::StreamRef::Realm {
             realm_id: realm.parse().unwrap(),
         },
         revision: arkret_wire::CurrentRevision {
-            commit_id: arkret_sdk::RealmCommitId::from_digest([0x42; 32]),
+            commit_id: arkret_sdk::StreamCommitId::from_digest([0x42; 32]),
             stream_position: 2,
         },
-        value: json!({"membership":"join","joined_at":"2026-10-08T00:00:00.000Z"}),
+        value: json!({"membership":"join"}),
     });
     store
         .install_current_product_view(
@@ -326,11 +326,11 @@ fn extracts_participant_handle_label_from_inline_handle_claims() {
     const POLICY_REALM: &str = "ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19";
     let policy = arkret_wire::CurrentState::Value {
         selector: arkret_wire::CurrentSelector::RealmPolicyBundle,
-        source_stream_ref: arkret_wire::CommitStreamRef::Realm {
+        source_stream_ref: arkret_wire::StreamRef::Realm {
             realm_id: arkret_sdk::RealmId::new(POLICY_REALM).unwrap(),
         },
         revision: arkret_wire::CurrentRevision {
-            commit_id: arkret_sdk::RealmCommitId::from_digest([0x41; 32]),
+            commit_id: arkret_sdk::StreamCommitId::from_digest([0x41; 32]),
             stream_position: 1,
         },
         value: json!({
@@ -349,14 +349,14 @@ fn extracts_participant_handle_label_from_inline_handle_claims() {
         selector: arkret_wire::CurrentSelector::MemberState {
             actor_id: arkret_sdk::ActorId::account(bob_subject),
         },
-        source_stream_ref: arkret_wire::CommitStreamRef::Realm {
+        source_stream_ref: arkret_wire::StreamRef::Realm {
             realm_id: POLICY_REALM.parse().unwrap(),
         },
         revision: arkret_wire::CurrentRevision {
-            commit_id: arkret_sdk::RealmCommitId::from_digest([0x41; 32]),
+            commit_id: arkret_sdk::StreamCommitId::from_digest([0x41; 32]),
             stream_position: 1,
         },
-        value: json!({"membership":"join","joined_at":"2026-10-08T00:00:00.000Z"}),
+        value: json!({"membership":"join"}),
     };
     crate::test_support::install_current_entries(
         &mut store,

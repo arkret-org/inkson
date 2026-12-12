@@ -9,9 +9,7 @@ pub(crate) async fn install_welcome_roster_from_service(
 ) -> Result<(), String> {
     let transition = garth::mls::accepted_artifact::accepted_mls_transition(accepted_commit)?;
     let scope = &transition.effective_scope;
-    let realm = scope
-        .realm_id_opt()
-        .ok_or("MLS roster scope has no Realm")?;
+
     let session = crate::transport::auth::AuthoringSessionFence::capture()
         .map_err(|error| error.to_string())?;
     state.read(|store| {
@@ -21,14 +19,15 @@ pub(crate) async fn install_welcome_roster_from_service(
         Ok(())
     })?;
     if accepted_commit.event.kind != arkret_sdk::EventKind::MlsCommit
-        || accepted_commit.commit.realm_id != *realm
+        || &accepted_commit.commit.stream_ref.scope_ref() != scope
         || group.epoch() != transition.next_epoch
         || group.group_id() != transition.mls_group_id
     {
         return Err("MLS roster target differs from accepted Commit/Welcome".into());
     }
     let request = arkret_sdk::MlsMemberRosterAuthorityReadRequestBody {
-        realm_id: realm.clone(),
+        installation_nonce: None,
+        full_manifest_digest: None,
         effective_scope: scope.clone(),
         mls_group_id: transition.mls_group_id,
         target_commit_event_ref: accepted_commit.event.event_id.clone(),

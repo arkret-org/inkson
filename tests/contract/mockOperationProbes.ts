@@ -49,15 +49,15 @@ export async function operationProbe(operation: MockOperation, handler: Handler)
       cachedNative ??= native();
       const { commit, event } = cachedNative.source_create;
       request.postData = {
-        realm_id: commit.realm_id,
+        realm_id: commit.stream_ref.realm_id,
         event_id: event.event_id,
         event_digest: inksonWire<{ digest: string }>("sha256-canonical-json", { value: event }).digest,
       };
       break;
     }
     case "ak.self.media.read.ice_config.v1":
-      request.postData = { realm_id: DEMO_REALM, call_id: "ak:call:AbhvODyrIRCskAIoS9IXLjMfD-Zsr8lwDpiCU_zLR4it",
-        actor_id: CURRENT_ACCOUNT_ACTOR_ID, device_id: "ak:device:01964137-0000-7000-8000-0000000000a1", mode: "p2p" };
+      request.postData = { scope_ref: {kind:"realm",realm_id:DEMO_REALM}, call_id: "ak:call:AbhvODyrIRCskAIoS9IXLjMfD-Zsr8lwDpiCU_zLR4it",
+        actor_id: CURRENT_ACCOUNT_ACTOR_ID, endpoint: {kind:"device",device_id: "ak:device:01964137-0000-7000-8000-0000000000a1"}, mode: "p2p" };
       validateMockSchema("schemas/media-operations.schema.json#/$defs/media_ice_configuration_request_body", request.postData);
       break;
     case "ak.self.invite_receive_policy.resource.replace.v1":
@@ -72,14 +72,14 @@ export async function operationProbe(operation: MockOperation, handler: Handler)
     case "ak.self.current_principal.read.resolve.v1": request.postData = { request_id: requestId, account_id: CURRENT_ACCOUNT_ID }; break;
     case "ak.self.current_state.read.exact.v1":
       cachedNative ??= native();
-      request.postData = { realm_id: DEMO_REALM, selector: { kind: "agent_interaction", agent_account_id: cachedNative.managed_agent.account_id } };
+      request.postData = { stream_ref: {kind: "realm", realm_id: DEMO_REALM}, selector: { kind: "agent_interaction", agent_account_id: cachedNative.managed_agent.account_id } };
       break;
     case "ak.self.committed_event.read.scan.v1":
       cachedNative ??= native();
-      request.postData = { realm_id: DEMO_REALM, stream_ref: cachedNative.committed_events[0].commit.stream_ref, after_position: null, limit: 100 };
+      request.postData = { stream_ref: cachedNative.committed_events[0].commit.stream_ref, after_position: null, limit: 100 };
       break;
     case "ak.self.committed_event.stream.subscribe.v1":
-      request.url += `?realm_ids=${encodeURIComponent(DEMO_REALM)}`;
+      request.url += `?stream_refs=${encodeURIComponent(JSON.stringify({kind:"realm",realm_id:DEMO_REALM}))}`;
       break;
     case "ak.self.strand.watch.read.current.v1":
       cachedNative ??= native();
@@ -89,7 +89,7 @@ export async function operationProbe(operation: MockOperation, handler: Handler)
       cachedNative ??= native();
       const fact = cachedNative.signer_facts[1];
       const full = cachedNative.committed_events.find((full: any) => full.event.event_id === fact.event_id);
-      request.postData = { request_id: requestId, realm_id: DEMO_REALM, recipient_account_id: CURRENT_ACCOUNT_ID, queries: [{
+      request.postData = { request_id: requestId, stream_ref: {kind:"realm",realm_id:DEMO_REALM}, recipient_account_id: CURRENT_ACCOUNT_ID, queries: [{
         verification_mode: "historical_event", sender_kind: "account_device", actor: fact.actor,
         device_id: fact.device_id, verification_method: fact.verification_method,
         committed_event_ref: { event_id: full.event.event_id, commit_id: full.commit.commit_id, stream_ref: full.commit.stream_ref, stream_position: full.commit.stream_position },

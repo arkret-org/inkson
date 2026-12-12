@@ -131,7 +131,7 @@ impl crate::transport::TransportClient {
     pub async fn put_recovery_policy(
         &self,
         body: &arkret_wire::EventAdmissionSubmission,
-    ) -> anyhow::Result<arkret_sdk::RealmCommit> {
+    ) -> anyhow::Result<arkret_sdk::StreamCommit> {
         let http = self.sdk_http_client()?;
         let gate = crate::identity::account_auth::resolve_principal_gate_account_base_url(
             self.base_url().as_str(),

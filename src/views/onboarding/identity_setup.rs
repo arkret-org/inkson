@@ -788,7 +788,7 @@ pub(super) fn validate_completed_recovery_material(
         || evidence.device_id != account.device_id
         || evidence.pcr_genesis_unit != *unit
         || evidence.pcr_genesis_commits != committed_refs
-        || evidence.principal_control_realm_id != unit.create().realm_id
+        || evidence.principal_control_realm_id != unit.create().require_realm_id()?
         || evidence.controller_authority.as_ref() != Some(&account.authority)
     {
         anyhow::bail!("completed recovery-material evidence does not match the onboarding account");
@@ -873,7 +873,7 @@ async fn finish_principal_setup_impl(
         .as_ref()
         .context("identity registration checkpoint omits its PCR genesis unit")?
         .create()
-        .realm_id
+        .require_realm_id()?
         .clone();
     let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
     let api = accepted_account_session_client_from_secure_store(
@@ -890,7 +890,7 @@ async fn finish_principal_setup_impl(
         .await
         .context("durably create the first-enrollment account MLS root")?;
     }
-    // The accepted genesis unit and its two exact RealmCommits form the
+    // The accepted genesis unit and its two exact StreamCommits form the
     // complete holder-side PCR authority evidence.
     // Persist that verified evidence before publishing the recovery policy:
     // a retry must use these exact frozen coordinates instead of reconstructing

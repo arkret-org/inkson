@@ -1999,7 +1999,7 @@ mod cache_persist_tests {
             super::super::storage_util::isolated_store_for_tests("metadata-original-clear");
         state.switch_test_account("did:web:alice.example");
         let original = original_for_cache_lifecycle();
-        let realm = original.realm_id.to_string();
+        let realm = original.require_realm_id().unwrap().to_string();
         super::super::FULL_STATE_READ_COPIES.with(|count| count.set(0));
         for index in 0..64 {
             state.retain_encrypted_original(&original);
@@ -2081,7 +2081,7 @@ mod cache_persist_tests {
             super::super::storage_util::isolated_store_for_tests("metadata-original-rollback");
         state.switch_test_account("did:web:alice.example");
         let original = original_for_cache_lifecycle();
-        let realm = original.realm_id.to_string();
+        let realm = original.require_realm_id().unwrap().to_string();
         state.retain_encrypted_original(&original);
         let pending = state
             .prepare_e2ee_plaintext_cache_clear_with_secure_store(

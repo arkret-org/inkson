@@ -1018,7 +1018,7 @@ mod tests {
                 "stream_heads": [{
                     "stream_ref": {"kind": "realm", "realm_id": REALM},
                     "stream_position": cut,
-                    "commit_id": arkret_wire::RealmCommitId::from_digest([0x31; 32])
+                    "commit_id": arkret_wire::StreamCommitId::from_digest([0x31; 32])
                 }],
                 "complete_for_authorized_streams": complete
             },
@@ -1042,12 +1042,14 @@ mod tests {
             arkret_sdk::ActorId::account(crate::test_support::authority("did:web:alice.example"));
         let id = arkret_sdk::derive_notification_projection_id(
             actor.as_account_id().unwrap(),
-            &REALM.parse().unwrap(),
+            &arkret_sdk::ScopeRef::Realm {
+                realm_id: REALM.parse().unwrap(),
+            },
             &EVENT.parse().unwrap(),
             arkret_sdk::OrdinaryNotificationKind::Message,
         )
         .unwrap();
-        let data = json!({"realm_id":REALM,"source_event_id":EVENT,"notification_kind":"message",
+        let data = json!({"scope_ref":{"kind":"realm","realm_id":REALM},"source_event_id":EVENT,"notification_kind":"message",
                          "priority":"normal","created_at":"2026-09-10T10:00:00.000Z"});
         let row = json!({"id":id,"action":"upsert","data":data});
         let page = |items: Vec<Value>, complete: bool| {
@@ -1146,7 +1148,9 @@ mod tests {
             .unwrap();
         let id = arkret_sdk::derive_notification_projection_id(
             &authority,
-            &REALM.parse().unwrap(),
+            &arkret_sdk::ScopeRef::Realm {
+                realm_id: REALM.parse().unwrap(),
+            },
             &EVENT.parse().unwrap(),
             arkret_sdk::OrdinaryNotificationKind::Message,
         )
@@ -1464,7 +1468,7 @@ mod tests {
                 "selector": selector,
                 "source_stream_ref": {"kind":"realm","realm_id":REALM},
                 "revision": {
-                    "commit_id": arkret_wire::RealmCommitId::from_digest([0x21; 32]),
+                    "commit_id": arkret_wire::StreamCommitId::from_digest([0x21; 32]),
                     "stream_position": 1
                 },
                 "value": value

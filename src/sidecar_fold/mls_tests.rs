@@ -39,7 +39,6 @@ impl MlsFixture {
         ));
         let realm = arkret_sdk::RealmId::from_event_id(&id(8));
         let scope = ScopeRef::Sidecar {
-            realm_id: realm.clone(),
             sidecar_id: arkret_sdk::SidecarId::from_event_id(&id(9)),
         };
         let creator = arkret_sdk::ArkretMlsIdentity::new_agent(
@@ -70,7 +69,6 @@ impl MlsFixture {
             unreachable!()
         };
         let binding = arkret_sdk::MlsGovernanceBindingPayload::sidecar(
-            realm,
             sidecar_id.clone(),
             Some(base.clone()),
             0,
@@ -78,11 +76,13 @@ impl MlsFixture {
             0,
             arkret_sdk::sidecar_participant_authority_digest(
                 sidecar_id,
-                scope.realm_id_opt().unwrap(),
+                &realm,
                 &controller,
+                &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [81; 32]),
                 &[arkret_sdk::SidecarParticipantAuthorityAgent {
-                    agent_id: agent.signing_principal_id().clone(),
-                    join_event_ref: id(9),
+                    agent_account_id: agent.as_account_id().unwrap().clone(),
+                    admission_generation: 1,
+                    agent_join_event_ref: id(9),
                 }],
             )
             .unwrap(),
@@ -137,7 +137,7 @@ impl MlsFixture {
             crate::mls::runtime::load_or_create_account_mls_secret(&secure, &controller).unwrap();
         let record = receiver.export_state_record().unwrap();
         let checkpoint = garth::mls::checkpoint::encrypt_state(
-            scope.realm_id_opt().unwrap().as_str(),
+            scope.effective_scope_key().unwrap(),
             &record.group_id,
             record.epoch,
             &serde_json::to_vec(&record).unwrap(),
@@ -267,14 +267,10 @@ impl MlsFixture {
     }
 
     fn index_signer(&mut self, event: &Event, position: u64) {
-        let stream_ref = arkret_wire::CommitStreamRef::from_scope(
-            &event.scope_ref,
-            Some(event.realm_id.clone()),
-        )
-        .unwrap();
+        let stream_ref = event.stream_ref().unwrap();
         let target_ref = arkret_wire::CommittedEventRef {
             event_id: event.event_id.clone(),
-            commit_id: arkret_sdk::RealmCommitId::from_digest([position as u8; 32]),
+            commit_id: arkret_sdk::StreamCommitId::from_digest([position as u8; 32]),
             stream_ref: stream_ref.clone(),
             stream_position: position,
         };
@@ -284,7 +280,7 @@ impl MlsFixture {
             .index_historical_agent_event_candidate(crate::state::HistoricalAgentEventCandidate {
                 authority_chain_verified: true,
                 recipient_account_id: self.controller.clone(),
-                realm_id: event.realm_id.clone(),
+                stream_ref: event.stream_ref().unwrap(),
                 target_ref: target_ref.clone(),
                 accepted_event: event.clone(),
                 agent_actor_id: self.agent.clone(),
@@ -297,7 +293,7 @@ impl MlsFixture {
         self.store
             .store_historical_agent_signer_key(crate::state::CachedHistoricalAgentSignerKey {
                 recipient_account_id: self.controller.clone(),
-                realm_id: event.realm_id.clone(),
+                stream_ref: event.stream_ref().unwrap(),
                 target_ref,
                 receiver_id: self.controller.station_id.clone(),
                 accepted_at,
@@ -313,12 +309,12 @@ impl MlsFixture {
                 .unwrap(),
                 authorization_ref: arkret_wire::CommittedEventRef {
                     event_id: id(31),
-                    commit_id: arkret_sdk::RealmCommitId::from_digest([33; 32]),
+                    commit_id: arkret_sdk::StreamCommitId::from_digest([33; 32]),
                     stream_ref,
                     stream_position: 1,
                 },
                 revision: arkret_wire::CurrentRevision {
-                    commit_id: arkret_sdk::RealmCommitId::from_digest([34; 32]),
+                    commit_id: arkret_sdk::StreamCommitId::from_digest([34; 32]),
                     stream_position: position,
                 },
                 governance_generation: 0,
@@ -469,7 +465,6 @@ fn warm_mls_cache_does_not_borrow_another_epoch_state_reference_or_scope() {
 
     let mut other_sidecar = event.clone();
     other_sidecar.scope_ref = ScopeRef::Sidecar {
-        realm_id: event.realm_id.clone(),
         sidecar_id: arkret_sdk::SidecarId::from_event_id(&id(92)),
     };
     assert!(
@@ -477,20 +472,9 @@ fn warm_mls_cache_does_not_borrow_another_epoch_state_reference_or_scope() {
             .eligible(&other_sidecar, &envelope, &mut cache, &fixture.secure)
             .is_err()
     );
-    let mut other_realm = other_sidecar.clone();
-    other_realm.realm_id = arkret_sdk::RealmId::from_event_id(&id(93));
-    other_realm.scope_ref = ScopeRef::Sidecar {
-        realm_id: other_realm.realm_id.clone(),
-        sidecar_id: arkret_sdk::SidecarId::from_event_id(&id(9)),
-    };
-    assert!(
-        fixture
-            .eligible(&other_realm, &envelope, &mut cache, &fixture.secure)
-            .is_err()
-    );
     let mut realm_scope = event.clone();
     realm_scope.scope_ref = ScopeRef::Realm {
-        realm_id: event.realm_id.clone(),
+        realm_id: arkret_sdk::RealmId::from_event_id(&id(94)),
     };
     assert!(
         fixture

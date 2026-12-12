@@ -12,5 +12,5 @@ export async function assertSearchSource(row: Locator) {
   expect(id).toBeTruthy();
   await expect(row).toHaveAttribute("aria-describedby", id!);
   await expect(searchReference(row, "event")).toHaveText(/^ak:event:/);
-  await expect(searchReference(row, "commit")).toHaveText(/^ak:realm_commit:/);
+  await expect(searchReference(row, "commit")).toHaveText(/^ak:stream_commit:/);
 }

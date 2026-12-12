@@ -52,6 +52,16 @@ pub(crate) fn first_string_in_candidates<'a>(
     candidates: &[&'a Value],
     keys: &[&str],
 ) -> Option<&'a str> {
+    if keys == ["realm_id"]
+        && let Some(scope) = candidates
+            .iter()
+            .find_map(|candidate| candidate.get("scope_ref"))
+    {
+        return match scope.get("kind")?.as_str()? {
+            "realm" | "realm_control" => scope.get("realm_id")?.as_str(),
+            _ => None,
+        };
+    }
     candidates
         .iter()
         .find_map(|candidate| value_string_at(candidate, keys))
@@ -89,7 +99,7 @@ fn discussion_kind_is_raw_operation(kind: &str) -> bool {
         event_kind_str::MESSAGE_CREATE
             | event_kind_str::MESSAGE_REVISE
             | event_kind_str::MESSAGE_REDACT
-            | event_kind_str::AGENT_SIDECAR_EXCHANGE_CONTROL
+            | event_kind_str::SIDECAR_EXCHANGE_CONTROL
             | event_kind_str::REACTION_ADD
             | event_kind_str::REACTION_REMOVE
             | event_kind_str::PIN_ADD
@@ -180,10 +190,10 @@ fn typed_message_raw_operation(
     let payload = serde_json::to_value(event).ok()?;
     Some(RawOperationRecord {
         operation_id: event.event_id.as_str().to_owned(),
-        realm_id: Some(if event.realm_id.as_str().is_empty() {
+        realm_id: Some(if event.scope_ref.effective_scope_key().ok()?.is_empty() {
             fallback_realm_id.to_owned()
         } else {
-            event.realm_id.as_str().to_owned()
+            event.scope_ref.effective_scope_key().ok()?.to_owned()
         }),
         received_at: event.created_at,
         payload,
@@ -250,7 +260,7 @@ mod tests {
     #[test]
     fn typed_message_raw_operation_keeps_sidecar_control_and_ignores_unrelated_events() {
         let sidecar_control = typed_event(
-            arkret_sdk::EventKind::AgentSidecarExchangeControl.as_str(),
+            arkret_sdk::EventKind::SidecarExchangeControl.as_str(),
             json!({
                 "strand_id": "ak:strand:AXh0mpVGb536xVxbSPfM4Wc_1WuXAxTYgmtXEncKM9T0",
                 "encrypted_payload": {

@@ -8,7 +8,7 @@ use arkret_sdk::exact_current_state::{
     ExactCurrentState, ExactCurrentStateReadRequestBody, ExactCurrentStateReadResponseBody,
     ExactCurrentStateSelector, PolicyExactCurrentSelector, PolicyExactCurrentSelectorKind,
 };
-use arkret_sdk::{AccountId, CommitStreamRef, CurrentRevision, PolicyId, RealmId, ScopeRef};
+use arkret_sdk::{AccountId, CurrentRevision, PolicyId, RealmId, ScopeRef, StreamRef};
 use glory::{Cage, Scope};
 
 use crate::presentation::{InksonContext, View};
@@ -52,10 +52,16 @@ async fn read_policy(
         .ok_or_else(|| anyhow::anyhow!("No active Account"))?
         .authority;
     let client = crate::transport::own_station_results::client_for_http(http).await?;
-    let before = client.snapshot_head(realm).await?;
-    garth::own_station_results::consume_bound_snapshot(&before, realm)?;
+    let before = client
+        .snapshot_head(&arkret_sdk::StreamRef::Realm {
+            realm_id: realm.clone(),
+        })
+        .await?;
+    garth::own_station_results::consume_bound_snapshot(&before, before.request())?;
     let request = ExactCurrentStateReadRequestBody {
-        realm_id: realm.clone(),
+        stream_ref: arkret_sdk::StreamRef::Realm {
+            realm_id: realm.clone(),
+        },
         selector: ExactCurrentStateSelector::Policy(PolicyExactCurrentSelector {
             kind: PolicyExactCurrentSelectorKind::Policy,
             policy_id: id.clone(),
@@ -64,12 +70,19 @@ async fn read_policy(
     let result = client
         .exact_current_state(&request, before.value()?.governance_generation)
         .await?;
-    let after = client.snapshot_head(realm).await?;
-    garth::own_station_results::consume_bound_snapshot(&after, realm)?;
+    let after = client
+        .snapshot_head(&arkret_sdk::StreamRef::Realm {
+            realm_id: realm.clone(),
+        })
+        .await?;
+    garth::own_station_results::consume_bound_snapshot(&after, after.request())?;
     result
         .value()?
         .validate_for_request(&request, before.value()?.governance_generation)?;
     let (result_head, result_generation) = match result.value()? {
+        ExactCurrentStateReadResponseBody::MemberCleanupBasis { .. } => {
+            anyhow::bail!("expected Agent policy")
+        }
         ExactCurrentStateReadResponseBody::Present {
             effective_stream_head,
             governance_generation,
@@ -122,7 +135,7 @@ async fn read_policy(
                 "The exact result is not this Realm's Agent Policy"
             );
             let scope = match row.source_stream_ref {
-                CommitStreamRef::Realm { realm_id } => ScopeRef::Realm { realm_id },
+                StreamRef::Realm { realm_id } => ScopeRef::Realm { realm_id },
                 _ => anyhow::bail!("This Policy has an unsupported source scope"),
             };
             (Some(*policy), Some(row.revision), scope)

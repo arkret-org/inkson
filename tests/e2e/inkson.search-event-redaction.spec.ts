@@ -33,7 +33,7 @@ test("current Event cropping withdraws a visible search body and survives reload
   await assertSearchSource(row);
   await expect(byClass(row, "global-search-result-snippet")).toHaveText(body);
   await expect(searchReference(row, "event")).toHaveText(/^ak:event:/);
-  await expect(searchReference(row, "commit")).toHaveText(/^ak:realm_commit:/);
+  await expect(searchReference(row, "commit")).toHaveText(/^ak:stream_commit:/);
   const originalId = await searchReference(row, "event").textContent();
   // The next ordinary Account poll carries an independently signed newer cut.
   // It still retains the old Full source, so only the current crop can hide it.

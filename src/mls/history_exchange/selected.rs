@@ -25,7 +25,7 @@ pub(crate) async fn read_attachment_key(
         "attachment endpoint changed"
     );
     let actor = ActorId::account(account.clone());
-    let endpoint = arkret_sdk::MlsWelcomeRecipientEndpoint::Device {
+    let endpoint = arkret_sdk::EndpointId::Device {
         device_id: device.clone(),
     };
     let secure = crate::secure_key_store::default_secure_key_store("inkson");
@@ -141,7 +141,7 @@ async fn body(
         zeroize::Zeroizing::new(key.to_vec())
     } else {
         let actor = ActorId::account(account.clone());
-        let endpoint = arkret_sdk::MlsWelcomeRecipientEndpoint::Device {
+        let endpoint = arkret_sdk::EndpointId::Device {
             device_id: device.clone(),
         };
         let secure = crate::secure_key_store::default_secure_key_store("inkson");
@@ -378,7 +378,7 @@ async fn select(
         zeroize::Zeroizing::new(key.to_vec())
     } else {
         let actor = ActorId::account(account.clone());
-        let endpoint = arkret_sdk::MlsWelcomeRecipientEndpoint::Device {
+        let endpoint = arkret_sdk::EndpointId::Device {
             device_id: device.clone(),
         };
         let secure = crate::secure_key_store::default_secure_key_store("inkson");
@@ -433,7 +433,7 @@ async fn select(
             "attachment exceeds client limit"
         );
         let actor = ActorId::account(account.clone());
-        let endpoint = arkret_sdk::MlsWelcomeRecipientEndpoint::Device {
+        let endpoint = arkret_sdk::EndpointId::Device {
             device_id: device.clone(),
         };
         let secure = crate::secure_key_store::default_secure_key_store("inkson");
@@ -481,7 +481,7 @@ pub(crate) async fn verify_recovered_original(
     let account = &active.authority;
     let device = &active.device_id;
     let actor = ActorId::account(account.clone());
-    let endpoint = arkret_sdk::MlsWelcomeRecipientEndpoint::Device {
+    let endpoint = arkret_sdk::EndpointId::Device {
         device_id: device.clone(),
     };
     let secure = crate::secure_key_store::default_secure_key_store("inkson");

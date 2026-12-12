@@ -90,6 +90,7 @@ impl LocalStateStore {
             let arkret_sdk::CommittedEventView::Full(full) = row else {
                 continue;
             };
+            coordinates_changed |= self.retire_terminal_call_epoch(&full.event)?;
             let list_create = full.event.kind == arkret_sdk::EventKind::SpaceCreate
                 && full
                     .event
@@ -188,7 +189,7 @@ impl LocalStateStore {
             .history_exchange_originals
             .values()
             .filter(|full| {
-                &full.event.realm_id == realm
+                full.event.realm_id().as_ref() == Some(realm)
                     && matches!(
                         full.event.kind,
                         arkret_sdk::EventKind::MlsHistoryRequest
@@ -201,7 +202,7 @@ impl LocalStateStore {
 
     pub(crate) fn verified_commit_stream_cursor(
         &self,
-        stream_ref: &arkret_sdk::CommitStreamRef,
+        stream_ref: &arkret_sdk::StreamRef,
     ) -> Result<Option<arkret_sdk::CommitStreamHead>, String> {
         let key = serde_json::to_string(stream_ref).map_err(|error| error.to_string())?;
         Ok(self
@@ -214,7 +215,7 @@ impl LocalStateStore {
     #[cfg(test)]
     pub(crate) fn save_verified_commit_stream_cursor(
         &mut self,
-        stream_ref: &arkret_sdk::CommitStreamRef,
+        stream_ref: &arkret_sdk::StreamRef,
         head: arkret_sdk::CommitStreamHead,
     ) -> Result<(), String> {
         let key = serde_json::to_string(stream_ref).map_err(|error| error.to_string())?;
@@ -249,7 +250,7 @@ impl LocalStateStore {
         &mut self,
         client: &arkret_sdk::http_client::own_station_results::OwnStationStateClient,
         replica: &garth::own_station_results::OwnStationReplica,
-        stream_ref: &arkret_sdk::CommitStreamRef,
+        stream_ref: &arkret_sdk::StreamRef,
     ) -> anyhow::Result<()> {
         client.check_session()?;
         anyhow::ensure!(
@@ -290,7 +291,7 @@ impl LocalStateStore {
         &mut self,
         client: &arkret_sdk::http_client::own_station_results::OwnStationStateClient,
         replica: &garth::own_station_results::OwnStationReplica,
-        stream_ref: &arkret_sdk::CommitStreamRef,
+        stream_ref: &arkret_sdk::StreamRef,
         pages: &[garth::own_station_results::OwnStationScanPage],
     ) -> Result<(), String> {
         client.check_session().map_err(|e| e.to_string())?;
@@ -422,12 +423,12 @@ impl LocalStateStore {
             {
                 let realm = arkret_sdk::RealmId::from_event_id(&full.event.event_id);
                 if full.commit.stream_position != 0
-                    || full.event.realm_id != realm
-                    || full.commit.realm_id != realm
+                    || full.event.realm_id().as_ref() != Some(&realm)
+                    || full.commit.realm_id() != Some(&realm)
                     || full.commit.event_ref != full.event.event_id
                     || full.commit.previous_commit_ref.is_some()
                     || full.commit.stream_ref
-                        != (arkret_sdk::CommitStreamRef::Realm {
+                        != (arkret_sdk::StreamRef::Realm {
                             realm_id: realm.clone(),
                         })
                     || full.event.scope_ref != arkret_sdk::ScopeRef::RealmGenesis
@@ -447,18 +448,18 @@ impl LocalStateStore {
             }
             if matches!(
                 full.commit.stream_ref,
-                arkret_sdk::CommitStreamRef::Sidecar { .. }
+                arkret_sdk::StreamRef::Sidecar { .. }
             ) {
                 continue;
             }
             let commit = &full.commit;
             let event = &full.event;
             if commit.event_ref != event.event_id
-                || commit.realm_id != event.realm_id
+                || event.stream_ref().as_ref().ok() != Some(&commit.stream_ref)
                 || !matches!(
                     (&commit.stream_ref, &event.scope_ref),
                     (
-                        arkret_sdk::CommitStreamRef::Realm { realm_id: committed },
+                        arkret_sdk::StreamRef::Realm { realm_id: committed },
                         arkret_sdk::ScopeRef::Realm { realm_id: signed },
                     ) if committed == signed
                 )
@@ -480,8 +481,8 @@ impl LocalStateStore {
                 },
                 actor_id: event.actor_id.clone(),
                 scope_ref: event.scope_ref.clone(),
-                strand_id: payload.strand_id,
-                track_name: payload.track_name,
+                strand_id: payload.strand_id.ok_or("project Message has no Strand")?,
+                track_name: payload.track_name.ok_or("project Message has no track")?,
             });
         }
         self.ensure_cached_loaded();
@@ -564,7 +565,7 @@ impl LocalStateStore {
         chats: &BTreeSet<arkret_sdk::StrandId>,
     ) -> BTreeMap<String, usize> {
         let snapshot = self.load();
-        let stream = arkret_sdk::CommitStreamRef::Realm {
+        let stream = arkret_sdk::StreamRef::Realm {
             realm_id: realm.clone(),
         };
         let scope = arkret_sdk::ScopeRef::Realm {
@@ -618,7 +619,7 @@ impl LocalStateStore {
 
     pub(crate) fn verified_poll_partition_complete(
         &self,
-        stream: &arkret_sdk::CommitStreamRef,
+        stream: &arkret_sdk::StreamRef,
         poll_position: u64,
     ) -> bool {
         self.verified_commit_partition_complete_through(stream, poll_position, poll_position)
@@ -626,7 +627,7 @@ impl LocalStateStore {
 
     pub(crate) fn verified_commit_partition_complete_through(
         &self,
-        stream: &arkret_sdk::CommitStreamRef,
+        stream: &arkret_sdk::StreamRef,
         start_position: u64,
         end_position: u64,
     ) -> bool {
@@ -653,10 +654,7 @@ fn merge_verified_poll_page(
     let mut next_prefixes = prefixes.clone();
     for view in rows {
         let commit = view.commit();
-        if matches!(
-            commit.stream_ref,
-            arkret_sdk::CommitStreamRef::Sidecar { .. }
-        ) {
+        if matches!(commit.stream_ref, arkret_sdk::StreamRef::Sidecar { .. }) {
             continue;
         }
         let key = serde_json::to_string(&commit.stream_ref).map_err(|error| error.to_string())?;
@@ -787,7 +785,7 @@ mod tests {
         // The server suite separately binds grant requests and current readers.
         items[0].event.as_mls_history_request().unwrap();
         let realm = bundle.realm_id.clone();
-        let stream = arkret_sdk::CommitStreamRef::Realm {
+        let stream = arkret_sdk::StreamRef::Realm {
             realm_id: realm.clone(),
         };
         let request = arkret_sdk::RealmAuthorityBundleRequestBody {
@@ -820,7 +818,6 @@ mod tests {
                 replica
                     .apply_verified_scan(
                         &arkret_sdk::StreamScanRequestBody {
-                            realm_id: realm.clone(),
                             stream_ref: stream.clone(),
                             direction: arkret_sdk::StreamScanDirection::After(after),
                             limit: 3,
@@ -935,7 +932,7 @@ mod tests {
             arkret_sdk::DigestSuite::Sha256,
             [8; 32],
         ));
-        let stream_ref = arkret_sdk::CommitStreamRef::Realm {
+        let stream_ref = arkret_sdk::StreamRef::Realm {
             realm_id: realm.clone(),
         };
         let make = |position, previous, seed| {
@@ -944,19 +941,19 @@ mod tests {
             let at = chrono::DateTime::parse_from_rfc3339("2026-10-05T00:00:00Z")
                 .unwrap()
                 .with_timezone(&chrono::Utc);
-            let mut commit = arkret_sdk::RealmCommit {
-                commit_id: arkret_sdk::RealmCommitId::from_digest([0; 32]),
-                realm_id: realm.clone(),
+            let mut commit = arkret_sdk::StreamCommit {
+                commit_id: arkret_sdk::StreamCommitId::from_digest([0; 32]),
+
                 stream_ref: stream_ref.clone(),
                 stream_position: position,
                 previous_commit_ref: previous,
                 event_ref: event.clone(),
                 governance_generation: 0,
-                authority_ref: arkret_sdk::RealmCommitAuthorityRef::GenesisOrChangeEvent(event),
+                authority_ref: arkret_sdk::StreamCommitAuthorityRef::GenesisOrChangeEvent(event),
                 committed_at: at,
                 producer_signer_fact_digest: None,
                 signature: arkret_sdk::DetachedObjectSignature {
-                    context: arkret_sdk::DetachedSignatureContext::RealmCommit,
+                    context: arkret_sdk::DetachedSignatureContext::StreamCommit,
                     signature_algorithm: arkret_sdk::DetachedSignatureAlgorithm::Ed25519,
                     verification_method: arkret_sdk::DidUrl::new("did:web:station.example#key")
                         .unwrap(),
@@ -970,13 +967,13 @@ mod tests {
             unsigned.as_object_mut().unwrap().remove("commit_id");
             unsigned.as_object_mut().unwrap().remove("signature");
             commit.commit_id =
-                arkret_sdk::RealmCommitId::from_digest(arkret_sdk::canonical::sha256_bytes(
+                arkret_sdk::StreamCommitId::from_digest(arkret_sdk::canonical::sha256_bytes(
                     arkret_sdk::canonical::canonical_json_bytes(&unsigned).unwrap(),
                 ));
             serde_json::json!({"commit":commit,"event_disclosure":{"status":"withheld"}})
         };
         let first = make(0, None, 1);
-        let first_commit: arkret_sdk::RealmCommit =
+        let first_commit: arkret_sdk::StreamCommit =
             serde_json::from_value(first["commit"].clone()).unwrap();
         let second = make(1, Some(first_commit.commit_id.clone()), 2);
         let fork = make(1, Some(first_commit.commit_id.clone()), 3);
@@ -1054,7 +1051,6 @@ mod tests {
             }
         });
         let request = arkret_sdk::StreamScanRequestBody {
-            realm_id: realm.clone(),
             stream_ref: stream_ref.clone(),
             direction: arkret_sdk::StreamScanDirection::After(None),
             limit: 2,
@@ -1169,7 +1165,7 @@ mod tests {
             bundle.bundle_issued_at + chrono::Duration::seconds(50),
             request.nonce.clone(),
         );
-        let stream = arkret_sdk::CommitStreamRef::Realm {
+        let stream = arkret_sdk::StreamRef::Realm {
             realm_id: realm.clone(),
         };
         let mut replica = garth::RealmReplica::new(realm.clone());
@@ -1179,7 +1175,6 @@ mod tests {
         let page = replica
             .apply_verified_scan(
                 &arkret_sdk::StreamScanRequestBody {
-                    realm_id: realm.clone(),
                     stream_ref: stream.clone(),
                     direction: arkret_sdk::StreamScanDirection::After(None),
                     limit: 3,
@@ -1328,7 +1323,7 @@ mod tests {
             bundle.bundle_issued_at + chrono::Duration::seconds(50),
             request.nonce.clone(),
         );
-        let stream = arkret_sdk::CommitStreamRef::Realm {
+        let stream = arkret_sdk::StreamRef::Realm {
             realm_id: realm.clone(),
         };
         let mut replica = garth::RealmReplica::new(realm.clone());
@@ -1338,7 +1333,6 @@ mod tests {
         let page = replica
             .apply_verified_scan(
                 &arkret_sdk::StreamScanRequestBody {
-                    realm_id: realm.clone(),
                     stream_ref: stream,
                     direction: arkret_sdk::StreamScanDirection::After(None),
                     limit: 4,
@@ -1461,8 +1455,8 @@ mod tests {
             .sign_verifiable(&signer)
             .unwrap()
             .expect_verifiable();
-            let realm = event.realm_id.clone();
-            let stream = arkret_sdk::CommitStreamRef::Realm {
+            let realm = event.require_realm_id().unwrap().clone();
+            let stream = arkret_sdk::StreamRef::Realm {
                 realm_id: realm.clone(),
             };
             let (mut bundle, keys, _) =
@@ -1476,7 +1470,7 @@ mod tests {
             bundle.genesis_event = event.clone();
             bundle.genesis_commit.event_ref = event.event_id.clone();
             bundle.genesis_commit.authority_ref =
-                arkret_sdk::RealmCommitAuthorityRef::GenesisOrChangeEvent(event.event_id.clone());
+                arkret_sdk::StreamCommitAuthorityRef::GenesisOrChangeEvent(event.event_id.clone());
             bundle.genesis_commit = station.seal_commit(bundle.genesis_commit);
             bundle.realm_stream_head.commit_id = bundle.genesis_commit.commit_id.clone();
             bundle.current_assertion.realm_stream_head = bundle.realm_stream_head.clone();
@@ -1492,7 +1486,6 @@ mod tests {
                 .install_verified_authority(&request, bundle.clone(), &freshness, &keys)
                 .unwrap();
             let scan = arkret_sdk::StreamScanRequestBody {
-                realm_id: realm.clone(),
                 stream_ref: stream,
                 direction: arkret_sdk::StreamScanDirection::After(None),
                 limit: 1,
@@ -1548,11 +1541,11 @@ mod tests {
         let realm_id =
             arkret_sdk::RealmId::new("ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19")
                 .unwrap();
-        let stream_ref = arkret_sdk::CommitStreamRef::Realm { realm_id };
+        let stream_ref = arkret_sdk::StreamRef::Realm { realm_id };
         let head = arkret_sdk::CommitStreamHead {
             stream_ref: stream_ref.clone(),
             stream_position: 2,
-            commit_id: arkret_sdk::RealmCommitId::from_digest([0x62; 32]),
+            commit_id: arkret_sdk::StreamCommitId::from_digest([0x62; 32]),
         };
         let mut store = LocalStateStore::with_path(&path);
         let failed: Result<(), String> = store.verified_projection_transaction(|store| {
@@ -1596,8 +1589,8 @@ mod tests {
             reply_to: None,
             accepted_ref: arkret_sdk::CommittedEventRef {
                 event_id,
-                commit_id: arkret_sdk::RealmCommitId::from_digest([0x41; 32]),
-                stream_ref: arkret_sdk::CommitStreamRef::Realm {
+                commit_id: arkret_sdk::StreamCommitId::from_digest([0x41; 32]),
+                stream_ref: arkret_sdk::StreamRef::Realm {
                     realm_id: realm.clone(),
                 },
                 stream_position: 7,

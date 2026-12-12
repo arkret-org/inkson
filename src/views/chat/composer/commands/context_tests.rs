@@ -542,7 +542,7 @@ async fn private_sidecar_file_drop_never_inherits_verified_plaintext_parent() {
     state.switch_active_account(&account).unwrap();
     state.set_current_reset_required(false);
     let realm = "ak:realm:AZAySZA7XRDeJ9cO4MqaDWrJD-rqPk6Cudk7CCzsDQz1";
-    let fixture_commit = arkret_sdk::RealmCommitId::from_digest([7; 32]);
+    let fixture_commit = arkret_sdk::StreamCommitId::from_digest([7; 32]);
     let head = serde_json::json!({
         "stream_ref":{"kind":"realm","realm_id":realm},
         "stream_position":1,"commit_id":fixture_commit,

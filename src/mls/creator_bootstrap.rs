@@ -161,7 +161,7 @@ async fn publish_accepted_scope_creator_genesis(
     }
     let barrier = state.write(|store| {
         store.mark_mls_genesis_emitted_for_effective_scope_with_event(
-            scope.realm_id().as_str(),
+            scope.effective_scope_key().map_err(|e| e.to_string())?,
             accepted_event_id,
         )
     })?;
@@ -196,7 +196,7 @@ fn creator_probe_current_purpose(
         ..
     } = origins.next()?;
     if origins.next().is_some()
-        || source_stream_ref != &(arkret_wire::CommitStreamRef::Realm { realm_id: realm })
+        || source_stream_ref != &(arkret_wire::StreamRef::Realm { realm_id: realm })
         || revision.stream_position != 0
     {
         return None;
@@ -491,7 +491,11 @@ async fn confirm_ready_creator_scope(
     }
     // The durable creator receipt can precede the local replica's signed cut.
     // Catch up through the account's Station before checking the same receipt again.
-    let realm = record.intent().effective_scope().realm_id();
+    let realm = record
+        .intent()
+        .effective_scope()
+        .require_realm_id()
+        .map_err(|e| e.to_string())?;
     crate::runtime::boxed_future_from(|| {
         crate::realm_events_engine::refresh_joined_realm(
             api.http(),
@@ -638,10 +642,11 @@ async fn bootstrap_creator_realm_mls_genesis(
         return Err("the authenticated actor is not the accepted Realm creator".to_owned());
     }
     if let Some(durable_intent) = &durable_intent {
-        let submitter = submitter.for_founding_realm(scope.realm_id().clone());
+        let submitter = submitter
+            .for_founding_realm(scope.require_realm_id().map_err(|e| e.to_string())?.clone());
         if matches!(durable_intent.signed_scope_create_unit(),
             arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::OrdinaryRealmBootstrap(_)) {
-            submitter.ensure_creator_realm_default_discussion(scope.realm_id()).await
+            submitter.ensure_creator_realm_default_discussion(scope.require_realm_id().map_err(|e|e.to_string())?).await
                 .map_err(|error| format!("resume creator default discussion: {error}"))?;
         }
         return crate::runtime::boxed_future_from(|| {
@@ -1026,7 +1031,7 @@ mod tests {
 
     fn epoch_zero_snapshot(group_id: String) -> garth::mls::checkpoint::MlsLocalCheckpointEnvelope {
         garth::mls::checkpoint::MlsLocalCheckpointEnvelope {
-            realm_id: REALM.to_owned(),
+            scope_key: REALM.to_owned(),
             group_id,
             epoch: 0,
             admission_epoch: 0,
@@ -1132,11 +1137,11 @@ mod tests {
                     REALM,
                     vec![arkret_wire::CurrentState::Value {
                         selector: arkret_wire::CurrentSelector::RealmGenesis,
-                        source_stream_ref: arkret_wire::CommitStreamRef::Realm {
+                        source_stream_ref: arkret_wire::StreamRef::Realm {
                             realm_id: arkret_sdk::RealmId::new(REALM).unwrap(),
                         },
                         revision: arkret_wire::CurrentRevision {
-                            commit_id: arkret_wire::RealmCommitId::from_digest([0x61; 32]),
+                            commit_id: arkret_wire::StreamCommitId::from_digest([0x61; 32]),
                             stream_position: 0,
                         },
                         value,
@@ -1189,11 +1194,11 @@ mod tests {
         .unwrap();
         let entries = vec![arkret_wire::CurrentState::Value {
             selector: arkret_wire::CurrentSelector::RealmGenesis,
-            source_stream_ref: arkret_wire::CommitStreamRef::Realm {
+            source_stream_ref: arkret_wire::StreamRef::Realm {
                 realm_id: arkret_sdk::RealmId::new(REALM).unwrap(),
             },
             revision: arkret_wire::CurrentRevision {
-                commit_id: arkret_wire::RealmCommitId::from_digest([0x62; 32]),
+                commit_id: arkret_wire::StreamCommitId::from_digest([0x62; 32]),
                 stream_position: 0,
             },
             value: serde_json::to_value(genesis).unwrap(),
@@ -1290,11 +1295,11 @@ mod tests {
                 REALM,
                 vec![arkret_wire::CurrentState::Value {
                     selector: arkret_wire::CurrentSelector::RealmGenesis,
-                    source_stream_ref: arkret_wire::CommitStreamRef::Realm {
-                        realm_id: scope.realm_id().clone(),
+                    source_stream_ref: arkret_wire::StreamRef::Realm {
+                        realm_id: scope.require_realm_id().unwrap().clone(),
                     },
                     revision: arkret_wire::CurrentRevision {
-                        commit_id: arkret_wire::RealmCommitId::from_digest([0x61; 32]),
+                        commit_id: arkret_wire::StreamCommitId::from_digest([0x61; 32]),
                         stream_position: 0,
                     },
                     value: serde_json::to_value(&genesis).unwrap(),

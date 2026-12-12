@@ -268,7 +268,9 @@ impl super::TransportClient {
     ) -> anyhow::Result<Vec<RealmInviteLinkView>> {
         let snapshot = self
             .sdk_http_client()?
-            .realm_state_snapshot_head(realm)
+            .realm_state_snapshot_head(&arkret_sdk::StreamRef::Realm {
+                realm_id: realm.clone(),
+            })
             .await?;
         Ok(realm_invite_link_views(&snapshot)?)
     }

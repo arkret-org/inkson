@@ -21,7 +21,7 @@ pub(crate) fn creator_cache_belongs_to_closed_attempt(
         || cache.group_state_event_id.is_some()
         || emitted
         || cache.group_id != record.intent().mls_group_id().as_str()
-        || cache.realm_id != record.intent().effective_scope().realm_id().as_str()
+        || cache.scope_key != record.intent().effective_scope().effective_scope_key()?
     {
         return Ok(false);
     }
@@ -58,7 +58,9 @@ pub(super) fn realm_create_authority_from_events(
     realm_id: &str,
 ) -> Option<RealmCreateAuthority> {
     events.iter().find_map(|event| {
-        if event.realm_id.as_str() != realm_id || event.kind != arkret_sdk::EventKind::RealmCreate {
+        if event.realm_id()?.as_str() != realm_id
+            || event.kind != arkret_sdk::EventKind::RealmCreate
+        {
             return None;
         }
         if event
@@ -289,7 +291,7 @@ impl EventSubmitter {
         anyhow::ensure!(
             matches!(
                 intent.creator_endpoint(),
-                arkret_sdk::MlsWelcomeRecipientEndpoint::Device { .. }
+                arkret_sdk::EndpointId::Device { .. }
             ),
             "Agent creator governance pin requires independently verified Agent authorization"
         );
@@ -352,11 +354,10 @@ impl EventSubmitter {
                 .as_ref()
                 .ok_or_else(|| anyhow::anyhow!("creator epoch zero requires account state"))?;
             anyhow::ensure!(
-                !state.read(
-                    |store| store.realm_projection_has_retired_minimal_metadata_marker(
-                        scope.realm_id().as_str()
-                    )
-                ),
+                !scope
+                    .realm_id()
+                    .is_some_and(|realm| state.read(|store| store
+                        .realm_projection_has_retired_minimal_metadata_marker(realm.as_str()))),
                 "retired Realm cannot create MLS material"
             );
             let (private, summary) = crate::mls::runtime::generate_creator_epoch_zero(
@@ -465,7 +466,7 @@ impl EventSubmitter {
                 let mut salt = [0u8; 16];
                 getrandom::fill(&mut salt)?;
                 let cache = garth::mls::checkpoint::encrypt_state(
-                    scope.realm_id().as_str(),
+                    scope.effective_scope_key()?,
                     record.intent().mls_group_id().as_str(),
                     0,
                     &private,
@@ -500,7 +501,7 @@ impl EventSubmitter {
                 .clone();
             let intent = EventIntent::from_authored(signed.event());
             self.verify_actor_authority(&intent).await?;
-            self.ensure_realm_detail_current(signed.realm_id.as_str())
+            self.ensure_realm_detail_current(signed.require_realm_id()?.as_str())
                 .await?;
             let signer = crate::event_signer::active_signer()
                 .ok_or_else(|| anyhow::anyhow!("creator signing requires the original signer"))?;
@@ -954,7 +955,7 @@ mod tests {
         arkret_sdk::Event {
             event_id: arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [7; 32]),
             kind,
-            realm_id: realm_id(),
+
             scope_ref,
             actor_id: arkret_sdk::ActorId::service(
                 arkret_sdk::DidCoreId::new("ak:did_core:web:alice.example".to_owned()).unwrap(),

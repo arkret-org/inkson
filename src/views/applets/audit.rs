@@ -279,7 +279,7 @@ async fn original(
     };
     full.validate_shape()?;
     anyhow::ensure!(
-        full.event.event_id == *id && &full.event.realm_id == record.effective_scope.realm_id(),
+        full.event.event_id == *id && full.event.scope_ref == record.effective_scope,
         "original Event belongs to another installation Realm"
     );
     let suite = full.event.event_id.event_digest().digest_suite()?;
@@ -495,16 +495,18 @@ async fn verified_lines(
         client.session()?.account_id() == &record.authority,
         "audit read belongs to another Account"
     );
-    let realm = record.effective_scope.realm_id();
+    let realm = record.effective_scope.require_realm_id()?;
     let (before, authority, keys) =
         crate::transport::own_station_results::current_realm_authority_verified(http, realm)
             .await
             .context("audit authority basis")?;
     let snapshot = client
-        .snapshot_head(realm)
+        .snapshot_head(&arkret_sdk::StreamRef::Realm {
+            realm_id: realm.clone(),
+        })
         .await
         .context("audit current snapshot")?;
-    garth::own_station_results::consume_bound_snapshot(&snapshot, realm)?;
+    garth::own_station_results::consume_bound_snapshot(&snapshot, snapshot.request())?;
     let snapshot = snapshot.into_value()?;
     anyhow::ensure!(
         snapshot.governance_generation == before.current_generation
@@ -515,7 +517,9 @@ async fn verified_lines(
         "audit snapshot crossed the current Realm cut"
     );
     let request = ExactCurrentStateReadRequestBody {
-        realm_id: realm.clone(),
+        stream_ref: arkret_sdk::StreamRef::Realm {
+            realm_id: realm.clone(),
+        },
         selector: ExactCurrentStateSelector::AppletRegistration(
             AppletRegistrationExactCurrentSelector {
                 kind: AppletRegistrationExactCurrentSelectorKind::AppletRegistration,
@@ -878,7 +882,7 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, realm: String) -> 
                     return Ok::<_, anyhow::Error>(Vec::new());
                 };
                 let store = InksonOutboundStore::open(&account, OutboundLane::Standard)?;
-                let mut attempts = store.applet_audits(&account).await?.into_iter().filter(|record| record.effective_scope.realm_id().as_str() == realm && matches!(record.effective_scope, ScopeRef::Realm { .. })).collect::<Vec<_>>();
+                let mut attempts = store.applet_audits(&account).await?.into_iter().filter(|record| record.effective_scope.realm_id().is_some_and(|id|id.as_str()==realm) && matches!(record.effective_scope, ScopeRef::Realm { .. })).collect::<Vec<_>>();
                 for observed in prior_observed {
                     if !attempts.iter().any(|record| record.same_installation(&observed)) { attempts.push(observed); }
                 }

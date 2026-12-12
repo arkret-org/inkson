@@ -354,10 +354,10 @@ impl LocalStateStore {
         if self.active_authority().is_none() {
             self.promote_accepted_context_for_test(&"did:web:alice.example".parse().unwrap());
         }
-        let realm = scope.realm_id().clone();
+        let realm = scope.require_realm_id().unwrap().clone();
         let actor = arkret_sdk::ActorId::account(self.active_authority().unwrap());
         let revision = arkret_wire::CurrentRevision {
-            commit_id: arkret_wire::RealmCommitId::from_digest([44; 32]),
+            commit_id: arkret_wire::StreamCommitId::from_digest([44; 32]),
             stream_position: 1,
         };
         let selector = arkret_wire::CurrentSelector::ScopeReadReceiptPolicy;
@@ -371,11 +371,8 @@ impl LocalStateStore {
         if let Some(value) = policy {
             entries.push(arkret_wire::CurrentState::Value {
                 selector,
-                source_stream_ref: arkret_wire::CommitStreamRef::from_scope(
-                    &scope,
-                    Some(realm.clone()),
-                )
-                .unwrap(),
+                source_stream_ref: arkret_wire::StreamRef::from_scope(&scope, Some(realm.clone()))
+                    .unwrap(),
                 revision: revision.clone(),
                 value,
             });
@@ -386,7 +383,7 @@ impl LocalStateStore {
         entries.retain(|entry| !matches!(entry, arkret_wire::CurrentState::Value { selector, .. } if selector == &parent_selector));
         entries.push(arkret_wire::CurrentState::Value {
             selector: parent_selector,
-            source_stream_ref: arkret_wire::CommitStreamRef::Realm {
+            source_stream_ref: arkret_wire::StreamRef::Realm {
                 realm_id: realm.clone(),
             },
             revision: revision.clone(),
@@ -469,25 +466,6 @@ impl LocalStateStore {
             .collect::<std::collections::BTreeMap<_, _>>()
             .into_values()
             .collect()
-    }
-
-    /// Has the Realm (security boundary, formerly Space)
-    /// emitted a `ak.realm.destroy` event we've already received? The
-    /// chat UI MUST gray out the send box and surface the
-    /// "permanently retired" banner once this returns true.
-    ///
-    /// Backed by `realm_destroy_receipts`, which is updated as local raw
-    /// operations are appended. This keeps the send-box guard at
-    /// a constant-time lookup instead of scanning the raw operation log on
-    /// every render.
-    pub fn realm_is_destroyed(&self, realm_id: &str) -> bool {
-        if realm_id.is_empty() {
-            return false;
-        }
-        self.load()
-            .realm_destroy_receipts
-            .get(realm_id)
-            .is_some_and(|state| state.destroyed)
     }
 
     pub fn save_realm_tree_projection(
@@ -614,10 +592,11 @@ impl LocalStateStore {
             .notification_projection
             .retain(|item| item.invite().is_some() || item.realm_id() != Some(projection_id));
         self.cached.realm_collaboration_roles.remove(projection_id);
-        self.cached.realm_destroy_receipts.remove(projection_id);
-        self.cached
-            .stream_cursors
-            .retain(|_, head| head.stream_ref.realm_id().as_str() != projection_id);
+        self.cached.stream_cursors.retain(|_, head| {
+            head.stream_ref
+                .realm_id()
+                .is_none_or(|id| id.as_str() != projection_id)
+        });
         self.cached.realm_authority_basis.remove(projection_id);
         self.cached.realm_remarks.remove(projection_id);
         self.cached.mls_local_checkpoints.remove(projection_id);
@@ -734,7 +713,7 @@ mod read_receipt_tests {
         store.set_read_receipt_default_send(false);
         let mut state = serde_json::to_value(store.load()).unwrap();
         state["verified_message_commits"] = serde_json::json!([{
-            "accepted_ref": {"event_id": event, "commit_id":arkret_sdk::RealmCommitId::from_digest([44;32]), "stream_ref":arkret_sdk::CommitStreamRef::from_scope(&other_realm, None).unwrap(), "stream_position":1},
+            "accepted_ref": {"event_id": event, "commit_id":arkret_sdk::StreamCommitId::from_digest([44;32]), "stream_ref":arkret_sdk::StreamRef::from_scope(&other_realm, None).unwrap(), "stream_position":1},
             "actor_id":arkret_sdk::ActorId::account(store.active_authority().unwrap()), "scope_ref":other_realm, "strand_id":strand, "track_name":"discussion"
         }]);
         store.save(serde_json::from_value(state).unwrap());

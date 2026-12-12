@@ -1221,7 +1221,7 @@
     {
       "operation_id": "ak.self.events.command.submit.v1",
       "verification_need": "native_authority",
-      "reason": "Native Consent replacement and recovery policy publication must return the Station's exact signed RealmCommit for the submitted Event. The recovery policy branch independently verifies and consumes a one-time Account Authority approval.",
+      "reason": "Native Consent replacement and recovery policy publication must return the Station's exact signed StreamCommit for the submitted Event. The recovery policy branch independently verifies and consumes a one-time Account Authority approval.",
       "normative_documents": [
         "zh/sync/authority-commit-log.md",
         "zh/identity/key-management.md"

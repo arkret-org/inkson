@@ -301,11 +301,11 @@ mod tests {
         );
         let current = arkret_wire::CurrentState::Value {
             selector: arkret_wire::CurrentSelector::RealmProfile,
-            source_stream_ref: arkret_wire::CommitStreamRef::Realm {
+            source_stream_ref: arkret_wire::StreamRef::Realm {
                 realm_id: arkret_sdk::RealmId::new(realm_id).unwrap(),
             },
             revision: arkret_wire::CurrentRevision {
-                commit_id: arkret_wire::RealmCommitId::from_digest([0x33; 32]),
+                commit_id: arkret_wire::StreamCommitId::from_digest([0x33; 32]),
                 stream_position: 3,
             },
             value: serde_json::to_value(arkret_sdk::RealmProfile::new("Current").unwrap()).unwrap(),

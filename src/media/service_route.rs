@@ -326,7 +326,9 @@ pub async fn binding_for_http(
     let client = crate::transport::own_station_results::client_for_http(http).await?;
     let request = arkret_sdk::MediaServiceBindingRequestBody {
         request_id: arkret_sdk::RequestId::new_v7_at(crate::clock::now_unix_ms()),
-        realm_id: realm.clone(),
+        scope_ref: arkret_sdk::ScopeRef::Realm {
+            realm_id: realm.clone(),
+        },
     };
     Ok(client.media_service_binding(&request, service).await?)
 }

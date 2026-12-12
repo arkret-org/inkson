@@ -64,16 +64,6 @@ impl NavigationNotifications {
                 }
                 continue;
             }
-            if item.agent_runtime_approval().is_some() {
-                if item.agent_runtime_approval_agent_id().is_some()
-                    && item
-                        .approval_expires_at()
-                        .is_none_or(|expiry| expiry > chrono::Utc::now())
-                {
-                    result.approvals += 1;
-                }
-                continue;
-            }
             let (Some(realm), Some(event)) = (item.realm_id(), item.source_event_id()) else {
                 continue;
             };
@@ -189,9 +179,7 @@ pub(crate) fn message_target(item: &StoredNotification) -> Option<String> {
     let StoredNotification::Event { notification, .. } = item else {
         return None;
     };
-    let NotificationSource::Event(source) = &notification.source else {
-        return None;
-    };
+    let NotificationSource::Event(source) = &notification.source;
     if let Some(arkret_sdk::NotificationSourceRef::Message(message)) = &source.source_ref {
         return Some(message.to_string());
     }
@@ -207,12 +195,6 @@ pub(crate) fn destination(item: &StoredNotification, direct: bool) -> Route {
     if item.invite().is_some() {
         return Route::RealmsManage;
     }
-    if item.agent_runtime_approval().is_some() {
-        return Route::SettingsSection {
-            section: "agents".into(),
-            filter: String::new(),
-        };
-    }
     let strand = match item {
         StoredNotification::Event { notification, .. }
             if matches!(
@@ -227,7 +209,6 @@ pub(crate) fn destination(item: &StoredNotification, direct: bool) -> Route {
                     }
                     _ => item.strand_id().map(str::to_owned),
                 },
-                _ => None,
             }
         }
         _ => item.strand_id().map(str::to_owned),
@@ -274,9 +255,7 @@ pub(crate) fn event_read_scope(
     let StoredNotification::Event { notification, .. } = item else {
         return arkret_sdk::ReadCursorScope::realm();
     };
-    let NotificationSource::Event(source) = &notification.source else {
-        return arkret_sdk::ReadCursorScope::realm();
-    };
+    let NotificationSource::Event(source) = &notification.source;
     if let Some(root) = message_thread_root(state, &source.source_event_id) {
         return arkret_sdk::ReadCursorScope::thread(root.as_str());
     }
@@ -360,8 +339,8 @@ mod tests {
                 reply_to,
                 accepted_ref: arkret_sdk::CommittedEventRef {
                     event_id,
-                    commit_id: arkret_sdk::RealmCommitId::from_digest([position as u8; 32]),
-                    stream_ref: arkret_sdk::CommitStreamRef::Realm {
+                    commit_id: arkret_sdk::StreamCommitId::from_digest([position as u8; 32]),
+                    stream_ref: arkret_sdk::StreamRef::Realm {
                         realm_id: realm.clone(),
                     },
                     stream_position: position,

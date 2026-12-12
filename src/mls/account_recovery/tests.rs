@@ -32,7 +32,7 @@ fn authority() -> arkret_sdk::AccountId {
 
 fn backup_source_commit_ref() -> arkret_sdk::KeyBackupSourceCommitRef {
     arkret_sdk::KeyBackupSourceCommitRef {
-        realm_commit_id: arkret_sdk::RealmCommitId::from_digest([7; 32]),
+        stream_commit_id: arkret_sdk::StreamCommitId::from_digest([7; 32]),
         device_generation_ref: 1,
     }
 }
@@ -129,7 +129,7 @@ fn current_series(pointers: Vec<(String, Value)>) -> Value {
         "control_realm_id": "ak:realm:AY789mrKRCQEVlbVgiTgLdjVO5oCMJiUCrF-D-JlRNxI",
         // This models the confirmed PCR basis returned by the trusted Station
         // list endpoint; it is not inferred from the envelopes or pointer.
-        "authority_commit_id": arkret_sdk::RealmCommitId::from_digest([0x58; 32]),
+        "authority_commit_id": arkret_sdk::StreamCommitId::from_digest([0x58; 32]),
         "secret_storage": {"state":"absent"},
     });
     for (kind, pointer) in pointers {
@@ -203,7 +203,8 @@ fn account_secret_without_plaintext_generation_fails_closed() {
         "recovery_vault",
         &arkret_models_crypto::SecretStorageContentIndex {
             item_kind: super::backup_body::MLS_ACCOUNT_SECRET_ITEM_KIND,
-            secret_id: MLS_ACCOUNT_SECRET_SECRET_ID.to_owned(),
+            capture_segment: None,
+            secret_id: Some(MLS_ACCOUNT_SECRET_SECRET_ID.to_owned()),
             root_ref: None,
             root_context: None,
         },
@@ -693,7 +694,8 @@ fn complete_account_only_recovery_material_allows_the_first_mls_backup() {
         "recovery_vault",
         &arkret_sdk::SecretStorageContentIndex {
             item_kind: arkret_sdk::SecretStorageItemKind::PrivateAccountState,
-            secret_id: "account_state".to_owned(),
+            capture_segment: None,
+            secret_id: Some("account_state".to_owned()),
             root_ref: None,
             root_context: None,
         },
@@ -734,7 +736,7 @@ fn complete_account_only_recovery_material_allows_the_first_mls_backup() {
     assert!(required(Some(&incomplete)));
     let mut changed_cut = material.clone();
     changed_cut["active_series"]["authority_commit_id"] =
-        serde_json::json!(arkret_sdk::RealmCommitId::from_digest([0x59; 32]));
+        serde_json::json!(arkret_sdk::StreamCommitId::from_digest([0x59; 32]));
     assert!(required(Some(&changed_cut)));
     let mut foreign = material.clone();
     foreign["backups"][0]["actor_id"]["account_id"]["station_id"] =

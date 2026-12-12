@@ -9,8 +9,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use arkret_models_collaboration::governance::invite_addressing::InviteDeliveryEntry;
 #[cfg(test)]
 use arkret_models_collaboration::governance::operation_wire::Invite;
+#[cfg(test)]
+use arkret_sdk::Notification;
 use arkret_sdk::sync::{NotificationData, NotificationDelta, RealmSyncEntry};
-use arkret_sdk::{MembershipState, Notification, NotificationKind, RealmId};
+use arkret_sdk::{MembershipState, NotificationKind, RealmId};
 use serde::Deserialize;
 #[cfg(test)]
 use serde_json::Value;
@@ -152,18 +154,15 @@ pub(crate) fn display_notification(
             "notification recipient must be a complete account ActorId".to_owned(),
         )
     })?;
-    let (notification, agent_id) = match (&delta.id, delta.data.as_ref()) {
+    let notification = match (&delta.id, delta.data.as_ref()) {
         (
             arkret_sdk::NotificationIdentity::Projection(delivered_id),
             Some(NotificationData::OrdinaryProjection(content)),
-        ) => (
-            content.clone().into_notification(
-                recipient,
-                delivered_id.clone(),
-                arkret_sdk::NotificationState::Unread,
-            )?,
-            None,
-        ),
+        ) => content.clone().into_notification(
+            recipient,
+            delivered_id.clone(),
+            arkret_sdk::NotificationState::Unread,
+        )?,
         _ => {
             return Err(arkret_sdk::Error::Protocol(
                 "notification upsert does not match its typed identity branch".to_owned(),
@@ -173,8 +172,6 @@ pub(crate) fn display_notification(
     notification.validate()?;
     Ok(StoredNotification::Event {
         notification: Box::new(notification),
-        agent_id,
-        approval_expires_at: None,
     })
 }
 
@@ -205,15 +202,15 @@ pub(crate) fn test_event_notification(
             .to_string()
     });
     StoredNotification::Event {
-        approval_expires_at: None,
-        agent_id: None,
         notification: Box::new(Notification {
             id: arkret_sdk::derive_notification_projection_id(
                 crate::mls_api_helpers::local_account_actor_id("did:web:alice.example")
                     .expect("valid test actor")
                     .as_account_id()
                     .expect("account"),
-                &arkret_sdk::RealmId::new(realm_id.to_owned()).expect("Realm"),
+                &arkret_sdk::ScopeRef::Realm {
+                    realm_id: arkret_sdk::RealmId::new(realm_id.to_owned()).expect("Realm"),
+                },
                 &arkret_sdk::EventId::new(source_event_id.clone()).expect("Event"),
                 arkret_sdk::OrdinaryNotificationKind::try_from(&kind)
                     .expect("ordinary notification kind"),
@@ -226,9 +223,10 @@ pub(crate) fn test_event_notification(
             source: arkret_sdk::NotificationSource::Event(arkret_sdk::NotificationEventSource {
                 source_event_id: arkret_sdk::EventId::new(source_event_id)
                     .expect("valid test Event id"),
-                realm_id: Some(
-                    arkret_sdk::RealmId::new(realm_id.to_owned()).expect("valid test Realm id"),
-                ),
+                scope_ref: arkret_sdk::ScopeRef::Realm {
+                    realm_id: arkret_sdk::RealmId::new(realm_id.to_owned())
+                        .expect("valid test Realm id"),
+                },
                 source_ref: None,
                 strand_id: preview
                     .get("strand_id")

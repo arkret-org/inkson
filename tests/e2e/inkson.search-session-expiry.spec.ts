@@ -34,7 +34,7 @@ for (const boundary of ["session", "projection", "authorization"] as const) {
       await assertSearchSource(row);
       await expect(byClass(row, "global-search-result-snippet")).toHaveText(query);
       await expect(searchReference(row, "event")).toHaveText(/^ak:event:/);
-      await expect(searchReference(row, "commit")).toHaveText(/^ak:realm_commit:/);
+      await expect(searchReference(row, "commit")).toHaveText(/^ak:stream_commit:/);
 
       // Freeze the already admitted holder cut. Background refreshes cannot
       // replace it while the browser clock passes the selected boundary.
@@ -103,7 +103,7 @@ test.describe("search holder time at a new query", () => {
     await assertSearchSource(row);
     await expect(byClass(row, "global-search-result-snippet")).toHaveText(body);
     await expect(searchReference(row, "event")).toHaveText(/^ak:event:/);
-    await expect(searchReference(row, "commit")).toHaveText(/^ak:realm_commit:/);
+    await expect(searchReference(row, "commit")).toHaveText(/^ak:stream_commit:/);
     await expect(inputByClass(panel, "global-search-input")).toHaveValue(body);
     expect(forbidden).toEqual([]);
     } finally {

@@ -18,10 +18,9 @@ use crate::event_builders::{
     build_capability_relinquish_control_intent, build_member_state_transition_event,
     build_realm_alias_event, build_realm_alias_tombstone_event, build_realm_archive_event,
     build_realm_authority_reset_control_intent, build_realm_bootstrap_steps_for_station,
-    build_realm_destroy_event, build_realm_owner_transfer_control_intent,
-    build_realm_profile_update_event, build_realm_state_event_for_station,
-    build_space_create_event, build_space_lifecycle_event, parse_wire_enum,
-    recommended_realm_policy_bundle_value,
+    build_realm_owner_transfer_control_intent, build_realm_profile_update_event,
+    build_realm_state_event_for_station, build_space_create_event, build_space_lifecycle_event,
+    parse_wire_enum, recommended_realm_policy_bundle_value,
 };
 use crate::event_submit::EventSubmitter;
 use crate::models::{
@@ -317,8 +316,7 @@ pub async fn set_realm_alias(
     let rows = submitter
         .http()
         .scan_commit_stream_to_head(
-            realm_id.clone(),
-            arkret_wire::CommitStreamRef::Realm {
+            arkret_wire::StreamRef::Realm {
                 realm_id: realm_id.clone(),
             },
             None,
@@ -527,17 +525,6 @@ pub async fn archive_realm(
     submitter.submit_sdk_event(&event).await
 }
 
-/// Permanently retire a Realm via `ak.realm.destroy`.
-pub async fn destroy_realm(
-    submitter: &EventSubmitter,
-    realm_id: &str,
-    actor_id: &str,
-    reason: &str,
-) -> anyhow::Result<EventSubmissionProgress> {
-    let event = build_realm_destroy_event(realm_id, actor_id, reason)?;
-    submitter.submit_sdk_event(&event).await
-}
-
 /// Submit a two-party Realm owner transfer. `successor_acceptance` is already
 /// embedded in the typed payload and is never synthesized by the service.
 pub async fn transfer_realm_owner(
@@ -687,19 +674,19 @@ mod tests {
     const SERVICE_DID: &str = "did:web:server.example";
 
     fn committed_row(event: arkret_sdk::Event) -> arkret_wire::CommittedEventView {
-        let commit = arkret_wire::RealmCommit {
-            commit_id: arkret_wire::RealmCommitId::from_digest([1; 32]),
-            realm_id: event.realm_id.clone(),
-            stream_ref: arkret_wire::CommitStreamRef::from_scope(
+        let commit = arkret_wire::StreamCommit {
+            commit_id: arkret_wire::StreamCommitId::from_digest([1; 32]),
+
+            stream_ref: arkret_wire::StreamRef::from_scope(
                 &event.scope_ref,
-                Some(event.realm_id.clone()),
+                Some(event.require_realm_id().unwrap().clone()),
             )
             .unwrap(),
             stream_position: 0,
             previous_commit_ref: None,
             event_ref: event.event_id.clone(),
             governance_generation: 0,
-            authority_ref: arkret_wire::RealmCommitAuthorityRef::GenesisOrChangeEvent(
+            authority_ref: arkret_wire::StreamCommitAuthorityRef::GenesisOrChangeEvent(
                 arkret_wire::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [9; 32]),
             ),
             committed_at: chrono::DateTime::parse_from_rfc3339("2026-09-20T00:00:00Z")
@@ -707,7 +694,7 @@ mod tests {
                 .with_timezone(&chrono::Utc),
             producer_signer_fact_digest: None,
             signature: arkret_wire::DetachedObjectSignature {
-                context: arkret_wire::DetachedSignatureContext::RealmCommit,
+                context: arkret_wire::DetachedSignatureContext::StreamCommit,
                 signature_algorithm: arkret_wire::DetachedSignatureAlgorithm::Ed25519,
                 verification_method: arkret_wire::DidUrl::new("did:web:authority.example#key-1")
                     .unwrap(),

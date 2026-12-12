@@ -362,10 +362,18 @@ mod tests {
 
     fn ice_config() -> arkret_sdk::IceConfig {
         arkret_sdk::IceConfig {
-            realm_id: arkret_sdk::RealmId::new(
-                "ak:realm:AVxu7KCm9qmiOqakDKBXUia9rbZ3NBurP875XbqG1rbs",
-            )
-            .unwrap(),
+            endpoint: arkret_wire::EndpointId::Device {
+                device_id: arkret_sdk::DeviceId::new(
+                    "ak:device:01904100-0000-7000-8000-000000000001",
+                )
+                .unwrap(),
+            },
+            scope_ref: arkret_sdk::ScopeRef::Realm {
+                realm_id: arkret_sdk::RealmId::new(
+                    "ak:realm:AVxu7KCm9qmiOqakDKBXUia9rbZ3NBurP875XbqG1rbs",
+                )
+                .unwrap(),
+            },
             call_id: arkret_sdk::CallId::new(
                 "ak:call:AYf05kF8z4cSo8r6qmqXgu4KPuv2YtKBlsE00FOmblaz",
             )

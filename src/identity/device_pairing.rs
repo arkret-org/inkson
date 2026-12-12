@@ -452,7 +452,7 @@ pub async fn verify_authorized_pairing_event_for_authority(
     }
     let pcr =
         crate::identity::principal_control::resolve_accepted_for_authority(http, authority).await?;
-    if event.realm_id != pcr {
+    if event.require_realm_id()? != pcr {
         anyhow::bail!("authorized pairing Event is outside the principal control Realm");
     }
     let payload: arkret_sdk::DeviceAuthorizePayload =

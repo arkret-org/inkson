@@ -57,7 +57,9 @@ pub(crate) fn welcome_deliveries_for_realm(
 ) -> Vec<MlsWelcomeDelivery> {
     pending_welcome_deliveries(messages)
         .into_iter()
-        .filter(|delivery| delivery.realm_id.as_str() == realm_id.trim())
+        .filter(|delivery| {
+            delivery.effective_scope.effective_scope_key().ok() == Some(realm_id.trim())
+        })
         .collect()
 }
 
@@ -85,8 +87,8 @@ pub(crate) fn local_mls_welcome_hint_for_realm(
 mod tests {
     use arkret_sdk::{Event, EventId, Hash};
     use arkret_wire::{
-        DetachedObjectSignature, DetachedSignatureAlgorithm, DetachedSignatureContext,
-        KeypackageClaimId, MlsWelcomeDeliveryId, MlsWelcomeRecipientEndpoint,
+        DetachedObjectSignature, DetachedSignatureAlgorithm, DetachedSignatureContext, EndpointId,
+        KeypackageClaimId, MlsWelcomeDeliveryId,
     };
 
     use super::*;
@@ -181,11 +183,11 @@ mod tests {
                 "ak:mls_welcome_delivery:0196419b-0000-7000-8000-00000000000a",
             )
             .unwrap(),
-            realm_id: realm_id(),
+
             effective_scope: scope(),
             commit_event_ref: commit.event_id.clone(),
             recipient_actor_id: actor(),
-            recipient_endpoint: MlsWelcomeRecipientEndpoint::Device {
+            recipient_endpoint: EndpointId::Device {
                 device_id: arkret_sdk::DeviceId::new(DEVICE).unwrap(),
             },
             keypackage_claim_ref: KeypackageClaimId::new(

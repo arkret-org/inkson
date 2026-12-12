@@ -12,14 +12,14 @@ pre-state: an actor sequence, an HLC, a Seal basis, preconditions over
 protocol-level Cells, CBS execution planes, and a Realm-global sync cursor. All
 of that is gone. A producer now signs an immutable Event and hands it to the
 Realm's **current governance Station**, which answers with an authority-signed
-`RealmCommit`.
+`StreamCommit`.
 
 | Concern | Before | Now |
 | --- | --- | --- |
 | Submission DTO | `EventInitialSubmission` (+ lease, Control Proposal Ack, CBS proof bundles, submit context) | `arkret_wire::EventCommitSubmission { event }` inside `AuthoritySubmitRequestBody::Event` |
 | Submission result | `EventsSubmitOutcome { status, accepted[], duplicate[], rejections[], cursor, ingress_receipts[] }` | `AuthoritySubmitResponseBody::{Accepted{status, commit}, Rejected{status, reason_code}}` |
-| Ordering | producer `actor_seq` + `hlc` + `prev_refs` | `RealmCommit { stream_ref, stream_position, previous_commit_ref }`, one commit per Event |
-| Streams | one Realm-global cursor | independent `CommitStreamRef::{Realm, Sidecar}` streams, each with its own position |
+| Ordering | producer `actor_seq` + `hlc` + `prev_refs` | `StreamCommit { stream_ref, stream_position, previous_commit_ref }`, one commit per Event |
+| Streams | one Realm-global cursor | independent `StreamRef::{Realm, Sidecar}` streams, each with its own position |
 | Catch-up | `ak.self.events.read.query` pages | `StreamScanRequestBody{realm_id, stream_ref, after_position, limit}` → `StreamScanResponseBody{commits, truncated}` |
 | Current state | `ak:cell:*` current results | `RealmStateSnapshot.current_state_entries` — `CurrentState` keyed by `CurrentSelector` with a `CurrentRevision{commit_id, stream_position}` |
 | Realm authority | `ak.component.realm.authority_root.v1` cell + controller epoch | `RealmAuthorityBundle` (genesis + double-signed handoff chain + nonce-bound current assertion); `IssuerAuthorityRef::RealmAuthority{realm_id, governance_station_id, authority_generation, basis}` |
@@ -32,7 +32,7 @@ Realm's **current governance Station**, which answers with an authority-signed
 ## Client-side design decisions taken by this migration
 
 1. **No Realm-global order anywhere.** Durable cursors are keyed by
-   `arkret_wire::CommitStreamRef`. `AccountSyncStep::stream_heads()` is the only
+   `arkret_wire::StreamRef`. `AccountSyncStep::stream_heads()` is the only
    place a sync frame is turned into positions, and it returns one position per
    independent stream.
 2. **Authoring is final.** With no actor sequence, HLC or precondition, the
@@ -89,7 +89,7 @@ against the current `arkret/spec/v1/` artifacts, `arkret-rust-sdk` exports, and
 | `MimiSubmitMessage{RequestBody,Outcome}`, `MimiIdentifierQueryResponseBody`, `MimiProxyDownloadResponseBody` (`MIMI interop`) | `mimi-operations.schema.json` / `arkret-service-api.openapi.yaml` | **SDK Wired; Partial Product UI** | `arkret_sdk::{MimiSubmitMessageRequestBody, MimiSubmitMessageResponseBody, MimiIdentifierQueryResponseBody, MimiProxyDownloadResponseBody}` and `http_client` methods (`mimi_identifier_query`, `mimi_proxy_download`, `mimi_submit_message`) are exported. `src/views/settings/mod.rs` (`.mimi-interop-panel`) and `src/views/settings/controller.rs` wire `query_mimi_identifiers` and `proxy_download_mimi_asset`; `mimi_submit_message` has no product UI call site yet. |
 | `PolicySetStatePayload` (`Realm policy set-state`) | `event-payload.schema.json#/$defs/policy_set_state_payload` | **Wired** | `arkret_sdk::{PolicySetStatePayload, event_spec::PolicySetState}` exported; wired in `src/recovery_flow.rs` and `src/views/realm_admin/admin_panel/agent_policy.rs`. |
 | `RecoveryPolicyPublishRequestBody` (`recovery policy publish`) | `recovery-policy.schema.json` | **Retired & Replaced (Wired)** | `RecoveryPolicyPublishRequestBody` was retired; recovery policy publication now submits an `ak.policy.set` Event with `RecoveryPolicyApprovalRequestBody` via `src/transport/key_backup.rs::put_recovery_policy` (`http.issue_recovery_policy_approval` + `http.submit_recovery_policy`). |
-| `SidecarMlsBinding` (`Agent Sidecar MLS binding`) | `sidecar-operations.schema.json` | **Replaced & Wired** | Replaced in product code by `arkret_sdk::{AgentSidecarMlsContext, AgentSidecarAccessReadiness, PendingSidecarAccessReconciliation}`, wired in `src/sidecar.rs::HostedSidecarState` and `src/views/chat/` (`SidecarMlsBinding` in `arkret-models-crypto` is unused by `inkson`). |
+| `SidecarMlsBinding` (`Agent Sidecar MLS binding`) | `sidecar-operations.schema.json` | **Replaced & Wired** | Replaced in product code by `arkret_sdk::{SidecarMlsContext, SidecarAccessReadiness, PendingSidecarAccessReconciliation}`, wired in `src/sidecar.rs::HostedSidecarState` and `src/views/chat/` (`SidecarMlsBinding` in `arkret-models-crypto` is unused by `inkson`). |
 | `MAX_PEER_RESOLVE_RESPONSE_BYTES` (`peer resolve response bound`) | `events-resolve` ceiling | **Retired** | Removed from `arkret/spec/v1/`, `arkret-rust-sdk`, and `inkson`; bounded resolution uses `MAX_EVENT_RESOLVE`, `PeerStreamScanResponseBody`, and SDK HTTP bounds. |
 | `CommandResponseBody` / `command_unit_outcome` / `server_command_unit_outcome` | retired `command-unit.schema.json` | **Retired & Replaced** | `command-unit.schema.json` no longer exists in `arkret/spec/v1/artifacts/schemas/`; operations use domain-specific response DTOs (`AuthoritySubmitResponseBody`, `ConsentPrivateCommandResponseBody`, `PeerKeyPackagesClaimCommandResponseBody`, `SecurityTransaction`). |
 | `BackupSeriesErase{Outcome,RequestBody}` (`backup series erase`) | `keys-operations.schema.json` (`keys_backups_delete_*`, `backup_series_erase_confirmation`) | **Replaced & Wired** | Replaced by `http_client::KeyBackupClient::{issue_key_backup_delete_challenge, delete_key_backup}` and `arkret_models_crypto::BackupSeriesEraseConfirmation`; wired through `src/mls/account_recovery/rotation_transaction.rs::execute_device_revoke_security_rotation`. |
@@ -181,9 +181,9 @@ removed from `inkson/src/`:
 
 | Historical residue | Current status (2026-12-11) | Successor in current codebase |
 | --- | --- | --- |
-| Seal family (`Seal`, `SealId`, `SealPrepareRequestBody`, `RealmSealFrontierView`, `accepted_seal_frontier`, `prepare_and_sign_pcr_successor`, `clear_prepared_pcr_successor`) | **Excised** | `RealmCommit`; recovery boundary checked by `garth::validate_recovery_commit_boundary`. |
+| Seal family (`Seal`, `SealId`, `SealPrepareRequestBody`, `RealmSealFrontierView`, `accepted_seal_frontier`, `prepare_and_sign_pcr_successor`, `clear_prepared_pcr_successor`) | **Excised** | `StreamCommit`; recovery boundary checked by `garth::validate_recovery_commit_boundary`. |
 | Governance / Seal / security frontier preflight (`refresh_realm_governance_frontier`, `seals_frontier_*`, `frontier_request`, `fetch_and_cache_frontier`, `current_security_frontier_leaves`, `preview_security_frontier_with_added_keypackages`, `singleton_security_frontier_leaf`) | **Excised** | `MlsCommitSubmission` + `src/mls/welcome_delivery.rs`; admission frontier preflight deleted. |
-| Legacy Agent Sidecar *exchange* vocabulary (`AgentSidecarExchangeId`, `SidecarExchange{Request,Agent,Control}Fact`, `fold_sidecar_exchange`, `evaluate_sidecar_exchange_cache`, `agent_sidecar_exchange_event_set_digest`, `MESSAGE_METADATA_SIDECAR_EXCHANGE_BINDING_KEY`) | **Excised** | Current `AgentSidecarExchangeControl` / `AgentSidecarExchangeProjection` / `AgentSidecarEventExchangeBinding` in `src/sidecar.rs` and `src/sidecar_fold.rs`. |
+| Legacy Agent Sidecar *exchange* vocabulary (`SidecarExchangeId`, `SidecarExchange{Request,Agent,Control}Fact`, `fold_sidecar_exchange`, `evaluate_sidecar_exchange_cache`, `sidecar_exchange_event_set_digest`, `MESSAGE_METADATA_SIDECAR_EXCHANGE_BINDING_KEY`) | **Excised** | Current `SidecarExchangeControl` / `SidecarExchangeProjection` / `SidecarEventExchangeBinding` in `src/sidecar.rs` and `src/sidecar_fold.rs`. |
 | RHRK history-secret family (`LocalAuthoritativeHistorySecret`, `PendingHistorySecrets`, `KeyBackupFrontierRef`, `derive_and_retain_realm_history_secret`, `KeyBackupKeybag::MlsHistory`, `HistorySecretRange`) | **Excised** | Replaced by `1156` content-root & `ak.mls.history_grant` model (`src/mls/content_roots.rs`, `src/mls/account_recovery/`); SFrame RFC 9420 exporter retained under `src/media/` & `src/rtc_transport/`. |
 | `EventInitialSubmission` / `EventsSubmitOutcome` / `AuthorizationLease` / `ControlProposalAck` (`events_submit_rejected_for_reason`, `ensure_events_submit_accepted`, `acquire_for_{events,intent}`, `delayed_initial_submission`, `is_actor_seq_cas_conflict_error`) | **Excised** | `EventCommitSubmission` / `EventAdmissionSubmission` / `AuthoritySubmitResponseBody` (`src/event_submit.rs`, `src/transport/`). |
 

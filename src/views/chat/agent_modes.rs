@@ -188,9 +188,15 @@ pub(crate) async fn read_modes_at_head(
     accounts: &[arkret_sdk::AccountId],
     proofs: &RefCell<ModeProofs>,
 ) -> anyhow::Result<Modes> {
-    let before = std::sync::Arc::new(client.snapshot_head(realm).await?);
-    garth::own_station_results::consume_bound_snapshot(&before, realm)?;
-    let stream = arkret_sdk::CommitStreamRef::Realm {
+    let before = std::sync::Arc::new(
+        client
+            .snapshot_head(&arkret_sdk::StreamRef::Realm {
+                realm_id: realm.clone(),
+            })
+            .await?,
+    );
+    garth::own_station_results::consume_bound_snapshot(&before, before.request())?;
+    let stream = arkret_sdk::StreamRef::Realm {
         realm_id: realm.clone(),
     };
     let actual = before
@@ -206,6 +212,7 @@ pub(crate) async fn read_modes_at_head(
         proof.value().is_ok_and(|value| {
             use arkret_sdk::exact_current_state::ExactCurrentStateReadResponseBody::*;
             match value {
+                MemberCleanupBasis { .. } => false,
                 Present {
                     governance_generation,
                     effective_stream_head,

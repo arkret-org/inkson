@@ -68,7 +68,7 @@ pub(crate) struct KanbanCard {
     /// exposed a readable winner yet, and RSVP authoring fails closed.
     pub(crate) calendar_schedule_basis_refs: Vec<String>,
     /// Authority-signed revision the displayed complete current value was
-    /// selected at: the exact `RealmCommit` and its position in that Strand's
+    /// selected at: the exact `StreamCommit` and its position in that Strand's
     /// own stream. `None` means the snapshot has not delivered the Strand yet.
     pub(crate) authoring_basis: Option<arkret_wire::CurrentRevision>,
     /// Independent body slot captured with the displayed accepted Strand.

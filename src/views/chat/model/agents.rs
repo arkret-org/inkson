@@ -15,7 +15,7 @@ pub(crate) fn annotate_agents_from_current(
         let arkret_wire::CurrentState::Value {
             selector: arkret_wire::CurrentSelector::AgentInteraction { agent_account_id },
             source_stream_ref:
-                arkret_wire::CommitStreamRef::Realm {
+                arkret_wire::StreamRef::Realm {
                     realm_id: source_realm,
                 },
             value,
@@ -74,11 +74,11 @@ fn public_agent_identity_uses_exact_authorized_current_without_private_inventory
         selector: arkret_wire::CurrentSelector::AgentInteraction {
             agent_account_id: agent.clone(),
         },
-        source_stream_ref: arkret_wire::CommitStreamRef::Realm {
+        source_stream_ref: arkret_wire::StreamRef::Realm {
             realm_id: arkret_sdk::RealmId::new(REALM).unwrap(),
         },
         revision: arkret_sdk::CurrentRevision {
-            commit_id: arkret_sdk::RealmCommitId::from_digest([1; 32]),
+            commit_id: arkret_sdk::StreamCommitId::from_digest([1; 32]),
             stream_position: 1,
         },
         value: serde_json::to_value(arkret_sdk::AgentInteractionCurrentValue {
@@ -128,7 +128,7 @@ fn public_agent_identity_uses_exact_authorized_current_without_private_inventory
     let arkret_wire::CurrentState::Value {
         source_stream_ref, ..
     } = &mut wrong_stream.entries[0];
-    *source_stream_ref = arkret_wire::CommitStreamRef::Realm {
+    *source_stream_ref = arkret_wire::StreamRef::Realm {
         realm_id: arkret_sdk::RealmId::new("ak:realm:AV1bzsPGpTD74Cq12d9EOrCkieTddiSndS0kDtK1W2hM")
             .unwrap(),
     };

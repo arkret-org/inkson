@@ -84,13 +84,13 @@ pub(crate) async fn consent_current_authority(
         genesis.session() == client.session()?
             && genesis.request() == &event_id
             && original.event.event_id == event_id
-            && original.event.realm_id == *registered_pcr
+            && original.event.require_realm_id()? == *registered_pcr
             && original.event.kind == arkret_sdk::EventKind::RealmCreate
             && original.event.scope_ref == arkret_sdk::ScopeRef::RealmGenesis
-            && original.commit.realm_id == *registered_pcr
+            && original.commit.realm_id() == Some(registered_pcr)
             && original.commit.event_ref == event_id
             && original.commit.stream_ref
-                == (arkret_sdk::CommitStreamRef::Realm {
+                == (arkret_sdk::StreamRef::Realm {
                     realm_id: registered_pcr.clone(),
                 })
             && original.commit.stream_position == 0

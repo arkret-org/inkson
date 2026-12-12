@@ -109,7 +109,7 @@ fn install_test_hooks(scope: &Scope, context: Rc<InksonContext>) {
                             let device = account.device_id.clone();
                             phase.set("blocklist_freshness");
                             let payload = crate::signal::SignalPayload::Typing {
-                                strand_id: strand,
+                                target_ref:arkret_models_collaboration::signal_message_stream::SignalTargetRef::Strand {strand_id: strand},
                                 typing,
                             };
                             store.read(|store| store.require_blocklist_signal_freshness(&payload))?;
@@ -388,7 +388,7 @@ fn ordinary_timeline_evidence(
         if let (Some(original), Some(envelope)) = (&original, &envelope) {
             let secure = crate::secure_key_store::default_secure_key_store("inkson");
             let actor = arkret_sdk::ActorId::account(account.clone());
-            let endpoint = arkret_sdk::MlsWelcomeRecipientEndpoint::Device {
+            let endpoint = arkret_sdk::EndpointId::Device {
                 device_id: device.clone(),
             };
             let vault = garth::mls::content_roots::ContentRootVault::new(
@@ -466,14 +466,14 @@ fn ordinary_timeline_evidence(
             "proof_verdict":proof,"strand_id":strand,"material":material,
         }));
     }
-    let stream = arkret_sdk::CommitStreamRef::Realm {
+    let stream = arkret_sdk::StreamRef::Realm {
         realm_id: realm.clone(),
     };
     let checkpoint = store.verified_commit_stream_cursor(&stream);
     serde_json::json!({
         "raw_message_count":count,
         "exact_records":exact,
-        "verified_message_count":state.verified_message_commits.iter().filter(|row| row.accepted_ref.stream_ref.realm_id() == realm).count(),
+        "verified_message_count":state.verified_message_commits.iter().filter(|row| row.accepted_ref.stream_ref.realm_id() == Some(realm)).count(),
         "exact_committed_count":state.verified_message_commits.iter().filter(|row| event == Some(&row.accepted_ref.event_id)).count(),
         "checkpoint_readable":checkpoint.is_ok(),
         "checkpoint_position":checkpoint.ok().flatten().map(|head| head.stream_position.to_string()),

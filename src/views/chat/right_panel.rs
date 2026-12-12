@@ -272,7 +272,7 @@ pub(super) fn users_panel(
             paragraph("event info","Sidecar access is derived from your eligible Agents. The badge marks the Agent addressed by the current message."),
             subhead("Encryption"),detail("Profile",security.unwrap_or_else(||"Opening".into()),""),
             detail("Membership reconciliation",if session.membership_ready(){"Complete"}else{"Pending"},""),
-            detail("Pending members",session.pending_reconciliation_count().to_string(),""),
+            detail("Private access",if session.membership_ready() {"Ready"} else {"Pending"}.to_owned(),""),
         ]);
         Box::new(
             view()

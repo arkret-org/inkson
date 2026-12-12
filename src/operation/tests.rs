@@ -838,7 +838,7 @@ fn authoring_a_built_write_yields_an_unsigned_envelope_ready_to_sign() {
     assert!(event.producer_proof.is_none());
     assert_eq!(event.kind.as_str(), "ak.message.create");
     assert_eq!(
-        Some(&event.realm_id),
+        Some(&event.require_realm_id().unwrap()),
         op.realm_id_opt(),
         "the authored envelope stays in the write's Realm"
     );

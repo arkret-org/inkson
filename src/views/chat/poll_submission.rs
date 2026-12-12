@@ -73,7 +73,7 @@ pub(super) async fn submit_poll_close(
             .await?;
             let encryption = crate::views::secure_send::run_local_mls_encrypt_for_event(
                 &store,
-                scope.realm_id().as_str(),
+                scope.require_realm_id()?.as_str(),
                 &context.authority,
                 &context.device_id,
                 content_type,

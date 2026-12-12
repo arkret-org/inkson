@@ -22,7 +22,7 @@ fn passphrase_is_blank(passphrase: &[u8]) -> bool {
 
 #[cfg(test)]
 fn key_backup_source_commit_ref(
-    realm_commit_id: arkret_sdk::RealmCommitId,
+    stream_commit_id: arkret_sdk::StreamCommitId,
     device_generation_ref: u64,
 ) -> Result<arkret_sdk::KeyBackupSourceCommitRef> {
     if device_generation_ref == 0 {
@@ -31,7 +31,7 @@ fn key_backup_source_commit_ref(
         ));
     }
     Ok(arkret_sdk::KeyBackupSourceCommitRef {
-        realm_commit_id,
+        stream_commit_id,
         device_generation_ref,
     })
 }
@@ -154,7 +154,7 @@ pub(super) async fn ensure_initial_active_series(
     let submitter = api.event_submitter()?;
     // The holder-private projection provides this observed PCR basis;
     // a collaboration snapshot is not a PCR read surface.
-    let source_realm_commit_id = basis.state()?.authority_commit_id.clone();
+    let source_stream_commit_id = basis.state()?.authority_commit_id.clone();
     let trust_anchor = basis.trust_anchor()?;
     let event = super::rotation_transaction::build_active_series_event(
         control_realm,
@@ -164,7 +164,7 @@ pub(super) async fn ensure_initial_active_series(
         series_id,
         1,
         &[],
-        &source_realm_commit_id,
+        &source_stream_commit_id,
         trust_anchor,
     )?;
     basis.check()?;
@@ -690,7 +690,7 @@ mod tests {
                 control_realm_id: arkret_sdk::RealmId::from_event_id(
                     &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [3; 32]),
                 ),
-                authority_commit_id: arkret_sdk::RealmCommitId::from_digest([7; 32]),
+                authority_commit_id: arkret_sdk::StreamCommitId::from_digest([7; 32]),
                 secret_storage: arkret_sdk::BackupActiveSeriesPointer::Active {
                     active_series_id: bodies[0].series_id.clone(),
                     series_pointer_version: 1,
@@ -829,7 +829,7 @@ mod tests {
         );
         let mut wrong = bodies[0].clone();
         wrong.source_commit_ref = Some(arkret_sdk::KeyBackupSourceCommitRef {
-            realm_commit_id: arkret_sdk::RealmCommitId::from_digest([7; 32]),
+            stream_commit_id: arkret_sdk::StreamCommitId::from_digest([7; 32]),
             device_generation_ref: 2,
         });
         assert!(
@@ -914,9 +914,11 @@ mod tests {
 
     #[test]
     fn source_checkpoint_has_one_closed_wire_shape() {
-        let source =
-            super::key_backup_source_commit_ref(arkret_sdk::RealmCommitId::from_digest([7; 32]), 4)
-                .unwrap();
+        let source = super::key_backup_source_commit_ref(
+            arkret_sdk::StreamCommitId::from_digest([7; 32]),
+            4,
+        )
+        .unwrap();
         let wire = serde_json::json!({"source_commit_ref": source});
         assert!(wire.get("source_ref").is_none());
         assert_eq!(wire["source_commit_ref"]["device_generation_ref"], 4);
@@ -928,7 +930,7 @@ mod tests {
 
         assert!(
             serde_json::from_value::<arkret_sdk::KeyBackupSourceCommitRef>(serde_json::json!({
-                "realm_commit_id": arkret_sdk::RealmCommitId::from_digest([7; 32]),
+                "stream_commit_id": arkret_sdk::StreamCommitId::from_digest([7; 32]),
                 "device_generation_ref": "4"
             }))
             .is_err()
@@ -943,8 +945,11 @@ mod tests {
             .is_err()
         );
         assert!(
-            super::key_backup_source_commit_ref(arkret_sdk::RealmCommitId::from_digest([7; 32]), 0)
-                .is_err()
+            super::key_backup_source_commit_ref(
+                arkret_sdk::StreamCommitId::from_digest([7; 32]),
+                0
+            )
+            .is_err()
         );
     }
 
@@ -1018,7 +1023,7 @@ mod tests {
                 policy_id,
                 account_id: account_id.clone(),
                 policy_revision: 1,
-                acceptance_basis_ref: arkret_sdk::RealmCommitId::from_digest([3; 32]),
+                acceptance_basis_ref: arkret_sdk::StreamCommitId::from_digest([3; 32]),
                 recovery_policy_ref: None,
                 trust_domain,
                 supersedes_id: None,

@@ -244,7 +244,7 @@ pub(super) fn call_state_participant_identities(
 }
 
 /// Consume the complete verified assertion axis, never the local history tail.
-fn call_roster_participants(
+pub(super) fn call_roster_participants(
     store: &crate::state::LocalStateStore,
     realm_id: &str,
     call_id: &str,
@@ -273,7 +273,10 @@ pub(super) fn accepted_refresh_context(
         .ok_or_else(|| anyhow::anyhow!("accepted Call current is not ready for media join"))?;
     for participant in roster {
         if participant.actor_id != actor
-            || participant.device_id != device.as_str()
+            || participant.endpoint
+                != (arkret_wire::EndpointId::Device {
+                    device_id: device.clone(),
+                })
             || participant.focus_id.as_deref() != Some(focus)
             || participant.participant_binding.is_none()
         {
@@ -312,9 +315,9 @@ pub(super) fn call_state_participant_device_map(
     {
         if let Some(identity) = participant.participant_id
             && !identity.trim().is_empty()
-            && !participant.device_id.trim().is_empty()
+            && let arkret_wire::EndpointId::Device { device_id } = participant.endpoint
         {
-            map.insert(identity, participant.device_id);
+            map.insert(identity, device_id.to_string());
         }
     }
     map
@@ -334,8 +337,8 @@ pub(super) fn call_state_participant_actor_device_map(
         .flatten()
         .unwrap_or_default()
     {
-        if !participant.device_id.trim().is_empty() {
-            map.insert(participant.actor_id.to_string(), participant.device_id);
+        if let arkret_wire::EndpointId::Device { device_id } = participant.endpoint {
+            map.insert(participant.actor_id.to_string(), device_id.to_string());
         }
     }
     map

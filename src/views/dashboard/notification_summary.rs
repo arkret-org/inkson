@@ -23,13 +23,10 @@ fn preview_string(value: &StoredNotification, keys: &[&str]) -> Option<String> {
 }
 
 pub(super) fn notification_title_is_key(value: &StoredNotification) -> bool {
-    value.agent_runtime_approval().is_some() || preview_string(value, &["title"]).is_none()
+    preview_string(value, &["title"]).is_none()
 }
 
 pub(super) fn notification_title(value: &StoredNotification, kind: &str) -> String {
-    if value.agent_runtime_approval().is_some() {
-        return "notifications.runtime_approval.title".to_owned();
-    }
     match value {
         StoredNotification::Event { .. } => preview_string(value, &["title"])
             .unwrap_or_else(|| default_notification_title(kind).to_owned()),
@@ -40,9 +37,6 @@ pub(super) fn notification_title(value: &StoredNotification, kind: &str) -> Stri
 pub(super) fn notification_body_translation(
     value: &StoredNotification,
 ) -> Option<(&'static str, Vec<(&'static str, String)>)> {
-    if value.agent_runtime_approval().is_some() {
-        return Some(("notifications.runtime_approval.body", vec![]));
-    }
     match value {
         StoredNotification::Event { .. } => preview_string(value, &["body", "summary"])
             .is_none()
@@ -58,9 +52,6 @@ pub(super) fn notification_body_translation(
 }
 
 pub(super) fn notification_body(value: &StoredNotification) -> String {
-    if value.agent_runtime_approval().is_some() {
-        return "Review the pending Agent runtime key request.".to_owned();
-    }
     match value {
         StoredNotification::Event { .. } => {
             preview_string(value, &["body", "summary"]).unwrap_or_else(|| "Notification".to_owned())

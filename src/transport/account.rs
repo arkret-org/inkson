@@ -157,7 +157,7 @@ pub async fn update_profile(
     display_name: Option<&str>,
     biography: Option<&str>,
     avatar_blob_ref: Option<&str>,
-) -> anyhow::Result<arkret_sdk::RealmCommit> {
+) -> anyhow::Result<arkret_sdk::StreamCommit> {
     let mut patch = arkret_sdk::Patch::new();
     if let Some(display_name) = display_name {
         let display_name = display_name.trim();
@@ -185,18 +185,21 @@ pub async fn update_profile(
         authority_evidence
             .pcr_genesis_unit
             .validate_ordered_envelopes()?;
-        let expected_pcr_stream = arkret_wire::CommitStreamRef::Realm {
+        let expected_pcr_stream = arkret_wire::StreamRef::Realm {
             realm_id: authority_evidence.principal_control_realm_id.clone(),
         };
         if evidence_principal_id != principal_id
             || authority_evidence.pcr_genesis_unit.create().actor_id
                 != arkret_sdk::ActorId::account(authority_evidence.account_id.clone())
-            || authority_evidence.pcr_genesis_unit.create().realm_id
+            || authority_evidence
+                .pcr_genesis_unit
+                .create()
+                .require_realm_id()?
                 != authority_evidence.principal_control_realm_id
             || authority_evidence
                 .pcr_genesis_unit
                 .founding_authorize()
-                .realm_id
+                .require_realm_id()?
                 != authority_evidence.principal_control_realm_id
             || authority_evidence
                 .pcr_genesis_commits
@@ -318,7 +321,7 @@ pub async fn update_profile(
         .submit_event(&submitter.verify_publication(body)?)
         .await?;
     let arkret_wire::AuthoritySubmitResponseBody::Accepted { commit, .. } = outcome else {
-        anyhow::bail!("Profile Event did not return an accepted RealmCommit");
+        anyhow::bail!("Profile Event did not return an accepted StreamCommit");
     };
     Ok(commit)
 }
@@ -677,7 +680,7 @@ pub async fn direct_conversation_resolve(
 /// Submit the caller-authored founding Events for a pair the resolver granted
 /// creation authority over.
 ///
-/// A RealmCommit covers exactly one Event, so the founding "unit" is submitted
+/// A StreamCommit covers exactly one Event, so the founding "unit" is submitted
 /// as an ordered sequence of ordinary Event commits rather than one atomic
 /// multi-Event carrier: `ak.realm.create` first, then the members that name it.
 /// Ambiguous network failures are retried by passing the same authored Events
@@ -1323,7 +1326,7 @@ impl ConsentEdit {
             .unwrap_or_default()
             .to_vec())
     }
-    pub(crate) fn expected_commit_id(&self) -> anyhow::Result<Option<arkret_sdk::RealmCommitId>> {
+    pub(crate) fn expected_commit_id(&self) -> anyhow::Result<Option<arkret_sdk::StreamCommitId>> {
         self.check()?;
         Ok(self.response.value()?.expected_commit_id())
     }

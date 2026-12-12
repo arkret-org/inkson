@@ -168,7 +168,7 @@ async fn signal_seal_commits_checkpoint_and_restart_and_stale_snapshot_do_not_re
     let secret =
         crate::mls::runtime::load_or_create_account_mls_secret(&secure, &authority).unwrap();
     let mut checkpoint = garth::mls::checkpoint::encrypt_state(
-        scope.realm_id().as_str(),
+        scope.effective_scope_key().unwrap(),
         &record.group_id,
         record.epoch,
         &serde_json::to_vec(&record).unwrap(),
@@ -193,7 +193,7 @@ async fn signal_seal_commits_checkpoint_and_restart_and_stale_snapshot_do_not_re
         scope.clone(),
         actor.clone(),
         device.clone(),
-        arkret_sdk::RealmCommitId::from_digest([81; 32]),
+        arkret_sdk::StreamCommitId::from_digest([81; 32]),
         arkret_wire::SignalClass::Session,
         crate::clock::now_utc(),
     );

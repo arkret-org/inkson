@@ -103,7 +103,7 @@ pub(crate) fn upload_recovery_key_account_backup(
                     anyhow::bail!("recovery authority evidence does not match the active session");
                 }
                 // The frozen PCR evidence already names the two exact accepted
-                // RealmCommit coordinates. Re-resolving a deleted Seal/frontier
+                // StreamCommit coordinates. Re-resolving a deleted Seal/frontier
                 // would create a second finality gate and is not part of recovery
                 // policy publication.
                 crate::recovery_flow::verify_recovery_authority_evidence(&api, &evidence).await?;

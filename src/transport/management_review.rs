@@ -17,7 +17,7 @@ pub(crate) struct FrozenReview {
     pub outcome: ManagementReviewResponseBody,
     pub account: AccountId,
     pub session_generation: u64,
-    pub accepted_commit: Option<arkret_sdk::RealmCommit>,
+    pub accepted_commit: Option<arkret_sdk::StreamCommit>,
 }
 
 /// Original signed request retained before its first network attempt.
@@ -56,7 +56,7 @@ pub(crate) fn candidate(
 ) -> anyhow::Result<(&Event, ActorId)> {
     request.validate()?;
     let ManagementReviewTarget::Event { event } = &request.target;
-    let suite = event.realm_id.digest_suite_code().digest_suite();
+    let suite = event.event_id.digest_suite_code().digest_suite();
     event.verify_event_id_matches_content_with_digest_suite(suite)?;
     event.verify_producer_proof_self_consistency(suite)?;
     if matches!(
@@ -69,7 +69,7 @@ pub(crate) fn candidate(
     }
     anyhow::ensure!(
         event.scope_ref == request.effective_scope
-            && matches!(&event.scope_ref, ScopeRef::Realm { realm_id } if realm_id == &event.realm_id)
+            && matches!(&event.scope_ref, ScopeRef::Realm { realm_id } if realm_id == &event.require_realm_id()?)
             && event.executed_by.is_none()
             && event.actor_id == request.requester_actor_id,
         "Review does not retain its exact Realm and original controller producer"
@@ -242,7 +242,7 @@ pub(crate) async fn load(
 ) -> anyhow::Result<FrozenReview> {
     let (event, _) = candidate(&request)?;
     anyhow::ensure!(
-        &event.realm_id == realm,
+        event.realm_id().as_ref() == Some(realm),
         "Shared request belongs to another Realm"
     );
     let context = crate::presentation::require_current_context()?;
@@ -486,7 +486,7 @@ pub(crate) async fn approve<F: FnOnce(PreparedDecision)>(
             request_canonical_digest: fresh.target_digest.clone(),
             operation: arkret_wire::ServiceOperationId::SELF_EVENTS_COMMAND_SUBMIT_V1.into(),
             action,
-            realm_id: event.realm_id.clone(),
+            realm_id: event.require_realm_id()?,
             initiating_actor_id: event.actual_signer().clone(),
             approver_did: did.clone(),
             approved_at,

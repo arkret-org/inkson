@@ -48,9 +48,7 @@ struct AdminPage {
     cap_revoke_reason: Cage<String>,
     capability_grant_pending: Cage<bool>,
     archive_confirm_open: Cage<bool>,
-    destroy_confirm_open: Cage<bool>,
     danger_confirm_text: Cage<String>,
-    destroy_reason: Cage<String>,
     leave_confirm_open: Cage<bool>,
     security_diagnostics_open: Cage<bool>,
     advanced_access_open: Cage<bool>,
@@ -84,9 +82,7 @@ impl AdminPage {
             cap_revoke_reason: scope.cage("rotation policy".to_owned()),
             capability_grant_pending: scope.cage(false),
             archive_confirm_open: scope.cage(false),
-            destroy_confirm_open: scope.cage(false),
             danger_confirm_text: scope.cage((String::new)()),
-            destroy_reason: scope.cage("operator_request".to_owned()),
             leave_confirm_open: scope.cage(false),
             security_diagnostics_open: scope.cage(false),
             advanced_access_open: scope.cage(false),
@@ -147,7 +143,6 @@ impl AdminPage {
                 )
             })
         });
-        let is_destroy = self.destroy_confirm_open.get();
         let metadata_title = self.metadata_title;
         let metadata_summary = self.metadata_summary;
         let metadata_avatar_blob_ref = self.metadata_avatar_blob_ref;
@@ -282,7 +277,6 @@ impl AdminPage {
                 )
             })
         });
-        let is_destroy = self.destroy_confirm_open.get();
         let status_msg = self.status_msg;
         let action = {
             let base = base_url.clone();
@@ -337,7 +331,6 @@ impl AdminPage {
                 )
             })
         });
-        let is_destroy = self.destroy_confirm_open.get();
         let join_rule = self.join_rule;
         let principal_admission_enabled = self.principal_admission_enabled;
         let principal_admission_methods = self.principal_admission_methods;
@@ -416,7 +409,6 @@ impl AdminPage {
                 )
             })
         });
-        let is_destroy = self.destroy_confirm_open.get();
         let status_msg = self.status_msg;
         let action = {
             let base = base_url.clone();
@@ -490,7 +482,6 @@ impl AdminPage {
                 )
             })
         });
-        let is_destroy = self.destroy_confirm_open.get();
         let status_msg = self.status_msg;
         let leave_confirm_open = self.leave_confirm_open;
         let action = {
@@ -552,7 +543,6 @@ impl AdminPage {
                 )
             })
         });
-        let is_destroy = self.destroy_confirm_open.get();
         let status_msg = self.status_msg;
         let cap_tag = self.cap_tag;
         let cap_subject = self.cap_subject;
@@ -736,7 +726,6 @@ impl AdminPage {
                 )
             })
         });
-        let is_destroy = self.destroy_confirm_open.get();
         let status_msg = self.status_msg;
         let cap_grant_id = self.cap_grant_id;
         let cap_subject = self.cap_subject;
@@ -832,7 +821,6 @@ impl AdminPage {
                 )
             })
         });
-        let is_destroy = self.destroy_confirm_open.get();
         let status_msg = self.status_msg;
         let admin_subject_id = self.admin_subject_id;
         let action = {
@@ -919,7 +907,6 @@ impl AdminPage {
                 )
             })
         });
-        let is_destroy = self.destroy_confirm_open.get();
         let status_msg = self.status_msg;
         let admin_subject_id = self.admin_subject_id;
         let admin_grant_id = self.admin_grant_id;
@@ -1003,12 +990,9 @@ impl AdminPage {
                 )
             })
         });
-        let is_destroy = self.destroy_confirm_open.get();
         let status_msg = self.status_msg;
         let archive_confirm_open = self.archive_confirm_open;
-        let destroy_confirm_open = self.destroy_confirm_open;
         let danger_confirm_text = self.danger_confirm_text;
-        let destroy_reason = self.destroy_reason;
         let action = {
             let base = base_url.clone();
             let realm = selected_realm_id.clone();
@@ -1026,25 +1010,17 @@ impl AdminPage {
                 let actor_id = actor_principal_id.trim().to_owned();
                 if actor_id.is_empty() {
                     status_msg.revise(|value| {
-                        *value = format!(
-                            "{} failed: account is not connected",
-                            if is_destroy { "destroy" } else { "archive" }
-                        );
+                        *value = "archive failed: account is not connected".to_owned();
                     });
                     return;
                 }
                 archive_confirm_open.revise(|value| {
                     *value = false;
                 });
-                destroy_confirm_open.revise(|value| {
-                    *value = false;
-                });
                 danger_confirm_text.revise(|value| {
                     *value = String::new();
                 });
-                let reason = destroy_reason.get().trim().to_owned();
-                controller
-                    .archive_or_destroy_realm(base, api_token, realm, actor_id, reason, is_destroy);
+                controller.archive_realm(base, api_token, realm, actor_id);
             }
         };
         action(());
@@ -1951,7 +1927,6 @@ fn advanced_view(scope: &Scope, state: &AdminPage) -> View {
 fn repair_view(scope: &Scope, state: &AdminPage) -> View {
     let context = state.context.clone();
     let archive = state.archive_confirm_open;
-    let destroy = state.destroy_confirm_open;
     let leave = state.leave_confirm_open;
     let confirmation_text = state.danger_confirm_text;
     let mut records = Vec::new();
@@ -2015,10 +1990,8 @@ fn repair_view(scope: &Scope, state: &AdminPage) -> View {
     }
     let danger_state = state.clone();
     let leave_state = state.clone();
-    let reason = state.destroy_reason;
-    let source = scope.bond(move || (archive.get(), destroy.get()));
-    let danger = reactive(source, move |scope, (is_archive, is_destroy)| {
-        if !is_archive && !is_destroy {
+    let danger = reactive(archive, move |scope, is_archive| {
+        if !is_archive {
             return empty();
         }
         let state = danger_state.clone();
@@ -2029,11 +2002,7 @@ fn repair_view(scope: &Scope, state: &AdminPage) -> View {
         let mut body = vec![
             paragraph(
                 "",
-                if is_destroy {
-                    "Destroying a Realm is destructive and may make its realm, members, policy, and encrypted history unavailable. This should only be used when the operator has verified the recovery and audit path."
-                } else {
-                    "Archiving removes the Realm from active collaboration flows. Members may lose the normal working entry point until an operator restores or migrates it."
-                },
+                "Archiving removes the Realm from active collaboration flows. Members may lose the normal working entry point until an operator restores or migrates it.",
             ),
             input(
                 scope,
@@ -2044,25 +2013,11 @@ fn repair_view(scope: &Scope, state: &AdminPage) -> View {
                 true,
             ),
         ];
-        if is_destroy {
-            body.push(input(
-                scope,
-                context.clone(),
-                "realm-destroy-reason-input",
-                "Audit reason",
-                reason,
-                true,
-            ));
-        }
         body.push(action(
             scope,
             context.clone(),
             "realm-danger-confirm-submit",
-            if is_destroy {
-                "Destroy Realm"
-            } else {
-                "Archive Realm"
-            },
+            "Archive Realm",
             "destructive",
             matches,
             move || submit.danger(),
@@ -2071,17 +2026,10 @@ fn repair_view(scope: &Scope, state: &AdminPage) -> View {
             scope,
             context,
             "realm-danger-confirm-modal",
-            if is_destroy {
-                "Destroy Realm"
-            } else {
-                "Archive Realm"
-            },
+            "Archive Realm",
             stack("modal-body", body),
             move || {
                 archive.revise(|value| {
-                    *value = false;
-                });
-                destroy.revise(|value| {
                     *value = false;
                 });
                 confirmation_text.revise(|value| value.clear());
@@ -2179,42 +2127,20 @@ fn repair_view(scope: &Scope, state: &AdminPage) -> View {
                 "Danger Zone",
                 vec![line(
                     "actions",
-                    vec![
-                        action(
-                            scope,
-                            context.clone(),
-                            "archive-realm-button",
-                            "realm_admin.archive_realm",
-                            "destructive",
-                            true,
-                            move || {
-                                confirmation_text.revise(|value| value.clear());
-                                destroy.revise(|value| {
-                                    *value = false;
-                                });
-                                archive.revise(|value| {
-                                    *value = true;
-                                });
-                            },
-                        ),
-                        action(
-                            scope,
-                            context.clone(),
-                            "destroy-realm-button",
-                            "realm_admin.destroy_realm",
-                            "destructive",
-                            true,
-                            move || {
-                                confirmation_text.revise(|value| value.clear());
-                                archive.revise(|value| {
-                                    *value = false;
-                                });
-                                destroy.revise(|value| {
-                                    *value = true;
-                                });
-                            },
-                        ),
-                    ],
+                    vec![action(
+                        scope,
+                        context.clone(),
+                        "archive-realm-button",
+                        "realm_admin.archive_realm",
+                        "destructive",
+                        true,
+                        move || {
+                            confirmation_text.revise(|value| value.clear());
+                            archive.revise(|value| {
+                                *value = true;
+                            });
+                        },
+                    )],
                 )],
             ),
             danger,

@@ -93,7 +93,8 @@ pub fn build_mls_account_secret_backup_body_with_kek_and_version(
         "recovery_vault",
         &SecretStorageContentIndex {
             item_kind: MLS_ACCOUNT_SECRET_ITEM_KIND,
-            secret_id: MLS_ACCOUNT_SECRET_SECRET_ID.to_owned(),
+            capture_segment: None,
+            secret_id: Some(MLS_ACCOUNT_SECRET_SECRET_ID.to_owned()),
             root_ref: None,
             root_context: None,
         },
@@ -126,7 +127,8 @@ pub fn build_mls_account_secret_backup_successor_body_with_kek_and_version(
         account_secret.as_bytes(),
         &SecretStorageContentIndex {
             item_kind: MLS_ACCOUNT_SECRET_ITEM_KIND,
-            secret_id: MLS_ACCOUNT_SECRET_SECRET_ID.to_owned(),
+            capture_segment: None,
+            secret_id: Some(MLS_ACCOUNT_SECRET_SECRET_ID.to_owned()),
             root_ref: None,
             root_context: None,
         },
@@ -191,7 +193,8 @@ pub fn build_mls_account_secret_recovery_public_key_backup_in_series(
         "recovery_vault",
         &SecretStorageContentIndex {
             item_kind: MLS_ACCOUNT_SECRET_ITEM_KIND,
-            secret_id: MLS_ACCOUNT_SECRET_SECRET_ID.to_owned(),
+            capture_segment: None,
+            secret_id: Some(MLS_ACCOUNT_SECRET_SECRET_ID.to_owned()),
             root_ref: None,
             root_context: None,
         },

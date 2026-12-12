@@ -84,8 +84,12 @@ pub async fn verify_recovery_authority_evidence(
         != evidence.account_id.principal_id
         || evidence.pcr_genesis_unit.create().actor_id
             != arkret_sdk::ActorId::account(evidence.account_id.clone())
-        || evidence.pcr_genesis_unit.create().realm_id != evidence.principal_control_realm_id
-        || evidence.pcr_genesis_unit.founding_authorize().realm_id
+        || evidence.pcr_genesis_unit.create().require_realm_id()?
+            != evidence.principal_control_realm_id
+        || evidence
+            .pcr_genesis_unit
+            .founding_authorize()
+            .require_realm_id()?
             != evidence.principal_control_realm_id
     {
         anyhow::bail!("durable recovery-material evidence has mixed PCR scope");
@@ -134,7 +138,7 @@ fn validate_pcr_genesis_coordinates(
     commits: &[arkret_wire::CommittedEventRef; 2],
 ) -> anyhow::Result<()> {
     let [create_ref, authorize_ref] = commits;
-    let expected_stream = arkret_sdk::CommitStreamRef::Realm {
+    let expected_stream = arkret_sdk::StreamRef::Realm {
         realm_id: principal_control_realm_id.clone(),
     };
     if &create_ref.event_id != create_event_id
@@ -422,7 +426,7 @@ async fn publish_recovery_policy(
     principal_control_realm_id: &arkret_sdk::RealmId,
     _accepted_pcr_genesis_unit: &arkret_wire::PcrGenesisUnit,
     policy_value: Value,
-) -> anyhow::Result<arkret_sdk::RealmCommit> {
+) -> anyhow::Result<arkret_sdk::StreamCommit> {
     if arkret_sdk::project_did_to_core_id(principal_did)? != account_id.principal_id {
         anyhow::bail!("recovery policy principal projection does not match account authority");
     }
@@ -674,8 +678,8 @@ mod tests {
     ) -> arkret_wire::CommittedEventRef {
         arkret_wire::CommittedEventRef {
             event_id: arkret_sdk::EventId::new(event_id).unwrap(),
-            commit_id: arkret_sdk::RealmCommitId::from_digest([commit_seed; 32]),
-            stream_ref: arkret_wire::CommitStreamRef::Realm {
+            commit_id: arkret_sdk::StreamCommitId::from_digest([commit_seed; 32]),
+            stream_ref: arkret_wire::StreamRef::Realm {
                 realm_id: realm_id.clone(),
             },
             stream_position,
@@ -744,7 +748,7 @@ mod tests {
             policy_id: policy.policy_id.clone(),
             account_id: account_id.clone(),
             policy_revision: policy.policy_revision,
-            acceptance_basis_ref: arkret_sdk::RealmCommitId::from_digest([6; 32]),
+            acceptance_basis_ref: arkret_sdk::StreamCommitId::from_digest([6; 32]),
             recovery_policy_ref: Some(arkret_sdk::RecoveryPolicyRef {
                 policy_id: policy.policy_id.clone(),
                 policy_revision: policy.policy_revision,
@@ -761,7 +765,7 @@ mod tests {
             arkret_sdk::DigestSuite::Sha256,
             [7; 32],
         ));
-        let commit_id = arkret_sdk::RealmCommitId::from_digest([8; 32]);
+        let commit_id = arkret_sdk::StreamCommitId::from_digest([8; 32]);
         let device_signing_key = ed25519_dalek::SigningKey::from_bytes(&[41; 32]);
         let device_multikey = arkret_sdk::canonical::ed25519_pubkey_to_did_key_multibase(
             device_signing_key.verifying_key().as_bytes(),

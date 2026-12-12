@@ -101,7 +101,14 @@ impl CurrentIndexHarness {
                 Some(&frame),
                 None,
                 &Default::default(),
-                &std::collections::BTreeMap::from([(snapshot.realm_id.to_string(), &snapshot)]),
+                &std::collections::BTreeMap::from([(
+                    snapshot
+                        .realm_id
+                        .as_ref()
+                        .ok_or_else(|| "Realm current requires a Realm snapshot".to_owned())?
+                        .to_string(),
+                    &snapshot,
+                )]),
                 &|| Ok(()),
                 None,
                 None,

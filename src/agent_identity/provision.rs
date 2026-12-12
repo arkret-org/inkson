@@ -40,7 +40,7 @@ pub(crate) struct ProvisionCeremony {
     pub(crate) binding_operation: Option<DidOperationSubmitRequestBody>,
     pub(crate) outcome: Option<AgentProvisionComplete>,
     pub(crate) profile_event: Option<arkret_sdk::AuthoredEvent>,
-    pub(crate) profile_commit: Option<arkret_sdk::RealmCommit>,
+    pub(crate) profile_commit: Option<arkret_sdk::StreamCommit>,
 }
 
 impl ProvisionCeremony {
@@ -147,14 +147,14 @@ impl ProvisionCeremony {
                         == crate::canonical::canonical_json_bytes(&self.requested_scope)?
                     && commit.allocation_handle == prepared.allocation_handle
                     && provision.actor_id.as_account_id() == Some(&self.authority)
-                    && provision.realm_id == prepared.controller_realm_id
+                    && provision.require_realm_id()? == prepared.controller_realm_id
                     && payload.agent_id == prepared.agent_id
                     && payload.controller_principal_id == self.authority.principal_id
                     && payload.controller_authorization_ref
                         == prepared.controller_authorization_ref
                     && payload.requested_scope_digest == digest
                     && payload.principal_control_realm_id == commit.principal_control_realm_id
-                    && genesis.realm_id == commit.principal_control_realm_id
+                    && genesis.require_realm_id()? == commit.principal_control_realm_id
                     && genesis.actor_id.as_account_id()
                         == Some(&AccountId::new(
                             prepared.agent_id.clone(),
@@ -205,7 +205,8 @@ impl ProvisionCeremony {
                 .as_ref()
                 .ok_or_else(|| anyhow::anyhow!("Agent profile commit lost its signed original"))?;
             anyhow::ensure!(
-                commit.event_ref == event.event_id && commit.realm_id == event.realm_id,
+                commit.event_ref == event.event_id
+                    && event.stream_ref().as_ref().ok() == Some(&commit.stream_ref),
                 "Agent profile result does not cover its exact signed original"
             );
         }
@@ -276,5 +277,4 @@ impl ProvisionCeremony {
 #[cfg(test)]
 mod custody_tests {
     use super::*;
-
 }

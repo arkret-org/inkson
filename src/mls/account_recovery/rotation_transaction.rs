@@ -191,7 +191,7 @@ pub(crate) async fn execute_device_revoke_security_rotation(
     )?;
 
     // The authenticated backup projection names the observed PCR basis.
-    let source_realm_commit_id = basis.state()?.authority_commit_id.clone();
+    let source_stream_commit_id = basis.state()?.authority_commit_id.clone();
     let revoke = crate::operation::ak_ops::device_revoke(
         control_realm.as_str(),
         authority,
@@ -212,7 +212,7 @@ pub(crate) async fn execute_device_revoke_security_rotation(
                 .checked_add(1)
                 .ok_or_else(|| anyhow!("backup pointer version overflow"))?,
             std::slice::from_ref(&class.previous_series_id),
-            &source_realm_commit_id,
+            &source_stream_commit_id,
             trust_anchor,
         )?);
     }
@@ -654,7 +654,7 @@ pub(super) fn build_active_series_event(
     series_id: &str,
     pointer_version: u64,
     previous_series_ids: &[BackupSeriesId],
-    source_realm_commit_id: &arkret_sdk::RealmCommitId,
+    source_stream_commit_id: &arkret_sdk::StreamCommitId,
     trust_anchor: &ControllerBackupTrustAnchor,
 ) -> Result<crate::operation::LocalOperation> {
     let signer = crate::event_signer::active_signer()
@@ -676,7 +676,7 @@ pub(super) fn build_active_series_event(
         BackupSeriesId::new(series_id.to_owned())?,
         pointer_version,
         previous_series_ids.to_vec(),
-        source_realm_commit_id.clone(),
+        source_stream_commit_id.clone(),
         crate::clock::now_utc(),
         verification_method,
         trust_anchor.clone(),
@@ -838,7 +838,7 @@ mod rotation_resume_tests {
             "ak:realm:AT3p9polsnQ_WOix32QZimMdE2zPe62HptJu2PaO3V1h".to_owned(),
         )
         .unwrap();
-        let source_realm_commit_id = arkret_sdk::RealmCommitId::from_digest([7; 32]);
+        let source_stream_commit_id = arkret_sdk::StreamCommitId::from_digest([7; 32]);
         let trust_anchor = ControllerBackupTrustAnchor {
             authorize_event_id: arkret_sdk::EventId::new(
                 "ak:event:AcIMom-0qqAXx_hmDJfxxaUJb_oJ64S3ARW1-WKFDCoD".to_owned(),
@@ -855,7 +855,7 @@ mod rotation_resume_tests {
             "ak:backup_series:01964137-1000-7000-8000-0000000000a1",
             1,
             &[],
-            &source_realm_commit_id,
+            &source_stream_commit_id,
             &trust_anchor,
         )
         .unwrap();
@@ -869,8 +869,8 @@ mod rotation_resume_tests {
             Some(&account_id.station_id)
         );
         assert_eq!(
-            operation.payload()["source_commit_ref"]["realm_commit_id"],
-            source_realm_commit_id.as_str()
+            operation.payload()["source_commit_ref"]["stream_commit_id"],
+            source_stream_commit_id.as_str()
         );
         assert_eq!(
             operation.payload()["source_commit_ref"]["device_generation_ref"],
@@ -893,7 +893,7 @@ mod rotation_resume_tests {
             "ak:backup_series:01964137-1000-7000-8000-0000000000a1",
             1,
             &[],
-            &source_realm_commit_id,
+            &source_stream_commit_id,
             &trust_anchor,
         )
         .unwrap_err();

@@ -85,7 +85,7 @@ fn retain_accepted_encrypted_original(
     if carriers.is_empty() {
         return;
     }
-    let suite = event.realm_id.digest_suite_code().digest_suite();
+    let suite = event.event_id.digest_suite_code().digest_suite();
     if event
         .verify_event_id_matches_content_with_digest_suite(suite)
         .is_err()
@@ -97,8 +97,11 @@ fn retain_accepted_encrypted_original(
     let Ok(original) = serde_json::to_value(event) else {
         return;
     };
+    let Ok(scope_key) = event.scope_ref.effective_scope_key() else {
+        return;
+    };
     let Some(sender) = crate::identity::committed_sender::verified_chat_sender_domain_for_realm(
-        event.realm_id.as_str(),
+        scope_key,
         &original,
         Some(store),
         Some((account, account.principal_id.as_str(), device)),
@@ -121,7 +124,7 @@ fn retain_accepted_encrypted_original(
         let _ = crate::mls::runtime::decrypt_application_payload_for_scope_from_verified_sender(
             store,
             secure,
-            event.realm_id.as_str(),
+            scope_key,
             account,
             device,
             &payload,
@@ -245,7 +248,7 @@ fn find_metadata_original(
     let mut originals = std::collections::BTreeMap::new();
     for original in retained {
         let value = serde_json::to_value(&original).map_err(|_| MetadataUnavailable::Pending)?;
-        if original.realm_id.as_str() != realm {
+        if original.scope_ref.effective_scope_key().ok() != Some(realm) {
             continue;
         }
         let target = match original.kind {

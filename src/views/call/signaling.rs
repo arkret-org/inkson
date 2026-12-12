@@ -41,11 +41,12 @@ pub(super) async fn relay_local_signals(
                     sdp,
                 };
                 if let Some(media) = initial_invite.as_ref().map(|(media, _)| media.clone()) {
-                    arkret_sdk::CallSignalData::Invite(arkret_sdk::CallInviteSignalData {
-                        lifetime_ms: 60_000,
-                        offer,
-                        media,
-                    })
+                    arkret_sdk::CallSignalData::Offer(
+                        arkret_models_collaboration::call_signal::CallOfferSignalData {
+                            offer,
+                            media,
+                        },
+                    )
                 } else {
                     arkret_sdk::CallSignalData::Renegotiate(arkret_sdk::CallRenegotiateSignalData {
                         reason: if ice_restart {
@@ -108,7 +109,7 @@ pub(super) async fn relay_local_signals(
             device,
             sequence,
             signal,
-            initial_invite.as_ref().map(|(_, recipients)| *recipients),
+            None,
             state_store,
         )
         .await;
@@ -200,8 +201,20 @@ pub(super) fn apply_inbox_items(
     // spawned task after the synchronous transport mutations are applied, so
     // we never hold a transport borrow across an `.await`.
     let mut relay_after = false;
+    let mut answer_media = None;
     for item in items {
         match &item.signal {
+            arkret_sdk::CallSignalData::Offer(data) => {
+                if let Some(t) = transport.get() {
+                    match t.borrow_mut().accept_offer(&data.offer.sdp) {
+                        Ok(()) => {
+                            relay_after = true;
+                            answer_media = Some(data.media.clone());
+                        }
+                        Err(error) => last_error.revise(|value| *value = media_error_label(error)),
+                    };
+                }
+            }
             arkret_sdk::CallSignalData::Answer(data) => {
                 if let Some(t) = transport.get() {
                     match t.borrow_mut().accept_answer(&data.answer.sdp) {
@@ -326,9 +339,7 @@ pub(super) fn apply_inbox_items(
                             crate::mls_api_helpers::local_account_actor_id(&actor)
                                 .is_ok_and(|local| *target == local)
                         }) && data
-                            .target_device_id
-                            .as_ref()
-                            .is_some_and(|target| target.as_str() == device)
+                            .target_endpoint.as_ref().is_some_and(|target|matches!(target,arkret_wire::EndpointId::Device{device_id} if device_id.as_str()==device))
                     }
                     arkret_sdk::CallModerationAction::Ban => target.is_some_and(|target| {
                         crate::mls_api_helpers::local_account_actor_id(&actor)
@@ -379,7 +390,7 @@ pub(super) fn apply_inbox_items(
                 &device,
                 call_seq,
                 None,
-                None,
+                answer_media,
                 &relay_store,
             )
             .await
@@ -518,7 +529,7 @@ pub(super) async fn emit_signal(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn emit_targeted_signal(
+pub(super) async fn emit_targeted_signal(
     base: &str,
     api_token: &str,
     realm_id: &str,
@@ -540,17 +551,19 @@ async fn emit_targeted_signal(
     {
         return Err("call signal identity does not match the active account".to_owned());
     }
-    // Call signalling uses the key material of the addressed Realm.
-    let material = state_store
-        .read(|store| crate::signal::key_material_for_scope(store, realm_id))
-        .map_err(|error| error.to_string())?;
-    let scope_ref = arkret_sdk::ScopeRef::Realm {
-        realm_id: arkret_sdk::RealmId::new(realm_id.trim().to_owned())
-            .map_err(|error| format!("invalid call signal realm_id: {error}"))?,
+    let parent = arkret_sdk::ScopeRef::Realm {
+        realm_id: arkret_sdk::RealmId::new(realm_id.trim()).map_err(|e| e.to_string())?,
     };
+    let call_id = arkret_sdk::CallId::new(call_id).map_err(|e| e.to_string())?;
+    let scope_ref = match &signal {
+        arkret_sdk::CallSignalData::Invite(_) | arkret_sdk::CallSignalData::Reject(_) => parent,
+        _ => arkret_sdk::ScopeRef::call(parent, call_id.clone()).map_err(|e| e.to_string())?,
+    };
+    let material = state_store
+        .read(|store| crate::signal::key_material_for_effective_scope(store, &scope_ref))
+        .map_err(|error| error.to_string())?;
     let payload = crate::signal::SignalPayload::CallSignal {
-        call_id: arkret_sdk::CallId::new(call_id)
-            .map_err(|error| format!("invalid call_id: {error}"))?,
+        call_id,
         sequence,
         signal,
     };

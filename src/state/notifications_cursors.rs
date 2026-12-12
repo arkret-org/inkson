@@ -476,8 +476,10 @@ impl LocalStateStore {
         let allowed = match policy.disclosure {
             arkret_sdk::ReadReceiptDisclosure::Disabled => false,
             arkret_sdk::ReadReceiptDisclosure::Required => true,
-            arkret_sdk::ReadReceiptDisclosure::Optional => self
-                .read_receipt_should_send(Some(strand.as_str()), Some(scope.realm_id().as_str())),
+            arkret_sdk::ReadReceiptDisclosure::Optional => self.read_receipt_should_send(
+                Some(strand.as_str()),
+                scope.realm_id().map(|id| id.as_str()),
+            ),
         };
         anyhow::ensure!(allowed, "receipt sending is disabled for this scope");
         Ok(())

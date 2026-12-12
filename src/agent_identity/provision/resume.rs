@@ -211,7 +211,6 @@ async fn resume_ceremony_inner(
                 did: Did::new(record.inception.did.clone())?,
                 slug: record.slug.clone(),
                 requested_scope: record.requested_scope.clone(),
-                pairing_ttl_ms: None,
                 controller_station_id: record.authority.station_id.clone(),
             });
         let owned = record.clone();
@@ -297,7 +296,7 @@ async fn resume_ceremony_inner(
             &record.authority.principal_id,
             &prepared.controller_realm_id,
             &prepared.agent_id,
-            &genesis.realm_id,
+            &genesis.require_realm_id()?,
             &prepared.controller_authorization_ref,
             &record.slug,
             &digest,
@@ -336,12 +335,11 @@ async fn resume_ceremony_inner(
                 idempotency_key: record.idempotency_key.clone(),
                 agent_id: prepared.agent_id.clone(),
                 did: prepared.did.clone(),
-                principal_control_realm_id: genesis.realm_id.clone(),
+                principal_control_realm_id: genesis.require_realm_id()?,
                 slug: record.slug.clone(),
                 requested_scope: record.requested_scope.clone(),
                 allocation_handle: prepared.allocation_handle.clone(),
                 provision_event: provision,
-                pairing_ttl_ms: None,
             },
             genesis,
         });

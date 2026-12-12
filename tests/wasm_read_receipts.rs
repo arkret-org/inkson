@@ -55,7 +55,7 @@ fn signal() -> AdmittedSignal {
             .unwrap(),
         product_authority: None,
         call_invitation: None,
-        authority_commit_id: arkret_sdk::RealmCommitId::from_digest([41; 32]),
+        authority_commit_id: arkret_sdk::StreamCommitId::from_digest([41; 32]),
         parent_realm_authority_commit_id: None,
         payload: arkret_sdk::SignalPlaintext::ReadReceipt(
             arkret_sdk::ReadReceipt::new(
@@ -78,7 +78,7 @@ fn accepted_state(has_target: bool) -> ClientLocalState {
         value["verified_message_commits"] = serde_json::json!([{
             "accepted_ref": {
                 "event_id": EVENT,
-                "commit_id": arkret_sdk::RealmCommitId::from_digest([42; 32]),
+                "commit_id": arkret_sdk::StreamCommitId::from_digest([42; 32]),
                 "stream_ref": {"kind": "realm", "realm_id": REALM},
                 "stream_position": 1
             },
@@ -150,8 +150,7 @@ fn receipt_page(scope: &Scope, case: Case) -> inkson::presentation::View {
         state["verified_message_commits"][0]["scope_ref"] =
             serde_json::to_value(&case.scope).unwrap();
         state["verified_message_commits"][0]["accepted_ref"]["stream_ref"] = serde_json::to_value(
-            arkret_sdk::CommitStreamRef::from_scope(&case.scope, Some(REALM.parse().unwrap()))
-                .unwrap(),
+            arkret_sdk::StreamRef::from_scope(&case.scope, Some(REALM.parse().unwrap())).unwrap(),
         )
         .unwrap();
     }

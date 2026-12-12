@@ -51,7 +51,7 @@ fn admitted() -> crate::runtime::projection::AdmittedSignal {
             .unwrap(),
         product_authority: None,
         call_invitation: None,
-        authority_commit_id: arkret_sdk::RealmCommitId::from_digest([41; 32]),
+        authority_commit_id: arkret_sdk::StreamCommitId::from_digest([41; 32]),
 
         payload: arkret_sdk::SignalPlaintext::ReadReceipt(arkret_sdk::ReadReceipt::new(
             3, reader(), EVENT.parse().unwrap(),
@@ -66,8 +66,8 @@ fn target() -> crate::state::VerifiedMessageCommit {
         reply_to: None,
         accepted_ref: arkret_sdk::CommittedEventRef {
             event_id: EVENT.parse().unwrap(),
-            commit_id: arkret_sdk::RealmCommitId::from_digest([42; 32]),
-            stream_ref: arkret_sdk::CommitStreamRef::Realm {
+            commit_id: arkret_sdk::StreamCommitId::from_digest([42; 32]),
+            stream_ref: arkret_sdk::StreamRef::Realm {
                 realm_id: REALM.parse().unwrap(),
             },
             stream_position: 1,

@@ -23,7 +23,7 @@ fn holder_root_from_verified_bundle(
     genesis.object.validate()?;
     anyhow::ensure!(
         &bundle.realm_id == realm
-            && &bundle.genesis_event.realm_id == realm
+            && bundle.genesis_event.realm_id().as_ref() == Some(realm)
             && genesis.object.purpose == arkret_sdk::RealmPurpose::PrincipalControl
             && bundle.genesis_event.actor_id == arkret_sdk::ActorId::account(holder.clone()),
         "verified authority does not bind the holder principal-control root"

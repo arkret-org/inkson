@@ -496,7 +496,7 @@ fn demo_realm_genesis() -> Result<Value> {
         .author_with_digest_suite(arkret_sdk::DigestSuite::Sha256)?
         .into_event();
     Ok(json!({
-        "realm_id": event.realm_id,
+        "realm_id": event.require_realm_id()?,
         "accepted_events": [event],
     }))
 }

@@ -16,10 +16,7 @@ fn stale_secure_creator_cache_cannot_replace_the_accepted_private_checkpoint() {
         arkret_sdk::ScopeRef::Realm {
             realm_id: realm.clone(),
         },
-        arkret_sdk::ScopeRef::Sidecar {
-            realm_id: realm.clone(),
-            sidecar_id,
-        },
+        arkret_sdk::ScopeRef::Sidecar { sidecar_id },
     ] {
         let path = temp_state_path(&format!(
             "accepted-creator-cache-{}",
@@ -97,7 +94,7 @@ fn mls_snapshot_persists_and_round_trips_through_store() {
     }
     let reader = LocalStateStore::with_path(path);
     let restored = reader.mls_checkpoint_for(realm).expect("envelope persists");
-    assert_eq!(restored.realm_id, envelope.realm_id);
+    assert_eq!(restored.scope_key, envelope.scope_key);
     assert_eq!(restored.epoch, 5);
     assert_eq!(restored.ciphertext_hex, envelope.ciphertext_hex);
     assert_eq!(reader.mls_local_checkpoints().len(), 1);

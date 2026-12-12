@@ -359,7 +359,7 @@ async fn accepted_setup_reauthentication_restores_the_original_device_after_pend
     );
     store.switch_active_account(&account).unwrap();
     let unit = checkpoint.pcr_genesis_unit.clone().unwrap();
-    let realm_id = unit.create().realm_id.clone();
+    let realm_id = unit.create().require_realm_id().unwrap().clone();
     store
         .set_recovery_material_evidence(Some(crate::state::RecoveryMaterialEvidence {
             account_id: account.authority.clone(),
@@ -372,8 +372,8 @@ async fn accepted_setup_reauthentication_restores_the_original_device_after_pend
                     "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
                 )
                 .unwrap(),
-                commit_id: arkret_sdk::RealmCommitId::from_digest([1; 32]),
-                stream_ref: arkret_wire::CommitStreamRef::Realm {
+                commit_id: arkret_sdk::StreamCommitId::from_digest([1; 32]),
+                stream_ref: arkret_wire::StreamRef::Realm {
                     realm_id: realm_id.clone(),
                 },
                 stream_position: position,

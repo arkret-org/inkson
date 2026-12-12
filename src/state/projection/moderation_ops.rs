@@ -85,7 +85,7 @@ fn moderation_operation_from_event(event: &arkret_sdk::Event) -> Option<RawOpera
     let payload = local_event.record_value(&metadata)?;
     Some(RawOperationRecord {
         operation_id: event_id,
-        realm_id: Some(event.realm_id.as_str().to_owned()),
+        realm_id: Some(event.scope_ref.effective_scope_key().ok()?.to_owned()),
         received_at: event.created_at,
         payload,
     })

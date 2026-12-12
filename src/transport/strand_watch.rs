@@ -23,7 +23,7 @@ pub(crate) fn payload_from_current(
     };
     anyhow::ensure!(
         matches!(&head.stream_ref,
-        arkret_sdk::CommitStreamRef::Realm { realm_id } if realm_id == &request.realm_id),
+        arkret_sdk::StreamRef::Realm { realm_id } if realm_id == &request.realm_id),
         "self watch requires a current Realm-stream cut"
     );
     let publication = match current {
@@ -106,8 +106,8 @@ fn validate_own_observation(
         .find(|candidate| candidate.stream_ref == head.stream_ref)
         .ok_or_else(|| anyhow::anyhow!("watch current has no original Realm head"))?;
     anyhow::ensure!(
-        before.realm_id == *realm
-            && after.realm_id == *realm
+        before.realm_id.as_ref() == Some(realm)
+            && after.realm_id.as_ref() == Some(realm)
             && before.governance_generation == after.governance_generation
             && generation == after.governance_generation,
         "watch current observation crossed a Realm or governance generation"
@@ -164,14 +164,22 @@ async fn read_once(
     crate::event_submit::ensure_strand_watch_settled(client.session()?.account_id(), request)
         .await?;
     client.check_session()?;
-    let before = client.snapshot_head(&request.realm_id).await?;
-    garth::own_station_results::consume_bound_snapshot(&before, &request.realm_id)?;
+    let before = client
+        .snapshot_head(&arkret_sdk::StreamRef::Realm {
+            realm_id: request.realm_id.clone(),
+        })
+        .await?;
+    garth::own_station_results::consume_bound_snapshot(&before, before.request())?;
     client.check_session()?;
     let current = http.strand_watch_current(request).await?;
     client.check_session()?;
     payload_from_current(request, &current, None)?;
-    let after = client.snapshot_head(&request.realm_id).await?;
-    garth::own_station_results::consume_bound_snapshot(&after, &request.realm_id)?;
+    let after = client
+        .snapshot_head(&arkret_sdk::StreamRef::Realm {
+            realm_id: request.realm_id.clone(),
+        })
+        .await?;
+    garth::own_station_results::consume_bound_snapshot(&after, after.request())?;
     let before = before.value()?;
     let after = after.value()?;
     validate_own_observation(&current, before, after)?;
@@ -365,7 +373,7 @@ mod tests {
             purpose: arkret_wire::RealmSnapshotPurpose::FullRecovery,
             history_basis: None,
             snapshot_id: arkret_sdk::RealmSnapshotId::from_digest([3; 32]),
-            realm_id: bundle.realm_id.clone(),
+            realm_id: Some(bundle.realm_id.clone()),
             governance_generation: bundle.current_generation,
             visible_stream_heads: vec![bundle.realm_stream_head.clone()],
             current_state_entries: vec![],
@@ -392,7 +400,8 @@ mod tests {
         let error = validate_own_observation(&current, &original, &changed).unwrap_err();
         assert!(!error.is::<WatchCutChanging>());
         changed = original.clone();
-        changed.visible_stream_heads[0].commit_id = arkret_sdk::RealmCommitId::from_digest([4; 32]);
+        changed.visible_stream_heads[0].commit_id =
+            arkret_sdk::StreamCommitId::from_digest([4; 32]);
         assert!(
             validate_own_observation(&current, &original, &changed)
                 .unwrap_err()

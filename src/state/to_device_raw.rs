@@ -700,14 +700,6 @@ impl LocalStateStore {
     ) {
         self.ensure_cached_loaded();
         let operation_id = operation_id.into();
-        if raw_operation_kind(&payload) == Some(event_kind_str::REALM_DESTROY)
-            && let Some(realm_id) = realm_id.as_deref().filter(|id| !id.trim().is_empty())
-        {
-            self.cached.realm_destroy_receipts.insert(
-                realm_id.to_owned(),
-                RealmDestroyReceipt::destroyed(operation_id.clone()),
-            );
-        }
         self.cached.raw_operations.push(RawOperationRecord {
             operation_id,
             realm_id,
@@ -843,7 +835,7 @@ impl LocalStateStore {
     pub(crate) fn record_card_display_commit(
         &mut self,
         operation_id: &str,
-        commit: &arkret_wire::RealmCommit,
+        commit: &arkret_wire::StreamCommit,
     ) {
         self.ensure_cached_loaded();
         let Some(record) = self.cached.raw_operations.iter_mut().find(|record| {
@@ -933,7 +925,7 @@ impl LocalStateStore {
                 continue;
             };
             if event.kind != arkret_sdk::EventKind::MessageCreate
-                || event.realm_id.as_str() != realm_id
+                || event.realm_id().is_none_or(|id| id.as_str() != realm_id)
                 || record.payload.get("producer_proof").is_some()
                 || record.payload.get("write_state").and_then(Value::as_str) != Some("rejected")
                 || replacement_event_id == event.event_id.as_str()
@@ -1146,7 +1138,7 @@ fn merge_synced_raw_operation_payload(existing: &Value, mut incoming: Value) -> 
 /// Store the same compact watermark whether the queue or verified backfill wins.
 pub(super) fn set_kanban_display_commit(
     payload: &mut serde_json::Map<String, Value>,
-    commit: &arkret_wire::RealmCommit,
+    commit: &arkret_wire::StreamCommit,
 ) -> bool {
     let marker = serde_json::json!({
         "stream_ref": commit.stream_ref,
@@ -1234,7 +1226,7 @@ mod durable_inbox_tests {
                 .unwrap();
         let scope = garth::CursorScope::CommitStream {
             service_id: None,
-            stream_ref: garth::CommitStreamRef::Realm { realm_id },
+            stream_ref: garth::StreamRef::Realm { realm_id },
         };
         let event = garth::ClientEvent::Notification(NotificationDelta {
             id: arkret_sdk::NotificationIdentity::Projection(

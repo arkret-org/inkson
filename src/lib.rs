@@ -135,6 +135,7 @@ pub async fn run_browser_account_record_corruption_contract() -> anyhow::Result<
 /// through here rather than reimplementing them.
 #[cfg(target_arch = "wasm32")]
 pub use outbound_store::test_api as outbound_store_test_api;
+mod call_media_lease;
 pub mod realm_state_snapshot;
 pub(crate) mod scheduled_send;
 pub mod sidecar;

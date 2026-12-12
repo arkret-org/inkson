@@ -36,7 +36,7 @@ mod tests {
         let mut grant: HistoryGrant =
             serde_json::from_value(fixture["hpke_grant"]["grant"].clone()).unwrap();
         grant.recipient.actor_id = ActorId::account(subjects::alice_account_id());
-        grant.recipient.endpoint = arkret_sdk::MlsWelcomeRecipientEndpoint::Device {
+        grant.recipient.endpoint = arkret_sdk::EndpointId::Device {
             device_id: subjects::alice_device_id(),
         };
         let hpke = arkret_crypto::hpke::generate_x25519_keypair().unwrap();
@@ -51,7 +51,12 @@ mod tests {
             expires_at: at + chrono::Duration::seconds(600),
         };
         let scope = ScopeRef::Realm {
-            realm_id: request.history_cut.stream_ref.realm_id().clone(),
+            realm_id: request
+                .history_cut
+                .stream_ref
+                .require_realm_id()
+                .unwrap()
+                .clone(),
         };
         let signer =
             keys::seeded_signer(subjects::alice_did(), subjects::alice_verification_method());

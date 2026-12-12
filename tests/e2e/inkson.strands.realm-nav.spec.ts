@@ -343,7 +343,7 @@ test("owned agent opens an independent two-principal Direct Conversation Realm",
       await route.fallback();
     },
   );
-  await page.route("**/_arkret/self/agent-sidecars/ensure", async (route) => {
+  await page.route("**/_arkret/self/sidecars/ensure", async (route) => {
     sidecarEnsureCount += 1;
     await route.fallback();
   });
@@ -402,7 +402,7 @@ for (const kind of ["Board", "Chat"] as const) {
       && submittedEvent(request.postDataJSON())?.kind === (board ? "ak.space.create" : "ak.strand.create"));
     await dialog.locator(board ? ".create-board-space-button" : ".create-channel-button").click();
     const event = submittedEvent((await submitted).postDataJSON());
-    expect(event.realm_id).toBe(realm);
+    expect(event.scope_ref.realm_id).toBe(realm);
     if (board) {
       expect(event.payload.object.kind).toBe("board");
     } else {

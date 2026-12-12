@@ -34,7 +34,7 @@ fn could_be_unbound_original(row: &RawOperationRecord, item: &garth::SendQueueIt
         && row
             .realm_id
             .as_deref()
-            .is_none_or(|realm| realm == event.realm_id.as_str())
+            .is_none_or(|realm| event.realm_id().is_some_and(|id| id.as_str() == realm))
         && kind.is_none_or(|kind| !kind.starts_with("ak.") || kind == event.kind.as_str())
 }
 

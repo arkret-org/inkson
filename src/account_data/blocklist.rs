@@ -286,6 +286,11 @@ pub(crate) fn hides_typing(
         .map(ToString::to_string)
         .collect::<Vec<_>>();
     let direct = signal.product_authority.as_ref().is_some_and(|material| {
+        let arkret_models_collaboration::SignalProductAuthority::Realm(material) =
+            material.as_ref()
+        else {
+            return false;
+        };
         material
             .profile_actions
             .iter()

@@ -69,7 +69,7 @@ pub fn build_realm_bootstrap_steps_for_station(
             .ok_or_else(|| anyhow::anyhow!("Realm bootstrap follow-ups need the create Event"))?;
         build_realm_bootstrap_facet_intents(
             &facets,
-            create.realm_id.as_str(),
+            create.require_realm_id()?.as_str(),
             create.digest_suite(),
         )
     });
@@ -77,8 +77,11 @@ pub fn build_realm_bootstrap_steps_for_station(
         let create = authored
             .first()
             .ok_or_else(|| anyhow::anyhow!("creator membership needs the create Event"))?;
-        build_realm_bootstrap_membership_intent(&membership_facets, create.realm_id.as_str())
-            .map(|intent| vec![intent])
+        build_realm_bootstrap_membership_intent(
+            &membership_facets,
+            create.require_realm_id()?.as_str(),
+        )
+        .map(|intent| vec![intent])
     });
     Ok(vec![create_step, facets_step, membership_step])
 }
@@ -533,7 +536,7 @@ pub fn build_direct_conversation_founding_steps(
         Box::new(move |authored| {
             let create = &authored[0];
             let mut membership = arkret_sdk::direct_conversation_peer_membership_bootstrap(
-                create.realm_id.clone(),
+                create.require_realm_id()?,
                 &founder_actor,
                 [founder_actor.clone(), peer_actor.clone()],
             )?;
@@ -550,7 +553,7 @@ pub fn build_direct_conversation_founding_steps(
             let member_cell_subject = peer_actor_key.to_owned();
             Ok(vec![
                 TypedOperationBuilder::new_for_station::<arkret_sdk::event_spec::MemberState>(
-                    create.realm_id.to_string(),
+                    create.require_realm_id()?.to_string(),
                     founder.principal_id.as_str(),
                     founder.station_id.clone(),
                     membership,
@@ -569,13 +572,13 @@ pub fn build_direct_conversation_founding_steps(
         Box::new(move |authored| {
             let create = &authored[0];
             let strand_payload = arkret_sdk::direct_conversation_main_strand_create_payload(
-                create.realm_id.clone(),
+                create.require_realm_id()?,
                 arkret_sdk::ActorId::account(founder_actor.clone()),
                 created_at,
             );
             Ok(vec![
                 TypedOperationBuilder::new_for_station::<arkret_sdk::event_spec::StrandCreate>(
-                    create.realm_id.to_string(),
+                    create.require_realm_id()?.to_string(),
                     founder.principal_id.as_str(),
                     founder.station_id.clone(),
                     strand_payload,
@@ -593,7 +596,7 @@ pub fn build_direct_conversation_founding_steps(
         Box::new(move |authored| {
             let create = &authored[0];
             let founder_membership = arkret_sdk::direct_conversation_member_join_payload(
-                create.realm_id.clone(),
+                create.require_realm_id()?,
                 founder_actor.clone(),
             );
             let founder_actor_id = arkret_sdk::ActorId::account(founder_actor.clone());
@@ -601,7 +604,7 @@ pub fn build_direct_conversation_founding_steps(
             let founder_member_cell_subject = founder_actor_key.to_owned();
             Ok(vec![
                 TypedOperationBuilder::new_for_station::<arkret_sdk::event_spec::MemberState>(
-                    create.realm_id.to_string(),
+                    create.require_realm_id()?.to_string(),
                     founder.principal_id.as_str(),
                     founder.station_id.clone(),
                     founder_membership,
@@ -772,7 +775,7 @@ pub fn build_space_lifecycle_event(
 /// Build a complete replacement for the Realm profile.
 ///
 /// `ak.realm.profile` is a closed, typed whole-value payload. The governing
-/// Station orders accepted replacements through `RealmCommit`; producers do
+/// Station orders accepted replacements through `StreamCommit`; producers do
 /// not attach a local causal head or a generic precondition to the Event.
 pub fn build_realm_profile_replacement_event(
     realm_id: &str,
@@ -851,26 +854,6 @@ pub fn build_realm_archive_event(
         .created_at(created_at)
         .build_sdk_event("inkson")
     }
-}
-
-/// Build a `ak.realm.destroy` terminal lifecycle event.
-pub fn build_realm_destroy_event(
-    realm_id: &str,
-    actor_id: &str,
-    reason: &str,
-) -> anyhow::Result<crate::operation::LocalOperation> {
-    let reason = reason.trim();
-    if reason.is_empty() {
-        return Err(anyhow::anyhow!("reason is required for ak.realm.destroy"));
-    }
-    let created_at = event_timestamp();
-    // Strong type: realm_destroy_payload (reason required; verification_stub
-    // _required omitted so the reducer applies its default; additionalProperties
-    // :false).
-    let payload = arkret_sdk::RealmDestroyPayload::new(reason);
-    TypedOperationBuilder::new::<arkret_sdk::event_spec::RealmDestroy>(realm_id, actor_id, payload)
-        .created_at(created_at)
-        .build_sdk_event("inkson")
 }
 
 fn realm_authority_builder_context(
@@ -1404,7 +1387,7 @@ mod genesis_authority_tests {
 
         // A producer Event carries no guard against prior state: no
         // precondition, no predecessor, no position. The authority decides
-        // placement when it signs the RealmCommit, so the whole class of
+        // placement when it signs the StreamCommit, so the whole class of
         // removed coordinates is checked against the SDK's own forbidden-field
         // registry rather than a list copied into this crate.
         // `AuthoredEvent` serializes as a `{digest_suite, event}` record, so
@@ -1478,7 +1461,7 @@ mod genesis_authority_tests {
         // exists once that Event is finalized.
         let authored = crate::operation::author_for_test(&event);
         assert_eq!(
-            authored.realm_id,
+            authored.require_realm_id().unwrap(),
             arkret_sdk::derive_genesis_realm_id(authored.event_id())
         );
         assert!(event.intent().semantic_refs().is_empty());
@@ -1563,7 +1546,7 @@ mod genesis_authority_tests {
                     "ak:grant:Abgeuy84qDvMqHgAWAilTc0qrZ-TjiR81uM8oQbSyu9o",
                 )
                 .unwrap(),
-                expected_commit_id: arkret_sdk::RealmCommitId::from_digest([41; 32]),
+                expected_commit_id: arkret_sdk::StreamCommitId::from_digest([41; 32]),
                 reason: None,
             },
         )
@@ -1576,7 +1559,7 @@ mod genesis_authority_tests {
         assert!(relinquish.payload().contains_key("grant_id"));
         assert_eq!(
             relinquish.payload()["expected_commit_id"],
-            serde_json::to_value(arkret_sdk::RealmCommitId::from_digest([41; 32])).unwrap()
+            serde_json::to_value(arkret_sdk::StreamCommitId::from_digest([41; 32])).unwrap()
         );
     }
 

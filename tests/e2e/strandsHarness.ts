@@ -738,11 +738,7 @@ export function registerStrandsBeforeEach(apiOptions: Parameters<typeof mockArkr
       directoryPrimaryHandle: testInfo.title === "account page keeps the viewer fallback handle"
         ? null
         : undefined,
-      personalAgentPairingExpiresAt: testInfo.title.startsWith(
-        "expired Agent pairing",
-      )
-        ? "2000-01-01T00:00:00.000Z"
-        : undefined,
+      includeUnkeyedAgent: testInfo.title.startsWith("unkeyed Agent"),
       includePrincipalControlRealm: testInfo.title.startsWith(
         "PCR stays out of product navigation",
       ),

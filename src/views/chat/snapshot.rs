@@ -236,10 +236,7 @@ pub(super) fn snapshot(
         if let Err(error) = &sidecar_exchange_current {
             Some(format!("Sidecar exchange is unavailable: {error}"))
         } else if !session.membership_ready() {
-            Some(format!(
-                "Private access is still reconciling for {} principal(s). Sending is disabled until the native Sidecar MLS snapshot is available on this device.",
-                session.pending_reconciliation_count()
-            ))
+            Some("Sending is disabled until this device has current private access.".to_owned())
         } else {
             None
         }
@@ -368,7 +365,7 @@ pub(super) fn snapshot(
                 .ok()
                 .and_then(|realm_id| {
                     store
-                        .verified_commit_stream_cursor(&arkret_sdk::CommitStreamRef::Realm {
+                        .verified_commit_stream_cursor(&arkret_sdk::StreamRef::Realm {
                             realm_id,
                         })
                         .ok()

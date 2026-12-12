@@ -224,7 +224,7 @@ pub(super) fn timeline_projection_basis(
 /// behind future ordinary messages.
 pub(super) fn interleave_private_timeline_rows(
     rows: Vec<ChatMessage>,
-    projections: &std::collections::BTreeMap<String, &arkret_sdk::AgentSidecarExchangeProjection>,
+    projections: &std::collections::BTreeMap<String, &arkret_sdk::SidecarExchangeProjection>,
 ) -> Vec<ChatMessage> {
     use std::collections::{BTreeMap, BTreeSet, VecDeque};
     let mut ordinary = VecDeque::new();
@@ -314,7 +314,7 @@ async fn search_and_timeline_use_the_same_signed_plaintext_grant_inventory() {
     for handling in ["redact", "hash", "omit"] {
         let (_directory, mut store, account, original) = authorized_store().await;
         install_search_field_rule(&mut store, handling).await;
-        let realm = &original.event.realm_id;
+        let realm = &original.event.require_realm_id().unwrap();
         let index = crate::state::CurrentIndex::open(
             &account.authority,
             store.current_generation(),

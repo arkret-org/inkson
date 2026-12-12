@@ -177,7 +177,7 @@ async fn join_original(
     let revision = snapshot
         .active_realm_member_revision(member)
         .ok_or_else(|| anyhow::anyhow!("No verified current joined membership"))?;
-    let stream = arkret_sdk::CommitStreamRef::Realm {
+    let stream = arkret_sdk::StreamRef::Realm {
         realm_id: realm.clone(),
     };
     let page = submitter
@@ -198,7 +198,7 @@ async fn join_original(
         .reducer_input()
         .ok_or_else(|| anyhow::anyhow!("Membership original is withheld"))?;
     anyhow::ensure!(
-        event.realm_id == *realm,
+        event.realm_id().as_ref() == Some(realm),
         "Membership original belongs to another Realm"
     );
     Ok(event.clone())
@@ -247,9 +247,9 @@ async fn join_basis(
         ..
     } = genesis_rows[0];
     anyhow::ensure!(
-        snapshot.realm_id == *realm
+        snapshot.realm_id.as_ref() == Some(realm)
             && *source_stream_ref
-                == arkret_sdk::CommitStreamRef::Realm {
+                == arkret_sdk::StreamRef::Realm {
                     realm_id: realm.clone()
                 }
             && revision.stream_position == 0,
@@ -333,7 +333,9 @@ async fn exact_grant(
     // Public nonce-bound authority acquisition cannot impose a member read gate.
     let before = current_authority(http, realm).await?;
     let request = ExactCurrentStateReadRequestBody {
-        realm_id: realm.clone(),
+        stream_ref: arkret_sdk::StreamRef::Realm {
+            realm_id: realm.clone(),
+        },
         selector: ExactCurrentStateSelector::CapabilityGrant(CapabilityGrantExactCurrentSelector {
             kind: CapabilityGrantExactCurrentSelectorKind::CapabilityGrant,
             grant_id: grant.clone(),
@@ -417,7 +419,7 @@ async fn retain_accepted_grant_locator(
         // projection. The locator is revalidated by exact-current on use.
         state.upsert_raw_operation(
             original.event_id.to_string(),
-            Some(original.realm_id.to_string()),
+            Some(original.require_realm_id()?.to_string()),
             serde_json::to_value(original)?,
         );
         state.begin_durable_flush()
@@ -444,7 +446,7 @@ fn retained_owned_grant_ids(
             continue;
         };
         if event.kind != arkret_sdk::EventKind::CapabilityGrant
-            || event.realm_id != *realm
+            || event.realm_id().as_ref() != Some(realm)
             || event.actor_id.as_account_id() != Some(controller)
         {
             continue;
@@ -544,8 +546,12 @@ async fn load(
 ) -> anyhow::Result<AuthorityView> {
     session_matches(&context, controller)?;
     let client = crate::transport::own_station_results::client_for_http(http).await?;
-    let before = client.snapshot_head(realm).await?;
-    garth::own_station_results::consume_bound_snapshot(&before, realm)?;
+    let before = client
+        .snapshot_head(&arkret_sdk::StreamRef::Realm {
+            realm_id: realm.clone(),
+        })
+        .await?;
+    garth::own_station_results::consume_bound_snapshot(&before, before.request())?;
     let basis = join_basis(
         context.clone(),
         http,
@@ -669,8 +675,12 @@ async fn load(
     } else {
         Vec::new()
     };
-    let after = client.snapshot_head(realm).await?;
-    garth::own_station_results::consume_bound_snapshot(&after, realm)?;
+    let after = client
+        .snapshot_head(&arkret_sdk::StreamRef::Realm {
+            realm_id: realm.clone(),
+        })
+        .await?;
+    garth::own_station_results::consume_bound_snapshot(&after, after.request())?;
     anyhow::ensure!(
         before.session() == after.session()
             && before.value()?.governance_generation == after.value()?.governance_generation

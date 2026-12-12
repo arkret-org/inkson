@@ -872,11 +872,11 @@ fn strand_current_retains_the_independently_folded_rsvp_cells() {
         selector: arkret_wire::CurrentSelector::Strand {
             strand_id: id.parse().unwrap(),
         },
-        source_stream_ref: arkret_wire::CommitStreamRef::Realm {
+        source_stream_ref: arkret_wire::StreamRef::Realm {
             realm_id: TEST_REALM_ID.parse().unwrap(),
         },
         revision: arkret_wire::CurrentRevision {
-            commit_id: arkret_wire::RealmCommitId::from_digest([2; 32]),
+            commit_id: arkret_wire::StreamCommitId::from_digest([2; 32]),
             stream_position: 2,
         },
         value: json!({

@@ -13,7 +13,7 @@ use garth::AuthorityTransport;
 struct LostResponse {
     account: AccountId,
     scope: ScopeRef,
-    accepted: Mutex<Option<(SelfAuthoritySubmitRequestBody, RealmCommit)>>,
+    accepted: Mutex<Option<(SelfAuthoritySubmitRequestBody, StreamCommit)>>,
     ready: tokio::sync::Notify,
 }
 
@@ -42,7 +42,7 @@ impl MessageResponseLoss {
         Ok(Self(state))
     }
 
-    pub async fn accepted(&self) -> anyhow::Result<(SelfAuthoritySubmitRequestBody, RealmCommit)> {
+    pub async fn accepted(&self) -> anyhow::Result<(SelfAuthoritySubmitRequestBody, StreamCommit)> {
         self.0.ready.notified().await;
         self.0
             .accepted

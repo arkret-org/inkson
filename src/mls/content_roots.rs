@@ -53,7 +53,7 @@ async fn prepare_material_at_current(
         "content actual signer differs from the active Account"
     );
     let secure = crate::secure_key_store::default_secure_key_store("inkson");
-    let endpoint = arkret_sdk::MlsWelcomeRecipientEndpoint::Device {
+    let endpoint = arkret_sdk::EndpointId::Device {
         device_id: active.device_id.clone(),
     };
     let vault =
@@ -323,7 +323,7 @@ pub(crate) async fn retain_received_epoch_root(
     context: &arkret_models_crypto::ContentRootContext,
 ) -> anyhow::Result<()> {
     let actor = arkret_sdk::ActorId::account(account.clone());
-    let endpoint = arkret_sdk::MlsWelcomeRecipientEndpoint::Device {
+    let endpoint = arkret_sdk::EndpointId::Device {
         device_id: device.clone(),
     };
     let producer = group.local_content_endpoint()?;
@@ -388,7 +388,7 @@ pub(crate) fn material_from_accepted_original(
         return Some(material);
     }
     let actor = arkret_sdk::ActorId::account(account.clone());
-    let endpoint = arkret_sdk::MlsWelcomeRecipientEndpoint::Device {
+    let endpoint = arkret_sdk::EndpointId::Device {
         device_id: device.clone(),
     };
     let vault = garth::mls::content_roots::ContentRootVault::new(secure, &actor, &endpoint);
@@ -440,7 +440,7 @@ pub(crate) fn material_from_accepted_original(
         return None;
     }
     let producer = group.original_content_endpoint(event).ok()?;
-    let suite = event.realm_id.digest_suite_code().digest_suite();
+    let suite = event.event_id.digest_suite_code().digest_suite();
     event
         .verify_event_id_matches_content_with_digest_suite(suite)
         .ok()?;
@@ -491,46 +491,91 @@ pub(crate) async fn resolve_public_root_context(
     cipher_suite: &str,
 ) -> anyhow::Result<arkret_models_crypto::ContentRootContext> {
     let http = source.http_client()?;
-    let principal_request = arkret_sdk::CurrentPrincipalRequestBody {
-        request_id: arkret_sdk::RequestId::new_v7_at(crate::clock::now_unix_ms()),
-        account_id: source.session()?.account_id().clone(),
-    };
-    let principal = source.current_principal(&principal_request).await?;
-    let (strategy, strategy_ref) = if principal.value()?.principal_control_realm_id
-        == *scope.realm_id()
-    {
-        let pcr = garth::own_station_results::read_own_station_human_pcr_genesis(source, principal)
-            .await?;
-        let original = pcr.genesis()?;
-        (
-            original
-                .event
-                .as_realm_create()?
-                .object
-                .initial_encryption_backup_strategy,
-            original.event.event_id.clone(),
-        )
-    } else {
-        // A joined member replica need not hold the prejoin original.
-        // The registered authority bundle carries that exact public
-        // original independently of the business-history read floor.
-        let request = arkret_sdk::RealmAuthorityBundleRequestBody {
-            realm_id: scope.realm_id().clone(),
-            nonce: arkret_sdk::Base64UrlString::new(crate::random::base64url_token(
-                32,
-                "content strategy nonce unavailable",
-            )?)
-            .map_err(anyhow::Error::msg)?,
+    let (strategy, strategy_ref) = if let arkret_sdk::ScopeRef::Sidecar { sidecar_id } = scope {
+        let stream = arkret_sdk::StreamRef::Sidecar {
+            sidecar_id: sidecar_id.clone(),
         };
-        let bundle = garth::AuthorityClient::new(http.clone())
-            .resolve_authority(&request)
-            .await?;
-        source.check_session()?;
-        let keys =
-            garth::fetch_historical_station_key_directory(&http, &bundle, None, None).await?;
-        let freshness =
-            arkret_identity::RealmAuthorityFreshness::new(crate::clock::now_utc(), request.nonce);
-        content_strategy_from_authority(scope.realm_id(), &bundle, &freshness, &keys)?
+        let snapshot = source.snapshot_head(&stream).await?;
+        garth::own_station_results::consume_bound_snapshot(&snapshot, &stream)?;
+        let (create, _) = snapshot.value()?.sidecar_history_definition()?;
+        let original =
+            garth::own_station_results::read_sidecar_history_create(source, &snapshot, &create)
+                .await?;
+        let payload: arkret_models_collaboration::events_payloads::SidecarCreatePayload =
+            serde_json::from_value(serde_json::to_value(&original.full()?.event.payload)?)?;
+        payload.validate()?;
+        match payload.encryption_mode {
+            arkret_models_collaboration::sidecar::SidecarEncryptionMode::MlsRequired => (
+                payload
+                    .encryption_backup_strategy
+                    .ok_or_else(|| anyhow::anyhow!("private creation has no backup strategy"))?,
+                create.event_id,
+            ),
+            arkret_models_collaboration::sidecar::SidecarEncryptionMode::PlaintextAllowed => {
+                let activation =
+                    garth::own_station_results::read_window_dependency_by_event_id(source, genesis)
+                        .await?;
+                let row = activation.full()?;
+                anyhow::ensure!(
+                    row.commit.stream_ref == stream
+                        && row.event.kind == arkret_sdk::EventKind::MlsGenesis
+                        && &row.event.scope_ref == scope,
+                    "wrong private activation"
+                );
+                let payload: arkret_sdk::MlsGenesisPayload =
+                    serde_json::from_value(serde_json::to_value(&row.event.payload)?)?;
+                (
+                    payload.encryption_backup_strategy.ok_or_else(|| {
+                        anyhow::anyhow!("private activation has no backup strategy")
+                    })?,
+                    genesis.clone(),
+                )
+            }
+        }
+    } else {
+        let realm = scope.require_realm_id()?;
+        let principal_request = arkret_sdk::CurrentPrincipalRequestBody {
+            request_id: arkret_sdk::RequestId::new_v7_at(crate::clock::now_unix_ms()),
+            account_id: source.session()?.account_id().clone(),
+        };
+        let principal = source.current_principal(&principal_request).await?;
+        if principal.value()?.principal_control_realm_id == *realm {
+            let pcr =
+                garth::own_station_results::read_own_station_human_pcr_genesis(source, principal)
+                    .await?;
+            let original = pcr.genesis()?;
+            (
+                original
+                    .event
+                    .as_realm_create()?
+                    .object
+                    .initial_encryption_backup_strategy,
+                original.event.event_id.clone(),
+            )
+        } else {
+            // A joined member replica need not hold the prejoin original.
+            // The registered authority bundle carries that exact public
+            // original independently of the business-history read floor.
+            let request = arkret_sdk::RealmAuthorityBundleRequestBody {
+                realm_id: realm.clone(),
+                nonce: arkret_sdk::Base64UrlString::new(crate::random::base64url_token(
+                    32,
+                    "content strategy nonce unavailable",
+                )?)
+                .map_err(anyhow::Error::msg)?,
+            };
+            let bundle = garth::AuthorityClient::new(http.clone())
+                .resolve_authority(&request)
+                .await?;
+            source.check_session()?;
+            let keys =
+                garth::fetch_historical_station_key_directory(&http, &bundle, None, None).await?;
+            let freshness = arkret_identity::RealmAuthorityFreshness::new(
+                crate::clock::now_utc(),
+                request.nonce,
+            );
+            content_strategy_from_authority(realm, &bundle, &freshness, &keys)?
+        }
     };
     let context = arkret_models_crypto::ContentRootContext {
         effective_scope: scope.clone(),
@@ -820,7 +865,7 @@ mod tests {
             .unwrap();
         drop(group);
         let actor = arkret_sdk::ActorId::account(account);
-        let endpoint = arkret_sdk::MlsWelcomeRecipientEndpoint::Device { device_id: device };
+        let endpoint = arkret_sdk::EndpointId::Device { device_id: device };
         let reopened = ContentRootVault::new(&secure, &actor, &endpoint);
         let root = reopened.root(&reference).await.unwrap().unwrap();
         assert_eq!(root.root_context, context);
@@ -838,10 +883,10 @@ mod tests {
             crate::mls::runtime::decrypt_application_payload_for_scope_from_verified_sender(
                 &state,
                 &secure,
-                context.effective_scope.realm_id().as_str(),
+                context.effective_scope.effective_scope_key().unwrap(),
                 actor.as_account_id().unwrap(),
                 match &endpoint {
-                    arkret_sdk::MlsWelcomeRecipientEndpoint::Device { device_id } => device_id,
+                    arkret_sdk::EndpointId::Device { device_id } => device_id,
                     _ => unreachable!(),
                 },
                 &payload,
@@ -857,7 +902,7 @@ mod tests {
                 .mls_checkpoint_for_scope(&context.effective_scope)
                 .is_none()
         );
-        let wrong_endpoint = arkret_sdk::MlsWelcomeRecipientEndpoint::Device {
+        let wrong_endpoint = arkret_sdk::EndpointId::Device {
             device_id: arkret_sdk::DeviceId::new("ak:device:01904100-0000-7000-8000-0000000000b1")
                 .unwrap(),
         };
@@ -896,7 +941,7 @@ mod tests {
                 .is_err()
         );
         let actor = arkret_sdk::ActorId::account(account);
-        let endpoint = arkret_sdk::MlsWelcomeRecipientEndpoint::Device { device_id: device };
+        let endpoint = arkret_sdk::EndpointId::Device { device_id: device };
         assert!(
             ContentRootVault::new(&secure, &actor, &endpoint)
                 .root(&material.content_context.root_ref)

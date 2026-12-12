@@ -23,11 +23,11 @@ fn current_strand(realm: &str, title: &str, alternate_revision: bool) -> arkret_
     let revision_seed = if alternate_revision { 2 } else { 1 };
     arkret_wire::CurrentState::Value {
         selector: arkret_wire::CurrentSelector::Strand { strand_id },
-        source_stream_ref: arkret_wire::CommitStreamRef::Realm {
+        source_stream_ref: arkret_wire::StreamRef::Realm {
             realm_id: arkret_sdk::RealmId::new(realm).unwrap(),
         },
         revision: arkret_wire::CurrentRevision {
-            commit_id: arkret_sdk::RealmCommitId::from_digest([revision_seed; 32]),
+            commit_id: arkret_sdk::StreamCommitId::from_digest([revision_seed; 32]),
             stream_position: 7,
         },
         value: serde_json::to_value(strand).unwrap(),

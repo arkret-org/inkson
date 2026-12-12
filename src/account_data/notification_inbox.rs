@@ -149,7 +149,8 @@ mod tests {
 
     use super::*;
 
-    const NOTIFICATION_ID: &str = "ak:notification:01904100-0000-7000-8000-848727f328fe";
+    const NOTIFICATION_ID: &str =
+        "ak:notification_projection:ARb9hm0FB-v02RhQsGoivvsiaqDpxXbN1LK_Z7FZ1Kya";
     const DEVICE_A: &str = "ak:device:01904100-0000-7000-8000-000000000001";
     const DEVICE_B: &str = "ak:device:01904100-0000-7000-8000-000000000002";
 
@@ -241,7 +242,7 @@ mod tests {
         )
         .unwrap();
         let foreign = notification_inbox_value(
-            "ak:notification:01904100-0000-7000-8000-848727f328ff",
+            "ak:notification_projection:AdaNq4qN-xTAcv8kCT3P9mL5AsSzg0PFlSELggvhw2Pw",
             NotificationInboxState::Dismissed,
             "01970e589d21-0001-a13f9c2e",
             DEVICE_A,

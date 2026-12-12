@@ -29,7 +29,7 @@ pub(crate) enum ChatProofVerdict {
 /// `producer_proof` without resolving any signing key.
 ///
 /// The row is a committed Event read from this account's own Station, whose
-/// stream verification already bound it to the governance `RealmCommit`. The
+/// stream verification already bound it to the governance `StreamCommit`. The
 /// governance Station judged the producer device authorization when it
 /// admitted the Event, so the client only checks that the proof is
 /// self-consistent (`server-trusted-results.md` §2, `federation.md` §3): the
@@ -80,7 +80,7 @@ fn committed_account_device_producer(
     envelope: &Value,
 ) -> Result<Option<arkret_wire::AccountDeviceProducer>, ()> {
     let event = serde_json::from_value::<arkret_sdk::Event>(envelope.clone()).map_err(|_| ())?;
-    let digest_suite = event.realm_id.digest_suite_code().digest_suite();
+    let digest_suite = event.event_id.digest_suite_code().digest_suite();
     event
         .verify_producer_proof_self_consistency(digest_suite)
         .map_err(|error| {
@@ -140,7 +140,7 @@ pub(crate) fn verify_chat_envelope_proof_for_realm(
                 })
                 .filter(|scope| {
                     scope
-                        .realm_id_opt()
+                        .realm_id()
                         .is_some_and(|realm| realm.as_str() == realm_id)
                 })
             else {
@@ -247,7 +247,7 @@ fn encrypted_content_coordinates(
         })
         .and_then(|value| serde_json::from_value::<arkret_sdk::ScopeRef>(value.clone()).ok())?;
     if effective_scope
-        .realm_id_opt()
+        .realm_id()
         .is_none_or(|realm| realm.as_str() != realm_id)
     {
         return None;

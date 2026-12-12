@@ -10,10 +10,12 @@ pub async fn claim(
     http: arkret_sdk::http_client::Client,
     device: &crate::secure_key_store::ActiveDeviceSeedScope,
     original: &arkret_wire::Event,
-    join: &arkret_wire::RealmCommit,
+    join: &arkret_wire::StreamCommit,
 ) -> anyhow::Result<arkret_sdk::KeyPackagesClaimResponseBody> {
     use anyhow::Context as _;
-    anyhow::ensure!(join.event_ref == original.event_id && join.realm_id == original.realm_id);
+    anyhow::ensure!(
+        join.event_ref == original.event_id && join.stream_ref == original.stream_ref()?
+    );
     let claim = crate::mls::private_admission::load_join(device, original)?
         .context("committer lacks its issued receipt")?;
     let target = claim.target();
@@ -21,7 +23,7 @@ pub async fn claim(
         .actor_id
         .as_account_id()
         .context("expected the target account")?;
-    let arkret_wire::MlsWelcomeRecipientEndpoint::Device { device_id } = &target.endpoint else {
+    let arkret_wire::EndpointId::Device { device_id } = &target.endpoint else {
         anyhow::bail!("expected a target device")
     };
     crate::transport::EndpointClients::from_http(http)

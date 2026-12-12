@@ -345,7 +345,7 @@ pub fn verified_binding_anchors(
         value
             .validate_for_request(&binding.request().0, service)
             .map_err(|_| RtcClientError::TokenIssuerUnauthorised)?;
-        if value.realm_id.as_str() != realm.as_str() || !value.is_reusable_at(chrono::Utc::now()) {
+        if value.scope_ref.realm_id() != Some(realm) || !value.is_reusable_at(chrono::Utc::now()) {
             return Err(RtcClientError::TokenIssuerUnauthorised);
         }
         routes.push((service.clone(), value.route.did.clone()));
@@ -465,13 +465,17 @@ impl AuthorizedMediaJoin<'_> {
         participant_id: &str,
         roster_device_id: &DeviceId,
     ) -> Result<zeroize::Zeroizing<Vec<u8>>, RtcClientError> {
-        let frame_context = FrameKeyContext {
-            realm_id: self.ids.realm_id.clone(),
+        let frame_context = FrameKeyContext::Focus {
+            scope_ref: arkret_sdk::ScopeRef::Realm {
+                realm_id: self.ids.realm_id.clone(),
+            },
             call_id: self.ids.call_id.clone(),
             focus_id: self.request.focus_id.clone(),
             epoch_id: self.request.epoch_id,
             participant_id: participant_id.to_owned(),
-            device_id: roster_device_id.clone(),
+            endpoint: arkret_wire::EndpointId::Device {
+                device_id: roster_device_id.clone(),
+            },
         };
         derive_frame_key(mls_exporter, &frame_context)
             .map_err(|_| RtcClientError::E2eeKeySourceUnauthorised)
@@ -577,12 +581,12 @@ pub struct JoinedMediaSession {
 /// frames — without it, two members each only know their own key and can never
 /// decrypt each other.
 ///
-/// The deriver retains the live [`RealmMlsExporter`] (so the MLS group is not
+/// The deriver retains the live [`CallMlsExporter`] (so the MLS group is not
 /// dropped after the local key is derived at join time) plus the static
 /// per-leg context. It is held behind an `Rc` and invoked from the transport's
 /// `ParticipantConnected` callback to install each remote sender's key.
 pub struct PerSenderFrameKeys {
-    exporter: RealmMlsExporter,
+    exporter: CallMlsExporter,
     realm_id: RealmId,
     call_id: CallId,
     focus_id: String,
@@ -594,7 +598,7 @@ impl PerSenderFrameKeys {
     /// retained MLS exporter. `epoch_id` MUST be the exporter's live epoch so a
     /// remote key is derived under the same group secret as the local key.
     pub fn new(
-        exporter: RealmMlsExporter,
+        exporter: CallMlsExporter,
         realm_id: RealmId,
         call_id: CallId,
         focus_id: String,
@@ -633,13 +637,13 @@ impl PerSenderFrameKeys {
         let call_id = self.call_id.clone();
         let device_id = DeviceId::new(device_id.to_owned())
             .map_err(|_| RtcClientError::E2eeKeySourceUnauthorised)?;
-        let context = FrameKeyContext {
-            realm_id,
+        let context = FrameKeyContext::Focus {
+            scope_ref: arkret_sdk::ScopeRef::Realm { realm_id },
             call_id,
             focus_id: self.focus_id.clone(),
             epoch_id: self.epoch_id,
             participant_id: participant_id.to_owned(),
-            device_id,
+            endpoint: arkret_wire::EndpointId::Device { device_id },
         };
         derive_frame_key(&self.exporter, &context)
             .map_err(|_| RtcClientError::E2eeKeySourceUnauthorised)
@@ -658,10 +662,14 @@ pub async fn home_ice_config(
     let station = &request.account_id.station_id;
     let http = api.http();
     let query = MediaIceConfigurationRequestBody {
-        realm_id: ids.realm_id,
+        scope_ref: arkret_sdk::ScopeRef::Realm {
+            realm_id: ids.realm_id,
+        },
         call_id: ids.call_id,
         actor_id: arkret_sdk::ActorId::account(request.account_id.clone()),
-        device_id: ids.device_id,
+        endpoint: arkret_wire::EndpointId::Device {
+            device_id: ids.device_id,
+        },
         mode,
     };
     let response = crate::transport::EndpointClients::from_http(http.clone())
@@ -670,8 +678,8 @@ pub async fn home_ice_config(
         .await
         .map_err(|e| RtcClientError::from_api_error(&e))?;
     if response.actor_id != query.actor_id
-        || response.device_id != query.device_id
-        || response.realm_id != query.realm_id
+        || response.endpoint != query.endpoint
+        || response.scope_ref != query.scope_ref
         || response.call_id != query.call_id
         || response.issued_at > chrono::Utc::now()
         || response
@@ -722,20 +730,29 @@ fn ice_issuer_error(error: impl std::fmt::Display) -> RtcClientError {
     RtcClientError::TokenIssuerUnauthorised
 }
 
+pub(crate) struct VerifiedFocusCredentials {
+    pub(crate) outcome: CallMediaTokenExchangeResponseBody,
+    pub(crate) backend_token: String,
+}
+
 pub(crate) async fn exchange_focus_credentials(
     api: &TransportClient,
     request: &MediaJoinRequest,
-) -> Result<(CallMediaTokenExchangeResponseBody, String), RtcClientError> {
+) -> Result<VerifiedFocusCredentials, RtcClientError> {
     let ids = request.typed_ids()?;
     let anchors = request.anchors()?;
     let issuer = api.http().clone();
 
     // CALL-1 — token exchange + anchored verification.
     let mut token_request: CallMediaTokenExchangeRequestBody = call_media_token_exchange(
-        ids.realm_id.clone(),
+        arkret_sdk::ScopeRef::Realm {
+            realm_id: ids.realm_id.clone(),
+        },
         ids.call_id.clone(),
         arkret_sdk::ActorId::account(request.account_id.clone()),
-        ids.device_id.clone(),
+        arkret_wire::EndpointId::Device {
+            device_id: ids.device_id.clone(),
+        },
         request.focus_id.clone(),
         request
             .join_context
@@ -775,7 +792,10 @@ pub(crate) async fn exchange_focus_credentials(
         }
     };
 
-    Ok((outcome, backend_token))
+    Ok(VerifiedFocusCredentials {
+        outcome,
+        backend_token,
+    })
 }
 
 /// Run the full media-plane join: token exchange → verify → ICE config →
@@ -790,18 +810,41 @@ pub async fn join_call_media(
     // Mint the opaque authorization before any external request. In
     // particular, an unauthorized decrypting role cannot obtain a backend
     // token and cannot reach the exporter-backed key publication boundary.
+    let credentials = exchange_focus_credentials(api, request).await?;
+    install_focus_media(api, request, mls_exporter, credentials).await
+}
+
+/// Consume the original exchange after its roster join and call epoch converge.
+pub(crate) async fn install_focus_media(
+    api: &TransportClient,
+    request: &MediaJoinRequest,
+    mls_exporter: &impl MlsExporterSource,
+    credentials: VerifiedFocusCredentials,
+) -> Result<JoinedMediaSession, RtcClientError> {
     let authorization = authorize_media_join(request)?;
-    let (outcome, backend_token) = exchange_focus_credentials(api, request).await?;
+    let VerifiedFocusCredentials {
+        outcome,
+        backend_token,
+    } = credentials;
+    if outcome.expires_at <= chrono::Utc::now()
+        || outcome.focus_id != request.focus_id
+        || outcome.call_id.as_str() != request.call_id
+        || outcome.scope_ref.realm_id().map(|r| r.as_str()) != Some(request.realm_id.as_str())
+        || outcome.actor_id != arkret_sdk::ActorId::account(request.account_id.clone())
+        || !matches!(&outcome.endpoint,arkret_wire::EndpointId::Device{device_id} if device_id.as_str()==request.device_id)
+    {
+        return Err(RtcClientError::ParticipantBindingInvalid);
+    }
     let ice_config = home_ice_config(api, request, MediaIceMode::Sfu).await?;
 
     // MEDIA-1 — SFrame frame key from the live MLS exporter. The
     // participant_id is the verified SFU-local handle from the
     // token binding, so the key is sender-bound per §8.1.
-    let frame_key = authorization.publish_frame_key(
-        mls_exporter,
-        &outcome.participant_id,
-        &outcome.device_id,
-    )?;
+    let arkret_wire::EndpointId::Device { device_id } = &outcome.endpoint else {
+        return Err(RtcClientError::ParticipantBindingInvalid);
+    };
+    let frame_key =
+        authorization.publish_frame_key(mls_exporter, &outcome.participant_id, device_id)?;
 
     Ok(JoinedMediaSession {
         actor_id: outcome.actor_id.clone(),
@@ -814,7 +857,7 @@ pub async fn join_call_media(
         ice_config,
         frame_key,
         desired_media: request.desired_media,
-        device_id: outcome.device_id.to_string(),
+        device_id: device_id.to_string(),
         realm_id: request.realm_id.clone(),
         call_id: request.call_id.clone(),
         epoch_id: request.epoch_id,
@@ -858,11 +901,11 @@ pub fn cross_check_participant_id(
 /// in-process from the realm's real MLS exporter secret — identical bytes to
 /// every other member's device — instead of relying on an external host MLS
 /// bridge or a self-minted key.
-pub struct RealmMlsExporter {
+pub struct CallMlsExporter {
     group: arkret_sdk::ArkretMlsGroup,
 }
 
-impl RealmMlsExporter {
+impl CallMlsExporter {
     /// Restore the realm's live, synchronised MLS group from this device's
     /// persisted snapshot so the SFrame exporter secret matches every other
     /// member's. `snapshot` is the per-realm
@@ -881,7 +924,7 @@ impl RealmMlsExporter {
     /// cannot be decrypted). The caller surfaces this as "this realm's MLS
     /// group has not synced on this device yet, so no media key can be
     /// derived".
-    pub fn for_realm(
+    pub fn for_call(
         snapshot: Option<garth::mls::checkpoint::MlsLocalCheckpointEnvelope>,
         secure_store: &dyn crate::secure_key_store::SecureKeyStore,
         authority: &arkret_sdk::AccountId,
@@ -893,6 +936,9 @@ impl RealmMlsExporter {
                 .map_err(|_| RtcClientError::E2eeKeySourceUnauthorised)?;
         let group = crate::mls::persistence::restore_envelope(&snapshot, &secret, 0)
             .map_err(|_| RtcClientError::E2eeKeySourceUnauthorised)?;
+        if !matches!(group.scope(), arkret_sdk::ScopeRef::Call { .. }) {
+            return Err(RtcClientError::E2eeKeySourceUnauthorised);
+        }
         Ok(Self { group })
     }
 
@@ -906,12 +952,7 @@ impl RealmMlsExporter {
             .group
             .authenticated_governance_binding()
             .map_err(|_| RtcClientError::MlsGovernanceBindingStale)?;
-        if checkpoint.realm_id
-            != current
-                .effective_scope
-                .realm_id_opt()
-                .map(ToString::to_string)
-                .unwrap_or_default()
+        if current.effective_scope.effective_scope_key().ok() != Some(checkpoint.scope_key.as_str())
             || checkpoint.group_state_event_id.as_ref()
                 != Some(&current.current_mls_commit_event_ref)
             || self.group.scope() != &current.effective_scope
@@ -960,7 +1001,16 @@ impl RealmMlsExporter {
     }
 }
 
-impl MlsExporterSource for RealmMlsExporter {
+impl MlsExporterSource for CallMlsExporter {
+    fn verify_call_epoch(
+        &self,
+        parent_scope: &arkret_sdk::ScopeRef,
+        call_id: &arkret_sdk::CallId,
+        epoch_id: u64,
+    ) -> arkret_crypto::Result<()> {
+        self.group
+            .verify_call_epoch(parent_scope, call_id, epoch_id)
+    }
     fn export_secret(
         &self,
         label: &str,
@@ -1038,10 +1088,14 @@ pub fn voluntary_join_context(
         },
     });
     let mut body = call_media_token_exchange(
-        RealmId::new(realm).map_err(|_| RtcClientError::FocusMismatch)?,
+        arkret_sdk::ScopeRef::Realm {
+            realm_id: RealmId::new(realm).map_err(|_| RtcClientError::FocusMismatch)?,
+        },
         CallId::new(call).map_err(|_| RtcClientError::FocusMismatch)?,
         ActorId::account(authority.clone()),
-        device.clone(),
+        arkret_wire::EndpointId::Device {
+            device_id: device.clone(),
+        },
         focus,
         context,
     );
@@ -1059,24 +1113,41 @@ pub fn voluntary_join_context(
     Ok(CallMediaJoinContext::Voluntary(context))
 }
 
+pub(crate) fn call_scope(realm_id: &str, call_id: &str) -> Option<arkret_sdk::ScopeRef> {
+    arkret_sdk::ScopeRef::call(
+        arkret_sdk::ScopeRef::Realm {
+            realm_id: arkret_sdk::RealmId::new(realm_id).ok()?,
+        },
+        arkret_sdk::CallId::new(call_id).ok()?,
+    )
+    .ok()
+}
+
+pub(crate) fn call_checkpoint(
+    store: &crate::state::LocalStateStore,
+    realm_id: &str,
+    call_id: &str,
+) -> Option<garth::mls::checkpoint::MlsLocalCheckpointEnvelope> {
+    store.mls_checkpoint_for_scope(&call_scope(realm_id, call_id)?)
+}
+
 pub(crate) fn current_media_governance_evidence(
     store: &crate::state::LocalStateStore,
     realm_id: &str,
+    call_id: &str,
     device_id: &str,
     media_plaintext_ui_confirmed: bool,
 ) -> Option<MediaGovernanceEvidence> {
     let view = store
         .current_product_view()
         .filter(|view| view.realm_id == realm_id && view.complete_cut)?;
-    let scope = arkret_sdk::ScopeRef::Realm {
-        realm_id: arkret_sdk::RealmId::new(realm_id.to_owned()).ok()?,
-    };
+    let scope = call_scope(realm_id, call_id)?;
     let current = crate::current_projection::current_mls_group(&view.entries, &scope)?;
-    let checkpoint = store.mls_checkpoint_for(realm_id)?;
+    let checkpoint = store.mls_checkpoint_for_scope(&scope)?;
     let account = store.active_authority()?;
     let device = arkret_sdk::DeviceId::new(device_id.to_owned()).ok()?;
     let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
-    let exporter = crate::media::rtc::RealmMlsExporter::for_realm(
+    let exporter = crate::media::rtc::CallMlsExporter::for_call(
         Some(checkpoint.clone()),
         secure_store.as_ref(),
         &account,
@@ -1236,6 +1307,14 @@ mod tests {
     }
 
     impl MlsExporterSource for CountingExporter {
+        fn verify_call_epoch(
+            &self,
+            _: &arkret_sdk::ScopeRef,
+            _: &arkret_sdk::CallId,
+            _: u64,
+        ) -> arkret_crypto::Result<()> {
+            Ok(())
+        }
         fn export_secret(
             &self,
             _label: &str,
@@ -1420,7 +1499,7 @@ mod tests {
         assert_eq!(MEDIA_TOKEN_TTL_MAX_SECS, 600);
     }
 
-    // ── RealmMlsExporter (T5 — wasm MLS exporter unlock) ────────────────────
+    // ── CallMlsExporter (T5 — wasm MLS exporter unlock) ────────────────────
     //
     // The exporter is no longer gated to native: the browser build links the
     // same SDK MLS stack the chat/reaction send path already uses on wasm, so
@@ -1437,7 +1516,7 @@ mod tests {
     /// Build a real MLS group for `EXPORTER_REALM`, store its account snapshot
     /// secret in `store`, and return the encrypted snapshot envelope — the same
     /// construction `crate::mls::runtime` uses for chat/reaction restore.
-    fn seed_realm_snapshot(
+    fn seed_call_snapshot(
         store: &crate::secure_key_store::MemorySecureKeyStore,
     ) -> garth::mls::checkpoint::MlsLocalCheckpointEnvelope {
         use arkret_sdk::{ArkretMlsIdentity, DeviceId};
@@ -1452,14 +1531,12 @@ mod tests {
             DeviceId::new(EXPORTER_DEVICE.to_owned()).unwrap(),
         )
         .unwrap();
-        let effective_scope = arkret_sdk::ScopeRef::Realm {
-            realm_id: arkret_sdk::RealmId::new(EXPORTER_REALM).unwrap(),
-        };
+        let effective_scope = call_scope(EXPORTER_REALM, INTEROP_CALL).unwrap();
         let group = identity.create_group(&effective_scope).unwrap();
         let record = group.export_state_record().unwrap();
         let bytes = serde_json::to_vec(&record).unwrap();
         garth::mls::checkpoint::encrypt_state(
-            EXPORTER_REALM,
+            INTEROP_CALL,
             &record.group_id,
             record.epoch,
             &bytes,
@@ -1469,11 +1546,11 @@ mod tests {
     }
 
     #[test]
-    fn realm_mls_exporter_derives_real_frame_key_from_snapshot() {
+    fn call_mls_exporter_derives_real_frame_key_from_snapshot() {
         let store = crate::secure_key_store::MemorySecureKeyStore::new();
-        let snapshot = seed_realm_snapshot(&store);
+        let snapshot = seed_call_snapshot(&store);
 
-        let exporter = RealmMlsExporter::for_realm(
+        let exporter = CallMlsExporter::for_call(
             Some(snapshot),
             &store,
             &fixture::authority(EXPORTER_ACTOR),
@@ -1483,14 +1560,18 @@ mod tests {
 
         // Derive the SFrame frame key the way join_call_media does. The key is
         // a real RFC 9420 §8 MLS-Exporter output, not a placeholder.
-        let ctx = FrameKeyContext {
-            realm_id: RealmId::new(EXPORTER_REALM.to_owned()).unwrap(),
+        let ctx = FrameKeyContext::Focus {
+            scope_ref: arkret_sdk::ScopeRef::Realm {
+                realm_id: RealmId::new(EXPORTER_REALM.to_owned()).unwrap(),
+            },
             call_id: CallId::new("ak:call:AYf05kF8z4cSo8r6qmqXgu4KPuv2YtKBlsE00FOmblaz".to_owned())
                 .unwrap(),
             focus_id: "fra-1".to_owned(),
             epoch_id: exporter.epoch(),
             participant_id: "ak:rtc_participant:00000000-0000-0000-0000-000000000001".to_owned(),
-            device_id: arkret_sdk::DeviceId::new(EXPORTER_DEVICE.to_owned()).unwrap(),
+            endpoint: arkret_wire::EndpointId::Device {
+                device_id: arkret_sdk::DeviceId::new(EXPORTER_DEVICE.to_owned()).unwrap(),
+            },
         };
         let key = derive_frame_key(&exporter, &ctx).expect("frame key derivation");
 
@@ -1505,7 +1586,7 @@ mod tests {
     }
 
     #[test]
-    fn realm_mls_exporter_fails_closed_without_snapshot() {
+    fn call_mls_exporter_fails_closed_without_snapshot() {
         let store = crate::secure_key_store::MemorySecureKeyStore::new();
         // Even with the account secret present, no snapshot means no synced
         // group on this device: honest fail-closed, no fabricated key.
@@ -1515,7 +1596,7 @@ mod tests {
         )
         .unwrap();
 
-        let result = RealmMlsExporter::for_realm(
+        let result = CallMlsExporter::for_call(
             None,
             &store,
             &fixture::authority(EXPORTER_ACTOR),
@@ -1528,14 +1609,14 @@ mod tests {
     }
 
     #[test]
-    fn realm_mls_exporter_fails_closed_without_account_secret() {
+    fn call_mls_exporter_fails_closed_without_account_secret() {
         // Snapshot present, but the device has no account MLS secret to unwrap
         // it (e.g. fresh browser before account recovery): fail closed.
         let seed_store = crate::secure_key_store::MemorySecureKeyStore::new();
-        let snapshot = seed_realm_snapshot(&seed_store);
+        let snapshot = seed_call_snapshot(&seed_store);
 
         let empty_store = crate::secure_key_store::MemorySecureKeyStore::new();
-        let result = RealmMlsExporter::for_realm(
+        let result = CallMlsExporter::for_call(
             Some(snapshot),
             &empty_store,
             &fixture::authority(EXPORTER_ACTOR),
@@ -1574,7 +1655,7 @@ mod tests {
     const INTEROP_CALL: &str = "ak:call:AYf05kF8z4cSo8r6qmqXgu4KPuv2YtKBlsE00FOmblaz";
 
     /// Snapshot a live MLS `group` under `(actor, device)`'s account secret in
-    /// `store` and restore it through the exact production `RealmMlsExporter`
+    /// `store` and restore it through the exact production `CallMlsExporter`
     /// path, so the test exporter is byte-identical to what the call surface
     /// builds at join time.
     fn exporter_from_group(
@@ -1582,7 +1663,7 @@ mod tests {
         group: &arkret_sdk::ArkretMlsGroup,
         actor: &str,
         device: &str,
-    ) -> RealmMlsExporter {
+    ) -> CallMlsExporter {
         let secret = crate::mls::runtime::load_or_create_account_mls_secret(
             store,
             &fixture::authority(actor),
@@ -1591,14 +1672,14 @@ mod tests {
         let record = group.export_state_record().unwrap();
         let bytes = serde_json::to_vec(&record).unwrap();
         let envelope = garth::mls::checkpoint::encrypt_state(
-            INTEROP_REALM,
+            INTEROP_CALL,
             &record.group_id,
             record.epoch,
             &bytes,
             &secret,
             b"deterministic-salt",
         );
-        RealmMlsExporter::for_realm(
+        CallMlsExporter::for_call(
             Some(envelope),
             store,
             &fixture::authority(actor),
@@ -1641,9 +1722,7 @@ mod tests {
         let bob_endpoint = bob_identity.endpoint_identity();
         let carol_endpoint = carol_identity.endpoint_identity();
 
-        let effective_scope = arkret_sdk::ScopeRef::Realm {
-            realm_id: RealmId::new(INTEROP_REALM.to_owned()).unwrap(),
-        };
+        let effective_scope = call_scope(INTEROP_REALM, INTEROP_CALL).unwrap();
         let mut alice_group = alice_identity.create_group(&effective_scope).unwrap();
         let base_event_ref =
             arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [0x41; 32]);
@@ -1742,13 +1821,17 @@ mod tests {
 
         // Alice derives HER OWN sender frame key (the local install path) using
         // her own (participant_id, device_id).
-        let alice_self_ctx = FrameKeyContext {
-            realm_id: realm_id.clone(),
+        let alice_self_ctx = FrameKeyContext::Focus {
+            scope_ref: arkret_sdk::ScopeRef::Realm {
+                realm_id: realm_id.clone(),
+            },
             call_id: call_id.clone(),
             focus_id: focus_id.clone(),
             epoch_id: epoch,
             participant_id: ALICE_IDENTITY.to_owned(),
-            device_id: DeviceId::new(ALICE_DEVICE.to_owned()).unwrap(),
+            endpoint: arkret_wire::EndpointId::Device {
+                device_id: DeviceId::new(ALICE_DEVICE.to_owned()).unwrap(),
+            },
         };
         let key_alice_self = derive_frame_key(&alice_exporter, &alice_self_ctx).unwrap();
         assert_eq!(key_alice_self.len(), arkret_crypto::sframe::MEDIA_KEY_LEN);
@@ -1777,17 +1860,26 @@ mod tests {
         );
 
         // Symmetric: Alice recomputes Bob's sender key, equal to Bob's own.
-        let bob_self_ctx = FrameKeyContext {
-            realm_id: realm_id.clone(),
+        let bob_self_ctx = FrameKeyContext::Focus {
+            scope_ref: arkret_sdk::ScopeRef::Realm {
+                realm_id: realm_id.clone(),
+            },
             call_id: call_id.clone(),
             focus_id: focus_id.clone(),
             epoch_id: epoch,
             participant_id: BOB_IDENTITY.to_owned(),
-            device_id: DeviceId::new(BOB_DEVICE.to_owned()).unwrap(),
+            endpoint: arkret_wire::EndpointId::Device {
+                device_id: DeviceId::new(BOB_DEVICE.to_owned()).unwrap(),
+            },
         };
         let key_bob_self = derive_frame_key(&bob_per_sender.exporter, &bob_self_ctx).unwrap();
-        let alice_per_sender =
-            PerSenderFrameKeys::new(alice_exporter, realm_id, call_id, focus_id, epoch);
+        let alice_per_sender = PerSenderFrameKeys::new(
+            alice_exporter,
+            realm_id.clone(),
+            call_id.clone(),
+            focus_id.clone(),
+            epoch,
+        );
         let key_bob_recomputed_by_alice = alice_per_sender
             .derive_remote_key(BOB_IDENTITY, BOB_DEVICE)
             .unwrap();
@@ -1866,9 +1958,17 @@ mod tests {
                 .excludes_call_endpoints(&removed_endpoint)
                 .unwrap()
         );
-        let new_context = FrameKeyContext {
+        let new_context = FrameKeyContext::Focus {
+            scope_ref: arkret_sdk::ScopeRef::Realm {
+                realm_id: realm_id.clone(),
+            },
+            call_id: call_id.clone(),
+            focus_id: focus_id.clone(),
             epoch_id: epoch + 1,
-            ..alice_self_ctx
+            participant_id: ALICE_IDENTITY.to_owned(),
+            endpoint: arkret_wire::EndpointId::Device {
+                device_id: DeviceId::new(ALICE_DEVICE.to_owned()).unwrap(),
+            },
         };
         let next_key = derive_frame_key(&next_exporter, &new_context).unwrap();
         let carol_store = crate::secure_key_store::MemorySecureKeyStore::new();
@@ -1881,9 +1981,9 @@ mod tests {
         );
         let carol_keys = PerSenderFrameKeys::new(
             carol_exporter,
-            new_context.realm_id.clone(),
-            new_context.call_id.clone(),
-            new_context.focus_id.clone(),
+            realm_id.clone(),
+            call_id.clone(),
+            focus_id.clone(),
             epoch + 1,
         );
         let receiver_key = carol_keys

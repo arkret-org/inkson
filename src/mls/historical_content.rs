@@ -194,7 +194,7 @@ pub(crate) async fn prepare_accepted_page(
     );
     let account = active.authority;
     let actor = arkret_sdk::ActorId::account(account.clone());
-    let endpoint = arkret_sdk::MlsWelcomeRecipientEndpoint::Device {
+    let endpoint = arkret_sdk::EndpointId::Device {
         device_id: active.device_id,
     };
     let secure = crate::secure_key_store::default_secure_key_store("inkson");
@@ -252,7 +252,7 @@ pub(crate) async fn prepare_retained_realm(
     );
     let account = active.authority;
     let actor = arkret_sdk::ActorId::account(account.clone());
-    let endpoint = arkret_sdk::MlsWelcomeRecipientEndpoint::Device {
+    let endpoint = arkret_sdk::EndpointId::Device {
         device_id: active.device_id,
     };
     let secure = crate::secure_key_store::default_secure_key_store("inkson");
@@ -266,7 +266,7 @@ pub(crate) async fn prepare_retained_realm(
     });
     let mut roots = BTreeMap::new();
     for original in originals {
-        if original.realm_id != *realm || original.scope_ref.realm_id_opt() != Some(realm) {
+        if original.require_realm_id()? != *realm || original.scope_ref.realm_id() != Some(realm) {
             continue;
         }
         for slot in original.event_content_envelopes()? {

@@ -60,11 +60,11 @@ fn call_scope(
         },
     )?;
     anyhow::ensure!(
-        source_stream_ref.realm_id() == realm,
+        source_stream_ref.realm_id() == Some(realm),
         "Call current belongs to another Realm"
     );
     anyhow::ensure!(
-        matches!(source_stream_ref, arkret_sdk::CommitStreamRef::Realm { .. }),
+        matches!(source_stream_ref, arkret_sdk::StreamRef::Realm { .. }),
         "Call current has an unsupported source stream"
     );
     Ok(source_stream_ref.scope_ref())
@@ -116,7 +116,7 @@ pub(crate) fn call_capture_source(
     } = media;
     anyhow::ensure!(
         *source_stream_ref
-            == arkret_sdk::CommitStreamRef::Realm {
+            == arkret_sdk::StreamRef::Realm {
                 realm_id: realm.clone()
             },
         "Media descriptor belongs to another stream"
@@ -141,10 +141,11 @@ pub(crate) fn call_capture_source(
     );
     // Both Starts bind the same exact accepted winning MLS source. Each
     // capture kind still uses its own capability, processing policy and axis.
+    let group_scope = arkret_sdk::ScopeRef::call(scope.clone(), call.clone())?;
     let mls = current_entry(
         entries,
         &CurrentSelector::MlsGroup {
-            scope_ref: scope.clone(),
+            scope_ref: group_scope.clone(),
         },
     )?;
     let CurrentState::Value {
@@ -159,7 +160,7 @@ pub(crate) fn call_capture_source(
     let current: arkret_sdk::MlsGroupValue =
         garth::current_ingest::closed_current_value(value, "mls_group")?;
     anyhow::ensure!(
-        current.effective_scope == scope,
+        current.effective_scope == group_scope,
         "Capture MLS value belongs to another effective scope"
     );
     anyhow::ensure!(
@@ -218,7 +219,7 @@ fn select_capture_grant(
             seen.insert(grant.id.clone()),
             "Current grant response repeats a GrantId"
         );
-        if grant.realm_id.as_ref() == Some(scope.realm_id())
+        if grant.realm_id.as_ref() == scope.realm_id()
             && grant.status == arkret_sdk::CapabilityGrantStatus::Active
             && matches!(&grant.subject, arkret_sdk::CapabilitySubject::Actor(subject) if subject == actor)
             && grant
@@ -386,9 +387,7 @@ impl<'a> MediaEndpoints<'a> {
         &self,
         request: &arkret_sdk::CallMediaTokenExchangeRequestBody,
     ) -> anyhow::Result<arkret_sdk::CallMediaTokenExchangeResponseBody> {
-        let scope = ScopeRef::Realm {
-            realm_id: request.realm_id.clone(),
-        };
+        let scope = request.scope_ref.clone();
         let own = super::own_station_results::client_for_http(self.transport.http()).await?;
         let account = own.session()?.account_id().clone();
         anyhow::ensure!(
@@ -465,8 +464,12 @@ async fn submit_call_capture_start(
         realm_id: realm.clone(),
     };
     call_scope::require_call_origin(&own, &scope, &call, submitter.authority()?).await?;
-    let before = own.snapshot_head(&realm).await?;
-    garth::own_station_results::consume_bound_snapshot(&before, &realm)?;
+    let before = own
+        .snapshot_head(&arkret_sdk::StreamRef::Realm {
+            realm_id: realm.clone(),
+        })
+        .await?;
+    garth::own_station_results::consume_bound_snapshot(&before, before.request())?;
     let snapshot = before.value()?;
     let source = call_capture_source(&realm, &call, &snapshot.current_state_entries, capture_kind)?;
     anyhow::ensure!(
@@ -477,8 +480,12 @@ async fn submit_call_capture_start(
     let grants = super::realm_read::effective_grants(submitter.http(), &realm, actor_id).await?;
     before.value()?;
     let grant = select_capture_grant(&grants, actor_id, &source.scope, capture_kind)?;
-    let after = own.snapshot_head(&realm).await?;
-    garth::own_station_results::consume_bound_snapshot(&after, &realm)?;
+    let after = own
+        .snapshot_head(&arkret_sdk::StreamRef::Realm {
+            realm_id: realm.clone(),
+        })
+        .await?;
+    garth::own_station_results::consume_bound_snapshot(&after, after.request())?;
     let current = after.value()?;
     let next = call_capture_source(&realm, &call, &current.current_state_entries, capture_kind)?;
     source.require_unchanged(&next)?;
@@ -526,8 +533,12 @@ pub(crate) async fn submit_call_capture_stop(
         realm_id: realm.clone(),
     };
     call_scope::require_call_origin(&own, &declared_scope, &call, submitter.authority()?).await?;
-    let response = own.snapshot_head(&realm).await?;
-    garth::own_station_results::consume_bound_snapshot(&response, &realm)?;
+    let response = own
+        .snapshot_head(&arkret_sdk::StreamRef::Realm {
+            realm_id: realm.clone(),
+        })
+        .await?;
+    garth::own_station_results::consume_bound_snapshot(&response, response.request())?;
     let snapshot = response.value()?;
     let scope = call_scope(&realm, &call, &snapshot.current_state_entries)?;
     let segment = match recording_id {

@@ -61,11 +61,11 @@ fn capability_basis_requires_the_exact_verified_root_controller_and_generation()
     let row = |controller: arkret_sdk::AccountId, generation: u64| {
         arkret_wire::CurrentState::Value {
             selector: arkret_wire::CurrentSelector::RealmAuthorityRoot,
-            source_stream_ref: arkret_wire::CommitStreamRef::Realm {
+            source_stream_ref: arkret_wire::StreamRef::Realm {
                 realm_id: realm.clone(),
             },
             revision: arkret_wire::CurrentRevision {
-                commit_id: arkret_wire::RealmCommitId::from_digest([1; 32]),
+                commit_id: arkret_wire::StreamCommitId::from_digest([1; 32]),
                 stream_position: 9,
             },
             value: serde_json::json!({

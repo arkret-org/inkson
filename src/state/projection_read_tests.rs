@@ -73,40 +73,22 @@ fn signed_link() -> LocallyAuthenticatedIdentityLink {
     }
 }
 
-fn install_empty_signed_cut(store: &mut LocalStateStore) {
-    use crate::test_support::committed_event::{
-        FixtureStation, fixture_time, verified_realm_fixture_as,
+fn install_private_cut(store: &mut LocalStateStore) -> String {
+    let (cut, rows) = crate::realm_events_engine::private_cut(1);
+    let stream = &cut.visible_stream_heads[0].stream_ref;
+    let arkret_sdk::StreamRef::Sidecar { sidecar_id } = stream else {
+        unreachable!()
     };
-    let realm = arkret_sdk::RealmId::new(REALM).unwrap();
-    let (bundle, ..) = verified_realm_fixture_as(
-        realm.clone(),
-        Vec::new(),
-        "alice.example",
-        "ak:device:01964137-0000-7000-8000-000000000001",
-    );
-    let realm = bundle.realm_id.clone();
-    let mut snapshot = arkret_sdk::RealmStateSnapshot {
-        purpose: arkret_wire::RealmSnapshotPurpose::FullRecovery,
-        history_basis: None,
-        snapshot_id: arkret_sdk::RealmSnapshotId::from_digest([0; 32]),
-        realm_id: realm,
-        governance_generation: 0,
-        visible_stream_heads: Vec::new(),
-        current_state_entries: Vec::new(),
-        retention_and_history_floor: arkret_sdk::RetentionAndHistoryFloor {
-            history_access: arkret_sdk::HistoryAccess::SinceJoin,
-            stream_floors: Vec::new(),
-        },
-        created_at: fixture_time(10),
-        signature: bundle.genesis_commit.signature,
-    };
-    FixtureStation::did_web().sign_snapshot(&mut snapshot);
-    // These tests exercise reads of an already admitted cut. Signature
-    // admission and complete nonempty native chains have separate fold tests.
+    let id = sidecar_id.to_string();
+    store
+        .cached
+        .verified_sidecar_history
+        .insert(serde_json::to_string(stream).unwrap(), rows.into());
     store
         .cached
         .verified_sidecar_current
-        .insert(REALM.into(), snapshot.into());
+        .insert(id.clone(), cut.into());
+    id
 }
 
 #[test]
@@ -221,20 +203,20 @@ fn identity_link_replay_is_narrow_but_conflicting_authenticated_bytes_still_fail
 #[test]
 fn admitted_sidecar_cut_reads_do_not_copy_other_account_history() {
     let (_directory, mut store) = store();
-    install_empty_signed_cut(&mut store);
+    let sidecar = install_private_cut(&mut store);
     add_unrelated_history(&mut store);
-    let expected = store.cached.verified_sidecar_current[REALM]
+    let expected = store.cached.verified_sidecar_current[sidecar.as_str()]
         .clone()
         .into_inner();
     FULL_STATE_READ_COPIES.with(|count| count.set(0));
     for _ in 0..100 {
-        let (snapshot, histories) = store.verified_sidecar_inputs(REALM).unwrap();
+        let (snapshot, histories) = store.verified_sidecar_inputs(&sidecar).unwrap();
         assert_eq!(snapshot, expected);
-        assert!(histories.is_empty());
+        assert_eq!(histories[&sidecar].len(), 2);
     }
     assert_eq!(FULL_STATE_READ_COPIES.with(|count| count.get()), 0);
-    store.invalidate_sidecar_current(Some(REALM));
-    assert!(store.verified_sidecar_inputs(REALM).is_err());
+    store.invalidate_sidecar_current(Some(&sidecar));
+    assert!(store.verified_sidecar_inputs(&sidecar).is_err());
 }
 
 #[test]
@@ -259,7 +241,7 @@ fn search_privacy_and_session_reads_do_not_copy_unrelated_history() {
 #[test]
 fn narrow_projection_reads_follow_active_account_instead_of_a_detached_old_cache() {
     let (_directory, mut store) = store();
-    install_empty_signed_cut(&mut store);
+    let sidecar = install_private_cut(&mut store);
     store.cached.server_trust_domain = Some("ak:trust_domain:alice.example".into());
     store.cached.mls_private_plaintext.insert(
         REALM.into(),
@@ -277,7 +259,7 @@ fn narrow_projection_reads_follow_active_account_instead_of_a_detached_old_cache
         stale.server_trust_domain().as_deref(),
         Some("ak:trust_domain:bob.example")
     );
-    assert!(stale.verified_sidecar_inputs(REALM).is_err());
+    assert!(stale.verified_sidecar_inputs(&sidecar).is_err());
     let (key, json) = stale.e2ee_plaintext_cache_secure_write().unwrap().unwrap();
     assert_eq!(
         key,

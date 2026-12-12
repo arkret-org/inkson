@@ -53,7 +53,7 @@ fn self_authored_membership_join_selects_its_exact_device() {
         .unwrap();
     // This structural accepted coordinate tests the endpoint selector, not
     // the network's Station signature or chain verification.
-    let commit = arkret_wire::test_support::structural_realm_commit_at(
+    let commit = arkret_wire::test_support::structural_stream_commit_at(
         &event,
         realm.clone(),
         701,
@@ -145,7 +145,7 @@ fn self_authored_membership_join_selects_its_exact_device() {
 #[tokio::test]
 async fn admission_current_requires_complete_account_cut_and_pages_full_actor_ids() {
     let realm = "ak:realm:AY789mrKRCQEVlbVgiTgLdjVO5oCMJiUCrF-D-JlRNxI";
-    let commit = arkret_wire::RealmCommitId::from_digest([71; 32]);
+    let commit = arkret_wire::StreamCommitId::from_digest([71; 32]);
     for scenario in [
         "complete",
         "partial",
@@ -281,7 +281,7 @@ fn admission_endpoint_requires_exact_current_join_original() {
         .unwrap();
     // The commit is a structural storage fixture. Network acceptance and
     // signature verification remain the authenticated AuthorityClient's job.
-    let commit = arkret_wire::test_support::structural_realm_commit_at(
+    let commit = arkret_wire::test_support::structural_stream_commit_at(
         &event,
         realm.clone(),
         701,
@@ -328,11 +328,11 @@ fn admission_endpoint_requires_exact_current_join_original() {
                 };
                 match scenario {
                     "commit" => {
-                        row.commit.commit_id = arkret_wire::RealmCommitId::from_digest([94; 32])
+                        row.commit.commit_id = arkret_wire::StreamCommitId::from_digest([94; 32])
                     }
                     "position" => row.commit.stream_position = 702,
                     "stream" => {
-                        row.commit.stream_ref = arkret_sdk::CommitStreamRef::Realm {
+                        row.commit.stream_ref = arkret_sdk::StreamRef::Realm {
                             realm_id: crate::test_support::realm_id(
                                 "ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
                             ),
@@ -360,7 +360,7 @@ fn admission_endpoint_requires_exact_current_join_original() {
 #[tokio::test]
 async fn complete_current_membership_does_not_scan_accepted_history() {
     let realm = "ak:realm:AY789mrKRCQEVlbVgiTgLdjVO5oCMJiUCrF-D-JlRNxI";
-    let commit = "ak:realm_commit:AT33EWBTXdTx5CjY-ogbIIF2T4vh-v7jCMCQ80Fss2Rq";
+    let commit = "ak:stream_commit:AT33EWBTXdTx5CjY-ogbIIF2T4vh-v7jCMCQ80Fss2Rq";
     let directory = tempfile::tempdir().unwrap();
     let mut store = LocalStateStore::with_path(directory.path().join("state.json"));
     assert!(store.switch_test_account("did:web:admission-current.example"));

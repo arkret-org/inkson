@@ -178,7 +178,7 @@ fn temp_store(name: &str) -> LocalStateStore {
 
 fn dummy_mls_checkpoint(realm_id: &str) -> garth::mls::checkpoint::MlsLocalCheckpointEnvelope {
     garth::mls::checkpoint::MlsLocalCheckpointEnvelope {
-        realm_id: realm_id.to_owned(),
+        scope_key: realm_id.to_owned(),
         group_id: "test-group".to_owned(),
         epoch: 0,
         admission_epoch: 0,
@@ -355,7 +355,7 @@ fn acme_policy_current() -> Vec<arkret_wire::CurrentState> {
         "selector": {"kind": "realm_policy_bundle"},
         "source_stream_ref": {"kind": "realm", "realm_id": "ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19"},
         "revision": {
-            "commit_id": arkret_wire::RealmCommitId::from_digest([0x31; 32]),
+            "commit_id": arkret_wire::StreamCommitId::from_digest([0x31; 32]),
             "stream_position": 1
         },
         "value": {

@@ -124,6 +124,7 @@ path = "src/bin/inkson-wire/main.rs"
 required-features = ["spec-conformance"]
 
 [dependencies]
+web-time = "1.1.0"
 kurbo = "0.13.1"
 arkret-test-kit = { path = "../arkret-rust-sdk/crates/test-kit", optional = true }
 rand_chacha = "0.10"

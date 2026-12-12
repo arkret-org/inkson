@@ -4,7 +4,7 @@ use arkret_models_collaboration::governance::authorization::{
     EffectiveCapabilityGrantView, EffectiveGrantSnapshot,
 };
 use arkret_models_integration::AppletCapabilityRevokeIntent;
-use arkret_wire::{RealmCommitId, event_kind_str};
+use arkret_wire::{StreamCommitId, event_kind_str};
 use serde_json::Value;
 
 use super::{TypedOperationBuilder, trim_realm_id};
@@ -104,7 +104,7 @@ fn capability_revoke_exact(
     realm_id: &str,
     actor: &str,
     grant_id: &arkret_sdk::GrantId,
-    expected_commit_id: &RealmCommitId,
+    expected_commit_id: &StreamCommitId,
     reason: Option<&str>,
 ) -> anyhow::Result<TypedOperationBuilder> {
     let payload = arkret_sdk::CapabilityRevokePayload {
@@ -183,7 +183,7 @@ pub fn capability_revoke_from_owned_current(
     let signer = super::actor_id(actor)?;
     if row.value.realm_id.as_ref() != Some(&realm)
         || row.source_stream_ref
-            != (arkret_sdk::CommitStreamRef::Realm {
+            != (arkret_sdk::StreamRef::Realm {
                 realm_id: realm.clone(),
             })
         || row.selector.grant_id != row.value.id
@@ -391,11 +391,11 @@ mod tests {
                 kind: CapabilityGrantExactCurrentSelectorKind::CapabilityGrant,
                 grant_id: id.clone(),
             },
-            source_stream_ref: arkret_sdk::CommitStreamRef::Realm {
+            source_stream_ref: arkret_sdk::StreamRef::Realm {
                 realm_id: realm.clone(),
             },
             revision: arkret_sdk::CurrentRevision {
-                commit_id: arkret_sdk::RealmCommitId::from_digest([0x42; 32]),
+                commit_id: arkret_sdk::StreamCommitId::from_digest([0x42; 32]),
                 stream_position: 9,
             },
             value: serde_json::from_value(value).unwrap(),
@@ -432,7 +432,7 @@ mod tests {
                         ))
                 }
                 _ => {
-                    wrong.source_stream_ref = arkret_sdk::CommitStreamRef::Realm {
+                    wrong.source_stream_ref = arkret_sdk::StreamRef::Realm {
                         realm_id: arkret_sdk::RealmId::from_event_id(&join),
                     }
                 }

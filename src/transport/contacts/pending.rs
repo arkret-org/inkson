@@ -168,7 +168,7 @@ impl PendingOperation {
         let commit = &record.request;
         let context = ContactCommitContext {
             actor_id: commit.signed_event.actor_id.clone(),
-            control_realm: commit.signed_event.realm_id.clone(),
+            control_realm: commit.signed_event.require_realm_id()?,
             fence: self.fence.clone(),
             journal: Some(journal.clone()),
         };

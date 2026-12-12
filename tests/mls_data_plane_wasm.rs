@@ -7,7 +7,7 @@
 //! Every membership change follows the current v1 lifecycle: the Add or
 //! Remove proposal is inline in one Commit bound to the next-epoch governance
 //! binding, the Commit is installed only as an accepted `ak.mls.commit` Event
-//! with its `RealmCommit` against the exact pre-transition `MlsGroupValue`,
+//! with its `StreamCommit` against the exact pre-transition `MlsGroupValue`,
 //! and a new member joins only from an `MlsWelcomeDelivery` naming that
 //! accepted Commit.
 //!
@@ -15,7 +15,7 @@
 //! product paths drive MLS through `src/mls/runtime`, which owns device
 //! snapshots, the secure key store and the local state store; a bare in-memory
 //! device exists only to pin the SDK primitives, so it must not ship inside
-//! the library. Producer-proof and RealmCommit signatures are outside this
+//! the library. Producer-proof and StreamCommit signatures are outside this
 //! harness: the SDK consumers take already verified accepted carriers.
 
 use arkret_sdk::{
@@ -189,7 +189,7 @@ impl AcceptedGroupState {
     }
 
     /// Wrap an SDK Commit envelope as the accepted `ak.mls.commit` Event and
-    /// its `RealmCommit`, then advance the public state past it.
+    /// its `StreamCommit`, then advance the public state past it.
     fn accept(
         &mut self,
         author_group: &ArkretMlsGroup,
@@ -222,20 +222,20 @@ impl AcceptedGroupState {
         .into_event();
         let realm_id = arkret_sdk::RealmId::new(REALM.to_owned()).unwrap();
         let seed = 0x60 + u8::try_from(envelope.epoch).unwrap();
-        let commit = arkret_sdk::RealmCommit {
-            commit_id: arkret_sdk::RealmCommitId::from_digest([seed; 32]),
-            realm_id: realm_id.clone(),
-            stream_ref: arkret_sdk::CommitStreamRef::from_scope(&scope(), Some(realm_id)).unwrap(),
+        let commit = arkret_sdk::StreamCommit {
+            commit_id: arkret_sdk::StreamCommitId::from_digest([seed; 32]),
+
+            stream_ref: arkret_sdk::StreamRef::from_scope(&scope(), Some(realm_id)).unwrap(),
             stream_position: envelope.epoch,
-            previous_commit_ref: Some(arkret_sdk::RealmCommitId::from_digest([seed - 1; 32])),
+            previous_commit_ref: Some(arkret_sdk::StreamCommitId::from_digest([seed - 1; 32])),
             event_ref: event.event_id.clone(),
             governance_generation: 0,
-            authority_ref: arkret_sdk::RealmCommitAuthorityRef::GenesisOrChangeEvent(
+            authority_ref: arkret_sdk::StreamCommitAuthorityRef::GenesisOrChangeEvent(
                 self.current_event_ref.clone(),
             ),
             committed_at: at,
             producer_signer_fact_digest: None,
-            signature: detached_signature(arkret_sdk::DetachedSignatureContext::RealmCommit, seed),
+            signature: detached_signature(arkret_sdk::DetachedSignatureContext::StreamCommit, seed),
         };
         let accepted = CommittedEventFullView { commit, event };
         accepted.validate_shape().unwrap();
@@ -258,11 +258,11 @@ fn welcome_delivery(
     };
     let delivery = MlsWelcomeDelivery {
         welcome_id: arkret_wire::MlsWelcomeDeliveryId::new_v7_at(delivery_time_ms),
-        realm_id: accepted.event.realm_id.clone(),
+
         effective_scope: accepted.event.scope_ref.clone(),
         commit_event_ref: accepted.event.event_id.clone(),
         recipient_actor_id: recipient,
-        recipient_endpoint: arkret_sdk::MlsWelcomeRecipientEndpoint::Device {
+        recipient_endpoint: arkret_sdk::EndpointId::Device {
             device_id: device_id.clone(),
         },
         keypackage_claim_ref: draft.keypackage_claim_ref.clone(),

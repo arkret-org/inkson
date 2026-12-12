@@ -82,10 +82,10 @@ async fn routed_policy(value: Option<Value>, complete: bool) -> Vec<arkret_sdk::
     if let arkret_sdk::SignalPlaintext::ReadReceipt(receipt) = &signal.payload {
         signal.domain.sender_actor_id = receipt.actor_id.clone();
     }
-    let stream = arkret_sdk::CommitStreamRef::Realm {
+    let stream = arkret_sdk::StreamRef::Realm {
         realm_id: realm.clone(),
     };
-    let commit = arkret_sdk::RealmCommitId::from_digest([93; 32]);
+    let commit = arkret_sdk::StreamCommitId::from_digest([93; 32]);
     let row = |selector, value| arkret_sdk::CurrentState::Value {
         selector,
         source_stream_ref: stream.clone(),

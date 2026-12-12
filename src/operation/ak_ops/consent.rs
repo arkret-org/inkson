@@ -31,7 +31,7 @@ pub fn consent_replace(
     holder: &str,
     root_authorization_ref: &arkret_sdk::EventId,
     peer: &arkret_sdk::ConsentPeer,
-    expected_commit_id: Option<arkret_sdk::RealmCommitId>,
+    expected_commit_id: Option<arkret_sdk::StreamCommitId>,
     permissions: Vec<arkret_sdk::ConsentPermission>,
 ) -> anyhow::Result<TypedOperationBuilder> {
     let payload = arkret_sdk::ConsentReplacePayload {
