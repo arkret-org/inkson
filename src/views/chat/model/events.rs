@@ -1145,6 +1145,12 @@ fn chat_message_from_event_with_proof(
                 })
                 .flatten()
         });
+    if typed_content
+        .as_ref()
+        .is_some_and(arkret_sdk::ContentBlock::contains_verification)
+    {
+        return None;
+    }
     let body_was_decrypted = decrypted_content.is_some();
     let (body, content_format) = if is_redaction_tombstone {
         (String::new(), None)

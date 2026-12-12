@@ -3472,6 +3472,39 @@ fn add_contacts_keys(dict: &mut BuiltinTranslationDict) {
     // ── ContactRow ────────────────────────────────────────────────────
     dict.set("contacts.state.pending_incoming", "Waiting on you");
     dict.set("contacts.state.pending_outgoing", "Waiting for them");
+    dict.set("contacts.compare.instructions", "Use an independent trusted channel or meet in person. Check both accounts, Stations, devices, public keys, authorization events and challenges. Ask your contact to share their device details, paste them here and start within five minutes.");
+    dict.set(
+        "contacts.compare.exchange",
+        "Comparison data (copy out, then paste the reply)",
+    );
+    dict.set("contacts.compare.device", "Show my device");
+    dict.set("contacts.compare.start", "Start comparison");
+    dict.set(
+        "contacts.compare.confirm",
+        "I checked independently. Continue",
+    );
+    dict.set("contacts.compare.share_device", "Share these public device details. Check both identities, then paste the request and continue.");
+    dict.set("contacts.compare.share_request", "Share this request. Check that the request is unchanged and independently compare both challenges before pasting the reply.");
+    dict.set("contacts.compare.share_core", "Share this comparison. Independently check every field and both challenges, then paste the reader signature and continue.");
+    dict.set(
+        "contacts.compare.share_signature",
+        "Send the signature exactly as shown. Paste the countersigned record and continue.",
+    );
+    dict.set("contacts.compare.return_proof", "Saved on this device. Return this countersigned record to the reader. It does not verify any specific message.");
+    dict.set("contacts.compare.recorded", "Saved on this device. Earlier messages stay unmarked and device permissions are unchanged.");
+    dict.set("contacts.compare.revision", "Check this text revision");
+    dict.set(
+        "contacts.compare.revision_checked",
+        "This revision was signed by the device you independently compared.",
+    );
+    dict.set(
+        "contacts.compare.revision_review",
+        "Check the device again before relying on this revision.",
+    );
+    dict.set(
+        "contacts.compare.retry",
+        "Comparison incomplete. Check the contact and both devices, then start a fresh exchange.",
+    );
     dict.set("contacts.state.accepted", "Contact");
     dict.set("contacts.state.rejected", "Declined");
     dict.set("contacts.state.tombstoned", "Removed");

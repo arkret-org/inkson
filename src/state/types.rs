@@ -821,6 +821,9 @@ pub struct ClientLocalState {
     #[serde(default)]
     pub verified_commit_stream_cursors: imbl::OrdMap<String, arkret_sdk::CommitStreamHead>,
     #[serde(default)]
+    pub(crate) direct_device_comparisons:
+        imbl::OrdMap<String, super::direct_conversation::DirectDeviceComparison>,
+    #[serde(default)]
     pub(crate) verified_commit_stream_anchors:
         imbl::OrdMap<String, super::account_items::Shared<arkret_sdk::StreamCommit>>,
     /// Station-CAS revision identity folded through the same durable account
@@ -1454,6 +1457,7 @@ impl Default for ClientLocalState {
             demand_sync: Default::default(),
             commit_stream_cursors: imbl::OrdMap::new(),
             verified_commit_stream_cursors: imbl::OrdMap::new(),
+            direct_device_comparisons: imbl::OrdMap::new(),
             verified_commit_stream_anchors: imbl::OrdMap::new(),
             station_cas_projection: garth::StationCasProjection::default(),
             client_core_pending_deliveries: VecDeque::new().into(),

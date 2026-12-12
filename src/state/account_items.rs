@@ -277,6 +277,7 @@ impl super::ClientLocalState {
             demand_sync: _,
             commit_stream_cursors: _,
             verified_commit_stream_cursors: _,
+            direct_device_comparisons: _,
             verified_commit_stream_anchors: _,
             station_cas_projection: _,
             client_core_pending_deliveries: _,
@@ -377,6 +378,15 @@ impl super::ClientLocalState {
             vec!["commit_stream_cursors".into()],
             Some(&old.commit_stream_cursors),
             Some(&self.commit_stream_cursors),
+            |changes, p, a, b| {
+                changes.scalar(p, a, b)?;
+                Ok(())
+            },
+        )?;
+        changes.map(
+            vec!["direct_device_comparisons".into()],
+            Some(&old.direct_device_comparisons),
+            Some(&self.direct_device_comparisons),
             |changes, p, a, b| {
                 changes.scalar(p, a, b)?;
                 Ok(())

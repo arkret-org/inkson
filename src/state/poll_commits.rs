@@ -373,6 +373,14 @@ impl LocalStateStore {
             }
         }
 
+        if let Some(previous) = self
+            .cached
+            .verified_commit_stream_cursors
+            .get(&key)
+            .cloned()
+        {
+            self.advance_direct_branches(&previous, head, pages)?;
+        }
         if anchor.is_none() {
             anchor = self
                 .cached
@@ -392,6 +400,7 @@ impl LocalStateStore {
             self.cached
                 .verified_commit_stream_anchors
                 .insert(key, anchor);
+            self.pin_pending_direct_starts(head);
         } else {
             self.cached.verified_commit_stream_anchors.remove(&key);
         }

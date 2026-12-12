@@ -10,6 +10,7 @@ use crate::routes::Route;
 use crate::transport::auth::{with_authed_api, with_authed_sdk_client};
 use crate::views::helpers::short_protocol_id;
 use crate::views::settings::widgets::*;
+pub(crate) mod device_comparison;
 const CONTACT_MESSAGE_MAX: usize = 2000;
 
 /// Retain UI copy and opaque values until rendering, so in-flight and completed
@@ -1276,6 +1277,19 @@ fn contact_row(
         actions.push(paragraph(
             "pill muted xs",
             context.translated(scope, "contacts.petname.badge"),
+        ));
+    }
+    if human
+        && accepted
+        && advanced
+        && contact.direct_conversation.as_ref().is_some_and(|direct| {
+            direct.state == arkret_sdk::contact_operations::DirectConversationSummaryState::Found
+        })
+    {
+        nodes.push(device_comparison::panel(
+            scope,
+            context.clone(),
+            contact.clone(),
         ));
     }
     if contact.state == arkret_sdk::ContactState::PendingIncoming {

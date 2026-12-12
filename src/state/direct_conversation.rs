@@ -12,7 +12,321 @@ pub(crate) struct DirectMessageContext {
     pub structure_only: bool,
 }
 
+/// A device-local comparison, never a grant or a Realm-wide trust flag.
+/// Missing start means that no revision is eligible for a positive marker.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum DirectStart {
+    Pending,
+    Confirmed(DirectBranch),
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct DirectBranch {
+    start: arkret_sdk::CommitStreamHead,
+    through: arkret_sdk::CommitStreamHead,
+    revisions: imbl::OrdMap<String, arkret_sdk::CommittedEventRef>,
+    needs_review: imbl::OrdSet<String>,
+}
+
+impl DirectStart {
+    fn confirmed(head: arkret_sdk::CommitStreamHead) -> Self {
+        Self::Confirmed(DirectBranch {
+            start: head.clone(),
+            through: head,
+            revisions: Default::default(),
+            needs_review: Default::default(),
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct DirectDeviceComparison {
+    pub(crate) local_device: arkret_sdk::DeviceId,
+    pub(crate) signed: arkret_models_collaboration::contact_trust::ContactComparison,
+    pub(crate) start: DirectStart,
+}
+
 impl LocalStateStore {
+    /// The challenge and the authenticated frontier are captured by the same
+    /// single-writer transaction as incoming Direct commits.
+    pub(crate) fn record_direct_comparison(
+        &mut self,
+        local: &arkret_models_collaboration::contact_trust::ContactVerificationDevice,
+        signed: arkret_models_collaboration::contact_trust::ContactComparison,
+    ) -> anyhow::Result<LocalStatePersistBarrier> {
+        self.record_comparison_at(local, signed, crate::clock::now_utc())
+    }
+
+    fn record_comparison_at(
+        &mut self,
+        local: &arkret_models_collaboration::contact_trust::ContactVerificationDevice,
+        signed: arkret_models_collaboration::contact_trust::ContactComparison,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> anyhow::Result<LocalStatePersistBarrier> {
+        self.ensure_cached_loaded();
+        arkret_signatures::contact_trust::verify_contact_comparison(&signed)?;
+        let request = &signed.core.request;
+        let (other, nonce) = if &request.reader == local {
+            (&request.peer, &request.challenge)
+        } else {
+            anyhow::ensure!(
+                &request.peer == local,
+                "comparison belongs to another endpoint"
+            );
+            (&request.reader, &signed.core.peer_challenge)
+        };
+        let realm = request.realm_id.as_str();
+        anyhow::ensure!(
+            self.active_authority().as_ref() == Some(&local.account_id)
+                && self.direct_conversation_peer(realm)
+                    == Some(arkret_sdk::contact_operations::ContactPeer::Human {
+                        account_id: other.account_id.clone()
+                    })
+                && self.is_accepted_human_contact(other.account_id.principal_id.as_str())
+                && now < request.expires_at,
+            "Direct comparison is no longer current"
+        );
+        let key = nonce.as_str().to_owned();
+        anyhow::ensure!(
+            !self.cached.direct_device_comparisons.contains_key(&key),
+            "comparison challenge already consumed"
+        );
+        let stream = arkret_sdk::StreamRef::Realm {
+            realm_id: request.realm_id.clone(),
+        };
+        let encoded = serde_json::to_string(&stream)?;
+        let start = self
+            .cached
+            .verified_commit_stream_cursors
+            .get(&encoded)
+            .filter(|head| {
+                head.stream_ref == stream
+                    && !self.realm_detail_invalidated(realm)
+                    && self.stream_head(&stream).is_none_or(|seen| {
+                        seen.stream_position < head.stream_position || seen == **head
+                    })
+                    && self
+                        .cached
+                        .verified_commit_stream_anchors
+                        .get(&encoded)
+                        .is_some_and(|anchor| {
+                            anchor.stream_ref == stream
+                                && anchor.stream_position == head.stream_position
+                                && anchor.commit_id == head.commit_id
+                        })
+            })
+            .cloned();
+        self.cached.direct_device_comparisons.insert(
+            key.clone(),
+            DirectDeviceComparison {
+                local_device: local.device_id.clone(),
+                signed,
+                start: start.map_or(DirectStart::Pending, DirectStart::confirmed),
+            },
+        );
+        self.begin_durable_flush().inspect_err(|_| {
+            self.cached.direct_device_comparisons.remove(&key);
+        })
+    }
+
+    // A gap at comparison time defers activation. Pin the first subsequently
+    // confirmed cut, never infer a lost or unknown start from genesis.
+    pub(super) fn pin_pending_direct_starts(&mut self, head: &arkret_sdk::CommitStreamHead) {
+        let arkret_sdk::StreamRef::Realm { realm_id } = &head.stream_ref else {
+            return;
+        };
+        if self.cached.direct_device_comparisons.is_empty()
+            || self.realm_detail_invalidated(realm_id.as_str())
+            || self.stream_head(&head.stream_ref).is_some_and(|seen| {
+                seen.stream_position > head.stream_position
+                    || (seen.stream_position == head.stream_position && &seen != head)
+            })
+        {
+            return;
+        }
+        let Some(signer) = crate::event_signer::active_signer() else {
+            return;
+        };
+        let keys: Vec<_> = self
+            .cached
+            .direct_device_comparisons
+            .iter()
+            .filter_map(|(key, row)| {
+                (matches!(row.start, DirectStart::Pending)
+                    && signer.device_id() == Some(row.local_device.as_str())
+                    && &row.signed.core.request.realm_id == realm_id)
+                    .then_some(key.clone())
+            })
+            .collect();
+        for key in keys {
+            if let Some(row) = self.cached.direct_device_comparisons.get_mut(&key) {
+                row.start = DirectStart::confirmed(head.clone());
+            }
+        }
+    }
+    /// Called after the checkpoint gate has walked every predecessor from
+    /// previous to head. No snapshot or independent window advances a branch.
+    pub(super) fn advance_direct_branches(
+        &mut self,
+        previous: &arkret_sdk::CommitStreamHead,
+        head: &arkret_sdk::CommitStreamHead,
+        pages: &[garth::own_station_results::OwnStationScanPage],
+    ) -> Result<(), String> {
+        let arkret_sdk::StreamRef::Realm { realm_id } = &head.stream_ref else {
+            return Ok(());
+        };
+        if self.cached.direct_device_comparisons.is_empty() || previous == head {
+            return Ok(());
+        }
+        let authority = self.active_authority();
+        let active = crate::event_signer::active_signer();
+        let keys: Vec<_> = self
+            .cached
+            .direct_device_comparisons
+            .iter()
+            .filter_map(|(key, row)| {
+                (row.signed.core.request.realm_id==*realm_id &&
+            matches!(&row.start, DirectStart::Confirmed(branch) if &branch.through == previous))
+             .then_some(key.clone())
+            })
+            .collect();
+        for key in keys {
+            let Some(row) = self.cached.direct_device_comparisons.get_mut(&key) else {
+                continue;
+            };
+            let DirectStart::Confirmed(branch) = &mut row.start else {
+                continue;
+            };
+            let request = &row.signed.core.request;
+            let (local, peer) = if authority.as_ref() == Some(&request.reader.account_id) {
+                (&request.reader, &request.peer)
+            } else {
+                (&request.peer, &request.reader)
+            };
+            if authority.as_ref() != Some(&local.account_id)
+                || active.as_ref().and_then(|s| s.device_id()) != Some(local.device_id.as_str())
+                || local.device_id != row.local_device
+            {
+                continue;
+            }
+            for page in pages {
+                for view in page.rows().map_err(|e| e.to_string())? {
+                    let arkret_sdk::CommittedEventView::Full(full) = view else {
+                        continue;
+                    };
+                    let commit = &full.commit;
+                    if commit.stream_ref != head.stream_ref
+                        || commit.stream_position <= previous.stream_position
+                        || commit.stream_position > head.stream_position
+                        || full.event.actor_id != *full.event.actual_signer()
+                    {
+                        continue;
+                    }
+                    if !matches!(
+                        full.event.kind,
+                        arkret_sdk::EventKind::MessageCreate | arkret_sdk::EventKind::MessageRevise
+                    ) || full.event.actor_id.as_account_id() != Some(&peer.account_id)
+                    {
+                        continue;
+                    }
+                    let Some(fact) = page
+                        .message_signer(commit.stream_position)
+                        .map_err(|e| e.to_string())?
+                    else {
+                        branch.needs_review.insert(full.event.event_id.to_string());
+                        continue;
+                    };
+                    if fact.event_id == full.event.event_id
+                        && fact.actor == full.event.actor_id
+                        && fact.actor.as_account_id() == Some(&peer.account_id)
+                        && fact.device_id == peer.device_id
+                        && fact.verification_method == peer.verification_method
+                        && fact.key.public_key_base64url == peer.public_key_base64url
+                        && fact.key.authorization_ref.event_id == peer.device_authorize_event_id
+                    {
+                        branch.revisions.insert(
+                            fact.event_id.to_string(),
+                            arkret_sdk::CommittedEventRef {
+                                stream_ref: commit.stream_ref.clone(),
+                                stream_position: commit.stream_position,
+                                commit_id: commit.commit_id.clone(),
+                                event_id: fact.event_id.clone(),
+                            },
+                        );
+                    } else {
+                        branch.needs_review.insert(full.event.event_id.to_string());
+                    }
+                }
+            }
+            branch.through = head.clone();
+        }
+        Ok(())
+    }
+
+    pub(crate) fn direct_revision_needs_review(
+        &self,
+        realm: &arkret_sdk::RealmId,
+        source: &arkret_sdk::EventId,
+        device: &arkret_sdk::DeviceId,
+    ) -> bool {
+        self.cached.direct_device_comparisons.values().any(|row| {
+            let DirectStart::Confirmed(branch) = &row.start else {
+                return false;
+            };
+            &row.local_device == device
+                && row.signed.core.request.realm_id == *realm
+                && (branch.needs_review.contains(source.as_str())
+                    || branch.revisions.contains_key(source.as_str()))
+        })
+    }
+
+    pub(crate) fn comparison_for_revision(
+        &self,
+        realm: &arkret_sdk::RealmId,
+        source: &arkret_sdk::EventId,
+        device: &arkret_sdk::DeviceId,
+    ) -> Option<arkret_models_collaboration::contact_trust::ContactComparison> {
+        let stream = arkret_sdk::StreamRef::Realm {
+            realm_id: realm.clone(),
+        };
+        if self.realm_detail_invalidated(realm.as_str()) {
+            return None;
+        }
+        let key = serde_json::to_string(&stream).ok()?;
+        let live = self.cached.verified_commit_stream_cursors.get(&key)?;
+        let anchor = self.cached.verified_commit_stream_anchors.get(&key)?;
+        if anchor.stream_ref != stream
+            || anchor.commit_id != live.commit_id
+            || anchor.stream_position != live.stream_position
+            || self.stream_head(&stream).is_some_and(|seen| {
+                seen.stream_position > live.stream_position
+                    || (seen.stream_position == live.stream_position && &seen != live)
+            })
+        {
+            return None;
+        }
+        self.cached
+            .direct_device_comparisons
+            .values()
+            .filter_map(|row| {
+                let DirectStart::Confirmed(branch) = &row.start else {
+                    return None;
+                };
+                let reference = branch.revisions.get(source.as_str())?;
+                (&row.local_device == device
+                    && row.signed.core.request.realm_id == *realm
+                    && branch.start.stream_ref == stream
+                    && &branch.through == live
+                    && reference.stream_ref == stream
+                    && &reference.event_id == source
+                    && reference.stream_position > branch.start.stream_position
+                    && reference.stream_position <= live.stream_position)
+                    .then_some(&row.signed)
+            })
+            .max_by_key(|row| row.core.request.expires_at)
+            .cloned()
+    }
+
     pub(crate) fn direct_conversation_peer(
         &self,
         realm: &str,
@@ -126,6 +440,76 @@ mod tests {
             arkret_sdk::DidCoreId::new(format!("ak:did_core:web:{station}.example")).unwrap(),
         )
     }
+    #[test]
+    fn signed_direct_exchange_retains_both_local_challenges_and_defers_an_unavailable_cut() {
+        let _scope = crate::secure_key_store::DeviceSeedScopeTestGuard::replace(None);
+        let fixture = arkret_schema_conformance::spec_json_artifact(
+            "fixtures/final-conformance-closure-fixture.json",
+        )
+        .unwrap();
+        let sample = &fixture["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["vector_id"] == "ak.vector.contact.device_verification.v1")
+            .unwrap()["samples"][0]["comparison"];
+        let signed =
+            arkret_models_collaboration::contact_trust::ContactComparison::from_canonical_bytes(
+                &crate::canonical::canonical_json_bytes(sample).unwrap(),
+            )
+            .unwrap();
+        let request = &signed.core.request;
+        for (local, peer, nonce) in [
+            (&request.reader, &request.peer, &request.challenge),
+            (&request.peer, &request.reader, &signed.core.peer_challenge),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("direct.json");
+            let mut store = LocalStateStore::with_path(path.clone());
+            store
+                .write_root(&RootIndex {
+                    active_profile_id: Some("direct".into()),
+                    known_profiles: vec![AccountIndexEntry {
+                        profile_id: "direct".into(),
+                        authority: local.account_id.clone(),
+                    }],
+                    ..Default::default()
+                })
+                .unwrap();
+            store.ensure_cached_loaded();
+            store
+                .save_direct_conversation_peer(
+                    request.realm_id.to_string(),
+                    arkret_sdk::contact_operations::ContactPeer::Human {
+                        account_id: peer.account_id.clone(),
+                    },
+                )
+                .unwrap();
+            store
+                .cached
+                .accepted_human_contact_principals
+                .insert(peer.account_id.principal_id.to_string());
+            let _barrier = store
+                .record_comparison_at(
+                    local,
+                    signed.clone(),
+                    request.expires_at - chrono::Duration::seconds(1),
+                )
+                .unwrap();
+            drop(store);
+            let mut reopened = LocalStateStore::with_path(path);
+            reopened.ensure_cached_loaded();
+            let saved = reopened
+                .cached
+                .direct_device_comparisons
+                .get(nonce.as_str())
+                .unwrap();
+            assert_eq!(saved.local_device, local.device_id);
+            assert_eq!(saved.signed, signed);
+            assert_eq!(saved.start, DirectStart::Pending);
+        }
+    }
+
     #[test]
     fn direct_result_survives_pending_refresh_but_not_account_or_peer_changes() {
         // Session cache mutations share the signer/scope tests' process-wide fence.

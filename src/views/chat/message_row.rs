@@ -9,6 +9,7 @@ struct BodyState {
     blocked: bool,
     protocol: Option<AuthenticatedMessageContent>,
     source_committed: bool,
+    authenticated_text: bool,
     body: String,
     format: Option<arkret_sdk::TextFormat>,
     mentions: Vec<MentionNode>,
@@ -516,6 +517,7 @@ fn row_surface(
             blocked,
             protocol: message.protocol_content,
             source_committed: !message.pending && !message.failed,
+            authenticated_text: matches!(message.crypto_state, MessageCryptoState::Plaintext),
             body: message.body,
             format: message.content_format,
             mentions: message.mentions,
@@ -548,7 +550,29 @@ fn row_surface(
             );
         }
         let content = if let Some(source) = state.protocol {
-            super::attachment_renderer::render_protocol_content(
+            let verdict = if state.source_committed
+                && state.authenticated_text
+                && !source.external_bridge
+                && source.content.kind == arkret_sdk::ContentBlockKind::Text
+                && source.content.body == state.body
+                && source.content.parts.is_empty()
+                && state.mentions.is_empty()
+            {
+                match &source.scope {
+                    arkret_sdk::ScopeRef::Realm { realm_id } => {
+                        crate::views::contacts::device_comparison::revision_check(
+                            scope,
+                            body_app.clone(),
+                            realm_id.clone(),
+                            source.source.clone(),
+                        )
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            let text = super::attachment_renderer::render_protocol_content(
                 scope,
                 body_app.clone(),
                 &source,
@@ -556,7 +580,11 @@ fn row_surface(
                 &state.mentions,
                 &state.base,
                 image_visible,
-            )
+            );
+            match verdict {
+                Some(check) => block("contact-revision", vec![text, check]),
+                None => text,
+            }
         } else {
             render_message_body(
                 scope,

@@ -3050,6 +3050,51 @@ fn add_contacts_keys_zh(dict: &mut BuiltinTranslationDict) {
     // ── ContactRow ────────────────────────────────────────────────────
     dict.set("contacts.state.pending_incoming", "等待你处理");
     dict.set("contacts.state.pending_outgoing", "等待对方接受");
+    dict.set("contacts.compare.instructions", "只通过当面或独立可信渠道交换。双方先核对账号、站点、设备、公钥、授权事件和随机数。对方先分享本机资料，你粘贴后发起核对。整个过程须在五分钟内完成。");
+    dict.set(
+        "contacts.compare.exchange",
+        "核对资料（复制给对方，再粘贴对方返回的内容）",
+    );
+    dict.set("contacts.compare.device", "显示本机资料");
+    dict.set("contacts.compare.start", "发起独立核对");
+    dict.set("contacts.compare.confirm", "已独立核对，继续");
+    dict.set(
+        "contacts.compare.share_device",
+        "将本机公开资料交给对方。收到请求后，核对双方资料，粘贴请求并继续。",
+    );
+    dict.set(
+        "contacts.compare.share_request",
+        "交给对方核对。收到对方回复后，确认原请求未变，并独立比对两个随机数，再粘贴回复继续。",
+    );
+    dict.set(
+        "contacts.compare.share_core",
+        "交给发起方，双方独立核对全部资料和两个随机数。粘贴发起方签名并继续。",
+    );
+    dict.set(
+        "contacts.compare.share_signature",
+        "将签名原样交给对方。粘贴对方返回的双签记录并继续。",
+    );
+    dict.set(
+        "contacts.compare.return_proof",
+        "本机已保存核对记录。将以下双签记录交给发起方。记录不能证明任何特定消息已核实。",
+    );
+    dict.set(
+        "contacts.compare.recorded",
+        "核对记录已保存到本机。记录不追溯标记消息，也不授予设备权限。",
+    );
+    dict.set("contacts.compare.revision", "核验本版正文");
+    dict.set(
+        "contacts.compare.revision_checked",
+        "本版正文由独立核对过的设备签署。",
+    );
+    dict.set(
+        "contacts.compare.revision_review",
+        "设备或本机依据有变化，本版待复核。",
+    );
+    dict.set(
+        "contacts.compare.retry",
+        "未完成核对。请确认双方仍是联系人且设备有效，重新交换资料。",
+    );
     dict.set("contacts.state.accepted", "已是联系人");
     dict.set("contacts.state.rejected", "已拒绝");
     dict.set("contacts.state.tombstoned", "已删除");
