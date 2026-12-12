@@ -18,6 +18,7 @@ use crate::transport::media::call_scope;
 #[derive(Clone)]
 enum Output {
     List(Vec<CurrentState>),
+    Locked(arkret_models_crypto::CallCaptureSegmentCoordinates),
     Transcript(Rc<String>),
     Media(Rc<String>, bool),
 }
@@ -220,6 +221,28 @@ async fn load(
     let actor = ActorId::account(account.authority.clone());
     let secure = crate::secure_key_store::default_secure_key_store("inkson");
     let vault = ContentRootVault::new(secure.as_ref(), &actor, &endpoint);
+    let ScopeRef::Sidecar { sidecar_id } = parent else {
+        anyhow::bail!("private parent required");
+    };
+    let coords = arkret_models_crypto::CallCaptureSegmentCoordinates {
+        sidecar_id,
+        call_id: opening.call_id.clone(),
+        recording_id: opening.recording_id.clone(),
+        capture_kind: opening.capture_kind,
+        start_event_ref: start.event.event_id.clone(),
+        call_group_state_ref: opening
+            .capture_metadata
+            .key_ref
+            .as_ref()
+            .context("missing capture key")?
+            .group_state_ref
+            .clone(),
+    };
+    if vault.capture_segment(&coords).await?.is_none() {
+        own.check_session()?;
+        ensure!(context.session_matches(generation, &active));
+        return Ok(Output::Locked(coords));
+    }
     // Bound the in-memory player before the authenticated fetch.
     ensure!((1..=64 * 1024 * 1024).contains(&bytes));
     own.check_session()?;
@@ -315,11 +338,12 @@ pub(crate) fn panel(scope: &Scope, context: Rc<InksonContext>, parent: ScopeRef)
             }
         });
         let body = widgets::resource_content(
-            context,
+            context.clone(),
             "call-capture-history",
             request,
             "recovery.panel.loading",
             move |scope, result| match result {
+                Output::Locked(coords) => unlock(scope, context.clone(), selection, coords),
                 Output::Transcript(text) => {
                     widgets::paragraph("call-transcript", text.as_ref().clone())
                 }
@@ -378,6 +402,115 @@ pub(crate) fn panel(scope: &Scope, context: Rc<InksonContext>, parent: ScopeRef)
             ],
         )
     })
+}
+
+/// This action requests only a historical segment. It does not import the
+/// account checkpoint, authorize a new Device, or admit the reader to a call.
+fn unlock(
+    scope: &Scope,
+    context: Rc<InksonContext>,
+    selection: Cage<Selection>,
+    coords: arkret_models_crypto::CallCaptureSegmentCoordinates,
+) -> View {
+    use zeroize::{Zeroize as _, Zeroizing};
+    let words = scope.cage(String::new());
+    let busy = scope.cage(false);
+    let status = scope.cage(String::new());
+    let enabled = scope.bond(move || !busy.get());
+    let input = Box::new(
+        sapid::field("capture-unlock-passphrase")
+            .unstyled()
+            .label(context.translated(scope, "mls_unlock.placeholder"))
+            .control(move |field| {
+                sapid::password_input()
+                    .unstyled()
+                    .class("input")
+                    .field(field)
+                    .value(words)
+                    .enabled(enabled)
+                    .on_value_change(move |v| {
+                        words.revise(|prev| {
+                            prev.zeroize();
+                            *prev = v;
+                        })
+                    })
+            }),
+    ) as View;
+    let weak = scope.downgrade();
+    let _ = scope.on_cleanup(move || {
+        if words.is_alive() {
+            words.revise(|value| value.zeroize());
+        }
+    });
+    let action = Box::new(
+        sapid::button()
+            .unstyled()
+            .class("btn primary")
+            .enabled(enabled)
+            .label(context.translated(scope, "mls_unlock.button_idle"))
+            .on_press(move || {
+                if busy.get_untracked() {
+                    return;
+                }
+                let Some(owner) = weak.upgrade() else { return };
+                let generation = context.session_generation.get_untracked();
+                let active = context.active_account.get_untracked();
+                let Some(current) = active.clone() else {
+                    return;
+                };
+                let raw = Zeroizing::new(words.get_untracked());
+                words.revise(|value| value.zeroize());
+                let Some((private, _)) = crate::recovery_crypto::normalize_recovery_key_input(&raw)
+                    .map(Zeroizing::new)
+                    .and_then(|pass| {
+                        crate::hpke_backup::derive_recovery_keypair_from_recovery_key(&pass).ok()
+                    })
+                else {
+                    status
+                        .revise(|s| *s = crate::i18n::tr("mls_unlock.status.invalid_recovery_key"));
+                    return;
+                };
+                busy.revise(|v| *v = true);
+                status.revise(|s| *s = crate::i18n::tr("mls_unlock.button_busy"));
+                let context = context.clone();
+                let coords = coords.clone();
+                let weak = owner.downgrade();
+                let _ = owner.spawn(async move {
+                    let result = async {
+                        let api = crate::transport::auth::authed_api_ready(
+                            &context.base_url.get_untracked(),
+                            context.token.get_untracked(),
+                        )
+                        .await?;
+                        ensure!(context.session_matches(generation, &active));
+                        crate::mls::account_recovery::restore_capture_segment(
+                            &api,
+                            &current.authority,
+                            &current.device_id,
+                            &coords,
+                            &private,
+                        )
+                        .await
+                    }
+                    .await;
+                    if weak.upgrade().is_none() || !context.session_matches(generation, &active) {
+                        return;
+                    }
+                    busy.revise(|v| *v = false);
+                    if result.is_err() {
+                        status.revise(|s| *s = crate::i18n::tr("call.history_unavailable"));
+                    } else {
+                        // Re-read the latest authorized result and all original proofs.
+                        let selected = selection.get_untracked();
+                        selection.revise(|item| *item = selected);
+                    }
+                });
+            }),
+    ) as View;
+    widgets::stack(
+        "call-capture-unlock",
+        vec![input, action, widgets::paragraph("muted", status)],
+    )
 }
 
 #[test]

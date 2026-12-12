@@ -160,8 +160,92 @@ pub(crate) async fn restore_content_root_backups(
     policy: &arkret_sdk::RecoveryPolicySummary,
     replacement: Option<&RecoveredPcr>,
 ) -> anyhow::Result<usize> {
+    restore_history(
+        api,
+        secure,
+        account,
+        device,
+        material,
+        recovery_private_key,
+        policy,
+        replacement,
+        None,
+    )
+    .await
+}
+
+/// A selected private deposit is independently recoverable. Never install or
+/// mark the Device checkpoint secret as recovered on the strength of this packet.
+pub(crate) async fn restore_capture_segment(
+    api: &crate::transport::TransportClient,
+    account: &AccountId,
+    device: &arkret_sdk::DeviceId,
+    target: &arkret_models_crypto::CallCaptureSegmentCoordinates,
+    recovery_private_key: &[u8],
+) -> anyhow::Result<()> {
+    let material = super::restore::fetch_mls_restore_payload_with_unlock_proof(
+        api,
+        account.principal_id.as_str(),
+        device.as_str(),
+    )
+    .await?;
+    let policy = crate::recovery_flow::fetch_active_recovery_policy(api)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("no active owner recovery policy"))?;
+    let secure = crate::secure_key_store::default_secure_key_store("inkson");
+    restore_history(
+        api,
+        secure.as_ref(),
+        account,
+        device,
+        &material,
+        recovery_private_key,
+        &policy,
+        None,
+        Some(target),
+    )
+    .await?;
+    Ok(())
+}
+
+fn confirmed_series_material(
+    material: &serde_json::Value,
+    account: &AccountId,
+    target: Option<&arkret_models_crypto::CallCaptureSegmentCoordinates>,
+) -> anyhow::Result<arkret_sdk::BackupActiveSeriesState> {
     super::restore::validate_backup_account(material, account, account.principal_id.as_str())?;
-    super::restore::verify_active_backup_series(material, "secret_storage")?;
+    let state = super::current_basis::state_from_payload(material)?;
+    if target.is_some()
+        && matches!(
+            state.secret_storage,
+            arkret_sdk::BackupActiveSeriesPointer::Absent {}
+        )
+    {
+        anyhow::ensure!(
+            material
+                .get("backups")
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(Vec::is_empty),
+            "absent owner series cannot name active backups"
+        );
+    } else {
+        super::restore::verify_active_backup_series(material, "secret_storage")?;
+    }
+    Ok(state)
+}
+
+async fn restore_history(
+    api: &crate::transport::TransportClient,
+    secure: &dyn crate::secure_key_store::SecureKeyStore,
+    account: &AccountId,
+    device: &arkret_sdk::DeviceId,
+    material: &serde_json::Value,
+    recovery_private_key: &[u8],
+    policy: &arkret_sdk::RecoveryPolicySummary,
+    replacement: Option<&RecoveredPcr>,
+    target: Option<&arkret_models_crypto::CallCaptureSegmentCoordinates>,
+) -> anyhow::Result<usize> {
+    let state = confirmed_series_material(material, account, target)?;
     anyhow::ensure!(
         policy.account_id == *account,
         "root recovery policy belongs to another Account"
@@ -178,7 +262,6 @@ pub(crate) async fn restore_content_root_backups(
         anyhow::anyhow!("root recovery policy omitted its recipient configuration")
     })?;
     policy.validate_shape()?;
-    let state = super::current_basis::state_from_payload(material)?;
     let basis = super::current_basis::ConfirmedBackupBasis::read(
         api,
         account,
@@ -205,12 +288,25 @@ pub(crate) async fn restore_content_root_backups(
         .into_iter()
         .map(serde_json::from_value::<arkret_sdk::KeyBackup>)
         .collect::<Result<Vec<_>, _>>()?;
-    let deposits = sidecar_deposits::unlock(api, &http, &state, device, &basis, &active).await?;
-    for (backup, deposit_key) in active.into_iter().map(|packet| (packet, None)).chain(
-        deposits
-            .into_iter()
-            .map(|(packet, key)| (packet, Some(key))),
-    ) {
+    let deposits =
+        sidecar_deposits::unlock(api, &http, &state, device, &basis, &active, target).await?;
+    let mut recovered_target = false;
+    for (backup, deposit_key) in active
+        .into_iter()
+        .filter(|packet| target.is_none() || deposits.replacements.contains(&packet.backup_id))
+        .map(|packet| (packet, None))
+        .chain(
+            deposits
+                .originals
+                .into_iter()
+                .map(|(packet, key)| (packet, Some(key))),
+        )
+    {
+        if let Some(coords) = target
+            && !matches!(backup.contents.as_slice(),[item] if item.capture_segment.as_ref()==Some(coords))
+        {
+            continue;
+        }
         backup.validate()?;
         let roots = backup
             .contents
@@ -262,6 +358,13 @@ pub(crate) async fn restore_content_root_backups(
             )?;
             basis.check()?;
             source.check_session()?;
+            if let Some(coords) = target {
+                anyhow::ensure!(
+                    &segment.coordinates() == coords,
+                    "capture coordinates changed during unlock"
+                );
+                recovered_target = true;
+            }
             vault.retain_capture_segment(&segment).await?;
             basis.check()?;
             continue;
@@ -287,6 +390,10 @@ pub(crate) async fn restore_content_root_backups(
     );
     basis.check()?;
     source.check_session()?;
+    anyhow::ensure!(
+        target.is_none() || recovered_target,
+        "no current recovery recipient for the selected capture"
+    );
     Ok(restored.len())
 }
 
@@ -668,5 +775,66 @@ mod tests {
             assert!(open_content_root_backup(&backup, &wrong_private, verify).is_err());
             assert!(open_content_root_backup(&backup, &retained_daily_secret.key, verify).is_err());
         }
+    }
+}
+
+#[test]
+fn independent_capture_unlock_uses_the_confirmed_absent_owner_series() {
+    use ed25519_dalek::{Signature, VerifyingKey};
+    let data =
+        arkret_schema_conformance::spec_json_artifact("fixtures/content-history-fixture.json")
+            .unwrap();
+    let (private, _) = crate::hpke_backup::derive_recovery_keypair_from_recovery_key(
+        data["hpke_grant"]["mnemonic"].as_str().unwrap(),
+    )
+    .unwrap();
+    let samples = data["sidecar_capture_deposits"].as_array().unwrap();
+    assert_eq!(samples.len(), 2);
+    for sample in samples {
+        let response: arkret_models_integration::KeysBackupsUnlockResponseBody =
+            serde_json::from_value(sample["response"].clone()).unwrap();
+        let arkret_models_integration::KeysBackupsUnlockResponseBody::Sidecar(receipt) = response
+        else {
+            panic!("missing Agent deposit")
+        };
+        let backup = &receipt.backup;
+        let account = backup.actor_id.as_account_id().unwrap();
+        let coords = backup.contents[0].capture_segment.as_ref().unwrap();
+        let current = arkret_sdk::BackupActiveSeriesState {
+            account_id: account.clone(),
+            control_realm_id: arkret_sdk::RealmId::from_event_id(
+                &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [42; 32]),
+            ),
+            authority_commit_id: arkret_wire::StreamCommitId::from_digest([7; 32]),
+            secret_storage: arkret_sdk::BackupActiveSeriesPointer::Absent {},
+        };
+        let empty = serde_json::json!({"active_series":current,"backups":[]});
+        assert_eq!(
+            confirmed_series_material(&empty, account, Some(coords)).unwrap(),
+            current
+        );
+        arkret_sdk::http_client::verify_sidecar_deposit(&receipt).unwrap();
+        let key = VerifyingKey::from_bytes(
+            arkret_sdk::base64url_decode(receipt.deposit_signer_key.public_key_base64url.as_str())
+                .unwrap()
+                .as_slice()
+                .try_into()
+                .unwrap(),
+        )
+        .unwrap();
+        let recovered = arkret_crypto::content_history::open_call_capture_segment_backup(
+            backup,
+            &private,
+            |bytes, proof| {
+                let signature = Signature::from_slice(
+                    &arkret_sdk::base64url_decode(proof.signature.as_str()).unwrap(),
+                )
+                .unwrap();
+                key.verify_strict(bytes, &signature)
+                    .map_err(|error| arkret_crypto::Error::Protocol(error.to_string()))
+            },
+        )
+        .unwrap();
+        assert_eq!(recovered.coordinates(), *coords);
     }
 }

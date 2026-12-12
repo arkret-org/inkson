@@ -16,6 +16,12 @@ fn private_item(summary: &KeyBackupSummary) -> bool {
             .is_some_and(|root| matches!(root.effective_scope, ScopeRef::Sidecar { .. }))
 }
 
+#[derive(Default)]
+pub(super) struct Deposits {
+    pub(super) originals: Vec<(KeyBackup, ed25519_dalek::VerifyingKey)>,
+    pub(super) replacements: Vec<arkret_sdk::BackupId>,
+}
+
 pub(super) async fn unlock(
     api: &crate::transport::TransportClient,
     http: &arkret_sdk::http_client::Client,
@@ -23,7 +29,8 @@ pub(super) async fn unlock(
     device: &arkret_sdk::DeviceId,
     basis: &ConfirmedBackupBasis,
     active: &[KeyBackup],
-) -> Result<Vec<(KeyBackup, ed25519_dalek::VerifyingKey)>> {
+    target: Option<&arkret_models_crypto::CallCaptureSegmentCoordinates>,
+) -> Result<Deposits> {
     let mut query = arkret_sdk::KeyBackupsListQuery {
         series_id: None,
         backup_kind: Some(arkret_sdk::BackupKind::SecretStorage),
@@ -37,7 +44,7 @@ pub(super) async fn unlock(
         .origin()
         .ascii_serialization();
     let mut seen = std::collections::BTreeSet::new();
-    let mut deposits = Vec::new();
+    let mut deposits = Deposits::default();
     let mut bytes = 0usize;
     loop {
         basis.check()?;
@@ -53,6 +60,11 @@ pub(super) async fn unlock(
             "private recovery inventory exceeds the metadata budget"
         );
         for summary in page.backups {
+            if let Some(coords) = target
+                && !matches!(summary.contents.as_slice(),[item] if item.capture_segment.as_ref()==Some(coords))
+            {
+                continue;
+            }
             if Some(&summary.series_id) == garth::mls::backup_selection::active_series_id(current)
                 || summary.device_id.is_some()
                 || !private_item(&summary)
@@ -75,6 +87,7 @@ pub(super) async fn unlock(
                         && packet.contents == summary.contents),
                     "private replacement is not in the accepted owner series"
                 );
+                deposits.replacements.push(replacement.clone());
                 continue;
             }
             let signer = crate::event_signer::active_signer()
@@ -127,7 +140,7 @@ pub(super) async fn unlock(
                 receipt.deposit_signer_key.public_key_base64url.as_str(),
             )?;
             let key = ed25519_dalek::VerifyingKey::from_bytes(bytes.as_slice().try_into()?)?;
-            deposits.push((receipt.backup, key));
+            deposits.originals.push((receipt.backup, key));
         }
         let Some(cursor) = page.next_cursor else {
             break;
