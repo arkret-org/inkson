@@ -309,12 +309,30 @@ pub(super) async fn account_frame(
                 "Private subscription window does not select a Sidecar",
             ));
         };
-        let response =
-            if window.preview_only == Some(true) || snapshot_window_basis(window).is_some() {
-                None
-            } else {
-                Some(client.snapshot_head(&window.stream_ref).await?)
-            };
+        let response = if window.preview_only == Some(true) {
+            None
+        } else {
+            let response = client.snapshot_head(&window.stream_ref).await?;
+            let snapshot = response.value()?;
+            // The historical anchor authenticates a prefix, never a later
+            // current. Only publish a current at this exact account cut.
+            if !matches!(snapshot.visible_stream_heads.as_slice(), [head]
+                if head.stream_ref==window.stream_ref
+                && head.stream_position.checked_add(1)==Some(window.next_position)
+                && head.commit_id==window.head_commit_ref)
+            {
+                return Err(garth::Error::AuthorityCutBehind);
+            }
+            if snapshot_window_basis(window).is_some() {
+                garth::own_station_results::consume_bound_snapshot(&response, &window.stream_ref)?;
+                let (reference, _) = snapshot.sidecar_history_definition()?;
+                garth::own_station_results::read_sidecar_history_create(
+                    &client, &response, &reference,
+                )
+                .await?;
+            }
+            Some(response)
+        };
         admit_window(
             &client,
             response.as_ref(),

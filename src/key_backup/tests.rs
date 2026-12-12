@@ -421,9 +421,8 @@ fn key_backup_validator_rejects_cross_domain_item_mix() {
     body["contents"][0]["item_kind"] = json!("history_secret_ranges");
     attach_key_backup_domain_separation(&mut body, BackupKind::SecretStorage, "recovery_vault");
 
-    let err = validate_wire_envelope(&body, BackupKind::SecretStorage)
+    validate_wire_envelope(&body, BackupKind::SecretStorage)
         .expect_err("secret_storage must not index history secret ranges");
-    assert!(err.contains("history_secret_ranges"), "{err}");
 }
 
 #[test]

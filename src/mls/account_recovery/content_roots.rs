@@ -6,6 +6,7 @@ use garth::mls::content_roots::ContentRootVault;
 
 mod cleanup;
 mod progress;
+mod sidecar_deposits;
 pub(crate) use progress::{PersonalHistoryProgress, personal_history_progress};
 
 #[derive(Debug, thiserror::Error)]
@@ -200,15 +201,27 @@ pub(crate) async fn restore_content_root_backups(
     let mut required = std::collections::BTreeSet::new();
     let mut restored = replacement.map(|pcr| pcr.roots.clone()).unwrap_or_default();
     basis.check()?;
-    for body in crate::mls::runtime::all_secret_storage_backups(material) {
-        let backup: arkret_sdk::KeyBackup = serde_json::from_value(body)?;
+    let active = crate::mls::runtime::all_secret_storage_backups(material)
+        .into_iter()
+        .map(serde_json::from_value::<arkret_sdk::KeyBackup>)
+        .collect::<Result<Vec<_>, _>>()?;
+    let deposits = sidecar_deposits::unlock(api, &http, &state, device, &basis, &active).await?;
+    for (backup, deposit_key) in active.into_iter().map(|packet| (packet, None)).chain(
+        deposits
+            .into_iter()
+            .map(|(packet, key)| (packet, Some(key))),
+    ) {
         backup.validate()?;
         let roots = backup
             .contents
             .iter()
             .filter_map(|item| item.root_ref.clone())
             .collect::<std::collections::BTreeSet<_>>();
-        if roots.is_empty() {
+        let capture = backup
+            .contents
+            .iter()
+            .any(|item| item.capture_segment.is_some());
+        if roots.is_empty() && !capture {
             continue;
         }
         required.extend(roots);
@@ -220,25 +233,43 @@ pub(crate) async fn restore_content_root_backups(
             continue;
         }
         backup.validate_recovery_recipient(policy, backup.created_at)?;
-        let key = super::current_basis::verify_envelope_source(
-            &http,
-            &source,
-            account,
-            &state.control_realm_id,
-            &backup,
-        )
-        .await?;
+        let key = match deposit_key {
+            Some(verified) => verified,
+            None => {
+                super::current_basis::verify_envelope_source(
+                    &http,
+                    &source,
+                    account,
+                    &state.control_realm_id,
+                    &backup,
+                )
+                .await?
+            }
+        };
         basis.check()?;
         let signature = ed25519_dalek::Signature::from_slice(&arkret_sdk::base64url_decode(
             backup.signature_proof.signature.as_str(),
         )?)?;
+        let verify = |bytes: &[u8], _proof: &arkret_models_crypto::KeyBackupSignatureProof| {
+            key.verify_strict(bytes, &signature)
+                .map_err(|error| arkret_crypto::Error::Protocol(error.to_string()))
+        };
+        if capture {
+            let segment = arkret_crypto::content_history::open_call_capture_segment_backup(
+                &backup,
+                recovery_private_key,
+                verify,
+            )?;
+            basis.check()?;
+            source.check_session()?;
+            vault.retain_capture_segment(&segment).await?;
+            basis.check()?;
+            continue;
+        }
         let plaintext = arkret_crypto::content_history::open_content_root_backup(
             &backup,
             recovery_private_key,
-            |bytes, _proof| {
-                key.verify_strict(bytes, &signature)
-                    .map_err(|error| arkret_crypto::Error::Protocol(error.to_string()))
-            },
+            verify,
         )?;
         for item in plaintext.items {
             if let arkret_models_crypto::SecretStorageEntry::ContentRoot(root) = item {

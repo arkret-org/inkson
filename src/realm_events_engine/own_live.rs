@@ -1829,9 +1829,9 @@ pub(super) mod tests {
     #[test]
     fn reconnect_realm_resync_clears_only_the_cursor_and_keeps_the_delay() {
         let mut state = SubscriptionState::default();
-        let realm = withheld(0, None).commit().realm_id.clone();
+        let stream = withheld(0, None).commit().stream_ref.clone();
         let dropped: HintFrame = serde_json::from_value(serde_json::json!({
-            "kind":"dropped", "realm_id":realm, "cursor":"ak:cursor:resume", "reconnect_after_ms":120000,
+            "kind":"dropped", "stream_ref":stream, "cursor":"ak:cursor:resume", "reconnect_after_ms":120000,
         })).unwrap();
         dropped.validate().unwrap();
         assert_eq!(state.reconnect(&dropped), Some(Duration::from_secs(120)));

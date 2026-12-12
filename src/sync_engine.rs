@@ -1818,7 +1818,21 @@ impl InksonAccountProjector {
                 .map(|(_, history)| history)
                 .unwrap_or_default();
             let mut verified = Vec::with_capacity(batch.frames.len());
+            let selected = self
+                .request_filter
+                .as_ref()
+                .and_then(|filter| filter.stream_refs.as_deref())
+                .unwrap_or_default();
             for frame in &batch.frames {
+                let mut seen = std::collections::BTreeSet::new();
+                for entry in frame.sidecar_windows.iter().flatten() {
+                    let stream = &entry.window.stream_ref;
+                    if !selected.contains(stream) || !seen.insert(stream) {
+                        return Err(garth::Error::Protocol(
+                            "unexpected private stream in account window".to_owned(),
+                        ));
+                    }
+                }
                 verified.push(
                     crate::runtime::boxed_future_from(|| {
                         crate::realm_events_engine::verify_account_frame_recovering(
@@ -2192,12 +2206,28 @@ async fn current_index_maintenance(
 
 fn selected_account_filter(ctx: &SyncEngineContext) -> AccountFilter {
     let realm = ctx.selected_realm_id.get();
-    let realms = arkret_sdk::RealmId::new(realm.trim().to_owned())
-        .ok()
-        .into_iter()
-        .collect();
+    let selected = arkret_sdk::RealmId::new(realm.trim().to_owned()).ok();
+    // A Realm detail selector never implicitly subscribes to an owner's
+    // private history. Add only the stream proven by the admitted creation.
+    let stream_refs = selected.as_ref().and_then(|realm_id| {
+        let private = ctx
+            .state_store
+            .read(|store| {
+                store.private_stream_for_project(&ctx.account.authority, realm_id.as_str())
+            })
+            .ok()
+            .flatten()?;
+        let sidecar_id = arkret_sdk::SidecarId::new(private).ok()?;
+        Some(vec![
+            arkret_sdk::StreamRef::Realm {
+                realm_id: realm_id.clone(),
+            },
+            arkret_sdk::StreamRef::Sidecar { sidecar_id },
+        ])
+    });
     AccountFilter {
-        realm_ids: Some(realms),
+        realm_ids: Some(selected.into_iter().collect()),
+        stream_refs,
         max_window_event_count: Some(20),
         lazy_load_members: Some(true),
         ..Default::default()

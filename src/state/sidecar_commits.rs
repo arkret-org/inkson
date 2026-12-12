@@ -314,12 +314,12 @@ impl LocalStateStore {
         })
     }
 
-    pub(crate) fn invalidate_sidecar_current(&mut self, realm: Option<&str>) {
+    pub(crate) fn invalidate_sidecar_current(&mut self, sidecar: Option<&str>) {
         self.ensure_cached_loaded();
-        match realm {
-            Some(realm) => {
-                self.sidecar_replicas.0.remove(realm);
-                self.cached.verified_sidecar_current.remove(realm);
+        match sidecar {
+            Some(sidecar) => {
+                self.sidecar_replicas.0.remove(sidecar);
+                self.cached.verified_sidecar_current.remove(sidecar);
             }
             None => {
                 self.sidecar_replicas.0.clear();
@@ -332,7 +332,7 @@ impl LocalStateStore {
     /// A verified suffix, withheld row or an old current cut is not a fold.
     pub(crate) fn verified_sidecar_inputs(
         &self,
-        realm: &str,
+        sidecar: &str,
     ) -> anyhow::Result<(
         RealmStateSnapshot,
         BTreeMap<String, Vec<arkret_sdk::CommittedEventFullView>>,
@@ -340,7 +340,7 @@ impl LocalStateStore {
         let snapshot = self.with_unoverlaid_account_fields(|state| {
             state
                 .verified_sidecar_current
-                .get(realm)
+                .get(sidecar)
                 .map(|snapshot| (**snapshot).clone())
                 .ok_or_else(|| {
                     anyhow::anyhow!(

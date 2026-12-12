@@ -2363,6 +2363,7 @@ export async function mockArkretApi(
       const catchup = url.searchParams.get("catchup") === "true";
       const filter = JSON.parse(url.searchParams.get("filter") ?? "{}");
       const requestedRealms: string[] | undefined = filter.realm_ids;
+      const selectedStreams = filter.stream_refs as Array<{ kind: string; realm_id?: string }> | undefined;
       const scope = canonicalJson(filter);
       const after = url.searchParams.get("after");
       const replaceFilter = url.searchParams.get("replace_filter") === "true";
@@ -2549,7 +2550,10 @@ export async function mockArkretApi(
           .filter((fixture) => Object.hasOwn(frame.realms, String(fixture.snapshot.realm_id))),
       });
       for (const realmId of Object.keys(frame.realms)) {
-        if (requestedRealms && !requestedRealms.includes(realmId)) delete frame.realms[realmId];
+        if (
+          (requestedRealms && !requestedRealms.includes(realmId)) ||
+          (selectedStreams && !selectedStreams.some((stream) => stream.kind === "realm" && stream.realm_id === realmId))
+        ) delete frame.realms[realmId];
       }
       // Re-deliver the native complete cut, including every held Full, when a
       // known continuation missed accepted writes. Never infer current from a
