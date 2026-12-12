@@ -6,18 +6,18 @@ use arkret_wire::MlsWelcomeDelivery;
 pub(crate) async fn journal_recipient_batch(
     state: &crate::runtime::input::StateStoreHandle,
     deliveries: &[arkret_models_collaboration::device_messages::RecipientDelivery],
-) -> Result<usize, String> {
+) -> Result<usize, crate::state::RecipientJournalError> {
     if deliveries.is_empty() {
         return Ok(0);
     }
     let count = state.write(|store| store.ingest_recipient_deliveries(deliveries))?;
     let barrier = state
         .read(crate::state::LocalStateStore::begin_durable_flush)
-        .map_err(|error| format!("begin durable to-device journal: {error}"))?;
+        .map_err(|error| crate::state::RecipientJournalError::Storage(error.to_string()))?;
     barrier
         .wait()
         .await
-        .map_err(|error| format!("persist the to-device Welcome journal: {error}"))?;
+        .map_err(|error| crate::state::RecipientJournalError::Storage(error.to_string()))?;
     Ok(count)
 }
 

@@ -2,6 +2,18 @@ use arkret_wire::event_kind_str;
 
 use super::*;
 
+#[derive(Debug, thiserror::Error)]
+pub enum RecipientJournalError {
+    #[error("invalid recipient delivery: {0}")]
+    Invalid(String),
+    #[error("recipient delivery content changed for {0}")]
+    Conflict(String),
+    #[error("recipient {0} is full; consume pending deliveries before retrying")]
+    Full(&'static str),
+    #[error("recipient journal persistence failed: {0}")]
+    Storage(String),
+}
+
 fn commit_stream_cursor_key(scope: &garth::CursorScope) -> arkret_sdk::Result<String> {
     debug_assert!(matches!(scope, garth::CursorScope::CommitStream { .. }));
     serde_json::to_string(scope).map_err(Into::into)
@@ -495,212 +507,165 @@ impl LocalStateStore {
         let _ = self.flush();
     }
 
-    pub fn ingest_to_device_messages(
-        &mut self,
-        messages: &[arkret_sdk::DeviceMessageEnvelope],
-    ) -> usize {
-        if messages.is_empty() {
-            return 0;
-        }
-        self.ensure_cached_loaded();
-        let now = Utc::now();
-        // An expired DeviceMessage is still a queued delivery until ACK. Keep
-        // the exact envelope in the durable journal even if product effects
-        // later decide its payload is too old to apply.
-        let receipts_before_retain = self.cached.to_device_receipts.len();
-        self.cached
-            .to_device_receipts
-            .retain(|_, receipt| receipt.expires_at > now);
-        let pruned_receipts = receipts_before_retain != self.cached.to_device_receipts.len();
-        for persisted in &self.cached.to_device_inbox {
-            if let (Ok(key), Ok(digest), Some(expires_at)) = (
-                to_device_message_dedup_key(persisted),
-                arkret_sdk::canonical::canonical_sha256(persisted),
-                to_device_message_expiry(persisted),
-            ) {
-                self.cached
-                    .to_device_receipts
-                    .entry(key)
-                    .or_insert(DeviceMessageReceipt {
-                        canonical_digest: digest,
-                        expires_at,
-                    });
-            }
-        }
-        let mut inserted = 0;
-        let mut read_cursor_updated = false;
-        let mut invite_delivery_updated = false;
-        let mut conflict = None;
-        for message in messages {
-            let key = to_device_envelope_dedup_key(message);
-            let Ok(message) = serde_json::to_value(message) else {
-                continue;
-            };
-            let Some(expires_at) = to_device_message_expiry(&message) else {
-                conflict = Some(format!("device_message_conflict: invalid expiry for {key}"));
-                break;
-            };
-            let Ok(digest) = arkret_sdk::canonical::canonical_sha256(&message) else {
-                conflict = Some(format!(
-                    "device_message_conflict: canonicalization failed for {key}"
-                ));
-                break;
-            };
-            match self.cached.to_device_receipts.get(&key) {
-                Some(existing) if existing.canonical_digest == digest => continue,
-                Some(_) => {
-                    conflict = Some(format!(
-                        "device_message_conflict: envelope changed for {key}"
-                    ));
-                    break;
-                }
-                None => {
-                    if self.cached.to_device_receipts.len() >= TO_DEVICE_RECEIPTS_MAX {
-                        conflict = Some(
-                            "device_message_receipt_capacity: durable receipt capacity exhausted"
-                                .to_owned(),
-                        );
-                        break;
-                    }
-                    self.cached.to_device_receipts.insert(
-                        key,
-                        DeviceMessageReceipt {
-                            canonical_digest: digest,
-                            expires_at,
-                        },
-                    );
-                }
-            }
-            if !to_device_message_expired(&message, now) {
-                read_cursor_updated |= self.ingest_read_cursor_update_message(&message);
-                invite_delivery_updated |= self.ingest_invite_delivery_update_message(&message);
-            }
-            self.cached.to_device_inbox.push(message);
-            inserted += 1;
-        }
-        let overflow = self
-            .cached
-            .to_device_inbox
-            .len()
-            .saturating_sub(TO_DEVICE_INBOX_MAX);
-        if overflow > 0 {
-            self.cached.to_device_inbox.drain(0..overflow);
-        }
-        if inserted > 0 || overflow > 0 {
-            // Rebuild only during bounded inbox maintenance, never per Realm read.
-            let mut index: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-            for (position, message) in self.cached.to_device_inbox.iter().enumerate() {
-                // A Welcome is not an Event and carries no Event kind: it is a
-                // producer-signed `MlsWelcomeDelivery` recipient object. The
-                // only sound test is whether the delivery parses closed and
-                // passes its own shape validation.
-                let Some(delivery) = crate::mls::welcome_delivery::welcome_from_inbox_row(message)
-                else {
-                    continue;
-                };
-                if let Ok(key) = serde_json::to_string(&delivery.effective_scope) {
-                    index.entry(key).or_default().push(position);
-                }
-            }
-            self.cached.mls_welcome_inbox_index = index.into();
-        }
-        if inserted > 0
-            || pruned_receipts
-            || overflow > 0
-            || read_cursor_updated
-            || invite_delivery_updated
-        {
-            let _ = self.flush();
-        }
-        if let Some(conflict) = conflict {
-            *self.lock_persist_health() = Some(conflict);
-        }
-        inserted
-    }
-
-    /// Journal both closed recipient queue branches before the caller ACKs a
-    /// page. A Welcome keeps its own wire identity and is never encoded as a
-    /// DeviceMessageEnvelope. If the local journal is full, leave the server
-    /// queue unacknowledged so the page can be retried after local recovery.
+    /// Validate a whole page before installing any receipt or product effect.
+    /// A replay must still cross the durable barrier before its ACK.
     pub fn ingest_recipient_deliveries(
         &mut self,
         deliveries: &[arkret_models_collaboration::device_messages::RecipientDelivery],
-    ) -> Result<usize, String> {
+    ) -> Result<usize, RecipientJournalError> {
+        use RecipientJournalError::{Conflict, Full, Invalid, Storage};
         use arkret_models_collaboration::device_messages::RecipientDelivery;
-
+        if deliveries.is_empty() {
+            return Ok(0);
+        }
         self.ensure_cached_loaded();
+        let now = Utc::now();
+        let mut receipts = self.cached.to_device_receipts.clone();
+        receipts.retain(|_, receipt| receipt.expires_at > now);
+        let mut known_welcomes = BTreeMap::new();
+        for row in &self.cached.to_device_inbox {
+            if let Some(welcome) = crate::mls::welcome_delivery::welcome_from_inbox_row(row) {
+                known_welcomes.insert(
+                    welcome.welcome_id.to_string(),
+                    serde_json::to_value(welcome).map_err(|e| Invalid(e.to_string()))?,
+                );
+            } else if let Ok(key) = to_device_message_dedup_key(row)
+                && !receipts.contains_key(&key)
+                && let Some(expires_at) = to_device_message_expiry(row)
+            {
+                receipts.insert(
+                    key,
+                    DeviceMessageReceipt {
+                        canonical_digest: arkret_sdk::canonical::canonical_sha256(row)
+                            .map_err(|e| Invalid(e.to_string()))?,
+                        expires_at,
+                    },
+                );
+            }
+        }
         let mut messages = Vec::new();
-        let mut new_welcomes = Vec::new();
-        let mut known_welcomes: BTreeMap<String, Value> = self
-            .cached
-            .to_device_inbox
-            .iter()
-            .filter_map(crate::mls::welcome_delivery::welcome_from_inbox_row)
-            .filter_map(|welcome| {
-                serde_json::to_value(&welcome)
-                    .ok()
-                    .map(|value| (welcome.welcome_id.to_string(), value))
-            })
-            .collect();
+        let mut welcomes = Vec::new();
         for delivery in deliveries {
             match delivery {
                 RecipientDelivery::DeviceMessage { device_message } => {
-                    messages.push(device_message.clone());
+                    let key = to_device_envelope_dedup_key(device_message);
+                    let value =
+                        serde_json::to_value(device_message).map_err(|e| Invalid(e.to_string()))?;
+                    let expires_at = to_device_message_expiry(&value)
+                        .ok_or_else(|| Invalid("invalid device message expiry".into()))?;
+                    let canonical_digest = arkret_sdk::canonical::canonical_sha256(&value)
+                        .map_err(|e| Invalid(e.to_string()))?;
+                    if let Some(existing) = receipts.get(&key) {
+                        if existing.canonical_digest != canonical_digest {
+                            return Err(Conflict(key));
+                        }
+                        continue;
+                    }
+                    if receipts.len() >= TO_DEVICE_RECEIPTS_MAX {
+                        return Err(Full("receipt index"));
+                    }
+                    receipts.insert(
+                        key,
+                        DeviceMessageReceipt {
+                            canonical_digest,
+                            expires_at,
+                        },
+                    );
+                    messages.push(value);
                 }
                 RecipientDelivery::MlsWelcome { mls_welcome } => {
                     mls_welcome
                         .validate_shape()
-                        .map_err(|error| format!("invalid MLS Welcome delivery: {error}"))?;
-                    let value = serde_json::to_value(mls_welcome)
-                        .map_err(|error| format!("serialize MLS Welcome delivery: {error}"))?;
+                        .map_err(|e| Invalid(e.to_string()))?;
+                    let value =
+                        serde_json::to_value(mls_welcome).map_err(|e| Invalid(e.to_string()))?;
                     let key = mls_welcome.welcome_id.to_string();
-                    match known_welcomes.get(&key) {
-                        Some(existing) if existing == &value => continue,
-                        Some(_) => {
-                            return Err(format!("MLS Welcome id {key} changed signed bytes"));
+                    if let Some(existing) = known_welcomes.get(&key) {
+                        if existing != &value {
+                            return Err(Conflict(key));
                         }
-                        None => {
-                            known_welcomes.insert(key, value.clone());
-                            new_welcomes.push((mls_welcome.effective_scope.clone(), value));
-                        }
+                        continue;
                     }
+                    known_welcomes.insert(key, value.clone());
+                    let scope = serde_json::to_string(&mls_welcome.effective_scope)
+                        .map_err(|e| Invalid(e.to_string()))?;
+                    welcomes.push((scope, value));
                 }
             }
         }
-        let mut new_message_keys = BTreeSet::new();
-        for message in &messages {
-            let key = to_device_envelope_dedup_key(message);
-            if !self.cached.to_device_receipts.contains_key(&key) {
-                new_message_keys.insert(key);
+        let inserted = messages.len() + welcomes.len();
+        let mut consumed = BTreeSet::new();
+        if self.cached.to_device_inbox.len() + inserted > TO_DEVICE_INBOX_MAX {
+            // The read marker was folded with its durable receipt. Free only
+            // rows whose projection is present, never an unprocessed Welcome.
+            for (index, row) in self.cached.to_device_inbox.iter().enumerate() {
+                if row["kind"].as_str()
+                    == Some(arkret_wire::ActorPrivateUpdateKind::READ_CURSOR_UPDATE)
+                    && let Some(realm) = row["content"]["realm_id"].as_str()
+                    && let Ok(scope) = serde_json::from_value::<ReadCursorScope>(
+                        row["content"]["read_scope"].clone(),
+                    )
+                    && self
+                        .cached
+                        .read_cursors
+                        .contains_key(&read_cursor_key(realm, &scope))
+                    && let Ok(key) = to_device_message_dedup_key(row)
+                    && self.cached.to_device_receipts.contains_key(&key)
+                {
+                    consumed.insert(index);
+                }
+            }
+            if self.cached.to_device_inbox.len() - consumed.len() + inserted > TO_DEVICE_INBOX_MAX {
+                return Err(Full("inbox"));
             }
         }
-        if self.cached.to_device_inbox.len() + new_message_keys.len() + new_welcomes.len()
-            > TO_DEVICE_INBOX_MAX
-        {
-            return Err("recipient delivery journal is full; page remains unacknowledged".into());
-        }
-        let mut inserted = self.ingest_to_device_messages(&messages);
-        if let Some(error) = self.persist_error() {
-            return Err(error);
-        }
-        for (scope, value) in new_welcomes {
-            let position = self.cached.to_device_inbox.len();
-            self.cached.to_device_inbox.push(serde_json::json!({
-                "delivery_kind": "mls_welcome",
-                "mls_welcome": value,
-            }));
-            let key = serde_json::to_string(&scope)
-                .map_err(|error| format!("serialize MLS Welcome scope: {error}"))?;
-            self.cached
-                .mls_welcome_inbox_index
-                .entry(key)
-                .or_default()
-                .push(position);
-            inserted += 1;
-        }
         if inserted > 0 {
-            self.flush()
-                .map_err(|error| format!("persist recipient delivery journal: {error}"))?;
+            self.batch(|store| {
+                if !consumed.is_empty() {
+                    let mut index = 0;
+                    store.cached.to_device_inbox.retain(|_| {
+                        let keep = !consumed.contains(&index);
+                        index += 1;
+                        keep
+                    });
+                    for (scope, mut positions) in store.cached.mls_welcome_inbox_index.clone() {
+                        for position in positions.iter_mut() {
+                            *position -= consumed.range(..*position).count();
+                        }
+                        store
+                            .cached
+                            .mls_welcome_inbox_index
+                            .insert(scope, positions);
+                    }
+                }
+                store.cached.to_device_receipts = receipts;
+                for message in messages {
+                    if !to_device_message_expired(&message, now) {
+                        store.ingest_read_cursor_update_message(&message);
+                        store.ingest_invite_delivery_update_message(&message);
+                    }
+                    store.cached.to_device_inbox.push(message);
+                }
+                for (scope, value) in welcomes {
+                    let position = store.cached.to_device_inbox.len();
+                    store.cached.to_device_inbox.push(
+                        serde_json::json!({"delivery_kind":"mls_welcome","mls_welcome":value}),
+                    );
+                    store
+                        .cached
+                        .mls_welcome_inbox_index
+                        .entry(scope)
+                        .or_default()
+                        .push(position);
+                }
+                store.flush()
+            })
+            .map_err(|e| Storage(e.to_string()))?;
+            if self.flush_suspended == 0
+                && let Some(error) = self.persist_error()
+            {
+                return Err(Storage(error));
+            }
         }
         Ok(inserted)
     }

@@ -135,6 +135,7 @@ pub(crate) use remarks_blocklist::BlocklistCatchup;
 use remarks_blocklist::BlocklistSyncState;
 mod scope;
 mod to_device_raw;
+pub use to_device_raw::RecipientJournalError;
 
 #[derive(Clone, Debug, PartialEq)]
 enum LocalProjectionCommand {

@@ -778,7 +778,8 @@ pub(crate) async fn bootstrap_mls_welcome_for_scope(
     // batch is journalled before anything is installed or acknowledged.
     let journalled =
         crate::mls::welcome_delivery::journal_recipient_batch(state_store, &messages.deliveries)
-            .await?;
+            .await
+            .map_err(|e| e.to_string())?;
 
     let installed_before =
         state_store.read(|store| store.mls_checkpoint_for_scope(&scope).is_some());

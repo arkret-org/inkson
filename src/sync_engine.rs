@@ -41,7 +41,7 @@ use serde_json::Value;
 use crate::api_error::{is_auth_expired_error, is_terminal_session_grant_error};
 use crate::models::AccountSyncStep;
 use crate::runtime::projection::{ClientProjectionEvent, ProjectionSink, SyncStatusEvent};
-use crate::state::{LocalStateStore, RawOperationRecord};
+use crate::state::{LocalStateStore, RawOperationRecord, RecipientJournalError};
 use crate::sync_parse::{
     accepted_human_event_signing_device, collect_member_identity_proof_devices_from_value,
     realm_projection_is_durable, sync_realm_timeline_events,
@@ -381,6 +381,7 @@ struct InksonAccountProjector {
     control: SubscriptionControl,
     current_index: tokio::sync::Mutex<Option<crate::state::CurrentIndex>>,
     station_cas_projection: std::sync::Arc<tokio::sync::Mutex<garth::StationCasProjection>>,
+    pending_device_pull: std::sync::Arc<std::sync::atomic::AtomicBool>,
     removal_schedule: std::sync::Mutex<RemovalSchedule>,
     recovery_history:
         tokio::sync::Mutex<Option<(u64, crate::realm_events_engine::AccountRecoveryHistory)>>,
@@ -589,6 +590,7 @@ impl NativeAccountHost {
             station_cas_projection: std::sync::Arc::new(tokio::sync::Mutex::new(
                 garth::StationCasProjection::default(),
             )),
+            pending_device_pull: Default::default(),
             removal_schedule: std::sync::Mutex::new(RemovalSchedule::default()),
             recovery_history: tokio::sync::Mutex::new(None),
             transport: crate::transport::websocket_rail::StreamRail::select(
@@ -987,6 +989,7 @@ impl AccountFrameStep {
     fn is_empty(&self) -> bool {
         self.step.realm_projections.is_empty()
             && self.to_device().is_empty()
+            && self.to_device_backfill_cursor().is_none()
             && self.account_data().is_empty()
             && self.notifications().is_empty()
             && self.frame.device_lists.is_none()
@@ -1300,6 +1303,7 @@ impl InksonAccountProjector {
             .map_err(crate::state::current_index::current_stage_error)?;
         current_stage.arm_account_commit();
         let local_account = self.ctx.account.authority.clone();
+        let mut journal_failure = None;
         let installed = self.ctx.state_store.write(|store| {
             verified.project_transaction(store, |store| {
                 verified
@@ -1337,8 +1341,12 @@ impl InksonAccountProjector {
                             .map_err(|error| error.to_string())?,
                     )
                     .map_err(|error| error.to_string())?;
-                let effects = apply_account_frame_payload(store, &response, &self.ctx)
-                    .map_err(|error| format!("{error:#}"))?;
+                let effects =
+                    apply_account_frame_payload(store, &response, &self.ctx).map_err(|error| {
+                        let detail = format!("{error:#}");
+                        journal_failure = error.downcast::<RecipientJournalError>().ok();
+                        detail
+                    })?;
                 if changed_device_accounts(&response.device_lists()).contains(&local_account) {
                     store.set_local_device_refresh_pending(true);
                 }
@@ -1365,13 +1373,16 @@ impl InksonAccountProjector {
                 // a failed or ambiguous confirmation still poisons it on Drop.
                 self.confirm_current_pointer_durable(&current_index, previous_generation)
                     .await?;
+                if let Some(failure) = journal_failure {
+                    return Err(self.delivery_failure(failure));
+                }
                 return Err(garth::Error::Protocol(error.to_string()));
             }
         };
         if let Err(error) = await_account_state_durable(&self.ctx, "account frame").await {
             self.rollback_current_pointer(&current_index, previous_generation)
                 .await?;
-            return Err(garth::Error::Protocol(error.to_string()));
+            return Err(garth::Error::Storage(error.to_string()));
         }
         current_stage.finish();
         if !self.active() {
@@ -1454,17 +1465,63 @@ impl InksonAccountProjector {
                 prefetch_member_identity_proof_keys(&api, response, self.ctx.state_store.clone())
             })
             .await;
-            if let Err(error) = crate::runtime::boxed_future_from(|| {
-                process_to_device_delivery(&api, response, &self.ctx)
-            })
-            .await
-            {
-                return self.defer(error);
-            }
+            crate::runtime::boxed_future_from(|| self.process_device_queue(&api, Some(response)))
+                .await?;
 
             crate::runtime::boxed_future_from(|| self.reconcile_mls_scopes(response)).await;
             Ok(())
         })
+    }
+
+    fn notify_device_consumers(&self) {
+        if self.fence() {
+            self.ctx
+                .projection_sink
+                .projection(ClientProjectionEvent::DeviceQueue {
+                    pending: self
+                        .ctx
+                        .state_store
+                        .read(|store| store.load().to_device_inbox.len()),
+                });
+        }
+    }
+
+    fn delivery_failure(&self, failure: RecipientJournalError) -> garth::Error {
+        match failure {
+            RecipientJournalError::Full(_) => {
+                self.notify_device_consumers();
+                garth::Error::Storage(failure.to_string())
+            }
+            RecipientJournalError::Storage(_) => garth::Error::Storage(failure.to_string()),
+            RecipientJournalError::Conflict(_) | RecipientJournalError::Invalid(_) => {
+                garth::Error::Protocol(failure.to_string())
+            }
+        }
+    }
+
+    async fn process_device_queue(
+        &self,
+        api: &TransportClient,
+        response: Option<&AccountFrameStep>,
+    ) -> garth::Result<()> {
+        use std::sync::atomic::Ordering;
+        self.pending_device_pull.store(true, Ordering::Relaxed);
+        let result = process_to_device_delivery(api, response, self).await;
+        match result {
+            Ok(()) => {
+                self.pending_device_pull.store(false, Ordering::Relaxed);
+                self.notify_device_consumers();
+                Ok(())
+            }
+            Err(error) => match error.downcast::<RecipientJournalError>() {
+                Ok(failure) => Err(self.delivery_failure(failure)),
+                Err(error) => {
+                    let detail = error.to_string();
+                    self.defer(error)?;
+                    Err(garth::Error::Http(detail))
+                }
+            },
+        }
     }
 
     /// Retry durable sends only while the account and local device remain current.
@@ -1935,6 +1992,7 @@ pub async fn run_sync_engine(
         garth::StationCasProjection::default(),
     ));
 
+    let pending_device_pull = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     while provider.is_active() {
         let blocklist_catchup = ctx
             .state_store
@@ -1971,6 +2029,7 @@ pub async fn run_sync_engine(
             control: subscription.control(),
             current_index: tokio::sync::Mutex::new(None),
             station_cas_projection: station_cas_projection.clone(),
+            pending_device_pull: pending_device_pull.clone(),
             removal_schedule: std::sync::Mutex::new(RemovalSchedule::default()),
             recovery_history: tokio::sync::Mutex::new(None),
             transport,
@@ -1978,6 +2037,18 @@ pub async fn run_sync_engine(
         let result = {
             let run = async {
                 projector.prime_current_product_view().await;
+                // A frame checkpoint can precede a failed device pull. Start a
+                // new chain at the first unacknowledged row, never after the gap.
+                if pending_device_pull.load(std::sync::atomic::Ordering::Relaxed) {
+                    let api = TransportClient::from_http(
+                        projector.transport.http().http().clone(),
+                        crate::transport::RequestContext::new(ctx.token.get()),
+                    );
+                    crate::runtime::boxed_future_from(|| {
+                        projector.process_device_queue(&api, None)
+                    })
+                    .await?;
+                }
                 subscription
                     .run(
                         &projector.transport,
@@ -3160,70 +3231,91 @@ async fn await_account_state_durable(
 
 async fn process_to_device_delivery(
     api: &TransportClient,
-    response: &AccountFrameStep,
-    ctx: &SyncEngineContext,
+    response: Option<&AccountFrameStep>,
+    projector: &InksonAccountProjector,
 ) -> anyhow::Result<()> {
+    let ctx = &projector.ctx;
     let key_clients = crate::transport::EndpointClients::from_http(api.sdk_http_client()?);
     let keys = key_clients.keys();
-    let mut durable_prefix = ctx
-        .state_store
-        .read(|store| store.persist_error().is_none());
-    if durable_prefix
-        && !response.to_device().is_empty()
-        && to_device_window_safe_for_ingest_ack(response.to_device_window())
-        && let Some(acknowledgement_token) = response.to_device_ack_token()
-    {
-        await_account_state_durable(ctx, "account to-device batch before ACK").await?;
-        keys.ack_device_messages(acknowledgement_token).await?;
-    }
+    let check_session = || -> anyhow::Result<()> {
+        anyhow::ensure!(
+            projector.fence(),
+            "device pull outlived the active Account session"
+        );
+        Ok(())
+    };
+    let cursor = if let Some(response) = response {
+        if !response.to_device().is_empty()
+            && to_device_window_safe_for_ingest_ack(response.to_device_window())
+            && let Some(token) = response.to_device_ack_token()
+        {
+            // project_frame has already awaited this frame's durable write.
+            check_session()?;
+            keys.ack_device_messages(token).await?;
+        }
+        response.to_device_backfill_cursor()
+    } else {
+        Some(String::new())
+    };
+    drain_device_pages(
+        cursor,
+        async |after| {
+            check_session()?;
+            keys.receive_device_messages_page(after, Some(TO_DEVICE_PAGE_LIMIT))
+                .await
+        },
+        async |deliveries| {
+            check_session()?;
+            crate::mls::welcome_delivery::journal_recipient_batch(&ctx.state_store, deliveries)
+                .await?;
+            Ok(())
+        },
+        async |token| {
+            check_session()?;
+            keys.ack_device_messages(token).await?;
+            Ok(())
+        },
+    )
+    .await
+}
 
-    let mut next_cursor = response.to_device_backfill_cursor();
-    let mut page_count = 0usize;
-    while let Some(cursor) = next_cursor {
-        let cursor = (!cursor.is_empty()).then_some(cursor);
-        page_count += 1;
-        if page_count > MAX_TO_DEVICE_BACKFILL_PAGES {
-            anyhow::bail!(
-                "to-device backfill exceeded {MAX_TO_DEVICE_BACKFILL_PAGES} pages without finishing"
-            );
-        }
-        let page = keys
-            .receive_device_messages_page(cursor.as_deref(), Some(TO_DEVICE_PAGE_LIMIT))
-            .await?;
-        let deliveries = page.deliveries.clone();
-        let persisted = ctx.state_store.write(|store| {
-            store.ingest_recipient_deliveries(&deliveries).is_ok()
-                && store.persist_error().is_none()
-        });
-        if !persisted {
-            durable_prefix = false;
-        }
-        if durable_prefix
-            && !deliveries.is_empty()
+async fn drain_device_pages(
+    mut next: Option<String>,
+    fetch: impl AsyncFn(Option<&str>) -> anyhow::Result<crate::models::DeviceMessagesGetResponseBody>,
+    persist: impl AsyncFn(
+        &[arkret_models_collaboration::device_messages::RecipientDelivery],
+    ) -> anyhow::Result<()>,
+    ack: impl AsyncFn(&str) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    for _ in 0..MAX_TO_DEVICE_BACKFILL_PAGES {
+        let Some(cursor) = next.take() else {
+            return Ok(());
+        };
+        let page = fetch((!cursor.is_empty()).then_some(cursor.as_str())).await?;
+        persist(&page.deliveries).await?;
+        if !page.deliveries.is_empty()
             && to_device_window_safe_for_ingest_ack(Some((
                 page.lost.unwrap_or(false),
                 page.limited.unwrap_or(false),
             )))
-            && let Some(acknowledgement_token) = page.acknowledgement_token.as_deref()
+            && let Some(token) = page.acknowledgement_token.as_deref()
         {
-            await_account_state_durable(ctx, "paginated to-device batch before ACK").await?;
-            keys.ack_device_messages(acknowledgement_token).await?;
+            ack(token).await?;
         }
         if !(page.has_more || page.limited.unwrap_or(false)) {
-            break;
+            return Ok(());
         }
-        next_cursor = page.next_cursor.clone();
-        if next_cursor.is_none() {
-            anyhow::bail!("to-device page reported more data without next_cursor");
-        }
+        next = Some(
+            page.next_cursor
+                .filter(|cursor| !cursor.is_empty())
+                .ok_or_else(|| {
+                    RecipientJournalError::Invalid("missing to-device next_cursor".into())
+                })?,
+        );
     }
-    ctx.projection_sink
-        .projection(ClientProjectionEvent::DeviceQueue {
-            pending: ctx
-                .state_store
-                .read(|store| store.load().to_device_inbox.len()),
-        });
-    Ok(())
+    anyhow::bail!(
+        "to-device backfill exceeded {MAX_TO_DEVICE_BACKFILL_PAGES} pages without finishing"
+    )
 }
 
 /// Fold the realm's discussion timeline into the shared `raw_operations` log so
@@ -3849,6 +3941,123 @@ mod tests {
 
     use super::*;
 
+    fn test_delivery(
+        page: usize,
+    ) -> arkret_models_collaboration::device_messages::RecipientDelivery {
+        let device_message = serde_json::from_value(json!({
+            "device_message_id": format!("ak:device_message:0196419b-0000-7000-8000-{page:012}"),
+
+        "kind": "ak.secret.request",
+        "sender_account_id": {
+            "principal_id": "ak:did_core:webvh:z6mkfixture:alice.example",
+            "station_id": "ak:did_core:webvh:z6mkfixture:station.example"
+        },
+        "sender_device_id": "ak:device:0196419b-0000-7000-8000-000000000001",
+        "recipient_account_id": {
+            "principal_id": "ak:did_core:webvh:z6mkfixture:alice.example",
+            "station_id": "ak:did_core:webvh:z6mkfixture:station.example"
+        },
+        "recipient_device_id": "ak:device:0196419b-0000-7000-8000-000000000002",
+        "sent_at": "2026-07-17T00:00:00.000Z",
+        "expires_at": "2099-07-17T00:10:00.000Z",
+        "content": {
+            "request_id": "txn-device-message-dedup",
+            "secret_id": "example_mls_account_secret",
+            "from_device_id": "ak:device:0196419b-0000-7000-8000-000000000001",
+            "recipient_hpke_public_key": "9CKz3Ai9iQz0kHhZcH0H2jqvS-LcQ0YjvKq3aH9mQ0U"
+        }
+            }))
+        .unwrap();
+        arkret_models_collaboration::device_messages::RecipientDelivery::DeviceMessage {
+            device_message,
+        }
+    }
+
+    #[tokio::test]
+    async fn device_backfill_stops_at_first_failure_and_replays_without_duplicates() {
+        use std::cell::Cell;
+        for failure in [
+            RecipientJournalError::Full("inbox"),
+            RecipientJournalError::Conflict("message".into()),
+            RecipientJournalError::Storage("disk".into()),
+        ] {
+            let failure = RefCell::new(Some(failure));
+            let store = RefCell::new(temp_store("device-pages"));
+            let page = Cell::new(0);
+            let acknowledged = RefCell::new(Vec::new());
+            for retry in [false, true] {
+                page.set(0);
+                let result = drain_device_pages(
+                    Some(String::new()),
+                    async |cursor| {
+                        let number = page.get() + 1;
+                        page.set(number);
+                        assert_eq!(
+                            cursor,
+                            match number {
+                                1 => None,
+                                2 => Some("2"),
+                                3 => Some("3"),
+                                _ => panic!(),
+                            }
+                        );
+                        Ok(crate::models::DeviceMessagesGetResponseBody {
+                            deliveries: vec![test_delivery(number)],
+                            acknowledgement_token: Some(format!("ack-{number}")),
+                            next_cursor: (number < 3).then(|| (number + 1).to_string()),
+                            has_more: number < 3,
+                            limited: None,
+                            lost: None,
+                        })
+                    },
+                    async |items| {
+                        if page.get() == 2
+                            && let Some(err) = failure.borrow_mut().take()
+                        {
+                            return Err(err.into());
+                        }
+                        let barrier = {
+                            let mut store = store.borrow_mut();
+                            store.ingest_recipient_deliveries(items)?;
+                            store.begin_durable_flush()?
+                        };
+                        barrier.wait().await?;
+                        Ok(())
+                    },
+                    async |token: &str| {
+                        acknowledged.borrow_mut().push(token.to_owned());
+                        Ok(())
+                    },
+                )
+                .await;
+                if !retry {
+                    assert!(result.unwrap_err().is::<RecipientJournalError>());
+                    assert_eq!(page.get(), 2);
+                    assert_eq!(*acknowledged.borrow(), ["ack-1"]);
+                    assert_eq!(store.borrow().to_device_inbox().len(), 1);
+                } else {
+                    result.unwrap();
+                    assert_eq!(*acknowledged.borrow(), ["ack-1", "ack-1", "ack-2", "ack-3"]);
+                    assert_eq!(store.borrow().to_device_inbox().len(), 3);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn device_backfill_capacity_never_evicts_unprocessed_inbox_rows() {
+        let mut store = temp_store("device-capacity");
+        let mut state = store.load();
+        state.to_device_inbox = vec![json!({"retained":true}); 512].into();
+        store.save(state);
+        assert!(matches!(
+            store.ingest_recipient_deliveries(&[test_delivery(1)]),
+            Err(RecipientJournalError::Full(_))
+        ));
+        assert_eq!(store.to_device_inbox().len(), 512);
+        assert!(store.load().to_device_receipts.is_empty());
+    }
+
     fn retired_account_attempt() -> (InksonAccountProjector, AccountTransportProvider) {
         use crate::runtime::input::{StateStoreHandle, ValueCell, ValueReader};
         let store = crate::state::isolated_store_for_tests("retired-account-attempt");
@@ -3912,6 +4121,7 @@ mod tests {
             station_cas_projection: std::sync::Arc::new(
                 tokio::sync::Mutex::new(Default::default()),
             ),
+            pending_device_pull: Default::default(),
             removal_schedule: std::sync::Mutex::new(Default::default()),
             recovery_history: tokio::sync::Mutex::new(None),
             transport: crate::transport::websocket_rail::StreamRail::select(
@@ -5332,9 +5542,7 @@ fn apply_account_frame_payload(
     // invite-delivery cell and membership=`join`, the joined roster
     // is authoritative for the final notification projection and
     // must not let the stale delivery re-add the invite afterward.
-    store
-        .ingest_recipient_deliveries(response.to_device())
-        .map_err(anyhow::Error::msg)?;
+    store.ingest_recipient_deliveries(response.to_device())?;
     apply_notification_projection(
         store,
         response,

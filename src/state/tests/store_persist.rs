@@ -435,46 +435,61 @@ fn local_state_store_persists_canonical_read_cursor_outcome() {
     );
 }
 
+fn journal_message(
+    store: &mut LocalStateStore,
+    device_message: arkret_sdk::DeviceMessageEnvelope,
+) -> Result<usize, crate::state::RecipientJournalError> {
+    store.ingest_recipient_deliveries(&[
+        arkret_models_collaboration::device_messages::RecipientDelivery::DeviceMessage {
+            device_message,
+        },
+    ])
+}
+
 #[test]
 fn local_state_store_ingests_read_cursor_update_to_device() {
     let path = temp_state_path("read-cursor-update");
     let mut store = LocalStateStore::with_path(path.clone());
-    store.ingest_to_device_messages(&[serde_json::from_value(serde_json::json!({
-        "device_message_id": "ak:device_message:01904100-0000-7000-8000-000000000005",
-        "kind": "ak.read_cursor.update",
-        "sender_account_id": {
-            "principal_id": "ak:did_core:webvh:z6mkfixture:alice.example",
-            "station_id": "ak:did_core:webvh:z6mkfixture:station.example"
-        },
-        "sender_device_id": "ak:device:01904100-0000-7000-8000-000000000001",
-        "recipient_account_id": {
-            "principal_id": "ak:did_core:webvh:z6mkfixture:alice.example",
-            "station_id": "ak:did_core:webvh:z6mkfixture:station.example"
-        },
-        "recipient_device_id": "ak:device:01904100-0000-7000-8000-000000000001",
-        "sent_at": "2026-06-24T00:00:00.000Z",
-        "expires_at": "2099-06-25T00:00:00.000Z",
-        "content": {
-            "schema": "ak.schema.read_cursor.v1",
-            "actor_id": {"kind":"account","account_id":{
-                "principal_id":"ak:did_core:web:alice.example",
-                "station_id":"ak:did_core:web:principal.example"
-            }},
-            "device_id": "ak:device:01904100-0000-7000-8000-000000000001",
-            "realm_id": "ak:realm:ASeIBHNVQyeIcU4aBIt2t2BF_ikuVMH0kNru_HgO_gG1",
-            "read_scope": {
-                "kind": "strand",
-                "container_ref": "ak:strand:AcsFZ3o2tOdN3EFpNceeLV-aI3jZkB9S34_4YIwJ5DLy",
-                "track_name": "discussion"
+    journal_message(
+        &mut store,
+        serde_json::from_value(serde_json::json!({
+            "device_message_id": "ak:device_message:01904100-0000-7000-8000-000000000005",
+            "kind": "ak.read_cursor.update",
+            "sender_account_id": {
+                "principal_id": "ak:did_core:webvh:z6mkfixture:alice.example",
+                "station_id": "ak:did_core:webvh:z6mkfixture:station.example"
             },
-            "position": {
-                "event_id": "ak:event:ARELvWOpF6BRrks3DlbQy-9XIE6aAQQumDQp7fA4ApeM",
-                "hlc": "019041000000-0001-deadbeef"
+            "sender_device_id": "ak:device:01904100-0000-7000-8000-000000000001",
+            "recipient_account_id": {
+                "principal_id": "ak:did_core:webvh:z6mkfixture:alice.example",
+                "station_id": "ak:did_core:webvh:z6mkfixture:station.example"
             },
-            "updated_at": "2026-06-24T00:00:00.000Z"
-        }
-    }))
-    .unwrap()]);
+            "recipient_device_id": "ak:device:01904100-0000-7000-8000-000000000001",
+            "sent_at": "2026-06-24T00:00:00.000Z",
+            "expires_at": "2099-06-25T00:00:00.000Z",
+            "content": {
+                "schema": "ak.schema.read_cursor.v1",
+                "actor_id": {"kind":"account","account_id":{
+                    "principal_id":"ak:did_core:web:alice.example",
+                    "station_id":"ak:did_core:web:principal.example"
+                }},
+                "device_id": "ak:device:01904100-0000-7000-8000-000000000001",
+                "realm_id": "ak:realm:ASeIBHNVQyeIcU4aBIt2t2BF_ikuVMH0kNru_HgO_gG1",
+                "read_scope": {
+                    "kind": "strand",
+                    "container_ref": "ak:strand:AcsFZ3o2tOdN3EFpNceeLV-aI3jZkB9S34_4YIwJ5DLy",
+                    "track_name": "discussion"
+                },
+                "position": {
+                    "event_id": "ak:event:ARELvWOpF6BRrks3DlbQy-9XIE6aAQQumDQp7fA4ApeM",
+                    "hlc": "019041000000-0001-deadbeef"
+                },
+                "updated_at": "2026-06-24T00:00:00.000Z"
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
 
     let reader = LocalStateStore::with_path(path);
     let marker = read_cursor_for(
@@ -554,9 +569,9 @@ fn local_state_store_accepts_server_read_cursor_winner_with_lower_hlc() {
     let canonical_server_event_id =
         arkret_sdk::EventId::from_digest(arkret_sdk::canonical::DigestSuite::Sha256, [5; 32]);
 
-    assert_eq!(store.ingest_to_device_messages(&[locally_known]), 1);
+    assert_eq!(journal_message(&mut store, locally_known).unwrap(), 1);
     assert_eq!(
-        store.ingest_to_device_messages(&[canonical_server_winner]),
+        journal_message(&mut store, canonical_server_winner).unwrap(),
         1
     );
 
@@ -605,18 +620,12 @@ fn local_state_store_durably_deduplicates_device_message_envelopes() {
     .unwrap();
 
     let mut writer = LocalStateStore::with_path(path.clone());
-    assert_eq!(
-        writer.ingest_to_device_messages(std::slice::from_ref(&message)),
-        1
-    );
-    assert_eq!(
-        writer.ingest_to_device_messages(std::slice::from_ref(&message)),
-        0
-    );
+    assert_eq!(journal_message(&mut writer, message.clone()).unwrap(), 1);
+    assert_eq!(journal_message(&mut writer, message.clone()).unwrap(), 0);
     assert_eq!(writer.to_device_inbox().len(), 1);
     assert_eq!(writer.load().to_device_receipts.len(), 1);
     let mut reopened = LocalStateStore::with_path(path);
-    assert_eq!(reopened.ingest_to_device_messages(&[message]), 0);
+    assert_eq!(journal_message(&mut reopened, message).unwrap(), 0);
     assert_eq!(reopened.to_device_inbox().len(), 1);
 
     let conflicting: arkret_sdk::DeviceMessageEnvelope =
@@ -643,12 +652,11 @@ fn local_state_store_durably_deduplicates_device_message_envelopes() {
         }
         }))
         .unwrap();
-    assert_eq!(reopened.ingest_to_device_messages(&[conflicting]), 0);
-    assert!(
-        reopened
-            .persist_error()
-            .is_some_and(|error| error.contains("device_message_conflict"))
-    );
+    assert!(matches!(
+        journal_message(&mut reopened, conflicting),
+        Err(crate::state::RecipientJournalError::Conflict(_))
+    ));
+    assert!(reopened.persist_error().is_none());
     assert_eq!(reopened.to_device_inbox().len(), 1);
 }
 
