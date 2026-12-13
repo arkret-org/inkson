@@ -207,7 +207,7 @@ pub(super) fn snapshot(
         && (direct_mode
             || store
                 .realm_collaboration_role(&selected_realm_id)
-                == Some(arkret_sdk::CollaborationRealmRole::DirectConversation))
+                == Some(arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose::DirectConversation))
         && direct_message_authority.is_none()
     {
         selected_realm_pending_mls_binding_reason =

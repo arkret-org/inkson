@@ -5,7 +5,6 @@ pub(super) fn contact_manage_scope_summary(contact: &crate::models::ContactView)
     for scope in contact
         .bidirectional_scopes
         .iter()
-        .chain(contact.effective_scopes.iter().flatten())
         .chain(contact.granted_to_peer_scopes.iter())
         .chain(contact.granted_by_peer_scopes.iter())
     {

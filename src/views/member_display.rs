@@ -664,7 +664,6 @@ mod petname_tests {
             granted_to_peer_scopes: Vec::new(),
             granted_by_peer_scopes: Vec::new(),
             bidirectional_scopes: Vec::new(),
-            effective_scopes: None,
             direct_conversation: None,
             contact_agent_projections: Vec::new(),
             peer_endpoint: None,

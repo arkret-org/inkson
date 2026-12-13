@@ -487,7 +487,7 @@ impl LocalStateStore {
     pub fn save_realm_collaboration_role(
         &mut self,
         realm_id: impl Into<String>,
-        role: Option<arkret_sdk::CollaborationRealmRole>,
+        role: Option<arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose>,
     ) {
         self.ensure_cached_loaded();
         let realm_id = realm_id.into();
@@ -509,13 +509,13 @@ impl LocalStateStore {
     pub fn realm_collaboration_role(
         &self,
         realm_id: &str,
-    ) -> Option<arkret_sdk::CollaborationRealmRole> {
+    ) -> Option<arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose> {
         self.cached.realm_collaboration_roles.get(realm_id).copied()
     }
 
     pub(crate) fn realm_allows_spaces(&self, realm_id: &str) -> bool {
         if self.realm_collaboration_role(realm_id)
-            == Some(arkret_sdk::CollaborationRealmRole::DirectConversation)
+            == Some(arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose::DirectConversation)
         {
             return false;
         }

@@ -2212,7 +2212,6 @@ mod feedback_tests {
             granted_to_peer_scopes: vec![],
             granted_by_peer_scopes: vec![],
             bidirectional_scopes: vec![],
-            effective_scopes: None,
             direct_conversation: None,
             contact_agent_projections: vec![],
             peer_endpoint: None,

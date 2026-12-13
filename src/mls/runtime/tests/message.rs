@@ -523,7 +523,7 @@ fn direct_epoch_zero_send_requires_exact_verified_founder_bootstrap_context() {
     );
     state.save_realm_collaboration_role(
         realm,
-        Some(arkret_sdk::CollaborationRealmRole::DirectConversation),
+        Some(arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose::DirectConversation),
     );
     assert_eq!(
         ready(&state),

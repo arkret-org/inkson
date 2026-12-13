@@ -404,7 +404,7 @@ pub(crate) fn build_add_member_commit_with_binding(
     // same group. Different human devices remain independent member leaves.
     let replacement_actor = if matches!(effective_scope, arkret_sdk::ScopeRef::Realm { .. })
         && state_store.realm_collaboration_role(&realm_id)
-            == Some(arkret_sdk::CollaborationRealmRole::DirectConversation)
+            == Some(arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose::DirectConversation)
     {
         member_actor_id
             .map(|actor| {

@@ -594,7 +594,7 @@ pub(crate) async fn ensure_binding(
     use arkret_sdk::{ActorId, EventKind};
     let events = backfill.events();
     if store.realm_collaboration_role(realm_id)
-        != Some(arkret_sdk::CollaborationRealmRole::DirectConversation)
+        != Some(arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose::DirectConversation)
         || events
             .iter()
             .any(|event| event.kind == EventKind::DirectConversationBound)

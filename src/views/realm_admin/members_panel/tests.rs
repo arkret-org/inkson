@@ -887,14 +887,14 @@ fn admission_candidates_include_direct_conversation_with_local_group() {
             ],
             "state_at_window_start": {
                 "realm_metadata": {
-                    "collaboration_role": "direct_conversation"
+                    "purpose": "direct_conversation"
                 }
             }
         }),
     );
     store.save_realm_collaboration_role(
         realm_id.to_owned(),
-        Some(arkret_sdk::CollaborationRealmRole::DirectConversation),
+        Some(arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose::DirectConversation),
     );
     assert!(mls_admission_candidate_realms_for_actor(&store, "did:web:alice.example").is_empty());
     store

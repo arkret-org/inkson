@@ -130,7 +130,7 @@ impl NavigationNotifications {
 pub(crate) fn is_direct(state: &ClientLocalState, contacts: &[ContactView], realm: &str) -> bool {
     state.direct_conversation_peers.contains_key(realm)
         || state.realm_collaboration_roles.get(realm)
-            == Some(&arkret_sdk::CollaborationRealmRole::DirectConversation)
+            == Some(&arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose::DirectConversation)
         || contacts.iter().any(|row| {
             row.direct_conversation
                 .iter()
@@ -356,7 +356,7 @@ mod tests {
         for id in [realm.as_str(), other] {
             state.realm_collaboration_roles.insert(
                 id.to_owned(),
-                arkret_sdk::CollaborationRealmRole::DirectConversation,
+                arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose::DirectConversation,
             );
         }
         state.notification_projection = vec![

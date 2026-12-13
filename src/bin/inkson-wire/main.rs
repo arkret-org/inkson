@@ -379,7 +379,6 @@ fn contact_request_commit(input: Value) -> Result<Value> {
         granted_to_peer_scopes: payload.granted_to_peer_scopes,
         granted_by_peer_scopes: Vec::new(),
         bidirectional_scopes: Vec::new(),
-        effective_scopes: None,
         direct_conversation: None,
         contact_agent_projections: Vec::new(),
         peer_endpoint: None,

@@ -1965,7 +1965,7 @@ pub async fn cancel_scheduled_send_plan(
 pub async fn submit_read_cursor_advance(
     submitter: &EventSubmitter,
     marker: &crate::state::ReadMarkerRecord,
-) -> anyhow::Result<arkret_sdk::ReadMarkerResponseBody> {
+) -> anyhow::Result<arkret_sdk::ReadCursorMarker> {
     let authority = submitter.authority()?;
     if crate::mls_api_helpers::principal_core_id(&marker.actor)? != authority.principal_id {
         anyhow::bail!("read marker actor does not belong to the authenticated account");

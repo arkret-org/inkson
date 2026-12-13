@@ -260,7 +260,7 @@ pub(super) async fn account_frame(
                     accepted.genesis_roles.insert(
                         realm.clone(),
                         (genesis.purpose == arkret_sdk::RealmPurpose::DirectConversation)
-                            .then_some(arkret_sdk::CollaborationRealmRole::DirectConversation),
+                            .then_some(arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose::DirectConversation),
                     );
                 }
                 if let arkret_wire::CurrentState::Value {

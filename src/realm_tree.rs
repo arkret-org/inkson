@@ -38,7 +38,7 @@ pub(crate) struct RealmProjectionInput {
     /// Initial history access selected at creation time.
     pub history_access: String,
     pub plaintext_visible_services: Vec<String>,
-    pub collaboration_role: Option<arkret_sdk::CollaborationRealmRole>,
+    pub collaboration_role: Option<arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose>,
 }
 
 /// Caller-supplied fields for an optimistic Space projection body.
@@ -156,7 +156,7 @@ pub(crate) struct RealmProjectionBody {
     history_access: String,
     plaintext_visible_services: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    collaboration_role: Option<arkret_sdk::CollaborationRealmRole>,
+    collaboration_role: Option<arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose>,
     summary: RealmProjectionSummary,
     #[serde(rename = "timeline")]
     event_feed: ProjectionEventFeed,
@@ -641,7 +641,7 @@ fn unavailable_space_navigation_ids(
 
 pub fn realm_tree_nodes_from_sync_realms_with_roles(
     realms: &impl crate::state::account_items::ReadMap<Value>,
-    collaboration_roles: &impl crate::state::account_items::ReadMap<arkret_sdk::CollaborationRealmRole>,
+    collaboration_roles: &impl crate::state::account_items::ReadMap<arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose>,
 ) -> Vec<RealmTreeNode> {
     let unavailable = unavailable_space_navigation_ids(realms);
     let mut previews: Vec<RealmTreeNode> = realms
@@ -652,7 +652,7 @@ pub fn realm_tree_nodes_from_sync_realms_with_roles(
                 && !projection_looks_like_strand(body)
                 && !realm_projection_is_principal_control(body)
                 && collaboration_roles.get(id)
-                    != Some(&arkret_sdk::CollaborationRealmRole::DirectConversation)
+                    != Some(&arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose::DirectConversation)
         })
         .map(|(id, body)| {
             let summary = body.get("summary").unwrap_or(&Value::Null);
@@ -675,7 +675,7 @@ pub fn realm_tree_nodes_from_sync_realms_with_roles(
             };
             let parent_space_id = extract_parent_space_id(id, body);
             let direct_conversation = collaboration_roles.get(id)
-                == Some(&arkret_sdk::CollaborationRealmRole::DirectConversation);
+                == Some(&arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose::DirectConversation);
             RealmTreeNode {
                 id: id.clone(),
                 title,
@@ -1027,7 +1027,7 @@ mod tests {
             )]),
             &BTreeMap::from([(
                 realm_id.to_owned(),
-                arkret_sdk::CollaborationRealmRole::DirectConversation,
+                arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose::DirectConversation,
             )]),
         );
         assert!(

@@ -324,7 +324,6 @@ fn contact_row(principal: &str) -> crate::models::ContactView {
         granted_to_peer_scopes: Vec::new(),
         granted_by_peer_scopes: Vec::new(),
         bidirectional_scopes: vec![arkret_sdk::contact_operations::ContactScope::DirectMessage],
-        effective_scopes: None,
         direct_conversation: None,
         contact_agent_projections: Vec::new(),
         peer_endpoint: None,

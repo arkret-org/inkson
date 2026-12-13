@@ -100,7 +100,7 @@ async fn submit_mls_admission_for_invitee(
             target_device_id: Some(target_device_id),
         }
     } else if state_store.read(|store| store.realm_collaboration_role(&realm_id))
-        == Some(arkret_sdk::CollaborationRealmRole::DirectConversation)
+        == Some(arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose::DirectConversation)
     {
         direct_contact_claim_route(&api.sdk_http_client()?, &invitee_actor).await?
     } else if let Some(source) = membership_source.as_ref() {
@@ -164,7 +164,7 @@ async fn submit_mls_admission_for_invitee(
     if target_agent.is_none()
         && membership_source.is_some()
         && state_store.read(|s| s.realm_collaboration_role(&realm_id))
-            != Some(arkret_sdk::CollaborationRealmRole::DirectConversation)
+            != Some(arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose::DirectConversation)
     {
         anyhow::ensure!(
             private_claim.is_some(),
@@ -854,7 +854,7 @@ pub(crate) async fn reconcile_mls_admissions_for_realm(
             return Ok(MlsAdmissionReconcileOutcome::default());
         }
         if state_store.read(|store| store.realm_collaboration_role(&realm_id))
-            != Some(arkret_sdk::CollaborationRealmRole::DirectConversation)
+            != Some(arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose::DirectConversation)
         {
             return Ok(MlsAdmissionReconcileOutcome::default());
         }
@@ -891,7 +891,7 @@ pub(crate) async fn reconcile_mls_admissions_for_realm(
             admitted: 0,
             deferred: usize::from(
                 local_state.realm_collaboration_role(&realm_id)
-                    == Some(arkret_sdk::CollaborationRealmRole::DirectConversation)
+                    == Some(arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose::DirectConversation)
                     && !accepted_events
                         .iter()
                         .any(|event| event.kind == arkret_sdk::EventKind::DirectConversationBound),

@@ -45,7 +45,7 @@ fn direct_conversation_blocks_spaces_but_collaboration_realm_keeps_boards() {
     assert!(store.realm_allows_spaces(TEST_REALM_ID));
     store.save_realm_collaboration_role(
         TEST_REALM_ID.to_owned(),
-        Some(arkret_sdk::CollaborationRealmRole::DirectConversation),
+        Some(arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose::DirectConversation),
     );
     assert!(!store.realm_allows_spaces(TEST_REALM_ID));
     store.save_realm_collaboration_role(TEST_REALM_ID.to_owned(), None);

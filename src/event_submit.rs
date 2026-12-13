@@ -1760,7 +1760,7 @@ impl EventSubmitter {
             return Ok(intent.clone());
         };
         if store.read(|state| state.realm_collaboration_role(realm.as_str()))
-            != Some(arkret_sdk::CollaborationRealmRole::DirectConversation)
+            != Some(arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose::DirectConversation)
         {
             return Ok(intent.clone());
         }
@@ -4178,7 +4178,7 @@ impl EventSubmitter {
             anyhow::anyhow!("Direct Conversation requires an account state store")
         })?;
         if store.read(|state| state.realm_collaboration_role(realm.as_str()))
-            != Some(arkret_sdk::CollaborationRealmRole::DirectConversation)
+            != Some(arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose::DirectConversation)
         {
             return Ok(());
         }

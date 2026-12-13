@@ -935,11 +935,6 @@ fn dashboard_contacts_summary(contacts: &[crate::models::ContactView]) -> Dashbo
                     || contact
                         .bidirectional_scopes
                         .contains(&ContactScope::DirectMessage)
-                    || contact
-                        .effective_scopes
-                        .iter()
-                        .flatten()
-                        .any(|scope| *scope == ContactScope::DirectMessage)
                 {
                     summary.direct_ready += 1;
                 }
@@ -1125,7 +1120,6 @@ mod tests {
                 granted_to_peer_scopes: Vec::new(),
                 granted_by_peer_scopes: Vec::new(),
                 bidirectional_scopes: Vec::new(),
-                effective_scopes: Some(Vec::new()),
                 direct_conversation: direct_ready.then(|| arkret_sdk::DirectConversationSummary {
                     realm_id: arkret_sdk::RealmId::new(
                         "ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19".to_owned(),

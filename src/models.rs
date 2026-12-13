@@ -95,10 +95,6 @@ pub fn contact_grants_me_invite(contact: &ContactView) -> bool {
         .granted_by_peer_scopes
         .contains(&ContactScope::Invite)
         || contact.bidirectional_scopes.contains(&ContactScope::Invite)
-        || contact
-            .effective_scopes
-            .as_ref()
-            .is_some_and(|scopes| scopes.contains(&ContactScope::Invite))
 }
 
 /// U4 - actor `invite_receive_policy` ("who can invite me").
@@ -280,17 +276,16 @@ impl AccountSyncStep {
         heads
     }
 
-    pub fn collaboration_role(&self, realm_id: &str) -> Option<arkret_sdk::CollaborationRealmRole> {
+    pub fn collaboration_role(
+        &self,
+        realm_id: &str,
+    ) -> Option<arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose>
+    {
         self.realm_entries
             .iter()
             .find(|(id, _)| id.as_str() == realm_id)
             .and_then(|(_, entry)| entry.state_at_window_start.as_ref())
-            .and_then(|state| state.realm_metadata.collaboration_role)
-            .map(|role| match role {
-                arkret_models_collaboration::sync_frames::account_sync::WindowStartCollaborationRole::DirectConversation => {
-                    arkret_sdk::CollaborationRealmRole::DirectConversation
-                }
-            })
+            .map(|state| state.realm_metadata.purpose)
     }
 
     pub fn has_window_start_realm_metadata(&self, realm_id: &str) -> bool {
@@ -839,7 +834,6 @@ mod tests {
                 "granted_to_peer_scopes": ["direct_message"],
                 "granted_by_peer_scopes": ["direct_message"],
                 "bidirectional_scopes": ["direct_message"],
-                "effective_scopes": ["direct_message"],
                 "direct_conversation": {
                     "realm_id": "ak:realm:AUEAoXMJeJWBETvkqm7gk4imduk7g-l8bim19OPFQDaO",
                     "main_strand_id": "ak:strand:Ae9PN2rTd0Dojs9yS8iLnfheJtjSEZ3mgDDyONpztHUd",
@@ -965,7 +959,6 @@ mod tests {
             granted_to_peer_scopes: Vec::new(),
             granted_by_peer_scopes: vec![ContactScope::Invite],
             bidirectional_scopes: Vec::new(),
-            effective_scopes: Some(Vec::new()),
             direct_conversation: None,
             contact_agent_projections: Vec::new(),
             peer_endpoint: None,

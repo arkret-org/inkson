@@ -4,7 +4,7 @@ use arkret_models_collaboration::events_payloads::key_backup::resolve_controller
 use arkret_models_crypto::{BackupKind, SecurityTransactionTerminalOutcome};
 use arkret_sdk::{BackupObjectRef, BackupRotationKind, SecurityTransactionStep};
 use arkret_wire::{
-    BackupSeriesId, Base64UrlString, Did, EventsSubmitBatchRequestBody, Hash, SchemaId,
+    BackupSeriesId, Base64UrlString, Did, Hash, SchemaId,
     TransactionId,
 };
 use base64::Engine as _;
@@ -229,9 +229,7 @@ pub(crate) async fn execute_device_revoke_security_rotation(
     let mut submissions = submitter
         .prepare_initial_submissions(&signed_events)
         .await?;
-    let revoke_submission = EventsSubmitBatchRequestBody {
-        events: vec![submissions.remove(0)],
-    };
+    let revoke_submission = submissions.remove(0);
     let drafts = prepared
         .classes
         .iter()
@@ -242,9 +240,7 @@ pub(crate) async fn execute_device_revoke_security_rotation(
                 previous_series_id: class.previous_series_id.clone(),
                 new_series_id: class.new_series_id.clone(),
                 new_backup_bodies: class.new_backup_bodies.clone(),
-                active_series_submission: EventsSubmitBatchRequestBody {
-                    events: vec![submission],
-                },
+                active_series_submission: submission,
                 old_backups: class.old_backups.clone(),
             },
         )

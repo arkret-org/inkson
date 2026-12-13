@@ -237,7 +237,6 @@ pub(super) fn filter_and_sort_direct_contacts(
             let scopes = contact
                 .bidirectional_scopes
                 .iter()
-                .chain(contact.effective_scopes.iter().flatten())
                 .chain(contact.granted_to_peer_scopes.iter())
                 .chain(contact.granted_by_peer_scopes.iter())
                 .map(|scope| crate::models::contact_scope_wire(*scope))

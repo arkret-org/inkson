@@ -874,7 +874,7 @@ pub struct ClientLocalState {
         imbl::OrdMap<String, ObservedSidecarCurrentWatermark>,
     pub realm_tree_projections: imbl::OrdMap<String, Value>,
     #[serde(default)]
-    pub realm_collaboration_roles: imbl::OrdMap<String, arkret_sdk::CollaborationRealmRole>,
+    pub realm_collaboration_roles: imbl::OrdMap<String, arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose>,
     #[serde(default)]
     // Persisted key, unchanged: it addresses local state already written
     // on every device, and an at-rest key is not a wire name.

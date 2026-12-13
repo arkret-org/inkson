@@ -449,7 +449,7 @@ impl LocalStateStore {
                     .validate()
                     .map_err(|error| error.to_string())?;
                 let role = (payload.object.purpose == arkret_sdk::RealmPurpose::DirectConversation)
-                    .then_some(arkret_sdk::CollaborationRealmRole::DirectConversation);
+                    .then_some(arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose::DirectConversation);
                 genesis_roles.insert(realm.to_string(), role);
             }
             if full.event.kind != arkret_sdk::EventKind::MessageCreate {
@@ -1397,7 +1397,7 @@ mod tests {
             1
         );
         store
-            .apply_read_cursor_outcome(arkret_sdk::ReadMarkerResponseBody {
+            .apply_read_cursor_outcome(arkret_sdk::ReadCursorMarker {
                 realm_id: realm.clone(),
                 actor_id: actor.clone(),
                 device_id: arkret_sdk::DeviceId::new(
@@ -1527,7 +1527,7 @@ mod tests {
             let mut store = LocalStateStore::with_path(&path);
             store.ingest_verified_message_history(&page).unwrap();
             let expected = (purpose == arkret_sdk::RealmPurpose::DirectConversation)
-                .then_some(arkret_sdk::CollaborationRealmRole::DirectConversation);
+                .then_some(arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose::DirectConversation);
             assert_eq!(
                 LocalStateStore::with_path(&path)
                     .load()

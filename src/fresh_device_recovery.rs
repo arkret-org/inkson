@@ -17,7 +17,7 @@ use arkret_models_crypto::{
 };
 use arkret_models_identity::RecoveryCompletionGrantRequestBody;
 use arkret_wire::{
-    BackupSeriesId, Base64UrlString, Did, EventId, EventsSubmitBatchRequestBody, Hash, SchemaId,
+    BackupSeriesId, Base64UrlString, Did, EventAdmissionSubmission, EventId, Hash, SchemaId,
     TransactionId,
 };
 use garth::{SecurityTransactionEngine, SecurityTransactionStore, SecurityTransactionTransport};
@@ -298,7 +298,7 @@ pub struct SecurityRotationBackupDraft {
     pub previous_series_id: BackupSeriesId,
     pub new_series_id: BackupSeriesId,
     pub new_backup_bodies: Vec<arkret_sdk::KeyBackup>,
-    pub active_series_submission: EventsSubmitBatchRequestBody,
+    pub active_series_submission: EventAdmissionSubmission,
     pub old_backups: Vec<BackupObjectRef>,
 }
 
@@ -313,7 +313,7 @@ pub struct SecurityRotationDraft {
     /// Coland rechecks this exact device before erasing the old series.
     pub authorizing_device_id: arkret_sdk::DeviceId,
     pub expires_at: chrono::DateTime<chrono::Utc>,
-    pub revoke_submission: EventsSubmitBatchRequestBody,
+    pub revoke_submission: EventAdmissionSubmission,
     pub new_secret_commitment: Hash,
     pub backup_rotations: Vec<SecurityRotationBackupDraft>,
 }
@@ -328,8 +328,7 @@ impl SecurityRotationDraft {
         )?;
         let mut prepared = Vec::with_capacity(self.backup_rotations.len());
         for mut draft in self.backup_rotations {
-            let active_series_event_id =
-                exactly_one_event_id(&draft.active_series_submission, "active-series")?;
+            let active_series_event_id = draft.active_series_submission.event.event_id.clone();
             draft
                 .new_backup_bodies
                 .sort_by(|left, right| left.backup_id.as_str().cmp(right.backup_id.as_str()));
@@ -370,16 +369,6 @@ impl SecurityRotationDraft {
         )
         .map_err(anyhow::Error::from)
     }
-}
-
-fn exactly_one_event_id(
-    submission: &EventsSubmitBatchRequestBody,
-    label: &str,
-) -> anyhow::Result<EventId> {
-    let [event] = submission.events.as_slice() else {
-        anyhow::bail!("{label} prepared unit must contain exactly one Event");
-    };
-    Ok(event.event.event_id.clone())
 }
 
 fn backup_object_ref(value: &arkret_sdk::KeyBackup) -> anyhow::Result<BackupObjectRef> {

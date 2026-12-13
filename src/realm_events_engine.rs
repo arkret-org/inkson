@@ -662,7 +662,7 @@ pub struct VerifiedAccountFrame {
     current_snapshots: BTreeMap<String, VerifiedCurrentSnapshot>,
     pub(crate) private_snapshots: BTreeMap<arkret_sdk::SidecarId, VerifiedCurrentSnapshot>,
     pub(crate) pin_disclosures: BTreeMap<String, PinDisclosureTransition>,
-    genesis_roles: BTreeMap<String, Option<arkret_sdk::CollaborationRealmRole>>,
+    genesis_roles: BTreeMap<String, Option<arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose>>,
     /// `preview_only` windows whose whole readable prefix this client
     /// replayed from genesis through a verified scan: exact from here on.
     resolved_preview_streams: BTreeSet<StreamRef>,
@@ -921,7 +921,7 @@ impl VerifiedAccountFrame {
 
     pub(crate) fn genesis_roles(
         &self,
-    ) -> &BTreeMap<String, Option<arkret_sdk::CollaborationRealmRole>> {
+    ) -> &BTreeMap<String, Option<arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose>> {
         &self.genesis_roles
     }
 
@@ -1798,7 +1798,7 @@ mod tests {
                 "current role needs no readable genesis replay"
             );
             let expected = (purpose == arkret_sdk::RealmPurpose::DirectConversation)
-                .then_some(arkret_sdk::CollaborationRealmRole::DirectConversation);
+                .then_some(arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose::DirectConversation);
             let directory = tempfile::tempdir().unwrap();
             let path = directory.path().join("current-role.json");
             let mut store = crate::state::LocalStateStore::with_path(&path);
@@ -1808,7 +1808,7 @@ mod tests {
             store.switch_active_account(&active).unwrap();
             store.save_realm_collaboration_role(
                 realm.to_string(),
-                Some(arkret_sdk::CollaborationRealmRole::DirectConversation),
+                Some(arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose::DirectConversation),
             );
             store
                 .verified_projection_transaction(|store| {

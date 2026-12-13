@@ -29,10 +29,10 @@ fn to_device_sender_dedup_key(
             sender_agent_id.as_str(),
             device_message_id.as_str()
         ),
-        arkret_sdk::DeviceMessageSender::Station { sender_id } => {
+        arkret_sdk::DeviceMessageSender::Station { sender_station_id } => {
             format!(
                 "station:{}|{}",
-                sender_id.as_str(),
+                sender_station_id.as_str(),
                 device_message_id.as_str()
             )
         }
@@ -338,7 +338,7 @@ mod dedup_key_tests {
             ),
             (
                 serde_json::json!({
-                "sender_id": "ak:did_core:webvh:z6mkfixturestation"
+                "sender_station_id": "ak:did_core:webvh:z6mkfixturestation"
                 }),
                 "station:ak:did_core:webvh:z6mkfixturestation|ak:device_message:0196419b-0000-7000-8000-000000000071",
             ),

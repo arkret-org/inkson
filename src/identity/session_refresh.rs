@@ -1203,7 +1203,7 @@ mod tests {
             .project_transaction(&mut store, |store| {
                 store.save_realm_collaboration_role(
                     realm,
-                    Some(arkret_sdk::CollaborationRealmRole::DirectConversation),
+                    Some(arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose::DirectConversation),
                 );
                 Ok(())
             })

@@ -999,7 +999,7 @@ pub(crate) fn encrypt_message_with_device_snapshot(
         .ok_or(MlsRuntimeError::MissingWelcome)?;
     if sidecar_id.is_none()
         && state_store.realm_collaboration_role(realm_id)
-            == Some(arkret_sdk::CollaborationRealmRole::DirectConversation)
+            == Some(arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose::DirectConversation)
     {
         let context = state_store
             .direct_message_context(realm_id, &arkret_sdk::ActorId::account(authority.clone()))
@@ -1176,7 +1176,7 @@ fn realm_membership_matches_sending_group(
     }
     let actor = group.local_actor_id();
     if state.realm_collaboration_role(realm_id)
-        != Some(arkret_sdk::CollaborationRealmRole::DirectConversation)
+        != Some(arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose::DirectConversation)
         || group.epoch() != 0
         || joined.len() != 2
         || !joined.contains(actor)

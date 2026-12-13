@@ -1925,7 +1925,6 @@ fn contacts(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> Vi
                     && (contact
                         .bidirectional_scopes
                         .iter()
-                        .chain(contact.effective_scopes.iter().flatten())
                         .any(|scope| {
                             *scope == arkret_sdk::contact_operations::ContactScope::DirectMessage
                         })
