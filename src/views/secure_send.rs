@@ -805,11 +805,25 @@ pub(crate) async fn build_sidecar_exchange_control_send(
             .map_err(|e| e.to_string())?,
         crate::mls::send_gate::MlsSendGate::Plaintext
     ) {
+        let view = api
+            .sdk_http_client()
+            .map_err(|e| e.to_string())?
+            .sidecar_get(&sidecar_id)
+            .await
+            .map_err(|e| e.to_string())?;
+        view.validate().map_err(|e| e.to_string())?;
+        if view.sidecar.id != sidecar_id
+            || &view.sidecar.controller_account_id != authority
+            || !crate::sidecar::is_plaintext(&view)
+            || view.audience_state.confirmation_pending
+        {
+            return Err("Sidecar audience is no longer current".into());
+        }
         let payload = arkret_sdk::SidecarExchangeControlPayload {
-            source_context_ref: arkret_sdk::SidecarContextRef::Strand {
-                strand_id: arkret_sdk::StrandId::new(source_strand_id.to_owned())
-                    .map_err(|e| e.to_string())?,
-            },
+            strand_id: arkret_sdk::StrandId::new(source_strand_id.to_owned())
+                .map_err(|e| e.to_string())?,
+            participant_authority_digest: Some(view.audience_state.participant_authority_digest),
+            audience_revision: Some(view.audience_state.audience_revision),
             encrypted_payload: None,
             plaintext_control: Some(control.clone()),
         };
@@ -898,9 +912,9 @@ pub(crate) async fn build_sidecar_exchange_control_send(
         )
         .map_err(|error| format!("Sidecar close encrypted envelope build failed: {error}"))?;
         let payload = arkret_sdk::SidecarExchangeControlPayload {
-            source_context_ref: arkret_sdk::SidecarContextRef::Strand {
-                strand_id: source_strand_id,
-            },
+            strand_id: source_strand_id,
+            participant_authority_digest: None,
+            audience_revision: None,
             encrypted_payload: Some(encrypted_payload),
             plaintext_control: None,
         };

@@ -1886,7 +1886,11 @@ pub(super) fn build(input: Value) -> Result<Value> {
             }
             let event = builder.author::<event_spec::StrandCreate>(
                 &realm,
-                StrandCreatePayload { object: strand },
+                StrandCreatePayload {
+                    object: strand,
+                    participant_authority_digest: None,
+                    audience_revision: None,
+                },
             )?;
             let id = StrandId::from_event_id(&event.event_id);
             builder.ids.insert(key.to_owned(), id.to_string());
@@ -1916,7 +1920,11 @@ pub(super) fn build(input: Value) -> Result<Value> {
             )?;
             let event = builder.author::<event_spec::StrandCreate>(
                 &realm,
-                StrandCreatePayload { object: strand },
+                StrandCreatePayload {
+                    object: strand,
+                    participant_authority_digest: None,
+                    audience_revision: None,
+                },
             )?;
             let id = StrandId::from_event_id(&event.event_id);
             builder.ids.insert(key.to_owned(), id.to_string());
@@ -2029,7 +2037,11 @@ pub(super) fn build(input: Value) -> Result<Value> {
                 strand.tracks = serde_json::from_value(json!({"discussion":{}}))?;
                 let source = builder.author::<event_spec::StrandCreate>(
                     &realm,
-                    StrandCreatePayload { object: strand },
+                    StrandCreatePayload {
+                        object: strand,
+                        participant_authority_digest: None,
+                        audience_revision: None,
+                    },
                 )?;
                 StrandId::from_event_id(&source.event_id)
             }
@@ -2085,7 +2097,11 @@ pub(super) fn build(input: Value) -> Result<Value> {
             strand.tracks = serde_json::from_value(json!({"discussion":{}}))?;
             let source = builder.author::<event_spec::StrandCreate>(
                 &realm,
-                StrandCreatePayload { object: strand },
+                StrandCreatePayload {
+                    object: strand,
+                    participant_authority_digest: None,
+                    audience_revision: None,
+                },
             )?;
             builder.author::<event_spec::MessageCreate>(
                 &realm,

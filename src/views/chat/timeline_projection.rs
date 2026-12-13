@@ -232,7 +232,7 @@ pub(super) fn interleave_private_timeline_rows(
     for row in rows {
         if let Some(projection) = projections.get(&row.id) {
             private
-                .entry(projection.sidecar_id.to_string())
+                .entry(projection.realm_id.to_string())
                 .or_default()
                 .push_back(row);
         } else {

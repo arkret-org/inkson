@@ -411,7 +411,7 @@ pub(super) fn sidecar_restore(
                             projections
                                 .into_iter()
                                 .filter(|projection| {
-                                    projection.sidecar_id == candidate.id
+                                    projection.realm_id == arkret_sdk::RealmId::from_event_id(&candidate.id.event_id())
                                         && projection.source_track_ref.strand_id == strand
                                 })
                                 .max_by(|left, right| {

@@ -1019,8 +1019,8 @@ pub(crate) fn private_exchange_message(
     owner: &arkret_sdk::AccountId,
     device: &arkret_sdk::DeviceId,
 ) -> Option<ChatMessage> {
-    let id = projection.sidecar_id.as_str();
-    if original.scope_ref.sidecar_id() != Some(&projection.sidecar_id)
+    let id = projection.realm_id.as_str();
+    if original.scope_ref.realm_id() != Some(&projection.realm_id)
         || &projection.controller_account_id != owner
         || !(original.event_id == projection.private_request_event_id
             || projection

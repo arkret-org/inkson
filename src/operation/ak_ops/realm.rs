@@ -42,6 +42,8 @@ pub fn message_revise_content(
 ) -> anyhow::Result<TypedOperationBuilder> {
     let message_id = message_id_from_target_ref(target_ref)?;
     let payload = arkret_sdk::MessageRevisePayload {
+        participant_authority_digest: None,
+        audience_revision: None,
         message_id: message_id.clone(),
         track_name: None,
         content: Some(content),

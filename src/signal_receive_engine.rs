@@ -732,7 +732,7 @@ impl InksonSignalSink {
             }
             let Some(creation) = history.get(id.as_str()).and_then(|rows|rows.first()) else { return false };
             let Some(owner) = creation.event.actor_id.as_account_id() else { return false };
-            if creation.event.kind != arkret_sdk::EventKind::SidecarCreate || store.active_authority().as_ref()!=Some(owner) { return false; }
+            if !creation.event.is_sidecar_genesis() || store.active_authority().as_ref()!=Some(owner) { return false; }
             match (&material.current_sender, signal.sender_endpoint()) {
                 (SidecarSignalSender::Owner {..},arkret_sdk::SignalSequenceEndpoint::AccountDevice {..}) =>
                     signal.actor_id() == &creation.event.actor_id,

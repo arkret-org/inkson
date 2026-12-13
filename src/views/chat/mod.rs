@@ -582,7 +582,9 @@ fn initial_context_operation(
     crate::operation::TypedOperationBuilder::new_for_actor::<
         arkret_sdk::event_spec::SidecarContextAttach,
     >(
-        arkret_sdk::ScopeRef::Sidecar { sidecar_id },
+        arkret_sdk::ScopeRef::Realm {
+            realm_id: arkret_sdk::RealmId::from_event_id(&sidecar_id.event_id()),
+        },
         actor,
         arkret_sdk::SidecarContextAttachPayload {
             source_context_ref,
@@ -662,34 +664,36 @@ async fn ensure_owned_sidecar(
             let request = if let Some(pending) = pending {
                 pending.request
             } else {
-                let creation = crate::operation::TypedOperationBuilder::new_for_actor::<arkret_sdk::event_spec::SidecarCreate>(
-                    arkret_sdk::ScopeRef::SidecarGenesis, actor.clone(),
-                    arkret_models_collaboration::events_payloads::SidecarCreatePayload {
-                        source_realm_id: source_realm.clone(),
-                        encryption_mode: protection,
-                        encryption_backup_strategy: (!plaintext).then_some(arkret_sdk::EncryptionBackupStrategy::EpochContentRoots),
-                    },
+                let genesis = arkret_sdk::RealmGenesis::sidecar(
+                    arkret_sdk::GenesisSalt::generate()?, submitter.service_describe().await?.trust_domain,
+                    arkret_sdk::SecurityClass::Standard, &owner, source_realm.clone(), protection,
+                )?;
+                let creation = crate::operation::TypedOperationBuilder::new_for_actor::<arkret_sdk::event_spec::RealmCreate>(
+                    arkret_sdk::ScopeRef::RealmGenesis, actor.clone(), arkret_sdk::RealmCreatePayload::new(genesis),
                 ).build_sdk_event("inkson")?;
                 let create_event = submitter.author_for_direct_submission(&creation).await?.into_event();
                 fence.check()?;
-                let attachment = initial_context_operation(actor.clone(), arkret_sdk::SidecarId::from_event_id(&create_event.event_id), context_ref.clone())?;
-                let context_attach_event = submitter.author_for_direct_submission(&attachment).await?.into_event();
+                let realm_id = arkret_sdk::RealmId::from_event_id(&create_event.event_id);
+                let main = crate::operation::TypedOperationBuilder::new_for_actor::<arkret_sdk::event_spec::StrandCreate>(
+                    arkret_sdk::ScopeRef::Realm{realm_id:realm_id.clone()}, actor.clone(),
+                    arkret_sdk::StrandCreatePayload {
+                        object: arkret_sdk::Strand::new_create(realm_id,"Main",actor.clone()),
+                        participant_authority_digest: None, audience_revision: None,
+                    },
+                ).build_sdk_event("inkson")?;
+                let main_strand_event = submitter.author_for_direct_submission(&main).await?.into_event();
                 fence.check()?;
                 arkret_sdk::SidecarEnsureRequestBody {
                     idempotency_key: arkret_sdk::IdempotencyKey::new(uuid_v7()).map_err(anyhow::Error::msg)?,
-                    create_event,
-                    context_attach_event,
+                    create_event, main_strand_event,
                 }
             };
             request.validate_shape()?;
-            let create: arkret_models_collaboration::events_payloads::SidecarCreatePayload =
+            let create: arkret_sdk::RealmCreatePayload =
                 serde_json::from_value(serde_json::to_value(&request.create_event.payload)?)?;
-            let attach: arkret_sdk::SidecarContextAttachPayload =
-                serde_json::from_value(serde_json::to_value(&request.context_attach_event.payload)?)?;
-            anyhow::ensure!(request.create_event.actor_id == actor && create.source_realm_id == source_realm
-                && create.encryption_mode == protection
-                && attach.source_context_ref == context_ref
-                && [&request.create_event, &request.context_attach_event].iter().all(|event|
+            anyhow::ensure!(request.create_event.actor_id == actor && create.object.source_realm_id.as_ref() == Some(&source_realm)
+                && create.object.encryption_mode == Some(protection)
+                && [&request.create_event, &request.main_strand_event].iter().all(|event|
                     event.producer_proof.as_ref().is_some_and(|proof| proof.verification_method == expected_method)),
                 "frozen Sidecar request belongs to a different author, source or protection mode");
             let producer = fence.signer.publication_context(&actor)?;
@@ -712,22 +716,6 @@ async fn ensure_owned_sidecar(
                         barrier.wait().await?;
                         anyhow::bail!("The existing private stream uses different protection. Review it before attaching this context.");
                     }
-                    let stream = arkret_sdk::StreamRef::Sidecar {sidecar_id: id.clone()};
-                    let client = crate::transport::own_station_results::client_for_http(&http).await?;
-                    let current = client.snapshot_head(&stream).await?;
-                    let mut replica = garth::own_station_results::OwnStationReplica::for_stream(stream.clone());
-                    replica.install_bound_snapshot(&current)?;
-                    fence.check()?;
-                    let attached = current.value()?.current_state_entries.iter().any(|row|
-                        matches!(row, arkret_sdk::CurrentState::Value {
-                            selector: arkret_sdk::CurrentSelector::SidecarContext { sidecar_id, source_context_ref },
-                            source_stream_ref, ..
-                        } if sidecar_id == &id && source_context_ref == &context_ref && source_stream_ref == &stream));
-                    if !attached {
-                        let operation = initial_context_operation(actor.clone(), id.clone(), context_ref.clone())?;
-                        let outcome = submitter.submit_sdk_event(&operation).await?;
-                        anyhow::ensure!(outcome.is_committed(), "private context attachment is pending");
-                    }
                     (id, *existing)
                 }
                 arkret_sdk::SidecarEnsureResponseBody::Committed { .. } |
@@ -743,6 +731,22 @@ async fn ensure_owned_sidecar(
                 && view.sidecar.controller_account_id == owner
                 && view.sidecar.encryption_mode==protection && (!plaintext || view.mls_context.is_none()),
                 "private stream differs from the accepted ownership or protection choice");
+            let stream = arkret_sdk::StreamRef::Realm {realm_id: arkret_sdk::RealmId::from_event_id(&id.event_id())};
+            let client = crate::transport::own_station_results::client_for_http(&http).await?;
+            let current = client.snapshot_head(&stream).await?;
+            let mut replica = garth::own_station_results::OwnStationReplica::for_stream(stream.clone());
+            replica.install_bound_snapshot(&current)?;
+            fence.check()?;
+            let attached = current.value()?.current_state_entries.iter().any(|row|
+                matches!(row, arkret_sdk::CurrentState::Value {
+                    selector: arkret_sdk::CurrentSelector::SidecarContext { sidecar_id, source_context_ref },
+                    source_stream_ref, ..
+                } if sidecar_id == &id && source_context_ref == &context_ref && source_stream_ref == &stream));
+            if !attached {
+                let operation = initial_context_operation(actor.clone(), id.clone(), context_ref.clone())?;
+                let outcome = submitter.submit_sdk_event(&operation).await?;
+                anyhow::ensure!(outcome.is_committed(), "private context attachment is pending");
+            }
             crate::realm_events_engine::refresh_sidecar_history(
                 &http, &owner, crate::identity::device_directory::session_cache_epoch(), &id, store.handle(), || fence.check().is_ok()
             ).await?;
@@ -1420,7 +1424,7 @@ async fn drive_sidecar_completion_closes(
         let handle = state_store.handle();
         if crate::event_submit::retained_sidecar_control_request(
             &authority,
-            &projection.sidecar_id,
+            &arkret_sdk::SidecarId::from_event_id(&projection.realm_id.event_id()),
             &projection.private_request_event_id,
             &handle,
         )
@@ -1448,8 +1452,8 @@ async fn drive_sidecar_completion_closes(
             &authority,
             authority.principal_id.as_str(),
             &device_id,
-            projection.source_track_ref.strand_id.as_str(),
-            projection.sidecar_id,
+            projection.strand_id.as_str(),
+            arkret_sdk::SidecarId::from_event_id(&projection.realm_id.event_id()),
             &control,
         )
         .await

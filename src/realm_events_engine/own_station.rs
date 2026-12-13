@@ -152,7 +152,8 @@ fn require_accepted_sidecar_event(
         crate::sidecar::cached_sidecar_exchange_projections(store, account, sidecar.as_str())
             .map_err(protocol)?;
     if !projections.iter().any(|projection| {
-        projection.sidecar_id == *sidecar && projection.private_request_event_id == *event
+        projection.realm_id == arkret_sdk::RealmId::from_event_id(&sidecar.event_id())
+            && projection.private_request_event_id == *event
     }) {
         return Err(protocol(
             "accepted private request is awaiting its verified native history",

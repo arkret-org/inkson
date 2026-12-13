@@ -459,10 +459,9 @@ fn timeline_exchange_fixture(
     arkret_sdk::SidecarExchangeProjection {
         schema: arkret_sdk::SchemaId::SIDECAR_EXCHANGE_PROJECTION_V1.to_owned(),
         controller_account_id: local_fixture_account("did:web:alice.example"),
-        sidecar_id: arkret_sdk::SidecarId::new(
-            "ak:sidecar:AWea2MtI5dOI1LSRyI266_gQVrWUd0po0dxZiJNsH8kN",
-        )
-        .unwrap(),
+        strand_id: arkret_sdk::StrandId::from_event_id(&request),
+        realm_id: arkret_sdk::RealmId::new("ak:realm:AWea2MtI5dOI1LSRyI266_gQVrWUd0po0dxZiJNsH8kN")
+            .unwrap(),
         exchange_id: "exchange-display-fixture".to_owned(),
         source_track_ref: arkret_sdk::SidecarSourceTrackRef {
             realm_id: arkret_sdk::RealmId::new(
@@ -646,9 +645,7 @@ fn ten_thousand_sidecar_streams_visit_only_changed_heads() {
             digest[..8].copy_from_slice(&index.to_be_bytes());
             let request = arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, digest);
             let mut projection = template.clone();
-            projection.sidecar_id =
-                arkret_sdk::SidecarId::new(request.as_str().replace("ak:event:", "ak:sidecar:"))
-                    .unwrap();
+            projection.realm_id = arkret_sdk::RealmId::from_event_id(&request);
             projection.private_request_event_id = request;
             projection.source_hlc = arkret_sdk::Hlc::from_components(index, 0, "a13f9c2e").unwrap();
             projection

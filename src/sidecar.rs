@@ -131,6 +131,7 @@ impl PersonalSidecarEnrollment {
         view.validate()?;
         let target = &view.participant_authority;
         let audience = SidecarAudienceConfirmPayload {
+            expected_audience_revision: view.audience_state.audience_revision,
             participant_authority: target.clone(),
             participant_authority_digest: target.digest()?,
             encryption_mode: view.sidecar.encryption_mode,
@@ -407,7 +408,7 @@ fn sidecar_view_state_merge_decision(
         account_data_key,
         &current,
     )?;
-    if current.sidecar_id != candidate.sidecar_id {
+    if current.realm_id != candidate.realm_id {
         anyhow::bail!("Sidecar view-state reuses one context key for different Sidecar ids");
     }
     if current.updated_hlc == candidate.updated_hlc
@@ -1118,7 +1119,7 @@ mod tests {
         arkret_sdk::SidecarViewState {
             schema: arkret_sdk::SchemaId::SIDECAR_VIEW_STATE_V1.to_owned(),
             controller_account_id: controller_account(),
-            sidecar_id: session.sidecar_id.clone(),
+            realm_id: arkret_sdk::RealmId::from_event_id(&session.sidecar_id.event_id()),
             context_ref: arkret_sdk::SidecarStrandContextRef {
                 realm_id: arkret_sdk::RealmId::new(session.source_realm_id.clone()).unwrap(),
                 strand_id: arkret_sdk::StrandId::new(session.source_strand_id.clone()).unwrap(),
@@ -1372,8 +1373,8 @@ mod tests {
         assert!(merge_decision(&lower, &divergent).is_err());
 
         let mut wrong_sidecar = higher;
-        wrong_sidecar.sidecar_id = arkret_sdk::SidecarId::new(
-            "ak:sidecar:AWk_ywNSTc6WhrGkRSaK84HThnFXKBAy3vQ_RLJZ4kCY".to_owned(),
+        wrong_sidecar.realm_id = arkret_sdk::RealmId::new(
+            "ak:realm:AWk_ywNSTc6WhrGkRSaK84HThnFXKBAy3vQ_RLJZ4kCY".to_owned(),
         )
         .unwrap();
         assert!(merge_decision(&lower, &wrong_sidecar).is_err());

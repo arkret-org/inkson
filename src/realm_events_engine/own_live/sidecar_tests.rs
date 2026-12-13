@@ -255,6 +255,7 @@ fn fixture_with_mode(
                 (
                     "ak.sidecar.audience.confirm",
                     serde_json::json!(SidecarAudienceConfirmPayload {
+                        expected_audience_revision: 0,
                         participant_authority_digest: target.digest().unwrap(),
                         participant_authority: target,
                         encryption_mode: arkret_sdk::SidecarEncryptionMode::PlaintextAllowed,
@@ -821,7 +822,29 @@ async fn cold_plaintext_sidecar_recovers_audience_and_permission_for_the_same_ad
     f.read(&client, &store).await.unwrap();
     server.join().unwrap();
     let audience:arkret_models_collaboration::events_payloads::sidecar::SidecarAudienceConfirmPayload=serde_json::from_value(serde_json::to_value(&f.rows[2].event.payload).unwrap()).unwrap();
+    let unsigned = arkret_models_collaboration::sidecar::SidecarAudienceUnsigned {
+        realm_id: audience.participant_authority.realm_id.clone(),
+        participant_authority_digest: audience.participant_authority_digest.clone(),
+        audience_revision: audience.expected_audience_revision,
+        encryption_mode: audience.encryption_mode,
+        confirmation_pending: false,
+        governance_station_id: audience
+            .participant_authority
+            .controller_account_id
+            .station_id
+            .clone(),
+        issued_at: f.rows[2].event.created_at,
+    };
+    let signature = arkret_signatures::keypackages::sign_keypackage_signing_input(
+        &[3; 32],
+        "did:web:station.example#assertion",
+        &unsigned.signing_bytes().unwrap(),
+    )
+    .unwrap();
     let mut view = arkret_sdk::SidecarView {
+        audience_state: unsigned.signed(signature),
+        main_strand_id: arkret_sdk::StrandId::from_event_id(&f.rows[1].event.event_id),
+        project_resume_candidate: None,
         sidecar: serde_json::from_value(
             f.snapshot(3)
                 .sidecar_history_definition()

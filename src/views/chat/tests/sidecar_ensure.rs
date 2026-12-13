@@ -7,29 +7,28 @@ fn attach_request() -> arkret_sdk::SidecarEnsureRequestBody {
     let realm = "ak:realm:AS8XThowW7JnZc80U10gJh-_lqkA-iSQ-LAvBXj6_9O5";
     let owner = serde_json::to_value(local_fixture_actor("did:web:alice.example")).unwrap();
     let create_event: arkret_sdk::Event = serde_json::from_value(signed_chat_event_in_scope(
-        "ak.sidecar.create",
-        json!(arkret_sdk::ScopeRef::SidecarGenesis),
+        "ak.realm.create",
+        json!(arkret_sdk::ScopeRef::RealmGenesis),
         owner.clone(),
         "2026-07-08T01:44:38.000Z",
-        json!({"source_realm_id":realm, "encryption_mode":"mls_required",
-            "encryption_backup_strategy":arkret_sdk::EncryptionBackupStrategy::EpochContentRoots}),
-    ))
-    .unwrap();
-    let sidecar_id = arkret_sdk::SidecarId::from_event_id(&create_event.event_id);
-    let context_attach_event = serde_json::from_value(signed_chat_event_in_scope(
-        "ak.sidecar.context.attach",
-        json!(arkret_sdk::ScopeRef::Sidecar{sidecar_id}),
+        json!({"object":{"schema":"ak.schema.realm_genesis.v1","purpose":"sidecar","source_realm_id":realm,
+            "genesis_salt":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","trust_domain":"ak:trust_domain:station.example",
+            "security_class":"standard","governance_station_id":owner["account_id"]["station_id"],
+            "initial_join_rule":"closed","initial_history_access":"since_join","initial_discoverability":"invite_only",
+            "initial_encryption_backup_strategy":"ak.encryption_backup.epoch_content_roots.v1","encryption_mode":"mls_required"}}),
+    )).unwrap();
+    let realm_id = arkret_sdk::RealmId::from_event_id(&create_event.event_id);
+    let main_strand_event = serde_json::from_value(signed_chat_event_in_scope(
+        "ak.strand.create",
+        json!(arkret_sdk::ScopeRef::Realm{realm_id}),
         owner,
         "2026-07-08T01:44:39.000Z",
-        json!({
-            "source_context_ref":{"kind":"strand","strand_id":"ak:strand:ARbUzETAsZ3suuQ0GSmBWTsNjmUnTEEl_ZnDOUWRPm-N"},
-            "version":1
-        }),
+        json!({"object":arkret_sdk::Strand::new_create(realm_id,"Main",create_event.actor_id.clone())}),
     )).unwrap();
     arkret_sdk::SidecarEnsureRequestBody {
         idempotency_key: arkret_sdk::IdempotencyKey::new("sidecar-frozen-fixture").unwrap(),
         create_event,
-        context_attach_event,
+        main_strand_event,
     }
 }
 
@@ -45,7 +44,7 @@ fn accepted(
     arkret_sdk::SidecarEnsureResponseBody::Committed {
         committed_event_refs: [
             committed(&request.create_event, 0),
-            committed(&request.context_attach_event, 1),
+            committed(&request.main_strand_event, 1),
         ],
     }
 }

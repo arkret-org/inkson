@@ -331,11 +331,11 @@ pub(crate) fn rebuild_with_closes(
         let mut confirmed = BTreeMap::new();
         for full in history {
             let event = &full.event;
-            if event.kind == EventKind::SidecarCreate {
-                let create: arkret_models_collaboration::events_payloads::SidecarCreatePayload =
+            if event.is_sidecar_genesis() {
+                let create: arkret_models_collaboration::events_payloads::RealmCreatePayload =
                     serde_json::from_value(serde_json::to_value(&event.payload)?)?;
-                clear =
-                    create.encryption_mode == arkret_sdk::SidecarEncryptionMode::PlaintextAllowed;
+                clear = create.object.encryption_mode
+                    == Some(arkret_sdk::SidecarEncryptionMode::PlaintextAllowed);
                 continue;
             }
             if matches!(&event.scope_ref,ScopeRef::Call{parent_scope,..} if **parent_scope==scope) {
@@ -503,7 +503,14 @@ pub(crate) fn rebuild_with_closes(
                         let projection = SidecarExchangeProjection {
                             schema: arkret_sdk::SchemaId::SIDECAR_EXCHANGE_PROJECTION_V1.to_owned(),
                             controller_account_id: controller.clone(),
-                            sidecar_id: sidecar_id.clone(),
+                            realm_id: arkret_sdk::RealmId::from_event_id(&sidecar_id.event_id()),
+                            strand_id: serde_json::from_value(
+                                event
+                                    .payload
+                                    .get("strand_id")
+                                    .ok_or_else(|| anyhow::anyhow!("missing private Strand"))?
+                                    .clone(),
+                            )?,
                             exchange_id: binding.exchange_id.clone(),
                             source_track_ref: context.source_track_ref.clone(),
                             source_event_id: context.source_checkpoint_anchor_id.clone(),
@@ -613,10 +620,7 @@ pub(crate) fn rebuild_with_closes(
                     anyhow::anyhow!("Sidecar control names no authenticated request")
                 })?;
                 anyhow::ensure!(
-                    payload.source_context_ref
-                        == SidecarContextRef::Strand {
-                            strand_id: exchange.projection.source_track_ref.strand_id.clone()
-                        },
+                    payload.strand_id == exchange.projection.strand_id,
                     "Sidecar control source context differs from its request"
                 );
                 accept_control(exchange, event, &control)?;
@@ -648,7 +652,7 @@ pub(crate) fn rebuild_with_closes(
         }
     }
     result.sort_by(|left, right| {
-        (&left.sidecar_id, &left.exchange_id).cmp(&(&right.sidecar_id, &right.exchange_id))
+        (&left.realm_id, &left.exchange_id).cmp(&(&right.realm_id, &right.exchange_id))
     });
     Ok((result, closes))
 }

@@ -73,6 +73,8 @@ pub(crate) fn strand_create_payload(
     object: arkret_sdk::StrandCreateObject,
 ) -> anyhow::Result<arkret_sdk::StrandCreatePayload> {
     Ok(arkret_sdk::StrandCreatePayload {
+        participant_authority_digest: None,
+        audience_revision: None,
         object: arkret_sdk::Strand {
             id: object.id,
             schema: object.schema,

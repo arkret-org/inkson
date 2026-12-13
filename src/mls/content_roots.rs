@@ -501,14 +501,16 @@ pub(crate) async fn resolve_public_root_context(
         let original =
             garth::own_station_results::read_sidecar_history_create(source, &snapshot, &create)
                 .await?;
-        let payload: arkret_models_collaboration::events_payloads::SidecarCreatePayload =
+        let payload: arkret_models_collaboration::events_payloads::RealmCreatePayload =
             serde_json::from_value(serde_json::to_value(&original.full()?.event.payload)?)?;
-        payload.validate()?;
-        match payload.encryption_mode {
+        payload.object.validate()?;
+        match payload
+            .object
+            .encryption_mode
+            .ok_or_else(|| anyhow::anyhow!("missing private protection"))?
+        {
             arkret_models_collaboration::sidecar::SidecarEncryptionMode::MlsRequired => (
-                payload
-                    .encryption_backup_strategy
-                    .ok_or_else(|| anyhow::anyhow!("private creation has no backup strategy"))?,
+                payload.object.initial_encryption_backup_strategy,
                 create.event_id,
             ),
             arkret_models_collaboration::sidecar::SidecarEncryptionMode::PlaintextAllowed => {

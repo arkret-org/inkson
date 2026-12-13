@@ -595,7 +595,11 @@ mod tests {
         let intent = arkret_sdk::TypedEventDraft::<event_spec::StrandCreate>::new(
             scope(),
             creator,
-            arkret_sdk::StrandCreatePayload { object },
+            arkret_sdk::StrandCreatePayload {
+                object,
+                participant_authority_digest: None,
+                audience_revision: None,
+            },
         )
         .unwrap()
         .into_intent(crate::clock::now_utc())
@@ -777,7 +781,11 @@ mod tests {
         let intent = arkret_sdk::TypedEventDraft::<event_spec::StrandCreate>::new(
             scope(),
             actor(),
-            arkret_sdk::StrandCreatePayload { object },
+            arkret_sdk::StrandCreatePayload {
+                object,
+                participant_authority_digest: None,
+                audience_revision: None,
+            },
         )
         .unwrap()
         .into_intent(crate::clock::now_utc())

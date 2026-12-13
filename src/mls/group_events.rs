@@ -128,21 +128,20 @@ pub(crate) fn build_creator_mls_genesis_event_for_scope(
             .and_then(|history| history.first())
             .ok_or("Missing private creation")?;
         if row.commit.stream_position != 0
-            || row.event.kind != arkret_sdk::EventKind::SidecarCreate
+            || !row.event.is_sidecar_genesis()
             || row.event.actor_id.as_account_id() != Some(&authority)
             || arkret_sdk::SidecarId::from_event_id(&row.event.event_id) != *sidecar_id
         {
             return Err("Private creation differs from the selected owner or stream".into());
         }
-        let creation: arkret_models_collaboration::events_payloads::SidecarCreatePayload =
+        let creation: arkret_models_collaboration::events_payloads::RealmCreatePayload =
             serde_json::to_value(&row.event.payload)
                 .and_then(serde_json::from_value)
                 .map_err(|e| e.to_string())?;
-        creation.validate().map_err(|e| e.to_string())?;
-        payload.encryption_backup_strategy = creation
-            .encryption_backup_strategy
-            .is_none()
-            .then_some(arkret_sdk::EncryptionBackupStrategy::EpochContentRoots);
+        creation.object.validate().map_err(|e| e.to_string())?;
+        payload.encryption_backup_strategy = (creation.object.encryption_mode
+            == Some(arkret_sdk::SidecarEncryptionMode::PlaintextAllowed))
+        .then_some(arkret_sdk::EncryptionBackupStrategy::EpochContentRoots);
     }
     let event = crate::operation::TypedOperationBuilder::new_for_actor::<
         arkret_sdk::event_spec::MlsGenesis,
