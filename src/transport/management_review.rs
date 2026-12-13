@@ -51,18 +51,31 @@ pub(crate) fn check_session(account: &AccountId, generation: u64) -> anyhow::Res
     Ok(())
 }
 
+fn ghost_creation_realm(event: &Event) -> anyhow::Result<&RealmId> {
+    let ScopeRef::RealmControl { realm_id } = &event.scope_ref else {
+        anyhow::bail!("Ghost creation requires the private Realm control stream");
+    };
+    let payload: arkret_models_collaboration::events_payloads::realm::RealmGhostCreatePayload =
+        serde_json::from_value(serde_json::to_value(&event.payload)?)?;
+    payload.validate()?;
+    anyhow::ensure!(
+        event.kind == arkret_sdk::EventKind::RealmGhostCreate
+            && matches!(event.actor_id, ActorId::Service { .. })
+            && event.executed_by.is_none()
+            && event.applet_id.as_ref() == Some(&payload.applet_id)
+            && event.authorization_ref.as_deref() == Some(payload.authorization_ref.as_str()),
+        "Ghost creation requires an original Service event bound to its Applet and Grant"
+    );
+    Ok(realm_id)
+}
+
 /// An approver transports the Service's original. Authenticate its assertion
 /// method at the signing instant on approval and again on durable replay.
 pub(crate) async fn ghost_producer(
     http: &arkret_sdk::http_client::Client,
     event: &Event,
 ) -> anyhow::Result<arkret_sdk::ProducerVerificationContext> {
-    anyhow::ensure!(
-        event.kind == arkret_sdk::EventKind::RealmGhostCreate
-            && matches!(event.actor_id, ActorId::Service { .. })
-            && event.executed_by.is_none(),
-        "Ghost creation requires a Service original"
-    );
+    ghost_creation_realm(event)?;
     let service = event.actor_id.signing_principal_id();
     let proof = event
         .producer_proof
@@ -108,15 +121,10 @@ pub(crate) fn candidate(
     event.verify_producer_proof_self_consistency(suite)?;
     if request.management_operation == ManagementOperation::MapGhost {
         // The external Ghost is an attribution, never a signing Actor.
-        let payload: arkret_models_collaboration::events_payloads::realm::RealmGhostCreatePayload =
-            serde_json::from_value(serde_json::to_value(&event.payload)?)?;
-        payload.validate()?;
+        let creation_realm = ghost_creation_realm(&event)?;
         anyhow::ensure!(
-            event.kind == arkret_sdk::EventKind::RealmGhostCreate
-                && matches!(event.actor_id, ActorId::Service { .. })
-                && event.executed_by.is_none()
-                && request.requester_actor_id == event.actor_id
-                && matches!(&request.effective_scope,ScopeRef::Realm{realm_id} if Some(realm_id)==event.scope_ref.realm_id()),
+            request.requester_actor_id == event.actor_id
+                && matches!(&request.effective_scope, ScopeRef::Realm { realm_id } if realm_id == creation_realm),
             "Ghost review does not bind the original Service and Realm"
         );
         return Ok((event, None));
