@@ -1286,7 +1286,7 @@ pub(super) fn chat_composer(
         let all = pending
             .audience
             .participant_authority
-            .desired_agents
+            .agents()
             .iter()
             .map(|a| format!("{} (#{})", a.agent_account_id, a.admission_generation))
             .collect::<Vec<_>>()

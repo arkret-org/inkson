@@ -157,7 +157,7 @@ impl PersonalSidecarEnrollment {
                 == Some(&view.sidecar.controller_account_id)
                 && latest.event.executed_by.is_none()
                 && latest.event.applet_id.is_none()
-                && prior.participant_authority.sidecar_id == target.sidecar_id
+                && prior.participant_authority.realm_id == target.realm_id
                 && prior.participant_authority.controller_account_id
                     == target.controller_account_id
                 && prior.participant_authority.source_realm_id == target.source_realm_id
@@ -166,20 +166,23 @@ impl PersonalSidecarEnrollment {
                 && prior.participant_authority.controller_join_event_ref
                     == target.controller_join_event_ref
                 && target
-                    .desired_agents
+                    .agents()
                     .iter()
-                    .all(|agent| prior.participant_authority.desired_agents.contains(agent));
+                    .all(|agent| prior.participant_authority.agents().contains(agent));
         }
         for agent in &agents {
             let recipient = target
-                .desired_agents
+                .agents()
                 .iter()
                 .find(|a| &a.agent_account_id == agent)
                 .ok_or_else(|| anyhow::anyhow!("Selected Agent does not have project access"))?;
             let mut grant = SidecarPermissionSetPayload {
                 agent_account_id: agent.clone(),
                 agent_join_event_id: recipient.agent_join_event_ref.clone(),
-                controller_join_event_id: target.controller_join_event_ref.clone(),
+                controller_join_event_id: target
+                    .controller_join_event_ref
+                    .clone()
+                    .ok_or_else(|| anyhow::anyhow!("Project membership required"))?,
                 admission_generation: recipient.admission_generation,
                 expected_commit_id: None,
                 reply_allowed: false,

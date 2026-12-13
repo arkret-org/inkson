@@ -113,7 +113,7 @@ pub(super) fn call_account_name(
         let audience = store.confirmed_call_audience(realm)?;
         return (audience.controller_account_id == *account
             || audience
-                .desired_agents
+                .agents()
                 .iter()
                 .any(|entry| &entry.agent_account_id == account))
         .then(|| crate::views::member_display::account_display_label(store, account));
@@ -154,7 +154,7 @@ pub(crate) fn call_member_choices(
         return store
             .confirmed_call_audience(realm)
             .into_iter()
-            .flat_map(|authority| authority.desired_agents)
+            .flat_map(|authority| authority.desired_agents.unwrap_or_default())
             .map(|agent| {
                 (
                     arkret_sdk::ActorId::account(agent.agent_account_id.clone()).to_string(),

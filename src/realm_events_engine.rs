@@ -1862,19 +1862,35 @@ mod tests {
             (arkret_sdk::RealmPurpose::Collaboration, true),
             (arkret_sdk::RealmPurpose::DirectConversation, true),
             (arkret_sdk::RealmPurpose::PrincipalControl, false),
+            (arkret_sdk::RealmPurpose::Sidecar, false),
         ] {
-            let genesis = arkret_sdk::RealmGenesis::new(
-                purpose,
-                arkret_sdk::GenesisSalt::new(GENESIS_SALT).unwrap(),
-                arkret_sdk::TrustDomainId::new("ak:trust_domain:server.example").unwrap(),
-                arkret_sdk::SecurityClass::Standard,
-                arkret_sdk::DidCoreId::new("ak:did_core:web:station.example").unwrap(),
-                arkret_sdk::JoinRule::Invite,
-                arkret_sdk::HistoryAccess::SinceJoin,
-                arkret_sdk::Discoverability::Listed,
-                None,
-                None,
-            );
+            let genesis = if purpose == arkret_sdk::RealmPurpose::Sidecar {
+                Ok(arkret_sdk::RealmGenesis::sidecar(
+                    arkret_sdk::GenesisSalt::new(GENESIS_SALT).unwrap(),
+                    arkret_sdk::TrustDomainId::new("ak:trust_domain:server.example").unwrap(),
+                    arkret_sdk::SecurityClass::Standard,
+                    &arkret_sdk::AccountId::new(
+                        arkret_sdk::DidCoreId::new("ak:did_core:web:alice.example").unwrap(),
+                        arkret_sdk::DidCoreId::new("ak:did_core:web:station.example").unwrap(),
+                    ),
+                    realm_id.clone(),
+                    arkret_sdk::SidecarEncryptionMode::MlsRequired,
+                )
+                .unwrap())
+            } else {
+                arkret_sdk::RealmGenesis::new(
+                    purpose,
+                    arkret_sdk::GenesisSalt::new(GENESIS_SALT).unwrap(),
+                    arkret_sdk::TrustDomainId::new("ak:trust_domain:server.example").unwrap(),
+                    arkret_sdk::SecurityClass::Standard,
+                    arkret_sdk::DidCoreId::new("ak:did_core:web:station.example").unwrap(),
+                    arkret_sdk::JoinRule::Invite,
+                    arkret_sdk::HistoryAccess::SinceJoin,
+                    arkret_sdk::Discoverability::Listed,
+                    None,
+                    None,
+                )
+            };
             let Ok(genesis) = genesis else {
                 assert!(!admitted, "{purpose:?} genesis must be constructible");
                 continue;

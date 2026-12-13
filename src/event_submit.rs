@@ -4624,6 +4624,7 @@ impl EventSubmitter {
                     .filter(|cut| &cut.controller_account_id == authority)
                     .map(|cut| {
                         cut.desired_agents
+                            .unwrap_or_default()
                             .into_iter()
                             .map(|agent| arkret_sdk::ActorId::account(agent.agent_account_id))
                             .collect()
@@ -4713,7 +4714,7 @@ impl EventSubmitter {
                 .iter()
                 .find(|entry| {
                     entry.agent_account_id == holder
-                        && target.desired_agents.iter().any(|agent| {
+                        && target.agents().iter().any(|agent| {
                             agent.agent_account_id == holder
                                 && agent.admission_generation == entry.admission_generation
                         })

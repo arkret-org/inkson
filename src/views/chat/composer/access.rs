@@ -117,7 +117,7 @@ fn review(
             fence.check()?;
             let agents = view
                 .participant_authority
-                .desired_agents
+                .agents()
                 .iter()
                 .map(|agent| agent.agent_account_id.clone())
                 .collect();
@@ -166,7 +166,7 @@ fn readers(
     let effective = crate::presentation::widgets::paragraph("sidecar-actual-readers", text);
     let pending = audience
         .into_iter()
-        .flat_map(|targets| targets.desired_agents.iter())
+        .flat_map(|targets| targets.agents().iter())
         .filter(|agent| {
             !endpoints.iter().any(|endpoint| {
                 endpoint.agent_account_id == agent.agent_account_id

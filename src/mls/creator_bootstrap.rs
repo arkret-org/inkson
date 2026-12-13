@@ -259,6 +259,12 @@ pub(crate) async fn should_resume_creator_genesis(
     realm_id: &str,
     authority: &arkret_sdk::AccountId,
 ) -> Result<bool, String> {
+    // A stale queued creator intent cannot turn a private Realm into a member Realm.
+    if let Some(purpose) = state_store.read(|store| creator_probe_current_purpose(store, realm_id))
+        && !purpose.is_member_realm()
+    {
+        return Ok(false);
+    }
     let submitter = api
         .event_submitter()
         .map_err(|e| e.to_string())?

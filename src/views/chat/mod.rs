@@ -930,7 +930,7 @@ async fn submit_source_routed_sidecar_message(
         !view.effective_endpoints.iter().any(|ep| {
             &ep.agent_account_id.principal_id == agent_id
                 && ep.agent_account_id.station_id == authority.station_id
-                && view.participant_authority.desired_agents.iter().any(|a| {
+                && view.participant_authority.agents().iter().any(|a| {
                     a.agent_account_id == ep.agent_account_id
                         && a.admission_generation == ep.admission_generation
                 })

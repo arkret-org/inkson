@@ -176,11 +176,14 @@ pub(crate) async fn save_private_access(
                 && latest.participant_authority == view.participant_authority
                 && latest.mls_context.as_ref().map(|c| &c.genesis_event_ref)
                     == selection.audience.genesis_event_ref.as_ref()
-                && latest.participant_authority.controller_join_event_ref
-                    == grant.controller_join_event_id
                 && latest
                     .participant_authority
-                    .desired_agents
+                    .controller_join_event_ref
+                    .as_ref()
+                    == Some(&grant.controller_join_event_id)
+                && latest
+                    .participant_authority
+                    .agents()
                     .iter()
                     .any(|a| a.agent_account_id == grant.agent_account_id
                         && a.agent_join_event_ref == grant.agent_join_event_id

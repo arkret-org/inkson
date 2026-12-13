@@ -48,7 +48,7 @@ fn sidecar_epoch_zero_restores_only_its_pinned_authority_and_creator_device() {
         ),
     }];
     let digest = arkret_sdk::sidecar_participant_authority_digest(
-        &sidecar,
+        &arkret_sdk::RealmId::from_event_id(&sidecar.event_id()),
         &realm,
         &authority,
         &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [81; 32]),
@@ -96,7 +96,7 @@ fn sidecar_epoch_zero_restores_only_its_pinned_authority_and_creator_device() {
         0,
         0,
         arkret_sdk::sidecar_participant_authority_digest(
-            &sidecar,
+            &arkret_sdk::RealmId::from_event_id(&sidecar.event_id()),
             &realm,
             &authority,
             &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [81; 32]),
@@ -148,7 +148,7 @@ fn sidecar_add_keeps_exact_binding_and_stages_private_state_until_acceptance() {
         sidecar_id: sidecar.clone(),
     };
     let digest = arkret_sdk::sidecar_participant_authority_digest(
-        &sidecar,
+        &arkret_sdk::RealmId::from_event_id(&sidecar.event_id()),
         &realm,
         &authority,
         &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [81; 32]),
@@ -405,7 +405,7 @@ fn sidecar_withdrawal_keeps_the_other_agent_and_recovers_the_pending_commit() {
     ];
     let digest = |desired: &[arkret_sdk::SidecarParticipantAuthorityAgent]| {
         arkret_sdk::sidecar_participant_authority_digest(
-            &sidecar,
+            &arkret_sdk::RealmId::from_event_id(&sidecar.event_id()),
             &realm,
             &authority,
             &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [81; 32]),

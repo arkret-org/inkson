@@ -475,7 +475,7 @@ async fn reconcile_existing_sidecar_leaves(
             )
         })
         .collect();
-    for recipient in &view.participant_authority.desired_agents {
+    for recipient in view.participant_authority.agents() {
         anyhow::ensure!(
             recipient.agent_account_id.station_id == authority.station_id,
             "Sidecar Agent has another home Station"
@@ -819,7 +819,7 @@ async fn reconcile_sidecar_mls_attempt(
     let devices = crate::transport::keys::list_devices(&http).await?;
     guard()?;
     state.read(|store| -> anyhow::Result<()> {
-        if !view.participant_authority.desired_agents.is_empty() {
+        if !view.participant_authority.agents().is_empty() {
             anyhow::ensure!(
                 crate::sidecar::PersonalSidecarEnrollment::from_view(
                     &view,
@@ -852,7 +852,7 @@ async fn reconcile_sidecar_mls_attempt(
         .collect::<Vec<_>>();
     targets.extend(
         view.participant_authority
-            .desired_agents
+            .agents()
             .iter()
             .map(|agent| (agent.agent_account_id.principal_id.clone(), None)),
     );
@@ -887,15 +887,10 @@ async fn reconcile_sidecar_mls_attempt(
                 target_device.clone(),
             )
         } else {
-            if !view
-                .participant_authority
-                .desired_agents
-                .iter()
-                .any(|recipient| {
-                    recipient.agent_account_id.principal_id == agent
-                        && recipient.agent_account_id.station_id == authority.station_id
-                })
-            {
+            if !view.participant_authority.agents().iter().any(|recipient| {
+                recipient.agent_account_id.principal_id == agent
+                    && recipient.agent_account_id.station_id == authority.station_id
+            }) {
                 continue;
             }
             let agent_view = http.agent_get(agent.as_str()).await?;
@@ -1145,7 +1140,7 @@ pub(crate) mod tests {
             next,
             0,
             arkret_sdk::sidecar_participant_authority_digest(
-                sidecar_id,
+                &arkret_sdk::RealmId::from_event_id(&sidecar_id.event_id()),
                 &arkret_sdk::RealmId::from_event_id(&event(51)),
                 authority,
                 &event(52),

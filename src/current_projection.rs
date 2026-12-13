@@ -687,7 +687,7 @@ impl crate::state::LocalStateStore {
         let confirmed:arkret_models_collaboration::events_payloads::sidecar::SidecarAudienceConfirmPayload=serde_json::from_value(serde_json::to_value(&full.event.payload).ok()?).ok()?;
         confirmed.validate().ok()?;
         let target = confirmed.participant_authority;
-        (target.sidecar_id == sidecar.id
+        (target.realm_id == arkret_sdk::RealmId::from_event_id(&sidecar.id.event_id())
             && target.controller_account_id == sidecar.controller_account_id
             && target.source_realm_id == sidecar.source_realm_id
             && full.event.actor_id.as_account_id() == Some(&target.controller_account_id)

@@ -1543,7 +1543,7 @@ fn sidecar_author_leaf_view_preserves_exact_scope_and_historical_epoch() {
         1,
         0,
         arkret_sdk::sidecar_participant_authority_digest(
-            sidecar_id,
+            &arkret_sdk::RealmId::from_event_id(&sidecar_id.event_id()),
             &realm,
             &authority,
             &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [81; 32]),

@@ -899,7 +899,7 @@ pub(super) fn route_to_owned_sidecar(
                                         .map(|c| &c.genesis_event_ref)
                                 && addressed_agent_ids.iter().all(|id| view
                                     .participant_authority
-                                    .desired_agents
+                                    .agents()
                                     .iter()
                                     .any(|agent| agent.agent_account_id.principal_id.as_str()
                                         == id
@@ -1074,7 +1074,7 @@ fn require_current_private_targets(
                     id,
                     &view
                         .participant_authority
-                        .desired_agents
+                        .agents()
                         .iter()
                         .filter(|a| a.agent_account_id.station_id == controller.station_id)
                         .map(|a| a.agent_account_id.principal_id.clone())

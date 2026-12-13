@@ -457,7 +457,7 @@ async fn device_authoring_requeries_only_across_a_same_session_device_refresh() 
                 sidecar_id: sidecar.clone(),
             };
             let digest = arkret_sdk::sidecar_participant_authority_digest(
-                &sidecar,
+                &arkret_sdk::RealmId::from_event_id(&sidecar.event_id()),
                 &realm,
                 &account,
                 &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [81; 32]),

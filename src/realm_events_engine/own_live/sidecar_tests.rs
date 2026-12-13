@@ -240,14 +240,16 @@ fn fixture_with_mode(
             };
             let target = SidecarParticipantAuthorityPreimage {
                 domain: SIDECAR_PARTICIPANT_AUTHORITY_DOMAIN.to_owned(),
-                sidecar_id: sidecar_id.clone(),
+                realm_id: arkret_sdk::RealmId::from_event_id(&sidecar_id.event_id()),
+                mode: arkret_models_collaboration::sidecar::SidecarAudienceMode::Project,
+                solo_intent_event_ref: None,
                 source_realm_id: source_realm.clone(),
                 controller_account_id: owner,
-                controller_join_event_ref: arkret_sdk::EventId::from_digest(
+                controller_join_event_ref: Some(arkret_sdk::EventId::from_digest(
                     arkret_sdk::DigestSuite::Sha256,
                     [71; 32],
-                ),
-                desired_agents: vec![agent.clone()],
+                )),
+                desired_agents: Some(vec![agent.clone()]),
             };
             let (kind, payload) = if position == 2 {
                 (
@@ -265,7 +267,7 @@ fn fixture_with_mode(
                     serde_json::json!(SidecarPermissionSetPayload {
                         agent_account_id: agent.agent_account_id,
                         agent_join_event_id: agent.agent_join_event_ref,
-                        controller_join_event_id: target.controller_join_event_ref,
+                        controller_join_event_id: target.controller_join_event_ref.unwrap(),
                         admission_generation: agent.admission_generation,
                         expected_commit_id: None,
                         reply_allowed: true,
@@ -833,7 +835,7 @@ async fn cold_plaintext_sidecar_recovers_audience_and_permission_for_the_same_ad
         participant_authority: audience.participant_authority,
         effective_endpoints: vec![],
     };
-    let agent = view.participant_authority.desired_agents[0]
+    let agent = view.participant_authority.agents()[0]
         .agent_account_id
         .clone();
     let review = |v: &arkret_sdk::SidecarView| {
@@ -854,7 +856,7 @@ async fn cold_plaintext_sidecar_recovers_audience_and_permission_for_the_same_ad
         restored.permissions[0].expected_commit_id.as_ref(),
         Some(&f.rows[3].commit.commit_id)
     );
-    view.participant_authority.desired_agents[0].admission_generation += 1;
+    view.participant_authority.desired_agents.as_mut().unwrap()[0].admission_generation += 1;
     let replacement = crate::sidecar::PrivateSendAccess::capture(&view);
     assert_ne!(replacement, access);
     let returning = review(&view);

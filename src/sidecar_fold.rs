@@ -362,7 +362,8 @@ pub(crate) fn rebuild_with_closes(
                         && audience.participant_authority.controller_account_id == *controller
                         && audience.participant_authority.source_realm_id
                             == sidecar.source_realm_id
-                        && audience.participant_authority.sidecar_id == *sidecar_id,
+                        && audience.participant_authority.realm_id
+                            == arkret_sdk::RealmId::from_event_id(&sidecar_id.event_id()),
                     "Private audience differs from its original"
                 );
                 if let Some((_, ref old)) = audience_cut
@@ -372,10 +373,7 @@ pub(crate) fn rebuild_with_closes(
                     confirmed.clear();
                 }
                 confirmed.retain(|_, (agent, _)| {
-                    audience
-                        .participant_authority
-                        .desired_agents
-                        .contains(agent)
+                    audience.participant_authority.agents().contains(agent)
                 });
                 audience_cut = Some((event.event_id.clone(), audience.participant_authority));
             }
@@ -392,7 +390,7 @@ pub(crate) fn rebuild_with_closes(
                     .as_ref()
                     .filter(|(id, _)| id == &endpoint.audience_event_ref)
                     .and_then(|(_, cut)| {
-                        cut.desired_agents.iter().find(|a| {
+                        cut.agents().iter().find(|a| {
                             event.actor_id.as_account_id() == Some(&a.agent_account_id)
                                 && a.admission_generation == endpoint.admission_generation
                         })

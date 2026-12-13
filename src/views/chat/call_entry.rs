@@ -72,7 +72,7 @@ fn live_controls(
             || context
                 .state_store
                 .read(|store| store.confirmed_call_audience(session.sidecar_id.as_str()))
-                .is_none_or(|cut| cut.desired_agents.is_empty())
+                .is_none_or(|cut| cut.agents().is_empty())
         {
             return widgets::empty();
         }

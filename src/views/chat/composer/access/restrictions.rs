@@ -111,7 +111,7 @@ pub(in crate::views::chat::composer) async fn observations(
     let controller = ActorId::account(owner.clone());
     let join = crate::event_submit::join_original(&submitter, realm, &controller, snapshot).await?;
     anyhow::ensure!(
-        join.event_id == authority.controller_join_event_ref,
+        Some(&join.event_id) == authority.controller_join_event_ref.as_ref(),
         "Project membership changed"
     );
     let current = policies(snapshot).ok();
@@ -121,7 +121,7 @@ pub(in crate::views::chat::composer) async fn observations(
         fence.check()?;
         let id = AccountId::new(agent.agent_id, owner.station_id.clone());
         if authority
-            .desired_agents
+            .agents()
             .iter()
             .any(|entry| entry.agent_account_id == id)
         {

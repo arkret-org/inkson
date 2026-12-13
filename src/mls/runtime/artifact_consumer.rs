@@ -1850,7 +1850,7 @@ mod tests {
             1,
             0,
             arkret_sdk::sidecar_participant_authority_digest(
-                &sidecar,
+                &arkret_sdk::RealmId::from_event_id(&sidecar.event_id()),
                 &realm_id(),
                 &account,
                 &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [81; 32]),

@@ -75,7 +75,7 @@ impl MlsFixture {
             1,
             0,
             arkret_sdk::sidecar_participant_authority_digest(
-                sidecar_id,
+                &arkret_sdk::RealmId::from_event_id(&sidecar_id.event_id()),
                 &realm,
                 &controller,
                 &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [81; 32]),
