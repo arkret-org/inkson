@@ -2255,8 +2255,14 @@ impl EventSubmitter {
         #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
         let _trace = OutboundWriterTrace::acquired("submit_ordered");
         for event in sdk_events {
-            self.ensure_realm_detail_current(event.scope_ref.effective_scope_key()?)
-                .await?;
+            // Realm genesis derives its Realm from the signed Event ID. Control
+            // streams also have a Realm, but neither has an MLS group.
+            if let Some(realm_id) = event.realm_id() {
+                self.ensure_realm_detail_current(realm_id.as_str()).await?;
+            } else {
+                self.ensure_realm_detail_current(event.scope_ref.effective_scope_key()?)
+                    .await?;
+            }
             let submission = event_submission(event)?;
             let item = self
                 .enqueue_and_drive(

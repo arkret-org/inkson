@@ -387,6 +387,7 @@ pub(super) struct RealmMembersController {
     pub(super) owner: glory::ui::WeakScope,
     pub(super) token: Cage<String>,
     pub(super) status_msg: Cage<String>,
+    pub(super) permission_status: Cage<String>,
     pub(super) sync_cursor: Cage<String>,
     pub(super) frontier_state: Cage<String>,
     pub(super) members: Cage<Vec<MemberProfile>>,

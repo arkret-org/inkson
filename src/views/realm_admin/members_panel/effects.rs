@@ -86,14 +86,16 @@ pub(super) fn invitation(
         }
     });
     let permissions = controller.permissions;
-    let status = controller.status_msg;
+    let status = controller.permission_status;
     scope.effect(move || match checks.data.get() {
         Some(Ok((capabilities, all_checks_failed))) => {
-            if all_checks_failed {
-                status.revise(|value| {
-                    *value = "member action permissions are unknown in local state".into();
-                });
-            }
+            status.revise(|value| {
+                *value = if all_checks_failed {
+                    "member action permissions are unknown in local state".into()
+                } else {
+                    String::new()
+                };
+            });
             permissions.revise(|value| {
                 *value = capabilities;
             });
