@@ -1522,7 +1522,7 @@ fn permission_overview(scope: &Scope, context: Rc<InksonContext>, view: &AgentAd
             }
         }
         let disclosure = serde_json::json!({"controller_account_id":key.controller_account_id,"principal_control_realm_id":key.principal_control_realm_id,
-            "controller_authorization_ref":key.controller_authorization_ref,"requested_scope":key.requested_scope,"active_authorizations":key.active_authorizations,"reported_grants":view.selected_grants});
+            "requested_scope":key.requested_scope,"active_authorizations":key.active_authorizations,"reported_grants":view.selected_grants});
         let mut source = Some(paragraph(
             "mono permission-source-json",
             serde_json::to_string_pretty(&disclosure).unwrap_or_default(),

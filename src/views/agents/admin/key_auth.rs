@@ -218,10 +218,6 @@ mod tests {
             agent_id,
             controller_account_id: controller.clone(),
             principal_control_realm_id: pcr,
-            controller_authorization_ref: DidUrl::new(
-                "did:web:alice.example#ak:device:01904100-0000-7000-8000-0000000000a1",
-            )
-            .unwrap(),
             requested_scope: AgentKeyScope {
                 actions: vec![],
                 resources: vec![],

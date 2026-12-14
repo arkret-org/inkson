@@ -30,7 +30,6 @@ enum Input {
         controller_account_id: AccountId,
         controller_did: Did,
         principal_control_realm_id: RealmId,
-        controller_authorization_ref: DidUrl,
         expected_status: arkret_event_draft::AgentLifecycleState,
         reason: Option<arkret_sdk::AuditReasonText>,
     },
@@ -125,12 +124,12 @@ pub(super) fn build(value: Value) -> Result<Value> {
             controller_account_id,
             controller_did,
             principal_control_realm_id,
-            controller_authorization_ref,
             expected_status,
             reason,
         } => {
             let actor = ActorId::account(agent_account_id);
             let controller = ActorId::account(controller_account_id.clone());
+            let genesis = principal_control_realm_id.event_id();
             let scope = ScopeRef::Realm {
                 realm_id: principal_control_realm_id,
             };
@@ -139,7 +138,7 @@ pub(super) fn build(value: Value) -> Result<Value> {
                     actor,
                     controller,
                     scope,
-                    controller_authorization_ref,
+                    genesis,
                     expected_status,
                     reason.clone(),
                     at,
@@ -153,7 +152,7 @@ pub(super) fn build(value: Value) -> Result<Value> {
                         actor,
                         controller,
                         scope,
-                        controller_authorization_ref,
+                        genesis,
                         reason.clone(),
                         at,
                     )?
@@ -168,7 +167,7 @@ pub(super) fn build(value: Value) -> Result<Value> {
                         actor,
                         controller,
                         scope,
-                        controller_authorization_ref,
+                        genesis,
                         at,
                     )?
                 }

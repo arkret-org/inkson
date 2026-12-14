@@ -130,7 +130,6 @@ struct ManagedAgentFixture {
     runtime_authorization: CommittedEventFullView,
     runtime_proof: arkret_models_collaboration::agent_scope::AgentRuntimeKeyPossessionProof,
     requested_scope: AgentKeyScope,
-    controller_authorization_ref: DidUrl,
 }
 
 fn default_seed() -> String {
@@ -562,8 +561,6 @@ impl Builder {
         let did = Did::new(inception.did.clone())?;
         let agent_id = project_did_to_core_id(&did)?;
         let account_id = AccountId::new(agent_id.clone(), controller.station_id.clone());
-        let delegation =
-            DidUrl::new(format!("{did}#managed-controller")).map_err(anyhow::Error::msg)?;
         let requested_scope: AgentKeyScope = serde_json::from_value(json!({
             "actions":[arkret_wire::CapabilityActionId::EVENT_READ], "resources":[{"kind":"operation","operation":arkret_wire::CapabilityActionId::SELF_COMMITTED_EVENT_READ_SCAN_V1}]
         }))?;
@@ -589,8 +586,6 @@ impl Builder {
                     initial_discoverability: Discoverability::Secret,
                 },
                 executed_by: self.actor.clone(),
-                authorization_ref: AuthorizationRef::new(delegation.as_str())
-                    .map_err(anyhow::Error::msg)?,
                 created_at: time(3),
             })?;
         let sign = |mut authored: AuthoredEvent| -> Result<Event> {
@@ -609,7 +604,6 @@ impl Builder {
             &self.identity.principal_control_realm_id,
             &agent_id,
             &pcr,
-            &delegation,
             "assistant",
             &digest,
             HandleVisibility::Private,
@@ -743,7 +737,7 @@ impl Builder {
             },
             ActorId::account(account_id.clone()),
             self.actor.clone(),
-            delegation.clone(),
+            pcr.event_id(),
             time(5),
         )?
         .author_with_digest_suite(DigestSuite::Sha256)?;
@@ -764,7 +758,6 @@ impl Builder {
             runtime_authorization,
             runtime_proof: candidate.proof_of_possession,
             requested_scope,
-            controller_authorization_ref: delegation,
         })
     }
 
@@ -2726,7 +2719,7 @@ pub(super) fn submit(input: Value) -> Result<Value> {
                 && event.require_realm_id().unwrap() == agent.principal_control_realm_id
                 && previous.stream_ref == event.stream_ref()?
                 && event.authorization_ref.as_deref()
-                    == Some(agent.controller_authorization_ref.as_str()),
+                    == Some(agent.principal_control_realm_id.event_id().as_str()),
             "Agent lifecycle fixture scope or delegation mismatch"
         );
         let full = builder.source_commit(

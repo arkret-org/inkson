@@ -425,7 +425,6 @@ type NativeRealmFixture = {
     did: string;
     account_id: { principal_id: string; station_id: string };
     principal_control_realm_id: string;
-    controller_authorization_ref: string;
     requested_scope: Record<string, any>;
     inception_log_entry: Record<string, any>;
     binding_log_entry: Record<string, any>;
@@ -1306,8 +1305,6 @@ export async function mockArkretApi(
     options.currentDeviceId ?? "ak:device:01964137-0000-7000-8000-0000000000a1";
   const includeDemoRealms = options.includeDemoRealms ?? true;
   const includeLowFloorRealm = options.includeLowFloorRealm ?? false;
-  const personalAgentPairingExpiresAt =
-    "2099-07-06T00:10:00.000Z";
   const accountDevices = new Map<string, MockAccountDevice>();
   const deviceSigningKeys = new Map<string, string>();
   if (options.currentDeviceSigningSeedB64url) {
@@ -1511,7 +1508,6 @@ export async function mockArkretApi(
     agent_id: activeAssistantId,
     controller_account_id: accountId,
     principal_control_realm_id: demoNative.managed_agent.principal_control_realm_id,
-    controller_authorization_ref: demoNative.managed_agent.controller_authorization_ref,
     requested_scope: demoNative.managed_agent.requested_scope,
     authorized_event_ref: demoNative.managed_agent.runtime_authorization.event.event_id,
     active_authorizations: [
@@ -1573,7 +1569,6 @@ export async function mockArkretApi(
       agent_id: unkeyedAgentId,
       controller_account_id: accountId,
       principal_control_realm_id: unkeyedRealmId,
-      controller_authorization_ref: `${didFromCoreId(unkeyedAgentId)}#managed-controller`,
       requested_scope: unkeyedScope,
     });
     personalAgentGrants.set(unkeyedAgentId, []);
@@ -2002,7 +1997,7 @@ export async function mockArkretApi(
         const keys = personalAgentKeyStates.get(id);
         if (!agent || !keys || lifecycle.scope_ref.realm_id !== keys.principal_control_realm_id ||
           canonicalJson(lifecycle.executed_by) !== canonicalJson(accountActorId) ||
-          lifecycle.authorization_ref !== keys.controller_authorization_ref) {
+          lifecycle.authorization_ref !== keys.principal_control_realm_id.replace(/^ak:realm:/, "ak:event:")) {
           return mockProblem(route, "capability_denied", "Agent controller or PCR mismatch");
         }
         if (Object.keys(body).length !== 1) return mockProblem(route, "schema_violation", "Agent lifecycle requires one signed Event");
@@ -3371,38 +3366,32 @@ export async function mockArkretApi(
         return mockProblem(route, "param_invalid", "slug is required");
       }
       const phase = typeof body.phase === "string" ? body.phase : "";
-      const agentId = didCoreId(
-        phase === "commit" && typeof body.agent_id === "string"
-          ? body.agent_id
-          : `did:web:agents.example:${slug}`,
-      );
-      const agentDid = didFromCoreId(agentId);
-      const principalControlRealmId =
-        "ak:realm:AQ4lJ43jR05ytJIf7AGNbPU_MuY1FqT_ny_e8MhCCnwc";
+      if (typeof body.did !== "string" || !body.did.startsWith("did:key:")) {
+        return mockProblem(route, "param_invalid", "owned Agent requires did:key");
+      }
+      const agentDid = body.did;
+      const agentId = didCoreId(agentDid);
+      const principalControlRealmId = body.principal_control_realm_id;
       const controllerRealmId = DEMO_REALM;
-      const controllerAuthorizationRef = `${agentDid}#managed-controller`;
-      const requestedScopeDigest = canonicalSha256({
-        agent_id: agentId,
-        controller_principal_id: accountPrincipalCoreId,
-        kind: "ak.agent.requested_scope_commitment.v1",
-        requested_scope: body.requested_scope,
-      });
+      const head = "sha256:" + createHash("sha256").update(agentDid).digest("hex");
+      const resolution = { did: agentDid, method_history_head: head, version_id: "synthetic-did-" + head };
       if (phase === "prepare") {
         personalAgentCounter += 1;
-        managedPcrRealmIds.add(principalControlRealmId);
         return json(route, {
           status: "awaiting_controller_event",
           agent_id: agentId,
-          principal_control_realm_id: principalControlRealmId,
+          did: agentDid, initial_resolution: resolution,
           controller_realm_id: controllerRealmId,
           allocation_handle: `agent-provision-allocation-${personalAgentCounter}.e2e.signature`,
-          controller_authorization_ref: controllerAuthorizationRef,
-          requested_scope_digest: requestedScopeDigest,
         });
       }
       if (phase !== "commit") {
         return mockProblem(route, "param_invalid", "phase must be prepare or commit");
       }
+      if (typeof principalControlRealmId !== "string" || body.agent_id !== agentId) {
+        return mockProblem(route, "param_invalid", "invalid provision coordinates");
+      }
+      managedPcrRealmIds.add(principalControlRealmId);
       const provisionEvent =
         typeof body.provision_event === "object" &&
         body.provision_event !== null
@@ -3434,10 +3423,6 @@ export async function mockArkretApi(
         agent_id: agentId,
         controller_account_id: accountId,
         principal_control_realm_id: principalControlRealmId,
-        controller_authorization_ref: controllerAuthorizationRef,
-        pairing_request_id: `pair-${personalAgentCounter}`,
-        pairing_code: "pairing-secret-246810-e2e",
-        pairing_expires_at: personalAgentPairingExpiresAt,
         requested_scope: body.requested_scope,
       };
       personalAgents.set(agentId, agent);
@@ -3447,11 +3432,11 @@ export async function mockArkretApi(
         status: "complete",
         agent_id: agentId,
         principal_control_realm_id: principalControlRealmId,
-        controller_authorization_ref: controllerAuthorizationRef,
-        requested_scope_digest: requestedScopeDigest,
-        pairing_request_id: keyState.pairing_request_id,
-        pairing_code: keyState.pairing_code,
-        expires_at: keyState.pairing_expires_at,
+        did: agentDid, initial_resolution: resolution,
+        agent_account_id: { principal_id: agentId, station_id: CURRENT_STATION_ID },
+        controller_account_id: accountId,
+        station_base_url: url.origin,
+        auth_base_url: url.origin,
       });
     }
 
@@ -3504,7 +3489,6 @@ export async function mockArkretApi(
       return json(route, {
         agent_id: agentId,
         principal_control_realm_id: keyState.principal_control_realm_id,
-        controller_authorization_ref: keyState.controller_authorization_ref,
         requested_scope_digest: canonicalSha256({
           agent_id: keyState.agent_id,
           controller_principal_id: controllerAccount.principal_id,

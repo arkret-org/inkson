@@ -35,40 +35,6 @@ fn check_holder(record: &ProvisionCeremony, fence: &AuthoringSessionFence) -> an
     record.validate()
 }
 
-async fn publish_binding(
-    record: &ProvisionCeremony,
-    credential: &str,
-    fence: &AuthoringSessionFence,
-) -> anyhow::Result<()> {
-    check_holder(record, fence)?;
-    let body = record
-        .binding_operation
-        .as_ref()
-        .ok_or_else(|| anyhow::anyhow!("original Agent DID binding is not frozen"))?
-        .clone();
-    let owned = record.clone();
-    let check = fence.clone();
-    let binding = crate::runtime::boxed_future_from(|| {
-        with_authed_sdk_client(
-            &record.principal_endpoint,
-            credential.to_owned(),
-            move |http| async move {
-                check_holder(&owned, &check)?;
-                crate::transport::account::submit_did_operation(&http, &body).await
-            },
-        )
-    })
-    .await
-    .map_err(|error| anyhow::anyhow!(error.display()))?;
-    check_holder(record, fence)?;
-    anyhow::ensure!(
-        binding.did.as_str() == record.inception.did
-            && binding.status != arkret_sdk::DidOperationSubmitStatus::Pending,
-        "original Agent DID binding is not accepted yet"
-    );
-    Ok(())
-}
-
 async fn commit(
     record: &ProvisionCeremony,
     credential: &str,
@@ -116,22 +82,12 @@ async fn commit(
                 && value.did == prepared.did
                 && value.initial_resolution == prepared.initial_resolution
                 && value.allocation_handle == prepared.allocation_handle
-                && value.controller_authorization_ref == prepared.controller_authorization_ref
-                && value.principal_control_realm_id == authored.commit.principal_control_realm_id
-        }
-        AgentProvisionResponseBody::AwaitingDidBinding(value) => {
-            value.agent_id == prepared.agent_id
-                && value.did == prepared.did
-                && value.initial_resolution == prepared.initial_resolution
-                && value.allocation_handle == prepared.allocation_handle
-                && value.controller_authorization_ref == prepared.controller_authorization_ref
                 && value.principal_control_realm_id == authored.commit.principal_control_realm_id
         }
         AgentProvisionResponseBody::Complete(value) => {
             value.agent_id == prepared.agent_id
                 && value.did == prepared.did
                 && value.initial_resolution == prepared.initial_resolution
-                && value.controller_authorization_ref == prepared.controller_authorization_ref
                 && value.principal_control_realm_id == authored.commit.principal_control_realm_id
         }
         AgentProvisionResponseBody::AwaitingControllerEvent(_) => false,
@@ -186,23 +142,6 @@ async fn resume_ceremony_inner(
         super::super::store_keys_durable(store.as_ref(), &record.inception.did, &record.keys)
             .await?;
         check_holder(&record, &fence)?;
-        let body = record.inception.submit_body.clone();
-        let owned = record.clone();
-        let check = fence.clone();
-        let outcome = crate::runtime::boxed_future_from(|| {
-            with_authed_sdk_client(&base, credential.clone(), move |http| async move {
-                check_holder(&owned, &check)?;
-                crate::transport::account::submit_did_operation(&http, &body).await
-            })
-        })
-        .await
-        .map_err(|error| anyhow::anyhow!(error.display()))?;
-        check_holder(&record, &fence)?;
-        anyhow::ensure!(
-            outcome.did.as_str() == record.inception.did
-                && outcome.status != arkret_sdk::DidOperationSubmitStatus::Pending,
-            "original Agent inception is not accepted yet"
-        );
         let prepare =
             AgentProvisionRequestBody::Prepare(arkret_sdk::AgentProvisionPrepareRequestBody {
                 phase: arkret_sdk::AgentProvisionPreparePhase::Prepare,
@@ -267,15 +206,32 @@ async fn resume_ceremony_inner(
                 check_holder(&owned, &check)?;
                 let describe = submitter.service_describe().await?;
                 check_holder(&owned, &check)?;
-                let draft = crate::event_builders::build_agent_pcr_create_event(
-                    allocation.agent_id.as_str(),
-                    allocation.initial_resolution,
-                    owned.authority.station_id.clone(),
-                    owned.authority.principal_id.as_str(),
-                    allocation.controller_authorization_ref.as_str(),
-                    describe.trust_domain.as_str(),
+                let salt = arkret_wire::GenesisSalt::generate()?;
+                let digest = arkret_signatures::agent::agent_requested_scope_digest(
+                    &allocation.agent_id, &owned.authority.principal_id, &owned.requested_scope,
                 )?;
-                let intent = draft.into_intent();
+                let key = ed25519_dalek::SigningKey::from_bytes(&*owned.keys.binding_seed()?);
+                let proof = arkret_signatures::agent::sign_agent_birth_anchor(
+                    &key, &allocation.agent_id, &owned.authority, &salt, &digest,
+                )?;
+                let draft = arkret_bootstrap::build_owned_agent_genesis(
+                    arkret_bootstrap::AgentPcrCreateEventInput {
+                        payload: arkret_bootstrap::AgentPcrCreatePayloadInput {
+                            agent_id: allocation.agent_id,
+                            governance_station_id: owned.authority.station_id.clone(),
+                            initial_resolution: allocation.initial_resolution,
+                            genesis_salt: salt,
+                            trust_domain: describe.trust_domain.clone(),
+                            initial_join_rule: arkret_wire::JoinRule::Closed,
+                            initial_history_access: arkret_wire::HistoryAccess::SinceJoin,
+                            initial_discoverability: arkret_wire::Discoverability::Secret,
+                        },
+                        executed_by: arkret_wire::ActorId::account(owned.authority.clone()),
+                        created_at: crate::clock::now_utc(),
+                    },
+                    proof,
+                )?;
+                let intent = arkret_event_draft::EventIntent::from_authored(&draft);
                 submitter
                     .author_event_unit(vec![Box::new(move |_| Ok(vec![intent]))])
                     .await?
@@ -297,7 +253,6 @@ async fn resume_ceremony_inner(
             &prepared.controller_realm_id,
             &prepared.agent_id,
             &genesis.require_realm_id()?,
-            &prepared.controller_authorization_ref,
             &record.slug,
             &digest,
             arkret_models_identity::handle::HandleVisibility::Private,
@@ -346,11 +301,6 @@ async fn resume_ceremony_inner(
         record = crate::runtime::boxed_future_from(|| vault.advance_agent_provision(&record, next))
             .await?;
     }
-    // A lost accepted DID response still owes its exact operation replay.
-    // Replay it before a complete commit outcome can close the local journal.
-    if record.binding_operation.is_some() && record.outcome.is_none() {
-        crate::runtime::boxed_future_from(|| publish_binding(&record, &credential, &fence)).await?;
-    }
     let mut outcome =
         crate::runtime::boxed_future_from(|| commit(&record, &credential, &fence)).await?;
     if matches!(outcome, AgentProvisionResponseBody::AwaitingPcrGenesis(_)) {
@@ -373,35 +323,6 @@ async fn resume_ceremony_inner(
         })
         .await
         .map_err(|error| anyhow::anyhow!(error.display()))?;
-        outcome =
-            crate::runtime::boxed_future_from(|| commit(&record, &credential, &fence)).await?;
-    }
-    if matches!(outcome, AgentProvisionResponseBody::AwaitingDidBinding(_)) {
-        if record.binding_operation.is_none() {
-            check_holder(&record, &fence)?;
-            let authored = record
-                .authored
-                .as_ref()
-                .ok_or_else(|| anyhow::anyhow!("Agent ceremony has no frozen commit"))?;
-            let digest = arkret_signatures::agent::agent_requested_scope_digest(
-                &authored.commit.agent_id,
-                &record.authority.principal_id,
-                &record.requested_scope,
-            )?;
-            let binding = super::super::prepare_binding_update(
-                &record.inception,
-                &record.keys,
-                &record.authority.principal_id,
-                &authored.commit.principal_control_realm_id,
-                &digest,
-            )?;
-            let mut next = record.clone();
-            next.binding_operation = Some(binding.submit_body);
-            record =
-                crate::runtime::boxed_future_from(|| vault.advance_agent_provision(&record, next))
-                    .await?;
-        }
-        crate::runtime::boxed_future_from(|| publish_binding(&record, &credential, &fence)).await?;
         outcome =
             crate::runtime::boxed_future_from(|| commit(&record, &credential, &fence)).await?;
     }

@@ -417,7 +417,6 @@ pub fn build_agent_pcr_create_event(
     initial_resolution: arkret_sdk::ResolutionCommitment,
     governance_station_id: arkret_sdk::DidCoreId,
     controller_principal_id: &str,
-    controller_authorization_ref: &str,
     trust_domain: &str,
 ) -> anyhow::Result<crate::operation::LocalOperation> {
     let created_at = event_timestamp();
@@ -442,7 +441,7 @@ pub fn build_agent_pcr_create_event(
         payload,
     )
     .executed_by(controller_principal_id)
-    .authorization_ref(controller_authorization_ref)
+    .authorization_ref(arkret_wire::OWNED_AGENT_BIRTH_ANCHOR_AUTHORITY_REF)
     .created_at(created_at)
     .build_sdk_event("inkson")
 }
@@ -456,7 +455,6 @@ pub fn build_agent_pcr_bootstrap_steps(
     initial_resolution: arkret_sdk::ResolutionCommitment,
     governance_station_id: arkret_sdk::DidCoreId,
     controller_principal_id: &str,
-    controller_authorization_ref: &str,
     trust_domain: &str,
 ) -> anyhow::Result<Vec<crate::event_submit::EventUnitStep>> {
     let create = build_agent_pcr_create_event(
@@ -464,7 +462,6 @@ pub fn build_agent_pcr_bootstrap_steps(
         initial_resolution,
         governance_station_id,
         controller_principal_id,
-        controller_authorization_ref,
         trust_domain,
     )?
     .into_intent();
@@ -1276,7 +1273,6 @@ mod genesis_authority_tests {
             agent_resolution(),
             agent_governance_station(),
             "did:web:alice.example",
-            "did:web:agent.example#managed-controller",
             "ak:trust_domain:did.web.example",
         )
         .expect("controller must freeze an exact event-derived PCR create");
@@ -1292,7 +1288,6 @@ mod genesis_authority_tests {
                 agent_resolution(),
                 agent_governance_station(),
                 "did:web:alice.example",
-                "did:web:agent.example#managed-controller",
                 "ak:trust_domain:did.web.example",
             )
             .expect("bootstrap create is locally authorable before provision commit"),
@@ -1453,7 +1448,6 @@ mod genesis_authority_tests {
             agent_resolution(),
             agent_governance_station(),
             "did:web:alice.example",
-            "did:web:agent.example#managed-controller",
             "ak:trust_domain:did.web.example",
         )
         .expect("Agent create is authorable from closed protocol inputs");

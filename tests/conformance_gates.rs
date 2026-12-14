@@ -598,7 +598,6 @@ fn agent_pcr_prepare_builds_an_exact_ref_free_create() {
             },
             arkret_sdk::DidCoreId::new("ak:did_core:web:principal.example".to_owned()).unwrap(),
             TEST_ACTOR_ID,
-            "did:web:alice.example#delegation-0",
             "ak:trust_domain:server.example",
         )
         .expect("Agent provision can freeze an event-derived PCR create"),

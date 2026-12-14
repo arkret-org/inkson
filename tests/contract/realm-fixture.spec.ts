@@ -238,7 +238,7 @@ test("Managed Agent native fixture retains its real source chain and full Accoun
   const actor = { kind: "account", account_id: agent.account_id };
   expect(agent.runtime_authorization.event.actor_id).toEqual(actor);
   expect(agent.runtime_authorization.event.executed_by).toEqual({ kind: "account", account_id: fixture.identity.account_id });
-  expect(agent.runtime_authorization.event.authorization_ref).toBe(agent.controller_authorization_ref);
+  expect(agent.runtime_authorization.event.authorization_ref).toBe(agent.genesis.event.event_id);
   const joined = fixture.committed_events.find(full => full.event.kind === "ak.member.state"
     && full.event.payload.member_id?.account_id?.principal_id === agent.account_id.principal_id)!;
   expect(joined).toBeDefined();
@@ -264,7 +264,7 @@ test("Managed Agent native verification rejects altered delegation, possession a
     const agent = changed.managed_agent;
     if (mutation === "inception bytes") agent.inception_log_entry.versionId = "1-forged";
     if (mutation === "binding bytes") agent.binding_log_entry.versionId = "2-forged";
-    if (mutation === "delegation") agent.controller_authorization_ref = `${agent.did}#other-controller`;
+    if (mutation === "delegation") agent.runtime_authorization.event.authorization_ref = `${agent.did}#other-controller`;
     if (mutation === "possession signature") agent.runtime_proof.signature = changedSignature(agent.runtime_proof.signature);
     if (mutation === "source commit") agent.provision.commit.event_ref = fixture.committed_events[0].event.event_id;
     if (mutation === "runtime commit") agent.runtime_authorization.commit.signature.signature = changedSignature(agent.runtime_authorization.commit.signature.signature);

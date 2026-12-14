@@ -129,7 +129,6 @@ pub(super) fn apply_provisioned_agent_view(
         )
         || key_state.controller_account_id.station_id != *controller_station_id
         || key_state.principal_control_realm_id != outcome.principal_control_realm_id
-        || key_state.controller_authorization_ref != outcome.controller_authorization_ref
     {
         return Err("created Agent details do not match the committed controller and PCR binding");
     }

@@ -269,10 +269,6 @@ fn test_agent_view(status: AgentLifecycleState, runtime_state: AgentRuntimeState
                 "ak:realm:AS8XThowW7JnZc80U10gJh-_lqkA-iSQ-LAvBXj6_9O5".to_owned(),
             )
             .unwrap(),
-            controller_authorization_ref: arkret_sdk::DidUrl::new(
-                "did:web:agents.example:summary#managed-controller",
-            )
-            .unwrap(),
             requested_scope: scope,
             authorized_event_ref: None,
             authorized_verification_method: None,

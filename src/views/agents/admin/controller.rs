@@ -310,7 +310,7 @@ impl AgentAdminController {
                             arkret_sdk::ScopeRef::Realm {
                                 realm_id: key_state.principal_control_realm_id.clone(),
                             },
-                            key_state.controller_authorization_ref.clone(),
+                            key_state.principal_control_realm_id.event_id(),
                             status_changed_at,
                         )
                     } else {
@@ -328,7 +328,7 @@ impl AgentAdminController {
                             arkret_sdk::ScopeRef::Realm {
                                 realm_id: key_state.principal_control_realm_id.clone(),
                             },
-                            key_state.controller_authorization_ref.clone(),
+                            key_state.principal_control_realm_id.event_id(),
                             Some(pause_reason),
                             status_changed_at,
                         )
@@ -445,7 +445,7 @@ impl AgentAdminController {
                         arkret_sdk::ScopeRef::Realm {
                             realm_id: key_state.principal_control_realm_id.clone(),
                         },
-                        key_state.controller_authorization_ref.clone(),
+                        key_state.principal_control_realm_id.event_id(),
                         status,
                         Some(reason.clone()),
                         changed_at,
@@ -494,7 +494,7 @@ impl AgentAdminController {
         };
     }
 
-    /// Allocate a new Agent: publish its DID inception, prepare the
+    /// Create the local Agent birth key, prepare the
     /// allocation, seal the controller PCR, then commit.
     pub(super) fn provision_agent(
         self,
@@ -732,7 +732,6 @@ impl AgentAdminController {
                             keys,
                             preparation: None,
                             authored: None,
-                            binding_operation: None,
                             outcome: None,
                             profile_event: None,
                             profile_commit: None,
@@ -1010,7 +1009,7 @@ impl AgentAdminController {
                 },
                 agent_actor_id,
                 controller_actor_id,
-                key_state.controller_authorization_ref.clone(),
+                key_state.principal_control_realm_id.event_id(),
                 issued_at,
             ) {
                 Ok(intent) => intent,
@@ -1104,7 +1103,7 @@ impl AgentAdminController {
                 },
                 agent_actor_id,
                 controller_actor_id,
-                key_state.controller_authorization_ref.clone(),
+                key_state.principal_control_realm_id.event_id(),
                 revoked_at,
             ) {
                 Ok(intent) => intent,

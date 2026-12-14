@@ -291,7 +291,7 @@ mod tests {
             operation_id: arkret_sdk::ProtocolOperationId::new(format!("ak:operation:agent.provision.{nonce}")).unwrap(),
             idempotency_key: arkret_sdk::IdempotencyKey::new(nonce).unwrap(), slug: "journal-agent".to_owned(),
             requested_scope: serde_json::from_value(serde_json::json!({"actions":["ak.self.agent.resource.get.v1"],"resources":[{"kind":"operation","operation":"ak.self.agent.resource.get.v1"}]})).unwrap(),
-            avatar_blob_ref: None, inception, keys, preparation: None, authored: None, binding_operation: None, outcome: None,
+            avatar_blob_ref: None, inception, keys, preparation: None, authored: None, outcome: None,
             profile_event: None, profile_commit: None,
         }
     }

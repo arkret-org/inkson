@@ -3,11 +3,11 @@
 use arkret_sdk::{
     AccountId, AgentKeyScope, AgentProvisionAwaitingControllerEvent,
     AgentProvisionCommitRequestBody, AgentProvisionComplete, DeviceId, Did,
-    DidOperationSubmitRequestBody, IdempotencyKey, ProtocolOperationId,
+    IdempotencyKey, ProtocolOperationId,
 };
 use serde::{Deserialize, Serialize};
 
-use super::{AgentDidKeys, PreparedPrincipalInception};
+use super::{AgentDidKeys, AgentBirth};
 
 mod resume;
 pub(crate) use resume::resume_ceremony;
@@ -33,11 +33,10 @@ pub(crate) struct ProvisionCeremony {
     pub(crate) slug: String,
     pub(crate) avatar_blob_ref: Option<arkret_sdk::BlobRef>,
     pub(crate) requested_scope: AgentKeyScope,
-    pub(crate) inception: PreparedPrincipalInception,
+    pub(crate) inception: AgentBirth,
     pub(crate) keys: AgentDidKeys,
     pub(crate) preparation: Option<AgentProvisionAwaitingControllerEvent>,
     pub(crate) authored: Option<AuthoredProvision>,
-    pub(crate) binding_operation: Option<DidOperationSubmitRequestBody>,
     pub(crate) outcome: Option<AgentProvisionComplete>,
     pub(crate) profile_event: Option<arkret_sdk::AuthoredEvent>,
     pub(crate) profile_commit: Option<arkret_sdk::StreamCommit>,
@@ -80,7 +79,7 @@ impl ProvisionCeremony {
             )?
             .with_executed_by(arkret_sdk::ActorId::account(self.authority.clone()))
             .with_authorization_ref(arkret_sdk::AuthorizationRef::from(
-                outcome.controller_authorization_ref.clone(),
+                outcome.principal_control_realm_id.event_id(),
             ))
             .into_intent(crate::clock::now_utc())?,
         )
@@ -95,7 +94,7 @@ impl ProvisionCeremony {
             "ceremony controller Account mismatch"
         );
         anyhow::ensure!(
-            self.inception.submit_body.did == did && self.keys.local_id == self.inception.local_id,
+            self.keys.local_id == self.inception.local_id,
             "ceremony inception coordinates mismatch"
         );
         let binding_seed = self.keys.binding_seed()?;
@@ -104,21 +103,22 @@ impl ProvisionCeremony {
                 ed25519_dalek::SigningKey::from_bytes(&binding_seed)
                     .verifying_key()
                     .as_bytes()
-            ) == self.inception.next_root_public_key_multibase,
-            "ceremony update secret does not match inception precommitment"
+            ) == did.as_str().strip_prefix("did:key:").unwrap_or_default(),
+            "birth key does not match Agent DID"
         );
         anyhow::ensure!(
             url::Url::parse(&self.principal_endpoint)?.scheme() == "https",
             "Agent ceremony requires the authenticated HTTPS endpoint"
         );
         if let Some(prepared) = &self.preparation {
+            let head = crate::canonical::sha256_digest(did.as_str().as_bytes());
             anyhow::ensure!(
                 prepared.did == did
                     && arkret_sdk::project_did_to_core_id(&did)? == prepared.agent_id
                     && prepared.initial_resolution.did == did
-                    && prepared.initial_resolution.version_id == self.inception.version_id
+                    && prepared.initial_resolution.version_id == format!("synthetic-did-{head}")
                     && prepared.initial_resolution.method_history_head
-                        == crate::canonical::canonical_sha256(&self.inception.log_entry)?,
+                        == head,
                 "ceremony preparation replaced its accepted inception"
             );
         }
@@ -150,8 +150,6 @@ impl ProvisionCeremony {
                     && provision.require_realm_id()? == prepared.controller_realm_id
                     && payload.agent_id == prepared.agent_id
                     && payload.controller_principal_id == self.authority.principal_id
-                    && payload.controller_authorization_ref
-                        == prepared.controller_authorization_ref
                     && payload.requested_scope_digest == digest
                     && payload.principal_control_realm_id == commit.principal_control_realm_id
                     && genesis.require_realm_id()? == commit.principal_control_realm_id
@@ -163,20 +161,15 @@ impl ProvisionCeremony {
                 "ceremony lost its exact authored Agent/PCR/provision binding"
             );
         }
-        anyhow::ensure!(
-            self.binding_operation.is_none() || self.authored.is_some(),
-            "DID binding precedes the frozen provision"
-        );
-        if let Some(binding) = &self.binding_operation {
-            anyhow::ensure!(binding.did == did, "ceremony DID binding changed principal");
-        }
         if let Some(outcome) = &self.outcome {
             let authored = self
                 .authored
                 .as_ref()
                 .ok_or_else(|| anyhow::anyhow!("complete ceremony lost its original provision"))?;
             anyhow::ensure!(
-                self.binding_operation.is_some()
+                outcome.controller_account_id == self.authority
+                    && outcome.agent_account_id.principal_id == outcome.agent_id
+                    && outcome.agent_account_id.station_id == self.authority.station_id
                     && outcome.did == did
                     && outcome.agent_id == authored.commit.agent_id
                     && outcome.principal_control_realm_id
@@ -266,7 +259,6 @@ impl ProvisionCeremony {
         }
         preserve!(preparation);
         preserve!(authored);
-        preserve!(binding_operation);
         preserve!(outcome);
         preserve!(profile_event);
         preserve!(profile_commit);
