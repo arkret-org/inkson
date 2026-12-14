@@ -25,6 +25,25 @@ async fn submit_lifecycle_event(
     Ok(())
 }
 
+async fn submit_agent_key_authorize_event(
+    submitter: &crate::event_submit::EventSubmitter,
+    operation: &crate::operation::LocalOperation,
+    claim: arkret_wire::AgentRuntimeKeyClaim,
+) -> anyhow::Result<arkret_sdk::EventId> {
+    let draft = submitter.author_for_direct_submission(operation).await?;
+    let mut submission = submitter
+        .prepare_initial_submissions(std::slice::from_ref(&draft))
+        .await?
+        .pop()
+        .ok_or_else(|| anyhow::anyhow!("Agent key authorization submission is missing"))?;
+    let event_id = submission.event.event_id.clone();
+    submission.agent_runtime_key_claim = Some(Box::new(claim));
+    let publication = submitter.verify_publication(submission)?;
+    let outcome = submitter.http().submit_event(&publication).await?;
+    crate::ephemeral::ensure_authority_accepted(outcome)?;
+    Ok(event_id)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum AgentListPhase {
     Loading,
@@ -59,6 +78,7 @@ pub(super) struct AgentAdminController {
     pub(super) provision_operation_id: Cage<Option<arkret_sdk::ProtocolOperationId>>,
     pub(super) deactivate_dialog_open: Cage<bool>,
     pub(super) deactivate_confirm: Cage<String>,
+    pub(super) key_auth_state: Cage<RuntimeKeyOpState>,
     /// The one Agent a pairing action is in flight for. Non-empty means every
     /// other pairing button on the panel is refused, so two renewals can never
     /// race for the same runtime key.
@@ -925,5 +945,200 @@ impl AgentAdminController {
         });
         bump_owned_agents_rev(owned_agents_rev);
         self.clone().refresh_agents(base, api_token);
+    }
+
+    /// Directly sign and submit `ak.agent.key.authorize` with a locally
+    /// verified `AgentRuntimeKeyClaim` (`0940`).
+    pub(super) fn authorize_agent_runtime_key(
+        self,
+        base: String,
+        api_token: String,
+        id: String,
+        key_state: KeyState,
+        verified: VerifiedAgentKeyClaim,
+    ) {
+        let context = self.context.clone();
+        let owner = self.owner.clone();
+        let Self {
+            last_op_status,
+            owned_agents_rev,
+            key_auth_state,
+            ..
+        } = self.clone();
+        if matches!(
+            key_auth_state.get_untracked(),
+            RuntimeKeyOpState::Submitting
+        ) {
+            return;
+        }
+        let Some(scope) = owner.upgrade() else {
+            return;
+        };
+        key_auth_state.revise(|value| *value = RuntimeKeyOpState::Submitting);
+        let refresh = self.clone();
+        let _ = scope.owner().spawn(async move {
+            let issued_at = crate::clock::now_utc_millis();
+            let key_id = match arkret_wire::NonEmptyString::new(format!(
+                "agent-key-{}",
+                crate::operation::uuid_v7()
+            )) {
+                Ok(key_id) => key_id,
+                Err(error) => {
+                    key_auth_state.revise(|v| *v = RuntimeKeyOpState::Rejected(error.to_string()));
+                    return;
+                }
+            };
+            let payload = match build_direct_authorize_payload(
+                &verified, &key_state, key_id, issued_at, None,
+            ) {
+                Ok(payload) => payload,
+                Err(error) => {
+                    key_auth_state.revise(|v| *v = RuntimeKeyOpState::Rejected(error.to_string()));
+                    return;
+                }
+            };
+            let controller_account_id = key_state.controller_account_id.clone();
+            let agent_actor_id = arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
+                key_state.agent_id.clone(),
+                key_state.controller_account_id.station_id.clone(),
+            ));
+            let controller_actor_id = arkret_sdk::ActorId::account(controller_account_id.clone());
+            let intent = match arkret_event_draft::build_agent_key_authorize_intent(
+                &payload,
+                arkret_sdk::ScopeRef::Realm {
+                    realm_id: key_state.principal_control_realm_id.clone(),
+                },
+                agent_actor_id,
+                controller_actor_id,
+                key_state.controller_authorization_ref.clone(),
+                issued_at,
+            ) {
+                Ok(intent) => intent,
+                Err(error) => {
+                    key_auth_state.revise(|v| *v = RuntimeKeyOpState::Rejected(error.to_string()));
+                    return;
+                }
+            };
+            let operation = crate::operation::LocalOperation::new(intent);
+            let claim = verified.claim.clone();
+            let result =
+                with_event_submitter(&base, api_token.clone(), move |submitter| async move {
+                    let account = context.active_account.get().ok_or_else(|| {
+                        anyhow::anyhow!("active controller account is unavailable")
+                    })?;
+                    anyhow::ensure!(
+                        account.authority == controller_account_id,
+                        "active controller authority changed before key authorization"
+                    );
+                    submit_agent_key_authorize_event(&submitter, &operation, claim).await
+                })
+                .await;
+            match result {
+                Ok(event_id) => {
+                    key_auth_state.revise(|v| {
+                        *v = RuntimeKeyOpState::Accepted(short_protocol_id(event_id.as_str()));
+                    });
+                    last_op_status.revise(|v| {
+                        *v = format!("Authorized runtime key ({}).", verified.short_fingerprint);
+                    });
+                    bump_owned_agents_rev(owned_agents_rev);
+                    refresh.load_agent_details(base, api_token, id);
+                }
+                Err(error) => {
+                    let msg = error.display();
+                    key_auth_state.revise(|v| *v = RuntimeKeyOpState::Rejected(msg.clone()));
+                    last_op_status.revise(|v| *v = format!("Key authorization failed: {msg}"));
+                }
+            }
+        });
+    }
+
+    /// Directly sign and submit `ak.agent.key.revoke` for an active runtime key.
+    pub(super) fn revoke_agent_runtime_key(
+        self,
+        base: String,
+        api_token: String,
+        id: String,
+        key_state: KeyState,
+        key_id: arkret_wire::NonEmptyString,
+    ) {
+        let context = self.context.clone();
+        let owner = self.owner.clone();
+        let Self {
+            last_op_status,
+            owned_agents_rev,
+            key_auth_state,
+            ..
+        } = self.clone();
+        if matches!(
+            key_auth_state.get_untracked(),
+            RuntimeKeyOpState::Submitting
+        ) {
+            return;
+        }
+        let Some(scope) = owner.upgrade() else {
+            return;
+        };
+        key_auth_state.revise(|value| *value = RuntimeKeyOpState::Submitting);
+        let refresh = self.clone();
+        let _ = scope.owner().spawn(async move {
+            let revoked_at = crate::clock::now_utc_millis();
+            let payload = match build_direct_revoke_payload(&key_state, key_id.clone(), revoked_at)
+            {
+                Ok(payload) => payload,
+                Err(error) => {
+                    key_auth_state.revise(|v| *v = RuntimeKeyOpState::Rejected(error.to_string()));
+                    return;
+                }
+            };
+            let controller_account_id = key_state.controller_account_id.clone();
+            let agent_actor_id = arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
+                key_state.agent_id.clone(),
+                key_state.controller_account_id.station_id.clone(),
+            ));
+            let controller_actor_id = arkret_sdk::ActorId::account(controller_account_id.clone());
+            let intent = match arkret_event_draft::build_agent_key_revoke_intent(
+                &payload,
+                arkret_sdk::ScopeRef::Realm {
+                    realm_id: key_state.principal_control_realm_id.clone(),
+                },
+                agent_actor_id,
+                controller_actor_id,
+                key_state.controller_authorization_ref.clone(),
+                revoked_at,
+            ) {
+                Ok(intent) => intent,
+                Err(error) => {
+                    key_auth_state.revise(|v| *v = RuntimeKeyOpState::Rejected(error.to_string()));
+                    return;
+                }
+            };
+            let operation = crate::operation::LocalOperation::new(intent);
+            let result =
+                with_event_submitter(&base, api_token.clone(), move |submitter| async move {
+                    let account = context.active_account.get().ok_or_else(|| {
+                        anyhow::anyhow!("active controller account is unavailable")
+                    })?;
+                    anyhow::ensure!(
+                        account.authority == controller_account_id,
+                        "active controller authority changed before key revocation"
+                    );
+                    submit_lifecycle_event(&submitter, &operation).await
+                })
+                .await;
+            match result {
+                Ok(()) => {
+                    key_auth_state.revise(|v| *v = RuntimeKeyOpState::Idle);
+                    last_op_status.revise(|v| *v = format!("Revoked key {}.", key_id.as_str()));
+                    bump_owned_agents_rev(owned_agents_rev);
+                    refresh.load_agent_details(base, api_token, id);
+                }
+                Err(error) => {
+                    let msg = error.display();
+                    key_auth_state.revise(|v| *v = RuntimeKeyOpState::Rejected(msg.clone()));
+                    last_op_status.revise(|v| *v = format!("Key revocation failed: {msg}"));
+                }
+            }
+        });
     }
 }

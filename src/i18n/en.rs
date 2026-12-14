@@ -3234,6 +3234,29 @@ pub fn english_translations() -> TranslationDict {
     dict.set("agents.create", "Create agent");
     dict.set("agents.refresh", "Refresh agents");
     dict.set("agents.lifecycle", "Lifecycle");
+    dict.set("agents.key.section", "Runtime key");
+    dict.set("agents.key.import_toggle", "+ Import key claim");
+    dict.set("agents.key.active_badge", "Active");
+    dict.set("agents.key.none", "No authorized runtime key.");
+    dict.set("agents.key.fingerprint", "Fingerprint");
+    dict.set("agents.key.revoke", "Revoke");
+    dict.set("agents.key.confirm_revoke", "Confirm revoke");
+    dict.set("agents.key.claim_label", "AgentRuntimeKeyClaim JSON");
+    dict.set("agents.key.verified", "PoP and target verified");
+    dict.set("agents.key.details_toggle", "Full identifiers & fingerprint");
+    dict.set("agents.key.replaces", "Replaces active key");
+    dict.set("agents.key.sign_authorize", "Sign & authorize");
+    dict.set("agents.key.submitting", "Awaiting acceptance…");
+    dict.set("agents.key.accepted", "Authorized");
+    dict.set("agents.key.rejected", "Rejected");
+    dict.set("sidecar.action.attach_strand", "Attach thread");
+    dict.set("sidecar.action.attached", "Thread attached");
+    dict.set("sidecar.action.attach_failed", "Could not attach thread");
+    dict.set("sidecar.action.solo_begin", "Switch to solo");
+    dict.set("sidecar.action.solo_pending", "Solo started (awaiting rekey)");
+    dict.set("sidecar.action.solo_failed", "Could not switch to solo");
+    dict.set("sidecar.action.pin", "Pin");
+    dict.set("sidecar.action.unpin", "Unpin");
     dict.set("agents.content_capabilities", "Content capabilities");
     dict.set("agents.runtime_services", "Runtime services");
     dict.set("agents.enabled", "Agent enabled");
@@ -5354,6 +5377,7 @@ fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("call.history_title", "Recordings and transcripts");
     dict.set("call.history_play", "Play recording");
     dict.set("call.history_transcript", "Read transcript");
+    dict.set("call.history_processing", "Processing…");
     dict.set("call.history_empty", "No ready recordings or transcripts");
     dict.set(
         "call.history_unavailable",

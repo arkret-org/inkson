@@ -203,10 +203,8 @@ fn signed_sidecar_event_with_source_strand_id_never_enters_ordinary_timeline() {
     accepted_private.id = "ak:event:AQ4lJ43jR05ytJIf7AGNbPU_MuY1FqT_ny_e8MhCCnwc".into();
     accepted_private.body = "private accepted body".into();
     accepted_private.local_scope = Some(arkret_sdk::ScopeRef::Realm {
-        realm_id: arkret_sdk::RealmId::new(
-            "ak:realm:AWea2MtI5dOI1LSRyI266_gQVrWUd0po0dxZiJNsH8kN",
-        )
-        .unwrap(),
+        realm_id: arkret_sdk::RealmId::new("ak:realm:AWea2MtI5dOI1LSRyI266_gQVrWUd0po0dxZiJNsH8kN")
+            .unwrap(),
     });
     assert!(
         project_visible_messages(&[accepted_private.clone()], source, realm, None, &[], true)

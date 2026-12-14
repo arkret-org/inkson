@@ -2852,6 +2852,29 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("agents.create", "创建 Agent");
     dict.set("agents.refresh", "刷新 Agent 列表");
     dict.set("agents.lifecycle", "生命周期");
+    dict.set("agents.key.section", "运行时密钥");
+    dict.set("agents.key.import_toggle", "+ 导入密钥声明");
+    dict.set("agents.key.active_badge", "有效");
+    dict.set("agents.key.none", "尚未授权运行时密钥。");
+    dict.set("agents.key.fingerprint", "查看指纹");
+    dict.set("agents.key.revoke", "吊销");
+    dict.set("agents.key.confirm_revoke", "确认吊销");
+    dict.set("agents.key.claim_label", "粘贴密钥声明（JSON）");
+    dict.set("agents.key.verified", "持钥证明与目标已核验");
+    dict.set("agents.key.details_toggle", "展开完整标识与指纹");
+    dict.set("agents.key.replaces", "将被替换的密钥");
+    dict.set("agents.key.sign_authorize", "签名并授权");
+    dict.set("agents.key.submitting", "待接纳…");
+    dict.set("agents.key.accepted", "已接纳");
+    dict.set("agents.key.rejected", "已拒绝");
+    dict.set("sidecar.action.attach_strand", "挂载话题");
+    dict.set("sidecar.action.attached", "已挂载当前话题");
+    dict.set("sidecar.action.attach_failed", "无法挂载当前话题");
+    dict.set("sidecar.action.solo_begin", "切换为仅自己");
+    dict.set("sidecar.action.solo_pending", "已发起独用（等待换钥确认）");
+    dict.set("sidecar.action.solo_failed", "无法切换为独用");
+    dict.set("sidecar.action.pin", "置顶");
+    dict.set("sidecar.action.unpin", "取消置顶");
     dict.set("agents.content_capabilities", "内容权限");
     dict.set("agents.runtime_services", "运行端服务");
     dict.set("agents.enabled", "启用 Agent");
@@ -4544,6 +4567,7 @@ fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("call.history_title", "录音与转写记录");
     dict.set("call.history_play", "播放录音");
     dict.set("call.history_transcript", "查看转写");
+    dict.set("call.history_processing", "处理中…");
     dict.set("call.history_empty", "暂无可用的录音或转写");
     dict.set(
         "call.history_unavailable",

@@ -360,13 +360,15 @@ pub(super) fn apply_inbox_items(
                         status.revise(|value| *value = next_value);
                     };
                 } else if let Some(target) = target {
-                    // A peer was kicked/banned — drop their roster tile.
                     let mut roster = participants.get();
-                    roster.retain(|p| p.actor_id != target.to_string());
-                    {
-                        let next_value = roster;
-                        participants.revise(|value| *value = next_value);
-                    };
+                    if apply_moderation_to_roster(
+                        &mut roster,
+                        data.action,
+                        target,
+                        data.target_endpoint.as_ref(),
+                    ) {
+                        participants.revise(|value| *value = roster);
+                    }
                 }
             }
             other => {
@@ -405,14 +407,53 @@ pub(super) fn apply_inbox_items(
     }
 }
 
+/// Apply a non-self `ak.call.signal` moderation action to the local roster view.
+///
+/// - `Kick` removes only the targeted `(actor_id, device_id)` endpoint so sibling devices of the
+///   same account remain visible and active. A `Kick` without a device endpoint is ignored rather
+///   than wiping all devices.
+/// - `Ban` removes all endpoints belonging to `target_actor`.
+pub(super) fn apply_moderation_to_roster(
+    roster: &mut Vec<CallParticipantView>,
+    action: arkret_sdk::CallModerationAction,
+    target_actor: &arkret_sdk::ActorId,
+    target_endpoint: Option<&arkret_wire::EndpointId>,
+) -> bool {
+    let target_str = target_actor.to_string();
+    let before = roster.len();
+    match action {
+        arkret_sdk::CallModerationAction::Kick => {
+            if let Some(arkret_wire::EndpointId::Device { device_id }) = target_endpoint {
+                roster.retain(|p| {
+                    !(p.actor_id == target_str
+                        && p.device_id.as_deref() == Some(device_id.as_str()))
+                });
+            }
+        }
+        arkret_sdk::CallModerationAction::Ban => {
+            roster.retain(|p| p.actor_id != target_str);
+        }
+        arkret_sdk::CallModerationAction::EndForAll => {}
+    }
+    roster.len() != before
+}
+
 /// Apply an inbound `mute_state` / `media_state` / `speaking` signal to the
-/// sender's roster tile. The sender's actor id is `item.sender_actor`.
-fn apply_peer_state(participants: &mut Cage<Vec<CallParticipantView>>, item: &CallSignalInboxItem) {
+/// sender's specific device tile (falling back to a device-less seed row).
+pub(super) fn apply_peer_state_to_roster(
+    roster: &mut [CallParticipantView],
+    item: &CallSignalInboxItem,
+) -> bool {
     let target = item.sender_actor.as_str();
-    let mut roster = participants.get();
+    let sender_device = item.sender_device.as_str();
     let mut changed = false;
-    for p in &mut roster {
+    for p in roster.iter_mut() {
         if p.actor_id != target {
+            continue;
+        }
+        if let Some(device) = p.device_id.as_deref()
+            && device != sender_device
+        {
             continue;
         }
         match &item.signal {
@@ -433,11 +474,15 @@ fn apply_peer_state(participants: &mut Cage<Vec<CallParticipantView>>, item: &Ca
             _ => {}
         }
     }
-    if changed {
-        {
-            let next_value = roster;
-            participants.revise(|value| *value = next_value);
-        };
+    changed
+}
+
+/// Apply an inbound `mute_state` / `media_state` / `speaking` signal to the
+/// sender's roster tile. The sender's actor id is `item.sender_actor`.
+fn apply_peer_state(participants: &mut Cage<Vec<CallParticipantView>>, item: &CallSignalInboxItem) {
+    let mut roster = participants.get();
+    if apply_peer_state_to_roster(&mut roster, item) {
+        participants.revise(|value| *value = roster);
     }
 }
 
@@ -669,5 +714,128 @@ pub(super) fn end_call(
 fn dispatch_signal_work(future: impl std::future::Future<Output = ()> + 'static) {
     if let Some(context) = crate::presentation::current_context() {
         super::task::call_task(context, None, future);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_actor(name: &str) -> arkret_sdk::ActorId {
+        arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
+            format!("ak:did_core:web:{name}.example").parse().unwrap(),
+            "ak:did_core:web:station.example".parse().unwrap(),
+        ))
+    }
+
+    fn participant(actor: &arkret_sdk::ActorId, device: Option<&str>) -> CallParticipantView {
+        CallParticipantView {
+            actor_id: actor.to_string(),
+            device_id: device.map(str::to_owned),
+            display_name: "member".to_owned(),
+            muted: false,
+            speaking: false,
+            screen_sharing: false,
+        }
+    }
+
+    #[test]
+    fn kick_removes_only_targeted_device_and_keeps_sibling_device_for_observer() {
+        let alice = test_actor("alice");
+        let bob = test_actor("bob");
+        let a1 = "ak:device:01904100-0000-7000-8000-0000000000a1";
+        let a2 = "ak:device:01904100-0000-7000-8000-0000000000a2";
+        let b1 = "ak:device:01904100-0000-7000-8000-0000000000b1";
+        let mut roster = vec![
+            participant(&alice, Some(a1)),
+            participant(&alice, Some(a2)),
+            participant(&bob, Some(b1)),
+        ];
+        let endpoint_a1 = arkret_wire::EndpointId::Device {
+            device_id: arkret_sdk::DeviceId::new(a1.to_owned()).unwrap(),
+        };
+
+        assert!(apply_moderation_to_roster(
+            &mut roster,
+            arkret_sdk::CallModerationAction::Kick,
+            &alice,
+            Some(&endpoint_a1),
+        ));
+        assert_eq!(roster.len(), 2);
+        assert!(
+            roster
+                .iter()
+                .any(|p| p.actor_id == alice.to_string() && p.device_id.as_deref() == Some(a2))
+        );
+        assert!(
+            roster
+                .iter()
+                .any(|p| p.actor_id == bob.to_string() && p.device_id.as_deref() == Some(b1))
+        );
+        assert!(
+            !roster
+                .iter()
+                .any(|p| p.actor_id == alice.to_string() && p.device_id.as_deref() == Some(a1))
+        );
+    }
+
+    #[test]
+    fn kick_without_target_endpoint_does_not_drop_any_device() {
+        let alice = test_actor("alice");
+        let mut roster = vec![
+            participant(&alice, Some("ak:device:alice-1")),
+            participant(&alice, Some("ak:device:alice-2")),
+        ];
+        assert!(!apply_moderation_to_roster(
+            &mut roster,
+            arkret_sdk::CallModerationAction::Kick,
+            &alice,
+            None,
+        ));
+        assert_eq!(roster.len(), 2);
+    }
+
+    #[test]
+    fn ban_removes_all_devices_of_targeted_account() {
+        let alice = test_actor("alice");
+        let bob = test_actor("bob");
+        let mut roster = vec![
+            participant(&alice, Some("ak:device:alice-1")),
+            participant(&alice, Some("ak:device:alice-2")),
+            participant(&bob, Some("ak:device:bob-1")),
+        ];
+        assert!(apply_moderation_to_roster(
+            &mut roster,
+            arkret_sdk::CallModerationAction::Ban,
+            &alice,
+            None,
+        ));
+        assert_eq!(roster.len(), 1);
+        assert_eq!(roster[0].actor_id, bob.to_string());
+    }
+
+    #[test]
+    fn peer_state_signal_updates_only_sender_device() {
+        let alice = test_actor("alice");
+        let a1 = "ak:device:alice-1";
+        let a2 = "ak:device:alice-2";
+        let mut roster = vec![participant(&alice, Some(a1)), participant(&alice, Some(a2))];
+        let item = CallSignalInboxItem {
+            call_id: "ak:call:test".to_owned(),
+            realm_id: "ak:realm:test".to_owned(),
+            sender_actor: alice.to_string(),
+            sender_device: a1.to_owned(),
+            sequence: 1,
+            signal: arkret_sdk::CallSignalData::MuteState(arkret_sdk::CallMuteStateSignalData {
+                audio_muted: true,
+                video_muted: false,
+                changed_by: arkret_sdk::MuteChangedBy::SelfActor,
+                target_actor_id: None,
+                target_endpoint: None,
+            }),
+        };
+        assert!(apply_peer_state_to_roster(&mut roster, &item));
+        assert!(roster[0].muted);
+        assert!(!roster[1].muted);
     }
 }

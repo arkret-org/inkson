@@ -68,6 +68,12 @@ pub(super) fn moderator_controls(
                 .into_iter()
                 .map(|participant| {
                     let mut children = vec![widgets::paragraph("mono", participant.display_name)];
+                    if let Some(device_id) = participant.device_id.as_deref() {
+                        children.push(widgets::paragraph(
+                            "badge mono call-moderator-device",
+                            crate::views::helpers::short_protocol_id(device_id),
+                        ));
+                    }
                     for (action, label) in [
                         (arkret_sdk::CallModerationAction::Kick, "Kick"),
                         (arkret_sdk::CallModerationAction::Ban, "Ban"),

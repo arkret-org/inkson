@@ -15,29 +15,79 @@ use glory::prelude::*;
 use crate::presentation::{InksonContext, View, widgets};
 use crate::transport::media::call_scope;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ArtifactRowState {
+    Ready,
+    Processing,
+    Failed,
+}
+
 #[derive(Clone)]
 enum Output {
-    List(Vec<CurrentState>),
+    List(Vec<(CurrentState, ArtifactRowState)>),
     Locked(arkret_models_crypto::CallCaptureSegmentCoordinates),
     Transcript(Rc<String>),
     Media(Rc<String>, bool),
 }
 
-fn ready(row: &CurrentState, stream: &StreamRef) -> bool {
+fn artifact_row_state(row: &CurrentState, stream: &StreamRef) -> Option<ArtifactRowState> {
     let CurrentState::Value {
         selector,
         source_stream_ref,
         value,
         ..
     } = row;
-    matches!(
+    if !matches!(
         selector,
         CurrentSelector::CallRecordingArtifact { .. }
             | CurrentSelector::CallTranscriptArtifact { .. }
-    ) && source_stream_ref == stream
-        && value["status"] == "ready"
-        && value["details"]["artifact"].is_object()
-        && value["details"]["artifact"].get("deletion_audit").is_none()
+    ) || source_stream_ref != stream
+    {
+        return None;
+    }
+    if value["details"]["artifact"].get("deletion_audit").is_some() {
+        return None;
+    }
+    match value["status"].as_str() {
+        Some("ready") if value["details"]["artifact"].is_object() => Some(ArtifactRowState::Ready),
+        Some("pending") | Some("stopped") => Some(ArtifactRowState::Processing),
+        Some("failed") => Some(ArtifactRowState::Failed),
+        _ => None,
+    }
+}
+
+fn ready(row: &CurrentState, stream: &StreamRef) -> bool {
+    artifact_row_state(row, stream) == Some(ArtifactRowState::Ready)
+}
+
+/// Check whether local verified state still retains access to an open capture
+/// artifact. Returns `false` when the parent scope is revoked or a complete
+/// current cut no longer exposes `row` as `ready`, so active playback is
+/// immediately unmounted and its preview cleared.
+fn open_capture_access_retained(
+    store: &crate::state::LocalStateStore,
+    parent: &ScopeRef,
+    row: &CurrentState,
+) -> bool {
+    let ScopeRef::Realm { realm_id } = parent else {
+        return false;
+    };
+    if store.verified_sidecar_inputs(realm_id.as_str()).is_err() {
+        return false;
+    }
+    let Ok(stream) = StreamRef::from_scope(parent, None) else {
+        return false;
+    };
+    if let Some(view) = store.call_product_view(realm_id.as_str())
+        && !view.entries.is_empty()
+        && !view
+            .entries
+            .iter()
+            .any(|entry| entry == row && ready(entry, &stream))
+    {
+        return false;
+    }
+    true
 }
 
 async fn load(
@@ -67,10 +117,9 @@ async fn load(
     let Some(row) = selected else {
         let mut list: Vec<_> = entries
             .iter()
-            .filter(|v| ready(v, &stream))
-            .cloned()
+            .filter_map(|v| artifact_row_state(v, &stream).map(|state| (v.clone(), state)))
             .collect();
-        list.sort_by_key(|CurrentState::Value { revision, .. }| {
+        list.sort_by_key(|(CurrentState::Value { revision, .. }, _)| {
             std::cmp::Reverse(revision.stream_position)
         });
         return Ok(Output::List(list));
@@ -303,6 +352,7 @@ enum Selection {
     Closed,
     Index,
     Open(CurrentState),
+    Revoked,
 }
 
 fn button(label: String, press: impl FnMut() + 'static) -> View {
@@ -315,11 +365,38 @@ fn button(label: String, press: impl FnMut() + 'static) -> View {
     )
 }
 
+fn disabled_row(label: String) -> View {
+    Box::new(
+        sapid::button()
+            .unstyled()
+            .class("btn secondary btn-secondary call-history-pending")
+            .label(label)
+            .enabled(false),
+    )
+}
+
 pub(crate) fn panel(scope: &Scope, context: Rc<InksonContext>, parent: ScopeRef) -> View {
     use crate::i18n::tr;
     let selection = scope.cage(Selection::Closed);
     let generation = context.session_generation;
     let locale = context.locale;
+    // Stop active playback and clear preview immediately when local state
+    // reflects revocation of the parent scope or artifact.
+    {
+        let context = context.clone();
+        let parent = parent.clone();
+        let revision = context.state_revision;
+        scope.effect(move || {
+            let _ = revision.get();
+            if let Selection::Open(row) = selection.get_untracked()
+                && !context
+                    .state_store
+                    .read(|store| open_capture_access_retained(store, &parent, &row))
+            {
+                selection.revise(|next| *next = Selection::Revoked);
+            }
+        });
+    }
     let key = scope.bond(move || (generation.get(), locale.get(), selection.get()));
     widgets::reactive(key, move |scope, (_, _, choice)| {
         let selected = match choice {
@@ -327,6 +404,20 @@ pub(crate) fn panel(scope: &Scope, context: Rc<InksonContext>, parent: ScopeRef)
                 return button(tr("call.history_title"), move || {
                     selection.revise(|next| *next = Selection::Index)
                 });
+            }
+            Selection::Revoked => {
+                return widgets::stack(
+                    "call-history-panel",
+                    vec![
+                        button(tr("workspace.back"), move || {
+                            selection.revise(|next| *next = Selection::Index)
+                        }),
+                        widgets::paragraph(
+                            "muted call-history-revoked",
+                            tr("call.history_unavailable"),
+                        ),
+                    ],
+                );
             }
             Selection::Index => None,
             Selection::Open(row) => Some(row),
@@ -360,24 +451,49 @@ pub(crate) fn panel(scope: &Scope, context: Rc<InksonContext>, parent: ScopeRef)
                 Output::List(rows) => widgets::stack(
                     "call-history",
                     rows.into_iter()
-                        .map(|row| {
+                        .map(|(row, state)| {
                             let CurrentState::Value {
                                 selector, value, ..
                             } = &row;
-                            let action = if matches!(
-                                selector,
-                                CurrentSelector::CallRecordingArtifact { .. }
-                            ) {
-                                tr("call.history_play")
-                            } else {
-                                tr("call.history_transcript")
-                            };
+                            let is_recording =
+                                matches!(selector, CurrentSelector::CallRecordingArtifact { .. });
                             let artifact = &value["details"]["artifact"];
                             let created = artifact["created_at"].as_str().unwrap_or_default();
-                            let segment = artifact["recording_id"].as_str().unwrap_or_default();
-                            button(format!("{action} · {created} · {segment}"), move || {
-                                selection.revise(|next| *next = Selection::Open(row.clone()))
-                            })
+                            let segment = match selector {
+                                CurrentSelector::CallRecordingArtifact { recording_id, .. }
+                                | CurrentSelector::CallTranscriptArtifact {
+                                    recording_id, ..
+                                } => recording_id.as_str(),
+                                _ => artifact["recording_id"].as_str().unwrap_or_default(),
+                            };
+                            match state {
+                                ArtifactRowState::Ready => {
+                                    let action = if is_recording {
+                                        tr("call.history_play")
+                                    } else {
+                                        tr("call.history_transcript")
+                                    };
+                                    button(
+                                        format!("{action} · {created} · {segment}"),
+                                        move || {
+                                            selection
+                                                .revise(|next| *next = Selection::Open(row.clone()))
+                                        },
+                                    )
+                                }
+                                ArtifactRowState::Processing => {
+                                    let status = tr("call.history_processing");
+                                    disabled_row(format!("{status} · {segment}"))
+                                }
+                                ArtifactRowState::Failed => {
+                                    let status = tr(if is_recording {
+                                        "call.recording_failed"
+                                    } else {
+                                        "call.transcription_failed"
+                                    });
+                                    disabled_row(format!("{status} · {segment}"))
+                                }
+                            }
                         })
                         .collect(),
                 ),
@@ -573,4 +689,69 @@ fn ready_history_presents_the_two_formal_segment_kinds() {
             _ => panic!("unexpected media presentation"),
         }
     }
+}
+
+#[test]
+fn processing_failed_and_deleted_artifacts_are_never_playable() {
+    let realm =
+        arkret_sdk::RealmId::new("ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19").unwrap();
+    let scope = ScopeRef::Realm { realm_id: realm };
+    let stream = StreamRef::from_scope(&scope, None).unwrap();
+    let selector = CurrentSelector::CallRecordingArtifact {
+        call_id: arkret_sdk::CallId::new(
+            "ak:call:ARELvWOpF6BRhrks3DlbQy-9XIE6aAQQumDQp7fA4Ap1".to_owned(),
+        )
+        .unwrap(),
+        recording_id: arkret_sdk::CallRecordingId::new("rec-1".to_owned()).unwrap(),
+    };
+    let make_row = |value: serde_json::Value| CurrentState::Value {
+        selector: selector.clone(),
+        source_stream_ref: stream.clone(),
+        revision: arkret_wire::CurrentRevision {
+            commit_id: arkret_wire::StreamCommitId::from_digest([7; 32]),
+            stream_position: 4,
+        },
+        value,
+    };
+
+    let pending = make_row(serde_json::json!({"status": "pending", "details": {}}));
+    assert_eq!(
+        artifact_row_state(&pending, &stream),
+        Some(ArtifactRowState::Processing)
+    );
+    assert!(!ready(&pending, &stream));
+
+    let stopped = make_row(serde_json::json!({"status": "stopped", "details": {}}));
+    assert_eq!(
+        artifact_row_state(&stopped, &stream),
+        Some(ArtifactRowState::Processing)
+    );
+    assert!(!ready(&stopped, &stream));
+
+    let failed = make_row(serde_json::json!({"status": "failed", "details": {}}));
+    assert_eq!(
+        artifact_row_state(&failed, &stream),
+        Some(ArtifactRowState::Failed)
+    );
+    assert!(!ready(&failed, &stream));
+
+    let deleted = make_row(serde_json::json!({
+        "status": "ready",
+        "details": {"artifact": {"deletion_audit": {"event_id": "ak:event:del"}}}
+    }));
+    assert_eq!(artifact_row_state(&deleted, &stream), None);
+    assert!(!ready(&deleted, &stream));
+
+    let playable = make_row(serde_json::json!({
+        "status": "ready",
+        "details": {"artifact": {"recording_id": "rec-1"}}
+    }));
+    assert_eq!(
+        artifact_row_state(&playable, &stream),
+        Some(ArtifactRowState::Ready)
+    );
+    assert!(ready(&playable, &stream));
+
+    let store = crate::state::isolated_store_for_tests("capture-revoked-access");
+    assert!(!open_capture_access_retained(&store, &scope, &playable));
 }

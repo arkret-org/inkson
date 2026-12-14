@@ -2058,13 +2058,7 @@ pub(crate) fn chat_messages_from_local_state_for_realm_with_sidecar(
             payload
         })
         .collect::<Vec<_>>();
-    fold_event_list_into_chat_messages(
-        Vec::new(),
-        realm_id,
-        &events,
-        state_store,
-        decrypt_identity,
-    )
+    fold_event_list_into_chat_messages(Vec::new(), realm_id, &events, state_store, decrypt_identity)
 }
 
 /// Bounded originals selected by the durable search index at one current cut.

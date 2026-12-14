@@ -910,8 +910,7 @@ pub(crate) fn act_on_behalf_agent_label(
 ) -> Option<String> {
     let executed_by = executed_by?;
     if actor_id.is_some_and(|actor| actor == executed_by)
-        || (actor_id.is_none()
-            && executed_by.signing_principal_id().as_str() == sender.trim())
+        || (actor_id.is_none() && executed_by.signing_principal_id().as_str() == sender.trim())
     {
         return None;
     }
@@ -929,9 +928,11 @@ pub(crate) fn act_on_behalf_agent_label(
         Some(participant) if participant.is_agent => Some(agent_display_label(participant)),
         // Known non-agent executors still carry dual-identity provenance
         // ("via ...") so render their display label rather than suppressing it.
-        Some(participant) => Some(participant_sender_label(participant).unwrap_or_else(|| {
-            short_principal_label(executed_by.signing_principal_id().as_str())
-        })),
+        Some(participant) => {
+            Some(participant_sender_label(participant).unwrap_or_else(|| {
+                short_principal_label(executed_by.signing_principal_id().as_str())
+            }))
+        }
         None => Some(short_principal_label(
             executed_by.signing_principal_id().as_str(),
         )),

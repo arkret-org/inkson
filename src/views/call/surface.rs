@@ -489,12 +489,24 @@ pub(super) fn surface(
             ),
             CallStage::Active => {
                 let grid = widgets::reactive(state.participants, |_, participants| {
+                    let mut actor_counts = std::collections::BTreeMap::<String, usize>::new();
+                    for p in &participants {
+                        *actor_counts.entry(p.actor_id.clone()).or_default() += 1;
+                    }
                     block(
                         "call-grid",
                         participants
                             .into_iter()
                             .map(|p| {
                                 let mut badges = vec![];
+                                if actor_counts.get(&p.actor_id).copied().unwrap_or(0) > 1
+                                    && let Some(device_id) = p.device_id.as_deref()
+                                {
+                                    badges.push(label(
+                                        "badge mono call-tile-device",
+                                        crate::views::helpers::short_protocol_id(device_id),
+                                    ));
+                                }
                                 if p.muted {
                                     badges.push(label("badge", "muted"));
                                 }

@@ -387,24 +387,23 @@ pub(super) fn call_state_participant_device_map(
     map
 }
 
-/// Read the `actor_id -> device_id` map from durable call state. This is
-/// needed for moderator-forced mute, whose wire shape must target both actor
-/// and device.
-pub(super) fn call_state_participant_actor_device_map(
+/// Read the `actor_id -> {device_id, ...}` map from durable call state.
+/// Retaining every joined endpoint per actor ensures multi-device accounts
+/// (e.g. A1 + A2) are tracked independently for signaling and per-device Kick.
+pub(super) fn call_state_participant_actor_devices_map(
     state: &crate::state::LocalStateStore,
     realm_id: &str,
     call_id: &str,
-) -> BTreeMap<String, String> {
-    let mut map = BTreeMap::new();
+) -> BTreeMap<String, BTreeSet<String>> {
+    let mut map: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for participant in call_roster_participants(state, realm_id, call_id)
         .ok()
         .flatten()
         .unwrap_or_default()
     {
-        map.insert(
-            participant.actor_id.to_string(),
-            endpoint_identity(&participant.endpoint),
-        );
+        map.entry(participant.actor_id.to_string())
+            .or_default()
+            .insert(endpoint_identity(&participant.endpoint));
     }
     map
 }
@@ -426,7 +425,7 @@ pub(super) fn expected_participant_set(
 pub(super) fn build_roster(
     actor: &str,
     peers: &[String],
-    actor_devices: &BTreeMap<String, String>,
+    actor_devices: &BTreeMap<String, BTreeSet<String>>,
 ) -> anyhow::Result<Vec<CallParticipantView>> {
     let mut ids = BTreeSet::new();
     let mut roster = Vec::new();
@@ -451,21 +450,85 @@ pub(super) fn build_roster(
         if !ids.insert(actor_id.clone()) {
             continue;
         }
-        roster.push(CallParticipantView {
-            device_id: actor_devices.get(&actor_id).cloned(),
-            display_name: short_protocol_id(complete.signing_principal_id().as_str()),
-            actor_id,
-            muted: false,
-            speaking: false,
-            screen_sharing: false,
-        });
+        let display_name = short_protocol_id(complete.signing_principal_id().as_str());
+        if let Some(devices) = actor_devices.get(&actor_id)
+            && !devices.is_empty()
+        {
+            for device_id in devices {
+                roster.push(CallParticipantView {
+                    device_id: Some(device_id.clone()),
+                    display_name: display_name.clone(),
+                    actor_id: actor_id.clone(),
+                    muted: false,
+                    speaking: false,
+                    screen_sharing: false,
+                });
+            }
+        } else {
+            roster.push(CallParticipantView {
+                device_id: None,
+                display_name,
+                actor_id,
+                muted: false,
+                speaking: false,
+                screen_sharing: false,
+            });
+        }
     }
     Ok(roster)
+}
+
+/// Reconcile the displayed call roster against the authoritative accepted
+/// `call_roster` projection, emitting one row per `(actor_id, endpoint)` leg
+/// while preserving transient local/peer media flags (`muted`, `speaking`,
+/// `screen_sharing`). Returns `None` when no authoritative roster is ready yet.
+pub(super) fn reconcile_authoritative_roster(
+    store: &crate::state::LocalStateStore,
+    realm_id: &str,
+    call_id: &str,
+    local_account: Option<&arkret_sdk::AccountId>,
+    existing: &[CallParticipantView],
+) -> Option<Vec<CallParticipantView>> {
+    let entries = call_roster_participants(store, realm_id, call_id)
+        .ok()
+        .flatten()?;
+    if entries.is_empty() {
+        return None;
+    }
+    let mut seen = BTreeSet::new();
+    let mut roster = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let actor_id = entry.actor_id.to_string();
+        let device_id = endpoint_identity(&entry.endpoint);
+        if !seen.insert((actor_id.clone(), device_id.clone())) {
+            continue;
+        }
+        let prev = existing.iter().find(|row| {
+            row.actor_id == actor_id
+                && (row.device_id.as_deref() == Some(device_id.as_str()) || row.device_id.is_none())
+        });
+        let display_name = match entry.actor_id.as_account_id() {
+            Some(account) if local_account == Some(account) => crate::i18n::tr("call.control.you"),
+            Some(account) => call_account_name(store, realm_id, account)
+                .unwrap_or_else(|| short_protocol_id(account.principal_id.as_str())),
+            None => short_protocol_id(entry.actor_id.signing_principal_id().as_str()),
+        };
+        roster.push(CallParticipantView {
+            actor_id,
+            device_id: Some(device_id),
+            display_name,
+            muted: prev.is_some_and(|row| row.muted),
+            speaking: prev.is_some_and(|row| row.speaking),
+            screen_sharing: prev.is_some_and(|row| row.screen_sharing),
+        });
+    }
+    Some(roster)
 }
 
 pub(super) fn set_local_state(
     participants: &mut Cage<Vec<CallParticipantView>>,
     actor: &str,
+    device: &str,
     muted: bool,
     sharing: bool,
 ) {
@@ -475,9 +538,12 @@ pub(super) fn set_local_state(
     else {
         return;
     };
+    let actor_str = actor.to_string();
     let mut roster = participants.get();
     for p in &mut roster {
-        if p.actor_id == actor.to_string() {
+        if p.actor_id == actor_str
+            && (p.device_id.as_deref() == Some(device) || p.device_id.is_none())
+        {
             p.muted = muted;
             p.screen_sharing = sharing;
         }
@@ -610,5 +676,40 @@ mod tests {
         assert!(expected.contains("ak:rtc_participant:self"));
         assert!(expected.contains("ak:rtc_participant:remote"));
         assert!(!expected.contains("did:web:alice.example"));
+    }
+
+    #[test]
+    fn build_roster_emits_separate_rows_for_multi_device_account() {
+        let alice = arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
+            "ak:did_core:web:alice.example".parse().unwrap(),
+            "ak:did_core:web:station-a.example".parse().unwrap(),
+        ))
+        .to_string();
+        let bob = arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
+            "ak:did_core:web:bob.example".parse().unwrap(),
+            "ak:did_core:web:station-a.example".parse().unwrap(),
+        ))
+        .to_string();
+        let mut devices = BTreeMap::new();
+        devices.insert(
+            alice.clone(),
+            BTreeSet::from([
+                "ak:device:alice-1".to_owned(),
+                "ak:device:alice-2".to_owned(),
+            ]),
+        );
+        let roster = build_roster(&alice, &[bob.clone()], &devices).unwrap();
+        assert_eq!(roster.len(), 3);
+        let alice_devices: Vec<_> = roster
+            .iter()
+            .filter(|p| p.actor_id == alice)
+            .map(|p| p.device_id.as_deref())
+            .collect();
+        assert_eq!(
+            alice_devices,
+            vec![Some("ak:device:alice-1"), Some("ak:device:alice-2")]
+        );
+        let bob_row = roster.iter().find(|p| p.actor_id == bob).unwrap();
+        assert_eq!(bob_row.device_id, None);
     }
 }

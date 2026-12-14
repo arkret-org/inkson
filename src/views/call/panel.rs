@@ -7,9 +7,10 @@ use super::media::{
     submit_call_state_participant,
 };
 use super::projection::{
-    build_roster, call_state_participant_actor_device_map, call_state_participant_device_map,
+    build_roster, call_state_participant_actor_devices_map, call_state_participant_device_map,
     call_state_participant_identities, expected_participant_set, media_service_decrypts_enabled,
-    media_service_selection, participant_list_from_input, set_local_state,
+    media_service_selection, participant_list_from_input, reconcile_authoritative_roster,
+    set_local_state,
 };
 use super::signaling::{
     apply_inbox_items, emit_async, emit_signal, end_call, relay_local_signals, spawn_reject,
@@ -183,12 +184,12 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                     };
                     let actor = arkret_sdk::ActorId::account(account.authority).to_string();
                     let devices = store.read(|store| {
-                        call_state_participant_actor_device_map(store, &active_realm.get(), &id)
+                        call_state_participant_actor_devices_map(store, &active_realm.get(), &id)
                     });
-                    if devices
-                        .get(&actor)
-                        .is_some_and(|device| device != account.device_id.as_str())
-                    {
+                    if devices.get(&actor).is_some_and(|set| {
+                        set.iter()
+                            .any(|device| device != account.device_id.as_str())
+                    }) {
                         status.revise(|v| *v = "answered on another device".to_owned());
                         stage.revise(|v| *v = CallStage::Ended);
                     }
@@ -245,14 +246,19 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                 return;
             }
             let mut items = Vec::new();
-            let devices = store.read(|store| call_state_participant_actor_device_map(store, &realm, &call));
+            let devices = store.read(|store| {
+                call_state_participant_actor_devices_map(store, &realm, &call)
+            });
             let has_transport = transport.get().is_some();
             waiting.retain(|item| {
                 if item.call_id != call || item.realm_id != realm || stage.get() == CallStage::Ended {
                     return false;
                 }
                 if matches!(item.signal, CallSignalData::Offer(_) | CallSignalData::Answer(_) | CallSignalData::Candidate(_) | CallSignalData::Renegotiate(_))
-                    && (!has_transport || devices.get(&item.sender_actor) != Some(&item.sender_device))
+                    && (!has_transport
+                        || !devices
+                            .get(&item.sender_actor)
+                            .is_some_and(|set| set.contains(&item.sender_device)))
                 {
                     return true;
                 }
@@ -284,6 +290,41 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                 participants,
                 signal_store.clone(),
             );
+        });
+    }
+
+    // Keep the displayed call roster aligned with authoritative `call_roster`
+    // state across multi-device joins, per-device removals, and reconnects.
+    {
+        let store = state_store.clone();
+        let revision = context.state_revision;
+        scope.effect(move || {
+            let _ = revision.get();
+            if !matches!(stage.get(), CallStage::Connecting | CallStage::Active) {
+                return;
+            }
+            let realm = active_realm.get();
+            let call = active_call_id.get();
+            if realm.is_empty()
+                || call.is_empty()
+                || accepted_origin.get().as_ref() != Some(&(realm.clone(), call.clone()))
+            {
+                return;
+            }
+            let local_account = active_account.get().map(|account| account.authority);
+            let current = participants.get_untracked();
+            if let Some(reconciled) = store.read(|store| {
+                reconcile_authoritative_roster(
+                    store,
+                    &realm,
+                    &call,
+                    local_account.as_ref(),
+                    &current,
+                )
+            }) && reconciled != current
+            {
+                participants.revise(|value| *value = reconciled);
+            }
         });
     }
 
@@ -484,7 +525,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                         (
                             media_service_ids,
                             focus_id,
-                            call_state_participant_actor_device_map(store, &realm_id, &call),
+                            call_state_participant_actor_devices_map(store, &realm_id, &call),
                         )
                     });
                 {
@@ -1877,7 +1918,13 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                 if let Some(t) = transport.get() {
                     let _ = t.borrow_mut().set_audio_muted(next);
                 }
-                set_local_state(&mut participants, &actor, next, screen_sharing.get());
+                set_local_state(
+                    &mut participants,
+                    &actor,
+                    &device,
+                    next,
+                    screen_sharing.get(),
+                );
                 emit_async(
                     &base,
                     &token.get(),
@@ -1957,7 +2004,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                     let next_value = next;
                     screen_sharing.revise(|value| *value = next_value);
                 };
-                set_local_state(&mut participants, &actor, mic_muted.get(), next);
+                set_local_state(&mut participants, &actor, &device, mic_muted.get(), next);
                 emit_async(
                     &base,
                     &token.get(),

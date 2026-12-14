@@ -217,11 +217,211 @@ pub(super) fn users_panel(
             )
         }
     });
-    let access = reactive_distinct(access, move |_, (session, handle, agents, security)| {
+    let access_context = context.clone();
+    let access_scope = scope.downgrade();
+    let access = reactive_distinct(access, move |scope, (session, handle, agents, security)| {
         let Some(session) = session else {
             return empty();
         };
+        let action_status = scope.cage(String::new());
+        let action_busy = scope.cage(false);
+        let pinned_state = access_context.state_store.read(|store| {
+            let realm = arkret_sdk::RealmId::new(session.source_realm_id.clone()).ok()?;
+            let strand = arkret_sdk::StrandId::new(session.source_strand_id.clone()).ok()?;
+            store
+                .sidecar_view_state(&session.controller_account_id, &realm, &strand)
+                .and_then(|v| v.pinned)
+        });
+        let pinned = scope.cage(pinned_state.unwrap_or(false));
+        let attach_ctx = access_context.clone();
+        let attach_scope = access_scope.clone();
+        let attach_session = session.clone();
+        let solo_ctx = access_context.clone();
+        let solo_scope = access_scope.clone();
+        let solo_session = session.clone();
+        let pin_ctx = access_context.clone();
+        let pin_session = session.clone();
+        let controls = Box::new(
+            view().class("actions sidecar-controls").fill((
+                sapid::button()
+                    .unstyled()
+                    .variant(sapid::ButtonVariant::Secondary)
+                    .class("btn btn-secondary sidecar-attach-button")
+                    .label(access_context.translated(scope, "sidecar.action.attach_strand"))
+                    .enabled(scope.bond(move || !action_busy.get()))
+                    .on_press(move || {
+                        let Some(owner) = attach_scope.upgrade() else {
+                            return;
+                        };
+                        let ctx = attach_ctx.clone();
+                        let session = attach_session.clone();
+                        let Some(account) = ctx.active_account.get_untracked() else {
+                            return;
+                        };
+                        let Ok(strand_id) =
+                            arkret_sdk::StrandId::new(session.source_strand_id.clone())
+                        else {
+                            action_status.revise(|s| {
+                                *s = crate::i18n::tr("sidecar.action.attach_failed");
+                            });
+                            return;
+                        };
+                        let Ok(operation) =
+                            super::sidecar_actions::build_explicit_context_attach_operation(
+                                arkret_sdk::ActorId::account(account.authority.clone()),
+                                session.sidecar_id.clone(),
+                                strand_id,
+                                None,
+                            )
+                        else {
+                            action_status.revise(|s| {
+                                *s = crate::i18n::tr("sidecar.action.attach_failed");
+                            });
+                            return;
+                        };
+                        action_busy.revise(|b| *b = true);
+                        let base = ctx.base_url.get_untracked();
+                        let token = ctx.token.get_untracked();
+                        let _ = owner.spawn(async move {
+                            let res = crate::transport::auth::with_event_submitter(
+                                &base,
+                                token,
+                                move |submitter| async move {
+                                    let draft =
+                                        submitter.author_for_direct_submission(&operation).await?;
+                                    let submission = submitter
+                                        .prepare_initial_submissions(std::slice::from_ref(&draft))
+                                        .await?
+                                        .pop()
+                                        .ok_or_else(|| {
+                                            anyhow::anyhow!("missing Sidecar attach submission")
+                                        })?;
+                                    let publication = submitter.verify_publication(submission)?;
+                                    let outcome =
+                                        submitter.http().submit_event(&publication).await?;
+                                    crate::ephemeral::ensure_authority_accepted(outcome)?;
+                                    Ok(())
+                                },
+                            )
+                            .await;
+                            action_busy.revise(|b| *b = false);
+                            action_status.revise(|s| {
+                                *s = match res {
+                                    Ok(()) => crate::i18n::tr("sidecar.action.attached"),
+                                    Err(err) => err.display(),
+                                };
+                            });
+                        });
+                    }),
+                sapid::button()
+                    .unstyled()
+                    .variant(sapid::ButtonVariant::Secondary)
+                    .class("btn btn-secondary sidecar-solo-button")
+                    .label(access_context.translated(scope, "sidecar.action.solo_begin"))
+                    .enabled(scope.bond(move || !action_busy.get()))
+                    .on_press(move || {
+                        let Some(owner) = solo_scope.upgrade() else {
+                            return;
+                        };
+                        let ctx = solo_ctx.clone();
+                        let session = solo_session.clone();
+                        let Some(account) = ctx.active_account.get_untracked() else {
+                            return;
+                        };
+                        action_busy.revise(|b| *b = true);
+                        let base = ctx.base_url.get_untracked();
+                        let token = ctx.token.get_untracked();
+                        let authority = account.authority.clone();
+                        let sidecar_id = session.sidecar_id.clone();
+                        let _ = owner.spawn(async move {
+                            let res = crate::transport::auth::with_event_submitter(
+                                &base,
+                                token,
+                                move |submitter| async move {
+                                    let view = submitter.http().sidecar_get(&sidecar_id).await?;
+                                    view.validate()?;
+                                    let operation =
+                                        super::sidecar_actions::build_solo_begin_operation(
+                                            arkret_sdk::ActorId::account(authority),
+                                            sidecar_id,
+                                            view.audience_state.audience_revision,
+                                        )?;
+                                    let draft =
+                                        submitter.author_for_direct_submission(&operation).await?;
+                                    let submission = submitter
+                                        .prepare_initial_submissions(std::slice::from_ref(&draft))
+                                        .await?
+                                        .pop()
+                                        .ok_or_else(|| {
+                                            anyhow::anyhow!("missing Sidecar solo submission")
+                                        })?;
+                                    let publication = submitter.verify_publication(submission)?;
+                                    let outcome =
+                                        submitter.http().submit_event(&publication).await?;
+                                    crate::ephemeral::ensure_authority_accepted(outcome)?;
+                                    Ok(())
+                                },
+                            )
+                            .await;
+                            action_busy.revise(|b| *b = false);
+                            action_status.revise(|s| {
+                                *s = match res {
+                                    Ok(()) => crate::i18n::tr("sidecar.action.solo_pending"),
+                                    Err(err) => err.display(),
+                                };
+                            });
+                        });
+                    }),
+                sapid::button()
+                    .unstyled()
+                    .variant(sapid::ButtonVariant::Secondary)
+                    .class("btn btn-secondary sidecar-pin-button")
+                    .label(scope.bond({
+                        let ctx = access_context.clone();
+                        move || {
+                            let _ = ctx.locale.get();
+                            crate::i18n::tr(if pinned.get() {
+                                "sidecar.action.unpin"
+                            } else {
+                                "sidecar.action.pin"
+                            })
+                        }
+                    }))
+                    .on_press(move || {
+                        let Some(account) = pin_ctx.active_account.get_untracked() else {
+                            return;
+                        };
+                        let next_pinned = !pinned.get_untracked();
+                        if let (Ok(realm), Ok(strand)) = (
+                            arkret_sdk::RealmId::new(pin_session.source_realm_id.clone()),
+                            arkret_sdk::StrandId::new(pin_session.source_strand_id.clone()),
+                        ) && let Ok(state) = super::sidecar_actions::build_sidecar_view_state(
+                            account.authority.clone(),
+                            realm,
+                            strand,
+                            account.device_id.clone(),
+                            Some(next_pinned),
+                            Some(false),
+                            crate::clock::now_utc_millis().timestamp_millis().max(0) as u64,
+                        ) {
+                            pin_ctx
+                                .state_store
+                                .write(|store| store.apply_sidecar_view_state(state));
+                            pinned.revise(|v| *v = next_pinned);
+                        }
+                    }),
+            )),
+        ) as View;
+        let status_line = reactive_distinct(action_status, |_, msg| {
+            if msg.is_empty() {
+                empty()
+            } else {
+                paragraph("muted sidecar-action-status", msg)
+            }
+        });
         let mut children = vec![
+            controls,
+            status_line,
             subhead("Sidecar members"),
             Box::new(view().class("sidecar-access-row").fill((
                 view().fill((

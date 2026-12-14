@@ -25,9 +25,11 @@ use crate::views::helpers::short_protocol_id;
 use crate::views::settings::widgets::*;
 
 mod controller;
+mod key_auth;
 mod model;
 
 use controller::*;
+use key_auth::*;
 use model::*;
 
 #[derive(Clone)]
@@ -113,6 +115,7 @@ pub(crate) fn page_with_header(
         provision_operation_id: scope.cage(None),
         deactivate_dialog_open: scope.cage(false),
         deactivate_confirm: scope.cage(String::new()),
+        key_auth_state: scope.cage(RuntimeKeyOpState::Idle),
 
         owned_agents_rev: context.owned_agents_rev,
         state_store: context.state_store.clone(),
@@ -862,6 +865,9 @@ fn details_view(scope: &Scope, state: &AgentPage, view: AgentAdminView, id: Stri
             .content(move || exact.take().unwrap_or_else(empty)),
     ));
     let terminal = view.selected_status == "deactivated";
+    if !terminal && let Some(key_state) = view.selected_key_state_owned.clone() {
+        children.push(runtime_key_section(scope, state, key_state, id.clone()));
+    }
     let enable = state.clone();
     let key = view.selected_key_state_owned.clone();
     let target = id.clone();
@@ -971,6 +977,366 @@ fn details_view(scope: &Scope, state: &AgentPage, view: AgentAdminView, id: Stri
         lifecycle,
     ));
     stack("event agent-admin-detail-pane agent-admin-detail", children)
+}
+
+fn runtime_key_section(scope: &Scope, state: &AgentPage, key_state: KeyState, id: String) -> View {
+    let context = state.context.clone();
+    let import_open = scope.cage(false);
+    let claim_input = scope.cage(String::new());
+    let fingerprint_key = scope.cage(Option::<String>::None);
+    let revoke_confirm_key = scope.cage(Option::<String>::None);
+    let op_state = state.controller.key_auth_state;
+    let busy = scope.bond(move || matches!(op_state.get(), RuntimeKeyOpState::Submitting));
+
+    let head = line(
+        "agent-admin-section-head",
+        vec![
+            paragraph(
+                "agent-admin-section-title",
+                context.translated(scope, "agents.key.section"),
+            ),
+            action(
+                scope,
+                context.clone(),
+                "agent-key-import-toggle",
+                "agents.key.import_toggle",
+                "secondary",
+                scope.bond(move || !busy.get()),
+                move || {
+                    import_open.revise(|open| *open = !*open);
+                },
+            ),
+        ],
+    );
+
+    let mut rows: Vec<View> = Vec::new();
+    if key_state.active_authorizations.is_empty() {
+        rows.push(paragraph(
+            "muted agent-key-empty",
+            context.translated(scope, "agents.key.none"),
+        ));
+    } else {
+        let full_digest = key_state
+            .authorized_public_key_digest
+            .as_ref()
+            .map(|h| h.as_str().to_owned());
+        for entry in &key_state.active_authorizations {
+            let key_id_str = entry.key_id.as_str().to_owned();
+            let method_str = entry.verification_method.as_str().to_owned();
+            let toggle_id = key_id_str.clone();
+            let revoke_id = key_id_str.clone();
+            let show_fp_id = key_id_str.clone();
+            let confirm_id = key_id_str.clone();
+            let key_id_for_submit = entry.key_id.clone();
+            let key_state_for_revoke = key_state.clone();
+            let state_for_revoke = state.clone();
+            let agent_id_for_revoke = id.clone();
+            let fp_digest = full_digest.clone();
+            let row_head = line(
+                "event-head agent-key-row",
+                vec![
+                    paragraph("mono", short_protocol_id(&key_id_str)),
+                    paragraph(
+                        "badge green",
+                        context.translated(scope, "agents.key.active_badge"),
+                    ),
+                    action(
+                        scope,
+                        context.clone(),
+                        "agent-key-fingerprint-toggle",
+                        "agents.key.fingerprint",
+                        "secondary",
+                        true,
+                        move || {
+                            fingerprint_key.revise(|current| {
+                                *current = if current.as_deref() == Some(toggle_id.as_str()) {
+                                    None
+                                } else {
+                                    Some(toggle_id.clone())
+                                };
+                            });
+                        },
+                    ),
+                    action(
+                        scope,
+                        context.clone(),
+                        "agent-key-revoke-button",
+                        "agents.key.revoke",
+                        "destructive",
+                        scope.bond(move || !busy.get()),
+                        move || {
+                            revoke_confirm_key.revise(|current| {
+                                *current = if current.as_deref() == Some(revoke_id.as_str()) {
+                                    None
+                                } else {
+                                    Some(revoke_id.clone())
+                                };
+                            });
+                        },
+                    ),
+                ],
+            );
+            let fp_view = reactive(fingerprint_key, {
+                let method_str = method_str.clone();
+                let fp_digest = fp_digest.clone();
+                move |_, selected| {
+                    if selected.as_deref() != Some(show_fp_id.as_str()) {
+                        return empty();
+                    }
+                    let mut items = vec![paragraph("mono muted", method_str.clone())];
+                    if let Some(digest) = &fp_digest {
+                        items.push(paragraph("mono muted", digest.clone()));
+                    }
+                    stack("nested-card agent-key-fingerprint-panel", items)
+                }
+            });
+            let revoke_view = reactive(revoke_confirm_key, {
+                let context = context.clone();
+                let method_str = method_str.clone();
+                move |scope, selected| {
+                    if selected.as_deref() != Some(confirm_id.as_str()) {
+                        return empty();
+                    }
+                    let state_for_revoke = state_for_revoke.clone();
+                    let key_state_for_revoke = key_state_for_revoke.clone();
+                    let agent_id_for_revoke = agent_id_for_revoke.clone();
+                    let key_id_for_submit = key_id_for_submit.clone();
+                    stack(
+                        "callout danger agent-key-revoke-confirm",
+                        vec![
+                            paragraph("mono", method_str.clone()),
+                            line(
+                                "actions",
+                                vec![
+                                    action(
+                                        scope,
+                                        context.clone(),
+                                        "agent-key-revoke-cancel",
+                                        "common.cancel",
+                                        "secondary",
+                                        true,
+                                        move || {
+                                            revoke_confirm_key.revise(|v| *v = None);
+                                        },
+                                    ),
+                                    action(
+                                        scope,
+                                        context.clone(),
+                                        "agent-key-revoke-confirm-button",
+                                        "agents.key.confirm_revoke",
+                                        "destructive",
+                                        scope.bond(move || !busy.get()),
+                                        move || {
+                                            revoke_confirm_key.revise(|v| *v = None);
+                                            state_for_revoke
+                                                .controller
+                                                .clone()
+                                                .revoke_agent_runtime_key(
+                                                    state_for_revoke.context.base_url.get(),
+                                                    state_for_revoke.context.token.get(),
+                                                    agent_id_for_revoke.clone(),
+                                                    key_state_for_revoke.clone(),
+                                                    key_id_for_submit.clone(),
+                                                );
+                                        },
+                                    ),
+                                ],
+                            ),
+                        ],
+                    )
+                }
+            });
+            rows.push(stack(
+                "agent-key-entry",
+                vec![row_head, fp_view, revoke_view],
+            ));
+        }
+    }
+
+    let op_status_view = reactive(op_state, {
+        let context = context.clone();
+        move |scope, phase| match phase {
+            RuntimeKeyOpState::Idle => empty(),
+            RuntimeKeyOpState::Submitting => paragraph(
+                "badge agent-key-op-submitting",
+                context.translated(scope, "agents.key.submitting"),
+            ),
+            RuntimeKeyOpState::Accepted(short_ref) => paragraph(
+                "badge green agent-key-op-accepted",
+                format!("{} · {short_ref}", crate::i18n::tr("agents.key.accepted")),
+            ),
+            RuntimeKeyOpState::Rejected(reason) => paragraph(
+                "callout danger agent-key-op-rejected",
+                format!("{}: {reason}", crate::i18n::tr("agents.key.rejected")),
+            ),
+        }
+    });
+
+    let import_form = reactive(import_open, {
+        let context = context.clone();
+        let state = state.clone();
+        let key_state = key_state.clone();
+        let id = id.clone();
+        move |scope, open| {
+            if !open {
+                return empty();
+            }
+            let verify_state = key_state.clone();
+            let verify_ctx = context.clone();
+            let verified = scope.bond(move || {
+                let raw = claim_input.get();
+                let Some(account) = verify_ctx.active_account.get() else {
+                    return Err("Active controller account is unavailable.".to_owned());
+                };
+                verify_imported_agent_claim(
+                    &raw,
+                    &verify_state,
+                    &account.authority,
+                    crate::clock::now_utc_millis(),
+                )
+            });
+            let claim_field = Box::new(
+                sapid::field(format!("agent-key-claim-{}", scope.id().slot()))
+                    .unstyled()
+                    .class("form-row agent-key-claim-field")
+                    .label(context.translated(scope, "agents.key.claim_label"))
+                    .control(move |control| {
+                        sapid::text_field()
+                            .unstyled()
+                            .class("input mono agent-key-claim-input")
+                            .field(control)
+                            .value(claim_input)
+                            .multiline(true)
+                            .on_value_change(move |next| {
+                                claim_input.revise(|value| *value = next);
+                            })
+                    }),
+            ) as View;
+            let preview = reactive(verified, {
+                let context = context.clone();
+                let state = state.clone();
+                let key_state = key_state.clone();
+                let id = id.clone();
+                move |scope, result| match result {
+                    Err(reason) => {
+                        if claim_input.get_untracked().trim().is_empty() {
+                            empty()
+                        } else {
+                            paragraph("callout danger agent-key-claim-error", reason)
+                        }
+                    }
+                    Ok(valid) => {
+                        let mut detail_items = vec![
+                            paragraph(
+                                "mono muted",
+                                format!("Agent: {}", valid.claim.agent_account_id),
+                            ),
+                            paragraph(
+                                "mono muted",
+                                format!("Controller: {}", valid.claim.controller_account_id),
+                            ),
+                            paragraph(
+                                "mono muted",
+                                format!("PCR: {}", valid.claim.principal_control_realm_id),
+                            ),
+                            paragraph(
+                                "mono muted",
+                                format!("SHA-256: {}", valid.public_key_digest),
+                            ),
+                        ];
+                        if !valid.replaces_keys.is_empty() {
+                            detail_items.push(paragraph(
+                                "muted",
+                                format!(
+                                    "{}: {}",
+                                    crate::i18n::tr("agents.key.replaces"),
+                                    valid.replaces_keys.join(", ")
+                                ),
+                            ));
+                        }
+                        let mut detail_box = Some(stack("nested-card", detail_items));
+                        let submit_state = state.clone();
+                        let submit_key_state = key_state.clone();
+                        let submit_id = id.clone();
+                        let submit_valid = valid.clone();
+                        stack(
+                            "agent-key-verified-box",
+                            vec![
+                                line(
+                                    "event-head",
+                                    vec![
+                                        paragraph(
+                                            "badge green",
+                                            context.translated(scope, "agents.key.verified"),
+                                        ),
+                                        paragraph("mono", valid.short_fingerprint),
+                                    ],
+                                ),
+                                Box::new(
+                                    sapid::collapsible(format!(
+                                        "agent-key-details-{}",
+                                        scope.id().slot()
+                                    ))
+                                    .unstyled()
+                                    .class("agent-key-details-collapsible")
+                                    .label(context.translated(scope, "agents.key.details_toggle"))
+                                    .default_open(false)
+                                    .content(move || detail_box.take().unwrap_or_else(empty)),
+                                ),
+                                line(
+                                    "actions",
+                                    vec![
+                                        action(
+                                            scope,
+                                            context.clone(),
+                                            "agent-key-authorize-cancel",
+                                            "common.cancel",
+                                            "secondary",
+                                            true,
+                                            move || {
+                                                claim_input.revise(String::clear);
+                                                import_open.revise(|v| *v = false);
+                                            },
+                                        ),
+                                        action(
+                                            scope,
+                                            context.clone(),
+                                            "agent-key-authorize-submit",
+                                            "agents.key.sign_authorize",
+                                            "primary",
+                                            scope.bond(move || !busy.get()),
+                                            move || {
+                                                submit_state
+                                                    .controller
+                                                    .clone()
+                                                    .authorize_agent_runtime_key(
+                                                        submit_state.context.base_url.get(),
+                                                        submit_state.context.token.get(),
+                                                        submit_id.clone(),
+                                                        submit_key_state.clone(),
+                                                        submit_valid.clone(),
+                                                    );
+                                            },
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        )
+                    }
+                }
+            });
+            stack(
+                "nested-card agent-key-import-form",
+                vec![claim_field, preview],
+            )
+        }
+    });
+
+    let mut section = vec![head];
+    section.extend(rows);
+    section.push(op_status_view);
+    section.push(import_form);
+    stack("agent-admin-section agent-admin-runtime-keys", section)
 }
 
 fn mount_agent_selection(

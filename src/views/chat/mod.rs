@@ -42,6 +42,7 @@ pub use pool::ChatStatePool;
 mod retained_host;
 mod right_panel;
 mod scheduled_send_panel;
+mod sidecar_actions;
 mod sidecar_projection;
 mod sidecar_restore;
 mod task;

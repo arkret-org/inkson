@@ -235,10 +235,7 @@ mod act_on_behalf_tests {
     #[test]
     fn act_on_behalf_label_none_when_no_executed_by() {
         let controller = "ak:did_core:web:example.com:users:alice";
-        assert_eq!(
-            act_on_behalf_agent_label(None, controller, None, &[]),
-            None
-        );
+        assert_eq!(act_on_behalf_agent_label(None, controller, None, &[]), None);
     }
 
     #[test]
@@ -291,7 +288,8 @@ mod act_on_behalf_tests {
             arkret_sdk::DidCoreId::new(shared_principal.to_owned()).unwrap(),
             arkret_sdk::DidCoreId::new("ak:did_core:web:station-b.example").unwrap(),
         ));
-        let label = act_on_behalf_agent_label(Some(&actor_a), shared_principal, Some(&actor_b), &[]);
+        let label =
+            act_on_behalf_agent_label(Some(&actor_a), shared_principal, Some(&actor_b), &[]);
         assert!(label.is_some());
     }
 }
