@@ -487,7 +487,9 @@ impl LocalStateStore {
     pub fn save_realm_collaboration_role(
         &mut self,
         realm_id: impl Into<String>,
-        role: Option<arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose>,
+        role: Option<
+            arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose,
+        >,
     ) {
         self.ensure_cached_loaded();
         let realm_id = realm_id.into();
@@ -509,7 +511,8 @@ impl LocalStateStore {
     pub fn realm_collaboration_role(
         &self,
         realm_id: &str,
-    ) -> Option<arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose> {
+    ) -> Option<arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose>
+    {
         self.cached.realm_collaboration_roles.get(realm_id).copied()
     }
 

@@ -26,6 +26,7 @@ use std::rc::Rc;
 use glory::{Bond, Scope, Vary};
 
 use crate::presentation::InksonContext;
+use crate::state::AccountCommitState;
 
 pub(crate) type LocalMlsEncryptResult = crate::mls::runtime::DeviceSnapshotEncryption;
 
@@ -36,6 +37,7 @@ struct SendReadinessKey {
     device: arkret_sdk::DeviceId,
     authority: Option<arkret_sdk::AccountId>,
     generation: u64,
+    commit_state: AccountCommitState,
     reset_required: bool,
     detail_invalidated: bool,
     persistence_healthy: bool,
@@ -124,9 +126,29 @@ pub(crate) fn scope_send_probe(
     }) {
         ui_scope.report_error(error);
     }
+    let committed_account_revision = ui_scope.cage(0_u64);
+    let weak_committed = ui_scope.downgrade();
+    if let Err(error) = ui_scope.spawn(async move {
+        let mut changes = crate::state::subscribe_committed_account_changes();
+        loop {
+            let revision = *changes.borrow_and_update();
+            if weak_committed.upgrade().is_none() {
+                break;
+            }
+            if committed_account_revision.get_untracked() != revision {
+                let _ = committed_account_revision.try_revise(|value| *value = revision);
+            }
+            if changes.changed().await.is_err() {
+                break;
+            }
+        }
+    }) {
+        ui_scope.report_error(error);
+    }
     let key_context = context.clone();
     let key = ui_scope.bond(move || {
         let _ = key_context.state_revision.get();
+        let _ = committed_account_revision.get();
         let scope = target.get();
         let device = device.get();
         key_context.state_store.read(|state| {
@@ -174,8 +196,7 @@ pub(crate) fn scope_send_probe(
                             .iter()
                             .find_map(|entry| match entry {
                                 arkret_sdk::CurrentState::Value {
-                                    selector:
-                                        arkret_sdk::CurrentSelector::MlsGroup { scope_ref },
+                                    selector: arkret_sdk::CurrentSelector::MlsGroup { scope_ref },
                                     source_stream_ref,
                                     revision,
                                     ..
@@ -193,6 +214,7 @@ pub(crate) fn scope_send_probe(
                 device,
                 authority,
                 generation: state.current_generation(),
+                commit_state: state.account_commit_state(),
                 reset_required: state.current_reset_required(),
                 detail_invalidated,
                 persistence_healthy: state.persist_error().is_none(),
@@ -286,6 +308,7 @@ pub(crate) fn scope_send_probe(
                 !captured.reset_required
                     && !captured.detail_invalidated
                     && captured.persistence_healthy
+                    && captured.commit_state == AccountCommitState::Ready
             }) {
                 let store = state_store.clone();
                 let input = crate::mls::send_gate::MlsSendGateInput::capture(&store, scope);
@@ -327,6 +350,10 @@ pub(crate) fn scope_send_probe(
                     "Waiting for the Realm current state to refresh".to_owned()
                 } else if !captured.persistence_healthy {
                     "Local state could not be saved".to_owned()
+                } else if captured.commit_state == AccountCommitState::Unavailable {
+                    "Durable account checkpoint is unavailable".to_owned()
+                } else if captured.commit_state == AccountCommitState::Pending {
+                    "Waiting for durable account checkpoint commit".to_owned()
                 } else {
                     "No content scope is selected".to_owned()
                 })
@@ -370,10 +397,21 @@ pub(crate) fn scope_send_probe(
             let completed = result
                 .as_ref()
                 .filter(|(captured, _)| captured == &current_key);
+            let committed_in_flight = current_key.commit_state == AccountCommitState::Pending;
             ScopeSendProbe {
                 gate: completed.and_then(|(_, gate)| gate.as_ref().ok().cloned()),
-                blocked_reason: completed.and_then(|(_, gate)| gate.as_ref().err().cloned()),
-                checking: completed.is_none()
+                blocked_reason: if committed_in_flight
+                    && current_key.scope.is_some()
+                    && !current_key.reset_required
+                    && !current_key.detail_invalidated
+                    && current_key.persistence_healthy
+                {
+                    None
+                } else {
+                    completed.and_then(|(_, gate)| gate.as_ref().err().cloned())
+                },
+                checking: (completed.is_none() || committed_in_flight)
+                    && current_key.commit_state != AccountCommitState::Unavailable
                     && current_key.scope.is_some()
                     && !current_key.reset_required
                     && !current_key.detail_invalidated
@@ -1136,6 +1174,7 @@ mod readiness_current_tests {
                 .unwrap(),
             authority: None,
             generation: 7,
+            commit_state: AccountCommitState::Ready,
             reset_required: false,
             detail_invalidated: false,
             persistence_healthy: true,

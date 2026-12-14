@@ -28,6 +28,21 @@ mod history;
 mod record_tree;
 pub(crate) use committed_read::CommittedAccountRead;
 
+static COMMITTED_ACCOUNT_CHANGES: std::sync::OnceLock<tokio::sync::watch::Sender<u64>> =
+    std::sync::OnceLock::new();
+
+pub(crate) fn subscribe_committed_account_changes() -> tokio::sync::watch::Receiver<u64> {
+    COMMITTED_ACCOUNT_CHANGES
+        .get_or_init(|| tokio::sync::watch::channel(0).0)
+        .subscribe()
+}
+
+pub(super) fn notify_committed_account_change() {
+    COMMITTED_ACCOUNT_CHANGES
+        .get_or_init(|| tokio::sync::watch::channel(0).0)
+        .send_modify(|revision| *revision = revision.wrapping_add(1));
+}
+
 const CHUNK_BYTES: usize = 48 * 1024;
 const GC_BUDGET: u32 = 100;
 
@@ -687,6 +702,7 @@ pub(super) mod browser {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .insert(scope.to_owned(), error.to_string());
+                notify_committed_account_change();
                 return Err(error);
             }
         };
@@ -699,6 +715,7 @@ pub(super) mod browser {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(scope.to_owned(), Arc::new(cached));
+        notify_committed_account_change();
         // A restart resumes the persisted queue without scanning account data.
         schedule_gc(backend, scope.to_owned());
         Ok(())
@@ -865,6 +882,7 @@ pub(super) mod browser {
                 }
             };
             pending.queued.fetch_sub(1, Ordering::AcqRel);
+            notify_committed_account_change();
             sender.send_replace(Some(result));
         });
         Ok(cached)
@@ -1004,6 +1022,7 @@ pub(super) mod browser {
                     .unwrap_or_else(std::sync::PoisonError::into_inner) =
                     result.as_ref().err().map(|error| error.to_string());
             }
+            notify_committed_account_change();
             sender.send_replace(Some(result.map_err(|error| error.to_string())));
         });
         Ok(Barrier { result })

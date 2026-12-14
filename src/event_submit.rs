@@ -1418,7 +1418,7 @@ impl EventSubmitter {
     /// Current server metadata.
     pub async fn service_describe(&self) -> anyhow::Result<arkret_sdk::ServiceDescribe> {
         self.http
-            .describe()
+            .describe_for_role(arkret_sdk::ServiceKind::Station)
             .await
             .map_err(|error| anyhow::anyhow!("server describe: {error}"))
     }
@@ -4708,7 +4708,8 @@ impl EventSubmitter {
         let holder_admission_generation = if let arkret_sdk::ScopeRef::Realm {
             realm_id: sidecar_id,
         } = &scope_ref
-            && state_store.read(|store| store.confirmed_call_audience(sidecar_id.as_str()).is_some())
+            && state_store
+                .read(|store| store.confirmed_call_audience(sidecar_id.as_str()).is_some())
         {
             let view = self.http.sidecar_get(sidecar_id).await?;
             view.validate()?;

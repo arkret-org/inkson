@@ -611,22 +611,18 @@ impl LocalStateStore {
         };
 
         let prefix = format!("{key}\u{1f}");
-        Ok(state
-            .mls_local_checkpoints
-            .get(&key)
-            .cloned()
-            .or_else(|| {
-                matches!(scope, arkret_sdk::ScopeRef::Realm { .. })
-                    .then(|| {
-                        state
-                            .mls_local_checkpoints
-                            .iter()
-                            .filter(|(candidate, _)| candidate.starts_with(&prefix))
-                            .max_by_key(|(_, snapshot)| snapshot.epoch)
-                            .map(|(_, snapshot)| snapshot.clone())
-                    })
-                    .flatten()
-            }))
+        Ok(state.mls_local_checkpoints.get(&key).cloned().or_else(|| {
+            matches!(scope, arkret_sdk::ScopeRef::Realm { .. })
+                .then(|| {
+                    state
+                        .mls_local_checkpoints
+                        .iter()
+                        .filter(|(candidate, _)| candidate.starts_with(&prefix))
+                        .max_by_key(|(_, snapshot)| snapshot.epoch)
+                        .map(|(_, snapshot)| snapshot.clone())
+                })
+                .flatten()
+        }))
     }
 
     pub fn mls_checkpoint_for_scope_and_group(
@@ -1034,7 +1030,9 @@ impl LocalStateStore {
         }
         if matches!(effective_scope, arkret_sdk::ScopeRef::Realm { .. }) {
             let prefix = format!("{key}\u{1f}");
-            return emitted.iter().any(|candidate| candidate.starts_with(&prefix));
+            return emitted
+                .iter()
+                .any(|candidate| candidate.starts_with(&prefix));
         }
         false
     }

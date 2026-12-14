@@ -105,9 +105,44 @@ pub mod account_items;
 use account_items::MapExt as _;
 mod account_persist;
 mod account_store;
-pub(crate) use account_store::CommittedAccountRead;
 #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
 pub(crate) use account_store::run_browser_account_persist_fault_contract;
+pub(crate) use account_store::{CommittedAccountRead, subscribe_committed_account_changes};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AccountCommitState {
+    Ready,
+    Pending,
+    Unavailable,
+}
+
+impl AccountCommitState {
+    fn for_generation(current: u64, durable: u64, pending: Option<u64>) -> Self {
+        if durable == current {
+            Self::Ready
+        } else if durable < current && pending == Some(current) {
+            Self::Pending
+        } else {
+            Self::Unavailable
+        }
+    }
+}
+
+#[test]
+fn only_an_outstanding_write_for_the_current_generation_is_pending() {
+    use AccountCommitState::*;
+    assert_eq!(AccountCommitState::for_generation(7, 6, Some(7)), Pending);
+    assert_eq!(AccountCommitState::for_generation(7, 7, None), Ready);
+    assert_eq!(AccountCommitState::for_generation(7, 6, None), Unavailable);
+    assert_eq!(
+        AccountCommitState::for_generation(7, 6, Some(8)),
+        Unavailable
+    );
+    assert_eq!(
+        AccountCommitState::for_generation(7, 8, Some(7)),
+        Unavailable
+    );
+}
 
 mod move_tracking;
 
@@ -1022,6 +1057,50 @@ impl LocalStateStore {
         }
     }
 
+    pub(crate) fn account_commit_state(&self) -> AccountCommitState {
+        let scope = self.effective_account_key();
+        if self
+            .cached_account_key
+            .as_ref()
+            .is_some_and(|cached| cached != &scope)
+        {
+            return AccountCommitState::Unavailable;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Ok(checkpoint) = self.committed_account_checkpoint(&scope) else {
+                return AccountCommitState::Unavailable;
+            };
+            AccountCommitState::for_generation(
+                self.current_generation(),
+                checkpoint.state.current_generation,
+                None,
+            )
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let Ok(Some(cached)) = account_store::browser::cached_result(&scope) else {
+                return AccountCommitState::Unavailable;
+            };
+            if cached.failed.load(Ordering::Acquire) || cached.recovering.load(Ordering::Acquire) {
+                return AccountCommitState::Unavailable;
+            }
+            let Ok(committed) = cached.last_committed.lock() else {
+                return AccountCommitState::Unavailable;
+            };
+            let pending = cached
+                .pending_result
+                .as_ref()
+                .filter(|result| result.borrow().is_none() && result.has_changed().is_ok())
+                .map(|_| cached.checkpoint.state.current_generation);
+            AccountCommitState::for_generation(
+                self.current_generation(),
+                committed.state.current_generation,
+                pending,
+            )
+        }
+    }
+
     pub(crate) fn capture_committed_account_read(&self) -> anyhow::Result<CommittedAccountRead> {
         let scope = self.effective_account_key();
         anyhow::ensure!(
@@ -1069,6 +1148,7 @@ impl LocalStateStore {
                 .lock()
                 .map_err(|_| anyhow::anyhow!("account checkpoint or quarantine lock poisoned"))?
                 .remove(ANONYMOUS_ACCOUNT_NAMESPACE);
+            account_store::notify_committed_account_change();
             account_store::CachedCheckpoint { checkpoint }
         };
         #[cfg(target_arch = "wasm32")]
@@ -1174,6 +1254,7 @@ impl LocalStateStore {
             }
             backend.apply_checked_sync(Some(plan.check), plan.deletes, plan.writes)?;
             cached.checkpoint = plan.checkpoint;
+            account_store::notify_committed_account_change();
             account_store::schedule_gc(
                 backend,
                 scope.to_owned(),
