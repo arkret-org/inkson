@@ -1388,7 +1388,7 @@ export async function mockArkretApi(
     staticMockResponseFixtures(serverDidDocument),
   );
   const ownsSidecar = canonicalJson(accountId) === canonicalJson(CURRENT_ACCOUNT_ID);
-  const sidecarId = "ak:sidecar:ARtoYyyaAqwT8z7xX2YLO-x_zdkPXEy8ygoDx-tu-5fm";
+  const sidecarId = "ak:realm:ARtoYyyaAqwT8z7xX2YLO-x_zdkPXEy8ygoDx-tu-5fm";
   function sidecarView() {
     const joinRef = (member: typeof accountId) =>
       mockCommitId(["ak.member.state", DEMO_REALM, member, "join"]).replace("ak:stream_commit:", "ak:event:");

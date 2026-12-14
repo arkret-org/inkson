@@ -131,8 +131,8 @@ fn prepare(state: &DemandSyncState, views: &FrameViews) -> anyhow::Result<Plan> 
         }
         plan.next.list_after = page.next_cursor.clone();
         plan.next.requested_list_after = None;
-        plan.next.list_complete = page.complete;
-        if page.complete {
+        plan.next.list_complete = page.is_terminal_page;
+        if page.is_terminal_page {
             let stale = plan
                 .next
                 .summaries

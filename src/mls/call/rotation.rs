@@ -412,6 +412,26 @@ async fn resolve_call_governance_station(
     let http = api.http();
     match scope.authority_scope() {
         arkret_sdk::ScopeRef::Realm { realm_id } => {
+            let own = crate::transport::own_station_results::client_for_http(http).await?;
+            let genesis = own.committed_event_get(&realm_id.event_id()).await?;
+            if genesis.session() != own.session()? || genesis.request() != &realm_id.event_id() {
+                anyhow::bail!("Call genesis belongs to another request or session");
+            }
+            let is_sidecar = genesis
+                .value()
+                .is_ok_and(|row| row.reducer_input().is_some_and(arkret_sdk::Event::is_sidecar_genesis));
+            if is_sidecar {
+                let did = arkret_identity::verification_method_did(signing_method)?;
+                ensure!(
+                    arkret_sdk::project_did_to_core_id(&did)? == account.station_id,
+                    "Sidecar removal targets require the home Station"
+                );
+                let route = http
+                    .resolve_service_from_did(&did, arkret_sdk::ServiceKind::Station)
+                    .await?;
+                route.validate_shape(&account.station_id, crate::clock::now_utc())?;
+                return Ok((account.station_id.clone(), 0, route));
+            }
             let request = arkret_sdk::RealmAuthorityBundleRequestBody {
                 realm_id: realm_id.clone(),
                 nonce: arkret_sdk::Base64UrlString::new(crate::random::base64url_token(
@@ -442,18 +462,6 @@ async fn resolve_call_governance_station(
                 verified.current_generation(),
                 route,
             ))
-        }
-        arkret_sdk::ScopeRef::Sidecar { .. } => {
-            let did = arkret_identity::verification_method_did(signing_method)?;
-            ensure!(
-                arkret_sdk::project_did_to_core_id(&did)? == account.station_id,
-                "Sidecar removal targets require the home Station"
-            );
-            let route = http
-                .resolve_service_from_did(&did, arkret_sdk::ServiceKind::Station)
-                .await?;
-            route.validate_shape(&account.station_id, crate::clock::now_utc())?;
-            Ok((account.station_id.clone(), 0, route))
         }
         _ => anyhow::bail!("Unsupported Call authority scope"),
     }

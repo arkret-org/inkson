@@ -15,9 +15,9 @@ pub(crate) mod admission_reconcile;
 pub(crate) mod call;
 pub(crate) mod content_roots;
 /// `epoch_update_required` repair: advance the MLS epoch so the Security Frontier
-/// covers the governance Seals a paused scope is missing.
+/// covers the governance transitions a paused scope is missing.
 pub(crate) mod coverage_liveness;
-/// Replayable creator-side MLS bootstrap (accepted Seal view → verified
+/// Replayable creator-side MLS bootstrap (accepted governance view → verified
 /// governance proof → epoch-0 snapshot → `ak.mls.genesis`).
 pub(crate) mod creator_bootstrap;
 pub(crate) mod direct_binding;

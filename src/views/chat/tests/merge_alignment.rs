@@ -373,7 +373,9 @@ mod merge_duplicate_create_message_alignment_tests {
         scope.strand_id = "another strand".to_owned();
         cases.push(scope);
         let mut producer = pending.clone();
-        producer.executed_by = Some("another producer".to_owned());
+        producer.executed_by = Some(arkret_sdk::ActorId::service(
+            arkret_sdk::DidCoreId::new("ak:did_core:web:another-producer.example").unwrap(),
+        ));
         cases.push(producer);
         let mut unverified = pending;
         unverified.crypto_state = MessageCryptoState::NeedsVerification;

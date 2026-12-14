@@ -302,10 +302,7 @@ impl LocalStateStore {
         effective_scope: &arkret_sdk::ScopeRef,
     ) -> Option<arkret_wire::MlsGroupValue> {
         let realm_id = mls_scope_checkpoint_key(effective_scope.authority_scope()).ok()?;
-        let entries = if matches!(
-            effective_scope.authority_scope(),
-            arkret_sdk::ScopeRef::Sidecar { .. }
-        ) {
+        let entries = if self.verified_sidecar_inputs(realm_id.as_str()).is_ok() {
             // Private current must reach its own signed stream head. The
             // ordinary product view is not a Sidecar authority source.
             self.verified_sidecar_inputs(realm_id.as_str())
@@ -502,35 +499,33 @@ impl LocalStateStore {
         &self,
         effective_scope: &arkret_sdk::ScopeRef,
     ) -> Option<garth::mls::checkpoint::MlsLocalCheckpointEnvelope> {
-        match effective_scope {
-            arkret_sdk::ScopeRef::Sidecar { .. } => {
-                let prefix = format!("{}\u{1f}", mls_scope_checkpoint_key(effective_scope).ok()?);
-                self.with_mls_receive_fields(|state, overlay| {
-                    state
-                        .mls_local_checkpoints
-                        .iter()
-                        .filter(|(key, _)| !overlay.snapshots.contains_key(*key))
-                        .chain(overlay.snapshots.iter())
-                        .filter(|(key, _)| key.starts_with(&prefix))
-                        .max_by(|(left_key, left), (right_key, right)| {
-                            left.epoch
-                                .cmp(&right.epoch)
-                                .then_with(|| left_key.cmp(right_key))
-                        })
-                        .map(|(_, snapshot)| snapshot.clone())
+        let key = mls_scope_checkpoint_key(effective_scope).ok()?;
+        let prefix = format!("{key}\u{1f}");
+        self.with_mls_receive_fields(|state, overlay| {
+            overlay
+                .snapshots
+                .get(&key)
+                .or_else(|| state.mls_local_checkpoints.get(&key))
+                .cloned()
+                .or_else(|| {
+                    if matches!(effective_scope, arkret_sdk::ScopeRef::Realm { .. }) {
+                        state
+                            .mls_local_checkpoints
+                            .iter()
+                            .filter(|(candidate, _)| !overlay.snapshots.contains_key(*candidate))
+                            .chain(overlay.snapshots.iter())
+                            .filter(|(candidate, _)| candidate.starts_with(&prefix))
+                            .max_by(|(left_key, left), (right_key, right)| {
+                                left.epoch
+                                    .cmp(&right.epoch)
+                                    .then_with(|| left_key.cmp(right_key))
+                            })
+                            .map(|(_, snapshot)| snapshot.clone())
+                    } else {
+                        None
+                    }
                 })
-            }
-            _ => {
-                let key = mls_scope_checkpoint_key(effective_scope).ok()?;
-                self.with_mls_receive_fields(|state, overlay| {
-                    overlay
-                        .snapshots
-                        .get(&key)
-                        .or_else(|| state.mls_local_checkpoints.get(&key))
-                        .cloned()
-                })
-            }
-        }
+        })
     }
 
     fn durable_mls_account_state(
@@ -615,18 +610,23 @@ impl LocalStateStore {
             return Ok(None);
         };
 
-        Ok(match scope {
-            arkret_sdk::ScopeRef::Sidecar { .. } => {
-                let prefix = format!("{key}\u{1f}");
-                state
-                    .mls_local_checkpoints
-                    .iter()
-                    .filter(|(key, _)| key.starts_with(&prefix))
-                    .max_by_key(|(_, snapshot)| snapshot.epoch)
-                    .map(|(_, snapshot)| snapshot.clone())
-            }
-            _ => state.mls_local_checkpoints.get(&key).cloned(),
-        })
+        let prefix = format!("{key}\u{1f}");
+        Ok(state
+            .mls_local_checkpoints
+            .get(&key)
+            .cloned()
+            .or_else(|| {
+                matches!(scope, arkret_sdk::ScopeRef::Realm { .. })
+                    .then(|| {
+                        state
+                            .mls_local_checkpoints
+                            .iter()
+                            .filter(|(candidate, _)| candidate.starts_with(&prefix))
+                            .max_by_key(|(_, snapshot)| snapshot.epoch)
+                            .map(|(_, snapshot)| snapshot.clone())
+                    })
+                    .flatten()
+            }))
     }
 
     pub fn mls_checkpoint_for_scope_and_group(
@@ -1028,16 +1028,15 @@ impl LocalStateStore {
         let Ok(key) = mls_scope_checkpoint_key(effective_scope) else {
             return false;
         };
-        match effective_scope {
-            arkret_sdk::ScopeRef::Sidecar { .. } => {
-                let prefix = format!("{key}\u{1f}");
-                self.load()
-                    .mls_genesis_emitted
-                    .iter()
-                    .any(|candidate| candidate.starts_with(&prefix))
-            }
-            _ => self.load().mls_genesis_emitted.contains(&key),
+        let emitted = &self.load().mls_genesis_emitted;
+        if emitted.contains(&key) {
+            return true;
         }
+        if matches!(effective_scope, arkret_sdk::ScopeRef::Realm { .. }) {
+            let prefix = format!("{key}\u{1f}");
+            return emitted.iter().any(|candidate| candidate.starts_with(&prefix));
+        }
+        false
     }
 
     /// Record that a `ak.mls.genesis` event has been submitted for this
@@ -1080,17 +1079,18 @@ impl LocalStateStore {
         let scope_key = mls_scope_checkpoint_key(effective_scope)?;
         // A Sidecar scope keys its state per group, and the accepted genesis
         // names the group whose snapshot this device already holds.
-        let scoped_key = match effective_scope {
-            arkret_sdk::ScopeRef::Sidecar { .. } => {
-                let prefix = format!("{scope_key}\u{1f}");
-                self.cached
-                    .mls_local_checkpoints
-                    .iter()
-                    .filter(|(key, _)| key.starts_with(&prefix))
-                    .max_by_key(|(_, snapshot)| snapshot.epoch)
-                    .map(|(key, _)| key.clone())
-            }
-            _ => Some(scope_key.clone()),
+        let scoped_key = if self.cached.mls_local_checkpoints.contains_key(&scope_key) {
+            Some(scope_key.clone())
+        } else if matches!(effective_scope, arkret_sdk::ScopeRef::Realm { .. }) {
+            let prefix = format!("{scope_key}\u{1f}");
+            self.cached
+                .mls_local_checkpoints
+                .iter()
+                .filter(|(key, _)| key.starts_with(&prefix))
+                .max_by_key(|(_, snapshot)| snapshot.epoch)
+                .map(|(key, _)| key.clone())
+        } else {
+            None
         };
         let scoped_key = scoped_key.ok_or_else(|| {
             "Sidecar MLS genesis persistence requires an existing group snapshot".to_owned()
@@ -1338,8 +1338,6 @@ impl LocalStateStore {
                 let native = checkpoint.scope_key.as_str();
                 let scope = if let Ok(realm_id) = arkret_sdk::RealmId::new(native) {
                     ScopeRef::Realm { realm_id }
-                } else if let Ok(sidecar_id) = arkret_sdk::SidecarId::new(native) {
-                    ScopeRef::Sidecar { sidecar_id }
                 } else {
                     (*call_scopes.get(native)?).clone()
                 };
@@ -1566,12 +1564,12 @@ impl LocalStateStore {
         self.load()
             .mls_coverage_stale
             .get(&key)
-            .filter(|stale| stale.realm_id == realm_id && stale.legacy_child.is_none())
+            .filter(|stale| stale.realm_id == realm_id)
             .map(|stale| stale.reason.clone())
     }
 
     /// Record a receiver's coverage refusal. Last-writer-wins so the stored
-    /// message always names the currently missing governance Seals.
+    /// message always names the currently missing governance transitions.
     pub fn record_mls_coverage_stale(
         &mut self,
         realm_id: impl Into<String>,
@@ -1586,7 +1584,6 @@ impl LocalStateStore {
             key,
             crate::state::types::MlsCoverageStale {
                 realm_id,
-                legacy_child: None,
                 reason: reason.to_owned(),
             },
         );
@@ -1844,8 +1841,8 @@ mod tests {
     fn sidecar_checkpoint_overlay_selection_matches_the_merged_snapshot_order() {
         let (mut store, _) = temp_store("sidecar-overlay-order");
         store.ensure_cached_loaded();
-        let scope = arkret_sdk::ScopeRef::Sidecar {
-            sidecar_id: arkret_sdk::SidecarId::from_event_id(&event_id("aaaa")),
+        let scope = arkret_sdk::ScopeRef::Realm {
+            realm_id: arkret_sdk::RealmId::from_event_id(&event_id("aaaa")),
         };
         let prefix = super::mls_scope_checkpoint_key(&scope).unwrap();
         let first = format!("{prefix}\u{1f}a");
@@ -1879,9 +1876,9 @@ mod tests {
     #[tokio::test]
     async fn installed_sidecar_scopes_survive_restart_without_granting_current_authority() {
         let (mut store, path) = temp_store("native-scopes");
-        let sidecar_id = arkret_sdk::SidecarId::from_event_id(&event_id("aaaa"));
-        let scope = arkret_sdk::ScopeRef::Sidecar {
-            sidecar_id: sidecar_id.clone(),
+        let sidecar_id = arkret_sdk::RealmId::from_event_id(&event_id("aaaa"));
+        let scope = arkret_sdk::ScopeRef::Realm {
+            realm_id: sidecar_id.clone(),
         };
         let group_id = scope.canonical_mls_group_id().unwrap();
         let snapshot = garth::mls::checkpoint::encrypt_state(
@@ -1905,8 +1902,8 @@ mod tests {
         assert!(reopened.mls_scopes_needing_tail_recovery().is_empty());
 
         assert!(reopened.mls_checkpoint_for_scope(&realm_scope()).is_none());
-        let wrong_scope = arkret_sdk::ScopeRef::Sidecar {
-            sidecar_id: arkret_sdk::SidecarId::from_event_id(&event_id("cccc")),
+        let wrong_scope = arkret_sdk::ScopeRef::Realm {
+            realm_id: arkret_sdk::RealmId::from_event_id(&event_id("cccc")),
         };
         reopened
             .save_mls_checkpoint_for_scope(&wrong_scope, checkpoint(1, b"wrong group"))

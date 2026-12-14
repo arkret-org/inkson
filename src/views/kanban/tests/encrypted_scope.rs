@@ -1234,12 +1234,12 @@ async fn sidecar_track_patch_encrypts_with_only_the_native_sidecar_snapshot() {
     let _account_scope = active_account_scope(actor, device);
     let realm = "ak:realm:AYkxMogpjqRFcRiejZN897KN1bjKnAjkbNCCRbsgxeHR";
     let strand = "ak:strand:AWSjtu5m07wmq4GIr0siQOr8dsPMpOK3Wel8pRMGO3ZU";
-    let sidecar_id = arkret_sdk::SidecarId::new(
-        "ak:sidecar:ATob4lPqhrmzS4tLm6aZjJ77NIrYnI5OGb4qpgykXoRa".to_owned(),
+    let sidecar_id = arkret_sdk::RealmId::new(
+        "ak:realm:ATob4lPqhrmzS4tLm6aZjJ77NIrYnI5OGb4qpgykXoRa".to_owned(),
     )
     .unwrap();
-    let effective_scope = arkret_sdk::ScopeRef::Sidecar {
-        sidecar_id: sidecar_id.clone(),
+    let effective_scope = arkret_sdk::ScopeRef::Realm {
+        realm_id: sidecar_id.clone(),
     };
     let identity = arkret_sdk::ArkretMlsIdentity::new_test_human_device(
         crate::test_support::account_actor(actor),

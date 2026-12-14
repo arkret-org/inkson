@@ -1831,9 +1831,9 @@ mod tests {
         let device = device_id();
         let actor = arkret_sdk::ActorId::account(account.clone());
         let create = arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [51; 32]);
-        let sidecar = arkret_sdk::SidecarId::from_event_id(&create);
-        let scope = arkret_sdk::ScopeRef::Sidecar {
-            sidecar_id: sidecar.clone(),
+        let sidecar = arkret_sdk::RealmId::from_event_id(&create);
+        let scope = arkret_sdk::ScopeRef::Realm {
+            realm_id: sidecar.clone(),
         };
         let identity =
             arkret_sdk::ArkretMlsIdentity::new_test_human_device(actor.clone(), device.clone())
@@ -1850,7 +1850,7 @@ mod tests {
             1,
             0,
             arkret_sdk::sidecar_participant_authority_digest(
-                &arkret_sdk::RealmId::from_event_id(&sidecar.event_id()),
+                &sidecar,
                 &realm_id(),
                 &account,
                 &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [81; 32]),

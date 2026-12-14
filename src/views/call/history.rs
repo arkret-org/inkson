@@ -53,7 +53,7 @@ async fn load(
             .await?;
     let own = crate::transport::own_station_results::client_for_http(api.http()).await?;
     ensure!(
-        matches!(parent, ScopeRef::Sidecar { .. })
+        matches!(parent, ScopeRef::Realm { .. })
             && own.session()?.account_id() == &account.authority
             && context.session_matches(generation, &active)
     );
@@ -61,6 +61,7 @@ async fn load(
     let stream = StreamRef::from_scope(&parent, None)?;
     let snapshot = own.snapshot_head(&stream).await?;
     consume_bound_snapshot(&snapshot, &stream)?;
+    snapshot.value()?.sidecar_history_definition()?;
     let entries = &snapshot.value()?.current_state_entries;
     ensure!(context.session_matches(generation, &active));
     let Some(row) = selected else {
@@ -221,11 +222,14 @@ async fn load(
     let actor = ActorId::account(account.authority.clone());
     let secure = crate::secure_key_store::default_secure_key_store("inkson");
     let vault = ContentRootVault::new(secure.as_ref(), &actor, &endpoint);
-    let ScopeRef::Sidecar { sidecar_id } = parent else {
+    let ScopeRef::Realm {
+        realm_id: sidecar_id,
+    } = parent
+    else {
         anyhow::bail!("private parent required");
     };
     let coords = arkret_models_crypto::CallCaptureSegmentCoordinates {
-        realm_id: arkret_sdk::RealmId::from_event_id(&sidecar_id.event_id()),
+        realm_id: sidecar_id.clone(),
         call_id: opening.call_id.clone(),
         recording_id: opening.recording_id.clone(),
         capture_kind: opening.capture_kind,

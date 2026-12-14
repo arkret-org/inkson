@@ -341,9 +341,9 @@ async fn search_and_timeline_use_the_same_signed_plaintext_grant_inventory() {
             &account.device_id,
         );
         assert_eq!(rows.len(), 1);
-        let cleartext = rows[0].body.clone();
-        assert!(!cleartext.is_empty());
-        rows[0].revisions.push(cleartext);
+        let plaintext = rows[0].body.clone();
+        assert!(!plaintext.is_empty());
+        rows[0].revisions.push(plaintext);
         project_member_rows(
             &store,
             &account.authority,

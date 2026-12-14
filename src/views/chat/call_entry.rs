@@ -48,8 +48,8 @@ pub(super) fn controls(
     let history = crate::views::call::capture_history(
         scope,
         context,
-        arkret_sdk::ScopeRef::Sidecar {
-            sidecar_id: session.sidecar_id.clone(),
+        arkret_sdk::ScopeRef::Realm {
+            realm_id: session.sidecar_id.clone(),
         },
     );
     widgets::stack("private-call-history", vec![picker, history])

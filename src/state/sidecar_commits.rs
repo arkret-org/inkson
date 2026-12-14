@@ -6,15 +6,19 @@ use arkret_sdk::{CommittedEventView, RealmStateSnapshot, StreamRef};
 
 use super::LocalStateStore;
 
-fn private_stream(snapshot: &RealmStateSnapshot) -> Result<&arkret_sdk::SidecarId, String> {
+fn private_stream(snapshot: &RealmStateSnapshot) -> Result<&arkret_sdk::RealmId, String> {
     let [head] = snapshot.visible_stream_heads.as_slice() else {
         return Err("Private snapshot must have one stream".into());
     };
-    let StreamRef::Sidecar { sidecar_id } = &head.stream_ref else {
-        return Err("Private snapshot requires a Sidecar stream".into());
+    let StreamRef::Realm {
+        realm_id: sidecar_id,
+    } = &head.stream_ref
+    else {
+        return Err("Private snapshot requires a Sidecar Realm stream".into());
     };
-    if snapshot.realm_id.is_some()
+    if snapshot.realm_id.as_ref() != Some(sidecar_id)
         || snapshot.governance_generation != 0
+        || snapshot.sidecar_history_definition().is_err()
         || !matches!(snapshot.retention_and_history_floor.stream_floors.as_slice(), [floor] if floor.stream_ref == head.stream_ref)
     {
         return Err("Private snapshot is not bound to a single independent stream".into());
@@ -101,8 +105,8 @@ impl LocalStateStore {
             if payload.source_context_ref == source
                 && event.actor_id.as_account_id() == Some(controller)
                 && event.scope_ref
-                    == (arkret_sdk::ScopeRef::Sidecar {
-                        sidecar_id: sidecar.id.clone(),
+                    == (arkret_sdk::ScopeRef::Realm {
+                        realm_id: sidecar.id.clone(),
                     })
             {
                 return Ok(Some(sidecar));
@@ -146,6 +150,44 @@ impl LocalStateStore {
         Ok(home)
     }
 
+    pub(crate) fn sidecar_streams_in_rows(
+        &self,
+        rows: &[CommittedEventView],
+    ) -> std::collections::BTreeSet<StreamRef> {
+        let mut streams = std::collections::BTreeSet::new();
+        for row in rows {
+            let stream_ref = &row.commit().stream_ref;
+            if streams.contains(stream_ref) {
+                continue;
+            }
+            let StreamRef::Realm { realm_id } = stream_ref else {
+                continue;
+            };
+            let known_sidecar = self
+                .cached
+                .verified_sidecar_current
+                .contains_key(realm_id.as_str())
+                || serde_json::to_string(stream_ref)
+                    .ok()
+                    .is_some_and(|key| self.cached.verified_sidecar_history.contains_key(&key))
+                || matches!(
+                    row,
+                    CommittedEventView::Full(full)
+                        if full.event.is_sidecar_genesis()
+                            || matches!(
+                                full.event.kind,
+                                arkret_sdk::EventKind::SidecarContextAttach
+                                    | arkret_sdk::EventKind::SidecarAudienceConfirm
+                                    | arkret_sdk::EventKind::SidecarExchangeControl
+                            )
+                );
+            if known_sidecar {
+                streams.insert(stream_ref.clone());
+            }
+        }
+        streams
+    }
+
     pub(crate) fn ingest_verified_sidecar_history(
         &mut self,
         page: &impl crate::transport::own_station_results::AcceptedPageRows,
@@ -157,10 +199,12 @@ impl LocalStateStore {
             return Err("ordinary accepted page belongs to another account store".into());
         }
         self.ensure_cached_loaded();
+        let rows = page.accepted_rows()?;
+        let sidecar_streams = self.sidecar_streams_in_rows(rows);
         let mut next = self.cached.verified_sidecar_history.clone();
-        for row in page.accepted_rows()? {
+        for row in rows {
             let commit = row.commit();
-            if !matches!(commit.stream_ref, StreamRef::Sidecar { .. }) {
+            if !sidecar_streams.contains(&commit.stream_ref) {
                 continue;
             }
             let key = serde_json::to_string(&commit.stream_ref).map_err(|e| e.to_string())?;
@@ -195,7 +239,7 @@ impl LocalStateStore {
         &mut self,
         proof: &crate::realm_events_engine::VerifiedCurrentSnapshot,
     ) -> Result<usize, String> {
-        if proof.snapshot().realm_id.is_some() {
+        if proof.snapshot().sidecar_history_definition().is_err() {
             return Ok(0);
         }
         self.install_sidecar_current_original(proof.snapshot())
@@ -214,8 +258,8 @@ impl LocalStateStore {
         }
         garth::own_station_results::consume_bound_snapshot(
             response,
-            &StreamRef::Sidecar {
-                sidecar_id: private_stream(incoming)?.clone(),
+            &StreamRef::Realm {
+                realm_id: private_stream(incoming)?.clone(),
             },
         )
         .map_err(|e| e.to_string())?;
@@ -252,7 +296,7 @@ impl LocalStateStore {
         &mut self,
         incoming: &arkret_sdk::RealmStateSnapshot,
     ) -> anyhow::Result<()> {
-        if incoming.realm_id.is_some() {
+        if incoming.sidecar_history_definition().is_err() {
             return Ok(());
         }
         self.next_sidecar_current_watermark(incoming).map(|_| ())
@@ -360,7 +404,11 @@ impl LocalStateStore {
     ) -> anyhow::Result<BTreeMap<String, Vec<arkret_sdk::CommittedEventFullView>>> {
         let mut histories = BTreeMap::new();
         for head in &snapshot.visible_stream_heads {
-            if let StreamRef::Sidecar { sidecar_id, .. } = &head.stream_ref {
+            if let StreamRef::Realm {
+                realm_id: sidecar_id,
+                ..
+            } = &head.stream_ref
+            {
                 histories.insert(
                     sidecar_id.to_string(),
                     self.sidecar_history_through_head(snapshot, head)?,
@@ -395,8 +443,7 @@ impl LocalStateStore {
         collect_rows: bool,
     ) -> anyhow::Result<Vec<arkret_sdk::CommittedEventFullView>> {
         anyhow::ensure!(
-            matches!(head.stream_ref, StreamRef::Sidecar { .. })
-                && private_stream(snapshot).is_ok(),
+            matches!(head.stream_ref, StreamRef::Realm { .. }) && private_stream(snapshot).is_ok(),
             "Sidecar prefix has another scope"
         );
         let cap = snapshot
@@ -465,7 +512,7 @@ impl LocalStateStore {
                     snapshot
                         .visible_stream_heads
                         .iter()
-                        .any(|head| matches!(head.stream_ref, StreamRef::Sidecar { .. }))
+                        .any(|head| matches!(head.stream_ref, StreamRef::Realm { .. }))
                         && self.sidecar_history_at_snapshot(snapshot).is_err()
                 })
         })

@@ -57,13 +57,10 @@ impl CommittedAccountRead {
             garth::mls::checkpoint_port::scope_checkpoint_key(scope).map_err(anyhow::Error::msg)?;
         let rows: imbl::OrdMap<String, garth::mls::checkpoint::MlsLocalCheckpointEnvelope> =
             self.map("mls_snapshots", Some(&key)).await?;
-        Ok(if matches!(scope, arkret_sdk::ScopeRef::Sidecar { .. }) {
-            rows.into_iter()
-                .map(|(_, checkpoint)| checkpoint)
-                .max_by_key(|checkpoint| checkpoint.epoch)
-        } else {
-            rows.get(&key).cloned()
-        })
+        Ok(rows
+            .get(&key)
+            .cloned()
+            .or_else(|| rows.into_iter().map(|(_, cp)| cp).max_by_key(|cp| cp.epoch)))
     }
     pub(crate) async fn sidecar_current(
         &self,

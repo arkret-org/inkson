@@ -1672,10 +1672,11 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                         call_state_participant_device_map(s, &realm_id, &call),
                                     )
                                 });
-                            if let Err(err) = shared
-                                .borrow_mut()
-                                .install_frame_key(&session.participant_id, &session.frame_key)
-                            {
+                            if let Err(err) = shared.borrow_mut().install_frame_key(
+                                &session.participant_id,
+                                session.epoch_id,
+                                &session.frame_key,
+                            ) {
                                 {
                                     let next_value = media_error_label(err);
                                     last_error.revise(|value| *value = next_value);
@@ -2207,10 +2208,21 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
         principal_id,
         device_id,
     );
-    let Ok(sidecar_id) = arkret_sdk::SidecarId::new(selected_realm_id) else {
+    let Ok(sidecar_id) = arkret_sdk::RealmId::new(selected_realm_id) else {
         return controls;
     };
-    let history =
-        super::history::panel(scope, context, arkret_sdk::ScopeRef::Sidecar { sidecar_id });
+    if !context
+        .state_store
+        .read(|store| store.verified_sidecar_inputs(sidecar_id.as_str()).is_ok())
+    {
+        return controls;
+    }
+    let history = super::history::panel(
+        scope,
+        context,
+        arkret_sdk::ScopeRef::Realm {
+            realm_id: sidecar_id,
+        },
+    );
     crate::presentation::widgets::stack("call-with-history", vec![controls, history])
 }

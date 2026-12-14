@@ -446,7 +446,7 @@ fn is_unsettled(status: SendQueueStatus) -> bool {
 /// because the response to the first submission was lost.
 pub(crate) async fn retained_sidecar_control_request(
     authority: &arkret_sdk::AccountId,
-    sidecar: &arkret_sdk::SidecarId,
+    sidecar: &arkret_sdk::RealmId,
     request: &arkret_sdk::EventId,
     store: &crate::runtime::input::StateStoreHandle,
 ) -> anyhow::Result<bool> {
@@ -464,7 +464,7 @@ pub(crate) async fn retained_sidecar_control_request(
         }
         let event = queued_event(item);
         if event.kind != arkret_sdk::EventKind::SidecarExchangeControl
-            || !matches!(&event.scope_ref, arkret_sdk::ScopeRef::Sidecar { sidecar_id, .. } if sidecar_id == sidecar)
+            || !matches!(&event.scope_ref, arkret_sdk::ScopeRef::Realm { realm_id, .. } if realm_id == sidecar)
             || event.actor_id.as_account_id() != Some(authority)
         {
             continue;
@@ -1567,14 +1567,8 @@ impl EventSubmitter {
         &self,
         intent: &EventIntent,
     ) -> anyhow::Result<arkret_sdk::DigestSuite> {
-        if matches!(
-            intent.scope_ref(),
-            arkret_sdk::ScopeRef::RealmGenesis | arkret_sdk::ScopeRef::SidecarGenesis
-        ) {
+        if matches!(intent.scope_ref(), arkret_sdk::ScopeRef::RealmGenesis) {
             return Ok(arkret_sdk::DigestSuite::Sha256);
-        }
-        if let arkret_sdk::ScopeRef::Sidecar { sidecar_id } = intent.scope_ref() {
-            return Ok(sidecar_id.event_id().event_digest().digest_suite()?);
         }
         let realm_id = intent.realm_id_opt().ok_or_else(|| {
             anyhow::anyhow!(
@@ -3299,7 +3293,7 @@ impl EventSubmitter {
         anyhow::ensure!(
             event.kind == arkret_sdk::EventKind::MessageCreate
                 && event.actor_id.as_account_id() == Some(&frozen.controller_account_id)
-                && event.scope_ref.sidecar_id() == Some(&frozen.sidecar_id)
+                && event.scope_ref.realm_id() == Some(&frozen.sidecar_id)
                 && self.authority()? == &frozen.controller_account_id,
             "Private operation belongs to another stream"
         );
@@ -3907,11 +3901,8 @@ impl EventSubmitter {
                 accepted_principal_control = true;
             }
         }
-        let policy: arkret_models_crypto::RecoveryPolicyStatusView = self
-            .http
-            .get("/_arkret/self/recovery-policy")
-            .await
-            .map_err(anyhow::Error::from)?;
+        let policy: arkret_models_crypto::RecoveryPolicyStatusView =
+            crate::transport::key_backup::fetch_recovery_policy(&self.http).await?;
         if cache_key.is_some() {
             anyhow::ensure!(
                 crate::secure_key_store::active_device_seed_scope() == active_endpoint
@@ -4073,31 +4064,45 @@ impl EventSubmitter {
             return Ok(());
         };
         let event = &submission.event;
-        if !matches!(
-            event.scope_ref,
-            arkret_sdk::ScopeRef::Realm { .. } | arkret_sdk::ScopeRef::Sidecar { .. }
-        ) {
+        if !matches!(event.scope_ref, arkret_sdk::ScopeRef::Realm { .. }) {
             return Ok(());
         }
-        if let arkret_sdk::ScopeRef::Sidecar { sidecar_id } = &event.scope_ref
+        if let arkret_sdk::ScopeRef::Realm {
+            realm_id: sidecar_id,
+        } = &event.scope_ref
             && event.kind == arkret_sdk::EventKind::MessageCreate
         {
             let owner = self.authority()?;
-            let state = self.state_store.as_ref().ok_or_else(|| {
-                anyhow::anyhow!("Private send requires its original account store")
-            })?;
-            let operation = self
-                .outbound(OutboundLane::Standard)?
-                .store()
-                .unsettled_items()
-                .await?
-                .into_iter()
-                .find(|item| item.event_id() == &event.event_id)
-                .and_then(|item| item.local_operation_id)
-                .ok_or_else(|| anyhow::anyhow!("Private request has no holder operation"))?;
-            let original = state
-                .read(|store| {
-                    crate::sidecar::pending_sidecar_submissions(store, owner.principal_id.as_str())
+            let is_sidecar = self.state_store.as_ref().is_some_and(|state| {
+                state.read(|store| {
+                    store.verified_sidecar_inputs(sidecar_id.as_str()).is_ok()
+                        || crate::sidecar::pending_sidecar_submissions(
+                            store,
+                            owner.principal_id.as_str(),
+                        )
+                        .into_iter()
+                        .any(|(_, pending)| pending.sidecar_id == *sidecar_id)
+                })
+            });
+            if is_sidecar {
+                let state = self.state_store.as_ref().ok_or_else(|| {
+                    anyhow::anyhow!("Private send requires its original account store")
+                })?;
+                let operation = self
+                    .outbound(OutboundLane::Standard)?
+                    .store()
+                    .unsettled_items()
+                    .await?
+                    .into_iter()
+                    .find(|item| item.event_id() == &event.event_id)
+                    .and_then(|item| item.local_operation_id)
+                    .ok_or_else(|| anyhow::anyhow!("Private request has no holder operation"))?;
+                let original = state
+                    .read(|store| {
+                        crate::sidecar::pending_sidecar_submissions(
+                            store,
+                            owner.principal_id.as_str(),
+                        )
                         .into_iter()
                         .find_map(|(_, pending)| {
                             (pending.local_operation_id == operation
@@ -4106,19 +4111,20 @@ impl EventSubmitter {
                                 .then_some(pending.access)
                                 .flatten()
                         })
-                })
-                .ok_or_else(|| {
-                    anyhow::anyhow!("Private request awaits its original recipient selection")
-                })?;
-            let view = self.http.sidecar_get(sidecar_id).await?;
-            view.validate()?;
-            anyhow::ensure!(
-                view.sidecar.id == *sidecar_id
-                    && event.actor_id.as_account_id() == Some(owner)
-                    && original.matches(&view)
-                    && state.read(|store| crate::sidecar::host_ready(store, &view)),
-                "Private recipients or protection changed. The original request cannot be replayed."
-            );
+                    })
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("Private request awaits its original recipient selection")
+                    })?;
+                let view = self.http.sidecar_get(sidecar_id).await?;
+                view.validate()?;
+                anyhow::ensure!(
+                    view.sidecar.id == *sidecar_id
+                        && event.actor_id.as_account_id() == Some(owner)
+                        && original.matches(&view)
+                        && state.read(|store| crate::sidecar::host_ready(store, &view)),
+                    "Private recipients or protection changed. The original request cannot be replayed."
+                );
+            }
         }
         if let Some(body) = crate::mls::send_gate::ApplicationBody::of_event(event)? {
             let input = self.mls_send_gate_input(&event.scope_ref).ok_or_else(|| {
@@ -4140,10 +4146,7 @@ impl EventSubmitter {
     /// epoch and group-state reference with a covered key-access revision.
     /// A Sidecar uses its own verified history and independent protection floor.
     async fn ensure_application_send_gate(&self, intent: &EventIntent) -> anyhow::Result<()> {
-        if !matches!(
-            intent.scope_ref(),
-            arkret_sdk::ScopeRef::Realm { .. } | arkret_sdk::ScopeRef::Sidecar { .. }
-        ) {
+        if !matches!(intent.scope_ref(), arkret_sdk::ScopeRef::Realm { .. }) {
             return Ok(());
         }
         let Some(body) = crate::mls::send_gate::ApplicationBody::of_event(intent)? else {
@@ -4616,20 +4619,22 @@ impl EventSubmitter {
         state_store: &crate::runtime::input::StateStoreHandle,
     ) -> anyhow::Result<()> {
         let holders = match &scope_ref {
-            arkret_sdk::ScopeRef::Realm { realm_id } => state_store
-                .read(|store| store.complete_joined_member_hint_for_realm(realm_id.as_str()))?,
-            arkret_sdk::ScopeRef::Sidecar { sidecar_id } => state_store.read(|store| {
-                store
-                    .confirmed_call_audience(sidecar_id.as_str())
+            arkret_sdk::ScopeRef::Realm { realm_id } => state_store.read(|store| {
+                if let Some(cut) = store
+                    .confirmed_call_audience(realm_id.as_str())
                     .filter(|cut| &cut.controller_account_id == authority)
-                    .map(|cut| {
+                {
+                    Ok(Some(
                         cut.desired_agents
                             .unwrap_or_default()
                             .into_iter()
                             .map(|agent| arkret_sdk::ActorId::account(agent.agent_account_id))
-                            .collect()
-                    })
-            }),
+                            .collect(),
+                    ))
+                } else {
+                    store.complete_joined_member_hint_for_realm(realm_id.as_str())
+                }
+            })?,
             _ => None,
         }
         .ok_or_else(|| anyhow::anyhow!("complete holder membership is unavailable"))?;
@@ -4694,8 +4699,10 @@ impl EventSubmitter {
             signer.verification_method() == envelope.proof.verification_method.as_str(),
             "call invitation signer changed during encryption"
         );
-        let holder_admission_generation = if let arkret_sdk::ScopeRef::Sidecar { sidecar_id } =
-            &scope_ref
+        let holder_admission_generation = if let arkret_sdk::ScopeRef::Realm {
+            realm_id: sidecar_id,
+        } = &scope_ref
+            && state_store.read(|store| store.confirmed_call_audience(sidecar_id.as_str()).is_some())
         {
             let view = self.http.sidecar_get(sidecar_id).await?;
             view.validate()?;

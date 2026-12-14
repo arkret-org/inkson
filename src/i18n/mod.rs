@@ -6,7 +6,7 @@
 //!   "technical details" affordances and Developer surfaces only.
 //! * Error copy formula: what happened + what it means + what to do next.
 //! * English: short sentences, sentence case. Chinese: concise and conversational, with the fixed
-//!   vocabulary "Realm / 空间 / 设备 / 恢复密钥"; never mix English and Chinese inside one UI name.
+//!   vocabulary for Realm, space, device, and recovery key; never mix English and Chinese inside one UI name.
 
 use std::collections::HashMap;
 

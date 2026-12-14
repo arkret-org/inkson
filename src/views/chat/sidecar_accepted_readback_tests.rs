@@ -134,7 +134,7 @@ async fn inactive_readback_preserves_accepted_identity_without_touching_the_repl
         "did:web:alice.example",
         "ak:did_core:web:test-server.example",
     );
-    let sidecar = arkret_sdk::SidecarId::from_event_id(&arkret_sdk::EventId::from_digest(
+    let sidecar = arkret_sdk::RealmId::from_event_id(&arkret_sdk::EventId::from_digest(
         arkret_sdk::DigestSuite::Sha256,
         [118; 32],
     ));

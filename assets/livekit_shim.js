@@ -34,7 +34,7 @@ async function ensureLivekit() {
 
 // arkretLivekitJoin(connectUrl, token, opts) -> Promise<handle string>
 //
-// Constructs a real `LivekitClient.Room` (wiring an ExternalE2EEKeyProvider so
+// Constructs a real `LivekitClient.Room` (wiring a SenderKeyProvider so
 // the MLS-derived frame key can be injected before/after connect) and calls
 // the genuine `room.connect(connectUrl, token)`. Returns an opaque handle id.
 export async function arkretLivekitJoin(connectUrl, token, opts) {
@@ -86,6 +86,7 @@ export async function arkretLivekitJoin(connectUrl, token, opts) {
     entry.elements.set(track, element);
   });
   room.on(LK.RoomEvent.TrackUnsubscribed, detach);
+  room.on(LK.RoomEvent.ParticipantDisconnected, (remote) => entry.admitted.delete(remote.identity));
   room.on(LK.RoomEvent.TrackPublished, (publication, participant) => {
     if (entry.admitted.has(participant.identity) && publication.isEncrypted) publication.setSubscribed(true);
   });
@@ -164,8 +165,11 @@ export async function arkretLivekitSetE2EEKey(
   const { room, keyProvider } = lookup(handle);
   const owned = new Uint8Array(keyBytes.length);
   owned.set(keyBytes);
-  // ExternalE2EEKeyProvider.setKey(key, participantIdentity, keyIndex).
-  await keyProvider.setSenderKey(participantIdentity, owned, keyIndex >>> 0);
+  try {
+    await keyProvider.setSenderKey(participantIdentity, owned, keyIndex >>> 0);
+  } finally {
+    owned.fill(0);
+  }
   // Turn on frame encryption/decryption for this room.
   if (room.localParticipant.identity === participantIdentity) await room.setE2EEEnabled(true);
 }
@@ -204,11 +208,12 @@ export function arkretLivekitAdmit(handle, identity) {
   }
 }
 
-export function arkretLivekitReconcile(handle, identities, cb) {
+export function arkretLivekitReconcile(handle, identities, cb, refresh) {
   const entry = lookup(handle);
   const expected = new Set(identities);
+  const changed = new Set(refresh);
   for (const identity of entry.admitted) {
-    if (expected.has(identity)) continue;
+    if (expected.has(identity) && !changed.has(identity)) continue;
     entry.admitted.delete(identity);
     for (const pub of entry.room.remoteParticipants.get(identity)?.trackPublications.values() ?? []) pub.setSubscribed(false);
   }

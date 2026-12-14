@@ -15,37 +15,22 @@
 
 use crate::models::EffectiveGrantSnapshot;
 use crate::operation::trim_realm_id;
-use crate::wire_helpers::path_component;
+use crate::wire_helpers::bind_operation_path;
 
 mod shared;
 
-fn effective_grants_path(
+pub(super) fn realm_projection_path(
+    operation: arkret_sdk::ServiceOperationId,
     realm_id: &arkret_sdk::RealmId,
-    subject: &arkret_sdk::ActorId,
-) -> anyhow::Result<String> {
-    let subject_actor_id = subject.canonical_key()?;
-    let query = url::form_urlencoded::Serializer::new(String::new())
-        .append_pair("realm_id", realm_id.as_str())
-        .append_pair("subject_actor_id", &subject_actor_id)
-        .finish();
-    Ok(format!("/_arkret/self/authz/effective-grants?{query}"))
-}
-
-fn realm_projection_path(
-    realm_id: &arkret_sdk::RealmId,
-    collection: &'static str,
     cursor: Option<&str>,
-) -> String {
+) -> anyhow::Result<String> {
+    let base = bind_operation_path(operation, "realm_id", realm_id.as_str())?;
     let mut query = url::form_urlencoded::Serializer::new(String::new());
     query.append_pair("limit", "500");
     if let Some(cursor) = cursor {
         query.append_pair("cursor", cursor);
     }
-    format!(
-        "/_arkret/self/realms/{}/{collection}?{}",
-        path_component(realm_id.as_str()),
-        query.finish()
-    )
+    Ok(format!("{base}?{}", query.finish()))
 }
 
 /// Read every registered Space projection page; a partial page is never a
@@ -80,13 +65,12 @@ async fn list_realm_spaces_pages(
     let mut seen = std::collections::BTreeSet::new();
     loop {
         bound.check_session()?;
-        let page: arkret_sdk::SpacePage = http
-            .get(&realm_projection_path(
-                realm_id,
-                "spaces",
-                cursor.as_deref(),
-            ))
-            .await?;
+        let path = realm_projection_path(
+            arkret_sdk::ServiceOperationId::SelfSpaceReadListV1,
+            realm_id,
+            cursor.as_deref(),
+        )?;
+        let page: arkret_sdk::SpacePage = http.get(&path).await?;
         bound.check_session()?;
         page.validate()?;
         anyhow::ensure!(
@@ -139,13 +123,12 @@ async fn list_realm_strands_pages(
     let mut seen = std::collections::BTreeSet::new();
     loop {
         bound.check_session()?;
-        let page: arkret_sdk::StrandPage = http
-            .get(&realm_projection_path(
-                realm_id,
-                "strands",
-                cursor.as_deref(),
-            ))
-            .await?;
+        let path = realm_projection_path(
+            arkret_sdk::ServiceOperationId::SelfStrandReadListV1,
+            realm_id,
+            cursor.as_deref(),
+        )?;
+        let page: arkret_sdk::StrandPage = http.get(&path).await?;
         bound.check_session()?;
         page.validate()?;
         anyhow::ensure!(
@@ -176,7 +159,7 @@ pub async fn effective_grants(
     // Deliberately no `evaluation_at` parameter: historical evaluation is not an
     // authoring basis. Settings relinquish and manual admin revoke consume
     // only the exact row revision from this current read.
-    http.get(&effective_grants_path(realm_id, subject)?)
+    http.effective_grants(realm_id, subject)
         .await
         .map_err(anyhow::Error::from)
 }
@@ -203,30 +186,7 @@ pub async fn list_realm_organizations(
 
 #[cfg(test)]
 mod tests {
-    use super::{effective_grants_path, realm_projection_path};
-
-    #[test]
-    fn effective_grants_uses_the_canonical_actor_query() {
-        let realm_id = arkret_sdk::RealmId::new(
-            "ak:realm:ASZ8VNF9qzH4Hcjd-1qOOKONYlZmfQOIRvMYdkQ0XXBH".to_owned(),
-        )
-        .unwrap();
-        let subject = arkret_sdk::ActorId::service(
-            arkret_sdk::DidCoreId::new("ak:did_core:web:service.example".to_owned()).unwrap(),
-        );
-
-        let path = effective_grants_path(&realm_id, &subject).unwrap();
-        let url = url::Url::parse(&format!("https://station.example{path}")).unwrap();
-        let query = url
-            .query_pairs()
-            .collect::<std::collections::BTreeMap<_, _>>();
-
-        assert_eq!(query.get("realm_id").unwrap(), realm_id.as_str());
-        assert_eq!(query.get("subject_actor_id").unwrap(), &subject.to_string());
-        assert_eq!(query.len(), 2);
-        assert!(!path.contains("subject="));
-        assert!(!path.contains("subject_station_id="));
-    }
+    use super::realm_projection_path;
 
     #[test]
     fn projection_page_path_encodes_opaque_continuation() {
@@ -234,9 +194,20 @@ mod tests {
             "ak:realm:ASZ8VNF9qzH4Hcjd-1qOOKONYlZmfQOIRvMYdkQ0XXBH".to_owned(),
         )
         .unwrap();
-        let path = realm_projection_path(&realm_id, "strands", Some("ak:cursor:opaque+value"));
+        let path = realm_projection_path(
+            arkret_sdk::ServiceOperationId::SelfStrandReadListV1,
+            &realm_id,
+            Some("ak:cursor:opaque+value"),
+        )
+        .unwrap();
         let url = url::Url::parse(&format!("https://station.example{path}")).unwrap();
-        assert!(url.path().ends_with("/strands"));
+        assert_eq!(
+            url.path(),
+            format!(
+                "/_arkret/self/realms/{}/strands",
+                crate::wire_helpers::path_component(realm_id.as_str())
+            )
+        );
         let query = url
             .query_pairs()
             .collect::<std::collections::BTreeMap<_, _>>();

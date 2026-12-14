@@ -76,7 +76,10 @@ fn signed_link() -> LocallyAuthenticatedIdentityLink {
 fn install_private_cut(store: &mut LocalStateStore) -> String {
     let (cut, rows) = crate::realm_events_engine::private_cut(1);
     let stream = &cut.visible_stream_heads[0].stream_ref;
-    let arkret_sdk::StreamRef::Sidecar { sidecar_id } = stream else {
+    let arkret_sdk::StreamRef::Realm {
+        realm_id: sidecar_id,
+    } = stream
+    else {
         unreachable!()
     };
     let id = sidecar_id.to_string();

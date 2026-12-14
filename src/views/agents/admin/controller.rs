@@ -587,11 +587,7 @@ impl AgentAdminController {
                     };
                     let recovery =
                         match with_authed_sdk_client(&base, api_token.clone(), |http| async move {
-                            http.get::<arkret_sdk::RecoveryPolicyStatusView>(
-                                "/_arkret/self/recovery-policy",
-                            )
-                            .await
-                            .map_err(anyhow::Error::from)
+                            crate::transport::key_backup::fetch_recovery_policy(&http).await
                         })
                         .await
                         {

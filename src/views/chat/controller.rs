@@ -1438,7 +1438,10 @@ impl ChatController {
             };
             return;
         };
-        if matches!(original_scope, arkret_sdk::ScopeRef::Sidecar { .. }) {
+        if matches!(
+            &original_scope,
+            arkret_sdk::ScopeRef::Realm { realm_id } if realm_id.as_str() != context.selected_realm_id
+        ) {
             {
                 let next_value = "Retry this request from its private Sidecar composer.".to_owned();
                 self.status_msg.revise(|value| *value = next_value);

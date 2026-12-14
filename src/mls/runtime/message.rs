@@ -442,10 +442,7 @@ fn decrypt_application_payload_for_scope_internal(
 ) -> Option<Vec<u8>> {
     if state_store.realm_projection_has_retired_minimal_metadata_marker(realm_id)
         || effective_scope.effective_scope_key().ok()? != realm_id
-        || !matches!(
-            effective_scope,
-            arkret_sdk::ScopeRef::Realm { .. } | arkret_sdk::ScopeRef::Sidecar { .. }
-        )
+        || !matches!(effective_scope, arkret_sdk::ScopeRef::Realm { .. })
     {
         return None;
     }
@@ -826,7 +823,7 @@ pub(crate) fn encrypt_values_with_device_snapshot_for_effective_scope(
     plaintext_values: &[Vec<u8>],
     event_kind: &str,
     group_state_ref: arkret_sdk::EventId,
-    sidecar_id: Option<&arkret_sdk::SidecarId>,
+    sidecar_id: Option<&arkret_sdk::RealmId>,
     materials: &[arkret_models_crypto::EventContentMaterial],
 ) -> Result<(Vec<arkret_sdk::DidCoreId>, Vec<serde_json::Value>), MlsRuntimeError> {
     super::reject_retired_minimal_metadata_realm(state_store, realm_id)?;
@@ -980,7 +977,7 @@ pub(crate) fn encrypt_message_with_device_snapshot(
     metadata_content_type: Option<&str>,
     metadata_plaintext: Option<&[u8]>,
     expected_sender_domain: Option<&str>,
-    sidecar_id: Option<&arkret_sdk::SidecarId>,
+    sidecar_id: Option<&arkret_sdk::RealmId>,
     content_material: arkret_models_crypto::EventContentMaterial,
     metadata_material: Option<arkret_models_crypto::EventContentMaterial>,
 ) -> Result<DeviceSnapshotEncryption, MlsRuntimeError> {
@@ -1221,11 +1218,11 @@ fn realm_membership_matches_sending_group(
 
 fn runtime_effective_scope(
     realm_id: &str,
-    sidecar_id: Option<&arkret_sdk::SidecarId>,
+    sidecar_id: Option<&arkret_sdk::RealmId>,
 ) -> Result<arkret_sdk::ScopeRef, MlsRuntimeError> {
     if let Some(sidecar_id) = sidecar_id {
-        return Ok(arkret_sdk::ScopeRef::Sidecar {
-            sidecar_id: sidecar_id.clone(),
+        return Ok(arkret_sdk::ScopeRef::Realm {
+            realm_id: sidecar_id.clone(),
         });
     }
     let realm_id = arkret_sdk::RealmId::new(realm_id.to_owned())

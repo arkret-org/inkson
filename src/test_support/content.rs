@@ -17,11 +17,11 @@ pub(crate) fn public_refs(info: &[u8], tree: &[u8]) -> (arkret_sdk::BlobRef, ark
     (reference(info), reference(tree))
 }
 
-pub(crate) fn scope(realm: &str, sidecar: Option<&arkret_sdk::SidecarId>) -> arkret_sdk::ScopeRef {
+pub(crate) fn scope(realm: &str, sidecar: Option<&arkret_sdk::RealmId>) -> arkret_sdk::ScopeRef {
     let realm_id = arkret_sdk::RealmId::new(realm).unwrap();
     match sidecar {
-        Some(id) => arkret_sdk::ScopeRef::Sidecar {
-            sidecar_id: id.clone(),
+        Some(id) => arkret_sdk::ScopeRef::Realm {
+            realm_id: id.clone(),
         },
         _ => arkret_sdk::ScopeRef::Realm { realm_id },
     }
@@ -42,10 +42,7 @@ pub(crate) fn material(
         group_state_ref: reference.clone(),
         cipher_suite: group.group_ciphersuite_canonical_id().unwrap().to_owned(),
         encryption_backup_strategy: arkret_sdk::EncryptionBackupStrategy::EpochContentRoots,
-        backup_strategy_ref: match group.scope() {
-            arkret_sdk::ScopeRef::Sidecar { sidecar_id } => sidecar_id.event_id(),
-            other => other.require_realm_id().unwrap().event_id(),
-        },
+        backup_strategy_ref: group.scope().require_realm_id().unwrap().event_id(),
     };
     let root = group.export_content_root(&root_context).unwrap();
     let root_ref = arkret_crypto::content_history::content_root_ref(&root, &root_context).unwrap();

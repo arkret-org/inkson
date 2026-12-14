@@ -659,7 +659,7 @@ async fn mixed_strand_header_uses_shared_call_route_and_private_surface_has_no_c
 
         source_realm_id: shared.selected_realm_id.clone(),
         source_strand_id: shared.initial_strand_id.clone(),
-        sidecar_id: arkret_sdk::SidecarId::from_event_id(&event_id(38)),
+        sidecar_id: arkret_sdk::RealmId::from_event_id(&event_id(38)),
         access_readiness: arkret_sdk::SidecarAccessReadiness::KeyMaterialPending,
 
         mls_context: Some(arkret_sdk::SidecarMlsContext {
@@ -668,8 +668,8 @@ async fn mixed_strand_header_uses_shared_call_route_and_private_surface_has_no_c
                 "1".repeat(64)
             ))
             .unwrap(),
-            mls_group_id: arkret_sdk::ScopeRef::Sidecar {
-                sidecar_id: arkret_sdk::SidecarId::from_event_id(&event_id(38)),
+            mls_group_id: arkret_sdk::ScopeRef::Realm {
+                realm_id: arkret_sdk::RealmId::from_event_id(&event_id(38)),
             }
             .canonical_mls_group_id()
             .unwrap(),

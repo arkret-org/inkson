@@ -113,11 +113,14 @@ pub(crate) async fn read_durable_mls_current(
         .authority
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("no active account current index"))?;
-    if let arkret_sdk::ScopeRef::Sidecar { sidecar_id } = scope.authority_scope() {
-        let read = input
-            .store
-            .read(|store| store.capture_committed_account_read())?;
-        let snapshot = read.sidecar_current(sidecar_id.as_str()).await?;
+    let read = input
+        .store
+        .read(|store| store.capture_committed_account_read())?;
+    if let arkret_sdk::ScopeRef::Realm {
+        realm_id: sidecar_id,
+    } = scope.authority_scope()
+        && let Ok(snapshot) = read.sidecar_current(sidecar_id.as_str()).await
+    {
         anyhow::ensure!(
             input.store.read(|store| read.matches(store)
                 && store.active_authority().as_ref() == Some(authority)
@@ -136,7 +139,7 @@ pub(crate) async fn read_durable_mls_current(
         let current =
             crate::current_projection::current_mls_group(&snapshot.current_state_entries, scope);
         if current.is_none() {
-            anyhow::ensure!(matches!(scope,arkret_sdk::ScopeRef::Sidecar{..})
+            anyhow::ensure!(matches!(scope,arkret_sdk::ScopeRef::Realm{..})
                 && definition.encryption_mode==arkret_sdk::SidecarEncryptionMode::PlaintextAllowed
                 && !snapshot.current_state_entries.iter().any(|row|matches!(row,arkret_sdk::CurrentState::Value{selector:arkret_sdk::CurrentSelector::MlsGroup{scope_ref},..} if scope_ref==scope)),
                 "Private MLS group is unavailable");

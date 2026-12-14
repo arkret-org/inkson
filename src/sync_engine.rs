@@ -723,11 +723,13 @@ impl NativeAccountHost {
         let device = &self.projector.ctx.account.device_id;
         let actor = arkret_sdk::ActorId::account(account.clone()).to_string();
         let plan = self.state_store_handle().read(|store| {
-            let messages = crate::views::chat::model::chat_messages_from_local_state_with_sidecar(
-                &store.load(),
-                Some(store),
-                Some((account, &actor, device)),
-            );
+            let messages =
+                crate::views::chat::model::chat_messages_from_local_state_for_realm_with_sidecar(
+                    &store.load(),
+                    realm,
+                    Some(store),
+                    Some((account, &actor, device)),
+                );
             crate::views::chat::model::automatic_read_receipt_plan(
                 store,
                 &messages,
@@ -1319,7 +1321,7 @@ impl InksonAccountProjector {
                     store.invalidate_sidecar_current(None);
                 }
                 for admission in frame.sidecar_admissions.iter().flatten() {
-                    store.invalidate_sidecar_current(Some(admission.sidecar_id.as_str()));
+                    store.invalidate_sidecar_current(Some(admission.realm_id.as_str()));
                 }
                 for (realm, role) in verified.genesis_roles() {
                     store.save_realm_collaboration_role(realm.clone(), *role);
@@ -1738,7 +1740,11 @@ impl AccountBatchProjector for InksonAccountProjector {
             .iter()
             .any(|frame| frame.kind == AccountSubscribeFrameKind::ResyncRequired);
         let durable = async {
-            if batch.frames.is_empty() || reset {
+            if reset {
+                // `ResyncRequired` resets the account cursor inside `project`; never
+                // write the pre-batch checkpoint back over the cleared cursor state.
+                self.project(batch).await?;
+            } else if batch.frames.is_empty() {
                 self.project(batch).await?;
                 garth::CursorStore::save_account_checkpoint(cursors, scope, checkpoint).await?;
             } else {
@@ -2217,12 +2223,14 @@ fn selected_account_filter(ctx: &SyncEngineContext) -> AccountFilter {
             })
             .ok()
             .flatten()?;
-        let sidecar_id = arkret_sdk::SidecarId::new(private).ok()?;
+        let sidecar_id = arkret_sdk::RealmId::new(private).ok()?;
         Some(vec![
             arkret_sdk::StreamRef::Realm {
                 realm_id: realm_id.clone(),
             },
-            arkret_sdk::StreamRef::Sidecar { sidecar_id },
+            arkret_sdk::StreamRef::Realm {
+                realm_id: sidecar_id,
+            },
         ])
     });
     AccountFilter {

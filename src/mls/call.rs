@@ -316,10 +316,9 @@ async fn admit_next(
     let (target_device, target_agent) = match &leg.endpoint {
         EndpointId::Device { device_id } => (Some(device_id.as_str()), None),
         EndpointId::AgentRuntime { .. } => {
-            let runtime = if matches!(
-                scope.authority_scope(),
-                arkret_sdk::ScopeRef::Sidecar { .. }
-            ) {
+            let runtime = if let arkret_sdk::ScopeRef::Realm { realm_id } = scope.authority_scope()
+                && state.read(|store| store.confirmed_call_audience(realm_id.as_str()).is_some())
+            {
                 super::admission_reconcile::current_owned_agent_endpoint(
                     &http, &leg.actor, authority,
                 )

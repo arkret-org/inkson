@@ -53,7 +53,9 @@ async fn personal_sidecar_preview_has_no_full_current_or_pcr_reads() {
         crate::transport::own_station_results::test_http::client(&account, vec![]);
     server.join().unwrap();
     let (_, sidecar_id, _) = readback_ids();
-    let target = StreamRef::Sidecar { sidecar_id };
+    let target = StreamRef::Realm {
+        realm_id: sidecar_id,
+    };
     let frame = serde_json::from_value(json!({
         "kind": "delta", "cursor": "ak:cursor:Yg",
         "sidecar_windows":[{"window":{
@@ -96,12 +98,12 @@ fn bound_readback_session_guard_is_safe_inside_the_store_write_callback() {
 
 fn readback_ids() -> (
     arkret_sdk::RealmId,
-    arkret_sdk::SidecarId,
+    arkret_sdk::RealmId,
     arkret_sdk::EventId,
 ) {
     (
         arkret_sdk::RealmId::new("ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19").unwrap(),
-        arkret_sdk::SidecarId::from_event_id(&arkret_sdk::EventId::from_digest(
+        arkret_sdk::RealmId::from_event_id(&arkret_sdk::EventId::from_digest(
             arkret_sdk::DigestSuite::Sha256,
             [118; 32],
         )),

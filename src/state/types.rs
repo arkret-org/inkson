@@ -22,9 +22,6 @@ use crate::notification_rules::{DndSettings, WatchLevel};
 pub fn commit_stream_key(stream_ref: &arkret_wire::StreamRef) -> Option<String> {
     match stream_ref {
         arkret_wire::StreamRef::Realm { realm_id } => Some(format!("realm/{}", realm_id.as_str())),
-        arkret_wire::StreamRef::Sidecar { sidecar_id } => {
-            Some(format!("sidecar/{}", sidecar_id.as_str()))
-        }
         // A future canonical stream kind needs an explicit durable-key design.
         // Do not collapse it into an invented compatibility bucket.
         _ => None,
@@ -730,15 +727,12 @@ pub struct MlsGroupStateRefRecord {
 /// One effective scope paused by `encryption-and-audit.md` §2.4.1
 /// `epoch_update_required`.
 ///
-/// Old child-scope cache entries carry a legacy tag and are excluded from Realm repair.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MlsCoverageStale {
     pub realm_id: String,
-    #[serde(default, alias = "circle_id", skip_serializing_if = "Option::is_none")]
-    pub(crate) legacy_child: Option<String>,
     /// The receiver's own `mls_governance_binding_stale` message, so the repair
-    /// pass and the UI name the governance Seals the epoch has not attested
-    /// rather than a generic "send failed".
+    /// pass and the UI name the governance transitions the epoch has not
+    /// attested rather than a generic "send failed".
     pub reason: String,
 }
 

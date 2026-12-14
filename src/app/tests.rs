@@ -1048,7 +1048,7 @@ fn explicit_authentication_owns_the_route_regardless_of_cached_session() {
 #[test]
 fn setup_section_route_labels_match_realm_and_space_forms() {
     // `route_label_key` returns i18n keys; the dictionaries carry the display
-    // text (`route.setup_realms` = "New Realm" / "新建 Realm").
+    // text (e.g. `route.setup_realms` = "New Realm" or its localized label).
     assert_eq!(route_label_key(&Route::Setup), "route.setup_realms");
     assert_eq!(
         route_label_key(&Route::SetupSection {

@@ -377,6 +377,7 @@ pub fn verified_binding_anchors(
 
 #[derive(Clone, Debug)]
 pub struct MediaGovernanceEvidence {
+    pub is_sidecar: bool,
     pub governance_binding: MlsGovernanceBindingPayload,
     pub media_service_payload: Value,
     pub policy_bundle_payload: Option<Value>,
@@ -407,7 +408,7 @@ impl MediaGovernanceEvidence {
         }
 
         if request.media_service_decryption_requested {
-            if matches!(request.typed_ids()?.scope, ScopeRef::Sidecar { .. }) {
+            if self.is_sidecar || !matches!(request.typed_ids()?.scope, ScopeRef::Realm { .. }) {
                 return Err(RtcClientError::MediaPlaintextServiceNotAuthorised);
             }
             self.verify_plaintext_media_authorization(service_id)?;
@@ -425,8 +426,10 @@ impl MediaGovernanceEvidence {
             .ok_or(RtcClientError::MediaPlaintextServiceNotAuthorised)?;
         let service_id = DidCoreId::new(service_id.to_owned())
             .map_err(|_| RtcClientError::MediaPlaintextServiceNotAuthorised)?;
+        let now = chrono::Utc::now();
         let authorized = plaintext_payload.services.iter().any(|service| {
             service.service_id == service_id
+                && service.expires_at.is_none_or(|exp| exp > now)
                 && service
                     .data_classes
                     .iter()
@@ -1156,17 +1159,27 @@ pub(crate) fn current_media_governance_evidence(
         .current_governance_binding(&checkpoint, &current)
         .ok()?;
     let descriptor = view.media_service().ok().flatten()?;
-    let policy_bundle_payload =
-        crate::current_projection::current_realm_policy_bundle_value(&view.entries);
-    let plaintext_visible_services_payload = view.entries.iter().find_map(|row| {
-        let arkret_wire::CurrentState::Value {
-            selector, value, ..
-        } = row;
-        (*selector == arkret_wire::CurrentSelector::RealmPlaintextVisibleServices)
-            .then(|| serde_json::from_value(value.clone()).ok())
-            .flatten()
+    let is_sidecar = view.entries.iter().any(|row| {
+        let arkret_wire::CurrentState::Value { selector, .. } = row;
+        matches!(selector, arkret_wire::CurrentSelector::Sidecar { .. })
     });
+    let policy_bundle_payload = (!is_sidecar)
+        .then(|| crate::current_projection::current_realm_policy_bundle_value(&view.entries))
+        .flatten();
+    let plaintext_visible_services_payload = (!is_sidecar)
+        .then(|| {
+            view.entries.iter().find_map(|row| {
+                let arkret_wire::CurrentState::Value {
+                    selector, value, ..
+                } = row;
+                (*selector == arkret_wire::CurrentSelector::RealmPlaintextVisibleServices)
+                    .then(|| serde_json::from_value(value.clone()).ok())
+                    .flatten()
+            })
+        })
+        .flatten();
     Some(MediaGovernanceEvidence {
+        is_sidecar,
         governance_binding,
         media_service_payload: serde_json::to_value(descriptor).ok()?,
         policy_bundle_payload,
@@ -1384,17 +1397,42 @@ mod tests {
     #[test]
     fn sidecar_leg_uses_the_native_parent_for_ice_and_the_separate_call_group() {
         let mut request = governed_join_request(None);
-        let sidecar_id = arkret_sdk::SidecarId::from_event_id(&arkret_sdk::EventId::from_digest(
+        let sidecar_id = arkret_sdk::RealmId::from_event_id(&arkret_sdk::EventId::from_digest(
             arkret_sdk::DigestSuite::Sha256,
             [43; 32],
         ));
         request.realm_id = sidecar_id.to_string();
         let ids = request.typed_ids().unwrap();
-        let parent = ScopeRef::Sidecar { sidecar_id };
+        let parent = ScopeRef::Realm {
+            realm_id: sidecar_id,
+        };
         assert_eq!(ids.scope, parent);
         assert_eq!(
             call_scope(&request.realm_id, &request.call_id),
             Some(ScopeRef::call(parent, ids.call_id).unwrap())
+        );
+    }
+
+    #[test]
+    fn expired_plaintext_service_entry_is_rejected() {
+        let mut evidence = media_governance_evidence(true, true);
+        let payload = evidence.plaintext_visible_services_payload.as_mut().unwrap();
+        payload.services[0].expires_at = Some(chrono::Utc::now() - chrono::Duration::seconds(5));
+        let request = governed_join_request(Some(evidence));
+        assert_eq!(
+            authorize_media_join(&request).unwrap_err(),
+            RtcClientError::MediaPlaintextServiceNotAuthorised
+        );
+    }
+
+    #[test]
+    fn sidecar_cannot_authorize_plaintext_media_decryption() {
+        let mut evidence = media_governance_evidence(true, true);
+        evidence.is_sidecar = true;
+        let request = governed_join_request(Some(evidence));
+        assert_eq!(
+            authorize_media_join(&request).unwrap_err(),
+            RtcClientError::MediaPlaintextServiceNotAuthorised
         );
     }
 
@@ -1475,6 +1513,7 @@ mod tests {
         )
         .unwrap();
         MediaGovernanceEvidence {
+            is_sidecar: false,
             governance_binding,
             media_service_payload,
             policy_bundle_payload,

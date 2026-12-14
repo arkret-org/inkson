@@ -295,7 +295,10 @@ pub(crate) fn rebuild_with_closes(
     let mut closes = Vec::new();
     for row in &snapshot.current_state_entries {
         let CurrentState::Value {
-            selector: CurrentSelector::Sidecar { sidecar_id },
+            selector:
+                CurrentSelector::Sidecar {
+                    realm_id: sidecar_id,
+                },
             value,
             ..
         } = row
@@ -316,8 +319,8 @@ pub(crate) fn rebuild_with_closes(
         let history = histories.get(sidecar_id.as_str()).ok_or_else(|| {
             anyhow::anyhow!("controller Sidecar has no complete verified history")
         })?;
-        let scope = ScopeRef::Sidecar {
-            sidecar_id: sidecar_id.clone(),
+        let scope = ScopeRef::Realm {
+            realm_id: sidecar_id.clone(),
         };
         let mut exchanges = BTreeMap::<String, Exchange>::new();
         let mut accepted_contexts = BTreeSet::new();
@@ -362,8 +365,7 @@ pub(crate) fn rebuild_with_closes(
                         && audience.participant_authority.controller_account_id == *controller
                         && audience.participant_authority.source_realm_id
                             == sidecar.source_realm_id
-                        && audience.participant_authority.realm_id
-                            == arkret_sdk::RealmId::from_event_id(&sidecar_id.event_id()),
+                        && audience.participant_authority.realm_id == *sidecar_id,
                     "Private audience differs from its original"
                 );
                 if let Some((_, ref old)) = audience_cut
@@ -503,7 +505,7 @@ pub(crate) fn rebuild_with_closes(
                         let projection = SidecarExchangeProjection {
                             schema: arkret_sdk::SchemaId::SIDECAR_EXCHANGE_PROJECTION_V1.to_owned(),
                             controller_account_id: controller.clone(),
-                            realm_id: arkret_sdk::RealmId::from_event_id(&sidecar_id.event_id()),
+                            realm_id: sidecar_id.clone(),
                             strand_id: serde_json::from_value(
                                 event
                                     .payload
@@ -840,8 +842,8 @@ mod tests {
             event_id: id(byte),
             kind: EventKind::MessageCreate,
 
-            scope_ref: ScopeRef::Sidecar {
-                sidecar_id: arkret_sdk::SidecarId::from_event_id(&id(9)),
+            scope_ref: ScopeRef::Realm {
+                realm_id: arkret_sdk::RealmId::from_event_id(&id(9)),
             },
             actor_id: actor,
             executed_by: None,
@@ -864,13 +866,14 @@ mod tests {
         let mut exchange = Exchange {
             projection:serde_json::from_value(serde_json::json!({
                 "schema":"ak.schema.sidecar_exchange_projection.v1","controller_account_id":controller,
-                "sidecar_id":arkret_sdk::SidecarId::from_event_id(&id(9)),"exchange_id":"fold-exchange-0000000001",
+                "realm_id":arkret_sdk::RealmId::from_event_id(&id(9)),"exchange_id":"fold-exchange-0000000001",
                 "source_track_ref":{"realm_id":arkret_sdk::RealmId::from_event_id(&id(8)),"strand_id":arkret_sdk::StrandId::from_event_id(&id(10)),"track_name":"discussion"},
                 "source_hlc":"0198ff000000-0001-0a0b0c0d","client_order_key":"order-1",
                 "addressed_agent_ids":["ak:did_core:web:agent.example"],"coordinator_agent_id":"ak:did_core:web:agent.example",
                 "coordinator_assignment_event_id":id(1),"participating_agent_ids":[],"private_request_event_id":id(1),
                 "user_facing_response_event_ids":[],"status":"delivered",
-                "folded_checkpoint":{"event_ids":[id(1)],"event_set_digest":format!("sha256:{}","0".repeat(64)),"max_hlc":"0198ff000000-0001-0a0b0c0d"}
+                "folded_checkpoint":{"event_ids":[id(1)],"event_set_digest":format!("sha256:{}","0".repeat(64)),"max_hlc":"0198ff000000-0001-0a0b0c0d"},
+                "strand_id":arkret_sdk::StrandId::from_event_id(&id(10))
             })).unwrap(), parents:BTreeMap::new(), completion_requested:false,
         };
         exchange

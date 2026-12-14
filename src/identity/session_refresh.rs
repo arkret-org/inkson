@@ -1491,7 +1491,9 @@ mod tests {
         };
         let outcome_bytes = arkret_sdk::canonical::canonical_json_bytes(&outcome).unwrap();
         let refresh_url = base
-            .join("/_arkret/gate/account/session-grants/refresh")
+            .join(crate::wire_helpers::operation_http_path(
+                arkret_sdk::ServiceOperationId::GateAccountCommandRefreshSessionGrantV1,
+            ))
             .unwrap();
         let captured_secret = grant.session_grant.clone();
         let expected_jkt = handle.jkt().to_owned();

@@ -492,7 +492,7 @@ async fn drain_hints<F: Fn() -> bool>(
         if !is_active() {
             return Ok(());
         }
-        if matches!(stream, StreamRef::Sidecar { .. }) {
+        if stream.realm_id() != Some(realm) {
             continue;
         }
         let admitted = drain_from_snapshot(
@@ -1037,12 +1037,12 @@ pub(super) async fn refresh_sidecars<F: Fn() -> bool>(
 pub(super) async fn read_sidecar<F: Fn() -> bool>(
     client: &OwnStationStateClient,
     http: &arkret_sdk::http_client::Client,
-    sidecar: &arkret_sdk::SidecarId,
+    sidecar: &arkret_sdk::RealmId,
     state: &crate::runtime::input::StateStoreHandle,
     is_active: &F,
 ) -> garth::Result<bool> {
-    let stream = StreamRef::Sidecar {
-        sidecar_id: sidecar.clone(),
+    let stream = StreamRef::Realm {
+        realm_id: sidecar.clone(),
     };
     let snapshot = client.snapshot_head(&stream).await?;
     let account = snapshot.session().account_id().clone();
@@ -1056,7 +1056,7 @@ pub(super) async fn read_sidecar<F: Fn() -> bool>(
                 .is_some()
         });
     let keep = retained.is_some();
-    let mut replica = retained.unwrap_or_else(|| OwnStationReplica::for_stream(stream.clone()));
+    let mut replica = retained.unwrap_or_else(|| OwnStationReplica::for_sidecar(sidecar.clone()));
     replica.install_bound_snapshot(&snapshot)?;
     let current = snapshot.value()?;
     if !is_active() {
@@ -2315,7 +2315,13 @@ pub(super) mod tests {
             Some(expected.clone()),
         );
         let bound = client.snapshot_head(&expected.stream_ref).await.unwrap();
-        let mut replica = OwnStationReplica::for_stream(expected.stream_ref.clone());
+        let StreamRef::Realm {
+            realm_id: sidecar_id,
+        } = &expected.stream_ref
+        else {
+            unreachable!("sidecar refresh expects a Realm stream")
+        };
+        let mut replica = OwnStationReplica::for_sidecar(sidecar_id.clone());
         replica.install_bound_snapshot(&bound).unwrap();
         replica
             .restore_checkpoint_head(&client, &expected)

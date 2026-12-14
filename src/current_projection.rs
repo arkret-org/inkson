@@ -482,26 +482,40 @@ impl CallCurrentView {
             "Mixed parent in Call cut"
         );
         let view = Self { scope, entries };
-        if matches!(view.scope, arkret_sdk::ScopeRef::Sidecar { .. }) {
+        if view.has_sidecar_entry() {
             view.sidecar()?;
         }
         Ok(view)
     }
+
+    fn has_sidecar_entry(&self) -> bool {
+        let arkret_sdk::ScopeRef::Realm { realm_id } = &self.scope else {
+            return false;
+        };
+        entry_for(
+            &self.entries,
+            &CurrentSelector::Sidecar {
+                realm_id: realm_id.clone(),
+            },
+        )
+        .is_some()
+    }
+
     pub(crate) fn sidecar(&self) -> anyhow::Result<arkret_sdk::Sidecar> {
-        let arkret_sdk::ScopeRef::Sidecar { sidecar_id } = &self.scope else {
+        let arkret_sdk::ScopeRef::Realm { realm_id } = &self.scope else {
             anyhow::bail!("not a private cut")
         };
         let CurrentState::Value { value, .. } = entry_for(
             &self.entries,
             &CurrentSelector::Sidecar {
-                sidecar_id: sidecar_id.clone(),
+                realm_id: realm_id.clone(),
             },
         )
         .ok_or_else(|| anyhow::anyhow!("Sidecar current unavailable"))?;
         let sidecar: arkret_sdk::Sidecar = serde_json::from_value(value.clone())?;
         sidecar.validate_shape()?;
         anyhow::ensure!(
-            sidecar.id == *sidecar_id
+            sidecar.id == *realm_id
                 && sidecar.state == arkret_models_collaboration::sidecar::SidecarState::Active,
             "Sidecar unavailable"
         );
@@ -517,15 +531,7 @@ impl CallCurrentView {
             return Ok(None);
         }
         match scope {
-            arkret_sdk::ScopeRef::Realm { realm_id } => RealmCurrentView {
-                realm_id: realm_id.to_string(),
-                entries: self.entries.clone(),
-                complete_cut: true,
-                realm_stream_position: None,
-                since_join_floor: None,
-            }
-            .complete_joined_members(),
-            arkret_sdk::ScopeRef::Sidecar { .. } => {
+            arkret_sdk::ScopeRef::Realm { .. } if self.has_sidecar_entry() => {
                 let owner = self.sidecar()?.controller_account_id;
                 let mut actors =
                     std::collections::BTreeSet::from([arkret_sdk::ActorId::account(owner)]);
@@ -535,6 +541,14 @@ impl CallCurrentView {
                 actors.extend(roster.into_iter().map(|p| p.actor_id));
                 Ok(Some(actors))
             }
+            arkret_sdk::ScopeRef::Realm { realm_id } => RealmCurrentView {
+                realm_id: realm_id.to_string(),
+                entries: self.entries.clone(),
+                complete_cut: true,
+                realm_stream_position: None,
+                since_join_floor: None,
+            }
+            .complete_joined_members(),
             _ => Ok(None),
         }
     }
@@ -700,25 +714,19 @@ impl crate::state::LocalStateStore {
             return None;
         }
         let scope = crate::transport::media::call_scope::parent_scope(id).ok()?;
-        match &scope {
-            arkret_sdk::ScopeRef::Realm { .. } => {
-                if self.realm_detail_invalidated(id) {
-                    return None;
-                }
-                self.current_product_view()
-                    .filter(|view| view.realm_id == id)?
-                    .into_call_view()
-            }
-            arkret_sdk::ScopeRef::Sidecar { .. } => {
-                let (snapshot, _) = self.verified_sidecar_inputs(id).ok()?;
-                let view = CallCurrentView::new(scope, snapshot.current_state_entries).ok()?;
-                let sidecar = view.sidecar().ok()?;
-                return (self.active_authority().as_ref() == Some(&sidecar.controller_account_id)
-                    && !self.realm_detail_invalidated(sidecar.source_realm_id.as_str()))
-                .then_some(view);
-            }
-            _ => None,
+        if let Ok((snapshot, _)) = self.verified_sidecar_inputs(id) {
+            let view = CallCurrentView::new(scope, snapshot.current_state_entries).ok()?;
+            let sidecar = view.sidecar().ok()?;
+            return (self.active_authority().as_ref() == Some(&sidecar.controller_account_id)
+                && !self.realm_detail_invalidated(sidecar.source_realm_id.as_str()))
+            .then_some(view);
         }
+        if self.realm_detail_invalidated(id) {
+            return None;
+        }
+        self.current_product_view()
+            .filter(|view| view.realm_id == id)?
+            .into_call_view()
     }
 }
 

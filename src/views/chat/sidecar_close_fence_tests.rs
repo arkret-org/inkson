@@ -130,10 +130,11 @@ fn close_cut_requires_complete_history_and_current_authoring_generation() {
         .unwrap()
         .visible_stream_heads
         .push(arkret_sdk::CommitStreamHead {
-            stream_ref: arkret_sdk::StreamRef::Sidecar {
-                sidecar_id: arkret_sdk::SidecarId::from_event_id(
-                    &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [74; 32]),
-                ),
+            stream_ref: arkret_sdk::StreamRef::Realm {
+                realm_id: arkret_sdk::RealmId::from_event_id(&arkret_sdk::EventId::from_digest(
+                    arkret_sdk::DigestSuite::Sha256,
+                    [74; 32],
+                )),
             },
             commit_id: arkret_sdk::StreamCommitId::from_digest([75; 32]),
             stream_position: 0,

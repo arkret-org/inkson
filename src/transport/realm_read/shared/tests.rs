@@ -354,7 +354,12 @@ async fn actual_http_exit_coalesces_waiters_and_refuses_a_replaced_session() {
             let request = String::from_utf8(bytes).unwrap();
             assert!(request.starts_with(&format!(
                 "GET {} ",
-                super::super::realm_projection_path(&server_realm, "spaces", None)
+                super::super::realm_projection_path(
+                    arkret_sdk::ServiceOperationId::SelfSpaceReadListV1,
+                    &server_realm,
+                    None,
+                )
+                .unwrap()
             )));
             started.send(()).unwrap();
             released.recv_timeout(Duration::from_secs(5)).unwrap();

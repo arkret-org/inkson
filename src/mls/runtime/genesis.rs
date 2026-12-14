@@ -121,7 +121,7 @@ pub fn ensure_creator_mls_checkpoint_for_effective_scope_with_binding(
 
     authority: &arkret_sdk::AccountId,
     device_id: &arkret_sdk::DeviceId,
-    sidecar_id: Option<arkret_sdk::SidecarId>,
+    sidecar_id: Option<arkret_sdk::RealmId>,
 ) -> Result<Option<InitialMlsCheckpointSummary>, MlsRuntimeError> {
     ensure_creator_mls_checkpoint_with_binding_inner(
         state_store,
@@ -160,7 +160,7 @@ fn ensure_creator_mls_checkpoint_with_binding_inner(
 
     authority: &arkret_sdk::AccountId,
     device_id: &arkret_sdk::DeviceId,
-    sidecar_id: Option<arkret_sdk::SidecarId>,
+    sidecar_id: Option<arkret_sdk::RealmId>,
     pinned_binding: Option<&arkret_sdk::MlsGovernanceBindingPayload>,
 ) -> Result<Option<InitialMlsCheckpointSummary>, MlsRuntimeError> {
     let realm = realm_id.trim();
@@ -174,8 +174,8 @@ fn ensure_creator_mls_checkpoint_with_binding_inner(
     }
 
     let effective_scope = match sidecar_id.as_ref() {
-        Some(sidecar_id) => arkret_sdk::ScopeRef::Sidecar {
-            sidecar_id: sidecar_id.clone(),
+        Some(sidecar_id) => arkret_sdk::ScopeRef::Realm {
+            realm_id: sidecar_id.clone(),
         },
         None => arkret_sdk::ScopeRef::Realm {
             realm_id: arkret_sdk::RealmId::new(realm.to_owned())
@@ -207,7 +207,7 @@ fn ensure_creator_mls_checkpoint_with_binding_inner(
             .map_err(MlsRuntimeError::Genesis)?,
     };
 
-    let existing = if matches!(effective_scope, arkret_sdk::ScopeRef::Sidecar { .. }) {
+    let existing = if sidecar_id.is_some() {
         state_store.mls_checkpoint_for_scope_and_group(&effective_scope, &group_id)
     } else {
         state_store.mls_checkpoint_for_scope(&effective_scope)
@@ -477,7 +477,7 @@ pub fn initial_mls_checkpoint_summary_from_existing_for_effective_scope_with_bin
 
     authority: &arkret_sdk::AccountId,
     device_id: &arkret_sdk::DeviceId,
-    sidecar_id: Option<arkret_sdk::SidecarId>,
+    sidecar_id: Option<arkret_sdk::RealmId>,
 ) -> Result<Option<InitialMlsCheckpointSummary>, MlsRuntimeError> {
     initial_mls_checkpoint_summary_with_pinned_binding(
         state_store,
@@ -498,7 +498,7 @@ pub(crate) fn initial_mls_checkpoint_summary_with_pinned_binding(
 
     authority: &arkret_sdk::AccountId,
     device_id: &arkret_sdk::DeviceId,
-    sidecar_id: Option<arkret_sdk::SidecarId>,
+    sidecar_id: Option<arkret_sdk::RealmId>,
     pinned_binding: Option<&arkret_sdk::MlsGovernanceBindingPayload>,
 ) -> Result<Option<InitialMlsCheckpointSummary>, MlsRuntimeError> {
     let realm = realm_id.trim();
@@ -509,8 +509,8 @@ pub(crate) fn initial_mls_checkpoint_summary_with_pinned_binding(
     }
 
     let effective_scope = match sidecar_id.as_ref() {
-        Some(sidecar_id) => arkret_sdk::ScopeRef::Sidecar {
-            sidecar_id: sidecar_id.clone(),
+        Some(sidecar_id) => arkret_sdk::ScopeRef::Realm {
+            realm_id: sidecar_id.clone(),
         },
         None => arkret_sdk::ScopeRef::Realm {
             realm_id: arkret_sdk::RealmId::new(realm.to_owned())
@@ -579,7 +579,9 @@ pub(crate) fn initial_mls_checkpoint_summary_with_pinned_binding(
         ));
     }
     let creator_leaf_authority = creator_leaf_authority_from_group(&group, authority)?;
-    if matches!(effective_scope, arkret_sdk::ScopeRef::Sidecar { .. })
+    if (sidecar_id.is_some()
+        || state_store.verified_sidecar_inputs(realm).is_ok()
+        || expected_binding.participant_authority_digest().is_some())
         && creator_leaf_authority.endpoint
             != (arkret_sdk::EndpointId::Device {
                 device_id: device_id.clone(),

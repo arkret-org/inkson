@@ -257,8 +257,8 @@ fn preview(
     let private = route == arkret_sdk::AgentMentionRoute::Sidecar;
     let mixed = route == arkret_sdk::AgentMentionRoute::BlockedMixedPrivateTargets;
     let private_scope = sidecar_session_for_draft(route, context.active_sidecar_session.as_ref())
-        .map(|session| arkret_sdk::ScopeRef::Sidecar {
-            sidecar_id: session.sidecar_id.clone(),
+        .map(|session| arkret_sdk::ScopeRef::Realm {
+            realm_id: session.sidecar_id.clone(),
         });
     let upload_scope = if private {
         private_scope
@@ -592,8 +592,8 @@ pub(super) fn chat_composer(
         let context = context.get();
         let route = draft_route(controller, &context);
         sidecar_session_for_draft(route, context.active_sidecar_session.as_ref()).map(|session| {
-            arkret_sdk::ScopeRef::Sidecar {
-                sidecar_id: session.sidecar_id.clone(),
+            arkret_sdk::ScopeRef::Realm {
+                realm_id: session.sidecar_id.clone(),
             }
         })
     });

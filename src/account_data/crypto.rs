@@ -148,9 +148,9 @@ mod tests {
 #[test]
 fn account_index_preserves_both_upload_references_for_the_chat_scope() {
     let secret = [47_u8; 32];
-    let scope = arkret_wire::ScopeRef::Sidecar {
-        sidecar_id: arkret_wire::SidecarId::new(
-            "ak:sidecar:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
+    let scope = arkret_wire::ScopeRef::Realm {
+        realm_id: arkret_wire::RealmId::new(
+            "ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
         )
         .unwrap(),
     };

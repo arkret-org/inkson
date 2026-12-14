@@ -164,7 +164,7 @@ pub(super) fn install_and_capture(
 ) -> Result<(), RtcClientError> {
     let mut t = transport.borrow_mut();
     // §8.1: the local key is sender-bound, installed under our own identity.
-    t.install_frame_key(&session.participant_id, &session.frame_key)?;
+    t.install_frame_key(&session.participant_id, session.epoch_id, &session.frame_key)?;
     t.start_local_capture()?;
     Ok(())
 }
@@ -487,7 +487,7 @@ pub(super) async fn connect_recovered_sfu(
     capture.desired_media.video = false;
     capture.desired_media.screen = false;
     let mut replacement = new_transport(&capture);
-    replacement.install_frame_key(&next.participant_id, &next.frame_key)?;
+    replacement.install_frame_key(&next.participant_id, next.epoch_id, &next.frame_key)?;
     configure(replacement.as_mut());
     replacement.connect_sfu(next)?;
     // The panel retains the closed transport until the accepted cut is

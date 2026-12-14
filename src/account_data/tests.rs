@@ -900,9 +900,9 @@ fn productivity_account_data_keys_use_sdk_private_derivation() {
     .unwrap();
     let private = search_index_manifest_account_data_key(
         ns,
-        &arkret_wire::ScopeRef::Sidecar {
-            sidecar_id: arkret_wire::SidecarId::new(
-                "ak:sidecar:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
+        &arkret_wire::ScopeRef::Realm {
+            realm_id: arkret_wire::RealmId::new(
+                "ak:realm:AS8XThowW7JnZc80U10gJh-_lqkA-iSQ-LAvBXj6_9O5",
             )
             .unwrap(),
         },

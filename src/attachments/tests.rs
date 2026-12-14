@@ -29,8 +29,8 @@ fn scopes() -> Vec<ScopeRef> {
         ScopeRef::Realm {
             realm_id: arkret_sdk::RealmId::from_event_id(&event(2)),
         },
-        ScopeRef::Sidecar {
-            sidecar_id: arkret_sdk::SidecarId::from_event_id(&event(3)),
+        ScopeRef::Realm {
+            realm_id: arkret_sdk::RealmId::from_event_id(&event(3)),
         },
     ]
 }

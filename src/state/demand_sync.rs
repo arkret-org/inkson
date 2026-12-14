@@ -20,16 +20,7 @@ pub(in crate::state) fn initial_account_scope_resets(
 /// view of the channel names it carries, used only to track which account-scoped
 /// caches a snapshot has finished replacing. It is not a protocol identifier
 /// set and never reaches the wire.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum AccountBaselineChannel {
-    AccountDataEvents,
-    StationCas,
-    DeviceLists,
-    Notifications,
-}
-
-use AccountBaselineChannel as Channel;
+use arkret_models_collaboration::sync_frames::demand_sync::AccountBaselineChannel as Channel;
 
 /// Host view of one account baseline segment.
 #[derive(Clone, Debug)]
@@ -68,7 +59,7 @@ struct RealmListPageView {
     snapshot_revision: u64,
     items: Vec<RealmRow>,
     next_cursor: Option<Cursor>,
-    complete: bool,
+    is_terminal_page: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -99,7 +90,7 @@ impl FrameViews {
                     .as_ref()
                     .map(|cursor| Cursor::new(cursor.clone()))
                     .transpose()?,
-                complete: page.is_terminal(),
+                is_terminal_page: page.is_terminal(),
             })
         } else {
             None
@@ -121,18 +112,8 @@ impl FrameViews {
                 });
         let baseline = frame.baseline.as_ref().map(|segment| BaselineSegmentView {
             snapshot_cursor: segment.snapshot_cursor.clone(),
-            channels: segment
-                .channels
-                .iter()
-                .copied()
-                .map(baseline_channel)
-                .collect(),
-            completed_channels: segment
-                .completed_channels
-                .iter()
-                .copied()
-                .map(baseline_channel)
-                .collect(),
+            channels: segment.channels.iter().cloned().collect(),
+            completed_channels: segment.completed_channels.clone(),
         });
         Ok(Self {
             realm_list,
@@ -158,18 +139,6 @@ fn realm_row(
         },
         title: row.title.clone(),
         default_strand_id: row.default_strand_id.clone(),
-    }
-}
-
-fn baseline_channel(
-    channel: arkret_models_collaboration::sync_frames::demand_sync::AccountBaselineChannel,
-) -> Channel {
-    use arkret_models_collaboration::sync_frames::demand_sync::AccountBaselineChannel as Wire;
-    match channel {
-        Wire::AccountDataEvents => Channel::AccountDataEvents,
-        Wire::StationCas => Channel::StationCas,
-        Wire::DeviceLists => Channel::DeviceLists,
-        Wire::Notifications => Channel::Notifications,
     }
 }
 

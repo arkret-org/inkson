@@ -75,7 +75,7 @@ pub(crate) async fn refresh_accepted_sidecar<F: Fn() -> bool>(
     http: &arkret_sdk::http_client::Client,
     account: &arkret_sdk::AccountId,
     request_epoch: u64,
-    sidecar: &arkret_sdk::SidecarId,
+    sidecar: &arkret_sdk::RealmId,
     event: &arkret_sdk::EventId,
     state_store: crate::runtime::input::StateStoreHandle,
     active: F,
@@ -99,7 +99,7 @@ pub(crate) async fn refresh_sidecar_history<F: Fn() -> bool>(
     http: &arkret_sdk::http_client::Client,
     account: &arkret_sdk::AccountId,
     request_epoch: u64,
-    sidecar: &arkret_sdk::SidecarId,
+    sidecar: &arkret_sdk::RealmId,
     state_store: crate::runtime::input::StateStoreHandle,
     active: F,
 ) -> garth::Result<()> {
@@ -145,15 +145,14 @@ fn require_readback_session(
 fn require_accepted_sidecar_event(
     store: &crate::state::LocalStateStore,
     account: &arkret_sdk::AccountId,
-    sidecar: &arkret_sdk::SidecarId,
+    sidecar: &arkret_sdk::RealmId,
     event: &arkret_sdk::EventId,
 ) -> garth::Result<()> {
     let projections =
         crate::sidecar::cached_sidecar_exchange_projections(store, account, sidecar.as_str())
             .map_err(protocol)?;
     if !projections.iter().any(|projection| {
-        projection.realm_id == arkret_sdk::RealmId::from_event_id(&sidecar.event_id())
-            && projection.private_request_event_id == *event
+        projection.realm_id == *sidecar && projection.private_request_event_id == *event
     }) {
         return Err(protocol(
             "accepted private request is awaiting its verified native history",
@@ -219,6 +218,7 @@ pub(super) async fn account_frame(
                 &mut accepted,
                 window,
                 rows,
+                false,
             )
             .await?;
         }
@@ -305,9 +305,12 @@ pub(super) async fn account_frame(
     }
     for entry in frame.sidecar_windows.iter().flatten() {
         let window = &entry.window;
-        let StreamRef::Sidecar { sidecar_id } = &window.stream_ref else {
+        let StreamRef::Realm {
+            realm_id: sidecar_id,
+        } = &window.stream_ref
+        else {
             return Err(protocol(
-                "Private subscription window does not select a Sidecar",
+                "Private subscription window does not select a Sidecar Realm",
             ));
         };
         let response = if window.preview_only == Some(true) {
@@ -341,6 +344,7 @@ pub(super) async fn account_frame(
             &mut accepted,
             window,
             entry.committed_events.iter().collect(),
+            true,
         )
         .await?;
         if let Some(snapshot) = response {
@@ -364,6 +368,7 @@ async fn admit_window(
     accepted: &mut VerifiedAccountFrame,
     window: &arkret_models_collaboration::sync_frames::account_sync::RealmStreamWindow,
     rows: Vec<&CommittedEventView>,
+    is_sidecar: bool,
 ) -> garth::Result<()> {
     let session = client.session()?;
     let snapshot = response.map(|r| r.value()).transpose()?;
@@ -376,7 +381,7 @@ async fn admit_window(
     let cached = recovery.windows.remove(&window.stream_ref).filter(|saved| {
         // Retrying private history must recheck the exact basis at H even when a
         // later current cut or local session happens to look identical.
-        !matches!(window.stream_ref, StreamRef::Sidecar { .. })
+        !is_sidecar
             && saved.window == *window
             && &saved.session == session
             && saved.replica.snapshot() == snapshot
@@ -385,7 +390,16 @@ async fn admit_window(
     let (mut replica, cached_pages) = match cached {
         Some(saved) => (saved.replica, Some(saved.pages)),
         None => (
-            OwnStationReplica::for_stream(window.stream_ref.clone()),
+            if is_sidecar {
+                let StreamRef::Realm { realm_id } = &window.stream_ref else {
+                    return Err(protocol(
+                        "Private subscription window does not select a Sidecar Realm",
+                    ));
+                };
+                OwnStationReplica::for_sidecar(realm_id.clone())
+            } else {
+                OwnStationReplica::for_stream(window.stream_ref.clone())
+            },
             None,
         ),
     };

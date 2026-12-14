@@ -153,9 +153,10 @@ fn signed_sidecar_event_with_source_strand_id_never_enters_ordinary_timeline() {
     });
     let mut private = shared.clone();
     private["event_id"] = json!("ak:event:AQ4lJ43jR05ytJIf7AGNbPU_MuY1FqT_ny_e8MhCCnwc");
+    private["realm_id"] = json!("ak:realm:AWea2MtI5dOI1LSRyI266_gQVrWUd0po0dxZiJNsH8kN");
     private["scope_ref"] = json!({
-        "kind": "sidecar",
-        "sidecar_id": "ak:sidecar:AWea2MtI5dOI1LSRyI266_gQVrWUd0po0dxZiJNsH8kN"
+        "kind": "realm",
+        "realm_id": "ak:realm:AWea2MtI5dOI1LSRyI266_gQVrWUd0po0dxZiJNsH8kN"
     });
     private["payload"]["content"]["body"] = json!("private");
     sign_chat_fixture(&mut shared);
@@ -201,9 +202,9 @@ fn signed_sidecar_event_with_source_strand_id_never_enters_ordinary_timeline() {
     let mut accepted_private = synced[0].clone();
     accepted_private.id = "ak:event:AQ4lJ43jR05ytJIf7AGNbPU_MuY1FqT_ny_e8MhCCnwc".into();
     accepted_private.body = "private accepted body".into();
-    accepted_private.local_scope = Some(arkret_sdk::ScopeRef::Sidecar {
-        sidecar_id: arkret_sdk::SidecarId::new(
-            "ak:sidecar:AWea2MtI5dOI1LSRyI266_gQVrWUd0po0dxZiJNsH8kN",
+    accepted_private.local_scope = Some(arkret_sdk::ScopeRef::Realm {
+        realm_id: arkret_sdk::RealmId::new(
+            "ak:realm:AWea2MtI5dOI1LSRyI266_gQVrWUd0po0dxZiJNsH8kN",
         )
         .unwrap(),
     });
@@ -233,7 +234,7 @@ fn signed_sidecar_event_with_source_strand_id_never_enters_ordinary_timeline() {
         raw_operations: records.into(),
         ..ClientLocalState::default()
     };
-    let restored = chat_messages_from_local_state_with_sidecar(&local, None, None);
+    let restored = chat_messages_from_local_state_for_realm_with_sidecar(&local, realm, None, None);
     assert_eq!(restored.len(), 1);
     assert_eq!(restored[0].body, "shared");
 }

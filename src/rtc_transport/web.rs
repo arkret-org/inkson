@@ -17,7 +17,7 @@
 //!   [`assets/livekit_shim.js`] (bound by [`crate::rtc_transport::livekit_shim`]). LiveKit speaks a
 //!   proprietary signaling protocol that cannot be reimplemented over bare `web-sys`, so
 //!   [`MediaTransport::connect_sfu`] drives `room.connect`, local publish, and the
-//!   `ExternalE2EEKeyProvider` instead of an `RtcPeerConnection`.
+//!   `SenderKeyProvider` instead of an `RtcPeerConnection`.
 //!
 //! The SFrame frame key (MLS-exporter-derived) is held until the SFU room
 //! exists, then injected into LiveKit's E2EE key provider; on the P2P path it
@@ -66,8 +66,10 @@ pub struct WebRtcTransport {
     state: Rc<RefCell<TransportState>>,
     local: LocalMediaState,
     frame_key_installed: bool,
+    last_epoch_id: Option<u64>,
+    key_index: Rc<RefCell<u32>>,
     /// 32-byte MLS-exporter-derived SFrame key, retained so it can be injected
-    /// into the LiveKit `ExternalE2EEKeyProvider` once the SFU room exists.
+    /// into the LiveKit `SenderKeyProvider` once the SFU room exists.
     frame_key: Vec<u8>,
     /// Shared remote roster (cross-checked SFU participants on the LiveKit
     /// path; populated synchronously on the P2P path).
@@ -131,6 +133,8 @@ impl WebRtcTransport {
             state: Rc::new(RefCell::new(TransportState::Idle)),
             local: LocalMediaState::default(),
             frame_key_installed: false,
+            last_epoch_id: None,
+            key_index: Rc::new(RefCell::new(0)),
             frame_key: Vec::new(),
             remotes: Rc::new(RefCell::new(Vec::new())),
             expected_participants: Rc::new(RefCell::new(BTreeSet::new())),
@@ -181,6 +185,22 @@ impl WebRtcTransport {
         self._ice_cb = Some(ice_cb);
         self.pc = Some(pc.clone());
         Ok(pc)
+    }
+
+    fn reconcile(&self, expected: &BTreeSet<String>, refresh: &BTreeSet<String>) {
+        self.remotes.borrow_mut().retain(|remote| {
+            expected.contains(&remote.identity) && !refresh.contains(&remote.identity)
+        });
+        if let Some(handle) = self.room.borrow().as_ref()
+            && let Some(callback) = self.participant_cb.borrow().as_ref()
+        {
+            let ids = expected.iter().map(|id| JsValue::from_str(id)).collect();
+            let changed = refresh.iter().map(|id| JsValue::from_str(id)).collect();
+            if livekit_shim::reconcile(handle, &ids, callback.as_ref(), &changed).is_err() {
+                *self.state.borrow_mut() = TransportState::Failed;
+                let _ = livekit_shim::leave(handle);
+            }
+        }
     }
 
     fn ensure_frame_key(&self) -> Result<(), RtcClientError> {
@@ -335,18 +355,46 @@ impl MediaTransport for WebRtcTransport {
     fn install_frame_key(
         &mut self,
         participant_id: &str,
+        epoch_id: u64,
         key: &[u8],
     ) -> Result<(), RtcClientError> {
         ensure_valid_frame_key(key)?;
+        if let Some(last_epoch_id) = self.last_epoch_id
+            && epoch_id <= last_epoch_id
+        {
+            return Err(RtcClientError::E2eeKeySourceUnauthorised);
+        }
+        let key_index = (epoch_id & u64::from(u32::MAX)) as u32;
+        if let Some(handle) = self.room.borrow().as_ref() {
+            let identity = if participant_id.trim().is_empty() {
+                self.local_identity.as_str()
+            } else {
+                participant_id
+            };
+            let promise = livekit_shim::set_e2ee_key(handle, identity, key, key_index)
+                .map_err(|_| RtcClientError::FocusUnavailableForClient)?;
+            let room = handle.clone();
+            let state = self.state.clone();
+            spawn_local(async move {
+                if JsFuture::from(promise).await.is_err()
+                    && *state.borrow() != TransportState::Closed
+                {
+                    *state.borrow_mut() = TransportState::Failed;
+                    let _ = livekit_shim::leave(&room);
+                }
+            });
+        }
         // Retain the verified 32-byte MLS-exporter key (and the local sender
         // identity it is bound to) so the SFU path can inject it into the
-        // LiveKit ExternalE2EEKeyProvider under that identity once the room
+        // LiveKit SenderKeyProvider under that identity once the room
         // exists. The P2P path only needs the installed flag as an offer gate.
         self.frame_key.zeroize();
         self.frame_key.extend_from_slice(key);
         if !participant_id.trim().is_empty() {
             self.local_identity = participant_id.to_owned();
         }
+        self.last_epoch_id = Some(epoch_id);
+        *self.key_index.borrow_mut() = key_index;
         self.frame_key_installed = true;
         Ok(())
     }
@@ -358,6 +406,8 @@ impl MediaTransport for WebRtcTransport {
     ) {
         *self.remote_keys.borrow_mut() = Some(keys);
         *self.identity_to_device.borrow_mut() = identity_to_device;
+        let expected = self.expected_participants.borrow().clone();
+        self.reconcile(&expected, &expected);
     }
 
     fn clear_frame_keys(&mut self) {
@@ -378,14 +428,17 @@ impl MediaTransport for WebRtcTransport {
         {
             return;
         }
-        *self.identity_to_device.borrow_mut() = devices;
+        let previous = self.identity_to_device.replace(devices);
+        let refresh = previous
+            .into_iter()
+            .filter_map(|(identity, device)| {
+                (expected.contains(&identity)
+                    && self.identity_to_device.borrow().get(&identity) != Some(&device))
+                .then_some(identity)
+            })
+            .collect();
         self.set_expected_participants(&expected);
-        if let Some(handle) = self.room.borrow().as_ref()
-            && let Some(callback) = self.participant_cb.borrow().as_ref()
-        {
-            let ids = expected.iter().map(|id| JsValue::from_str(id)).collect();
-            let _ = livekit_shim::reconcile(handle, &ids, callback.as_ref());
-        }
+        self.reconcile(&expected, &refresh);
     }
 
     fn connect_sfu(&mut self, session: &JoinedMediaSession) -> Result<(), RtcClientError> {
@@ -414,6 +467,8 @@ impl MediaTransport for WebRtcTransport {
         let participant_cb_slot = self.participant_cb.clone();
         let remote_keys = self.remote_keys.clone();
         let identity_to_device = self.identity_to_device.clone();
+        let key_index_slot = self.key_index.clone();
+        let initial_key_index = *self.key_index.borrow();
 
         let servers = js_sys::JSON::parse(&self.ice_servers_json)
             .map_err(|_| RtcClientError::FocusUnavailableForClient)?;
@@ -464,7 +519,12 @@ impl MediaTransport for WebRtcTransport {
             // encrypted from the first frame. Fail-closed: if the install does
             // not resolve, the room MUST NOT reach Connected — peers could not
             // decrypt our media otherwise.
-            match livekit_shim::set_e2ee_key(&handle, &local_identity, &frame_key, 0) {
+            match livekit_shim::set_e2ee_key(
+                &handle,
+                &local_identity,
+                &frame_key,
+                initial_key_index,
+            ) {
                 Ok(key_promise) => {
                     if JsFuture::from(key_promise).await.is_err() {
                         *state.borrow_mut() = TransportState::Failed;
@@ -531,14 +591,24 @@ impl MediaTransport for WebRtcTransport {
                 let Ok(key) = keys.derive_remote_key(&identity, &device) else {
                     return;
                 };
-                let Ok(promise) = livekit_shim::set_e2ee_key(&key_room, &identity, &key, 0) else {
+                let Ok(promise) = livekit_shim::set_e2ee_key(
+                    &key_room,
+                    &identity,
+                    &key,
+                    *key_index_slot.borrow(),
+                ) else {
                     return;
                 };
+                let current_keys = remote_keys_cb.clone();
                 let devices = identity_to_device_cb.clone();
                 let handle = key_room.clone();
                 let remotes = remotes_cb.clone();
                 spawn_local(async move {
                     if JsFuture::from(promise).await.is_err()
+                        || !current_keys
+                            .borrow()
+                            .as_ref()
+                            .is_some_and(|current| Rc::ptr_eq(current, &keys))
                         || devices.borrow().get(&identity) != Some(&device)
                         || livekit_shim::admit(&handle, &identity).is_err()
                     {

@@ -241,7 +241,8 @@ mod tests {
                     "actor_profiles": [],
                     "realm_metadata": {
                         "title": "AMAZON",
-                        "summary": "Current Realm summary"
+                        "summary": "Current Realm summary",
+                        "purpose": "collaboration"
                     },
                     "e2ee_epoch": null
                 },

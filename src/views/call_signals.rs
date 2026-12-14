@@ -529,8 +529,8 @@ mod tests {
             sealed_call_signal(42, PEER_ACTOR, PEER_DEVICE, 2, candidate());
         // This fixture exercises only the product boundary. No envelope is
         // signed, delivered or admitted as a Sidecar Signal by this test.
-        envelope.scope_ref = arkret_sdk::ScopeRef::Sidecar {
-            sidecar_id: arkret_sdk::SidecarId::from_event_id(&arkret_sdk::EventId::from_digest(
+        envelope.scope_ref = arkret_sdk::ScopeRef::Realm {
+            realm_id: arkret_sdk::RealmId::from_event_id(&arkret_sdk::EventId::from_digest(
                 arkret_sdk::DigestSuite::Sha256,
                 [41; 32],
             )),

@@ -349,16 +349,16 @@ pub(crate) async fn verified_sidecar_mls_current(
     arkret_wire::MlsGroupValue,
     arkret_sdk::http_client::own_station_results::OwnStationStateClient,
 )> {
-    if !matches!(scope, arkret_sdk::ScopeRef::Sidecar { .. }) {
+    let arkret_sdk::ScopeRef::Realm { realm_id } = scope else {
         return Err(protocol(
             "Sidecar current read requires its native effective scope",
         ));
-    }
+    };
     let stream = StreamRef::from_scope(scope, None)?;
     let http = api.http();
     let client = crate::transport::own_station_results::client_for_http(http).await?;
     let response = client.snapshot_head(&stream).await?;
-    let mut replica = garth::own_station_results::OwnStationReplica::for_stream(stream.clone());
+    let mut replica = garth::own_station_results::OwnStationReplica::for_sidecar(realm_id.clone());
     replica.install_bound_snapshot(&response)?;
     let snapshot = response.value()?;
     if !snapshot
@@ -660,7 +660,7 @@ pub struct VerifiedAccountFrame {
         usize,
     )>,
     current_snapshots: BTreeMap<String, VerifiedCurrentSnapshot>,
-    pub(crate) private_snapshots: BTreeMap<arkret_sdk::SidecarId, VerifiedCurrentSnapshot>,
+    pub(crate) private_snapshots: BTreeMap<arkret_sdk::RealmId, VerifiedCurrentSnapshot>,
     pub(crate) pin_disclosures: BTreeMap<String, PinDisclosureTransition>,
     genesis_roles: BTreeMap<String, Option<arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose>>,
     /// `preview_only` windows whose whole readable prefix this client
@@ -705,7 +705,11 @@ impl AccountRecoveryHistory {
         let mut pages = std::mem::take(&mut proof.own_pages).into_iter();
         for (window, count) in std::mem::take(&mut proof.own_windows) {
             let pages: Vec<_> = pages.by_ref().take(count).collect();
-            if matches!(window.stream_ref, StreamRef::Sidecar { .. }) {
+            if proof
+                .own_replicas
+                .get(&window.stream_ref)
+                .is_some_and(|replica| replica.is_sidecar())
+            {
                 continue;
             }
             if let Some(replica) = proof.own_replicas.remove(&window.stream_ref) {
@@ -825,7 +829,7 @@ impl VerifiedAccountFrame {
         if let Some(client) = &self.own_client {
             self.check_session()?;
             for (stream, replica) in &self.own_replicas {
-                if public_only && matches!(stream, StreamRef::Sidecar { .. }) {
+                if public_only && replica.is_sidecar() {
                     continue;
                 }
                 store.require_own_station_checkpoint_current(client, replica, stream)?;
@@ -842,7 +846,7 @@ impl VerifiedAccountFrame {
         if let Some(client) = &self.own_client {
             self.check_session().map_err(|error| error.to_string())?;
             for (stream, replica) in &self.own_replicas {
-                if public_only && matches!(stream, StreamRef::Sidecar { .. }) {
+                if public_only && replica.is_sidecar() {
                     continue;
                 }
                 store.stage_own_station_commit_stream_checkpoint(
@@ -867,9 +871,11 @@ impl VerifiedAccountFrame {
             // Private Sidecar history/current always crosses one same-cut
             // barrier. Public history alone does not assert typed current.
             if rows.is_empty()
-                || rows
-                    .iter()
-                    .any(|row| matches!(row.commit().stream_ref, StreamRef::Sidecar { .. }))
+                || rows.iter().any(|row| {
+                    self.own_replicas
+                        .get(&row.commit().stream_ref)
+                        .is_some_and(|replica| replica.is_sidecar())
+                })
             {
                 continue;
             }
@@ -1482,7 +1488,7 @@ mod tests {
         for (field, invalid) in [
             (
                 "id",
-                json!(arkret_sdk::SidecarId::from_event_id(
+                json!(arkret_sdk::RealmId::from_event_id(
                     &rows[1].commit().event_ref
                 )),
             ),
@@ -1510,8 +1516,8 @@ mod tests {
         let CurrentState::Value {
             source_stream_ref, ..
         } = wrong_source.current_state_entries.first_mut().unwrap();
-        *source_stream_ref = StreamRef::Sidecar {
-            sidecar_id: arkret_sdk::SidecarId::from_event_id(&rows[1].commit().event_ref),
+        *source_stream_ref = StreamRef::Realm {
+            realm_id: arkret_sdk::RealmId::from_event_id(&rows[1].commit().event_ref),
         };
         assert!(
             wrong_source
@@ -3002,9 +3008,9 @@ mod tests {
                     json!({"membership": "join"}),
                 ),
                 "ak.sidecar.create" => {
-                    let sidecar_id = arkret_sdk::SidecarId::from_event_id(&item.event.event_id);
+                    let realm_id = arkret_sdk::RealmId::from_event_id(&item.event.event_id);
                     let sidecar = arkret_sdk::Sidecar {encryption_mode:arkret_models_collaboration::sidecar::SidecarEncryptionMode::MlsRequired,
-                        id: sidecar_id.clone(),
+                        id: realm_id.clone(),
                         schema: arkret_sdk::SchemaId::SIDECAR_V1.to_owned(),
 
                         source_realm_id: serde_json::from_value(payload["source_realm_id"].clone())
@@ -3016,7 +3022,7 @@ mod tests {
                         updated_at: None,
                     };
                     row(
-                        CurrentSelector::Sidecar { sidecar_id },
+                        CurrentSelector::Sidecar { realm_id },
                         commit,
                         json!(sidecar),
                     )
@@ -3210,13 +3216,15 @@ mod tests {
             own_live::sidecar_tests::verified_prefix().await;
         let actor = native[0].event.actor_id.clone();
         let controller = actor.as_account_id().unwrap().clone();
-        let sidecar = arkret_sdk::SidecarId::from_event_id(&native[0].event.event_id);
-        let scope = arkret_sdk::ScopeRef::Sidecar {
-            sidecar_id: sidecar.clone(),
+        let sidecar = arkret_sdk::RealmId::from_event_id(&native[0].event.event_id);
+        let scope = arkret_sdk::ScopeRef::Realm {
+            realm_id: sidecar.clone(),
         };
         let stream = native[0].commit.stream_ref.clone();
-        let source_realm: arkret_sdk::RealmId =
-            serde_json::from_value(native[0].event.payload["source_realm_id"].clone()).unwrap();
+        let source_realm: arkret_sdk::RealmId = serde_json::from_value(
+            native[0].event.payload["object"]["source_realm_id"].clone(),
+        )
+        .unwrap();
         let source_strand = serde_json::from_value(
             native[1].event.payload["source_context_ref"]["strand_id"].clone(),
         )

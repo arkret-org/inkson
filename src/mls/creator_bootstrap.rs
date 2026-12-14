@@ -975,7 +975,9 @@ pub(crate) fn ensure_local_mls_transition_ready(
     state_store: &StateStoreHandle,
     effective_scope: &arkret_sdk::ScopeRef,
 ) -> Result<(), String> {
-    if matches!(effective_scope, arkret_sdk::ScopeRef::Sidecar { .. }) {
+    if let arkret_sdk::ScopeRef::Realm { realm_id } = effective_scope
+        && state_store.read(|store| store.verified_sidecar_inputs(realm_id.as_str()).is_ok())
+    {
         return Ok(());
     }
     let snapshot = state_store

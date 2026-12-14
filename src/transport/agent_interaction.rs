@@ -131,8 +131,8 @@ pub(crate) async fn save_private_access(
     let fence = crate::transport::auth::AuthoringSessionFence::capture()?;
     let request_epoch = crate::identity::device_directory::session_cache_epoch();
     let actor = arkret_sdk::ActorId::account(selection.owner.clone());
-    let scope = arkret_sdk::ScopeRef::Sidecar {
-        sidecar_id: selection.sidecar.clone(),
+    let scope = arkret_sdk::ScopeRef::Realm {
+        realm_id: selection.sidecar.clone(),
     };
     let view = http.sidecar_get(&selection.sidecar).await?;
     view.validate()?;

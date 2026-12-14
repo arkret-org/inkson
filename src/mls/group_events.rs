@@ -64,7 +64,7 @@ pub(crate) fn build_creator_mls_genesis_event_for_effective_scope(
 pub(crate) fn build_creator_mls_genesis_event_for_sidecar_scope(
     state_store: &mut LocalStateStore,
     realm_id: &str,
-    sidecar_id: &arkret_sdk::SidecarId,
+    sidecar_id: &arkret_sdk::RealmId,
     actor_id: &str,
     fresh_summary: Option<&crate::mls::runtime::InitialMlsCheckpointSummary>,
     binding: &arkret_sdk::MlsGovernanceBindingPayload,
@@ -117,12 +117,13 @@ pub(crate) fn build_creator_mls_genesis_event_for_scope(
         .active_authority()
         .filter(|account| account.principal_id.as_str() == actor_id)
         .ok_or_else(|| "MLS Genesis requires the selected creator Account".to_owned())?;
-    if let arkret_sdk::ScopeRef::Sidecar { sidecar_id } = effective_scope {
+    if let arkret_sdk::ScopeRef::Realm {
+        realm_id: sidecar_id,
+    } = effective_scope
+        && let Ok((_, histories)) = state_store.verified_sidecar_inputs(sidecar_id.as_str())
+    {
         // The current floor may already have been raised by the project.
         // Only the signed creation determines if activation owes a strategy.
-        let (_, histories) = state_store
-            .verified_sidecar_inputs(sidecar_id.as_str())
-            .map_err(|e| e.to_string())?;
         let row = histories
             .get(sidecar_id.as_str())
             .and_then(|history| history.first())
@@ -130,7 +131,7 @@ pub(crate) fn build_creator_mls_genesis_event_for_scope(
         if row.commit.stream_position != 0
             || !row.event.is_sidecar_genesis()
             || row.event.actor_id.as_account_id() != Some(&authority)
-            || arkret_sdk::SidecarId::from_event_id(&row.event.event_id) != *sidecar_id
+            || arkret_sdk::RealmId::from_event_id(&row.event.event_id) != *sidecar_id
         {
             return Err("Private creation differs from the selected owner or stream".into());
         }
@@ -159,12 +160,11 @@ pub(crate) fn build_creator_mls_genesis_event_for_scope(
 
 fn effective_scope_for(
     realm_id: &str,
-
-    sidecar_id: Option<&arkret_sdk::SidecarId>,
+    sidecar_id: Option<&arkret_sdk::RealmId>,
 ) -> Result<arkret_sdk::ScopeRef, String> {
     if let Some(sidecar_id) = sidecar_id {
-        return Ok(arkret_sdk::ScopeRef::Sidecar {
-            sidecar_id: sidecar_id.clone(),
+        return Ok(arkret_sdk::ScopeRef::Realm {
+            realm_id: sidecar_id.clone(),
         });
     }
     let realm = arkret_sdk::RealmId::new(trim_realm_id(realm_id))
@@ -218,7 +218,7 @@ pub(crate) fn mls_commit_basis_from_store(
 
     account: &arkret_sdk::AccountId,
     staged: &crate::mls::runtime::StagedMlsCommit,
-    sidecar_id: Option<&arkret_sdk::SidecarId>,
+    sidecar_id: Option<&arkret_sdk::RealmId>,
 ) -> Result<MlsCommitBasis, String> {
     // `previous_epoch` MUST be the SDK group's PRE-commit epoch so the
     // `next_epoch == previous_epoch + 1` invariant holds by construction.
@@ -314,15 +314,15 @@ mod tests {
         let sidecar = effective_scope_for(
             REALM,
             Some(
-                &arkret_sdk::SidecarId::new(
-                    "ak:sidecar:AZEvldDJcWI9IRHqP2BMibDDfc59Ax_LwrbsrQmeD6Ml".to_owned(),
+                &arkret_sdk::RealmId::new(
+                    "ak:realm:AZEvldDJcWI9IRHqP2BMibDDfc59Ax_LwrbsrQmeD6Ml".to_owned(),
                 )
                 .unwrap(),
             ),
         )
         .unwrap();
         assert!(matches!(realm, arkret_sdk::ScopeRef::Realm { .. }));
-        assert!(matches!(sidecar, arkret_sdk::ScopeRef::Sidecar { .. }));
+        assert!(matches!(sidecar, arkret_sdk::ScopeRef::Realm { .. }));
         assert_ne!(
             realm.canonical_mls_group_id().unwrap(),
             sidecar.canonical_mls_group_id().unwrap()

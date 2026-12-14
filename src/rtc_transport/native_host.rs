@@ -19,6 +19,8 @@ pub(super) struct DriverConfig {
     pub video: bool,
     pub frame_key: Vec<u8>,
     pub local_identity: String,
+    #[serde(default)]
+    pub key_index: u32,
 }
 impl DriverConfig {
     fn validate(&self) -> io::Result<()> {
@@ -55,6 +57,10 @@ pub(super) enum DriverCommand {
         #[serde(rename = "keyIndex")]
         key_index: u32,
     },
+    ReconcileRoster {
+        expected: Vec<String>,
+        refresh: Vec<String>,
+    },
     Publish {
         audio: Option<bool>,
         video: Option<bool>,
@@ -83,6 +89,16 @@ impl DriverCommand {
                 if identity.is_empty() || identity.len() > 2048 || key.len() != 32 =>
             {
                 Err(invalid("invalid sender key"))
+            }
+            Self::ReconcileRoster { expected, refresh }
+                if expected.len() > 4096
+                    || refresh.len() > expected.len()
+                    || expected
+                        .iter()
+                        .chain(refresh)
+                        .any(|identity| identity.is_empty() || identity.len() > 2048) =>
+            {
+                Err(invalid("invalid roster reconciliation"))
             }
             _ => Ok(()),
         }
@@ -266,6 +282,19 @@ impl Drop for MediaHost {
     }
 }
 
+#[cfg(test)]
+impl MediaHost {
+    pub(super) fn test_channel() -> (Self, mpsc::Receiver<zeroize::Zeroizing<Vec<u8>>>) {
+        let (sender, receiver) = mpsc::sync_channel(QUEUE);
+        let host = Self {
+            sender: std::cell::RefCell::new(Some(sender)),
+            child: std::cell::RefCell::new(None),
+            writer: std::cell::RefCell::new(None),
+        };
+        (host, receiver)
+    }
+}
+
 #[cfg(feature = "desktop")]
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     use tao::event::{Event, WindowEvent};
@@ -378,6 +407,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 "/driver.js" => (
                     "text/javascript",
                     include_bytes!("../../assets/livekit_desktop_driver.js").as_slice(),
+                ),
+                "/e2ee.worker.js" => (
+                    "text/javascript",
+                    include_bytes!("../../assets/vendor/livekit-client.e2ee.worker.js").as_slice(),
                 ),
                 "/livekit.js" => (
                     "text/javascript",
@@ -542,7 +575,7 @@ fn media_data_directory() -> io::Result<std::path::PathBuf> {
     Ok(path)
 }
 #[cfg(feature = "desktop")]
-const MEDIA_HTML: &str = r#"<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; connect-src ws: wss: http: https:; media-src blob:; worker-src blob:; style-src 'unsafe-inline'"><title>Inkson call media</title></head><body><h1>Inkson call media</h1><p>Close this window to leave media.</p><button id="share-screen">Share screen</button><button id="leave-media">Leave media</button><section id="remote-media"></section><script src="/livekit.js"></script><script src="/driver.js"></script></body></html>"#;
+const MEDIA_HTML: &str = r#"<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; connect-src ws: wss: http: https:; media-src blob:; worker-src 'self' blob:; style-src 'unsafe-inline'"><title>Inkson call media</title></head><body><h1>Inkson call media</h1><p>Close this window to leave media.</p><button id="share-screen">Share screen</button><button id="leave-media">Leave media</button><section id="remote-media"></section><script src="/livekit.js"></script><script src="/driver.js"></script></body></html>"#;
 
 #[cfg(test)]
 mod tests {

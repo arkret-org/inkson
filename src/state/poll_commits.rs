@@ -420,9 +420,11 @@ impl LocalStateStore {
         {
             return Err("ordinary accepted page belongs to another account store".into());
         }
+        let rows = page.accepted_rows()?;
+        let sidecar_streams = self.sidecar_streams_in_rows(rows);
         let mut pending = Vec::new();
         let mut genesis_roles = BTreeMap::new();
-        for view in page.accepted_rows()? {
+        for view in rows {
             let arkret_sdk::CommittedEventView::Full(full) = view else {
                 continue;
             };
@@ -455,10 +457,7 @@ impl LocalStateStore {
             if full.event.kind != arkret_sdk::EventKind::MessageCreate {
                 continue;
             }
-            if matches!(
-                full.commit.stream_ref,
-                arkret_sdk::StreamRef::Sidecar { .. }
-            ) {
+            if sidecar_streams.contains(&full.commit.stream_ref) {
                 continue;
             }
             let commit = &full.commit;
@@ -501,7 +500,8 @@ impl LocalStateStore {
         merge_verified_poll_page(
             &mut self.cached.verified_poll_inputs,
             &mut self.cached.verified_poll_prefixes,
-            page.accepted_rows()?,
+            rows,
+            &sidecar_streams,
         )?;
         for (realm, role) in genesis_roles {
             match role {
@@ -658,12 +658,13 @@ fn merge_verified_poll_page(
     inputs: &mut Vec<VerifiedPollInput>,
     prefixes: &mut imbl::OrdMap<String, VerifiedPollPrefix>,
     rows: &[arkret_sdk::CommittedEventView],
+    sidecar_streams: &std::collections::BTreeSet<arkret_sdk::StreamRef>,
 ) -> Result<(), String> {
     let mut next_inputs = inputs.clone();
     let mut next_prefixes = prefixes.clone();
     for view in rows {
         let commit = view.commit();
-        if matches!(commit.stream_ref, arkret_sdk::StreamRef::Sidecar { .. }) {
+        if sidecar_streams.contains(&commit.stream_ref) {
             continue;
         }
         let key = serde_json::to_string(&commit.stream_ref).map_err(|error| error.to_string())?;

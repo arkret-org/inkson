@@ -501,7 +501,7 @@ impl Route {
         match self {
             Route::Call { realm_id, .. }
                 if !realm_id.is_empty()
-                    && arkret_sdk::SidecarId::new(realm_id.to_owned()).is_err() =>
+                    && arkret_sdk::RealmId::new(realm_id.to_owned()).is_ok() =>
             {
                 Some(realm_id)
             }

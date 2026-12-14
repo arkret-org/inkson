@@ -13,7 +13,7 @@ fn private_item(summary: &KeyBackupSummary) -> bool {
         || item
             .root_context
             .as_ref()
-            .is_some_and(|root| matches!(root.effective_scope, ScopeRef::Sidecar { .. }))
+            .is_some_and(|root| matches!(root.effective_scope, ScopeRef::Realm { .. }))
 }
 
 #[derive(Default)]

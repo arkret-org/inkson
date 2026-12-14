@@ -22,7 +22,7 @@ fn encrypt_values_with_device_snapshot_for_effective_scope(
     kind: &str,
     reference: arkret_sdk::EventId,
 
-    sidecar: Option<&arkret_sdk::SidecarId>,
+    sidecar: Option<&arkret_sdk::RealmId>,
 ) -> Result<(Vec<arkret_sdk::DidCoreId>, Vec<serde_json::Value>), MlsRuntimeError> {
     let scope = fixture::content::scope(realm, sidecar);
     let materials = values
@@ -53,7 +53,7 @@ fn encrypt_message_with_device_snapshot(
     metadata: Option<&[u8]>,
     sender: Option<&str>,
 
-    sidecar: Option<&arkret_sdk::SidecarId>,
+    sidecar: Option<&arkret_sdk::RealmId>,
 ) -> Result<crate::mls::runtime::DeviceSnapshotEncryption, MlsRuntimeError> {
     let scope = fixture::content::scope(realm, sidecar);
     let material = fixture::content::checkpoint_material(
@@ -1458,8 +1458,8 @@ fn sidecar_author_leaf_view_preserves_exact_scope_and_historical_epoch() {
     let device = fixture::device_id("ak:device:01904100-0000-7000-8000-0000000000a1");
     let realm =
         arkret_sdk::RealmId::new("ak:realm:AQSS_m6w3ODdIeq8Yzac2ghmcQVOGLXWA5PXFcSnVcgN").unwrap();
-    let scope = arkret_sdk::ScopeRef::Sidecar {
-        sidecar_id: arkret_sdk::SidecarId::from_event_id(&arkret_sdk::EventId::from_digest(
+    let scope = arkret_sdk::ScopeRef::Realm {
+        realm_id: arkret_sdk::RealmId::from_event_id(&arkret_sdk::EventId::from_digest(
             arkret_sdk::DigestSuite::Sha256,
             [0x61; 32],
         )),
@@ -1532,7 +1532,11 @@ fn sidecar_author_leaf_view_preserves_exact_scope_and_historical_epoch() {
         .is_none()
     );
 
-    let arkret_sdk::ScopeRef::Sidecar { sidecar_id, .. } = &scope else {
+    let arkret_sdk::ScopeRef::Realm {
+        realm_id: sidecar_id,
+        ..
+    } = &scope
+    else {
         unreachable!();
     };
     // This local RFC restoration fixture does not certify Station admission.
@@ -1543,7 +1547,7 @@ fn sidecar_author_leaf_view_preserves_exact_scope_and_historical_epoch() {
         1,
         0,
         arkret_sdk::sidecar_participant_authority_digest(
-            &arkret_sdk::RealmId::from_event_id(&sidecar_id.event_id()),
+            sidecar_id,
             &realm,
             &authority,
             &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [81; 32]),
@@ -1660,8 +1664,8 @@ fn sidecar_content_root_never_borrows_or_advances_the_realm_checkpoint() {
         device.as_str(),
     );
     let realm_checkpoint = state.mls_checkpoint_for(realm).unwrap();
-    let scope = arkret_sdk::ScopeRef::Sidecar {
-        sidecar_id: "ak:sidecar:AZSmUwZFkNevUaVm0adiKDKw0OuAQqfAX6DFwhnIqF9I"
+    let scope = arkret_sdk::ScopeRef::Realm {
+        realm_id: "ak:realm:AZSmUwZFkNevUaVm0adiKDKw0OuAQqfAX6DFwhnIqF9I"
             .parse()
             .unwrap(),
     };

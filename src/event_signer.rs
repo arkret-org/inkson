@@ -854,7 +854,7 @@ pub fn bind_active_signer_device_id(
 ///
 /// During first registration the key is created under its local `did:key`
 /// identity before the principal DID exists. Once the principal is known,
-/// Event and notary proofs must name `<principal>#<device_id>` while continuing
+/// Event and Station proofs must name `<principal>#<device_id>` while continuing
 /// to use that same key material.
 pub fn bind_active_signer_principal_device_id(
     principal_did: &Did,

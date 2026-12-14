@@ -11,12 +11,14 @@ fn stale_secure_creator_cache_cannot_replace_the_accepted_private_checkpoint() {
         arkret_sdk::RealmId::new("ak:realm:AR9U75vD82XqGon9r2GYv6cwT3_W8U4BtjeOCoODErj_").unwrap();
     let event =
         arkret_sdk::EventId::from_digest(arkret_sdk::canonical::DigestSuite::Sha256, [71; 32]);
-    let sidecar_id = arkret_sdk::SidecarId::from_event_id(&event);
+    let sidecar_id = arkret_sdk::RealmId::from_event_id(&event);
     for scope in [
         arkret_sdk::ScopeRef::Realm {
             realm_id: realm.clone(),
         },
-        arkret_sdk::ScopeRef::Sidecar { sidecar_id },
+        arkret_sdk::ScopeRef::Realm {
+            realm_id: sidecar_id,
+        },
     ] {
         let path = temp_state_path(&format!(
             "accepted-creator-cache-{}",

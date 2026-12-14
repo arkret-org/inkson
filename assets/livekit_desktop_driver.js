@@ -26,28 +26,53 @@
     send({ event: "failed", reason: "media_environment" }); return;
   }
   const fail = (reason) => send({ event: "failed", reason });
-  const provider = new LK.ExternalE2EEKeyProvider();
+  class SenderKeyProvider extends LK.BaseKeyProvider {
+    async setKey(bytes, identity, index) {
+      try {
+        const key = await crypto.subtle.importKey("raw", bytes, "HKDF", false, ["deriveBits", "deriveKey"]);
+        this.onSetEncryptionKey(key, identity, index);
+      } finally { bytes.fill(0); }
+    }
+  }
+  const provider = new SenderKeyProvider({ sharedKey: false, ratchetWindowSize: 0 });
+  const worker = new Worker("/e2ee.worker.js");
   const room = new LK.Room({ adaptiveStream: true, dynacast: true,
-    e2ee: { keyProvider: provider, worker: typeof Worker !== "undefined" && LK.E2EEWorker ? new LK.E2EEWorker() : undefined } });
+    e2ee: { keyProvider: provider, worker } });
   const admitted = new Set();
-  const tracks = new Map();
-  const attach = (track) => {
+  const elements = new Map();
+  const detach = (track) => {
+    const element = elements.get(track);
+    if (!element) return;
+    track.detach(element);
+    element.remove();
+    elements.delete(track);
+  };
+  const revoke = (identity) => {
+    admitted.delete(identity);
+    const remote = room.remoteParticipants.get(identity);
+    for (const pub of remote?.trackPublications.values() ?? []) {
+      if (pub.track) detach(pub.track);
+      pub.setSubscribed(false);
+    }
+  };
+  room.on(LK.RoomEvent.TrackSubscribed, (track, publication, remote) => {
+    if (!admitted.has(remote?.identity) || !publication.isEncrypted) {
+      publication.setSubscribed(false);
+      return;
+    }
     const surface = document.getElementById("remote-media");
-    if (!surface || typeof track.attach !== "function") return;
+    if (!surface || elements.has(track)) return;
     const element = track.attach();
     element.autoplay = true;
     element.playsInline = true;
     surface.appendChild(element);
-  };
-  room.on(LK.RoomEvent.TrackSubscribed, (track, _, remote) => {
-    if (!remote || typeof remote.identity !== "string") return;
-    if (admitted.has(remote.identity)) attach(track);
-    else if (tracks.size < 256) {
-      const pending = tracks.get(remote.identity) || [];
-      if (pending.length < 8) pending.push(track);
-      tracks.set(remote.identity, pending);
-    }
+    elements.set(track, element);
   });
+  room.on(LK.RoomEvent.TrackUnsubscribed, detach);
+  room.on(LK.RoomEvent.TrackPublished, (pub, remote) => {
+    if (admitted.has(remote.identity) && pub.isEncrypted) pub.setSubscribed(true);
+  });
+  room.on(LK.RoomEvent.ParticipantDisconnected, (remote) => admitted.delete(remote.identity));
   const participant = (value) => {
     if (typeof value.identity === "string") send({ event: "participant", identity: value.identity });
   };
@@ -57,21 +82,22 @@
     if (leaving) return;
     leaving = true;
     await room.disconnect().catch(() => {});
+    worker.terminate();
     closed = true;
     config.frameKey.fill(0);
     config.backendToken = "";
     send({ event: "left" });
   };
   room.on(LK.RoomEvent.Disconnected, () => {
-    if (!leaving) { closed = true; send({ event: "left" }); }
+    if (!leaving) { worker.terminate(); closed = true; send({ event: "left" }); }
   });
   try {
-    await room.connect(config.connectUrl, config.backendToken, { autoSubscribe: true });
+    await room.connect(config.connectUrl, config.backendToken, { autoSubscribe: false });
     config.backendToken = "";
-  } catch (_) { fail("connect"); return; }
+  } catch (_) { worker.terminate(); fail("connect"); return; }
   try {
     const owned = new Uint8Array(config.frameKey);
-    await provider.setKey(owned, config.localIdentity, 0);
+    await provider.setKey(owned, config.localIdentity, (config.keyIndex || 0) >>> 0);
     owned.fill(0); config.frameKey.fill(0);
     await room.setE2EEEnabled(true);
   } catch (_) { fail("sender_key"); await leave(); return; }
@@ -99,12 +125,28 @@
         case "set_e2ee_key": {
           if (!Array.isArray(command.key) || command.key.length !== 32) throw new Error("key");
           const owned = new Uint8Array(command.key);
+          command.key.fill(0);
           await provider.setKey(owned, command.identity, command.keyIndex >>> 0);
-          owned.fill(0); command.key.fill(0);
-          await room.setE2EEEnabled(true);
+          if (command.identity === config.localIdentity) break;
+          const remote = room.remoteParticipants.get(command.identity);
+          if (!remote) break;
           admitted.add(command.identity);
-          for (const track of tracks.get(command.identity) || []) attach(track);
-          tracks.delete(command.identity);
+          for (const pub of remote.trackPublications.values()) {
+            if (pub.isEncrypted) pub.setSubscribed(true);
+          }
+          break;
+        }
+        case "reconcile_roster": {
+          const expected = new Set(command.expected);
+          const refresh = new Set(command.refresh);
+          for (const identity of admitted) {
+            if (!expected.has(identity) || refresh.has(identity)) revoke(identity);
+          }
+          for (const identity of expected) {
+            if (room.remoteParticipants.has(identity) && !admitted.has(identity)) {
+              participant({ identity });
+            }
+          }
           break;
         }
         case "publish":
@@ -129,7 +171,10 @@
         case "leave": await leave(); break;
         default: break;
       }
-    } catch (_) { fail("control"); }
+    } catch (_) {
+      fail("control");
+      if (command.cmd === "set_e2ee_key" || command.cmd === "reconcile_roster") await leave();
+    }
   }
 })().catch(() => {
   try { window.ipc.postMessage(JSON.stringify({ event: "failed", reason: "driver" })); } catch (_) {}

@@ -291,11 +291,10 @@ fn project_visible_messages(
             continue;
         }
         let is_private_echo = echo_projection_by_event.contains_key(&message.id);
-        if matches!(
-            message.local_scope,
-            Some(arkret_sdk::ScopeRef::Sidecar { .. })
-        ) && (!sidecar_current_available || !is_private_echo)
-        {
+        let is_private_local_scope = message.local_scope.as_ref().is_some_and(|scope| {
+            matches!(scope, arkret_sdk::ScopeRef::Realm { realm_id } if realm_id.as_str() != selected_realm_id)
+        });
+        if is_private_local_scope && (!sidecar_current_available || !is_private_echo) {
             continue;
         }
         if !sidecar_current_available {
@@ -523,7 +522,7 @@ fn composer_agent_mode_route(
 
 #[derive(Clone, Debug)]
 struct OwnedSidecarEnsureResult {
-    sidecar_id: arkret_sdk::SidecarId,
+    sidecar_id: arkret_sdk::RealmId,
     view: arkret_sdk::SidecarView,
 }
 
@@ -576,14 +575,14 @@ fn pending_native_sidecar_commit_key(
 
 fn initial_context_operation(
     actor: arkret_sdk::ActorId,
-    sidecar_id: arkret_sdk::SidecarId,
+    sidecar_id: arkret_sdk::RealmId,
     source_context_ref: arkret_sdk::SidecarContextRef,
 ) -> anyhow::Result<crate::operation::LocalOperation> {
     crate::operation::TypedOperationBuilder::new_for_actor::<
         arkret_sdk::event_spec::SidecarContextAttach,
     >(
         arkret_sdk::ScopeRef::Realm {
-            realm_id: arkret_sdk::RealmId::from_event_id(&sidecar_id.event_id()),
+            realm_id: sidecar_id,
         },
         actor,
         arkret_sdk::SidecarContextAttachPayload {
@@ -720,7 +719,7 @@ async fn ensure_owned_sidecar(
                 }
                 arkret_sdk::SidecarEnsureResponseBody::Committed { .. } |
                 arkret_sdk::SidecarEnsureResponseBody::Duplicate { .. } => {
-                    let id = arkret_sdk::SidecarId::from_event_id(&request.create_event.event_id);
+                    let id = arkret_sdk::RealmId::from_event_id(&request.create_event.event_id);
                     let view = http.sidecar_get(&id).await?;
                     (id,view)
                 }
@@ -731,15 +730,15 @@ async fn ensure_owned_sidecar(
                 && view.sidecar.controller_account_id == owner
                 && view.sidecar.encryption_mode==protection && (!plaintext || view.mls_context.is_none()),
                 "private stream differs from the accepted ownership or protection choice");
-            let stream = arkret_sdk::StreamRef::Realm {realm_id: arkret_sdk::RealmId::from_event_id(&id.event_id())};
+            let stream = arkret_sdk::StreamRef::Realm {realm_id: id.clone()};
             let client = crate::transport::own_station_results::client_for_http(&http).await?;
             let current = client.snapshot_head(&stream).await?;
-            let mut replica = garth::own_station_results::OwnStationReplica::for_stream(stream.clone());
+            let mut replica = garth::own_station_results::OwnStationReplica::for_sidecar(id.clone());
             replica.install_bound_snapshot(&current)?;
             fence.check()?;
             let attached = current.value()?.current_state_entries.iter().any(|row|
                 matches!(row, arkret_sdk::CurrentState::Value {
-                    selector: arkret_sdk::CurrentSelector::SidecarContext { sidecar_id, source_context_ref },
+                    selector: arkret_sdk::CurrentSelector::SidecarContext { realm_id: sidecar_id, source_context_ref },
                     source_stream_ref, ..
                 } if sidecar_id == &id && source_context_ref == &context_ref && source_stream_ref == &stream));
             if !attached {
@@ -786,7 +785,7 @@ async fn ensure_owned_sidecar(
 }
 
 /// The native Sidecar scope whose accepted MLS epoch is used for encryption.
-fn sidecar_mls_scope(view: &arkret_sdk::SidecarView) -> arkret_sdk::SidecarId {
+fn sidecar_mls_scope(view: &arkret_sdk::SidecarView) -> arkret_sdk::RealmId {
     view.sidecar.id.clone()
 }
 
@@ -918,8 +917,8 @@ async fn submit_source_routed_sidecar_message(
             && state_store.read(|s| crate::sidecar::host_ready(s, view)),
         "Private access or protection changed"
     );
-    let effective_scope = arkret_sdk::ScopeRef::Sidecar {
-        sidecar_id: view.sidecar.id.clone(),
+    let effective_scope = arkret_sdk::ScopeRef::Realm {
+        realm_id: view.sidecar.id.clone(),
     };
     let mut addressed = addressed_agent_ids
         .iter()
@@ -1424,7 +1423,7 @@ async fn drive_sidecar_completion_closes(
         let handle = state_store.handle();
         if crate::event_submit::retained_sidecar_control_request(
             &authority,
-            &arkret_sdk::SidecarId::from_event_id(&projection.realm_id.event_id()),
+            &projection.realm_id,
             &projection.private_request_event_id,
             &handle,
         )
@@ -1453,7 +1452,7 @@ async fn drive_sidecar_completion_closes(
             authority.principal_id.as_str(),
             &device_id,
             projection.strand_id.as_str(),
-            arkret_sdk::SidecarId::from_event_id(&projection.realm_id.event_id()),
+            projection.realm_id.clone(),
             &control,
         )
         .await

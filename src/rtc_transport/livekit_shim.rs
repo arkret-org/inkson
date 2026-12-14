@@ -33,7 +33,7 @@ extern "C" {
     pub fn set_muted(handle: &str, kind: &str, muted: bool) -> Result<js_sys::Promise, JsValue>;
 
     /// Inject a sender-bound MLS-exporter-derived frame key into the LiveKit
-    /// `ExternalE2EEKeyProvider` under `participant_id` and enable room
+    /// `SenderKeyProvider` under `participant_id` and enable room
     /// E2EE. `participant_id` is the sender the key belongs to (the local
     /// participant for our own publish, or a remote participant whose key we
     /// recomputed from the shared MLS exporter so we can decrypt its frames).
@@ -54,8 +54,12 @@ extern "C" {
     pub fn admit(handle: &str, identity: &str) -> Result<(), JsValue>;
 
     #[wasm_bindgen(js_name = arkretLivekitReconcile, catch)]
-    pub fn reconcile(handle: &str, identities: &js_sys::Array, cb: &JsValue)
-    -> Result<(), JsValue>;
+    pub fn reconcile(
+        handle: &str,
+        identities: &js_sys::Array,
+        cb: &JsValue,
+        refresh: &js_sys::Array,
+    ) -> Result<(), JsValue>;
 
     #[wasm_bindgen(js_name = arkretLivekitRefreshCredentials, catch)]
     pub fn refresh_credentials(

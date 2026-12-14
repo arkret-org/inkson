@@ -452,12 +452,12 @@ async fn device_authoring_requeries_only_across_a_same_session_device_refresh() 
             let realm = realm_id(REALM);
             let create =
                 arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [17; 32]);
-            let sidecar = arkret_sdk::SidecarId::from_event_id(&create);
-            let scope = arkret_sdk::ScopeRef::Sidecar {
-                sidecar_id: sidecar.clone(),
+            let sidecar = arkret_sdk::RealmId::from_event_id(&create);
+            let scope = arkret_sdk::ScopeRef::Realm {
+                realm_id: sidecar.clone(),
             };
             let digest = arkret_sdk::sidecar_participant_authority_digest(
-                &arkret_sdk::RealmId::from_event_id(&sidecar.event_id()),
+                &sidecar,
                 &realm,
                 &account,
                 &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [81; 32]),

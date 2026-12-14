@@ -15,6 +15,16 @@ fn key_backup_authorized_event_ref_for_device(
         .and_then(|device| device.authorized_event_ref.clone())
 }
 
+pub(crate) async fn fetch_recovery_policy(
+    http: &arkret_sdk::http_client::Client,
+) -> anyhow::Result<arkret_sdk::RecoveryPolicyStatusView> {
+    http.get(crate::wire_helpers::operation_http_path(
+        arkret_sdk::ServiceOperationId::SelfRecoveryPolicyResourceGetV1,
+    ))
+    .await
+    .map_err(anyhow::Error::from)
+}
+
 impl crate::transport::TransportClient {
     pub async fn put_key_backup(
         &self,
@@ -118,10 +128,7 @@ impl crate::transport::TransportClient {
     pub async fn get_recovery_policy(
         &self,
     ) -> anyhow::Result<arkret_sdk::RecoveryPolicyStatusView> {
-        self.sdk_http_client()?
-            .get("/_arkret/self/recovery-policy")
-            .await
-            .map_err(anyhow::Error::from)
+        fetch_recovery_policy(&self.sdk_http_client()?).await
     }
 
     /// Publish or rotate the principal's signed recovery policy.
@@ -172,10 +179,13 @@ impl crate::transport::TransportClient {
         &self,
         recovery_session_id: &str,
     ) -> anyhow::Result<arkret_sdk::RecoverySession> {
+        let path = crate::wire_helpers::bind_operation_path(
+            arkret_sdk::ServiceOperationId::SelfRecoverySessionResourceGetV1,
+            "recovery_session_id",
+            recovery_session_id,
+        )?;
         self.sdk_http_client()?
-            .get(&format!(
-                "/_arkret/self/recovery-sessions/{recovery_session_id}"
-            ))
+            .get(&path)
             .await
             .map_err(anyhow::Error::from)
     }

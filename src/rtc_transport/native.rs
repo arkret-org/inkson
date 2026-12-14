@@ -34,8 +34,10 @@ pub struct NativeRtcTransport {
     /// `ak.component.call.roster.v1` effective OR-Set. Moved into the driver event loop
     /// so each remote sender's recomputed key is injected into the webview
     /// LiveKit provider under the remote identity.
-    remote_keys: Option<Rc<PerSenderFrameKeys>>,
-    identity_to_device: BTreeMap<String, String>,
+    remote_keys: Rc<RefCell<Option<Rc<PerSenderFrameKeys>>>>,
+    identity_to_device: Rc<RefCell<BTreeMap<String, String>>>,
+    last_epoch_id: Option<u64>,
+    key_index: Rc<RefCell<u32>>,
     local: LocalMediaState,
     state: Rc<RefCell<TransportState>>,
     remotes: Rc<RefCell<Vec<RemoteParticipant>>>,
@@ -57,13 +59,31 @@ impl NativeRtcTransport {
             frame_key: Vec::new(),
             frame_key_installed: false,
             local_identity: session.participant_id.clone(),
-            remote_keys: None,
-            identity_to_device: BTreeMap::new(),
+            remote_keys: Rc::new(RefCell::new(None)),
+            identity_to_device: Rc::new(RefCell::new(BTreeMap::new())),
+            last_epoch_id: None,
+            key_index: Rc::new(RefCell::new(0)),
             local: LocalMediaState::default(),
             state: Rc::new(RefCell::new(TransportState::Idle)),
             remotes: Rc::new(RefCell::new(Vec::new())),
             expected_participants: Rc::new(RefCell::new(BTreeSet::new())),
             bridge: None,
+        }
+    }
+
+    fn reconcile(&mut self, expected: BTreeSet<String>, refresh: Vec<String>) {
+        self.remotes.borrow_mut().retain(|remote| {
+            expected.contains(&remote.identity) && refresh.binary_search(&remote.identity).is_err()
+        });
+        if let Some(bridge) = self.bridge.as_ref()
+            && bridge
+                .send(DriverCommand::ReconcileRoster {
+                    expected: expected.into_iter().collect(),
+                    refresh,
+                })
+                .is_err()
+        {
+            self.close();
         }
     }
 
@@ -129,26 +149,35 @@ impl MediaTransport for NativeRtcTransport {
     fn install_frame_key(
         &mut self,
         participant_id: &str,
+        epoch_id: u64,
         key: &[u8],
     ) -> Result<(), RtcClientError> {
         ensure_valid_frame_key(key)?;
+        if let Some(last_epoch_id) = self.last_epoch_id
+            && epoch_id <= last_epoch_id
+        {
+            return Err(RtcClientError::E2eeKeySourceUnauthorised);
+        }
+        let key_index = (epoch_id & u64::from(u32::MAX)) as u32;
         if let Some(bridge) = &self.bridge {
             bridge
                 .send(DriverCommand::SetE2eeKey {
                     identity: participant_id.to_owned(),
                     key: key.to_vec(),
-                    key_index: 0,
+                    key_index,
                 })
                 .map_err(|_| RtcClientError::FocusUnavailableForClient)?;
         }
         // Retain the verified 32-byte MLS-exporter key and the local sender
         // identity it is bound to so `connect_sfu` can inject it into the
-        // LiveKit ExternalE2EEKeyProvider under that identity in the webview.
+        // LiveKit SenderKeyProvider under that identity in the webview.
         self.frame_key.zeroize();
         self.frame_key.extend_from_slice(key);
         if !participant_id.trim().is_empty() {
             self.local_identity = participant_id.to_owned();
         }
+        self.last_epoch_id = Some(epoch_id);
+        *self.key_index.borrow_mut() = key_index;
         self.frame_key_installed = true;
         Ok(())
     }
@@ -158,19 +187,44 @@ impl MediaTransport for NativeRtcTransport {
         keys: Rc<PerSenderFrameKeys>,
         identity_to_device: BTreeMap<String, String>,
     ) {
-        self.remote_keys = Some(keys);
-        self.identity_to_device = identity_to_device;
+        *self.remote_keys.borrow_mut() = Some(keys);
+        *self.identity_to_device.borrow_mut() = identity_to_device;
+        if self.bridge.is_some() {
+            let expected = self.expected_participants.borrow().clone();
+            let refresh = expected.iter().cloned().collect();
+            self.reconcile(expected, refresh);
+        }
     }
 
     fn clear_frame_keys(&mut self) {
         self.frame_key.zeroize();
         self.frame_key_installed = false;
-        self.remote_keys = None;
-        self.identity_to_device.clear();
+        *self.remote_keys.borrow_mut() = None;
+        self.identity_to_device.borrow_mut().clear();
     }
 
     fn set_expected_participants(&mut self, expected: &BTreeSet<String>) {
         *self.expected_participants.borrow_mut() = expected.clone();
+    }
+
+    fn update_roster(&mut self, devices: BTreeMap<String, String>) {
+        let expected: BTreeSet<_> = devices.keys().cloned().collect();
+        if *self.identity_to_device.borrow() == devices
+            && *self.expected_participants.borrow() == expected
+        {
+            return;
+        }
+        let previous = self.identity_to_device.replace(devices);
+        let refresh = previous
+            .into_iter()
+            .filter_map(|(identity, device)| {
+                (expected.contains(&identity)
+                    && self.identity_to_device.borrow().get(&identity) != Some(&device))
+                .then_some(identity)
+            })
+            .collect();
+        self.set_expected_participants(&expected);
+        self.reconcile(expected, refresh);
     }
 
     fn connect_sfu(&mut self, session: &JoinedMediaSession) -> Result<(), RtcClientError> {
@@ -191,6 +245,7 @@ impl MediaTransport for NativeRtcTransport {
             video: self.desired_video,
             frame_key: self.frame_key.clone(),
             local_identity: self.local_identity.clone(),
+            key_index: *self.key_index.borrow(),
         })
         .map_err(|_| RtcClientError::FocusUnavailableForClient)?;
         let bridge = Rc::new(bridge);
@@ -201,6 +256,7 @@ impl MediaTransport for NativeRtcTransport {
         let expected = self.expected_participants.clone();
         let remote_keys = self.remote_keys.clone();
         let identity_to_device = self.identity_to_device.clone();
+        let key_index = self.key_index.clone();
         owner
             .spawn(async move {
                 while let Some(event) = receiver.recv().await {
@@ -212,31 +268,17 @@ impl MediaTransport for NativeRtcTransport {
                         DriverEvent::Ready => {}
                         DriverEvent::Connected => *state.borrow_mut() = TransportState::Connected,
                         DriverEvent::Participant { identity } => {
-                            if cross_check_participant_id(&identity, &expected.borrow()).is_err() {
-                                continue;
-                            }
-                            if let Some(keys) = remote_keys.as_ref()
-                                && let Some(device) = identity_to_device.get(&identity)
-                                && let Ok(key) = keys.derive_remote_key(&identity, device)
-                                && bridge
-                                    .send(DriverCommand::SetE2eeKey {
-                                        identity: identity.clone(),
-                                        key: key.to_vec(),
-                                        key_index: 0,
-                                    })
-                                    .is_err()
-                            {
+                            if !handle_driver_participant(
+                                &bridge,
+                                identity,
+                                &expected,
+                                &remote_keys,
+                                &identity_to_device,
+                                *key_index.borrow(),
+                                &remotes,
+                            ) {
                                 *state.borrow_mut() = TransportState::Failed;
                                 break;
-                            }
-                            let mut roster = remotes.borrow_mut();
-                            if !roster.iter().any(|remote| remote.identity == identity) {
-                                roster.push(RemoteParticipant {
-                                    identity,
-                                    audio_active: true,
-                                    video_active: false,
-                                    screen_active: false,
-                                });
                             }
                         }
                         DriverEvent::Failed { .. } => {
@@ -336,6 +378,53 @@ impl Drop for NativeRtcTransport {
     }
 }
 
+/// Process a remote participant announcement fail-closed: return `false` only
+/// when the bridge IPC channel itself failed (`TransportState::Failed`). When
+/// roster validation, device mapping, or frame-key derivation fails, return
+/// `true` without admitting the participant to `remotes`.
+fn handle_driver_participant(
+    bridge: &MediaHost,
+    identity: String,
+    expected: &Rc<RefCell<BTreeSet<String>>>,
+    remote_keys: &Rc<RefCell<Option<Rc<PerSenderFrameKeys>>>>,
+    identity_to_device: &Rc<RefCell<BTreeMap<String, String>>>,
+    key_index: u32,
+    remotes: &Rc<RefCell<Vec<RemoteParticipant>>>,
+) -> bool {
+    if cross_check_participant_id(&identity, &expected.borrow()).is_err() {
+        return true;
+    }
+    let Some(keys) = remote_keys.borrow().clone() else {
+        return true;
+    };
+    let Some(device) = identity_to_device.borrow().get(&identity).cloned() else {
+        return true;
+    };
+    let Ok(key) = keys.derive_remote_key(&identity, &device) else {
+        return true;
+    };
+    if bridge
+        .send(DriverCommand::SetE2eeKey {
+            identity: identity.clone(),
+            key: key.to_vec(),
+            key_index,
+        })
+        .is_err()
+    {
+        return false;
+    }
+    let mut roster = remotes.borrow_mut();
+    if !roster.iter().any(|remote| remote.identity == identity) {
+        roster.push(RemoteParticipant {
+            identity,
+            audio_active: true,
+            video_active: false,
+            screen_active: false,
+        });
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -399,14 +488,15 @@ mod tests {
     #[test]
     fn call_close_evicts_frame_key_and_device_mapping() {
         let mut transport = NativeRtcTransport::new(&session());
-        transport.install_frame_key("local", &[7; 32]).unwrap();
+        transport.install_frame_key("local", 0, &[7; 32]).unwrap();
         transport
             .identity_to_device
+            .borrow_mut()
             .insert("remote".into(), "device".into());
         transport.close();
         assert!(transport.frame_key.is_empty());
         assert!(transport.ensure_frame_key().is_err());
-        assert!(transport.identity_to_device.is_empty());
+        assert!(transport.identity_to_device.borrow().is_empty());
     }
 
     #[test]
@@ -423,14 +513,131 @@ mod tests {
         let session = session();
         let mut t = NativeRtcTransport::new(&session);
         assert_eq!(
-            t.install_frame_key("ak:rtc_participant:self", &[0u8; 16])
+            t.install_frame_key("ak:rtc_participant:self", 0, &[0u8; 16])
                 .unwrap_err(),
             RtcClientError::E2eeKeySourceUnauthorised
         );
         assert!(
-            t.install_frame_key("ak:rtc_participant:self", &[0u8; 32])
+            t.install_frame_key("ak:rtc_participant:self", 0, &[0u8; 32])
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn install_frame_key_enforces_monotonic_epoch_id_and_advances_key_index() {
+        let (host, receiver) = MediaHost::test_channel();
+        let mut t = NativeRtcTransport::new(&session());
+        t.bridge = Some(Rc::new(host));
+        t.install_frame_key("ak:rtc_participant:self", 3, &[1u8; 32])
+            .unwrap();
+        assert_eq!(*t.key_index.borrow(), 3);
+        assert_eq!(
+            t.install_frame_key("ak:rtc_participant:self", 3, &[2u8; 32])
+                .unwrap_err(),
+            RtcClientError::E2eeKeySourceUnauthorised
+        );
+        assert_eq!(
+            t.install_frame_key("ak:rtc_participant:self", 2, &[2u8; 32])
+                .unwrap_err(),
+            RtcClientError::E2eeKeySourceUnauthorised
+        );
+        t.install_frame_key("ak:rtc_participant:self", 4, &[3u8; 32])
+            .unwrap();
+        assert_eq!(*t.key_index.borrow(), 4);
+
+        let mut observed_indices = Vec::new();
+        while let Ok(frame) = receiver.try_recv() {
+            let body = &frame[..frame.len() - 1];
+            let cmd: DriverCommand = serde_json::from_slice(body).unwrap();
+            if let DriverCommand::SetE2eeKey { key_index, .. } = cmd {
+                observed_indices.push(key_index);
+            }
+        }
+        assert_eq!(observed_indices, vec![3, 4]);
+    }
+
+    #[test]
+    fn update_roster_updates_shared_maps_and_emits_reconcile_eviction() {
+        let (host, receiver) = MediaHost::test_channel();
+        let mut t = NativeRtcTransport::new(&session());
+        t.bridge = Some(Rc::new(host));
+        let shared_devices = t.identity_to_device.clone();
+        let shared_expected = t.expected_participants.clone();
+
+        t.remotes.borrow_mut().push(RemoteParticipant {
+            identity: "ak:rtc_participant:bob".to_owned(),
+            audio_active: true,
+            video_active: false,
+            screen_active: false,
+        });
+        t.remotes.borrow_mut().push(RemoteParticipant {
+            identity: "ak:rtc_participant:removed".to_owned(),
+            audio_active: true,
+            video_active: false,
+            screen_active: false,
+        });
+
+        let mut next_devices = BTreeMap::new();
+        next_devices.insert(
+            "ak:rtc_participant:bob".to_owned(),
+            "ak:device:01904100-0000-7000-8000-000000000009".to_owned(),
+        );
+        t.update_roster(next_devices.clone());
+
+        assert_eq!(*shared_devices.borrow(), next_devices);
+        assert!(shared_expected.borrow().contains("ak:rtc_participant:bob"));
+        assert!(
+            !shared_expected
+                .borrow()
+                .contains("ak:rtc_participant:removed")
+        );
+        assert_eq!(t.remotes().len(), 1);
+        assert_eq!(t.remotes()[0].identity, "ak:rtc_participant:bob");
+
+        let frame = receiver.try_recv().unwrap();
+        let cmd: DriverCommand = serde_json::from_slice(&frame[..frame.len() - 1]).unwrap();
+        assert!(matches!(
+            cmd,
+            DriverCommand::ReconcileRoster { ref expected, ref refresh } if refresh.is_empty() && *expected == vec!["ak:rtc_participant:bob".to_owned()]
+        ));
+        next_devices.insert(
+            "ak:rtc_participant:bob".to_owned(),
+            "replacement".to_owned(),
+        );
+        t.update_roster(next_devices);
+        assert!(t.remotes().is_empty());
+        let frame = receiver.try_recv().unwrap();
+        let cmd: DriverCommand = serde_json::from_slice(&frame[..frame.len() - 1]).unwrap();
+        assert!(
+            matches!(&cmd, DriverCommand::ReconcileRoster { expected, refresh }
+            if refresh == expected && refresh.as_slice() == ["ak:rtc_participant:bob"])
+        );
+    }
+
+    #[test]
+    fn driver_participant_fails_closed_when_key_source_or_device_missing() {
+        let (host, receiver) = MediaHost::test_channel();
+        let expected = Rc::new(RefCell::new(BTreeSet::from([
+            ("ak:rtc_participant:bob".to_owned())
+        ])));
+        let remote_keys = Rc::new(RefCell::new(None));
+        let identity_to_device = Rc::new(RefCell::new(BTreeMap::from([(
+            "ak:rtc_participant:bob".to_owned(),
+            "ak:device:01904100-0000-7000-8000-000000000009".to_owned(),
+        )])));
+        let remotes = Rc::new(RefCell::new(Vec::new()));
+
+        assert!(handle_driver_participant(
+            &host,
+            "ak:rtc_participant:bob".to_owned(),
+            &expected,
+            &remote_keys,
+            &identity_to_device,
+            0,
+            &remotes,
+        ));
+        assert!(remotes.borrow().is_empty());
+        assert!(receiver.try_recv().is_err());
     }
 
     #[test]

@@ -150,7 +150,7 @@ mod committed_producer_proof_tests {
         );
         let event = committed_message(
             account_actor("ghost.example"),
-            Some(executor),
+            Some(executor.clone()),
             "applet.example",
             "applet-service-key",
         );
@@ -173,10 +173,7 @@ mod committed_producer_proof_tests {
             timeline[0].crypto_state,
             MessageCryptoState::NeedsVerification
         );
-        assert_eq!(
-            timeline[0].executed_by.as_deref(),
-            Some("ak:did_core:web:applet.example")
-        );
+        assert_eq!(timeline[0].executed_by, Some(executor));
         let mut tampered = event.clone();
         tampered["payload"]["content"]["body"] = json!("changed after signing");
         assert!(chat_messages_from_events_with_sidecar(REALM, &[tampered], None, None).is_empty());
@@ -211,21 +208,37 @@ mod act_on_behalf_tests {
         }
     }
 
+    fn service_actor(principal_id: &str) -> arkret_sdk::ActorId {
+        arkret_sdk::ActorId::service(arkret_sdk::DidCoreId::new(principal_id.to_owned()).unwrap())
+    }
+
     #[test]
     fn act_on_behalf_label_resolves_executor_agent() {
         let agent = "ak:did_core:web:agents.example:summary";
+        let agent_actor = service_actor(agent);
         let controller = "ak:did_core:web:example.com:users:alice";
+        let controller_actor = arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
+            arkret_sdk::DidCoreId::new(controller.to_owned()).unwrap(),
+            arkret_sdk::DidCoreId::new("ak:did_core:web:station.example").unwrap(),
+        ));
         let participants = vec![agent_participant(agent)];
         // Controller is actor_id (sender); agent is executed_by.
-        let label = act_on_behalf_agent_label(controller, Some(agent), &participants);
+        let label = act_on_behalf_agent_label(
+            Some(&controller_actor),
+            controller,
+            Some(&agent_actor),
+            &participants,
+        );
         assert_eq!(label.as_deref(), Some("Summary Assistant"));
     }
 
     #[test]
     fn act_on_behalf_label_none_when_no_executed_by() {
         let controller = "ak:did_core:web:example.com:users:alice";
-        assert_eq!(act_on_behalf_agent_label(controller, None, &[]), None);
-        assert_eq!(act_on_behalf_agent_label(controller, Some(""), &[]), None);
+        assert_eq!(
+            act_on_behalf_agent_label(None, controller, None, &[]),
+            None
+        );
     }
 
     #[test]
@@ -233,10 +246,52 @@ mod act_on_behalf_tests {
         // Reply-as-agent: the agent itself is the sender, so there is no
         // separate "via" attribution.
         let agent = "ak:did_core:web:agents.example:summary";
+        let agent_actor = service_actor(agent);
         let participants = vec![agent_participant(agent)];
         assert_eq!(
-            act_on_behalf_agent_label(agent, Some(agent), &participants),
+            act_on_behalf_agent_label(Some(&agent_actor), agent, Some(&agent_actor), &participants),
             None
         );
+    }
+
+    #[test]
+    fn act_on_behalf_label_renders_known_non_agent_executor() {
+        let controller = "ak:did_core:web:example.com:users:alice";
+        let controller_actor = arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
+            arkret_sdk::DidCoreId::new(controller.to_owned()).unwrap(),
+            arkret_sdk::DidCoreId::new("ak:did_core:web:station-a.example").unwrap(),
+        ));
+        let delegate = "ak:did_core:web:example.com:users:bob";
+        let delegate_actor = arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
+            arkret_sdk::DidCoreId::new(delegate.to_owned()).unwrap(),
+            arkret_sdk::DidCoreId::new("ak:did_core:web:station-b.example").unwrap(),
+        ));
+        let mut non_agent = agent_participant(delegate);
+        non_agent.actor_id = Some(delegate_actor.clone());
+        non_agent.is_agent = false;
+        non_agent.agent_metadata = None;
+        non_agent.display_name = Some("Bob Delegate".to_owned());
+        let label = act_on_behalf_agent_label(
+            Some(&controller_actor),
+            controller,
+            Some(&delegate_actor),
+            &[non_agent],
+        );
+        assert_eq!(label.as_deref(), Some("Bob Delegate"));
+    }
+
+    #[test]
+    fn act_on_behalf_label_compares_full_actor_id() {
+        let shared_principal = "ak:did_core:web:example.com:users:alice";
+        let actor_a = arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
+            arkret_sdk::DidCoreId::new(shared_principal.to_owned()).unwrap(),
+            arkret_sdk::DidCoreId::new("ak:did_core:web:station-a.example").unwrap(),
+        ));
+        let actor_b = arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
+            arkret_sdk::DidCoreId::new(shared_principal.to_owned()).unwrap(),
+            arkret_sdk::DidCoreId::new("ak:did_core:web:station-b.example").unwrap(),
+        ));
+        let label = act_on_behalf_agent_label(Some(&actor_a), shared_principal, Some(&actor_b), &[]);
+        assert!(label.is_some());
     }
 }

@@ -234,7 +234,11 @@ impl EventSubmitter {
                     .mls_group_state_ref_for_scope(scope, &snapshot.group_id, snapshot.epoch)
                     .map_err(anyhow::Error::msg)?;
                 let sidecar = match scope {
-                    arkret_sdk::ScopeRef::Sidecar { sidecar_id, .. } => Some(sidecar_id),
+                    arkret_sdk::ScopeRef::Realm { realm_id }
+                        if state.verified_sidecar_inputs(realm_id.as_str()).is_ok() =>
+                    {
+                        Some(realm_id)
+                    }
                     _ => None,
                 };
                 crate::mls::runtime::encrypt_message_with_device_snapshot(

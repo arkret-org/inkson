@@ -38,8 +38,8 @@ impl MlsFixture {
             controller.station_id.clone(),
         ));
         let realm = arkret_sdk::RealmId::from_event_id(&id(8));
-        let scope = ScopeRef::Sidecar {
-            sidecar_id: arkret_sdk::SidecarId::from_event_id(&id(9)),
+        let scope = ScopeRef::Realm {
+            realm_id: arkret_sdk::RealmId::from_event_id(&id(9)),
         };
         let creator = arkret_sdk::ArkretMlsIdentity::new_agent(
             agent.clone(),
@@ -65,7 +65,11 @@ impl MlsFixture {
             .install_local_creator_binding(agent.clone(), None)
             .unwrap();
         let base = id(21);
-        let ScopeRef::Sidecar { sidecar_id, .. } = &scope else {
+        let ScopeRef::Realm {
+            realm_id: sidecar_id,
+            ..
+        } = &scope
+        else {
             unreachable!()
         };
         let binding = arkret_sdk::MlsGovernanceBindingPayload::sidecar(
@@ -75,7 +79,7 @@ impl MlsFixture {
             1,
             0,
             arkret_sdk::sidecar_participant_authority_digest(
-                &arkret_sdk::RealmId::from_event_id(&sidecar_id.event_id()),
+                sidecar_id,
                 &realm,
                 &controller,
                 &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [81; 32]),
@@ -464,8 +468,8 @@ fn warm_mls_cache_does_not_borrow_another_epoch_state_reference_or_scope() {
     );
 
     let mut other_sidecar = event.clone();
-    other_sidecar.scope_ref = ScopeRef::Sidecar {
-        sidecar_id: arkret_sdk::SidecarId::from_event_id(&id(92)),
+    other_sidecar.scope_ref = ScopeRef::Realm {
+        realm_id: arkret_sdk::RealmId::from_event_id(&id(92)),
     };
     assert!(
         fixture

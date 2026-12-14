@@ -116,10 +116,10 @@ pub(crate) struct ChatMessage {
     pub(crate) sender: String,
     /// §4.10 — envelope-level `executed_by`. Present only for
     /// act-on-behalf events: `sender` (actor_id) is the controller and
-    /// `executed_by` is the agent that performed the action. Drives the
-    /// "X via Y" double-signature attribution. `None` for ordinary and
-    /// reply-as-agent messages.
-    pub(crate) executed_by: Option<String>,
+    /// `executed_by` is the agent or delegate that performed the action.
+    /// Drives the "X via Y" double-signature attribution. `None` for
+    /// ordinary and reply-as-agent messages.
+    pub(crate) executed_by: Option<arkret_sdk::ActorId>,
     pub(crate) body: String,
     /// Protocol-declared text format. `None` is a safe literal-text fallback
     /// for remote Content Blocks that omit the SHOULD-level discriminator.

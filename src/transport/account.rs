@@ -588,8 +588,11 @@ pub async fn get_invite_receive_policy(
     http: &arkret_sdk::http_client::Client,
     account_id: &arkret_sdk::AccountId,
 ) -> anyhow::Result<crate::models::InviteReceivePolicy> {
-    let policy: crate::models::InviteReceivePolicy =
-        http.get("/_arkret/self/invite-receive-policy").await?;
+    let policy: crate::models::InviteReceivePolicy = http
+        .get(crate::wire_helpers::operation_http_path(
+            arkret_sdk::ServiceOperationId::SelfInviteReceivePolicyResourceGetV1,
+        ))
+        .await?;
     if &policy.account_id != account_id {
         anyhow::bail!("invite receive policy belongs to a different account");
     }

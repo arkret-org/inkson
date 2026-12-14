@@ -153,8 +153,7 @@ pub(super) fn call_account_name(
     account: &arkret_sdk::AccountId,
 ) -> Option<String> {
     let actor = arkret_sdk::ActorId::account(account.clone());
-    if arkret_sdk::SidecarId::new(realm.to_owned()).is_ok() {
-        let audience = store.confirmed_call_audience(realm)?;
+    if let Some(audience) = store.confirmed_call_audience(realm) {
         return (audience.controller_account_id == *account
             || audience
                 .agents()
@@ -194,7 +193,7 @@ pub(crate) fn call_member_choices(
     realm: &str,
     own: Option<&arkret_sdk::AccountId>,
 ) -> Vec<(String, String)> {
-    if arkret_sdk::SidecarId::new(realm.to_owned()).is_ok() {
+    if store.verified_sidecar_inputs(realm).is_ok() {
         return store
             .confirmed_call_audience(realm)
             .into_iter()

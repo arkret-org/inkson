@@ -193,11 +193,21 @@ pub(super) fn upload_dropped_attachments(
         };
         return;
     };
+    let Some(session) = application_context(controller) else {
+        return;
+    };
     let selected_is_private = controller.channels.get_untracked().iter().any(|channel| {
         channel.strand_id == controller.selected_channel.get_untracked()
             && channel.is_private_sidecar
     });
-    if selected_is_private && !matches!(scope, arkret_sdk::ScopeRef::Sidecar { .. }) {
+    let is_sidecar_scope = matches!(
+        &scope,
+        arkret_sdk::ScopeRef::Realm { realm_id }
+            if session
+                .state_store
+                .read(|store| store.verified_sidecar_inputs(realm_id.as_str()).is_ok())
+    );
+    if selected_is_private && !is_sidecar_scope {
         {
             let next_value = "Attachment upload requires a verified conversation scope.".into();
             status.revise(|value| *value = next_value);
@@ -205,9 +215,6 @@ pub(super) fn upload_dropped_attachments(
         return;
     }
     let attachments = controller.attachments;
-    let Some(session) = application_context(controller) else {
-        return;
-    };
     let generation = session.session_generation.get_untracked();
     let selected = controller.selected_channel.get_untracked().clone();
     let target_revision = controller.attachment_target_revision.get_untracked();
@@ -261,10 +268,12 @@ pub(super) fn upload_dropped_attachments(
                 let salt = arkret_crypto::blob_aead::fresh_content_key_salt()?;
                 let (context, checkpoint, state_tree_ref, nonce_prefix) = match gate {
                     crate::mls::send_gate::MlsSendGate::Plaintext => {
-                        anyhow::ensure!(
-                            !matches!(scope, arkret_sdk::ScopeRef::Sidecar { .. }),
-                            "private attachments require MLS"
+                        let private_scope = matches!(
+                            &scope,
+                            arkret_sdk::ScopeRef::Realm { realm_id }
+                                if store.read(|s| s.verified_sidecar_inputs(realm_id.as_str()).is_ok())
                         );
+                        anyhow::ensure!(!private_scope, "private attachments require MLS");
                         (None, None, None, None)
                     }
                     crate::mls::send_gate::MlsSendGate::Encrypted(current) => {

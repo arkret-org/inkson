@@ -491,9 +491,18 @@ pub(crate) async fn resolve_public_root_context(
     cipher_suite: &str,
 ) -> anyhow::Result<arkret_models_crypto::ContentRootContext> {
     let http = source.http_client()?;
-    let (strategy, strategy_ref) = if let arkret_sdk::ScopeRef::Sidecar { sidecar_id } = scope {
-        let stream = arkret_sdk::StreamRef::Sidecar {
-            sidecar_id: sidecar_id.clone(),
+    let realm = scope.require_realm_id()?;
+    let genesis_row = source.committed_event_get(&realm.event_id()).await?;
+    anyhow::ensure!(
+        genesis_row.session() == source.session()? && genesis_row.request() == &realm.event_id(),
+        "Realm genesis belongs to another request or session"
+    );
+    let is_sidecar = genesis_row
+        .value()
+        .is_ok_and(|row| row.reducer_input().is_some_and(arkret_sdk::Event::is_sidecar_genesis));
+    let (strategy, strategy_ref) = if is_sidecar {
+        let stream = arkret_sdk::StreamRef::Realm {
+            realm_id: realm.clone(),
         };
         let snapshot = source.snapshot_head(&stream).await?;
         garth::own_station_results::consume_bound_snapshot(&snapshot, &stream)?;
@@ -535,7 +544,6 @@ pub(crate) async fn resolve_public_root_context(
             }
         }
     } else {
-        let realm = scope.require_realm_id()?;
         let principal_request = arkret_sdk::CurrentPrincipalRequestBody {
             request_id: arkret_sdk::RequestId::new_v7_at(crate::clock::now_unix_ms()),
             account_id: source.session()?.account_id().clone(),

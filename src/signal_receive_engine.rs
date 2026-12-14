@@ -701,7 +701,7 @@ impl InksonSignalSink {
         ) = (
             signal.product_authority.as_deref(),
             product_target(signal),
-            signal.scope_ref().sidecar_id(),
+            signal.scope_ref().realm_id(),
         )
         else {
             return false;
@@ -726,7 +726,7 @@ impl InksonSignalSink {
             let Ok((snapshot,history)) = store.verified_sidecar_inputs(id.as_str()) else {return false};
             if !snapshot.visible_stream_heads.contains(&material.current_scope_head) ||
                !snapshot.current_state_entries.iter().any(|row| matches!(row,arkret_sdk::CurrentState::Value {
-                   selector:arkret_sdk::CurrentSelector::SidecarContext {sidecar_id,source_context_ref:context},
+                   selector:arkret_sdk::CurrentSelector::SidecarContext {realm_id: sidecar_id,source_context_ref:context},
                    source_stream_ref,..} if sidecar_id == id && context==source_context_ref && source_stream_ref == &material.current_scope_head.stream_ref)) {
                 return false;
             }
@@ -817,11 +817,13 @@ impl InksonSignalSink {
 
     async fn strand_target_at_verified_cut(&self, signal: &AdmittedSignal) -> garth::Result<bool> {
         if product_target(signal).is_some()
-            && (signal.scope_ref().sidecar_id().is_some()
-                || matches!(
-                    product_target(signal),
-                    Some(SignalTargetRef::SidecarContext { .. })
-                ))
+            && (matches!(
+                signal.product_authority.as_deref(),
+                Some(SignalProductAuthority::Sidecar(_))
+            ) || matches!(
+                product_target(signal),
+                Some(SignalTargetRef::SidecarContext { .. })
+            ))
         {
             return Ok(self.private_product_allowed(signal, crate::clock::now_utc()));
         }
@@ -1069,7 +1071,13 @@ impl InksonSignalSink {
         let arkret_sdk::SignalPlaintext::CallSignal(call) = &signal.payload else {
             return Ok(false);
         };
-        if let arkret_sdk::ScopeRef::Sidecar { sidecar_id } = signal.scope_ref().authority_scope() {
+        if let arkret_sdk::ScopeRef::Realm {
+            realm_id: sidecar_id,
+        } = signal.scope_ref().authority_scope()
+            && self
+                .state_store
+                .read(|store| store.verified_sidecar_inputs(sidecar_id.as_str()).is_ok())
+        {
             return Ok(self.state_store.read(|store|store.call_product_view(sidecar_id.as_str()).is_some_and(|view|{
                 view.entries.iter().any(|arkret_wire::CurrentState::Value{selector,value,..}|{
                     matches!(selector,arkret_wire::CurrentSelector::CallState{call_id} if call_id==&call.call_id) &&

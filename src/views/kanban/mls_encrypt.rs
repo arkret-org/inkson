@@ -105,7 +105,7 @@ impl EncryptedPatchPlan {
 
 #[derive(Clone, Debug)]
 pub(super) struct SidecarTrackWriteContext {
-    pub sidecar_id: Option<arkret_sdk::SidecarId>,
+    pub sidecar_id: Option<arkret_sdk::RealmId>,
     pub ready: bool,
 }
 
@@ -140,8 +140,8 @@ pub(super) async fn encrypt_private_card_detail_patch_values_for_effective_scope
         let realm_id_typed = arkret_sdk::RealmId::new(realm_id.to_owned())
             .map_err(|error| format!("invalid card Realm id: {error}"))?;
         let effective_scope = match sidecar {
-            Some(context) => arkret_sdk::ScopeRef::Sidecar {
-                sidecar_id: context
+            Some(context) => arkret_sdk::ScopeRef::Realm {
+                realm_id: context
                     .sidecar_id
                     .clone()
                     .filter(|_| context.ready)
@@ -172,8 +172,8 @@ pub(super) async fn encrypt_private_card_detail_patch_values_for_effective_scope
     }
     let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
     let scope = match sidecar.and_then(|s| s.sidecar_id.as_ref()) {
-        Some(id) => arkret_sdk::ScopeRef::Sidecar {
-            sidecar_id: id.clone(),
+        Some(id) => arkret_sdk::ScopeRef::Realm {
+            realm_id: id.clone(),
         },
         None => arkret_sdk::ScopeRef::Realm {
             realm_id: arkret_sdk::RealmId::new(realm_id).map_err(|e| e.to_string())?,
@@ -317,8 +317,8 @@ pub(super) fn encrypt_private_card_detail_patch_values_with_store_for_effective_
         .collect::<Vec<_>>();
     let sidecar_id = sidecar.and_then(|context| context.sidecar_id.as_ref());
     let effective_scope = match sidecar_id {
-        Some(sidecar_id) => arkret_sdk::ScopeRef::Sidecar {
-            sidecar_id: sidecar_id.clone(),
+        Some(sidecar_id) => arkret_sdk::ScopeRef::Realm {
+            realm_id: sidecar_id.clone(),
         },
         None => arkret_sdk::ScopeRef::Realm {
             realm_id: arkret_sdk::RealmId::new(realm_id.to_owned())
@@ -459,15 +459,12 @@ pub(super) async fn dispatch_card_detail_update(
         });
         return false;
     };
-    let sidecar_effective_scope = match sidecar_track_write
+    let sidecar_effective_scope = sidecar_track_write
         .as_ref()
         .and_then(|context| context.sidecar_id.as_ref())
-    {
-        Some(sidecar_id) => Some(arkret_sdk::ScopeRef::Sidecar {
-            sidecar_id: sidecar_id.clone(),
-        }),
-        None => None,
-    };
+        .map(|sidecar_id| arkret_sdk::ScopeRef::Realm {
+            realm_id: sidecar_id.clone(),
+        });
     let source_scope = match sidecar_effective_scope.clone() {
         Some(scope) => scope,
         None => match arkret_sdk::RealmId::new(realm_id.clone()) {

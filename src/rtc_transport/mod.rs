@@ -95,14 +95,19 @@ pub trait MediaTransport {
     fn set_screen_share(&mut self, enabled: bool) -> Result<bool, RtcClientError>;
 
     /// Install the local sender's MLS-exporter-derived SFrame frame key into
-    /// the transport's E2EE keyprovider, bound to the local
+    /// the transport's E2EE keyprovider for `epoch_id`, bound to the local
     /// `participant_id` (`media-service-binding.md` §8.1: the frame key is
     /// sender-bound, so it is installed under the sender's own identity, never a
     /// room-wide slot). MUST reject any 0-length / non-32-byte key (the only
-    /// valid source is [`crate::media::rtc::join_call_media`]). Failing to
+    /// valid source is [`crate::media::rtc::join_call_media`]) and MUST enforce
+    /// strictly monotonic `epoch_id` progression across rotations. Failing to
     /// install MUST fail closed — the call MUST NOT reach `Connected`.
-    fn install_frame_key(&mut self, participant_id: &str, key: &[u8])
-    -> Result<(), RtcClientError>;
+    fn install_frame_key(
+        &mut self,
+        participant_id: &str,
+        epoch_id: u64,
+        key: &[u8],
+    ) -> Result<(), RtcClientError>;
 
     /// Provide the per-sender remote frame-key deriver plus the
     /// `participant_id → device_id` map read from the verified

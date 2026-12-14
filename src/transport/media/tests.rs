@@ -674,8 +674,8 @@ fn private_capture_uses_the_installed_call_key_and_signing_device() {
     let actor = account_actor("ak:did_core:web:station.example");
     let device =
         arkret_sdk::DeviceId::new("ak:device:01964137-0000-7000-8000-000000000001").unwrap();
-    let scope = ScopeRef::Sidecar {
-        sidecar_id: arkret_sdk::SidecarId::from_event_id(&event_id(42)),
+    let scope = ScopeRef::Realm {
+        realm_id: arkret_sdk::RealmId::from_event_id(&event_id(42)),
     };
     let group = ScopeRef::call(scope.clone(), call()).unwrap();
     let mut rows = current();

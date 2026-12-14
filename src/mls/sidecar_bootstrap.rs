@@ -93,8 +93,8 @@ async fn ensure_sidecar_mls_genesis(
 ) -> anyhow::Result<arkret_sdk::SidecarView> {
     trace_preparation_stage("genesis_entered");
     guard()?;
-    let scope = arkret_sdk::ScopeRef::Sidecar {
-        sidecar_id: expected.sidecar.id.clone(),
+    let scope = arkret_sdk::ScopeRef::Realm {
+        realm_id: expected.sidecar.id.clone(),
     };
     let group_id = scope.canonical_mls_group_id()?;
     let lock_key = format!("{authority}|{device}|{group_id}");
@@ -332,7 +332,8 @@ fn sidecar_repair_plan(
 ) -> anyhow::Result<SidecarRepairPlan> {
     anyhow::ensure!(
         accepted.effective_scope() == next.effective_scope()
-            && matches!(next.effective_scope(), arkret_sdk::ScopeRef::Sidecar { .. }),
+            && matches!(next.effective_scope(), arkret_sdk::ScopeRef::Realm { .. })
+            && next.participant_authority_digest().is_some(),
         "Sidecar repair crossed its signed native scope"
     );
     let matches = |leaf: &arkret_sdk::MlsVerifiedLeafBinding| {
@@ -440,7 +441,7 @@ async fn reconcile_existing_sidecar_leaves(
     state: &StateStoreHandle,
     authority: &arkret_sdk::AccountId,
     device: &arkret_sdk::DeviceId,
-    sidecar_id: &arkret_sdk::SidecarId,
+    sidecar_id: &arkret_sdk::RealmId,
     guard: &ReconciliationGuard,
 ) -> anyhow::Result<()> {
     guard()?;
@@ -449,8 +450,8 @@ async fn reconcile_existing_sidecar_leaves(
     let view = http.sidecar_get(sidecar_id).await?;
     guard()?;
     genesis_binding(&view, authority)?;
-    let scope = arkret_sdk::ScopeRef::Sidecar {
-        sidecar_id: sidecar_id.clone(),
+    let scope = arkret_sdk::ScopeRef::Realm {
+        realm_id: sidecar_id.clone(),
     };
     let devices = crate::transport::keys::list_devices(&http).await?;
     guard()?;
@@ -772,8 +773,8 @@ async fn reconcile_sidecar_mls_attempt(
         .context("Sidecar Genesis preparation failed")?;
     trace_preparation_stage("reconciliation_genesis_ready");
     guard()?;
-    let scope = arkret_sdk::ScopeRef::Sidecar {
-        sidecar_id: view.sidecar.id.clone(),
+    let scope = arkret_sdk::ScopeRef::Realm {
+        realm_id: view.sidecar.id.clone(),
     };
     let group_id = scope.canonical_mls_group_id()?;
     let lock = crate::mls::admission::mls_admission_authoring_lock(&format!(
@@ -808,7 +809,7 @@ async fn reconcile_sidecar_mls_attempt(
     guard()?;
     genesis_binding(&view, authority)?;
     anyhow::ensure!(
-        scope.sidecar_id() == Some(&view.sidecar.id)
+        scope.realm_id() == Some(&view.sidecar.id)
             && view.participant_authority == expected.participant_authority,
         "Sidecar target cut changed its native scope"
     );
@@ -863,7 +864,7 @@ async fn reconcile_sidecar_mls_attempt(
         guard()?;
         genesis_binding(&view, authority)?;
         anyhow::ensure!(
-            scope.sidecar_id() == Some(&view.sidecar.id)
+            scope.realm_id() == Some(&view.sidecar.id)
                 && view.participant_authority == expected.participant_authority,
             "Private audience or scope changed"
         );
@@ -962,7 +963,7 @@ async fn reconcile_sidecar_mls_attempt(
         guard()?;
         genesis_binding(&after, authority)?;
         anyhow::ensure!(
-            scope.sidecar_id() == Some(&after.sidecar.id)
+            scope.realm_id() == Some(&after.sidecar.id)
                 && after.participant_authority == view.participant_authority
                 && after
                     .mls_context
@@ -1130,7 +1131,10 @@ pub(crate) mod tests {
         previous: u64,
         next: u64,
     ) -> arkret_sdk::MlsGovernanceBindingPayload {
-        let ScopeRef::Sidecar { sidecar_id } = scope else {
+        let ScopeRef::Realm {
+            realm_id: sidecar_id,
+        } = scope
+        else {
             unreachable!()
         };
         arkret_sdk::MlsGovernanceBindingPayload::sidecar(
@@ -1140,7 +1144,7 @@ pub(crate) mod tests {
             next,
             0,
             arkret_sdk::sidecar_participant_authority_digest(
-                &arkret_sdk::RealmId::from_event_id(&sidecar_id.event_id()),
+                sidecar_id,
                 &arkret_sdk::RealmId::from_event_id(&event(51)),
                 authority,
                 &event(52),
@@ -1157,7 +1161,7 @@ pub(crate) mod tests {
     ) -> garth::mls::checkpoint::MlsLocalCheckpointEnvelope {
         let record = group.export_state_record().unwrap();
         garth::mls::checkpoint::encrypt_state(
-            scope.sidecar_id().unwrap().as_str(),
+            scope.realm_id().unwrap().as_str(),
             &record.group_id,
             record.epoch,
             &serde_json::to_vec(&record).unwrap(),
@@ -1171,8 +1175,8 @@ pub(crate) mod tests {
     fn fixture_with_revoked_device(add_revoked: bool) -> RepairFixture {
         let authority = account("controller");
         let device = DeviceId::new("ak:device:01904100-0000-7000-8000-0000000000a1").unwrap();
-        let scope = ScopeRef::Sidecar {
-            sidecar_id: arkret_sdk::SidecarId::from_event_id(&event(60)),
+        let scope = ScopeRef::Realm {
+            realm_id: arkret_sdk::RealmId::from_event_id(&event(60)),
         };
         let owner_identity = ArkretMlsIdentity::new_test_human_device(
             ActorId::account(authority.clone()),
@@ -1673,8 +1677,8 @@ pub(crate) mod tests {
             )
             .is_err()
         );
-        let scope = ScopeRef::Sidecar {
-            sidecar_id: arkret_sdk::SidecarId::from_event_id(&event(99)),
+        let scope = ScopeRef::Realm {
+            realm_id: arkret_sdk::RealmId::from_event_id(&event(99)),
         };
         let wrong_scope = binding(
             &scope,

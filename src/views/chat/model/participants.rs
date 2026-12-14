@@ -896,32 +896,45 @@ pub(crate) fn sender_display_label(
         .unwrap_or_else(|| crate::views::helpers::short_protocol_id(sender))
 }
 
-/// §4.10 — resolve the agent label for an act-on-behalf
-/// message. Returns the agent's display label when `executed_by` is a
-/// distinct agent principal from `actor_id` (the controller); otherwise
+/// §4.10 — resolve the executor label for an act-on-behalf
+/// message. Returns the agent or delegate display label when `executed_by`
+/// is a distinct `ActorId` from `actor_id` (the controller); otherwise
 /// returns `None` (ordinary message or reply-as-agent, where the sender
-/// itself is the agent). The caller renders "{controller} via {agent}"
+/// itself is the executor). The caller renders "{controller} via {executor}"
 /// with the controller as the primary name.
 pub(crate) fn act_on_behalf_agent_label(
+    actor_id: Option<&arkret_sdk::ActorId>,
     sender: &str,
-    executed_by: Option<&str>,
+    executed_by: Option<&arkret_sdk::ActorId>,
     participants: &[SpaceParticipant],
 ) -> Option<String> {
-    let executed_by = executed_by
-        .map(str::trim)
-        .filter(|value| !value.is_empty())?;
-    if executed_by == sender.trim() {
+    let executed_by = executed_by?;
+    if actor_id.is_some_and(|actor| actor == executed_by)
+        || (actor_id.is_none()
+            && executed_by.signing_principal_id().as_str() == sender.trim())
+    {
         return None;
     }
-    let agent_participant = participants
+    let executor_participant = participants
         .iter()
-        .find(|participant| participant.principal_id.as_str() == executed_by);
-    match agent_participant {
+        .find(|participant| participant.actor_id.as_ref() == Some(executed_by))
+        .or_else(|| {
+            participants.iter().find(|participant| {
+                participant.actor_id.is_none()
+                    && participant.principal_id.as_str()
+                        == executed_by.signing_principal_id().as_str()
+            })
+        });
+    match executor_participant {
         Some(participant) if participant.is_agent => Some(agent_display_label(participant)),
-        // The executor is not a known agent participant — fall back to a
-        // short principal label so the "via" attribution still renders.
-        Some(_) => None,
-        None => Some(short_principal_label(executed_by)),
+        // Known non-agent executors still carry dual-identity provenance
+        // ("via ...") so render their display label rather than suppressing it.
+        Some(participant) => Some(participant_sender_label(participant).unwrap_or_else(|| {
+            short_principal_label(executed_by.signing_principal_id().as_str())
+        })),
+        None => Some(short_principal_label(
+            executed_by.signing_principal_id().as_str(),
+        )),
     }
 }
 

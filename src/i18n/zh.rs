@@ -1227,7 +1227,7 @@ pub fn chinese_translations() -> TranslationDict {
     // Recovery view
     dict.set("recovery.recovery_key_section", "恢复密钥（24 词）");
 
-    // 确认离线保存后的恢复密钥上传状态（`views/recovery/upload.rs`）。
+    // Confirm the recovery key upload status after saving offline (`views/recovery/upload.rs`).
     dict.set(
         "recovery.upload.publishing",
         "恢复密钥已确认——正在发布恢复策略和加密备份…",
@@ -1955,8 +1955,8 @@ pub fn chinese_translations() -> TranslationDict {
     );
 
     // Verify Device
-    // 表情符号比对照料——面向用户的文案不再出现 SAS / X25519 术语；
-    // 面板没有“技术详情”折叠区，术语直接去掉而不是藏起来。
+    // Emoji comparison copy — user-facing text avoids SAS / X25519 jargon;
+    // the panel has no technical-details collapse and drops the terms directly.
 
     // A6.4 - keyboard shortcut help overlay.
     dict.set("shortcuts.title", "键盘快捷键");
@@ -1990,8 +1990,8 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("shortcuts.list.palette_mac", "打开命令面板 (macOS)");
     dict.set("shortcuts.list.send", "发送当前消息");
     dict.set("shortcuts.list.send_alias", "发送当前消息（备用键）");
-    // 个人屏蔽名单：设置卡片中的所有可见文案均由词典提供；Select
-    // 的 wire value 保持不翻译。
+    // Personal blocklist: all visible copy in the settings card comes from the
+    // dictionary; Select wire values remain untranslated.
     dict.set("settings.privacy.blocklist.title", "个人屏蔽名单");
     dict.set(
         "settings.privacy.blocklist.description",
@@ -2832,8 +2832,8 @@ pub fn chinese_translations() -> TranslationDict {
     // Unified feedback system (toast host + app banner), Wave 0.
     add_feedback_keys_zh(&mut dict);
 
-    // 设置页面（领域向导 / 空间表单 / 总览）与面包屑路由标签，
-    // 对应 [`super::en`] 的 `setup_strings` / `route_label_strings`。
+    // Setup pages (Realm wizard / Space form / overview) and breadcrumb route
+    // labels, matching `setup_strings` / `route_label_strings` in [`super::en`].
     setup_strings(&mut dict);
     route_label_strings(&mut dict);
     prompt_copy_strings(&mut dict);
@@ -3442,18 +3442,18 @@ fn add_contacts_keys_zh(dict: &mut BuiltinTranslationDict) {
     dict.set("realm_admin.invite_bad_server", "无效的服务器地址:{error}");
 }
 
-/// 设置页：领域创建向导（`ak.realm.create`）、空间创建表单
-/// （`ak.space.create`）与入口总览。拆分只为让主函数保持可读，
-/// key 仍与其他章节共用扁平的 `setup.*` 命名空间。
+/// Setup page: Realm creation wizard (`ak.realm.create`), Space creation form
+/// (`ak.space.create`), and entry overview. Split to keep the main function
+/// readable while still sharing the flat `setup.*` key namespace.
 fn setup_strings(dict: &mut BuiltinTranslationDict) {
-    // 领域向导外壳。
+    // Realm creation wizard shell.
     dict.set("setup.new_realm", "新建 Realm");
     dict.set("setup.create_steps", "创建步骤");
     dict.set("setup.step_progress", "{current} / {total}");
     dict.set("setup.state.draft", "草稿尚未创建");
     dict.set("setup.state.bootstrap", "引导状态");
 
-    // 向导步骤。
+    // Wizard steps.
     dict.set("setup.step.basics.label", "基本信息");
     dict.set("setup.step.basics.subtitle", "名称与用途");
     dict.set("setup.step.boundary.label", "边界");
@@ -3463,7 +3463,7 @@ fn setup_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("setup.step.done.label", "完成");
     dict.set("setup.step.done.subtitle", "打开已创建的 Realm");
 
-    // 基本信息。
+    // Basics.
     dict.set("setup.field.realm_title", "Realm 名称");
     dict.set(
         "setup.field.realm_title_placeholder",
@@ -3477,7 +3477,7 @@ fn setup_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("setup.field.realm_alias", "Realm 别名");
     dict.set("setup.field.realm_alias_placeholder", "engineering");
 
-    // 边界。
+    // Boundary.
     dict.set("setup.axis.discoverability", "可发现性");
     dict.set(
         "setup.axis.discoverability.question",
@@ -3531,7 +3531,7 @@ fn setup_strings(dict: &mut BuiltinTranslationDict) {
         "高级（联邦策略 / 哈希配置）",
     );
 
-    // 创建阻塞与进度。
+    // Creation blockers and progress.
     dict.set(
         "setup.blocker.already_created",
         "Realm 已创建，请从“完成”步骤继续。",
@@ -3551,7 +3551,7 @@ fn setup_strings(dict: &mut BuiltinTranslationDict) {
         "会话已过期。请刷新或重新登录后再创建 Realm。",
     );
 
-    // 引导进度面包屑，创建成功后以 " · " 连接显示在“引导状态”一行。
+    // Setup progress breadcrumbs, joined with " · " on the status line after creation.
     dict.set(
         "setup.progress.accepted",
         "Realm {id} 已受理；正在完成后续设置",
@@ -3586,11 +3586,11 @@ fn setup_strings(dict: &mut BuiltinTranslationDict) {
         "服务器接受的默认 Strand 标识符无效:{error}",
     );
 
-    // 完成。
+    // Done.
     dict.set("setup.done.created_realm", "已创建的 Realm");
     dict.set("setup.done.empty", "请先创建 Realm，再打开下一个上下文。");
 
-    // 创建后显式 MLS 启动的恢复门禁。
+    // Recovery gate before explicitly bootstrapping MLS after creation.
     dict.set(
         "setup.recovery_gate.aria",
         "启动此 Realm 的 MLS 前先设置恢复方式",
@@ -3606,7 +3606,7 @@ fn setup_strings(dict: &mut BuiltinTranslationDict) {
         "正在检查恢复设置，请稍后重试。",
     );
 
-    // 操作。
+    // Actions.
     dict.set("setup.action.back", "上一步");
     dict.set("setup.action.next_boundary", "下一步：边界");
     dict.set("setup.action.next_create", "下一步：创建");
@@ -3626,8 +3626,8 @@ fn setup_strings(dict: &mut BuiltinTranslationDict) {
     setup_overview_strings(dict);
 }
 
-/// `views::setup::data` 中创建表单选项表的标签与说明。
-/// key 形状为 `setup.opt.<轴>.<取值>[.hint]`。
+/// Option table labels and hints for the creation form in `views::setup::data`.
+/// Keys follow `setup.opt.<axis>.<value>[.hint]`.
 fn setup_option_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("setup.opt.discoverability.public", "公开");
     dict.set(
@@ -3783,7 +3783,7 @@ fn setup_option_strings(dict: &mut BuiltinTranslationDict) {
     );
 }
 
-/// `views::setup::helpers` 产生的跨轴策略告警。
+/// Cross-axis policy warnings emitted by `views::setup::helpers`.
 fn setup_policy_hint_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("setup.policy_hint.secret_conflict", "组合无效");
     dict.set(
@@ -3801,7 +3801,7 @@ fn setup_policy_hint_strings(dict: &mut BuiltinTranslationDict) {
     );
 }
 
-/// `ak.space.create` 表单与空间生命周期操作。
+/// `ak.space.create` form and Space lifecycle actions.
 fn setup_space_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("setup.space.new_space", "新建空间");
     dict.set("setup.space.parent.root", "（根层级——无父级）");
@@ -3893,7 +3893,7 @@ fn setup_space_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("setup.space.state.tombstoned", "已墓碑标记 {id}（不可逆）");
 }
 
-/// 设置入口总览。
+/// Setup entry overview.
 fn setup_overview_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("setup.overview.surfaces", "设置入口");
     dict.set("setup.overview.surfaces.hint", "单一职责的入口");
@@ -3923,7 +3923,7 @@ fn setup_overview_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("setup.overview.badge.settings", "设置 = 恢复与运维");
 }
 
-/// `app::feature_gate` 解析的面包屑 / 上下文栏标签。
+/// Breadcrumb and context-bar labels resolved by `app::feature_gate`.
 fn route_label_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("route.dashboard", "主页");
     dict.set("route.login", "登录");

@@ -46,6 +46,33 @@ pub(crate) fn validate_cursor(cursor: &str) -> anyhow::Result<arkret_sdk::identi
         .map_err(|err| anyhow::anyhow!("invalid cursor `{cursor}`: {err}"))
 }
 
+pub(crate) fn operation_http_path(operation: arkret_sdk::ServiceOperationId) -> &'static str {
+    operation.descriptor().http_path
+}
+
+pub(crate) fn bind_operation_path(
+    operation: arkret_sdk::ServiceOperationId,
+    param_name: &str,
+    value: &str,
+) -> anyhow::Result<String> {
+    let trimmed = value.trim();
+    anyhow::ensure!(
+        !trimmed.is_empty()
+            && !trimmed.contains(['/', '\\', '?', '#'])
+            && trimmed != "."
+            && trimmed != "..",
+        "invalid `{param_name}` path segment"
+    );
+    let placeholder = format!("{{{param_name}}}");
+    let template = operation_http_path(operation);
+    anyhow::ensure!(
+        template.contains(&placeholder),
+        "operation `{}` does not accept `{param_name}`",
+        operation.as_str()
+    );
+    Ok(template.replace(&placeholder, &path_component(trimmed)))
+}
+
 pub(crate) fn coland_path_allowed(normalized_path: &str) -> bool {
     let path = normalized_path
         .split(['?', '#'])

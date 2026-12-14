@@ -613,7 +613,15 @@ fn ordinary_chat_event_proof(
     else {
         return None;
     };
-    if !realm_id.is_empty() && realm_id != signed_realm_id.as_str() {
+    if (!realm_id.is_empty() && realm_id != signed_realm_id.as_str())
+        || state_store.is_some_and(|store| {
+            store.with_unoverlaid_account_fields(|state| {
+                state
+                    .verified_sidecar_current
+                    .contains_key(signed_realm_id.as_str())
+            })
+        })
+    {
         return None;
     }
     let proof = verify_chat_envelope_proof_for_realm(
@@ -1303,8 +1311,7 @@ fn chat_message_from_event_with_proof(
         executed_by: candidates.iter().find_map(|candidate| {
             candidate
                 .get("executed_by")
-                .and_then(actor_principal_from_value)
-                .filter(|value| !value.trim().is_empty())
+                .and_then(|value| serde_json::from_value::<arkret_sdk::ActorId>(value.clone()).ok())
         }),
         body,
         content_format,
@@ -2027,6 +2034,15 @@ pub(crate) fn chat_messages_from_local_state_with_sidecar(
     state_store: Option<&LocalStateStore>,
     decrypt_identity: Option<(&arkret_sdk::AccountId, &str, &arkret_sdk::DeviceId)>,
 ) -> Vec<ChatMessage> {
+    chat_messages_from_local_state_for_realm_with_sidecar(state, "", state_store, decrypt_identity)
+}
+
+pub(crate) fn chat_messages_from_local_state_for_realm_with_sidecar(
+    state: &ClientLocalState,
+    realm_id: &str,
+    state_store: Option<&LocalStateStore>,
+    decrypt_identity: Option<(&arkret_sdk::AccountId, &str, &arkret_sdk::DeviceId)>,
+) -> Vec<ChatMessage> {
     let events = state
         .raw_operations
         .iter()
@@ -2042,7 +2058,13 @@ pub(crate) fn chat_messages_from_local_state_with_sidecar(
             payload
         })
         .collect::<Vec<_>>();
-    fold_event_list_into_chat_messages(Vec::new(), "", &events, state_store, decrypt_identity)
+    fold_event_list_into_chat_messages(
+        Vec::new(),
+        realm_id,
+        &events,
+        state_store,
+        decrypt_identity,
+    )
 }
 
 /// Bounded originals selected by the durable search index at one current cut.

@@ -29,9 +29,23 @@ pub(crate) async fn require_call_realm(
     own: &OwnStationStateClient,
     scope: &ScopeRef,
 ) -> garth::Result<()> {
-    if let ScopeRef::Sidecar { sidecar_id } = scope {
-        let stream = arkret_sdk::StreamRef::Sidecar {
-            sidecar_id: sidecar_id.clone(),
+    let ScopeRef::Realm { realm_id } = scope else {
+        return Err(garth::Error::Protocol(
+            "Call requires a Realm or Sidecar Realm scope".into(),
+        ));
+    };
+    let genesis = own.committed_event_get(&realm_id.event_id()).await?;
+    if genesis.session() != own.session()? || genesis.request() != &realm_id.event_id() {
+        return Err(garth::Error::Protocol(
+            "Realm Genesis belongs to another request or session".into(),
+        ));
+    }
+    let is_sidecar = genesis
+        .value()
+        .is_ok_and(|row| row.reducer_input().is_some_and(arkret_sdk::Event::is_sidecar_genesis));
+    if is_sidecar {
+        let stream = arkret_sdk::StreamRef::Realm {
+            realm_id: realm_id.clone(),
         };
         let snapshot = own.snapshot_head(&stream).await?;
         garth::own_station_results::consume_bound_snapshot(&snapshot, &stream)?;
@@ -50,11 +64,6 @@ pub(crate) async fn require_call_realm(
         own.check_session()?;
         return Ok(());
     }
-    let ScopeRef::Realm { realm_id } = scope else {
-        return Err(garth::Error::Protocol(
-            "Call requires an ordinary Realm scope".into(),
-        ));
-    };
     garth::own_station_results::read_collaboration_realm_genesis(own, realm_id)
         .await?
         .value()?;
@@ -101,9 +110,6 @@ pub(crate) async fn require_call_origin(
 }
 
 pub(crate) fn parent_scope(realm: &str) -> anyhow::Result<ScopeRef> {
-    if let Ok(sidecar_id) = arkret_sdk::SidecarId::new(realm.to_owned()) {
-        return Ok(ScopeRef::Sidecar { sidecar_id });
-    }
     Ok(ScopeRef::Realm {
         realm_id: RealmId::new(realm.to_owned())?,
     })

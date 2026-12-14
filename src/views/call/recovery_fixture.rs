@@ -152,7 +152,7 @@ async fn run(
 ) -> Result<(), crate::media::rtc::RtcClientError> {
     {
         let mut original = transport.borrow_mut();
-        original.install_frame_key(&session.participant_id, &session.frame_key)?;
+        original.install_frame_key(&session.participant_id, session.epoch_id, &session.frame_key)?;
         original.connect_sfu(&session)?;
     }
     wait_for_media(&transport).await?;

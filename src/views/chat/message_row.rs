@@ -363,8 +363,9 @@ fn row_surface(
                 ));
             }
             if let Some(agent) = act_on_behalf_agent_label(
+                message.actor_id.as_ref(),
                 &message.sender,
-                message.executed_by.as_deref(),
+                message.executed_by.as_ref(),
                 &context.participants,
             ) {
                 parts.push(paragraph(

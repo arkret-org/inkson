@@ -642,8 +642,13 @@ impl<H: garth::AccountSubscribeTransport> garth::AccountSubscribeTransport for S
                         }
                     };
                     let kind = frame.kind;
+                    let is_dropped = kind == AccountSubscribeFrameKind::Dropped;
+                    let had_pending_frames = folder.has_pending_frames();
                     let interrupt = frame.interrupt()?;
                     let done = folder.push(frame)?;
+                    if is_dropped && had_pending_frames {
+                        return Ok(folder.finish()?);
+                    }
                     if let Some(interrupt) = interrupt {
                         return Err(arkret_sdk::http_client::Error::AccountStreamInterrupt(
                             interrupt,

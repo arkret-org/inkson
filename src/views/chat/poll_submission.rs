@@ -82,7 +82,9 @@ pub(super) async fn submit_poll_close(
                 None,
                 None,
                 None,
-                scope.sidecar_id(),
+                scope.realm_id().filter(|id| {
+                    store.read(|state| state.verified_sidecar_inputs(id.as_str()).is_ok())
+                }),
                 material,
                 None,
             )
