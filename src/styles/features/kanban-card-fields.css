@@ -548,3 +548,52 @@
 .card-detail-side-fields { display: grid; gap: 22px; }
 .card-detail-access > .sapid-collapsible-trigger { width: 100%; padding: 8px 0; text-align: start; border: 0; background: none; color: var(--text-2); font: inherit; font-size: 13px; cursor: pointer; }
 .card-detail-summary-add { padding: 0; }
+
+/* Strand stage, track, and relation controls inside narrow sidebars and drawers. */
+.strand-stage-control,
+.strand-track-controls,
+.strand-relations-panel {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.strand-track-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+.strand-relation-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  min-width: 0;
+}
+.strand-relation-target {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-caption);
+}
+.strand-relation-add {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.strand-relation-target-input {
+  min-height: var(--control-sm);
+  font-size: var(--text-caption);
+}
+.strand-board-detach-button {
+  justify-self: start;
+}

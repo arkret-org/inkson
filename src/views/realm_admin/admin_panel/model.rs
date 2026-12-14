@@ -48,11 +48,120 @@ pub(super) fn capability_field_access(
     Ok(Some(constraint))
 }
 
-/// Owner transfer/reset still require their complete authoring and acceptance
-/// proof flow. A root current row alone does not enable those transitions.
-/// Keep the explicit gate until that flow is wired and verified.
-pub(super) fn governance_authoring_gate() -> Result<(), &'static str> {
-    Err(VERIFIED_AUTHORITY_ROOT_UNAVAILABLE)
+/// Verified governing-Station authority root extracted from
+/// `CurrentSelector::RealmAuthorityRoot` for the active controller.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct VerifiedGovernanceRoot {
+    pub(super) authority_generation: u64,
+    pub(super) authority_event_ref: arkret_sdk::EventId,
+    pub(super) expected_state_digest: arkret_sdk::Hash,
+}
+
+/// Resolve the verified authority root for owner transfer / authority reset /
+/// governance handoff. Fails closed whenever the root is missing, ambiguous,
+/// invalid, or belongs to another controller.
+pub(super) fn verified_governance_root(
+    realm_id: &str,
+    entries: &[arkret_wire::CurrentState],
+    issuer: &arkret_sdk::AccountId,
+) -> Result<VerifiedGovernanceRoot, &'static str> {
+    let realm: arkret_sdk::RealmId = realm_id
+        .parse()
+        .map_err(|_| VERIFIED_AUTHORITY_ROOT_UNAVAILABLE)?;
+    let mut roots = entries.iter().filter_map(|entry| {
+        let arkret_wire::CurrentState::Value {
+            selector,
+            source_stream_ref,
+            value,
+            ..
+        } = entry;
+        (matches!(selector, arkret_wire::CurrentSelector::RealmAuthorityRoot)
+            && matches!(source_stream_ref, arkret_wire::StreamRef::Realm { realm_id: source } if source == &realm))
+            .then_some(value)
+    });
+    let value = roots.next().ok_or(VERIFIED_AUTHORITY_ROOT_UNAVAILABLE)?;
+    if roots.next().is_some() {
+        return Err(VERIFIED_AUTHORITY_ROOT_UNAVAILABLE);
+    }
+    let root: arkret_wire::RealmAuthorityRootValue =
+        serde_json::from_value(value.clone()).map_err(|_| VERIFIED_AUTHORITY_ROOT_UNAVAILABLE)?;
+    if root.validate().is_err()
+        || root.controller_actor_id != arkret_sdk::ActorId::account(issuer.clone())
+    {
+        return Err(VERIFIED_AUTHORITY_ROOT_UNAVAILABLE);
+    }
+    let digest_str = arkret_sdk::canonical::canonical_sha256(&root)
+        .map_err(|_| VERIFIED_AUTHORITY_ROOT_UNAVAILABLE)?;
+    let expected_state_digest =
+        arkret_sdk::Hash::new(digest_str).map_err(|_| VERIFIED_AUTHORITY_ROOT_UNAVAILABLE)?;
+    Ok(VerifiedGovernanceRoot {
+        authority_generation: root.authority_generation,
+        authority_event_ref: root.authority_event_ref,
+        expected_state_digest,
+    })
+}
+
+/// Validate all preconditions for `ak.realm.owner.transfer` before signing:
+/// - verified authority root
+/// - successor is a joined member and distinct from current controller
+/// - non-empty, schema-valid `DetachedObjectSignature` acceptance proof
+pub(super) fn build_verified_owner_transfer_payload(
+    realm_id: &str,
+    root: &VerifiedGovernanceRoot,
+    current_controller: &arkret_sdk::AccountId,
+    successor_raw: &str,
+    joined_members: &std::collections::BTreeSet<arkret_sdk::ActorId>,
+    acceptance_proof_json: &str,
+) -> Result<arkret_sdk::RealmOwnerTransferPayload, String> {
+    let realm = arkret_sdk::RealmId::new(realm_id.to_owned()).map_err(|e| e.to_string())?;
+    let successor: arkret_sdk::ActorId = serde_json::from_str(successor_raw.trim())
+        .or_else(|_| {
+            crate::mls_api_helpers::account_id_from_selector(successor_raw.trim())
+                .map(arkret_sdk::ActorId::account)
+                .ok_or_else(|| "Successor must be a complete joined ActorId.".to_owned())
+        })
+        .map_err(|_| "Successor must be a complete joined ActorId.".to_owned())?;
+    if successor == arkret_sdk::ActorId::account(current_controller.clone()) {
+        return Err("Successor must be a different joined member.".to_owned());
+    }
+    if !joined_members.contains(&successor) {
+        return Err("Successor must already be a joined member of this Realm.".to_owned());
+    }
+    let trimmed_proof = acceptance_proof_json.trim();
+    if trimmed_proof.is_empty() {
+        return Err("Successor acceptance proof JSON is required.".to_owned());
+    }
+    let successor_acceptance: arkret_sdk::DetachedObjectSignature =
+        serde_json::from_str(trimmed_proof)
+            .map_err(|_| "Invalid successor acceptance proof JSON.".to_owned())?;
+    Ok(arkret_sdk::RealmOwnerTransferPayload {
+        realm_id: realm,
+        expected_state_digest: root.expected_state_digest.clone(),
+        patch: arkret_sdk::RealmOwnerTransferPatch {
+            controller_actor_id: successor,
+        },
+        successor_acceptance,
+    })
+}
+
+/// Validate §8.1–8.2 governance-station handoff eligibility before freezing:
+/// Human PCR, Agent PCR, Direct, personal Sidecar, and unverified Realms are
+/// rejected outright.
+pub(super) fn validate_governance_handoff_eligibility(
+    is_pcr: bool,
+    is_direct: bool,
+    is_sidecar: bool,
+    has_verified_root: bool,
+    target_station_raw: &str,
+) -> Result<arkret_sdk::DidCoreId, &'static str> {
+    if is_pcr || is_direct || is_sidecar {
+        return Err("Governance handoff is only allowed for ordinary collaboration Realms.");
+    }
+    if !has_verified_root {
+        return Err(VERIFIED_AUTHORITY_ROOT_UNAVAILABLE);
+    }
+    arkret_sdk::DidCoreId::new(target_station_raw.trim().to_owned())
+        .map_err(|_| "Target governance Station must be a valid DidCoreId.")
 }
 
 /// Read the installed, authority-verified root rather than the unrelated

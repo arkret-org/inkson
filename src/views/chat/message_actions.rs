@@ -12,6 +12,8 @@ pub enum MessageMenuAction {
     Edit,
     SharedPin,
     PrivateSave,
+    CopyLink,
+    DeliveryStatus,
     Redact,
 }
 impl MessageMenuAction {
@@ -22,6 +24,8 @@ impl MessageMenuAction {
             Self::Edit => "edit",
             Self::SharedPin => "shared-pin",
             Self::PrivateSave => "private-save",
+            Self::CopyLink => "copy-link",
+            Self::DeliveryStatus => "delivery-status",
             Self::Redact => "redact",
         }
     }
@@ -32,6 +36,8 @@ impl MessageMenuAction {
             Self::Edit => "message-context-edit-button",
             Self::SharedPin => "message-shared-pin-button",
             Self::PrivateSave => "message-private-save-button",
+            Self::CopyLink => "message-copy-link-button",
+            Self::DeliveryStatus => "message-delivery-status-button",
             Self::Redact => "danger message-context-redact-button",
         }
     }

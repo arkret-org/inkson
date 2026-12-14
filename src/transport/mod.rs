@@ -1,4 +1,5 @@
 pub mod account;
+pub(crate) mod account_security;
 pub(crate) mod agent_interaction;
 pub mod auth;
 mod blob;
@@ -8,6 +9,7 @@ pub(crate) use contacts::DEFAULT_CONTACT_SCOPE_NAMES;
 pub(crate) use contacts::pending::SECRET_KEY as CONTACT_PENDING_COMMIT_SECRET_KEY;
 pub(crate) use contacts::pending::resume_pending_contact;
 mod context;
+pub(crate) mod delivery_status;
 pub mod directory;
 mod endpoints;
 mod invite;

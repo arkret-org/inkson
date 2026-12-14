@@ -14,6 +14,7 @@ pub(crate) use members_panel::{compact_roster, invite_dialog, private_admission}
 mod metadata;
 mod organization;
 mod policy;
+mod policy_cards;
 mod section;
 pub use organization::{ServerAdminSignal, is_server_admin};
 

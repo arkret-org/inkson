@@ -625,6 +625,164 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>) -> View {
                     status(scope.bond(move || refill_status.get().text())),
                 ],
             ),
+            backup_series_card(scope, context),
+        ],
+    )
+}
+
+/// Compact Backup Series list & challenge-verified deletion starter (`G-10`).
+fn backup_series_card(scope: &Scope, context: Rc<InksonContext>) -> View {
+    let backups = scope.cage(Vec::<(String, String)>::new());
+    let busy = scope.cage(false);
+    let challenge_status = scope.cage(String::new());
+    let weak = scope.downgrade();
+
+    let load_ctx = context.clone();
+    let weak_load = weak.clone();
+    let fetch_series: Rc<dyn Fn()> = Rc::new(move || {
+        let Some(owner) = weak_load.upgrade() else {
+            return;
+        };
+        let ctx = load_ctx.clone();
+        let generation = ctx.session_generation.get_untracked();
+        let account = ctx.active_account.get_untracked();
+        if ctx.token.get_untracked().trim().is_empty() {
+            return;
+        }
+        busy.revise(|b| *b = true);
+        let weak = owner.downgrade();
+        let _ = owner.spawn(async move {
+            let res = with_authed_api(
+                &ctx.base_url.get_untracked(),
+                ctx.token.get_untracked(),
+                |api| async move { api.list_key_backups().await },
+            )
+            .await;
+            if weak.upgrade().is_none() || !ctx.session_matches(generation, &account) {
+                return;
+            }
+            match res {
+                Ok(page) => {
+                    let rows = page
+                        .backups
+                        .into_iter()
+                        .map(|b| (b.backup_id.to_string(), b.created_at.to_rfc3339()))
+                        .collect();
+                    backups.revise(|v| *v = rows);
+                    challenge_status.revise(String::clear);
+                }
+                Err(err) => challenge_status.revise(|m| *m = err.display()),
+            }
+            busy.revise(|b| *b = false);
+        });
+    });
+    fetch_series();
+    let refresh_trigger = fetch_series.clone();
+    let refresh_btn: View = Box::new(
+        sapid::button()
+            .unstyled()
+            .class("btn sm secondary settings-backup-series-refresh")
+            .label(context.translated(scope, "settings.mls_recovery.series_refresh"))
+            .enabled(scope.bond(move || !busy.get()))
+            .on_press(move || refresh_trigger()),
+    );
+
+    let list_ctx = context.clone();
+    let list_view = reactive(backups, move |scope, rows| {
+        if rows.is_empty() {
+            return paragraph(
+                "muted",
+                list_ctx.translated(scope, "settings.mls_recovery.series_empty"),
+            );
+        }
+        let items: Vec<View> = rows
+            .into_iter()
+            .map(|(backup_id, created_at)| {
+                let del_ctx = list_ctx.clone();
+                let target_id = backup_id.clone();
+                let weak_del = weak.clone();
+                line(
+                    "event-head settings-backup-series-row",
+                    vec![
+                        paragraph(
+                            "mono",
+                            crate::views::helpers::short_protocol_id(&backup_id),
+                        ),
+                        paragraph("muted", created_at),
+                        Box::new(
+                            sapid::button()
+                                .unstyled()
+                                .class("btn sm secondary settings-backup-delete-challenge")
+                                .label(
+                                    list_ctx.translated(
+                                        scope,
+                                        "settings.mls_recovery.series_delete_challenge",
+                                    ),
+                                )
+                                .enabled(scope.bond(move || !busy.get()))
+                                .on_press(move || {
+                                    let Some(owner) = weak_del.upgrade() else {
+                                        return;
+                                    };
+                                    let ctx = del_ctx.clone();
+                                    let id = target_id.clone();
+                                    let generation = ctx.session_generation.get_untracked();
+                                    let account = ctx.active_account.get_untracked();
+                                    busy.revise(|b| *b = true);
+                                    let weak = owner.downgrade();
+                                    let _ = owner.spawn(async move {
+                                        let req_id = arkret_sdk::RequestId::new_v7_at(
+                                            crate::clock::now_unix_ms(),
+                                        );
+                                        let res = with_authed_api(
+                                            &ctx.base_url.get_untracked(),
+                                            ctx.token.get_untracked(),
+                                            |api| async move {
+                                                api.issue_key_backup_delete_challenge(&id, req_id)
+                                                    .await
+                                            },
+                                        )
+                                        .await;
+                                        if weak.upgrade().is_none()
+                                            || !ctx.session_matches(generation, &account)
+                                        {
+                                            return;
+                                        }
+                                        match res {
+                                            Ok(ch) => challenge_status.revise(|m| {
+                                                *m = format!(
+                                                    "{} ({})",
+                                                    crate::i18n::tr(
+                                                        "settings.mls_recovery.series_challenge_issued"
+                                                    ),
+                                                    crate::views::helpers::short_protocol_id(
+                                                        ch.challenge_id.as_str()
+                                                    )
+                                                )
+                                            }),
+                                            Err(err) => {
+                                                challenge_status.revise(|m| *m = err.display())
+                                            }
+                                        }
+                                        busy.revise(|b| *b = false);
+                                    });
+                                }),
+                        ) as View,
+                    ],
+                )
+            })
+            .collect();
+        stack("settings-backup-series-list", items)
+    });
+
+    card(
+        scope,
+        context,
+        "settings.mls_recovery.series_title",
+        vec![
+            line("actions", vec![refresh_btn]),
+            list_view,
+            status(challenge_status),
         ],
     )
 }

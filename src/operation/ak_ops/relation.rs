@@ -157,3 +157,113 @@ pub(crate) fn replace_assignee(
         arkret_sdk::event_spec::RelationReplace,
     >(realm_id, actor, payload))
 }
+
+/// First-class object-to-object collaboration relations exposed in Strand /
+/// Kanban card detail (`G-22`).
+pub const COLLABORATION_RELATION_KINDS: &[&str] =
+    &["depends_on", "blocks", "references", "derived_from"];
+
+/// Compute the tuple conflict domain for an object-to-object relation
+/// (`depends_on`, `blocks`, `references`, `derived_from`, `belongs_to`).
+pub(crate) fn relation_object_domain(
+    kind: &str,
+    from_ref: &str,
+    to_ref: &str,
+) -> anyhow::Result<arkret_sdk::RelationPrimaryConflictDomain> {
+    let from = from_ref.trim();
+    let to = to_ref.trim();
+    anyhow::ensure!(
+        !from.is_empty() && !to.is_empty(),
+        "Relation endpoints must be non-empty"
+    );
+    anyhow::ensure!(from != to, "Relation cannot target itself");
+    let definition = relation_definition(kind, from.into(), to.into())?;
+    let domain_kind = if kind == "belongs_to" {
+        arkret_sdk::RelationPrimaryConflictDomainKind::From
+    } else {
+        arkret_sdk::RelationPrimaryConflictDomainKind::Tuple
+    };
+    relation_domain(domain_kind, &definition)
+}
+
+/// Build an `ak.relation.create` for a first-class object-to-object business
+/// relation (`depends_on` / `blocks` / `references` / `derived_from`).
+pub(crate) fn relation_create_for_object(
+    realm_id: &str,
+    actor: &str,
+    kind: &str,
+    from_ref: &str,
+    to_ref: &str,
+    current: &crate::event_submit::VerifiedRelationCurrent,
+) -> anyhow::Result<TypedOperationBuilder> {
+    anyhow::ensure!(
+        COLLABORATION_RELATION_KINDS.contains(&kind),
+        "unsupported collaboration relation kind: {kind}"
+    );
+    let from = from_ref.trim();
+    let to = to_ref.trim();
+    anyhow::ensure!(from != to, "Relation cannot target itself");
+    Ok(TypedOperationBuilder::new::<
+        arkret_sdk::event_spec::RelationCreate,
+    >(
+        realm_id,
+        actor,
+        relation_create_payload(
+            kind,
+            from.into(),
+            to.into(),
+            arkret_sdk::RelationPrimaryConflictDomainKind::Tuple,
+            current,
+        )?,
+    ))
+}
+
+/// Build an `ak.relation.tombstone` for an object-to-object relation, including
+/// `belongs_to` (`1042` — detach a Strand from one board without deleting the
+/// Strand or affecting other boards/discussions).
+pub(crate) fn relation_tombstone_for_object(
+    realm_id: &str,
+    actor: &str,
+    kind: &str,
+    from_ref: &str,
+    to_ref: &str,
+    current: &crate::event_submit::VerifiedRelationCurrent,
+) -> anyhow::Result<TypedOperationBuilder> {
+    let domain = relation_object_domain(kind, from_ref, to_ref)?;
+    let (revision, relation) = current.present(&domain)?;
+    let relation_id = relation.id.clone().ok_or_else(|| {
+        anyhow::anyhow!("exact present Relation current result lacks its materialized id")
+    })?;
+    let payload = arkret_sdk::RelationTombstonePayload {
+        primary_conflict_domain: domain,
+        expected_commit_id: revision.commit_id.clone(),
+        relation_id: relation_id.clone(),
+        reason: None,
+    };
+    payload.validate()?;
+    Ok(
+        TypedOperationBuilder::new::<arkret_sdk::event_spec::RelationTombstone>(
+            realm_id, actor, payload,
+        )
+        .target_ref(relation_id.as_str()),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const STRAND_A: &str = "ak:strand:ARELvWOpF6BRhrks3DlbQy-9XIE6aAQQumDQp7fA4Ap1";
+    const STRAND_B: &str = "ak:strand:AV624IkuHj3HmxAYE6uyYmBa4Est3gGGdnOsjn71z5L2";
+    const BOARD_A: &str = "ak:space:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19";
+
+    #[test]
+    fn object_relation_domain_rejects_self_links_and_supports_board_detach() {
+        assert!(relation_object_domain("depends_on", STRAND_A, STRAND_A).is_err());
+        assert!(relation_object_domain("depends_on", STRAND_A, STRAND_B).is_ok());
+        assert!(relation_object_domain("blocks", STRAND_A, STRAND_B).is_ok());
+        assert!(relation_object_domain("references", STRAND_A, STRAND_B).is_ok());
+        assert!(relation_object_domain("derived_from", STRAND_A, STRAND_B).is_ok());
+        assert!(relation_object_domain("belongs_to", STRAND_A, BOARD_A).is_ok());
+    }
+}

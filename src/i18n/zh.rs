@@ -602,6 +602,7 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("content.attachment.access_revoked", "访问权限已撤销");
     dict.set("common.retry", "重试");
     dict.set("common.close", "关闭");
+    dict.set("common.remove", "移除");
     dict.set("common.cancel", "取消");
     dict.set("common.save", "保存");
     dict.set("common.edit", "编辑");
@@ -726,9 +727,147 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("realm_admin.save_profile", "保存资料");
     dict.set("realm_admin.destroy_realm", "销毁 Realm");
     dict.set("realm_admin.archive_realm", "归档 Realm");
+    dict.set("realm_admin.restore_realm", "恢复 Realm");
+    dict.set("realm_admin.freeze_realm", "冻结 Realm");
+    dict.set("realm_admin.unfreeze_realm", "解冻 Realm");
+    dict.set("realm_admin.tombstone_realm", "墓碑终止 Realm");
+    dict.set("realm_admin.transfer_ownership", "转移所有权");
+    dict.set("realm_admin.reset_authority", "重置权威代际");
+    dict.set("realm_admin.handoff_station", "治理站迁移交接");
+    dict.set("realm_admin.lifecycle_card", "生命周期");
+    dict.set("realm_admin.ownership_card", "所有权与治理站");
     dict.set("kanban.add_card", "添加卡片");
     dict.set("kanban.add_list", "添加列表");
     dict.set("kanban.save_card", "保存");
+    dict.set("strand.stage.title", "阶段");
+    dict.set("strand.stage.unset", "未设置阶段");
+    dict.set("strand.stage.draft", "草稿");
+    dict.set("strand.stage.proposed", "提议中");
+    dict.set("strand.stage.planned", "已排期");
+    dict.set("strand.stage.in_progress", "进行中");
+    dict.set("strand.stage.blocked", "受阻");
+    dict.set("strand.stage.done", "已完成");
+    dict.set("strand.stage.cancelled", "已取消");
+    dict.set("strand.stage.superseded", "已替代");
+    dict.set("strand.track.title", "轨道");
+    dict.set("strand.track.discussion", "讨论轨");
+    dict.set("strand.track.synthesis", "结论轨");
+    dict.set("strand.track.make_primary", "设为主轨");
+    dict.set("strand.relation.title", "关联关系");
+    dict.set("strand.relation.depends_on", "依赖");
+    dict.set("strand.relation.blocks", "阻塞");
+    dict.set("strand.relation.references", "引用");
+    dict.set("strand.relation.derived_from", "派生自");
+    dict.set("strand.relation.blocked_hint", "存在前置阻塞");
+    dict.set("strand.relation.add", "添加关系");
+    dict.set("strand.relation.detach_board", "仅从此看板移出");
+    dict.set("common.saved", "已保存");
+    dict.set(
+        "realm_admin.policy.uneditable",
+        "策略尚未完整加载，或包含此编辑器无法保留的设置。",
+    );
+    dict.set("realm_admin.policy.preview_title", "加入前预览策略");
+    dict.set("realm_admin.policy.preview_disabled", "禁用预览");
+    dict.set("realm_admin.policy.preview_metadata", "仅元数据");
+    dict.set("realm_admin.policy.preview_summary", "摘要");
+    dict.set("realm_admin.policy.asset_privacy_title", "资产隐私策略");
+    dict.set("realm_admin.policy.asset_direct", "直连下载");
+    dict.set("realm_admin.policy.asset_proxy", "服务代理");
+    dict.set("realm_admin.policy.asset_ohttp", "OHTTP 中继");
+    dict.set("realm_admin.policy.asset_direct_allowed", "允许直连下载");
+    dict.set(
+        "realm_admin.policy.asset_digest_check",
+        "强制客户端摘要校验",
+    );
+    dict.set("realm_admin.policy.search_title", "检索策略");
+    dict.set("realm_admin.policy.search_client_index", "加密客户端索引");
+    dict.set("realm_admin.policy.search_blind_index", "盲索引");
+    dict.set("realm_admin.policy.media_service_title", "媒体服务");
+    dict.set("realm_admin.policy.media_service_id", "服务 DID");
+    dict.set("realm_admin.policy.media_token_url", "令牌地址（https）");
+    dict.set(
+        "realm_admin.policy.media_connect_url",
+        "连接地址（https/wss）",
+    );
+    dict.set("realm_admin.policy.media_recording", "支持录制");
+    dict.set("realm_admin.policy.media_transcription", "支持转写");
+    dict.set("realm_admin.policy.read_receipts_title", "已读回执策略");
+    dict.set("realm_admin.policy.receipts_optional", "可选");
+    dict.set("realm_admin.policy.receipts_required", "强制");
+    dict.set("realm_admin.policy.receipts_disabled", "禁用");
+    dict.set("realm_admin.policy.receipts_vis_members", "仅成员");
+    dict.set("realm_admin.policy.receipts_vis_public", "公开");
+    dict.set("realm_admin.policy.receipts_vis_private", "仅本人");
+    dict.set("settings.security.sessions_cursors_title", "会话与同步游标");
+    dict.set("settings.security.cursor_placeholder", "同步游标令牌");
+    dict.set("settings.security.cursor_scope_single", "当前游标");
+    dict.set("settings.security.cursor_scope_session", "同会话游标");
+    dict.set("settings.security.cursor_scope_device", "同设备游标");
+    dict.set("settings.security.revoke_cursor", "吊销游标");
+    dict.set("settings.security.cursor_revoked", "游标已吊销");
+    dict.set("settings.mls_recovery.series_title", "备份序列");
+    dict.set("settings.mls_recovery.series_refresh", "加载备份序列");
+    dict.set("settings.mls_recovery.series_empty", "尚未加载备份序列");
+    dict.set(
+        "settings.mls_recovery.series_delete_challenge",
+        "发起删除挑战",
+    );
+    dict.set(
+        "settings.mls_recovery.series_challenge_issued",
+        "已签发删除挑战",
+    );
+    dict.set("common.search", "搜索");
+    dict.set("strand.track.primary_badge", "主轨");
+    dict.set("strand.relation.blocked_by", "被阻塞于");
+    dict.set("strand.relation.kind_label", "关系类型");
+    dict.set("strand.relation.target_placeholder", "目标话题 ID");
+    dict.set("realm_admin.policy.receipts_disclosure_label", "回执策略");
+    dict.set("realm_admin.policy.receipts_visibility_label", "可见范围");
+    dict.set("realm_admin.roster.keyless_ghost", "桥接虚影");
+    dict.set("realm_admin.transfer_successor_actor", "继任者 ActorId");
+    dict.set(
+        "realm_admin.transfer_acceptance_proof",
+        "继任者接受证明（JSON）",
+    );
+    dict.set("realm_admin.confirm_realm_id", "输入空间 ID 以确认");
+    dict.set("realm_admin.handoff_new_station", "目标治理站 DID");
+    dict.set("realm_admin.handoff_expected_gen", "预期治理代次");
+    dict.set("realm_admin.handoff_expected_commit", "预期空间流头提交 ID");
+    dict.set(
+        "realm_admin.tombstone_notice",
+        "不可逆终止状态，既有分布式副本不会借此承诺物理删除。",
+    );
+    dict.set("realm_admin.tombstone_successor", "继任空间 ID");
+    dict.set("realm_admin.tombstone_reason", "原因");
+    dict.set("settings.security.revoke_all_sessions", "吊销全部会话");
+    dict.set("settings.security.sessions_revoked", "会话已吊销");
+    dict.set("pinned_bar.move_up", "上移置顶");
+    dict.set("pinned_bar.move_down", "下移置顶");
+    dict.set("message.copy_link", "复制链接");
+    dict.set("message.link_copied", "已复制链接");
+    dict.set("message.delivery_status", "跨站投递状态");
+    dict.set("message.delivery_local_only", "仅本站范围");
+    dict.set("message.delivery_pending_remote", "远站待确认");
+    dict.set("message.delivery_authority_lost", "投递已中止（权威变更）");
+    dict.set(
+        "message.delivery_all_delivered",
+        "各站已送达（不等同对方已读）",
+    );
+    dict.set("object_link.error.unavailable", "链接无效或不可用。");
+    dict.set("directory.title", "公开空间目录");
+    dict.set(
+        "directory.subtitle",
+        "搜索公开空间、精确解析空间 ID，或预览邀请链接（不自动触发加入）。",
+    );
+    dict.set("directory.address_label", "目录服务 HTTPS 地址");
+    dict.set("directory.query_label", "空间 ID、链接或关键词");
+    dict.set("directory.open_realm", "打开空间");
+    dict.set("directory.preview_badge", "加入前预览");
+    dict.set("directory.join_from_preview", "确认加入");
+    dict.set(
+        "directory.more_hint",
+        "仍有更多公开空间，请细化关键词缩小范围。",
+    );
     dict.set("kanban.cancel_card", "取消");
     dict.set("kanban.rename_list_hint", "双击重命名");
     dict.set("realm_admin.apply_policy", "应用策略");
@@ -2495,8 +2634,14 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("applets.feedback.invalid_preview", "预览无效：{error}");
     dict.set("applets.feedback.preview_failed", "预览失败：{error}");
     dict.set("applets.feedback.preview_forbidden", "无权执行预览。");
-    dict.set("applets.feedback.preview_rate_limited", "预览已限流，请 {seconds} 秒后重试。");
-    dict.set("applets.feedback.preview_conflict", "空间状态已变更，请重新预览。");
+    dict.set(
+        "applets.feedback.preview_rate_limited",
+        "预览已限流，请 {seconds} 秒后重试。",
+    );
+    dict.set(
+        "applets.feedback.preview_conflict",
+        "空间状态已变更，请重新预览。",
+    );
     dict.set("applets.feedback.preview_required", "安装前请先预览计划");
     dict.set("applets.feedback.installing", "正在安装小程序…");
     dict.set(
@@ -4340,6 +4485,10 @@ fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("moderation.target_placeholder", "这次处置针对的对象");
     dict.set("moderation.decide_submit", "记录处置");
     dict.set("moderation.standing_title", "生效中的处置");
+    dict.set("moderation.pending_tab", "待复核队列");
+    dict.set("moderation.pending_empty", "暂无待人工复核的条目。");
+    dict.set("moderation.approve", "放行");
+    dict.set("moderation.reject", "驳回");
     dict.set(
         "moderation.standing_empty",
         "这台设备上还没有生效中的处置。",

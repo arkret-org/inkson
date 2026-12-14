@@ -218,6 +218,18 @@ pub async fn search_realms(
         .map_err(anyhow::Error::from)
 }
 
+/// Resolve one exact Realm by RealmId from a route-verified public Directory
+/// (`ak.find.directory.read.resolve_realm.v1`, `G-26`).
+pub async fn resolve_realm_exact(
+    http: &arkret_sdk::http_client::Client,
+    realm_id: arkret_sdk::RealmId,
+) -> anyhow::Result<arkret_models_discovery::PublicRealmDirectoryEntry> {
+    let request = arkret_models_discovery::DirectoryResolveRealmRequestBody { realm_id };
+    http.directory_resolve_realm(&request)
+        .await
+        .map_err(anyhow::Error::from)
+}
+
 #[cfg(test)]
 mod route_tests {
     use arkret_sdk::{Did, ServiceKind, TransportBinding, TrustDomainId};

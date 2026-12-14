@@ -1253,21 +1253,207 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, pair_mode: bool) -
                 pair
             } else {
                 stack(
-                    "event device-list-card device-list",
+                    "settings-devices-active-column",
                     vec![
-                        line(
-                            "event-head",
+                        stack(
+                            "event device-list-card device-list",
                             vec![
-                                plain(context.translated(scope, "settings.devices.active_title")),
-                                plain(state.load_status),
+                                line(
+                                    "event-head",
+                                    vec![
+                                        plain(
+                                            context
+                                                .translated(scope, "settings.devices.active_title"),
+                                        ),
+                                        plain(state.load_status),
+                                    ],
+                                ),
+                                list,
+                                status(state.revoke_status),
+                                modal,
                             ],
                         ),
-                        list,
-                        status(state.revoke_status),
-                        modal,
+                        sessions_and_cursors_card(scope, context),
                     ],
                 )
             },
+        ],
+    )
+}
+
+/// Compact card for `G-09` session grant & subscription cursor revocation.
+fn sessions_and_cursors_card(scope: &Scope, context: Rc<InksonContext>) -> View {
+    let cursor_input = scope.cage(String::new());
+    let revoke_scope = scope.cage(arkret_models_identity::CursorRevokeScope::ThisCursor);
+    let busy = scope.cage(false);
+    let result_msg = scope.cage(String::new());
+    let weak = scope.downgrade();
+
+    let scope_pills: Vec<View> = [
+        (
+            arkret_models_identity::CursorRevokeScope::ThisCursor,
+            "settings.security.cursor_scope_single",
+        ),
+        (
+            arkret_models_identity::CursorRevokeScope::SameSession,
+            "settings.security.cursor_scope_session",
+        ),
+        (
+            arkret_models_identity::CursorRevokeScope::SameDevice,
+            "settings.security.cursor_scope_device",
+        ),
+    ]
+    .into_iter()
+    .map(|(sc, key)| {
+        let active = scope.bond(move || revoke_scope.get() == sc);
+        Box::new(
+            sapid::button()
+                .unstyled()
+                .class(scope.bond(move || {
+                    if active.get() {
+                        "btn sm primary".to_owned()
+                    } else {
+                        "btn sm secondary".to_owned()
+                    }
+                }))
+                .label(context.translated(scope, key))
+                .on_press(move || revoke_scope.revise(|cur| *cur = sc)),
+        ) as View
+    })
+    .collect();
+
+    let revoke_cursor_ctx = context.clone();
+    let weak_cursor = weak.clone();
+    let revoke_cursor_btn: View = Box::new(
+        sapid::button()
+            .unstyled()
+            .class("btn sm secondary settings-revoke-cursor-button")
+            .label(context.translated(scope, "settings.security.revoke_cursor"))
+            .enabled(scope.bond(move || !busy.get() && !cursor_input.get().trim().is_empty()))
+            .on_press(move || {
+                let Some(owner) = weak_cursor.upgrade() else {
+                    return;
+                };
+                let ctx = revoke_cursor_ctx.clone();
+                let raw = cursor_input.get_untracked();
+                let sc = revoke_scope.get_untracked();
+                let req =
+                    match crate::transport::account_security::build_cursor_revoke_request(&raw, sc)
+                    {
+                        Ok(r) => r,
+                        Err(err) => {
+                            result_msg.revise(|m| *m = err.to_string());
+                            return;
+                        }
+                    };
+                let generation = ctx.session_generation.get_untracked();
+                let account = ctx.active_account.get_untracked();
+                busy.revise(|b| *b = true);
+                let weak = owner.downgrade();
+                let _ = owner.spawn(async move {
+                    let res = with_authed_api(
+                        &ctx.base_url.get_untracked(),
+                        ctx.token.get_untracked(),
+                        |api| async move { api.revoke_account_cursor(&req).await },
+                    )
+                    .await;
+                    if weak.upgrade().is_none() || !ctx.session_matches(generation, &account) {
+                        return;
+                    }
+                    match res {
+                        Ok(_) => {
+                            cursor_input.revise(String::clear);
+                            result_msg.revise(|m| *m = tr("settings.security.cursor_revoked"));
+                        }
+                        Err(err) => result_msg.revise(|m| *m = err.display()),
+                    }
+                    busy.revise(|b| *b = false);
+                });
+            }),
+    );
+
+    let revoke_all_ctx = context.clone();
+    let weak_sessions = weak.clone();
+    let revoke_sessions_btn: View = Box::new(
+        sapid::button()
+            .unstyled()
+            .class("btn sm secondary settings-revoke-all-sessions-button")
+            .label(context.translated(scope, "settings.security.revoke_all_sessions"))
+            .enabled(scope.bond(move || !busy.get()))
+            .on_press(move || {
+                let Some(owner) = weak_sessions.upgrade() else {
+                    return;
+                };
+                let ctx = revoke_all_ctx.clone();
+                let Some(active) = ctx.active_account.get_untracked() else {
+                    return;
+                };
+                let req = match crate::transport::account_security::build_session_revoke_request(
+                    None, None, true,
+                ) {
+                    Ok(r) => r,
+                    Err(err) => {
+                        result_msg.revise(|m| *m = err.to_string());
+                        return;
+                    }
+                };
+                let generation = ctx.session_generation.get_untracked();
+                let account_fence = Some(active.clone());
+                busy.revise(|b| *b = true);
+                let weak = owner.downgrade();
+                let _ = owner.spawn(async move {
+                    let attempt =
+                        crate::identity::session_refresh::prepare_session_revoke(&active, &req)
+                            .await;
+                    if weak.upgrade().is_none() || !ctx.session_matches(generation, &account_fence)
+                    {
+                        return;
+                    }
+                    let res = match attempt {
+                        Ok(attempt) => attempt.send().await.map_err(|err| err.to_string()),
+                        Err(err) => Err(err.to_string()),
+                    };
+                    if weak.upgrade().is_none() || !ctx.session_matches(generation, &account_fence)
+                    {
+                        return;
+                    }
+                    match res {
+                        Ok(outcome) => {
+                            let message = format!(
+                                "{} ({})",
+                                tr("settings.security.sessions_revoked"),
+                                outcome.revoked_count
+                            );
+                            busy.revise(|b| *b = false);
+                            ctx.services.session.invalidate(message);
+                            return;
+                        }
+                        Err(err) => result_msg.revise(|m| *m = err),
+                    }
+                    busy.revise(|b| *b = false);
+                });
+            }),
+    );
+
+    card(
+        scope,
+        context.clone(),
+        "settings.security.sessions_cursors_title",
+        vec![
+            line("actions", vec![revoke_sessions_btn]),
+            field(
+                scope,
+                context.clone(),
+                "settings-revoke-cursor-input",
+                "settings.security.cursor_placeholder",
+                cursor_input,
+                scope.bond(move || !busy.get()),
+                false,
+                move |next| cursor_input.revise(|cur| *cur = next),
+            ),
+            line("actions", scope_pills),
+            line("actions", vec![revoke_cursor_btn]),
+            status(result_msg),
         ],
     )
 }

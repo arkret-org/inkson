@@ -41,6 +41,7 @@ pub mod recovery_key_setup_prompt;
 pub mod report_problem;
 pub mod self_attribution;
 pub mod shortcut_help;
+pub mod strand_controls;
 pub mod sync_badge;
 /// P5 — three-mode theme switcher (light / dark / follow system) with
 /// persistence routed through the caller's local-state path.

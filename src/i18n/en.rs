@@ -962,11 +962,18 @@ pub fn english_translations() -> TranslationDict {
     dict.set("content.attachment.load_audio", "Load audio: {name}");
     dict.set("content.attachment.load_video", "Load video: {name}");
     dict.set("content.attachment.load_image", "Load image: {name}");
-    dict.set("content.attachment.waiting_material", "Waiting for recovery keys…");
-    dict.set("content.attachment.outside_grant", "Not included in shared history");
+    dict.set(
+        "content.attachment.waiting_material",
+        "Waiting for recovery keys…",
+    );
+    dict.set(
+        "content.attachment.outside_grant",
+        "Not included in shared history",
+    );
     dict.set("content.attachment.access_revoked", "Access revoked");
     dict.set("common.retry", "Retry");
     dict.set("common.close", "Close");
+    dict.set("common.remove", "Remove");
     dict.set("common.cancel", "Cancel");
     dict.set("common.save", "Save");
     dict.set("common.edit", "Edit");
@@ -1127,9 +1134,192 @@ pub fn english_translations() -> TranslationDict {
     dict.set("realm_admin.save_profile", "Save Profile");
     dict.set("realm_admin.destroy_realm", "Destroy Realm");
     dict.set("realm_admin.archive_realm", "Archive Realm");
+    dict.set("realm_admin.restore_realm", "Restore Realm");
+    dict.set("realm_admin.freeze_realm", "Freeze Realm");
+    dict.set("realm_admin.unfreeze_realm", "Unfreeze Realm");
+    dict.set("realm_admin.tombstone_realm", "Tombstone Realm");
+    dict.set("realm_admin.transfer_ownership", "Transfer ownership");
+    dict.set("realm_admin.reset_authority", "Reset authority generation");
+    dict.set("realm_admin.handoff_station", "Governance station handoff");
+    dict.set("realm_admin.lifecycle_card", "Lifecycle");
+    dict.set("realm_admin.ownership_card", "Ownership & governance");
     dict.set("kanban.add_card", "Add Card");
     dict.set("kanban.add_list", "Add List");
     dict.set("kanban.save_card", "Save");
+    dict.set("strand.stage.title", "Stage");
+    dict.set("strand.stage.unset", "No stage");
+    dict.set("strand.stage.draft", "Draft");
+    dict.set("strand.stage.proposed", "Proposed");
+    dict.set("strand.stage.planned", "Planned");
+    dict.set("strand.stage.in_progress", "In progress");
+    dict.set("strand.stage.blocked", "Blocked");
+    dict.set("strand.stage.done", "Done");
+    dict.set("strand.stage.cancelled", "Cancelled");
+    dict.set("strand.stage.superseded", "Superseded");
+    dict.set("strand.track.title", "Tracks");
+    dict.set("strand.track.discussion", "Discussion");
+    dict.set("strand.track.synthesis", "Synthesis");
+    dict.set("strand.track.make_primary", "Set primary");
+    dict.set("strand.relation.title", "Relations");
+    dict.set("strand.relation.depends_on", "Depends on");
+    dict.set("strand.relation.blocks", "Blocks");
+    dict.set("strand.relation.references", "References");
+    dict.set("strand.relation.derived_from", "Derived from");
+    dict.set("strand.relation.blocked_hint", "Blocked by prerequisite");
+    dict.set("strand.relation.add", "Link");
+    dict.set("strand.relation.detach_board", "Remove from this board");
+    dict.set("common.saved", "Saved");
+    dict.set(
+        "realm_admin.policy.uneditable",
+        "This policy is not fully loaded or contains settings this editor cannot preserve.",
+    );
+    dict.set("realm_admin.policy.preview_title", "Join preview policy");
+    dict.set("realm_admin.policy.preview_disabled", "Disabled");
+    dict.set("realm_admin.policy.preview_metadata", "Metadata only");
+    dict.set("realm_admin.policy.preview_summary", "Summary");
+    dict.set(
+        "realm_admin.policy.asset_privacy_title",
+        "Asset privacy policy",
+    );
+    dict.set("realm_admin.policy.asset_direct", "Direct");
+    dict.set("realm_admin.policy.asset_proxy", "Provider proxy");
+    dict.set("realm_admin.policy.asset_ohttp", "OHTTP relay");
+    dict.set(
+        "realm_admin.policy.asset_direct_allowed",
+        "Allow direct download",
+    );
+    dict.set(
+        "realm_admin.policy.asset_digest_check",
+        "Require client digest check",
+    );
+    dict.set("realm_admin.policy.search_title", "Search policy");
+    dict.set(
+        "realm_admin.policy.search_client_index",
+        "Encrypted client index",
+    );
+    dict.set("realm_admin.policy.search_blind_index", "Blind index");
+    dict.set("realm_admin.policy.media_service_title", "Media service");
+    dict.set("realm_admin.policy.media_service_id", "Service DID");
+    dict.set("realm_admin.policy.media_token_url", "Token URL (https)");
+    dict.set(
+        "realm_admin.policy.media_connect_url",
+        "Connect URL (https/wss)",
+    );
+    dict.set("realm_admin.policy.media_recording", "Recording supported");
+    dict.set(
+        "realm_admin.policy.media_transcription",
+        "Transcription supported",
+    );
+    dict.set(
+        "realm_admin.policy.read_receipts_title",
+        "Read receipt policy",
+    );
+    dict.set("realm_admin.policy.receipts_optional", "Optional");
+    dict.set("realm_admin.policy.receipts_required", "Required");
+    dict.set("realm_admin.policy.receipts_disabled", "Disabled");
+    dict.set("realm_admin.policy.receipts_vis_members", "Members");
+    dict.set("realm_admin.policy.receipts_vis_public", "Public");
+    dict.set("realm_admin.policy.receipts_vis_private", "Private");
+    dict.set(
+        "settings.security.sessions_cursors_title",
+        "Sessions & sync cursors",
+    );
+    dict.set("settings.security.cursor_placeholder", "Sync cursor token");
+    dict.set("settings.security.cursor_scope_single", "This cursor");
+    dict.set("settings.security.cursor_scope_session", "Same session");
+    dict.set("settings.security.cursor_scope_device", "Same device");
+    dict.set("settings.security.revoke_cursor", "Revoke cursor");
+    dict.set("settings.security.cursor_revoked", "Cursor revoked");
+    dict.set("settings.mls_recovery.series_title", "Backup series");
+    dict.set("settings.mls_recovery.series_refresh", "Load backup series");
+    dict.set(
+        "settings.mls_recovery.series_empty",
+        "No backup series loaded",
+    );
+    dict.set(
+        "settings.mls_recovery.series_delete_challenge",
+        "Delete challenge",
+    );
+    dict.set(
+        "settings.mls_recovery.series_challenge_issued",
+        "Delete challenge issued",
+    );
+    dict.set("common.search", "Search");
+    dict.set("strand.track.primary_badge", "Primary");
+    dict.set("strand.relation.blocked_by", "Blocked by");
+    dict.set("strand.relation.kind_label", "Relation type");
+    dict.set("strand.relation.target_placeholder", "Target Strand ID");
+    dict.set("realm_admin.policy.receipts_disclosure_label", "Disclosure");
+    dict.set("realm_admin.policy.receipts_visibility_label", "Visibility");
+    dict.set("realm_admin.roster.keyless_ghost", "Bridged Ghost");
+    dict.set("realm_admin.transfer_successor_actor", "Successor ActorId");
+    dict.set(
+        "realm_admin.transfer_acceptance_proof",
+        "Successor acceptance proof (JSON)",
+    );
+    dict.set(
+        "realm_admin.confirm_realm_id",
+        "Type the Realm ID to confirm",
+    );
+    dict.set(
+        "realm_admin.handoff_new_station",
+        "New governance Station DID",
+    );
+    dict.set(
+        "realm_admin.handoff_expected_gen",
+        "Expected governance generation",
+    );
+    dict.set(
+        "realm_admin.handoff_expected_commit",
+        "Expected Realm stream head commit ID",
+    );
+    dict.set(
+        "realm_admin.tombstone_notice",
+        "Irreversible terminal state. Existing distributed copies are not physically erased.",
+    );
+    dict.set("realm_admin.tombstone_successor", "Successor Realm ID");
+    dict.set("realm_admin.tombstone_reason", "Reason");
+    dict.set(
+        "settings.security.revoke_all_sessions",
+        "Revoke all sessions",
+    );
+    dict.set("settings.security.sessions_revoked", "Sessions revoked");
+    dict.set("pinned_bar.move_up", "Move pin up");
+    dict.set("pinned_bar.move_down", "Move pin down");
+    dict.set("message.copy_link", "Copy link");
+    dict.set("message.link_copied", "Link copied");
+    dict.set("message.delivery_status", "Delivery status");
+    dict.set("message.delivery_local_only", "Local station only");
+    dict.set(
+        "message.delivery_pending_remote",
+        "Awaiting remote station confirmation",
+    );
+    dict.set(
+        "message.delivery_authority_lost",
+        "Delivery cancelled (authority lost)",
+    );
+    dict.set(
+        "message.delivery_all_delivered",
+        "Delivered to stations (not recipient read)",
+    );
+    dict.set(
+        "object_link.error.unavailable",
+        "This link is invalid or unavailable.",
+    );
+    dict.set("directory.title", "Public Realm Directory");
+    dict.set(
+        "directory.subtitle",
+        "Search public Realms, resolve an exact Realm ID, or preview an invitation link.",
+    );
+    dict.set("directory.address_label", "Directory HTTPS address");
+    dict.set("directory.query_label", "Realm ID, link, or keyword");
+    dict.set("directory.open_realm", "Open Realm");
+    dict.set("directory.preview_badge", "Pre-join preview");
+    dict.set("directory.join_from_preview", "Join Realm");
+    dict.set(
+        "directory.more_hint",
+        "More public Realms available; refine your search.",
+    );
     dict.set("kanban.cancel_card", "Cancel");
     dict.set("kanban.rename_list_hint", "Double-click to rename");
     dict.set("realm_admin.apply_policy", "Apply Policy");
@@ -2805,9 +2995,18 @@ pub fn english_translations() -> TranslationDict {
         "preview invalid: {error}",
     );
     dict.set("applets.feedback.preview_failed", "preview failed: {error}");
-    dict.set("applets.feedback.preview_forbidden", "Permission denied for preview.");
-    dict.set("applets.feedback.preview_rate_limited", "Preview rate-limited. Retry in {seconds}s.");
-    dict.set("applets.feedback.preview_conflict", "Realm state changed; refresh preview.");
+    dict.set(
+        "applets.feedback.preview_forbidden",
+        "Permission denied for preview.",
+    );
+    dict.set(
+        "applets.feedback.preview_rate_limited",
+        "Preview rate-limited. Retry in {seconds}s.",
+    );
+    dict.set(
+        "applets.feedback.preview_conflict",
+        "Realm state changed; refresh preview.",
+    );
     dict.set(
         "applets.feedback.preview_required",
         "preview the plan before installing",
@@ -3249,7 +3448,10 @@ pub fn english_translations() -> TranslationDict {
     dict.set("agents.key.confirm_revoke", "Confirm revoke");
     dict.set("agents.key.claim_label", "AgentRuntimeKeyClaim JSON");
     dict.set("agents.key.verified", "PoP and target verified");
-    dict.set("agents.key.details_toggle", "Full identifiers & fingerprint");
+    dict.set(
+        "agents.key.details_toggle",
+        "Full identifiers & fingerprint",
+    );
     dict.set("agents.key.replaces", "Replaces active key");
     dict.set("agents.key.sign_authorize", "Sign & authorize");
     dict.set("agents.key.submitting", "Awaiting acceptance…");
@@ -3259,7 +3461,10 @@ pub fn english_translations() -> TranslationDict {
     dict.set("sidecar.action.attached", "Thread attached");
     dict.set("sidecar.action.attach_failed", "Could not attach thread");
     dict.set("sidecar.action.solo_begin", "Switch to solo");
-    dict.set("sidecar.action.solo_pending", "Solo started (awaiting rekey)");
+    dict.set(
+        "sidecar.action.solo_pending",
+        "Solo started (awaiting rekey)",
+    );
     dict.set("sidecar.action.solo_failed", "Could not switch to solo");
     dict.set("sidecar.action.pin", "Pin");
     dict.set("sidecar.action.unpin", "Unpin");
@@ -5108,6 +5313,13 @@ fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
     );
     dict.set("moderation.decide_submit", "Record decision");
     dict.set("moderation.standing_title", "Decisions in force");
+    dict.set("moderation.pending_tab", "Pending review");
+    dict.set(
+        "moderation.pending_empty",
+        "No items awaiting manual review.",
+    );
+    dict.set("moderation.approve", "Approve");
+    dict.set("moderation.reject", "Reject");
     dict.set(
         "moderation.standing_empty",
         "No decisions are in force on this device yet.",

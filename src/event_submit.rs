@@ -1164,6 +1164,56 @@ impl VerifiedModerationCurrent {
         }
     }
 
+    /// Resolve the complete active review set for one original candidate.
+    pub(crate) fn review_basis(
+        self,
+        target: &str,
+        selected: &arkret_sdk::EventId,
+    ) -> anyhow::Result<(
+        arkret_wire::StreamCommitId,
+        arkret_sdk::Hash,
+        Vec<arkret_sdk::EventId>,
+    )> {
+        use arkret_models_collaboration::exact_current_state::{
+            ModerationAssertionValue, ModerationStateValue,
+        };
+        anyhow::ensure!(
+            self.target_ref.as_str() == target,
+            "moderation target changed"
+        );
+        let state = ModerationStateValue {
+            assertions: self.assertions,
+        };
+        let now = crate::clock::now_utc_millis();
+        let digest = state
+            .assertions
+            .iter()
+            .find_map(|row| match &row.value {
+                ModerationAssertionValue::Decision(d)
+                    if row.tag_id.event_id() == selected && d.target_ref == target =>
+                {
+                    Some(d.request_canonical_digest.clone())
+                }
+                _ => None,
+            })
+            .ok_or_else(|| anyhow::anyhow!("review decision is absent"))?;
+        let mut refs = Vec::new();
+        for row in &state.assertions {
+            let id = row.tag_id.event_id();
+            if let ModerationAssertionValue::Decision(d) = &row.value
+                && d.target_ref == target
+                && d.request_canonical_digest == digest
+                && state.active_decision_at(id, now) == Some("require_review")
+            {
+                refs.push(id.clone());
+            }
+        }
+        anyhow::ensure!(refs.contains(selected), "review is no longer pending");
+        refs.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        refs.dedup();
+        Ok((self.revision.commit_id, digest, refs))
+    }
+
     pub(crate) fn commit_id_for_decision(
         &self,
         target_ref: &str,
@@ -1173,13 +1223,13 @@ impl VerifiedModerationCurrent {
             self.target_ref.as_str() == target_ref,
             "verified moderation current basis belongs to another target"
         );
-        let decision_is_current = self.assertions.iter().any(|assertion| {
-            assertion.tag_id.event_id() == decision_ref
-                && matches!(
-                    &assertion.value,
-                    arkret_models_collaboration::exact_current_state::ModerationAssertionValue::Decision(_)
-                )
-        });
+        let state = arkret_models_collaboration::exact_current_state::ModerationStateValue {
+            assertions: self.assertions.clone(),
+        };
+        let decision_is_current = matches!(
+            state.active_decision_at(decision_ref, crate::clock::now_utc_millis()),
+            Some("quarantine" | "hard_deny")
+        );
         anyhow::ensure!(
             decision_is_current,
             "moderation decision is not present in the governing Station's exact current result"

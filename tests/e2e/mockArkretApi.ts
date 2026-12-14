@@ -3927,7 +3927,7 @@ function directoryServiceDescribe() {
     authentication_metadata: {},
     limits: {},
     plaintext_visibility: {},
-    rate_limit_policy: {},
+    rate_limit_policy: { policy_tag: "1", entries: [] },
     verified_profiles: [],
     interop_surfaces: [],
     development_mode: false,

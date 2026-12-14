@@ -59,11 +59,11 @@ impl OpenedLink {
     /// inkson routes a Realm through the default Realm surface, a Strand to its
     /// Board task deep link, and a Message to the Realm discussion surface.
     pub fn route(&self) -> Route {
-        if self.address.message.is_some() {
+        if let Some(msg) = self.address.message.as_deref() {
             return match typed_realm_route_id(&self.address.realm) {
                 Some(realm_id) => Route::Chat {
                     realm_id,
-                    message: String::new(),
+                    message: typed_message(msg),
                 },
                 None => Route::Directory,
             };
@@ -88,6 +88,25 @@ impl OpenedLink {
     }
 }
 
+/// Build a canonical `web+arkret:` share URI for a Realm, Strand, or Message (`G-26`).
+pub fn build_share_web_arkret_uri(
+    realm_id: &str,
+    strand_id: Option<&str>,
+    message_id: Option<&str>,
+) -> String {
+    let bare_realm = realm_id.strip_prefix("ak:realm:").unwrap_or(realm_id);
+    let mut uri = format!("web+arkret:realm/{bare_realm}");
+    if let Some(strand) = strand_id.filter(|s| !s.trim().is_empty()) {
+        let bare = strand.strip_prefix("ak:strand:").unwrap_or(strand);
+        uri.push_str(&format!("/strand/{bare}"));
+    }
+    if let Some(message) = message_id.filter(|m| !m.trim().is_empty()) {
+        let bare = message.strip_prefix("ak:message:").unwrap_or(message);
+        uri.push_str(&format!("/m/{bare}"));
+    }
+    uri
+}
+
 fn typed_realm(bare: &str) -> String {
     if bare.starts_with("ak:realm:") {
         bare.to_owned()
@@ -108,6 +127,14 @@ fn typed_strand(bare: &str) -> String {
         bare.to_owned()
     } else {
         format!("ak:strand:{bare}")
+    }
+}
+
+fn typed_message(bare: &str) -> String {
+    if bare.starts_with("ak:message:") {
+        bare.to_owned()
+    } else {
+        format!("ak:message:{bare}")
     }
 }
 
@@ -141,5 +168,33 @@ mod tests {
         assert!(OpenedLink::parse("not-a-link").is_err());
         assert!(OpenedLink::parse(&format!("web+arkret:space/{R}")).is_err());
         assert!(OpenedLink::parse(&format!("web+arkret:realm/{R}/strand/{F}")).is_ok());
+    }
+
+    #[test]
+    fn share_uri_round_trips_realm_strand_and_message() {
+        const M: &str = "AQM8rE4gp8l4axkSbbb9_dkqwWE8ZPYHwFsC24o2mrIL";
+
+        let strand_uri = build_share_web_arkret_uri(&format!("ak:realm:{R}"), Some(F), None);
+        assert_eq!(
+            OpenedLink::parse(&strand_uri).unwrap().route(),
+            Route::KanbanTask {
+                realm_id: format!("ak:realm:{R}"),
+                task_id: format!("ak:strand:{F}"),
+                tab: String::new(),
+            }
+        );
+
+        let msg_uri = build_share_web_arkret_uri(
+            &format!("ak:realm:{R}"),
+            Some(&format!("ak:strand:{F}")),
+            Some(&format!("ak:message:{M}")),
+        );
+        assert_eq!(
+            OpenedLink::parse(&msg_uri).unwrap().route(),
+            Route::Chat {
+                realm_id: format!("ak:realm:{R}"),
+                message: format!("ak:message:{M}"),
+            }
+        );
     }
 }

@@ -413,6 +413,12 @@ pub(crate) fn compact_roster(scope: &Scope, context: Rc<InksonContext>, realm: S
             let mut rows = Vec::<View>::new();
             for profile in members.into_iter().take(limit) {
                 let mut labels = vec![member_identity_title(scope, context.clone(), &profile)];
+                if profile.is_keyless_ghost {
+                    labels.push(paragraph(
+                        "badge member-badge-ghost",
+                        context.translated(scope, "realm_admin.roster.keyless_ghost"),
+                    ));
+                }
                 if profile.confusable_contact_warning {
                     labels.push(paragraph(
                         "badge amber member-contact-confusable-warning",
@@ -869,6 +875,12 @@ fn member_row(
         title.push(paragraph(
             "badge blue",
             context.translated(scope, "realm_admin.roster.admin"),
+        ));
+    }
+    if profile.is_keyless_ghost {
+        title.push(paragraph(
+            "badge member-badge-ghost",
+            context.translated(scope, "realm_admin.roster.keyless_ghost"),
         ));
     }
     if profile.confusable_contact_warning {

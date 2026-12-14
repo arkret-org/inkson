@@ -13,6 +13,7 @@ use super::section::{REALM_ADMIN_NAV_GROUPS, RealmAdminSection};
 use crate::models::RealmTreeNodeKind;
 use crate::presentation::{InksonContext, View};
 use crate::routes::Route;
+use crate::transport::auth::with_event_submitter;
 use crate::views::helpers::short_protocol_id;
 use crate::views::settings::widgets::*;
 
@@ -1554,6 +1555,7 @@ fn access_view(scope: &Scope, state: &AdminPage) -> View {
                     ),
                 ],
             ),
+            super::policy_cards::preview_policy_card(scope, context, state.realm.clone()),
         ],
     )
 }
@@ -1921,6 +1923,13 @@ fn advanced_view(scope: &Scope, state: &AdminPage) -> View {
                     ),
                 ],
             ),
+            super::policy_cards::asset_privacy_policy_card(
+                scope,
+                context.clone(),
+                state.realm.clone(),
+            ),
+            super::policy_cards::search_policy_card(scope, context.clone(), state.realm.clone()),
+            super::policy_cards::media_service_card(scope, context, state.realm.clone()),
         ],
     )
 }
@@ -2073,6 +2082,666 @@ fn repair_view(scope: &Scope, state: &AdminPage) -> View {
             },
         )
     });
+    let governance_status = scope.cage(String::new());
+    let governance_busy = scope.cage(false);
+    let transfer_open = scope.cage(false);
+    let transfer_successor = scope.cage(String::new());
+    let transfer_proof = scope.cage(String::new());
+    let reset_open = scope.cage(false);
+    let reset_confirm = scope.cage(String::new());
+    let handoff_open = scope.cage(false);
+    let handoff_station = scope.cage(String::new());
+    let handoff_generation = scope.cage("0".to_owned());
+    let handoff_commit = scope.cage(String::new());
+    let tombstone_open = scope.cage(false);
+    let tombstone_successor = scope.cage(String::new());
+    let tombstone_reason = scope.cage(String::new());
+    let tombstone_confirm = scope.cage(String::new());
+
+    let verified_root = scope.bond({
+        let context = context.clone();
+        let realm = state.realm.clone();
+        move || {
+            let _ = context.state_revision.get();
+            let account = context.active_account.get()?;
+            context.state_store.read(|store| {
+                let view = store.current_product_view()?;
+                if view.realm_id != realm || !view.complete_cut {
+                    return None;
+                }
+                verified_governance_root(&realm, &view.entries, &account.authority).ok()
+            })
+        }
+    });
+    let root_ready = scope.bond(move || verified_root.get().is_some());
+    let is_ordinary_realm = scope.bond({
+        let context = context.clone();
+        let realm = state.realm.clone();
+        move || {
+            let _ = context.state_revision.get();
+            context.state_store.read(|store| {
+                let is_sidecar = store.verified_sidecar_inputs(&realm).is_ok();
+                let snapshot = store.load();
+                let is_pcr = snapshot
+                    .realm_tree_projections
+                    .get(&realm)
+                    .is_some_and(crate::realm_tree::realm_projection_is_principal_control);
+                let collaboration = store.realm_collaboration_role(&realm)
+                    == Some(arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose::Collaboration);
+                collaboration && !is_pcr && !is_sidecar
+            })
+        }
+    });
+
+    let lifecycle_op = {
+        let context = context.clone();
+        let realm = state.realm.clone();
+        let weak = scope.downgrade();
+        Rc::new(move |kind: &'static str| {
+            let Some(owner) = weak.upgrade() else { return };
+            if governance_busy.get_untracked() {
+                return;
+            }
+            let context = context.clone();
+            let realm = realm.clone();
+            let generation = context.session_generation.get_untracked();
+            let account = context.active_account.get_untracked();
+            governance_busy.revise(|b| *b = true);
+            let weak = owner.downgrade();
+            let _ = owner.spawn(async move {
+                let actor = crate::app::principal_id_owned(context.principal_id.get_untracked());
+                let res = with_event_submitter(
+                    &context.base_url.get_untracked(),
+                    context.token.get_untracked(),
+                    |submitter| async move {
+                        match kind {
+                            "restore" => {
+                                crate::transport::realm_write::restore_realm(
+                                    &submitter, &realm, &actor,
+                                )
+                                .await
+                            }
+                            "freeze" => {
+                                crate::transport::realm_write::set_realm_frozen(
+                                    &submitter,
+                                    &realm,
+                                    &actor,
+                                    true,
+                                    Some("operator_freeze"),
+                                )
+                                .await
+                            }
+                            _ => {
+                                crate::transport::realm_write::set_realm_frozen(
+                                    &submitter,
+                                    &realm,
+                                    &actor,
+                                    false,
+                                    Some("operator_unfreeze"),
+                                )
+                                .await
+                            }
+                        }
+                    },
+                )
+                .await;
+                if weak.upgrade().is_none() || !context.session_matches(generation, &account) {
+                    return;
+                }
+                governance_status.revise(|s| {
+                    *s = match res {
+                        Ok(progress) => format!("{kind} submitted ({})", progress.event_id),
+                        Err(err) => format!("{kind} failed: {}", err.display()),
+                    };
+                });
+                governance_busy.revise(|b| *b = false);
+            });
+        })
+    };
+
+    let transfer_modal = reactive(transfer_open, {
+        let context = context.clone();
+        let realm = state.realm.clone();
+        move |scope, open| {
+            if !open {
+                return empty();
+            }
+            let weak = scope.downgrade();
+            let submit_ctx = context.clone();
+            let submit_realm = realm.clone();
+            confirmation(
+                scope,
+                context.clone(),
+                "owner-transfer-modal",
+                context.translated(scope, "realm_admin.transfer_ownership"),
+                stack(
+                    "modal-body workflow-form",
+                    vec![
+                        input(
+                            scope,
+                            context.clone(),
+                            "owner-transfer-successor",
+                            "realm_admin.transfer_successor_actor",
+                            transfer_successor,
+                            true,
+                        ),
+                        input(
+                            scope,
+                            context.clone(),
+                            "owner-transfer-proof",
+                            "realm_admin.transfer_acceptance_proof",
+                            transfer_proof,
+                            true,
+                        ),
+                        action(
+                            scope,
+                            context.clone(),
+                            "owner-transfer-submit",
+                            "realm_admin.transfer_ownership",
+                            "destructive",
+                            scope.bond(move || {
+                                !governance_busy.get()
+                                    && root_ready.get()
+                                    && !transfer_successor.get().trim().is_empty()
+                                    && !transfer_proof.get().trim().is_empty()
+                            }),
+                            move || {
+                                let Some(owner) = weak.upgrade() else { return };
+                                let Some(root) = verified_root.get_untracked() else {
+                                    governance_status.revise(|s| {
+                                        *s = VERIFIED_AUTHORITY_ROOT_UNAVAILABLE.to_owned();
+                                    });
+                                    return;
+                                };
+                                let Some(account) = submit_ctx.active_account.get_untracked()
+                                else {
+                                    return;
+                                };
+                                let joined = submit_ctx
+                                    .state_store
+                                    .read(|store| {
+                                        store
+                                            .complete_joined_member_hint_for_realm(&submit_realm)
+                                            .ok()
+                                            .flatten()
+                                    })
+                                    .unwrap_or_default();
+                                let payload = match build_verified_owner_transfer_payload(
+                                    &submit_realm,
+                                    &root,
+                                    &account.authority,
+                                    &transfer_successor.get_untracked(),
+                                    &joined,
+                                    &transfer_proof.get_untracked(),
+                                ) {
+                                    Ok(payload) => payload,
+                                    Err(err) => {
+                                        governance_status.revise(|s| *s = err);
+                                        return;
+                                    }
+                                };
+                                let ctx = submit_ctx.clone();
+                                let generation = ctx.session_generation.get_untracked();
+                                let active = ctx.active_account.get_untracked();
+                                governance_busy.revise(|b| *b = true);
+                                let weak = owner.downgrade();
+                                let _ = owner.spawn(async move {
+                                    let actor = crate::app::principal_id_owned(
+                                        ctx.principal_id.get_untracked(),
+                                    );
+                                    let res = with_event_submitter(
+                                        &ctx.base_url.get_untracked(),
+                                        ctx.token.get_untracked(),
+                                        |submitter| async move {
+                                            crate::transport::realm_write::transfer_realm_owner(
+                                                &submitter, &actor, payload,
+                                            )
+                                            .await
+                                        },
+                                    )
+                                    .await;
+                                    if weak.upgrade().is_none()
+                                        || !ctx.session_matches(generation, &active)
+                                    {
+                                        return;
+                                    }
+                                    governance_status.revise(|s| {
+                                        *s = match res {
+                                            Ok(progress) => format!(
+                                                "Ownership transfer submitted ({})",
+                                                progress.event_id
+                                            ),
+                                            Err(err) => {
+                                                format!("Transfer failed: {}", err.display())
+                                            }
+                                        };
+                                    });
+                                    transfer_open.revise(|v| *v = false);
+                                    governance_busy.revise(|b| *b = false);
+                                });
+                            },
+                        ),
+                    ],
+                ),
+                move || transfer_open.revise(|v| *v = false),
+            )
+        }
+    });
+
+    let reset_modal = reactive(reset_open, {
+        let context = context.clone();
+        let realm = state.realm.clone();
+        move |scope, open| {
+            if !open {
+                return empty();
+            }
+            let weak = scope.downgrade();
+            let submit_ctx = context.clone();
+            let target_realm = realm.clone();
+            let confirm_realm = realm.clone();
+            confirmation(
+                scope,
+                context.clone(),
+                "authority-reset-modal",
+                context.translated(scope, "realm_admin.reset_authority"),
+                stack(
+                    "modal-body workflow-form",
+                    vec![
+                        input(
+                            scope,
+                            context.clone(),
+                            "authority-reset-confirm",
+                            "realm_admin.confirm_realm_id",
+                            reset_confirm,
+                            true,
+                        ),
+                        action(
+                            scope,
+                            context.clone(),
+                            "authority-reset-submit",
+                            "realm_admin.reset_authority",
+                            "destructive",
+                            scope.bond(move || {
+                                !governance_busy.get()
+                                    && root_ready.get()
+                                    && reset_confirm.get().trim() == confirm_realm.trim()
+                            }),
+                            move || {
+                                let Some(owner) = weak.upgrade() else { return };
+                                let Some(root) = verified_root.get_untracked() else {
+                                    governance_status.revise(|s| {
+                                        *s = VERIFIED_AUTHORITY_ROOT_UNAVAILABLE.to_owned();
+                                    });
+                                    return;
+                                };
+                                let Ok(realm_id) = arkret_sdk::RealmId::new(target_realm.clone())
+                                else {
+                                    return;
+                                };
+                                let payload = arkret_sdk::RealmAuthorityResetPayload {
+                                    realm_id,
+                                    expected_state_digest: root.expected_state_digest,
+                                };
+                                let ctx = submit_ctx.clone();
+                                let generation = ctx.session_generation.get_untracked();
+                                let active = ctx.active_account.get_untracked();
+                                governance_busy.revise(|b| *b = true);
+                                let weak = owner.downgrade();
+                                let _ = owner.spawn(async move {
+                                    let actor = crate::app::principal_id_owned(
+                                        ctx.principal_id.get_untracked(),
+                                    );
+                                    let res = with_event_submitter(
+                                        &ctx.base_url.get_untracked(),
+                                        ctx.token.get_untracked(),
+                                        |submitter| async move {
+                                            crate::transport::realm_write::reset_realm_authority(
+                                                &submitter, &actor, payload,
+                                            )
+                                            .await
+                                        },
+                                    )
+                                    .await;
+                                    if weak.upgrade().is_none()
+                                        || !ctx.session_matches(generation, &active)
+                                    {
+                                        return;
+                                    }
+                                    governance_status.revise(|s| {
+                                        *s = match res {
+                                            Ok(progress) => format!(
+                                                "Authority reset submitted ({})",
+                                                progress.event_id
+                                            ),
+                                            Err(err) => {
+                                                format!("Reset failed: {}", err.display())
+                                            }
+                                        };
+                                    });
+                                    reset_open.revise(|v| *v = false);
+                                    reset_confirm.revise(String::clear);
+                                    governance_busy.revise(|b| *b = false);
+                                });
+                            },
+                        ),
+                    ],
+                ),
+                move || {
+                    reset_open.revise(|v| *v = false);
+                    reset_confirm.revise(String::clear);
+                },
+            )
+        }
+    });
+
+    let handoff_modal = reactive(handoff_open, {
+        let context = context.clone();
+        let realm = state.realm.clone();
+        move |scope, open| {
+            if !open {
+                return empty();
+            }
+            let weak = scope.downgrade();
+            let submit_ctx = context.clone();
+            let submit_realm = realm.clone();
+            confirmation(
+                scope,
+                context.clone(),
+                "governance-handoff-modal",
+                context.translated(scope, "realm_admin.handoff_station"),
+                stack(
+                    "modal-body workflow-form",
+                    vec![
+                        input(
+                            scope,
+                            context.clone(),
+                            "handoff-station-input",
+                            "realm_admin.handoff_new_station",
+                            handoff_station,
+                            true,
+                        ),
+                        input(
+                            scope,
+                            context.clone(),
+                            "handoff-generation-input",
+                            "realm_admin.handoff_expected_gen",
+                            handoff_generation,
+                            true,
+                        ),
+                        input(
+                            scope,
+                            context.clone(),
+                            "handoff-commit-input",
+                            "realm_admin.handoff_expected_commit",
+                            handoff_commit,
+                            true,
+                        ),
+                        action(
+                            scope,
+                            context.clone(),
+                            "handoff-submit-button",
+                            "realm_admin.handoff_station",
+                            "destructive",
+                            scope.bond(move || {
+                                !governance_busy.get()
+                                    && root_ready.get()
+                                    && is_ordinary_realm.get()
+                                    && !handoff_station.get().trim().is_empty()
+                                    && !handoff_commit.get().trim().is_empty()
+                            }),
+                            move || {
+                                let Some(owner) = weak.upgrade() else { return };
+                                let ordinary = is_ordinary_realm.get_untracked();
+                                let new_station = match validate_governance_handoff_eligibility(
+                                    !ordinary,
+                                    false,
+                                    false,
+                                    root_ready.get_untracked(),
+                                    &handoff_station.get_untracked(),
+                                ) {
+                                    Ok(id) => id,
+                                    Err(err) => {
+                                        governance_status.revise(|s| *s = err.to_owned());
+                                        return;
+                                    }
+                                };
+                                let Ok(expected_gen) =
+                                    handoff_generation.get_untracked().trim().parse::<u64>()
+                                else {
+                                    governance_status.revise(|s| {
+                                        *s = "Expected governance generation must be a number."
+                                            .to_owned();
+                                    });
+                                    return;
+                                };
+                                let Ok(expected_commit) = arkret_sdk::StreamCommitId::new(
+                                    handoff_commit.get_untracked().trim().to_owned(),
+                                ) else {
+                                    governance_status.revise(|s| {
+                                        *s = "Invalid stream head commit ID.".to_owned();
+                                    });
+                                    return;
+                                };
+                                let payload = arkret_sdk::RealmGovernanceStationChangePayload {
+                                    expected_governance_generation: expected_gen,
+                                    expected_realm_stream_commit_id: expected_commit,
+                                    new_governance_station_id: new_station,
+                                };
+                                let ctx = submit_ctx.clone();
+                                let realm = submit_realm.clone();
+                                let generation = ctx.session_generation.get_untracked();
+                                let active = ctx.active_account.get_untracked();
+                                governance_busy.revise(|b| *b = true);
+                                let weak = owner.downgrade();
+                                let _ = owner.spawn(async move {
+                                    let actor =
+                                        crate::app::principal_id_owned(ctx.principal_id.get_untracked());
+                                    let res = with_event_submitter(
+                                        &ctx.base_url.get_untracked(),
+                                        ctx.token.get_untracked(),
+                                        |submitter| async move {
+                                            crate::transport::realm_write::governance_station_handoff(
+                                                &submitter, &realm, &actor, payload,
+                                            )
+                                            .await
+                                        },
+                                    )
+                                    .await;
+                                    if weak.upgrade().is_none()
+                                        || !ctx.session_matches(generation, &active)
+                                    {
+                                        return;
+                                    }
+                                    governance_status.revise(|s| {
+                                        *s = match res {
+                                            Ok(progress) => format!(
+                                                "Station handoff submitted ({})",
+                                                progress.event_id
+                                            ),
+                                            Err(err) => {
+                                                format!("Handoff failed: {}", err.display())
+                                            }
+                                        };
+                                    });
+                                    handoff_open.revise(|v| *v = false);
+                                    governance_busy.revise(|b| *b = false);
+                                });
+                            },
+                        ),
+                    ],
+                ),
+                move || handoff_open.revise(|v| *v = false),
+            )
+        }
+    });
+
+    let tombstone_modal = reactive(tombstone_open, {
+        let context = context.clone();
+        let realm = state.realm.clone();
+        move |scope, open| {
+            if !open {
+                return empty();
+            }
+            let weak = scope.downgrade();
+            let submit_ctx = context.clone();
+            let submit_realm = realm.clone();
+            let confirm_realm = realm.clone();
+            confirmation(
+                scope,
+                context.clone(),
+                "tombstone-realm-modal",
+                context.translated(scope, "realm_admin.tombstone_realm"),
+                stack(
+                    "modal-body workflow-form",
+                    vec![
+                        paragraph(
+                            "muted",
+                            context.translated(scope, "realm_admin.tombstone_notice"),
+                        ),
+                        input(
+                            scope,
+                            context.clone(),
+                            "tombstone-successor-input",
+                            "realm_admin.tombstone_successor",
+                            tombstone_successor,
+                            true,
+                        ),
+                        input(
+                            scope,
+                            context.clone(),
+                            "tombstone-reason-input",
+                            "realm_admin.tombstone_reason",
+                            tombstone_reason,
+                            true,
+                        ),
+                        input(
+                            scope,
+                            context.clone(),
+                            "tombstone-confirm-input",
+                            "realm_admin.confirm_realm_id",
+                            tombstone_confirm,
+                            true,
+                        ),
+                        action(
+                            scope,
+                            context.clone(),
+                            "tombstone-realm-submit",
+                            "realm_admin.tombstone_realm",
+                            "destructive",
+                            scope.bond(move || {
+                                !governance_busy.get()
+                                    && tombstone_confirm.get().trim() == confirm_realm.trim()
+                                    && !tombstone_successor.get().trim().is_empty()
+                                    && !tombstone_reason.get().trim().is_empty()
+                            }),
+                            move || {
+                                let Some(owner) = weak.upgrade() else { return };
+                                let Ok(successor) = arkret_sdk::RealmId::new(
+                                    tombstone_successor.get_untracked().trim().to_owned(),
+                                ) else {
+                                    governance_status.revise(|s| {
+                                        *s = "Invalid successor Realm ID.".to_owned();
+                                    });
+                                    return;
+                                };
+                                let reason = tombstone_reason.get_untracked().trim().to_owned();
+                                let ctx = submit_ctx.clone();
+                                let realm = submit_realm.clone();
+                                let generation = ctx.session_generation.get_untracked();
+                                let active = ctx.active_account.get_untracked();
+                                governance_busy.revise(|b| *b = true);
+                                let weak = owner.downgrade();
+                                let _ = owner.spawn(async move {
+                                    let actor = crate::app::principal_id_owned(
+                                        ctx.principal_id.get_untracked(),
+                                    );
+                                    let res = with_event_submitter(
+                                        &ctx.base_url.get_untracked(),
+                                        ctx.token.get_untracked(),
+                                        |submitter| async move {
+                                            crate::transport::realm_write::tombstone_realm(
+                                                &submitter, &realm, &actor, successor, reason,
+                                            )
+                                            .await
+                                        },
+                                    )
+                                    .await;
+                                    if weak.upgrade().is_none()
+                                        || !ctx.session_matches(generation, &active)
+                                    {
+                                        return;
+                                    }
+                                    governance_status.revise(|s| {
+                                        *s = match res {
+                                            Ok(progress) => {
+                                                format!("Realm tombstoned ({})", progress.event_id)
+                                            }
+                                            Err(err) => {
+                                                format!("Tombstone failed: {}", err.display())
+                                            }
+                                        };
+                                    });
+                                    tombstone_open.revise(|v| *v = false);
+                                    tombstone_confirm.revise(String::clear);
+                                    governance_busy.revise(|b| *b = false);
+                                });
+                            },
+                        ),
+                    ],
+                ),
+                move || {
+                    tombstone_open.revise(|v| *v = false);
+                    tombstone_confirm.revise(String::clear);
+                },
+            )
+        }
+    });
+
+    let restore_cb = lifecycle_op.clone();
+    let freeze_cb = lifecycle_op.clone();
+    let unfreeze_cb = lifecycle_op.clone();
+    let lifecycle_flags = scope.bond({
+        let context = context.clone();
+        let realm = state.realm.clone();
+        move || {
+            let _ = context.state_revision.get();
+            context.state_store.read(|store| {
+                let mut archived = false;
+                let mut frozen = false;
+                if let Some(view) = store.current_product_view()
+                    && view.realm_id == realm
+                {
+                    for entry in view.entries {
+                        match entry {
+                            arkret_sdk::CurrentState::Value {
+                                selector: arkret_sdk::CurrentSelector::RealmArchive,
+                                value,
+                                ..
+                            } => {
+                                archived = value
+                                    .get("archived")
+                                    .and_then(serde_json::Value::as_bool)
+                                    .unwrap_or(!value.is_null());
+                            }
+                            arkret_sdk::CurrentState::Value {
+                                selector: arkret_sdk::CurrentSelector::RealmFreeze,
+                                value,
+                                ..
+                            } => {
+                                frozen = value
+                                    .get("frozen")
+                                    .and_then(serde_json::Value::as_bool)
+                                    .unwrap_or(false);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                (archived, frozen)
+            })
+        }
+    });
+
     stack(
         "settings-content-stack",
         vec![
@@ -2080,26 +2749,114 @@ fn repair_view(scope: &Scope, state: &AdminPage) -> View {
             card(
                 scope,
                 context.clone(),
-                "Ownership",
+                "realm_admin.lifecycle_card",
                 vec![
-                    paragraph("muted", VERIFIED_AUTHORITY_ROOT_UNAVAILABLE),
-                    action(
-                        scope,
-                        context.clone(),
-                        "owner-transfer-button",
-                        "Transfer ownership",
-                        "destructive",
-                        governance_authoring_gate().is_ok(),
-                        || {},
-                    ),
-                    action(
-                        scope,
-                        context.clone(),
-                        "authority-reset-button",
-                        "Reset authority generation",
-                        "destructive",
-                        false,
-                        || {},
+                    reactive(lifecycle_flags, {
+                        let context = context.clone();
+                        move |scope, (is_archived, is_frozen)| {
+                            let restore_cb = restore_cb.clone();
+                            let freeze_cb = freeze_cb.clone();
+                            let unfreeze_cb = unfreeze_cb.clone();
+                            let archive_action = if is_archived {
+                                action(
+                                    scope,
+                                    context.clone(),
+                                    "restore-realm-button",
+                                    "realm_admin.restore_realm",
+                                    "primary",
+                                    scope.bond(move || !governance_busy.get()),
+                                    move || restore_cb("restore"),
+                                )
+                            } else {
+                                action(
+                                    scope,
+                                    context.clone(),
+                                    "archive-realm-button",
+                                    "realm_admin.archive_realm",
+                                    "destructive",
+                                    scope.bond(move || !governance_busy.get()),
+                                    move || {
+                                        confirmation_text.revise(|value| value.clear());
+                                        archive.revise(|value| {
+                                            *value = true;
+                                        });
+                                    },
+                                )
+                            };
+                            let freeze_action = if is_frozen {
+                                action(
+                                    scope,
+                                    context.clone(),
+                                    "unfreeze-realm-button",
+                                    "realm_admin.unfreeze_realm",
+                                    "primary",
+                                    scope.bond(move || !governance_busy.get()),
+                                    move || unfreeze_cb("unfreeze"),
+                                )
+                            } else {
+                                action(
+                                    scope,
+                                    context.clone(),
+                                    "freeze-realm-button",
+                                    "realm_admin.freeze_realm",
+                                    "secondary",
+                                    scope.bond(move || !governance_busy.get()),
+                                    move || freeze_cb("freeze"),
+                                )
+                            };
+                            line("actions", vec![archive_action, freeze_action])
+                        }
+                    }),
+                    paragraph("muted", governance_status),
+                ],
+            ),
+            card(
+                scope,
+                context.clone(),
+                "realm_admin.ownership_card",
+                vec![
+                    reactive(verified_root, |_, root| match root {
+                        Some(r) => paragraph(
+                            "badge green",
+                            format!("Verified · Gen {}", r.authority_generation),
+                        ),
+                        None => paragraph("muted", VERIFIED_AUTHORITY_ROOT_UNAVAILABLE),
+                    }),
+                    line(
+                        "actions",
+                        vec![
+                            action(
+                                scope,
+                                context.clone(),
+                                "owner-transfer-button",
+                                "realm_admin.transfer_ownership",
+                                "destructive",
+                                scope.bond(move || !governance_busy.get() && root_ready.get()),
+                                move || transfer_open.revise(|v| *v = true),
+                            ),
+                            action(
+                                scope,
+                                context.clone(),
+                                "authority-reset-button",
+                                "realm_admin.reset_authority",
+                                "destructive",
+                                scope.bond(move || !governance_busy.get() && root_ready.get()),
+                                move || reset_open.revise(|v| *v = true),
+                            ),
+                            action(
+                                scope,
+                                context.clone(),
+                                "governance-handoff-button",
+                                "realm_admin.handoff_station",
+                                "destructive",
+                                scope.bond(move || {
+                                    !governance_busy.get()
+                                        && root_ready.get()
+                                        && is_ordinary_realm.get()
+                                }),
+                                move || handoff_open.revise(|v| *v = true),
+                            ),
+                        ],
                     ),
                 ],
             ),
@@ -2130,21 +2887,23 @@ fn repair_view(scope: &Scope, state: &AdminPage) -> View {
                     vec![action(
                         scope,
                         context.clone(),
-                        "archive-realm-button",
-                        "realm_admin.archive_realm",
+                        "tombstone-realm-button",
+                        "realm_admin.tombstone_realm",
                         "destructive",
-                        true,
+                        scope.bond(move || !governance_busy.get()),
                         move || {
-                            confirmation_text.revise(|value| value.clear());
-                            archive.revise(|value| {
-                                *value = true;
-                            });
+                            tombstone_confirm.revise(String::clear);
+                            tombstone_open.revise(|v| *v = true);
                         },
                     )],
                 )],
             ),
             danger,
             leave_modal,
+            transfer_modal,
+            reset_modal,
+            handoff_modal,
+            tombstone_modal,
         ],
     )
 }

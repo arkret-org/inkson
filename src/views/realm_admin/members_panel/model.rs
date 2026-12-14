@@ -156,6 +156,7 @@ pub(super) struct MemberProfile {
     pub(super) remark_name: Option<String>,
     pub(super) remark_note: Option<String>,
     pub(super) confusable_contact_warning: bool,
+    pub(super) is_keyless_ghost: bool,
     pub(super) membership: Option<String>,
     pub(super) pending_invite: bool,
     pub(super) member_display_state_digest: Option<String>,
@@ -178,6 +179,7 @@ impl MemberProfile {
             remark_name: None,
             remark_note: None,
             confusable_contact_warning: false,
+            is_keyless_ghost: false,
             membership: None,
             pending_invite: false,
             member_display_state_digest: None,
@@ -372,6 +374,7 @@ pub(super) fn merge_member_profile(target: &mut MemberProfile, incoming: MemberP
     target.is_owner |= incoming.is_owner;
     target.is_admin |= incoming.is_admin;
     target.confusable_contact_warning |= incoming.confusable_contact_warning;
+    target.is_keyless_ghost |= incoming.is_keyless_ghost;
 }
 
 pub(super) fn should_replace_member_membership(
@@ -440,6 +443,7 @@ pub(super) fn projected_member_profiles_for_realm(
                     display.subject_id.as_deref(),
                     &display.collision_public_display,
                 );
+            profile.is_keyless_ghost = crate::views::member_display::is_keyless_realm_ghost(&row);
             profile.subject_id = display.subject_id;
             profile.display_name = display.display_name;
             profile.avatar_blob_ref = display.avatar_blob_ref;

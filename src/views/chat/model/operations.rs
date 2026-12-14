@@ -55,7 +55,7 @@ pub(crate) fn shared_pin_scope_for_message(_realm_id: &str, strand_id: &str) -> 
     SharedPinScope::strand(strand_id.to_owned())
 }
 
-fn sdk_pin_scope(pin_scope: &SharedPinScope) -> anyhow::Result<arkret_sdk::PinScope> {
+pub(crate) fn sdk_pin_scope(pin_scope: &SharedPinScope) -> anyhow::Result<arkret_sdk::PinScope> {
     match pin_scope.kind {
         SharedPinScopeKind::Realm => Ok(arkret_sdk::PinScope::Realm {
             id: arkret_sdk::RealmId::new(pin_scope.id.clone())

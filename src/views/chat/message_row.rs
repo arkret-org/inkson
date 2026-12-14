@@ -45,6 +45,8 @@ fn is_private(message: &ChatMessage, context: &timeline_surface::ChatTimelineCon
 }
 
 fn dispatch(
+    upgrade_scope: impl FnOnce() -> Option<Scope>,
+    app: Rc<crate::presentation::InksonContext>,
     action: MessageMenuAction,
     controller: ChatController,
     row: Cage<ChatMessage>,
@@ -84,6 +86,69 @@ fn dispatch(
         MessageMenuAction::PrivateSave => {
             controller.save_message_private(command, message.pin_saved_target_ref().into())
         }
+        MessageMenuAction::CopyLink => {
+            let Some(msg_ref) = message.reply_target_ref() else {
+                return;
+            };
+            let uri = crate::object_address::build_share_web_arkret_uri(
+                &message.realm_id,
+                Some(&message.strand_id),
+                Some(msg_ref),
+            );
+            if let Some(scope) = upgrade_scope() {
+                let generation = app.session_generation.get_untracked();
+                let account = app.active_account.get_untracked();
+                let _ = scope.spawn(async move {
+                    if crate::components::platform_io::copy_text(&uri)
+                        .await
+                        .is_ok()
+                        && app.session_matches(generation, &account)
+                    {
+                        crate::components::feedback::toast_success("message.link_copied", vec![]);
+                    }
+                });
+            }
+        }
+        MessageMenuAction::DeliveryStatus => {
+            if let Ok(event_id) = arkret_sdk::EventId::new(message.id.clone())
+                && let Some(scope) = upgrade_scope()
+            {
+                let generation = app.session_generation.get_untracked();
+                let account = app.active_account.get_untracked();
+                let _ = scope.spawn(async move {
+                    let res = crate::transport::auth::with_authed_api(
+                        &app.base_url.get_untracked(),
+                        app.token.get_untracked(),
+                        |api| async move { api.get_event_delivery_status(&event_id).await },
+                    )
+                    .await;
+                    if !app.session_matches(generation, &account) {
+                        return;
+                    }
+                    match res {
+                        Ok(body) => {
+                            use crate::transport::delivery_status::{
+                                DeliverySummaryBadge, summarize_delivery_status,
+                            };
+                            let key = match summarize_delivery_status(&body) {
+                                DeliverySummaryBadge::LocalOnly => "message.delivery_local_only",
+                                DeliverySummaryBadge::PendingRemote => {
+                                    "message.delivery_pending_remote"
+                                }
+                                DeliverySummaryBadge::AuthorityLost => {
+                                    "message.delivery_authority_lost"
+                                }
+                                DeliverySummaryBadge::AllDelivered => {
+                                    "message.delivery_all_delivered"
+                                }
+                            };
+                            controller.status_msg.revise(|v| *v = crate::i18n::tr(key));
+                        }
+                        Err(err) => controller.status_msg.revise(|v| *v = err.display()),
+                    }
+                });
+            }
+        }
         MessageMenuAction::Redact => controller.confirm_redaction(message.id),
     }
     if !matches!(
@@ -118,6 +183,8 @@ fn entries(
     }
     if !private {
         actions.push(MessageMenuAction::SharedPin);
+        actions.push(MessageMenuAction::CopyLink);
+        actions.push(MessageMenuAction::DeliveryStatus);
     }
     actions.push(MessageMenuAction::PrivateSave);
     if !redacted && !private {
@@ -152,6 +219,8 @@ fn entries(
                                     "message.private_save"
                                 }
                             }
+                            MessageMenuAction::CopyLink => "message.copy_link",
+                            MessageMenuAction::DeliveryStatus => "message.delivery_status",
                             MessageMenuAction::Redact => "chat.button.redact",
                         };
                     label_app.tr(key)
@@ -159,11 +228,16 @@ fn entries(
             let enabled = scope.bond(move || {
                 let message = row.get();
                 match action {
-                    MessageMenuAction::Reply => message.reply_target_ref().is_some(),
+                    MessageMenuAction::Reply | MessageMenuAction::CopyLink => {
+                        message.reply_target_ref().is_some()
+                    }
                     MessageMenuAction::PrivateSave => !controller
                         .private_saved_targets
                         .get()
                         .contains(message.pin_saved_target_ref()),
+                    MessageMenuAction::DeliveryStatus => {
+                        arkret_sdk::EventId::new(message.id).is_ok()
+                    }
                     _ => true,
                 }
             });
@@ -231,8 +305,20 @@ fn row_surface(
     });
     let (pin_notes, pin_action) =
         super::pin_notes::controls(scope, app.clone(), controller, row, context);
-    let action: Rc<dyn Fn(MessageMenuAction)> =
-        Rc::new(move |action| dispatch(action, controller, row, context, pin_action.as_ref()));
+    let dispatch_weak = scope.downgrade();
+    let dispatch_app = app.clone();
+    let action: Rc<dyn Fn(MessageMenuAction)> = Rc::new(move |action| {
+        let weak = dispatch_weak.clone();
+        dispatch(
+            move || weak.upgrade(),
+            dispatch_app.clone(),
+            action,
+            controller,
+            row,
+            context,
+            pin_action.as_ref(),
+        )
+    });
     let changed = Rc::new(move |open| {
         if open {
             context_open.revise(|value| *value = false);

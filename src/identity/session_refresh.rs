@@ -705,6 +705,30 @@ fn load_session_holder(
     .context("session grant has no durable DPoP holder key")
 }
 
+/// Bind the request and its DPoP credential to the same refreshed grant.
+pub(crate) async fn prepare_session_revoke(
+    account: &crate::config::ActiveAccountContext,
+    request: &arkret_models_collaboration::account_lifecycle::SessionRevokeRequestBody,
+) -> anyhow::Result<arkret_sdk::http_client::SessionGrantRevokeAttempt> {
+    let station = account.server_url.as_str();
+    let gate =
+        crate::identity::account_auth::resolve_principal_gate_account_base_url(station).await?;
+    let grant = provide_authenticated_session(station).await?.grant;
+    anyhow::ensure!(
+        grant.account_id == account.authority && grant.device_id == account.device_id,
+        "active account changed before session revocation"
+    );
+    let secure = crate::secure_key_store::default_secure_key_store("inkson");
+    let holder = load_session_holder(&grant, secure.as_ref())?;
+    let client = ClientBuilder::new(sdk_base_url_from_gate_account_base_url(&gate)?)
+        .allow_insecure_localhost()
+        .auth(Auth::Dpop(holder.sdk_dpop_auth_for_access_token(
+            grant.session_grant.as_str().to_owned(),
+        )))
+        .build()?;
+    Ok(client.prepare_session_grant_revoke(&grant.grant_ref.id, request)?)
+}
+
 pub(crate) async fn provide_authenticated_session(
     station_url: &str,
 ) -> anyhow::Result<AuthenticatedSession> {

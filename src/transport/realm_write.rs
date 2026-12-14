@@ -525,6 +525,196 @@ pub async fn archive_realm(
     submitter.submit_sdk_event(&event).await
 }
 
+/// Restore a previously archived Realm (`ak.realm.restore`).
+pub async fn restore_realm(
+    submitter: &EventSubmitter,
+    realm_id: &str,
+    actor_id: &str,
+) -> anyhow::Result<EventSubmissionProgress> {
+    let event = build_realm_archive_event(realm_id, actor_id, false, Some("operator_request"))?;
+    submitter.submit_sdk_event(&event).await
+}
+
+/// Freeze or unfreeze a Realm (`ak.realm.freeze` / `ak.realm.unfreeze`).
+pub async fn set_realm_frozen(
+    submitter: &EventSubmitter,
+    realm_id: &str,
+    actor_id: &str,
+    frozen: bool,
+    reason: Option<&str>,
+) -> anyhow::Result<EventSubmissionProgress> {
+    let payload = arkret_sdk::RealmFreezePayload {
+        reason: reason.map(str::to_owned),
+    };
+    let event = if frozen {
+        crate::operation::TypedOperationBuilder::new::<arkret_sdk::event_spec::RealmFreeze>(
+            realm_id, actor_id, payload,
+        )
+        .build_sdk_event("inkson")?
+    } else {
+        crate::operation::TypedOperationBuilder::new::<arkret_sdk::event_spec::RealmUnfreeze>(
+            realm_id, actor_id, payload,
+        )
+        .build_sdk_event("inkson")?
+    };
+    submitter.submit_sdk_event(&event).await
+}
+
+/// Permanently tombstone a Realm pointing to a successor Realm (`ak.realm.tombstone`).
+pub async fn tombstone_realm(
+    submitter: &EventSubmitter,
+    realm_id: &str,
+    actor_id: &str,
+    successor_realm_id: arkret_sdk::RealmId,
+    reason: String,
+) -> anyhow::Result<EventSubmissionProgress> {
+    let payload = arkret_sdk::RealmTombstonePayload {
+        reason,
+        successor_realm_id,
+        replacement_event_id: None,
+    };
+    let event = crate::operation::TypedOperationBuilder::new::<
+        arkret_sdk::event_spec::RealmTombstone,
+    >(realm_id, actor_id, payload)
+    .build_sdk_event("inkson")?;
+    submitter.submit_sdk_event(&event).await
+}
+
+/// Submit a governance-station handoff intent (`ak.realm.governance_station.change`).
+pub async fn governance_station_handoff(
+    submitter: &EventSubmitter,
+    realm_id: &str,
+    actor_id: &str,
+    payload: arkret_sdk::RealmGovernanceStationChangePayload,
+) -> anyhow::Result<EventSubmissionProgress> {
+    let event = crate::operation::TypedOperationBuilder::new::<
+        arkret_sdk::event_spec::RealmGovernanceStationChange,
+    >(realm_id, actor_id, payload)
+    .build_sdk_event("inkson")?;
+    submitter.submit_sdk_event(&event).await
+}
+
+/// Set `ak.realm.preview_policy` (`G-17`).
+pub async fn set_realm_preview_policy(
+    submitter: &EventSubmitter,
+    realm_id: &str,
+    actor_id: &str,
+    mode: &str,
+    audiences: Vec<String>,
+    fields: Vec<String>,
+    reason: Option<String>,
+) -> anyhow::Result<EventSubmissionProgress> {
+    let event = crate::operation::ak_ops::realm_preview_policy_set(
+        realm_id, actor_id, mode, audiences, fields, reason,
+    )?
+    .build_sdk_event("inkson")?;
+    submitter.submit_sdk_event(&event).await
+}
+
+/// Set `ak.realm.asset_privacy_policy` (`G-17`).
+pub async fn set_realm_asset_privacy_policy(
+    submitter: &EventSubmitter,
+    realm_id: &str,
+    actor_id: &str,
+    download_mode: arkret_sdk::AssetDownloadMode,
+    direct_download_allowed: bool,
+    client_digest_check_required: bool,
+) -> anyhow::Result<EventSubmissionProgress> {
+    let event = crate::operation::ak_ops::realm_asset_privacy_policy_set(
+        realm_id,
+        actor_id,
+        download_mode,
+        direct_download_allowed,
+        client_digest_check_required,
+    )?
+    .build_sdk_event("inkson")?;
+    submitter.submit_sdk_event(&event).await
+}
+
+/// Set `ak.realm.search_policy` (`G-17`).
+pub async fn set_realm_search_policy(
+    submitter: &EventSubmitter,
+    realm_id: &str,
+    actor_id: &str,
+    enabled_profile_refs: Vec<arkret_sdk::SearchProfileRef>,
+    data_classes: Vec<arkret_sdk::SearchDataClass>,
+) -> anyhow::Result<EventSubmissionProgress> {
+    let event = crate::operation::ak_ops::realm_search_policy_set(
+        realm_id,
+        actor_id,
+        enabled_profile_refs,
+        data_classes,
+    )?
+    .build_sdk_event("inkson")?;
+    submitter.submit_sdk_event(&event).await
+}
+
+/// Set `ak.realm.media_service` (`G-17`).
+#[allow(clippy::too_many_arguments)]
+pub async fn set_realm_media_service(
+    submitter: &EventSubmitter,
+    realm_id: &str,
+    actor_id: &str,
+    service_id: arkret_sdk::DidCoreId,
+    focus_id: &str,
+    focus_kind: arkret_sdk::MediaBackendKind,
+    token_endpoint: &str,
+    connect_url: &str,
+    recording_supported: bool,
+    transcription_supported: bool,
+) -> anyhow::Result<EventSubmissionProgress> {
+    let event = crate::operation::ak_ops::realm_media_service_set(
+        realm_id,
+        actor_id,
+        service_id,
+        focus_id,
+        focus_kind,
+        token_endpoint,
+        connect_url,
+        recording_supported,
+        transcription_supported,
+    )?
+    .build_sdk_event("inkson")?;
+    submitter.submit_sdk_event(&event).await
+}
+
+/// Set `ak.scope.read_receipt_policy` (`G-17`).
+pub async fn set_scope_read_receipt_policy(
+    submitter: &EventSubmitter,
+    realm_id: &str,
+    actor_id: &str,
+    disclosure: arkret_sdk::ReadReceiptDisclosure,
+    visibility: arkret_sdk::ReadReceiptVisibility,
+) -> anyhow::Result<EventSubmissionProgress> {
+    let event = crate::operation::ak_ops::scope_read_receipt_policy_set(
+        realm_id, actor_id, disclosure, visibility,
+    )?
+    .build_sdk_event("inkson")?;
+    submitter.submit_sdk_event(&event).await
+}
+
+/// Submit `ak.pin.reorder` within one pin scope (`G-24`).
+pub async fn reorder_pin(
+    submitter: &EventSubmitter,
+    realm_id: &str,
+    actor_id: &str,
+    pin_scope: arkret_sdk::PinScope,
+    target_ref: &str,
+    rank: &str,
+    expected_rank: Option<&str>,
+) -> anyhow::Result<EventSubmissionProgress> {
+    let event = crate::operation::ak_ops::pin_reorder(
+        realm_id,
+        actor_id,
+        pin_scope,
+        target_ref,
+        rank,
+        expected_rank,
+    )?
+    .build_sdk_event("inkson")?;
+    submitter.submit_sdk_event(&event).await
+}
+
 /// Submit a two-party Realm owner transfer. `successor_acceptance` is already
 /// embedded in the typed payload and is never synthesized by the service.
 pub async fn transfer_realm_owner(
@@ -660,6 +850,131 @@ pub async fn moderation_lift(
         decision_ref,
         reason_code,
         &current,
+    )?
+    .build_sdk_event("inkson")?;
+    submitter.submit_sdk_event(&event).await
+}
+
+/// Resolve a `require_review` moderation item (`ak.moderation.review.resolve`).
+pub async fn moderation_review_resolve(
+    submitter: &EventSubmitter,
+    realm_id: &str,
+    actor_id: &str,
+    target_ref: &str,
+    decision_ref: &str,
+    resolution: arkret_sdk::ModerationReviewResolution,
+    reason_code: Option<&str>,
+) -> anyhow::Result<EventSubmissionProgress> {
+    let realm = arkret_sdk::RealmId::new(realm_id.to_owned())?;
+    let current = submitter.read_moderation_current(realm, target_ref).await?;
+    let decision_id = arkret_sdk::EventId::new(decision_ref.to_owned())?;
+    let (expected_commit_id, request_canonical_digest, decision_refs) =
+        current.review_basis(target_ref, &decision_id)?;
+    let issuer_id = crate::mls_api_helpers::principal_core_id(actor_id)?;
+    let (action, reason_code) = match resolution {
+        arkret_sdk::ModerationReviewResolution::Allow => (None, None),
+        arkret_sdk::ModerationReviewResolution::Quarantine
+        | arkret_sdk::ModerationReviewResolution::HardDeny => (
+            None,
+            reason_code
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
+        ),
+    };
+    let payload = arkret_sdk::ModerationReviewResolvePayload {
+        target_ref: target_ref.to_owned(),
+        resolution,
+        expected_commit_id,
+        decision_refs,
+        issuer_id,
+        request_canonical_digest,
+        action,
+        reason_code,
+        reason: None,
+        expires_at: None,
+    };
+    payload.validate()?;
+    let event = crate::operation::TypedOperationBuilder::new::<
+        arkret_sdk::event_spec::ModerationReviewResolve,
+    >(realm_id, actor_id, payload)
+    .build_sdk_event("inkson")?;
+    submitter.submit_sdk_event(&event).await
+}
+
+/// Set or initialize a Strand's standard business `stage` (`ak.strand.stage.set`).
+pub async fn set_strand_stage(
+    submitter: &EventSubmitter,
+    realm_id: &str,
+    actor_id: &str,
+    strand_id: &str,
+    stage: &str,
+    expected_stage: Option<&str>,
+) -> anyhow::Result<EventSubmissionProgress> {
+    let event = ak_ops::strand_stage_set(realm_id, actor_id, strand_id, stage, expected_stage)?
+        .build_sdk_event("inkson")?;
+    submitter.submit_sdk_event(&event).await
+}
+
+/// Enable, disable, or promote a Strand track (`ak.strand.tracks.update`).
+pub async fn set_strand_track(
+    submitter: &EventSubmitter,
+    realm_id: &str,
+    actor_id: &str,
+    strand_id: &str,
+    track: &str,
+    enable: Option<bool>,
+    currently_enabled_tracks: &[&str],
+) -> anyhow::Result<EventSubmissionProgress> {
+    let builder = match enable {
+        Some(true) => ak_ops::strand_tracks_update_enable(realm_id, actor_id, strand_id, track)?,
+        Some(false) => ak_ops::strand_tracks_update_disable(
+            realm_id,
+            actor_id,
+            strand_id,
+            track,
+            currently_enabled_tracks,
+        )?,
+        None => ak_ops::strand_tracks_update_set_primary(realm_id, actor_id, strand_id, track)?,
+    };
+    let event = builder.build_sdk_event("inkson")?;
+    submitter.submit_sdk_event(&event).await
+}
+
+/// Create an object-to-object collaboration Relation (`depends_on`, `blocks`,
+/// `references`, `derived_from`) with Station-verified CAS current.
+pub async fn create_object_relation(
+    submitter: &EventSubmitter,
+    realm_id: &str,
+    actor_id: &str,
+    kind: &str,
+    from_ref: &str,
+    to_ref: &str,
+) -> anyhow::Result<EventSubmissionProgress> {
+    let realm = arkret_sdk::RealmId::new(realm_id.to_owned())?;
+    let domain = ak_ops::relation_object_domain(kind, from_ref, to_ref)?;
+    let current = submitter.read_relation_current(realm, domain).await?;
+    let event =
+        ak_ops::relation_create_for_object(realm_id, actor_id, kind, from_ref, to_ref, &current)?
+            .build_sdk_event("inkson")?;
+    submitter.submit_sdk_event(&event).await
+}
+
+/// Tombstone an object-to-object Relation (`depends_on`, `blocks`, `references`,
+/// `derived_from`, or `belongs_to` for `1042` board detach).
+pub async fn remove_object_relation(
+    submitter: &EventSubmitter,
+    realm_id: &str,
+    actor_id: &str,
+    kind: &str,
+    from_ref: &str,
+    to_ref: &str,
+) -> anyhow::Result<EventSubmissionProgress> {
+    let realm = arkret_sdk::RealmId::new(realm_id.to_owned())?;
+    let domain = ak_ops::relation_object_domain(kind, from_ref, to_ref)?;
+    let current = submitter.read_relation_current(realm, domain).await?;
+    let event = ak_ops::relation_tombstone_for_object(
+        realm_id, actor_id, kind, from_ref, to_ref, &current,
     )?
     .build_sdk_event("inkson")?;
     submitter.submit_sdk_event(&event).await

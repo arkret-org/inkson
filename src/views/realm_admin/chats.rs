@@ -168,6 +168,7 @@ pub(super) fn page(scope: &Scope, app: Rc<InksonContext>, realm: String) -> View
     let account = app.active_account.get_untracked();
     let generation = app.session_generation.get_untracked();
     let writer = app.clone();
+    let policy_realm = realm.clone();
     let rows = crate::presentation::reorder_list::reorder_list(
         scope,
         entries,
@@ -206,5 +207,14 @@ pub(super) fn page(scope: &Scope, app: Rc<InksonContext>, realm: String) -> View
             }
         },
     );
-    stack("realm-chat-management", vec![toolbar, hint, error, rows])
+    stack(
+        "realm-chat-management",
+        vec![
+            toolbar,
+            hint,
+            error,
+            rows,
+            super::policy_cards::read_receipt_policy_card(scope, app, policy_realm),
+        ],
+    )
 }

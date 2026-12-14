@@ -635,14 +635,30 @@ fn shell(
                         message.pin_saved_target_ref() == pin.target_ref
                             || message.id == pin.target_ref
                     })
-                    .map(|message| (message.id.clone(), message.body.clone()))
+                    .map(|message| {
+                        (
+                            message.id.clone(),
+                            message.body.clone(),
+                            pin.target_ref.clone(),
+                            pin.rank.clone(),
+                            SharedPinScope {
+                                kind: pin.pin_scope_kind.clone(),
+                                id: pin.pin_scope_id.clone(),
+                            },
+                        )
+                    })
             })
             .collect::<Vec<_>>()
     });
-    let pins = reactive_distinct(pinned, move |_, pins| {
+    let pin_reorder_ctx = context.clone();
+    let pin_reorder_realm = props.selected_realm_id.clone();
+    let pin_weak = scope.downgrade();
+    let pins = reactive_distinct(pinned, move |scope, pins| {
         if pins.is_empty() {
             return empty();
         };
+        let ordered_ranks: Vec<String> = pins.iter().map(|(_, _, _, r, _)| r.clone()).collect();
+        let count = pins.len();
         block(
             "pinned-bar",
             vec![
@@ -656,13 +672,14 @@ fn shell(
                 line(
                     "pinned-bar-list",
                     pins.into_iter()
-                        .map(|(id, body)| {
+                        .enumerate()
+                        .map(|(index, (id, body, target_ref, expected_rank, pin_scope))| {
                             let label = if body.chars().count() > 40 {
                                 format!("{}...", body.chars().take(40).collect::<String>())
                             } else {
                                 body
                             };
-                            Box::new(
+                            let mut item_children: Vec<View> = vec![Box::new(
                                 sapid::button()
                                     .unstyled()
                                     .name(label.clone())
@@ -676,7 +693,94 @@ fn shell(
                                             *value = format!("jump to pinned message {id}")
                                         })
                                     }),
-                            ) as View
+                            ) as View];
+                            if count > 1 {
+                                for (move_up, icon_label, key) in [
+                                    (true, "↑", "pinned_bar.move_up"),
+                                    (false, "↓", "pinned_bar.move_down"),
+                                ] {
+                                    let next_rank =
+                                        crate::operation::ak_ops::compute_reordered_pin_rank(
+                                            &ordered_ranks,
+                                            index,
+                                            move_up,
+                                        );
+                                    let can_move = next_rank.is_some();
+                                    let ctx = pin_reorder_ctx.clone();
+                                    let realm = pin_reorder_realm.clone();
+                                    let pin_scope_model = pin_scope.clone();
+                                    let target = target_ref.clone();
+                                    let expected = expected_rank.clone();
+                                    let weak = pin_weak.clone();
+                                    item_children.push(Box::new(
+                                        sapid::button()
+                                            .unstyled()
+                                            .class("btn ghost sm pinned-bar-reorder")
+                                            .name(ctx.translated(scope, key))
+                                            .label(icon_label)
+                                            .enabled(can_move)
+                                            .on_press(move || {
+                                                let Some(rank) = next_rank.clone() else {
+                                                    return;
+                                                };
+                                                let Some(owner) = weak.upgrade() else {
+                                                    return;
+                                                };
+                                                let Ok(wire_scope) =
+                                                    crate::views::chat::sdk_pin_scope(
+                                                        &pin_scope_model,
+                                                    )
+                                                else {
+                                                    return;
+                                                };
+                                                let ctx = ctx.clone();
+                                                let realm = realm.clone();
+                                                let target = target.clone();
+                                                let expected = expected.clone();
+                                                let generation =
+                                                    ctx.session_generation.get_untracked();
+                                                let account = ctx.active_account.get_untracked();
+                                                let weak = owner.downgrade();
+                                                let _ = owner.spawn(async move {
+                                                    let actor = crate::app::principal_id_owned(
+                                                        ctx.principal_id.get_untracked(),
+                                                    );
+                                                    let res =
+                                                        crate::transport::auth::with_event_submitter(
+                                                            &ctx.base_url.get_untracked(),
+                                                            ctx.token.get_untracked(),
+                                                            |submitter| async move {
+                                                                crate::transport::realm_write::reorder_pin(
+                                                                    &submitter,
+                                                                    &realm,
+                                                                    &actor,
+                                                                    wire_scope,
+                                                                    &target,
+                                                                    &rank,
+                                                                    Some(&expected),
+                                                                )
+                                                                .await
+                                                            },
+                                                        )
+                                                        .await;
+                                                    if weak.upgrade().is_none()
+                                                        || !ctx.session_matches(
+                                                            generation, &account,
+                                                        )
+                                                    {
+                                                        return;
+                                                    }
+                                                    if let Err(err) = res {
+                                                        controller.status_msg.revise(|v| {
+                                                            *v = err.display()
+                                                        });
+                                                    }
+                                                });
+                                            }),
+                                    ) as View);
+                                }
+                            }
+                            line("pinned-bar-entry", item_children)
                         })
                         .collect(),
                 ),

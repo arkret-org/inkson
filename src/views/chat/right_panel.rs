@@ -971,6 +971,38 @@ pub(super) fn settings_panel(
                         }),
                 )),
         ));
+        if has_strand && !model.realm.is_empty() {
+            let workflow = context.state_store.read(|store| {
+                crate::components::strand_controls::read_strand_workflow_snapshot(
+                    store,
+                    &model.realm,
+                    &model.strand,
+                )
+            });
+            sections.push(Box::new(
+                view()
+                    .class("discussion-detail-section strand-workflow-section")
+                    .fill((
+                        crate::components::strand_controls::strand_stage_selector(
+                            scope,
+                            context.clone(),
+                            model.realm.clone(),
+                            model.strand.clone(),
+                            workflow.stage,
+                        ),
+                        subhead(crate::i18n::tr_for_locale(locale, "strand.track.title")),
+                        crate::components::strand_controls::strand_track_controls(
+                            scope,
+                            context.clone(),
+                            model.realm.clone(),
+                            model.strand.clone(),
+                            workflow.discussion_enabled,
+                            workflow.synthesis_enabled,
+                            workflow.primary_track,
+                        ),
+                    )),
+            ));
+        }
         Box::new(view().class("discussion-settings-sections").fill(sections))
     });
     Box::new(

@@ -45,9 +45,63 @@ fn capability_editor_requires_explicit_fields_and_keeps_description_and_synthesi
 
 #[test]
 fn governance_events_fail_closed_without_verified_authority_root_current() {
+    let issuer = arkret_sdk::AccountId {
+        principal_id: "ak:did_core:web:alice.example".parse().unwrap(),
+        station_id: "ak:did_core:web:station.example".parse().unwrap(),
+    };
     assert_eq!(
-        governance_authoring_gate(),
+        verified_governance_root(REALM, &[], &issuer),
         Err(VERIFIED_AUTHORITY_ROOT_UNAVAILABLE),
+    );
+    assert!(
+        validate_governance_handoff_eligibility(
+            true,
+            false,
+            false,
+            true,
+            "ak:did_core:web:new-station.example"
+        )
+        .is_err()
+    );
+    assert!(
+        validate_governance_handoff_eligibility(
+            false,
+            true,
+            false,
+            true,
+            "ak:did_core:web:new-station.example"
+        )
+        .is_err()
+    );
+    assert!(
+        validate_governance_handoff_eligibility(
+            false,
+            false,
+            true,
+            true,
+            "ak:did_core:web:new-station.example"
+        )
+        .is_err()
+    );
+    assert!(
+        validate_governance_handoff_eligibility(
+            false,
+            false,
+            false,
+            false,
+            "ak:did_core:web:new-station.example"
+        )
+        .is_err()
+    );
+    assert!(
+        validate_governance_handoff_eligibility(
+            false,
+            false,
+            false,
+            true,
+            "ak:did_core:web:new-station.example"
+        )
+        .is_ok()
     );
 }
 

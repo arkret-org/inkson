@@ -72,6 +72,7 @@ pub(super) fn build_solo_begin_operation(
 }
 
 /// Canonical encrypted account-data key for `ak.sidecar.view_state.v1`.
+#[cfg(test)]
 pub(super) fn sidecar_view_state_key(
     controller_account_id: &AccountId,
     target_realm_id: &RealmId,

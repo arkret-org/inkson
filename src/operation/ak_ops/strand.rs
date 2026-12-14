@@ -42,17 +42,119 @@ pub fn strand_tracks_update(
     )
 }
 
-/// Convenience wrapper: mark `track` as the Strand's primary track.
-/// Carries a single set-op against `tracks.<name>.is_primary`. The reducer
-/// is responsible for clearing the previous primary cell.
+/// Closed v1 business stage vocabulary (`strand-and-message.md` §3.2).
+pub const STANDARD_STRAND_STAGES: &[&str] = &[
+    "draft",
+    "proposed",
+    "planned",
+    "in_progress",
+    "blocked",
+    "done",
+    "cancelled",
+    "superseded",
+];
+
+/// Closed v1 standard track names (`track-name-registry.json`).
+pub const STANDARD_STRAND_TRACKS: &[&str] = &["discussion", "synthesis"];
+
+/// Check whether `stage` is one of the 8 closed v1 Strand stages.
+pub fn is_valid_strand_stage(stage: &str) -> bool {
+    STANDARD_STRAND_STAGES.contains(&stage)
+}
+
+/// Build an `ak.strand.stage.set` operation (`G-20`). Never fabricates a
+/// default stage: `expected_stage` is `None` when initializing an unset stage.
+pub fn strand_stage_set(
+    realm_id: &str,
+    actor: &str,
+    strand_id: &str,
+    stage: &str,
+    expected_stage: Option<&str>,
+) -> anyhow::Result<TypedOperationBuilder> {
+    anyhow::ensure!(
+        is_valid_strand_stage(stage),
+        "unknown Strand stage: {stage}"
+    );
+    if let Some(expected) = expected_stage {
+        anyhow::ensure!(
+            is_valid_strand_stage(expected),
+            "unknown expected Strand stage: {expected}"
+        );
+    }
+    let payload = arkret_sdk::StrandStageSetPayload {
+        strand_id: strand_id_value(strand_id)?,
+        stage: stage.to_owned(),
+        expected_stage: expected_stage.map(str::to_owned),
+    };
+    Ok(
+        TypedOperationBuilder::new::<arkret_sdk::event_spec::StrandStageSet>(
+            realm_id, actor, payload,
+        )
+        .target_ref(strand_id),
+    )
+}
+
+/// Enable one standard track (`discussion` or `synthesis`) on a Strand (`G-21`).
+pub fn strand_tracks_update_enable(
+    realm_id: &str,
+    actor: &str,
+    strand_id: &str,
+    track: &str,
+) -> anyhow::Result<TypedOperationBuilder> {
+    anyhow::ensure!(
+        STANDARD_STRAND_TRACKS.contains(&track),
+        "unknown Strand track: {track}"
+    );
+    let key = format!("tracks.{track}.enabled");
+    let patch = json!({ key: { "$op": "set", "value": true } });
+    strand_tracks_update(realm_id, actor, strand_id, patch)
+}
+
+/// Disable one standard track on a Strand (`G-21`), rejecting illegal
+/// combinations that would leave zero enabled tracks.
+pub fn strand_tracks_update_disable(
+    realm_id: &str,
+    actor: &str,
+    strand_id: &str,
+    track: &str,
+    currently_enabled_tracks: &[&str],
+) -> anyhow::Result<TypedOperationBuilder> {
+    anyhow::ensure!(
+        STANDARD_STRAND_TRACKS.contains(&track),
+        "unknown Strand track: {track}"
+    );
+    let other = if track == "discussion" {
+        "synthesis"
+    } else {
+        "discussion"
+    };
+    anyhow::ensure!(
+        currently_enabled_tracks.contains(&other),
+        "cannot disable the only remaining enabled track on a Strand"
+    );
+    let patch = json!({
+        (format!("tracks.{track}.enabled")): { "$op": "set", "value": false },
+        (format!("tracks.{track}.is_primary")): { "$op": "set", "value": false },
+        (format!("tracks.{other}.is_primary")): { "$op": "set", "value": true }
+    });
+    strand_tracks_update(realm_id, actor, strand_id, patch)
+}
+
+/// Switch primary atomically while both tracks are active.
 pub fn strand_tracks_update_set_primary(
     realm_id: &str,
     actor: &str,
     strand_id: &str,
     track: &str,
 ) -> anyhow::Result<TypedOperationBuilder> {
-    let key = format!("tracks.{track}.is_primary");
-    let patch = json!({ key: { "$op": "set", "value": true } });
+    anyhow::ensure!(
+        STANDARD_STRAND_TRACKS.contains(&track),
+        "unknown Strand track: {track}"
+    );
+    let patch = json!({
+        "tracks.discussion.is_primary": { "$op": "set", "value": track == "discussion" },
+        "tracks.synthesis.is_primary": { "$op": "set", "value": track == "synthesis" }
+    });
     strand_tracks_update(realm_id, actor, strand_id, patch)
 }
 
@@ -196,5 +298,60 @@ pub fn strand_position_update(
                 .target_ref(strand_id),
             )
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const REALM: &str = "ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19";
+    const STRAND: &str = "ak:strand:ARELvWOpF6BRhrks3DlbQy-9XIE6aAQQumDQp7fA4Ap1";
+    const ACTOR: &str = "ak:did_core:web:alice.example";
+
+    #[test]
+    fn strand_stage_set_validates_closed_stages_and_preserves_unset_expected() {
+        let init = strand_stage_set(REALM, ACTOR, STRAND, "in_progress", None)
+            .unwrap()
+            .build_sdk_event("inkson")
+            .unwrap();
+        assert_eq!(init.kind(), &arkret_sdk::EventKind::StrandStageSet);
+
+        let transition = strand_stage_set(REALM, ACTOR, STRAND, "blocked", Some("in_progress"))
+            .unwrap()
+            .build_sdk_event("inkson")
+            .unwrap();
+        assert_eq!(transition.kind(), &arkret_sdk::EventKind::StrandStageSet);
+
+        assert!(strand_stage_set(REALM, ACTOR, STRAND, "invented_stage", None).is_err());
+        assert!(strand_stage_set(REALM, ACTOR, STRAND, "done", Some("invalid")).is_err());
+    }
+
+    #[test]
+    fn strand_track_updates_reject_illegal_zero_track_combination() {
+        let enabled = strand_tracks_update_enable(REALM, ACTOR, STRAND, "synthesis")
+            .unwrap()
+            .build_sdk_event("inkson")
+            .unwrap();
+        assert_eq!(enabled.kind(), &arkret_sdk::EventKind::StrandTracksUpdate);
+
+        // Disabling discussion when synthesis is also enabled is allowed.
+        assert!(
+            strand_tracks_update_disable(
+                REALM,
+                ACTOR,
+                STRAND,
+                "discussion",
+                &["discussion", "synthesis"]
+            )
+            .is_ok()
+        );
+        // Disabling the only remaining enabled track must fail closed.
+        assert!(
+            strand_tracks_update_disable(REALM, ACTOR, STRAND, "discussion", &["discussion"])
+                .is_err()
+        );
+        // Unknown track name must fail closed.
+        assert!(strand_tracks_update_set_primary(REALM, ACTOR, STRAND, "unknown").is_err());
     }
 }

@@ -25,7 +25,7 @@ fn decision_request_digest(target_ref: &str) -> anyhow::Result<arkret_sdk::Hash>
 /// `ak.moderation.decision` — seal a moderation disposition over
 /// `target_ref` (the canonical `ak.component.moderation_state.v1` cell
 /// subject). `decision` is the runtime verb from the closed schema enum
-/// (`hard_deny` / `soft_deny` / `quarantine` / `require_review`). The
+/// (`hard_deny` / `quarantine` / `require_review`). The
 /// authoring `actor` is the sealed `issuer`; the decision Event's own id
 /// is the reference later lift events resolve.
 ///
@@ -127,6 +127,30 @@ mod tests {
             tag_id: CanonicalEventDot::new(decision_ref, 0).unwrap(),
             value: ModerationAssertionValue::Decision(value),
         }
+    }
+
+    #[test]
+    fn review_basis_keeps_original_digest_and_orders_all_pending_references() {
+        let mut first = decision_entry();
+        let ModerationAssertionValue::Decision(d) = &mut first.value else {
+            unreachable!()
+        };
+        d.decision = "require_review".into();
+        let digest = d.request_canonical_digest.clone();
+        let mut second = first.clone();
+        let earlier = arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [0; 32]);
+        second.tag_id = CanonicalEventDot::new(earlier.clone(), 0).unwrap();
+        let current = crate::event_submit::VerifiedModerationCurrent::for_test(
+            TARGET,
+            revision(),
+            vec![first, second],
+        );
+        let selected = arkret_sdk::EventId::new(DECISION).unwrap();
+        assert!(current.commit_id_for_decision(TARGET, &selected).is_err());
+        let (commit, original, refs) = current.review_basis(TARGET, &selected).unwrap();
+        assert_eq!(commit, revision().commit_id);
+        assert_eq!(original, digest);
+        assert_eq!(refs, vec![earlier, selected]);
     }
 
     #[test]

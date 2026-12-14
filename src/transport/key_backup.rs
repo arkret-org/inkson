@@ -219,6 +219,35 @@ impl crate::transport::TransportClient {
             .await
             .map_err(anyhow::Error::from)
     }
+
+    /// Issue a server-bound delete challenge for one key backup series (`G-10`).
+    pub async fn issue_key_backup_delete_challenge(
+        &self,
+        backup_id: &str,
+        request_id: arkret_sdk::RequestId,
+    ) -> anyhow::Result<arkret_sdk::KeysBackupsDeleteChallenge> {
+        let backup_id = arkret_sdk::BackupId::new(backup_id.to_owned())
+            .map_err(|err| anyhow::anyhow!("invalid key backup id: {err}"))?;
+        let body = arkret_sdk::KeysBackupsIssueDeleteChallengeRequestBody { request_id };
+        self.sdk_http_client()?
+            .issue_key_backup_delete_challenge(&backup_id, &body)
+            .await
+            .map_err(anyhow::Error::from)
+    }
+
+    /// Delete one key backup series using its validated challenge proof (`G-10`).
+    pub async fn delete_key_backup(
+        &self,
+        backup_id: &str,
+        request: &arkret_sdk::KeysBackupsDeleteRequestBody,
+    ) -> anyhow::Result<()> {
+        let backup_id = arkret_sdk::BackupId::new(backup_id.to_owned())
+            .map_err(|err| anyhow::anyhow!("invalid key backup id: {err}"))?;
+        self.sdk_http_client()?
+            .delete_key_backup(&backup_id, request)
+            .await
+            .map_err(anyhow::Error::from)
+    }
 }
 
 #[cfg(test)]

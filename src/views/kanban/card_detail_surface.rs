@@ -2184,6 +2184,20 @@ fn details_fields(
             paragraph("", card.external_visibility.clone()),
         ),
     ];
+    let strand_id_for_controls = card.primary_strand_id.clone();
+    let realm_id_for_controls = detail.context.selected_realm_id.clone();
+    let board_id_for_controls = detail
+        .c
+        .selected_board
+        .get_untracked()
+        .map(|board| board.to_string());
+    let workflow_snapshot = detail.app.state_store.read(|store| {
+        crate::components::strand_controls::read_strand_workflow_snapshot(
+            store,
+            &realm_id_for_controls,
+            &strand_id_for_controls,
+        )
+    });
     let mut access = Some(field_group("kanban.ui.access_technical", access));
     stack(
         "card-detail-side-fields card-fields",
@@ -2201,7 +2215,49 @@ fn details_fields(
             ),
             field_group(
                 "kanban.ui.status_labels",
-                vec![side_field("kanban.ui.labels", line("card-labels", labels))],
+                vec![
+                    side_field(
+                        "strand.stage.title",
+                        crate::components::strand_controls::strand_stage_selector(
+                            scope,
+                            detail.app.clone(),
+                            realm_id_for_controls.clone(),
+                            strand_id_for_controls.clone(),
+                            workflow_snapshot.stage,
+                        ),
+                    ),
+                    side_field(
+                        "strand.track.title",
+                        crate::components::strand_controls::strand_track_controls(
+                            scope,
+                            detail.app.clone(),
+                            realm_id_for_controls.clone(),
+                            strand_id_for_controls.clone(),
+                            workflow_snapshot.discussion_enabled,
+                            workflow_snapshot.synthesis_enabled,
+                            workflow_snapshot.primary_track,
+                        ),
+                    ),
+                    side_field("kanban.ui.labels", line("card-labels", labels)),
+                ],
+            ),
+            stack(
+                "card-detail-field-group",
+                vec![
+                    heading(
+                        4,
+                        "card-detail-field-group-title",
+                        crate::i18n::tr("strand.relation.title"),
+                    ),
+                    crate::components::strand_controls::strand_relations_section(
+                        scope,
+                        detail.app.clone(),
+                        realm_id_for_controls,
+                        strand_id_for_controls,
+                        workflow_snapshot.relations,
+                        board_id_for_controls,
+                    ),
+                ],
             ),
             Box::new(
                 sapid::collapsible(format!("card-access-{}", scope.id().slot()))
