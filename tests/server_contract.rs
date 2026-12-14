@@ -569,7 +569,7 @@ fn server_description_gates_event_envelope_write_plane() {
         "protocol_version": "1.0",
         "supported_profiles": [],
         "supported_operation_bundles": [
-            "ak.operation_bundle.station.agent_pairing_handoff.v1",
+            "ak.operation_bundle.station.device_pairing_handoff.v1",
         ],
         "transport_bindings": [{
             "kind": "http_json",
