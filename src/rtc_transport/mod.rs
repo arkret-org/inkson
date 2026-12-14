@@ -119,6 +119,10 @@ pub trait MediaTransport {
     ) {
     }
 
+    /// Explicitly evict cached local and remote SFrame keys before pausing,
+    /// closing, or rekeying after membership changes or reconnects.
+    fn clear_frame_keys(&mut self);
+
     /// Seed the expected effective call-roster SFU-local identity
     /// set BEFORE [`Self::connect_sfu`], so the SFU's asynchronous
     /// `ParticipantConnected` events (delivered by the LiveKit SDK on the web

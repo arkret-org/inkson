@@ -144,7 +144,8 @@ impl MediaTransport for NativeRtcTransport {
         // Retain the verified 32-byte MLS-exporter key and the local sender
         // identity it is bound to so `connect_sfu` can inject it into the
         // LiveKit ExternalE2EEKeyProvider under that identity in the webview.
-        self.frame_key = key.to_vec();
+        self.frame_key.zeroize();
+        self.frame_key.extend_from_slice(key);
         if !participant_id.trim().is_empty() {
             self.local_identity = participant_id.to_owned();
         }
@@ -159,6 +160,13 @@ impl MediaTransport for NativeRtcTransport {
     ) {
         self.remote_keys = Some(keys);
         self.identity_to_device = identity_to_device;
+    }
+
+    fn clear_frame_keys(&mut self) {
+        self.frame_key.zeroize();
+        self.frame_key_installed = false;
+        self.remote_keys = None;
+        self.identity_to_device.clear();
     }
 
     fn set_expected_participants(&mut self, expected: &BTreeSet<String>) {
@@ -287,9 +295,8 @@ impl MediaTransport for NativeRtcTransport {
         }
         self.remotes.borrow_mut().clear();
         self.local = LocalMediaState::default();
-        self.frame_key.zeroize();
+        self.clear_frame_keys();
         self.backend_token.zeroize();
-        self.frame_key_installed = false;
         *self.state.borrow_mut() = TransportState::Closed;
     }
 
@@ -387,6 +394,19 @@ mod tests {
             turn_required: false,
             issuer_did: arkret_sdk::Did::new("did:web:media.example").unwrap(),
         }
+    }
+
+    #[test]
+    fn call_close_evicts_frame_key_and_device_mapping() {
+        let mut transport = NativeRtcTransport::new(&session());
+        transport.install_frame_key("local", &[7; 32]).unwrap();
+        transport
+            .identity_to_device
+            .insert("remote".into(), "device".into());
+        transport.close();
+        assert!(transport.frame_key.is_empty());
+        assert!(transport.ensure_frame_key().is_err());
+        assert!(transport.identity_to_device.is_empty());
     }
 
     #[test]

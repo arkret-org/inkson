@@ -137,6 +137,30 @@ impl MlsEndpoints<'_> {
         Ok(page)
     }
 
+    /// Fetch one unverified 0332 removal-targets projection from this member's
+    /// Account Station. Callers MUST verify the governance signature and exact
+    /// winning tree coordinates with `arkret_sdk::verify_mls_removal_targets`.
+    pub async fn unverified_removal_targets(
+        &self,
+        request: &arkret_sdk::MlsRemovalTargetsReadRequestBody,
+    ) -> anyhow::Result<arkret_sdk::MlsRemovalTargetsReadResponseBody> {
+        request.validate().map_err(anyhow::Error::from)?;
+        let client =
+            crate::transport::own_station_results::client_for_http(self.transport.http()).await?;
+        anyhow::ensure!(
+            request.caller_actor_id.as_account_id() == Some(client.session()?.account_id()),
+            "Call removal query belongs to another session"
+        );
+        let response = client
+            .self_mls_removal_targets(request)
+            .await?
+            .into_value()?;
+        response
+            .validate_for_request(request, crate::clock::now_utc())
+            .map_err(anyhow::Error::from)?;
+        Ok(response)
+    }
+
     /// Follow the opaque cursor to collect the complete unverified roster.
     /// The caller must verify the signed manifest, all pages, Add attestations
     /// and public MLS tree before using any record as a leaf authority.

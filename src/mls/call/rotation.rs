@@ -113,6 +113,8 @@ impl Cut {
 struct Plan {
     rank: usize,
     local_join: StreamCommitId,
+    local_leaf_index: u32,
+    local_authorization_event_ref: Option<arkret_sdk::EventId>,
     removed: Vec<u32>,
     waiting: BTreeSet<AccountId>,
 }
@@ -134,25 +136,66 @@ fn plan(
     let mut rank = 0;
     let mut waiting = BTreeSet::new();
     for leg in legs {
-        if leaves.iter().any(|leaf| matches(leg, leaf)) {
+        if let Some(leaf) = leaves.iter().find(|leaf| matches(leg, leaf)) {
             if leg.actor.as_account_id() == Some(account)
                 && matches!(&leg.endpoint,EndpointId::Device{device_id} if device_id==device)
             {
-                local = Some((rank, leg.commit.clone()));
+                local = Some((
+                    rank,
+                    leg.commit.clone(),
+                    leaf.leaf_index,
+                    leaf.device_authorize_event_id.clone(),
+                ));
             }
             rank += 1;
         } else if let Some(peer) = leg.actor.as_account_id() {
             waiting.insert(peer.clone());
         }
     }
-    let (rank, local_join) =
+    let (rank, local_join, local_leaf_index, local_authorization_event_ref) =
         local.context("The local endpoint is no longer a retained Call leaf")?;
     Ok(Plan {
         rank,
         local_join,
+        local_leaf_index,
+        local_authorization_event_ref,
         removed,
         waiting,
     })
+}
+
+/// Verify an authoritative 0332 removal-targets projection against the winning
+/// local tree and merge exact leaf indices without touching retained devices.
+pub(crate) fn merge_verified_removal_targets(
+    plan_removed: &[u32],
+    response: &arkret_sdk::MlsRemovalTargetsReadResponseBody,
+    request: &arkret_sdk::MlsRemovalTargetsReadRequestBody,
+    expected: &arkret_sdk::MlsRemovalTargetsContext<'_>,
+    resolution: &arkret_sdk::AuthenticatedServiceResolution,
+    leaves: &[arkret_sdk::MlsVerifiedLeafBinding],
+    local_leaf_index: u32,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<Vec<u32>> {
+    arkret_sdk::verify_mls_removal_targets(response, request, expected, resolution, now)
+        .map_err(anyhow::Error::from)?;
+    let occupied: BTreeSet<u32> = leaves.iter().map(|leaf| leaf.leaf_index).collect();
+    ensure!(
+        plan_removed
+            .iter()
+            .all(|idx| response.removal_leaf_indices.binary_search(idx).is_ok()),
+        "Call roster exclusions differ from the signed removal targets"
+    );
+    for &idx in &response.removal_leaf_indices {
+        ensure!(
+            occupied.contains(&idx),
+            "0332 removal target leaf {idx} is not occupied in the local winning tree"
+        );
+        ensure!(
+            idx != local_leaf_index,
+            "local Call endpoint is marked for removal and cannot author the repair Commit"
+        );
+    }
+    Ok(response.removal_leaf_indices.clone())
 }
 
 /// Backoff is local scheduling only. Authority always serializes the
@@ -221,12 +264,8 @@ impl CallRotation {
         )?;
         let local = super::super::persistence::restore_envelope(&checkpoint, &secret, group.epoch)?;
         ensure!(local.scope() == &scope, "Unexpected Call group");
-        let plan = plan(
-            &cut.legs,
-            &local.verified_leaf_bindings()?,
-            account,
-            &device,
-        )?;
+        let leaves = local.verified_leaf_bindings()?;
+        let plan = plan(&cut.legs, &leaves, account, &device)?;
         let blocked = group.current_key_access_revision != group.covered_key_access_revision;
         if plan.removed.is_empty() && plan.waiting.is_empty() && !blocked {
             self.next = None;
@@ -239,7 +278,62 @@ impl CallRotation {
         }
         let check = || state.read(|s| Cut::read(s, join).as_ref() == Some(&cut));
         ensure!(check(), "Call changed before the local authoring turn");
-        if plan.removed.is_empty() {
+        let mut removed_leaves = plan.removed.clone();
+        let mut projection_expiry = None;
+        if blocked || !removed_leaves.is_empty() {
+            let tree = arkret_sdk::base64url_decode(&local.ratchet_tree()?)?;
+            ensure!(
+                arkret_sdk::BlobRef::from_bytes(&tree) == group.public_tree_ref,
+                "Call checkpoint differs from the winning public tree"
+            );
+            let auth_ref = plan
+                .local_authorization_event_ref
+                .as_ref()
+                .context("Missing local Call leaf authorization")?;
+            let api = crate::transport::auth::authed_api_ready(base, token.to_owned()).await?;
+            let request = arkret_sdk::MlsRemovalTargetsReadRequestBody {
+                effective_scope: scope.clone(),
+                genesis_event_ref: group.genesis_event_ref.clone(),
+                current_mls_commit_event_ref: group.current_mls_commit_event_ref.clone(),
+                caller_actor_id: arkret_sdk::ActorId::account(account.clone()),
+                endpoint: EndpointId::Device {
+                    device_id: device.clone(),
+                },
+                authorization_event_ref: auth_ref.clone(),
+                recovery_authorization_event_ref: None,
+            };
+            let response = crate::transport::EndpointClients::new(api.clone())
+                .mls()
+                .unverified_removal_targets(&request)
+                .await?;
+            let (station_id, generation, resolution) = resolve_call_governance_station(
+                &api,
+                &scope,
+                account,
+                response.signature.kid.as_str(),
+            )
+            .await?;
+            projection_expiry = Some(response.expires_at);
+            let ctx = arkret_sdk::MlsRemovalTargetsContext {
+                station_id: &station_id,
+                governance_generation: generation,
+                public_tree_ref: &group.public_tree_ref,
+                epoch: group.epoch,
+                current_key_access_revision: group.current_key_access_revision,
+                covered_key_access_revision: group.covered_key_access_revision,
+            };
+            removed_leaves = merge_verified_removal_targets(
+                &removed_leaves,
+                &response,
+                &request,
+                &ctx,
+                &resolution,
+                &leaves,
+                plan.local_leaf_index,
+                crate::clock::now_utc(),
+            )?;
+        }
+        if removed_leaves.is_empty() {
             // A revision alone cannot identify a leaf. Never guess the victim
             // or let an Add or an update clear a pending withdrawal.
             if !blocked && !plan.waiting.is_empty() {
@@ -257,6 +351,10 @@ impl CallRotation {
             .with_state_store(state.clone());
         submitter.drain_outbound().await?;
         ensure!(check(), "Call repair lost its accepted base");
+        ensure!(
+            projection_expiry.is_some_and(|expiry| crate::clock::now_utc() < expiry),
+            "Call removal targets expired before authoring"
+        );
         let binding = arkret_sdk::MlsGovernanceBindingPayload::new(
             scope.clone(),
             Some(group.current_mls_commit_event_ref.clone()),
@@ -272,7 +370,7 @@ impl CallRotation {
                     &scope,
                     account,
                     &device,
-                    &plan.removed,
+                    &removed_leaves,
                     &binding,
                 )
             })
@@ -298,6 +396,66 @@ impl CallRotation {
             )
             .await?;
         Ok(())
+    }
+}
+
+async fn resolve_call_governance_station(
+    api: &crate::transport::TransportClient,
+    scope: &arkret_sdk::ScopeRef,
+    account: &AccountId,
+    signing_method: &str,
+) -> Result<(
+    arkret_sdk::DidCoreId,
+    u64,
+    arkret_sdk::AuthenticatedServiceResolution,
+)> {
+    let http = api.http();
+    match scope.authority_scope() {
+        arkret_sdk::ScopeRef::Realm { realm_id } => {
+            let request = arkret_sdk::RealmAuthorityBundleRequestBody {
+                realm_id: realm_id.clone(),
+                nonce: arkret_sdk::Base64UrlString::new(crate::random::base64url_token(
+                    32,
+                    "Call governance nonce unavailable",
+                )?)
+                .map_err(anyhow::Error::msg)?,
+            };
+            let bundle = garth::AuthorityClient::new(http.clone())
+                .resolve_authority(&request)
+                .await?;
+            ensure!(
+                bundle.realm_id == *realm_id,
+                "Call authority belongs to another Realm"
+            );
+            let keys =
+                garth::fetch_historical_station_key_directory(http, &bundle, None, None).await?;
+            let freshness = arkret_identity::RealmAuthorityFreshness::new(
+                crate::clock::now_utc(),
+                request.nonce,
+            );
+            let verified =
+                arkret_identity::verify_realm_authority_bundle(&bundle, &freshness, &keys)?;
+            let route: arkret_sdk::AuthenticatedServiceResolution =
+                serde_json::from_value(bundle.current_route_record)?;
+            Ok((
+                verified.current_service_id().clone(),
+                verified.current_generation(),
+                route,
+            ))
+        }
+        arkret_sdk::ScopeRef::Sidecar { .. } => {
+            let did = arkret_identity::verification_method_did(signing_method)?;
+            ensure!(
+                arkret_sdk::project_did_to_core_id(&did)? == account.station_id,
+                "Sidecar removal targets require the home Station"
+            );
+            let route = http
+                .resolve_service_from_did(&did, arkret_sdk::ServiceKind::Station)
+                .await?;
+            route.validate_shape(&account.station_id, crate::clock::now_utc())?;
+            Ok((account.station_id.clone(), 0, route))
+        }
+        _ => anyhow::bail!("Unsupported Call authority scope"),
     }
 }
 
@@ -353,6 +511,157 @@ mod tests {
                 BTreeSet::from([legs[3].actor.as_account_id().unwrap().clone()])
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn precise_0332_removal_targets_evicts_single_device_without_touching_sibling_device()
+    -> Result<()> {
+        use ed25519_dalek::{Signer, SigningKey};
+
+        let now = chrono::Utc::now();
+        let key = SigningKey::from_bytes(&[77u8; 32]);
+        let multibase =
+            arkret_sdk::ed25519_pubkey_to_did_key_multibase(key.verifying_key().as_bytes());
+        let did =
+            arkret_wire::Did::new(format!("did:key:{multibase}")).map_err(anyhow::Error::msg)?;
+        let station = arkret_wire::project_did_to_core_id(&did).map_err(anyhow::Error::msg)?;
+        let method_str = format!("{did}#{multibase}");
+        let resolution = arkret_identity::build_authenticated_did_key_service_resolution(
+            station.clone(),
+            "station".to_owned(),
+            did,
+            now,
+        )?;
+        let alice_core = crate::mls_api_helpers::principal_core_id("did:web:alice.example")?;
+        let bob_core = crate::mls_api_helpers::principal_core_id("did:web:bob.example")?;
+        let alice = ActorId::account(AccountId::new(alice_core.clone(), station.clone()));
+        let bob = ActorId::account(AccountId::new(bob_core.clone(), station.clone()));
+        let dev_a1 = DeviceId::new("ak:device:01904100-0000-7000-8000-0000000000a1")?;
+        let dev_b1 = DeviceId::new("ak:device:01904100-0000-7000-8000-0000000000b1")?;
+        let dev_b2 = DeviceId::new("ak:device:01904100-0000-7000-8000-0000000000b2")?;
+
+        // Bob has two devices (leaf 1 and leaf 2) in the same call; only leaf 2 is revoked.
+        let leaves = vec![
+            arkret_sdk::MlsVerifiedLeafBinding {
+                leaf_index: 0,
+                actor_id: alice.clone(),
+                endpoint: MlsEndpointIdentity::human_device(alice_core, dev_a1.clone()),
+                device_authorize_event_id: Some(arkret_sdk::EventId::from_digest(
+                    arkret_sdk::DigestSuite::Sha256,
+                    [1u8; 32],
+                )),
+                signature_key: arkret_sdk::Base64UrlString::new(arkret_sdk::base64url_encode(
+                    [1u8; 32],
+                ))
+                .map_err(anyhow::Error::msg)?,
+            },
+            arkret_sdk::MlsVerifiedLeafBinding {
+                leaf_index: 1,
+                actor_id: bob.clone(),
+                endpoint: MlsEndpointIdentity::human_device(bob_core.clone(), dev_b1),
+                device_authorize_event_id: Some(arkret_sdk::EventId::from_digest(
+                    arkret_sdk::DigestSuite::Sha256,
+                    [2u8; 32],
+                )),
+                signature_key: arkret_sdk::Base64UrlString::new(arkret_sdk::base64url_encode(
+                    [2u8; 32],
+                ))
+                .map_err(anyhow::Error::msg)?,
+            },
+            arkret_sdk::MlsVerifiedLeafBinding {
+                leaf_index: 2,
+                actor_id: bob,
+                endpoint: MlsEndpointIdentity::human_device(bob_core, dev_b2),
+                device_authorize_event_id: Some(arkret_sdk::EventId::from_digest(
+                    arkret_sdk::DigestSuite::Sha256,
+                    [3u8; 32],
+                )),
+                signature_key: arkret_sdk::Base64UrlString::new(arkret_sdk::base64url_encode(
+                    [3u8; 32],
+                ))
+                .map_err(anyhow::Error::msg)?,
+            },
+        ];
+
+        let realm_id =
+            arkret_sdk::RealmId::new("ak:realm:ARELvWOpF6BRhrks3DlbQy-9XIE6aAQQumDQp7fA4Ap0")?;
+        let call_id = CallId::new("ak:call:ARELvWOpF6BRhrks3DlbQy-9XIE6aAQQumDQp7fA4Ap1")?;
+        let scope = arkret_sdk::ScopeRef::call(arkret_sdk::ScopeRef::Realm { realm_id }, call_id)?;
+        let genesis = arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [10u8; 32]);
+        let commit_ref =
+            arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [11u8; 32]);
+        let tree_ref = arkret_sdk::BlobRef::from_bytes(b"call-tree");
+        let request = arkret_sdk::MlsRemovalTargetsReadRequestBody {
+            effective_scope: scope.clone(),
+            genesis_event_ref: genesis.clone(),
+            current_mls_commit_event_ref: commit_ref.clone(),
+            caller_actor_id: alice.clone(),
+            endpoint: EndpointId::Device { device_id: dev_a1 },
+            authorization_event_ref: leaves[0].device_authorize_event_id.clone().unwrap(),
+            recovery_authorization_event_ref: None,
+        };
+        let mut response = arkret_sdk::MlsRemovalTargetsReadResponseBody {
+            effective_scope: scope,
+            genesis_event_ref: genesis,
+            current_mls_commit_event_ref: commit_ref,
+            caller_actor_id: alice,
+            endpoint: request.endpoint.clone(),
+            authorization_event_ref: request.authorization_event_ref.clone(),
+            recovery_authorization_event_ref: None,
+            public_tree_ref: tree_ref.clone(),
+            epoch: 2,
+            current_key_access_revision: 3,
+            covered_key_access_revision: 2,
+            removal_leaf_indices: vec![2],
+            governance_station_id: station.clone(),
+            governance_generation: 0,
+            issued_at: now - chrono::Duration::seconds(2),
+            expires_at: now + chrono::Duration::seconds(50),
+            signature: arkret_signatures::keypackages::keypackage_signature_from_bytes(
+                &method_str,
+                &[0u8; 64],
+            )?,
+        };
+        let sig = key.sign(&response.signing_bytes()?).to_bytes();
+        response.signature =
+            arkret_signatures::keypackages::keypackage_signature_from_bytes(&method_str, &sig)?;
+        let ctx = arkret_sdk::MlsRemovalTargetsContext {
+            station_id: &station,
+            governance_generation: 0,
+            public_tree_ref: &tree_ref,
+            epoch: 2,
+            current_key_access_revision: 3,
+            covered_key_access_revision: 2,
+        };
+        let merged = merge_verified_removal_targets(
+            &[],
+            &response,
+            &request,
+            &ctx,
+            &resolution,
+            &leaves,
+            0,
+            now,
+        )?;
+        for (local, planned) in [(2, &[][..]), (0, &[1][..])] {
+            assert!(
+                merge_verified_removal_targets(
+                    planned,
+                    &response,
+                    &request,
+                    &ctx,
+                    &resolution,
+                    &leaves,
+                    local,
+                    now
+                )
+                .is_err()
+            );
+        }
+        assert_eq!(merged, vec![2]);
+        assert!(!merged.contains(&1));
+        assert!(!merged.contains(&0));
         Ok(())
     }
 }

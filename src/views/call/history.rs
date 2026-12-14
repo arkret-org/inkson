@@ -225,7 +225,7 @@ async fn load(
         anyhow::bail!("private parent required");
     };
     let coords = arkret_models_crypto::CallCaptureSegmentCoordinates {
-        sidecar_id,
+        realm_id: arkret_sdk::RealmId::from_event_id(&sidecar_id.event_id()),
         call_id: opening.call_id.clone(),
         recording_id: opening.recording_id.clone(),
         capture_kind: opening.capture_kind,

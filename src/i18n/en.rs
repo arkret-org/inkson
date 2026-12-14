@@ -5343,6 +5343,12 @@ fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("call.start_direct", "Start direct call");
     dict.set("call.start_group", "Start group call");
     dict.set("call.recording_pending", "Recording requested");
+    dict.set(
+        "call.recording_stopped",
+        "Recording stopped (finalizing encrypted artifact)",
+    );
+    dict.set("call.recording_ready", "Encrypted recording ready");
+    dict.set("call.recording_failed", "Recording failed");
     dict.set("call.recording_active", "Recording");
     dict.set("call.transcription_pending", "Transcription requested");
     dict.set("call.history_title", "Recordings and transcripts");
@@ -5353,6 +5359,12 @@ fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
         "call.history_unavailable",
         "Unable to open this history. Check your connection and restored keys.",
     );
+    dict.set(
+        "call.transcription_stopped",
+        "Transcription stopped (finalizing encrypted artifact)",
+    );
+    dict.set("call.transcription_ready", "Encrypted transcript ready");
+    dict.set("call.transcription_failed", "Transcription failed");
     dict.set("call.transcription_active", "Transcribing");
     dict.set("call.moderation", "Call moderation");
     dict.set("call.choose_target", "Choose a call target");

@@ -584,9 +584,24 @@ pub(super) fn surface(
                                     "badge call-recording-status",
                                     crate::i18n::tr("call.recording_pending"),
                                 ),
-                                RecordingState::Recording => label(
-                                    "badge call-recording-status",
-                                    crate::i18n::tr("call.recording_active"),
+                                RecordingState::Recording => block(
+                                    "call-capture-notice call-recording-notice",
+                                    vec![label(
+                                        "badge call-recording-status",
+                                        crate::i18n::tr("call.recording_active"),
+                                    )],
+                                ),
+                                RecordingState::Stopped => label(
+                                    "badge call-recording-status call-recording-finalizing",
+                                    crate::i18n::tr("call.recording_stopped"),
+                                ),
+                                RecordingState::Ready => label(
+                                    "badge call-recording-status call-recording-ready",
+                                    crate::i18n::tr("call.recording_ready"),
+                                ),
+                                RecordingState::Failed => label(
+                                    "badge call-recording-status call-recording-failed",
+                                    crate::i18n::tr("call.recording_failed"),
                                 ),
                             },
                         ),
@@ -597,9 +612,24 @@ pub(super) fn surface(
                                     "badge call-transcription-status",
                                     crate::i18n::tr("call.transcription_pending"),
                                 ),
-                                TranscriptionState::Transcribing => label(
-                                    "badge call-transcription-status",
-                                    crate::i18n::tr("call.transcription_active"),
+                                TranscriptionState::Transcribing => block(
+                                    "call-capture-notice call-transcription-notice",
+                                    vec![label(
+                                        "badge call-transcription-status",
+                                        crate::i18n::tr("call.transcription_active"),
+                                    )],
+                                ),
+                                TranscriptionState::Stopped => label(
+                                    "badge call-transcription-status call-transcription-finalizing",
+                                    crate::i18n::tr("call.transcription_stopped"),
+                                ),
+                                TranscriptionState::Ready => label(
+                                    "badge call-transcription-status call-transcription-ready",
+                                    crate::i18n::tr("call.transcription_ready"),
+                                ),
+                                TranscriptionState::Failed => label(
+                                    "badge call-transcription-status call-transcription-failed",
+                                    crate::i18n::tr("call.transcription_failed"),
                                 ),
                             }
                         }),
@@ -656,7 +686,7 @@ pub(super) fn surface(
                                     &context,
                                     "call-record-button",
                                     scope.bond(move || {
-                                        if state.recording.get() != RecordingState::Off {
+                                        if state.recording.get().is_active_capture() {
                                             ("record", "call.control.stop_recording", Some(true))
                                         } else {
                                             ("record", "call.control.record", Some(false))
@@ -668,7 +698,7 @@ pub(super) fn surface(
                                     &context,
                                     "call-transcribe-button",
                                     scope.bond(move || {
-                                        if state.transcription.get() != TranscriptionState::Off {
+                                        if state.transcription.get().is_active_capture() {
                                             (
                                                 "captions",
                                                 "call.control.stop_transcribing",

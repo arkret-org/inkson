@@ -441,7 +441,9 @@ pub(super) struct SfuMediaControls {
 
 impl SfuMediaControls {
     pub(super) fn pause(&self, transport: &SharedTransport, status: &str) {
-        transport.borrow_mut().close();
+        let mut guard = transport.borrow_mut();
+        guard.close();
+        drop(guard);
         self.status.revise(|value| *value = status.to_owned());
         self.screen_sharing.revise(|value| *value = false);
     }
@@ -658,7 +660,13 @@ pub(super) async fn renew_sfu_credentials(
         if !still_active() {
             return Ok(());
         }
-        if !paused && transport.borrow().state() == crate::rtc_transport::TransportState::Closed {
+        if !paused
+            && matches!(
+                transport.borrow().state(),
+                crate::rtc_transport::TransportState::Closed
+                    | crate::rtc_transport::TransportState::Failed
+            )
+        {
             controls.pause(transport, "waiting for a current Call lease");
             paused = true;
         }
@@ -672,6 +680,7 @@ pub(super) async fn renew_sfu_credentials(
                         exclusions.push(target);
                     }
                 }
+                collect_roster_endpoint_exclusions(&old.roster, &cut.roster, &mut exclusions);
             }
             let resume = prepare_sfu_epoch_change(
                 transport,
@@ -1202,4 +1211,69 @@ pub(super) async fn bind_media_lease(
         crate::runtime_helpers::sleep_for(std::time::Duration::from_millis(100)).await;
     }
     Err("No current media lease for this call leg".into())
+}
+
+/// Record exact departed device endpoints so single-device revocation in a
+/// multi-device account still enforces leaf exclusion before resuming media.
+fn collect_roster_endpoint_exclusions(
+    old_roster: &arkret_sdk::CallRosterCurrentValue,
+    next_roster: &arkret_sdk::CallRosterCurrentValue,
+    exclusions: &mut Vec<ExcludedEndpoint>,
+) {
+    let active_endpoints = |roster: &arkret_sdk::CallRosterCurrentValue| {
+        let mut set = std::collections::BTreeSet::<(String, String)>::new();
+        for entry in &roster.entries {
+            if let arkret_sdk::CallRosterDelta::Join { participant } = &entry.value {
+                if let arkret_sdk::EndpointId::Device { device_id } = &participant.endpoint {
+                    set.insert((participant.actor_id.to_string(), device_id.to_string()));
+                }
+            }
+        }
+        set
+    };
+    let next_set = active_endpoints(next_roster);
+    for entry in &old_roster.entries {
+        if let arkret_sdk::CallRosterDelta::Join { participant } = &entry.value {
+            if let arkret_sdk::EndpointId::Device { device_id } = &participant.endpoint {
+                let key = (participant.actor_id.to_string(), device_id.to_string());
+                if !next_set.contains(&key) {
+                    let target = (participant.actor_id.clone(), Some(device_id.to_string()));
+                    if !exclusions.contains(&target) {
+                        exclusions.push(target);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod rekey_and_capture_ui_tests {
+    use crate::views::call::types::{RecordingState, TranscriptionState};
+
+    #[test]
+    fn recording_and_transcription_states_cover_full_g03_2032_lifecycle() {
+        assert_eq!(RecordingState::Off.as_data_state(), "off");
+        assert_eq!(RecordingState::Pending.as_data_state(), "pending");
+        assert_eq!(RecordingState::Recording.as_data_state(), "recording");
+        assert_eq!(RecordingState::Stopped.as_data_state(), "stopped");
+        assert_eq!(RecordingState::Ready.as_data_state(), "ready");
+        assert_eq!(RecordingState::Failed.as_data_state(), "failed");
+        assert!(RecordingState::Recording.is_active_capture());
+        assert!(!RecordingState::Stopped.is_active_capture());
+        assert!(!RecordingState::Ready.is_active_capture());
+        assert!(!RecordingState::Failed.is_active_capture());
+
+        assert_eq!(TranscriptionState::Off.as_data_state(), "off");
+        assert_eq!(TranscriptionState::Pending.as_data_state(), "pending");
+        assert_eq!(
+            TranscriptionState::Transcribing.as_data_state(),
+            "transcribing"
+        );
+        assert_eq!(TranscriptionState::Stopped.as_data_state(), "stopped");
+        assert_eq!(TranscriptionState::Ready.as_data_state(), "ready");
+        assert_eq!(TranscriptionState::Failed.as_data_state(), "failed");
+        assert!(TranscriptionState::Transcribing.is_active_capture());
+        assert!(!TranscriptionState::Ready.is_active_capture());
+    }
 }

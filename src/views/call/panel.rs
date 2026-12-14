@@ -1095,12 +1095,44 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                         })
                         .unwrap_or(false)
                 {
+                    let artifact_status = state_store
+                        .read(|store| {
+                            super::projection::current_capture_artifact_status(
+                                store, &realm, &call, &segment, kind,
+                            )
+                        })
+                        .ok()
+                        .flatten();
                     if kind == arkret_sdk::RecordingCaptureKind::Recording {
-                        recording_segment.revise(|value| *value = None);
-                        recording.revise(|value| *value = RecordingState::Off);
+                        let next_state = match artifact_status {
+                            Some(arkret_sdk::CallCaptureResultStatus::Ready) => {
+                                RecordingState::Ready
+                            }
+                            Some(arkret_sdk::CallCaptureResultStatus::Failed) => {
+                                RecordingState::Failed
+                            }
+                            Some(arkret_sdk::CallCaptureResultStatus::Pending) | None => {
+                                RecordingState::Stopped
+                            }
+                        };
+                        if recording.get_untracked() != next_state {
+                            recording.revise(|value| *value = next_state);
+                        }
                     } else {
-                        transcript_segment.revise(|value| *value = None);
-                        transcription.revise(|value| *value = TranscriptionState::Off);
+                        let next_state = match artifact_status {
+                            Some(arkret_sdk::CallCaptureResultStatus::Ready) => {
+                                TranscriptionState::Ready
+                            }
+                            Some(arkret_sdk::CallCaptureResultStatus::Failed) => {
+                                TranscriptionState::Failed
+                            }
+                            Some(arkret_sdk::CallCaptureResultStatus::Pending) | None => {
+                                TranscriptionState::Stopped
+                            }
+                        };
+                        if transcription.get_untracked() != next_state {
+                            transcription.revise(|value| *value = next_state);
+                        }
                     }
                 }
             }
@@ -1291,11 +1323,9 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                 match result {
                     Ok(outcome) if outcome.is_stopped() => {
                         if kind == arkret_sdk::RecordingCaptureKind::Recording {
-                            recording.revise(|value| *value = RecordingState::Off);
-                            recording_segment.revise(|value| *value = None);
+                            recording.revise(|value| *value = RecordingState::Stopped);
                         } else {
-                            transcription.revise(|value| *value = TranscriptionState::Off);
-                            transcript_segment.revise(|value| *value = None);
+                            transcription.revise(|value| *value = TranscriptionState::Stopped);
                         }
                         status.revise(|value| *value = "capture permission stopped".to_owned());
                     }
@@ -1951,7 +1981,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
         let state_store = state_store.clone();
         let stop_capture = stop_capture.clone();
         callbacks.add("call-record-button", move || {
-            if recording.get() != RecordingState::Off {
+            if recording.get().is_active_capture() {
                 stop_capture(arkret_sdk::RecordingCaptureKind::Recording);
                 return;
             }
@@ -1981,7 +2011,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
         let state_store = state_store.clone();
         let stop_capture = stop_capture.clone();
         callbacks.add("call-transcribe-button", move || {
-            if transcription.get() != TranscriptionState::Off {
+            if transcription.get().is_active_capture() {
                 stop_capture(arkret_sdk::RecordingCaptureKind::Transcript);
                 return;
             }

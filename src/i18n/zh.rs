@@ -4536,6 +4536,9 @@ fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("call.start_direct", "发起一对一通话");
     dict.set("call.start_group", "发起群组通话");
     dict.set("call.recording_pending", "等待录制确认");
+    dict.set("call.recording_stopped", "录制已停止，正在生成加密录制文件");
+    dict.set("call.recording_ready", "加密录制文件已就绪");
+    dict.set("call.recording_failed", "录制失败");
     dict.set("call.recording_active", "录制中");
     dict.set("call.transcription_pending", "等待转写确认");
     dict.set("call.history_title", "录音与转写记录");
@@ -4546,6 +4549,12 @@ fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
         "call.history_unavailable",
         "暂时无法读取记录，请检查网络和恢复密钥。",
     );
+    dict.set(
+        "call.transcription_stopped",
+        "转写已停止，正在生成加密转写文件",
+    );
+    dict.set("call.transcription_ready", "加密转写文件已就绪");
+    dict.set("call.transcription_failed", "转写失败");
     dict.set("call.transcription_active", "转写中");
     dict.set("call.moderation", "通话管理");
     dict.set("call.choose_target", "选择通话对象");

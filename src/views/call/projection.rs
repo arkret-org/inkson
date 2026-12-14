@@ -74,6 +74,50 @@ pub(super) fn current_capture_stopped(
     )
 }
 
+pub(super) fn current_capture_artifact_status(
+    store: &crate::state::LocalStateStore,
+    realm: &str,
+    call: &str,
+    segment: &arkret_sdk::CallRecordingId,
+    kind: arkret_sdk::RecordingCaptureKind,
+) -> anyhow::Result<Option<arkret_sdk::CallCaptureResultStatus>> {
+    let view = store
+        .call_product_view(realm)
+        .ok_or_else(|| anyhow::anyhow!("Capture artifact has no complete trusted current view"))?;
+    let call_id = arkret_sdk::CallId::new(call.to_owned())?;
+    for arkret_sdk::CurrentState::Value {
+        selector, value, ..
+    } in &view.entries
+    {
+        match (kind, selector) {
+            (
+                arkret_sdk::RecordingCaptureKind::Recording,
+                arkret_sdk::CurrentSelector::CallRecordingArtifact {
+                    call_id: c,
+                    recording_id: r,
+                },
+            ) if c == &call_id && r == segment => {
+                let current: arkret_sdk::CallRecordingArtifactCurrentValue =
+                    serde_json::from_value(value.clone())?;
+                return Ok(Some(current.status));
+            }
+            (
+                arkret_sdk::RecordingCaptureKind::Transcript,
+                arkret_sdk::CurrentSelector::CallTranscriptArtifact {
+                    call_id: c,
+                    recording_id: r,
+                },
+            ) if c == &call_id && r == segment => {
+                let current: arkret_sdk::CallTranscriptArtifactCurrentValue =
+                    serde_json::from_value(value.clone())?;
+                return Ok(Some(current.status));
+            }
+            _ => {}
+        }
+    }
+    Ok(None)
+}
+
 /// Read the anchored descriptor from the same verified current view as Call state.
 pub(super) fn media_service_selection(
     store: &crate::state::LocalStateStore,

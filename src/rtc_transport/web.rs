@@ -36,6 +36,7 @@ use web_sys::{
     MediaStream, MediaStreamConstraints, RtcConfiguration, RtcIceCandidate, RtcIceCandidateInit,
     RtcPeerConnection, RtcPeerConnectionIceEvent,
 };
+use zeroize::Zeroize;
 
 use super::{
     LocalMediaState, LocalSignal, MediaTransport, RemoteParticipant, TransportState,
@@ -341,7 +342,8 @@ impl MediaTransport for WebRtcTransport {
         // identity it is bound to) so the SFU path can inject it into the
         // LiveKit ExternalE2EEKeyProvider under that identity once the room
         // exists. The P2P path only needs the installed flag as an offer gate.
-        self.frame_key = key.to_vec();
+        self.frame_key.zeroize();
+        self.frame_key.extend_from_slice(key);
         if !participant_id.trim().is_empty() {
             self.local_identity = participant_id.to_owned();
         }
@@ -356,6 +358,13 @@ impl MediaTransport for WebRtcTransport {
     ) {
         *self.remote_keys.borrow_mut() = Some(keys);
         *self.identity_to_device.borrow_mut() = identity_to_device;
+    }
+
+    fn clear_frame_keys(&mut self) {
+        self.frame_key.zeroize();
+        self.frame_key_installed = false;
+        *self.remote_keys.borrow_mut() = None;
+        self.identity_to_device.borrow_mut().clear();
     }
 
     fn set_expected_participants(&mut self, expected: &BTreeSet<String>) {
@@ -600,6 +609,7 @@ impl MediaTransport for WebRtcTransport {
     }
 
     fn close(&mut self) {
+        self.clear_frame_keys();
         // Tear down the LiveKit room (SFU path) if one is live.
         if let Some(handle) = self.room.borrow_mut().take()
             && let Ok(promise) = livekit_shim::leave(&handle)

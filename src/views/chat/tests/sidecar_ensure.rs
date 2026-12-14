@@ -20,7 +20,7 @@ fn attach_request() -> arkret_sdk::SidecarEnsureRequestBody {
     let realm_id = arkret_sdk::RealmId::from_event_id(&create_event.event_id);
     let main_strand_event = serde_json::from_value(signed_chat_event_in_scope(
         "ak.strand.create",
-        json!(arkret_sdk::ScopeRef::Realm{realm_id}),
+        json!(arkret_sdk::ScopeRef::Realm{realm_id: realm_id.clone()}),
         owner,
         "2026-07-08T01:44:39.000Z",
         json!({"object":arkret_sdk::Strand::new_create(realm_id,"Main",create_event.actor_id.clone())}),

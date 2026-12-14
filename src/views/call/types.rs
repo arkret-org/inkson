@@ -32,6 +32,9 @@ pub enum RecordingState {
     Off,
     Pending,
     Recording,
+    Stopped,
+    Ready,
+    Failed,
 }
 
 impl RecordingState {
@@ -40,7 +43,14 @@ impl RecordingState {
             RecordingState::Off => "off",
             RecordingState::Pending => "pending",
             RecordingState::Recording => "recording",
+            RecordingState::Stopped => "stopped",
+            RecordingState::Ready => "ready",
+            RecordingState::Failed => "failed",
         }
+    }
+
+    pub fn is_active_capture(self) -> bool {
+        matches!(self, RecordingState::Pending | RecordingState::Recording)
     }
 }
 
@@ -50,6 +60,29 @@ pub enum TranscriptionState {
     Off,
     Pending,
     Transcribing,
+    Stopped,
+    Ready,
+    Failed,
+}
+
+impl TranscriptionState {
+    pub fn as_data_state(self) -> &'static str {
+        match self {
+            TranscriptionState::Off => "off",
+            TranscriptionState::Pending => "pending",
+            TranscriptionState::Transcribing => "transcribing",
+            TranscriptionState::Stopped => "stopped",
+            TranscriptionState::Ready => "ready",
+            TranscriptionState::Failed => "failed",
+        }
+    }
+
+    pub fn is_active_capture(self) -> bool {
+        matches!(
+            self,
+            TranscriptionState::Pending | TranscriptionState::Transcribing
+        )
+    }
 }
 
 /// Roster entry for the participant grid.
