@@ -597,6 +597,9 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("content.attachment.load_audio", "加载音频：{name}");
     dict.set("content.attachment.load_video", "加载视频：{name}");
     dict.set("content.attachment.load_image", "加载图片：{name}");
+    dict.set("content.attachment.waiting_material", "等待恢复密钥同步…");
+    dict.set("content.attachment.outside_grant", "未在历史授权范围内");
+    dict.set("content.attachment.access_revoked", "访问权限已撤销");
     dict.set("common.retry", "重试");
     dict.set("common.close", "关闭");
     dict.set("common.cancel", "取消");
@@ -2491,6 +2494,9 @@ pub fn chinese_translations() -> TranslationDict {
     );
     dict.set("applets.feedback.invalid_preview", "预览无效：{error}");
     dict.set("applets.feedback.preview_failed", "预览失败：{error}");
+    dict.set("applets.feedback.preview_forbidden", "无权执行预览。");
+    dict.set("applets.feedback.preview_rate_limited", "预览已限流，请 {seconds} 秒后重试。");
+    dict.set("applets.feedback.preview_conflict", "空间状态已变更，请重新预览。");
     dict.set("applets.feedback.preview_required", "安装前请先预览计划");
     dict.set("applets.feedback.installing", "正在安装小程序…");
     dict.set(

@@ -329,6 +329,73 @@ fn applet_value_label(key: &'static str, value: &str) -> String {
     crate::i18n::tr_args(key, &[("value", value.to_owned())])
 }
 
+/// Canonical `0307` / `0958` preview error precedence for Applet/Bot preview.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PreviewErrorPriority {
+    AuthOrPermission,
+    RateLimited { retry_after_secs: u64 },
+    Conflict,
+    Validation,
+    Other,
+}
+
+fn parse_retry_after_secs(text: &str) -> u64 {
+    let lower = text.to_ascii_lowercase();
+    for marker in [
+        "retry_after=",
+        "retry-after:",
+        "retry_after:",
+        "retry after ",
+    ] {
+        if let Some(pos) = lower.find(marker) {
+            let digits: String = lower[pos + marker.len()..]
+                .trim_start()
+                .chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect();
+            if let Ok(secs) = digits.parse::<u64>()
+                && secs > 0
+            {
+                return secs;
+            }
+        }
+    }
+    5
+}
+
+fn classify_preview_error_priority(error_text: &str) -> PreviewErrorPriority {
+    let lower = error_text.to_ascii_lowercase();
+    if lower.contains("unauthorized")
+        || lower.contains("forbidden")
+        || lower.contains("permission_denied")
+        || lower.contains("revoked")
+        || lower.contains("401")
+        || lower.contains("403")
+    {
+        PreviewErrorPriority::AuthOrPermission
+    } else if lower.contains("rate_limited")
+        || lower.contains("too_many_requests")
+        || lower.contains("429")
+    {
+        PreviewErrorPriority::RateLimited {
+            retry_after_secs: parse_retry_after_secs(error_text),
+        }
+    } else if lower.contains("cas_conflict")
+        || lower.contains("conflict")
+        || lower.contains("precondition")
+        || lower.contains("409")
+    {
+        PreviewErrorPriority::Conflict
+    } else if lower.contains("schema_violation")
+        || lower.contains("invalid")
+        || lower.contains("400")
+    {
+        PreviewErrorPriority::Validation
+    } else {
+        PreviewErrorPriority::Other
+    }
+}
+
 /// Transient presentation state; retained errors are rendered with the current locale.
 /// This type is neither an installation authority nor a protocol/persistence model.
 #[derive(Clone, Debug)]
@@ -394,10 +461,22 @@ impl AppletInstallFeedback {
                 "applets.feedback.invalid_preview",
                 &[("error", error.clone())],
             ),
-            PreviewFailed(error) => tr_args(
-                "applets.feedback.preview_failed",
-                &[("error", error.display())],
-            ),
+            PreviewFailed(error) => {
+                let raw = error.display();
+                match classify_preview_error_priority(&raw) {
+                    PreviewErrorPriority::AuthOrPermission => {
+                        tr("applets.feedback.preview_forbidden")
+                    }
+                    PreviewErrorPriority::RateLimited { retry_after_secs } => tr_args(
+                        "applets.feedback.preview_rate_limited",
+                        &[("seconds", retry_after_secs.to_string())],
+                    ),
+                    PreviewErrorPriority::Conflict => tr("applets.feedback.preview_conflict"),
+                    PreviewErrorPriority::Validation | PreviewErrorPriority::Other => {
+                        tr_args("applets.feedback.preview_failed", &[("error", raw)])
+                    }
+                }
+            }
             PreviewRequired => tr("applets.feedback.preview_required"),
             Installing => tr("applets.feedback.installing"),
             Installed(applet_id) => tr_args(
@@ -2156,6 +2235,29 @@ mod tests {
         assert_eq!(
             classify_manifest_input("{not_json"),
             ManifestInputKind::Invalid
+        );
+    }
+
+    #[test]
+    fn preview_error_priority_follows_0307_0958_precedence_and_backoff() {
+        use super::{PreviewErrorPriority, classify_preview_error_priority};
+        assert_eq!(
+            classify_preview_error_priority("403 forbidden: permission_denied; retry_after=10"),
+            PreviewErrorPriority::AuthOrPermission
+        );
+        assert_eq!(
+            classify_preview_error_priority("429 rate_limited retry_after=12"),
+            PreviewErrorPriority::RateLimited {
+                retry_after_secs: 12
+            }
+        );
+        assert_eq!(
+            classify_preview_error_priority("409 cas_conflict: stale revision"),
+            PreviewErrorPriority::Conflict
+        );
+        assert_eq!(
+            classify_preview_error_priority("400 schema_violation"),
+            PreviewErrorPriority::Validation
         );
     }
 }

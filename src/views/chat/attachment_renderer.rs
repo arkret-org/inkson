@@ -453,6 +453,45 @@ pub(super) fn attachment_on_demand(
     })
 }
 
+/// Distinct G-08 attachment unavailability categories so users see whether
+/// recovery keys are still syncing, the attachment lies outside `history_grant`,
+/// or access was revoked — instead of a generic decryption error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AttachmentFailureKind {
+    WaitingMaterial,
+    OutsideHistoryGrant,
+    AccessRevoked,
+    Failed,
+}
+
+pub(super) fn classify_attachment_failure(error: &str) -> AttachmentFailureKind {
+    let lower = error.to_ascii_lowercase();
+    if lower.contains("revoked")
+        || lower.contains("forbidden")
+        || lower.contains("unauthorized")
+        || lower.contains("access_denied")
+        || lower.contains("not a member")
+    {
+        AttachmentFailureKind::AccessRevoked
+    } else if lower.contains("history_grant")
+        || lower.contains("outside")
+        || lower.contains("undisclosed")
+        || lower.contains("not covered")
+        || lower.contains("missing historical")
+    {
+        AttachmentFailureKind::OutsideHistoryGrant
+    } else if lower.contains("decryption_pending")
+        || lower.contains("recovery")
+        || lower.contains("pending")
+        || lower.contains("epoch")
+        || lower.contains("waiting")
+    {
+        AttachmentFailureKind::WaitingMaterial
+    } else {
+        AttachmentFailureKind::Failed
+    }
+}
+
 fn verified_attachment(
     scope: &Scope,
     context: Rc<crate::presentation::InksonContext>,
@@ -529,23 +568,40 @@ fn verified_attachment(
             Ok(artifact) => artifact,
             Err(error) => {
                 let retry = retry.clone();
-                return super::native::block(
-                    "attachment-failure",
-                    vec![
-                        Box::new(
-                            view()
-                                .class("attachment-error")
-                                .role(glory::render::Role::Alert)
-                                .fill(text().content(error)),
-                        ),
-                        super::native::button(
-                            context.translated(scope, "common.retry"),
-                            "secondary attachment-retry",
-                            true,
-                            move || retry.reload(),
-                        ),
-                    ],
-                );
+                let kind = classify_attachment_failure(&error);
+                let (class, message, can_retry) = match kind {
+                    AttachmentFailureKind::WaitingMaterial => (
+                        "badge attachment-waiting-material",
+                        crate::i18n::tr("content.attachment.waiting_material"),
+                        true,
+                    ),
+                    AttachmentFailureKind::OutsideHistoryGrant => (
+                        "muted attachment-outside-grant",
+                        crate::i18n::tr("content.attachment.outside_grant"),
+                        false,
+                    ),
+                    AttachmentFailureKind::AccessRevoked => (
+                        "attachment-error attachment-revoked",
+                        crate::i18n::tr("content.attachment.access_revoked"),
+                        false,
+                    ),
+                    AttachmentFailureKind::Failed => ("attachment-error", error, true),
+                };
+                let mut children: Vec<View> = vec![Box::new(
+                    view()
+                        .class(class)
+                        .role(glory::render::Role::Alert)
+                        .fill(text().content(message)),
+                )];
+                if can_retry {
+                    children.push(super::native::button(
+                        context.translated(scope, "common.retry"),
+                        "secondary attachment-retry",
+                        true,
+                        move || retry.reload(),
+                    ));
+                }
+                return super::native::block("attachment-failure", children);
             }
         };
         let _ = scope.retain(artifact.clone());
@@ -1159,6 +1215,26 @@ mod reader_tests {
         assert_eq!(
             settle(&app, &executor, selection, loaded, &replacement.url, 0).await,
             "replacement artifact"
+        );
+    }
+
+    #[test]
+    fn attachment_failure_classifier_separates_pending_grant_and_revoked() {
+        assert_eq!(
+            classify_attachment_failure("decryption_pending: waiting for recovery epoch"),
+            AttachmentFailureKind::WaitingMaterial
+        );
+        assert_eq!(
+            classify_attachment_failure("attachment key undisclosed by ak.mls.history_grant"),
+            AttachmentFailureKind::OutsideHistoryGrant
+        );
+        assert_eq!(
+            classify_attachment_failure("403 forbidden: membership revoked"),
+            AttachmentFailureKind::AccessRevoked
+        );
+        assert_eq!(
+            classify_attachment_failure("blob digest mismatch"),
+            AttachmentFailureKind::Failed
         );
     }
 }

@@ -962,6 +962,9 @@ pub fn english_translations() -> TranslationDict {
     dict.set("content.attachment.load_audio", "Load audio: {name}");
     dict.set("content.attachment.load_video", "Load video: {name}");
     dict.set("content.attachment.load_image", "Load image: {name}");
+    dict.set("content.attachment.waiting_material", "Waiting for recovery keys…");
+    dict.set("content.attachment.outside_grant", "Not included in shared history");
+    dict.set("content.attachment.access_revoked", "Access revoked");
     dict.set("common.retry", "Retry");
     dict.set("common.close", "Close");
     dict.set("common.cancel", "Cancel");
@@ -2802,6 +2805,9 @@ pub fn english_translations() -> TranslationDict {
         "preview invalid: {error}",
     );
     dict.set("applets.feedback.preview_failed", "preview failed: {error}");
+    dict.set("applets.feedback.preview_forbidden", "Permission denied for preview.");
+    dict.set("applets.feedback.preview_rate_limited", "Preview rate-limited. Retry in {seconds}s.");
+    dict.set("applets.feedback.preview_conflict", "Realm state changed; refresh preview.");
     dict.set(
         "applets.feedback.preview_required",
         "preview the plan before installing",

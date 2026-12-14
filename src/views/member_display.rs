@@ -577,6 +577,12 @@ pub(crate) fn public_display_conflicts_with_other_contact(
     })
 }
 
+/// Keyless bridged Realm Ghost principals (`ActorId::Realm`) never own
+/// independent device keys and must never be displayed as key-holding devices.
+pub(crate) fn is_keyless_realm_ghost(row: &RealmMemberRow) -> bool {
+    matches!(row.actor_id, arkret_sdk::ActorId::Realm { .. })
+}
+
 pub(crate) fn owned_agent_slug<'a>(
     row: &RealmMemberRow,
     owned_agent_slugs: &'a BTreeMap<String, String>,
@@ -745,5 +751,25 @@ mod petname_tests {
         assert!(public_display_conflicts_with_other_contact(
             &index, None, "Ａlice"
         ));
+    }
+
+    #[test]
+    fn realm_ghost_is_classified_as_keyless_and_not_owned_agent_account() {
+        let realm_actor = arkret_sdk::RealmActorId::new(
+            arkret_sdk::RealmId::new("ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19")
+                .unwrap(),
+            arkret_sdk::DidCoreId::new("ak:did_core:web:ghost.example").unwrap(),
+        );
+        let row = RealmMemberRow {
+            actor_id: arkret_sdk::ActorId::realm(realm_actor),
+            membership: None,
+            identity_event_ids: Vec::new(),
+            member_display_state_digest: None,
+            subject_account_id: None,
+            handle_claims: Vec::new(),
+            handle_claims_limited: false,
+        };
+        assert!(is_keyless_realm_ghost(&row));
+        assert_eq!(owned_agent_slug(&row, &BTreeMap::new()), None);
     }
 }
