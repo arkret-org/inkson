@@ -501,6 +501,8 @@ pub(crate) fn chat_message_authoring_intent(
         arkret_sdk::MessageAuthoringContent::Mls { .. } => Vec::new(),
     };
     let intent = arkret_sdk::MessageAuthoringIntent {
+        participant_authority_digest: None,
+        audience_revision: None,
         sidecar_exchange_ref: None,
         sidecar_exchange_binding: None,
         strand_id: strand_id_value(strand_id)?,
@@ -610,6 +612,80 @@ pub(crate) async fn send_ordinary_chat_message(
         local_operation_id,
         Vec::new(),
         crate::clock::now_utc_millis(),
+    )
+    .await
+}
+
+pub(crate) fn sidecar_plaintext_message_intent(
+    main: &arkret_sdk::StrandId,
+    content: arkret_sdk::ContentBlock,
+    binding: arkret_sdk::SidecarEventExchangeBinding,
+    audience: &arkret_models_collaboration::sidecar::SidecarAudienceState,
+) -> anyhow::Result<arkret_sdk::MessageAuthoringIntent> {
+    anyhow::ensure!(
+        !audience.confirmation_pending
+            && audience.encryption_mode == arkret_sdk::SidecarEncryptionMode::PlaintextAllowed,
+        "Private plaintext requires a confirmed audience"
+    );
+    let mut intent = chat_message_authoring_intent(
+        main.as_str(),
+        arkret_sdk::MessageAuthoringContent::Plaintext {
+            content,
+            metadata: None,
+        },
+        None,
+    )?;
+    intent.sidecar_exchange_binding = Some(binding);
+    intent.participant_authority_digest = Some(audience.participant_authority_digest.clone());
+    intent.audience_revision = Some(audience.audience_revision);
+    Ok(intent)
+}
+
+pub(crate) async fn send_sidecar_plaintext_message(
+    api: &TransportClient,
+    state_store: crate::runtime::input::StateStoreHandle,
+    view: &arkret_sdk::SidecarView,
+    content: arkret_sdk::ContentBlock,
+    binding: arkret_sdk::SidecarEventExchangeBinding,
+    local_operation_id: String,
+) -> std::result::Result<EventSubmissionProgress, garth::MessageAuthoringFailure> {
+    let refused = |error: anyhow::Error| garth::MessageAuthoringFailure::Refused {
+        code: "failed_precondition".to_owned(),
+        detail: format!("{error:#}"),
+    };
+    if !crate::sidecar::is_plaintext(view)
+        || !state_store.read(|store| crate::sidecar::host_ready(store, view))
+    {
+        return Err(refused(anyhow::anyhow!(
+            "Private audience changed before signing"
+        )));
+    }
+    let intent = sidecar_plaintext_message_intent(
+        &view.main_strand_id,
+        content,
+        binding,
+        &view.audience_state,
+    )
+    .map_err(refused)?;
+    let submitter = api
+        .event_submitter()
+        .map_err(refused)?
+        .with_state_store(state_store);
+    let scope = arkret_sdk::ScopeRef::Realm {
+        realm_id: view.sidecar.id.clone(),
+    };
+    let session = submitter.message_authoring_session(
+        view.sidecar.id.as_str(),
+        scope,
+        intent,
+        crate::clock::now_utc_millis(),
+    )?;
+    crate::event_submit::drive_message_send(
+        &submitter,
+        crate::event_submit::MessageSendAttempt {
+            session,
+            local_operation_id,
+        },
     )
     .await
 }

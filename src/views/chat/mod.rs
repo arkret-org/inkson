@@ -911,6 +911,27 @@ async fn submit_source_routed_sidecar_message(
     if attached_source_strand_id != routed_source_strand_id {
         anyhow::bail!("native Sidecar send source differs from its attached context");
     }
+    // The private message belongs to the second founding Event's Strand.
+    // Its source Strand only names the attachment and exchange context.
+    let private_strand = view.main_strand_id.as_str();
+    state_store.read(|store| -> anyhow::Result<()> {
+        let source = arkret_sdk::StrandId::new(attached_source_strand_id.to_owned())?;
+        let attached = store.verified_sidecar_for_source(authority, source_realm_id, &source)?;
+        let (_, history) = store.verified_sidecar_inputs(view.sidecar.id.as_str())?;
+        anyhow::ensure!(
+            attached
+                .as_ref()
+                .is_some_and(|sidecar| sidecar.id == view.sidecar.id)
+                && history
+                    .get(view.sidecar.id.as_str())
+                    .and_then(|rows| rows.get(1))
+                    .is_some_and(|row| row.event.kind == arkret_sdk::EventKind::StrandCreate
+                        && arkret_sdk::StrandId::from_event_id(&row.event.event_id)
+                            == view.main_strand_id),
+            "Private conversation does not match the attached source and main Strand"
+        );
+        Ok(())
+    })?;
     let plaintext = crate::sidecar::is_plaintext(view);
     anyhow::ensure!(
         view.sidecar.source_realm_id.as_str() == source_realm_id
@@ -951,7 +972,7 @@ async fn submit_source_routed_sidecar_message(
         authority,
         device_id,
         &effective_scope,
-        attached_source_strand_id,
+        private_strand,
         &crate::sidecar::sidecar_submission_intent_digest(
             attached_source_strand_id,
             body,
@@ -1088,7 +1109,7 @@ async fn submit_source_routed_sidecar_message(
                     authority,
                     controller_principal_id,
                     device_id,
-                    attached_source_strand_id,
+                    private_strand,
                     &message_id,
                     None,
                     &content_bytes,
@@ -1149,17 +1170,12 @@ async fn submit_source_routed_sidecar_message(
             )
             .await
         } else {
-            match crate::views::chat::model::send_ordinary_chat_message(
+            match crate::views::chat::model::send_sidecar_plaintext_message(
                 &api,
                 state_store.handle(),
-                view.sidecar.id.as_str(),
-                effective_scope.clone(),
-                attached_source_strand_id,
-                arkret_sdk::MessageAuthoringContent::Plaintext {
-                    content,
-                    metadata: Some(message_metadata),
-                },
-                None,
+                view,
+                content,
+                binding,
                 local_operation_id.clone(),
             )
             .await
@@ -1221,7 +1237,7 @@ async fn submit_source_routed_sidecar_message(
                     "event_id": event_id.clone(),
                     "kind": event_kind_str::MESSAGE_CREATE,
                     "actor_id": controller_principal_id,
-                    "strand_id": attached_source_strand_id,
+                    "strand_id": private_strand,
                     "message_id": protocol_message_id,
                     "encrypted_content": !plaintext,
                     "status": status,
@@ -1229,7 +1245,7 @@ async fn submit_source_routed_sidecar_message(
             );
             store.save_private_plaintext(
                 view.sidecar.id.as_str(),
-                attached_source_strand_id,
+                private_strand,
                 &format!("message:{protocol_message_id}"),
                 &content_for_sidecar,
             );

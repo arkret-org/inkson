@@ -794,6 +794,8 @@ pub(crate) struct LocallyAuthenticatedIdentityLink {
 /// invalidation only to reject rollback. Never a replay or authoring capability.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ObservedSidecarCurrentWatermark {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) audience: Option<arkret_models_collaboration::sidecar::SidecarAudienceState>,
     pub(crate) governance_generation: u64,
     pub(crate) stream_heads: Vec<arkret_sdk::CommitStreamHead>,
 }

@@ -317,8 +317,17 @@ async fn admit_next(
         EndpointId::Device { device_id } => (Some(device_id.as_str()), None),
         EndpointId::AgentRuntime { .. } => {
             let runtime = if let arkret_sdk::ScopeRef::Realm { realm_id } = scope.authority_scope()
-                && state.read(|store| store.confirmed_call_audience(realm_id.as_str()).is_some())
+                && state.read(|store| store.is_known_sidecar(realm_id.as_str()))
             {
+                ensure!(
+                    state.read(|store| store
+                        .confirmed_call_audience(realm_id.as_str())
+                        .is_some_and(|audience| audience
+                            .agents()
+                            .iter()
+                            .any(|a| &a.agent_account_id == peer))),
+                    "Private Call recipient is no longer admitted"
+                );
                 super::admission_reconcile::current_owned_agent_endpoint(
                     &http, &leg.actor, authority,
                 )

@@ -273,6 +273,7 @@ pub(super) fn sidecar_reconciliation(
                         open.native_mls_ready &= ready;
                         open.plaintext_ready=crate::sidecar::is_plaintext(&view)&&ready;
                         open.effective_endpoints=view.effective_endpoints.clone();
+                        open.reviewed_audience_revision=ready.then_some(view.audience_state.audience_revision);
                         open.reviewed_audience=ready.then(||view.participant_authority.clone());
                         open.access_readiness = view.access_readiness;
 
@@ -444,6 +445,7 @@ pub(super) fn sidecar_restore(
                             mls_context: view.mls_context.clone(),
                             native_mls_ready: false,
                             plaintext_ready:false,
+                            reviewed_audience_revision:None,
                             reviewed_audience:None,
                             effective_endpoints:vec![],
                             migrated_draft: String::new(),
@@ -454,6 +456,7 @@ pub(super) fn sidecar_restore(
                     let ready=crate::sidecar::host_ready(store,&view);
                     session.plaintext_ready=crate::sidecar::is_plaintext(&view)&&ready;
                     session.effective_endpoints=view.effective_endpoints.clone();
+                    session.reviewed_audience_revision=ready.then_some(view.audience_state.audience_revision);
                     session.reviewed_audience=ready.then(||view.participant_authority.clone());
                     session.mls_context = view.mls_context;
                     session.native_mls_ready = native_ready && ready;

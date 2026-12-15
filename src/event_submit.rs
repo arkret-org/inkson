@@ -4187,6 +4187,7 @@ impl EventSubmitter {
                 anyhow::anyhow!("outbound application send requires an account current index")
             })?;
 
+            crate::mls::send_gate::check_sidecar_event(&input, &event.scope_ref, event, &body)?;
             crate::mls::send_gate::check_application_body(&input, &event.scope_ref, body).await?;
         }
         Ok(())
@@ -4215,6 +4216,7 @@ impl EventSubmitter {
                     "MLS send gate is not ready: no account store to read the scope's current"
                 )
             })?;
+        crate::mls::send_gate::check_sidecar_event(&input, intent.scope_ref(), intent, &body)?;
         crate::mls::send_gate::check_application_body(&input, intent.scope_ref(), body)
             .await
             .map_err(anyhow::Error::from)
@@ -4687,6 +4689,8 @@ impl EventSubmitter {
                             .map(|agent| arkret_sdk::ActorId::account(agent.agent_account_id))
                             .collect(),
                     ))
+                } else if store.is_known_sidecar(realm_id.as_str()) {
+                    Ok(None)
                 } else {
                     store.complete_joined_member_hint_for_realm(realm_id.as_str())
                 }
@@ -4758,8 +4762,7 @@ impl EventSubmitter {
         let holder_admission_generation = if let arkret_sdk::ScopeRef::Realm {
             realm_id: sidecar_id,
         } = &scope_ref
-            && state_store
-                .read(|store| store.confirmed_call_audience(sidecar_id.as_str()).is_some())
+            && state_store.read(|store| store.is_known_sidecar(sidecar_id.as_str()))
         {
             let view = self.http.sidecar_get(sidecar_id).await?;
             view.validate()?;
@@ -4767,6 +4770,12 @@ impl EventSubmitter {
             anyhow::ensure!(
                 &view.sidecar.id == sidecar_id
                     && &target.controller_account_id == authority
+                    && state_store.read(|store| store
+                        .live_sidecar_audience(sidecar_id.as_str())
+                        .is_some_and(|audience| crate::sidecar::same_audience(
+                            audience,
+                            &view.audience_state
+                        )))
                     && state_store
                         .read(|store| store.confirmed_call_audience(sidecar_id.as_str()))
                         .as_ref()

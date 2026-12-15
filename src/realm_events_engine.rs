@@ -661,6 +661,7 @@ pub struct VerifiedAccountFrame {
     )>,
     current_snapshots: BTreeMap<String, VerifiedCurrentSnapshot>,
     pub(crate) private_snapshots: BTreeMap<arkret_sdk::RealmId, VerifiedCurrentSnapshot>,
+    pub(crate) private_audience: Option<crate::sidecar::VerifiedAudience>,
     pub(crate) pin_disclosures: BTreeMap<String, PinDisclosureTransition>,
     genesis_roles: BTreeMap<
         String,

@@ -723,6 +723,7 @@ impl InksonSignalSink {
         };
         permitted && self.state_store.read(|store| {
             if store.current_reset_required() || crate::account_data::is_blocked(&store.client_blocklist(),&signal.actor_id().to_string()) {return false}
+            if store.live_sidecar_audience(id.as_str()).is_none() {return false}
             let Ok((snapshot,history)) = store.verified_sidecar_inputs(id.as_str()) else {return false};
             if !snapshot.visible_stream_heads.contains(&material.current_scope_head) ||
                !snapshot.current_state_entries.iter().any(|row| matches!(row,arkret_sdk::CurrentState::Value {

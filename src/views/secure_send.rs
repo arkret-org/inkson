@@ -838,6 +838,9 @@ pub(crate) async fn build_sidecar_exchange_control_send(
                 .map(|id| arkret_sdk::SemanticRef::new(id.to_string(), "after"))
                 .collect(),
         );
+    let audience = state_store
+        .read(|s| s.live_sidecar_audience(sidecar_id.as_str()).cloned())
+        .ok_or_else(|| "Private audience is not current".to_owned())?;
     let input = crate::mls::send_gate::MlsSendGateInput::capture(state_store, &effective_scope);
     if matches!(
         crate::mls::send_gate::resolve_mls_send_gate(&input, &effective_scope)
@@ -855,7 +858,8 @@ pub(crate) async fn build_sidecar_exchange_control_send(
         if view.sidecar.id != sidecar_id
             || &view.sidecar.controller_account_id != authority
             || !crate::sidecar::is_plaintext(&view)
-            || view.audience_state.confirmation_pending
+            || !crate::sidecar::same_audience(&audience, &view.audience_state)
+            || !state_store.read(|store| crate::sidecar::host_ready(store, &view))
         {
             return Err("Sidecar audience is no longer current".into());
         }

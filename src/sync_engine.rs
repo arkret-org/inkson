@@ -365,6 +365,7 @@ impl AccountTransportProvider {
 /// deliveries and Station-CAS Account Data that inkson's product projections
 /// read directly.
 struct InksonAccountProjector {
+    private_subscription: std::sync::Arc<()>,
     blocklist_catchup: crate::state::BlocklistCatchup,
     ctx: SyncEngineContext,
     generation: crate::runtime::input::ValueReader<u64>,
@@ -591,6 +592,7 @@ impl NativeAccountHost {
             )),
             pending_device_pull: Default::default(),
             removal_schedule: std::sync::Mutex::new(RemovalSchedule::default()),
+            private_subscription: Default::default(),
             recovery_history: tokio::sync::Mutex::new(None),
             transport: crate::transport::websocket_rail::StreamRail::select(
                 &crate::transport::websocket_rail::WebSocketRail::default(),
@@ -797,6 +799,10 @@ impl NativeAccountHost {
             control: SubscriptionControl,
         }
         impl AccountBatchProjector for OneWindow<'_> {
+            async fn invalidate_sidecar_access(&self) -> garth::Result<()> {
+                self.projector.invalidate_sidecar_access().await
+            }
+
             async fn reset_baseline(&self) -> garth::Result<()> {
                 self.projector.reset_baseline().await
             }
@@ -1139,6 +1145,7 @@ impl InksonAccountProjector {
     /// catch-up. The subscription driver clears its own cursor for the same
     /// frame, so the two never disagree.
     async fn reset_account_context(&self) -> garth::Result<()> {
+        self.invalidate_sidecar_access().await?;
         self.ctx
             .state_store
             .read(LocalStateStore::invalidate_blocklist_freshness);
@@ -1242,7 +1249,7 @@ impl InksonAccountProjector {
         cursor: &str,
         verified: &crate::realm_events_engine::VerifiedAccountFrame,
         next_checkpoint: Option<&(garth::CursorScope, garth::AccountCursorCheckpoint)>,
-        _previous_generation: u64,
+        publish_private: bool,
     ) -> garth::Result<()> {
         if frame.kind == AccountSubscribeFrameKind::ResyncRequired {
             return self.reset_account_context().await;
@@ -1333,6 +1340,9 @@ impl InksonAccountProjector {
                     // replace this watermark during recovery.
                     store.install_verified_sidecar_current(snapshot)?;
                 }
+                if let Some(proof) = &verified.private_audience {
+                    store.stage_sidecar_audience(proof)?;
+                }
                 let staged = store
                     .prepare_account_demand_frame(
                         current_stage
@@ -1392,7 +1402,35 @@ impl InksonAccountProjector {
             // cache failure must not turn it into an uncommitted frame.
             tracing::warn!(%error, "current product view remains pending");
         }
-        if changed || frame.realm_list.is_some() || frame.realm_list_changes.is_some() {
+        if publish_private
+            && let Some(proof) = &verified.private_audience
+            && let Some(entry) = frame.sidecar_windows.iter().flatten().next()
+            && self.fence()
+        {
+            self.ctx.state_store.write(|store| {
+                // An empty or preview window can refresh only an independently
+                // installed complete cut at the identical private head.
+                let window = &entry.window;
+                let id = proof.state().realm_id.as_str();
+                if let Ok((snapshot, _)) = store.verified_sidecar_inputs(id)
+                    && matches!(snapshot.visible_stream_heads.as_slice(), [head]
+                        if head.stream_ref == window.stream_ref
+                        && head.commit_id == window.head_commit_ref
+                        && head.stream_position.checked_add(1) == Some(window.next_position))
+                {
+                    store.publish_sidecar_audience(
+                        proof,
+                        &local_account,
+                        &self.private_subscription,
+                    );
+                }
+            });
+        }
+        if publish_private
+            || changed
+            || frame.realm_list.is_some()
+            || frame.realm_list_changes.is_some()
+        {
             self.ctx
                 .realm_live_epoch
                 .update(|epoch| *epoch = epoch.wrapping_add(1));
@@ -1714,6 +1752,19 @@ impl InksonAccountProjector {
 }
 
 impl AccountBatchProjector for InksonAccountProjector {
+    async fn invalidate_sidecar_access(&self) -> garth::Result<()> {
+        if let Some(id) = self
+            .selected_private_stream()
+            .and_then(|stream| stream.realm_id())
+            && self.active()
+        {
+            self.ctx
+                .state_store
+                .write(|store| store.suspend_sidecar_audience(Some(id.as_str())));
+        }
+        Ok(())
+    }
+
     fn is_active(&self) -> bool {
         self.active()
             && !self.ctx.token.get().trim().is_empty()
@@ -1800,6 +1851,16 @@ impl AccountBatchProjector for InksonAccountProjector {
 }
 
 impl InksonAccountProjector {
+    // selected_account_filter includes at most one private stream alongside
+    // its source Realm. The public id is never a valid audience subject.
+    fn selected_private_stream(&self) -> Option<&arkret_sdk::StreamRef> {
+        let filter = self.request_filter.as_ref()?;
+        let sources = filter.realm_ids.as_deref()?;
+        filter.stream_refs.as_deref()?.iter().find(|stream| {
+            matches!(stream, arkret_sdk::StreamRef::Realm { realm_id } if !sources.contains(realm_id))
+        })
+    }
+
     fn project_verified_batch<'a>(
         &'a self,
         batch: &'a AccountSubscribeBatch,
@@ -1824,31 +1885,62 @@ impl InksonAccountProjector {
                 .map(|(_, history)| history)
                 .unwrap_or_default();
             let mut verified = Vec::with_capacity(batch.frames.len());
-            let selected = self
-                .request_filter
-                .as_ref()
-                .and_then(|filter| filter.stream_refs.as_deref())
-                .unwrap_or_default();
+            let private = self.selected_private_stream();
+            let last_private = batch.frames.iter().rposition(|frame| {
+                frame.sidecar_windows.iter().flatten().next().is_some()
+                    || frame.sidecar_admissions.iter().flatten().next().is_some()
+                    || frame.kind == AccountSubscribeFrameKind::ResyncRequired
+            });
+            if last_private.is_some() {
+                self.invalidate_sidecar_access().await?;
+            }
+            let mut previous = private.and_then(|stream| stream.realm_id()).and_then(|id| {
+                self.ctx
+                    .state_store
+                    .read(|store| store.observed_sidecar_audience(id.as_str()))
+            });
             for frame in &batch.frames {
-                let mut seen = std::collections::BTreeSet::new();
-                for entry in frame.sidecar_windows.iter().flatten() {
+                let mut incoming = None;
+                for (index, entry) in frame.sidecar_windows.iter().flatten().enumerate() {
                     let stream = &entry.window.stream_ref;
-                    if !selected.contains(stream) || !seen.insert(stream) {
+                    if Some(stream) != private || index != 0 {
                         return Err(garth::Error::Protocol(
                             "unexpected private stream in account window".to_owned(),
                         ));
                     }
-                }
-                verified.push(
-                    crate::runtime::boxed_future_from(|| {
-                        crate::realm_events_engine::verify_account_frame_recovering(
+                    // History-only access may survive loss of project authority.
+                    // Keep the high-water mark but publish no sending capability.
+                    let Some(state) = entry.audience_state.as_ref() else {
+                        continue;
+                    };
+                    incoming = Some(
+                        crate::sidecar::VerifiedAudience::window(
                             http,
-                            frame,
-                            &mut recovery,
+                            &self.ctx.account.authority,
+                            stream,
+                            state,
+                            previous.as_ref(),
                         )
-                    })
-                    .await?,
-                );
+                        .await
+                        .map_err(|error| match error {
+                            // Do not advance the cursor or keep collaborating on
+                            // unverified data. Rejoin from the durable cursor.
+                            garth::Error::Protocol(_) => garth::Error::AuthorityCutBehind,
+                            other => other,
+                        })?,
+                    );
+                    previous = Some(state.clone());
+                }
+                let mut proof = crate::runtime::boxed_future_from(|| {
+                    crate::realm_events_engine::verify_account_frame_recovering(
+                        http,
+                        frame,
+                        &mut recovery,
+                    )
+                })
+                .await?;
+                proof.private_audience = incoming;
+                verified.push(proof);
             }
             if self
                 .ctx
@@ -1957,8 +2049,14 @@ impl InksonAccountProjector {
                 let final_checkpoint = (index + 1 == batch.frames.len())
                     .then_some(next_checkpoint.as_ref())
                     .flatten();
-                self.project_frame(frame, &batch.cursor, proof, final_checkpoint, generation)
-                    .await?;
+                self.project_frame(
+                    frame,
+                    &batch.cursor,
+                    proof,
+                    final_checkpoint,
+                    last_private == Some(index),
+                )
+                .await?;
                 generation = generation
                     .checked_add(1)
                     .ok_or_else(|| garth::Error::Protocol("current generation exhausted".into()))?;
@@ -2054,6 +2152,7 @@ pub async fn run_sync_engine(
             station_cas_projection: station_cas_projection.clone(),
             pending_device_pull: pending_device_pull.clone(),
             removal_schedule: std::sync::Mutex::new(RemovalSchedule::default()),
+            private_subscription: Default::default(),
             recovery_history: tokio::sync::Mutex::new(None),
             transport,
         };
@@ -4164,6 +4263,7 @@ mod tests {
             ),
             pending_device_pull: Default::default(),
             removal_schedule: std::sync::Mutex::new(Default::default()),
+            private_subscription: Default::default(),
             recovery_history: tokio::sync::Mutex::new(None),
             transport: crate::transport::websocket_rail::StreamRail::select(
                 &crate::transport::websocket_rail::WebSocketRail::default(),
@@ -4171,6 +4271,38 @@ mod tests {
             ),
         };
         (projector, provider)
+    }
+
+    #[test]
+    fn sidecar_subscription_excludes_its_public_project_and_control_stream() {
+        let (mut projector, _) = retired_account_attempt();
+        let realm = |byte| {
+            arkret_sdk::RealmId::from_event_id(&arkret_sdk::EventId::from_digest(
+                arkret_sdk::DigestSuite::Sha256,
+                [byte; 32],
+            ))
+        };
+        let source = realm(1);
+        let private = arkret_sdk::StreamRef::Realm { realm_id: realm(2) };
+        projector.request_filter = Some(AccountFilter {
+            realm_ids: Some(vec![source.clone()]),
+            stream_refs: Some(vec![
+                arkret_sdk::StreamRef::Realm { realm_id: source },
+                arkret_sdk::StreamRef::RealmControl { realm_id: realm(2) },
+                private.clone(),
+            ]),
+            ..Default::default()
+        });
+        assert_eq!(projector.selected_private_stream(), Some(&private));
+        projector
+            .request_filter
+            .as_mut()
+            .unwrap()
+            .stream_refs
+            .as_mut()
+            .unwrap()
+            .pop();
+        assert!(projector.selected_private_stream().is_none());
     }
 
     #[test]
@@ -5210,10 +5342,18 @@ mod tests {
 
     #[test]
     fn membership_events_ingest_into_raw_operations() {
-        let realm_id = "ak:realm:AZQnaSleDidYaYIvfwYy3au5gnd_DSinxyUHEl7ewtxk";
+        let realm_seed = sdk_realm_id();
+        let realm_id = crate::test_support::committed_event::verified_realm_fixture_as(
+            realm_seed.clone(),
+            Vec::new(),
+            "alice.example",
+            "ak:device:0196419b-0000-7000-8000-000000000001",
+        )
+        .0
+        .realm_id;
         let mut store = temp_store("membership-events");
         let events = crate::test_support::committed_event::verified_realm_items(
-            sdk_realm_id(),
+            realm_seed,
             vec![
                 (
                     arkret_sdk::EventKind::MemberState.as_str().to_owned(),
@@ -5245,7 +5385,7 @@ mod tests {
             .into_iter()
             .map(|event| garth::ClientEvent::Event(Box::new(event)))
             .collect::<Vec<_>>();
-        let changed = ingest_membership_events(&mut store, realm_id, &events);
+        let changed = ingest_membership_events(&mut store, realm_id.as_str(), &events);
 
         assert_eq!(changed, 2);
         let state = store.load();

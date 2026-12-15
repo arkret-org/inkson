@@ -873,6 +873,7 @@ pub(super) fn route_to_owned_sidecar(
                     native_mls_ready,
                     plaintext_ready: crate::sidecar::is_plaintext(&sidecar_view)
                         && state_store.read(|s| crate::sidecar::host_ready(s, &sidecar_view)),
+                    reviewed_audience_revision: Some(sidecar_view.audience_state.audience_revision),
                     reviewed_audience: Some(sidecar_view.participant_authority.clone()),
                     effective_endpoints: sidecar_view.effective_endpoints.clone(),
                     migrated_draft: String::new(),
@@ -899,6 +900,8 @@ pub(super) fn route_to_owned_sidecar(
                                 && view.sidecar.source_realm_id.as_str() == realm_id
                                 && view.sidecar.controller_account_id == authority
                                 && view.participant_authority == sidecar_view.participant_authority
+                                && view.audience_state.audience_revision
+                                    == sidecar_view.audience_state.audience_revision
                                 && view.sidecar.encryption_mode
                                     == sidecar_view.sidecar.encryption_mode
                                 && view.mls_context.as_ref().map(|c| &c.genesis_event_ref)
@@ -1008,6 +1011,8 @@ pub(super) fn route_to_owned_sidecar(
                 session.mls_context = ready_view.mls_context.clone();
                 session.native_mls_ready = !crate::sidecar::is_plaintext(&ready_view);
                 session.plaintext_ready = crate::sidecar::is_plaintext(&ready_view);
+                session.reviewed_audience_revision =
+                    Some(ready_view.audience_state.audience_revision);
                 session.reviewed_audience = Some(ready_view.participant_authority.clone());
                 session.effective_endpoints = ready_view.effective_endpoints.clone();
                 {
@@ -1661,7 +1666,10 @@ fn send_sidecar_message_with_hosted(
                 )
                 .and_then(|_| {
                     anyhow::ensure!(
-                        session.reviewed_audience.as_ref() == Some(&view.participant_authority)
+                        session.reviewed_audience_revision
+                            == Some(view.audience_state.audience_revision)
+                            && session.reviewed_audience.as_ref()
+                                == Some(&view.participant_authority)
                             && session.effective_endpoints == view.effective_endpoints
                             && session.plaintext_ready == crate::sidecar::is_plaintext(&view)
                             && session.mls_context.as_ref().map(|c| &c.genesis_event_ref)

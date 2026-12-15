@@ -929,6 +929,12 @@ async fn cold_plaintext_sidecar_recovers_audience_and_permission_for_the_same_ad
     };
     let access = crate::sidecar::PrivateSendAccess::capture(&view);
     assert!(access.matches(&view));
+    let mut returned = view.clone();
+    returned.audience_state.audience_revision += 2;
+    assert!(
+        !access.matches(&returned),
+        "A returning roster cannot revive a queued request"
+    );
     let restored = review(&view);
     assert!(!restored.needs_confirmation);
     assert!(restored.permissions[0].reply_allowed);

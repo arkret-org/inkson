@@ -4,6 +4,9 @@
 //! ensure action into the source Strand shell without inventing a wire type or
 //! persisting message plaintext outside the existing composer lifecycle.
 
+mod audience;
+pub(crate) use audience::{VerifiedAudience, same_audience};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PrivateRestriction {
     Paused,
@@ -51,6 +54,7 @@ pub struct HostedSidecarState {
     pub native_mls_ready: bool,
     pub plaintext_ready: bool,
     pub effective_endpoints: Vec<arkret_models_collaboration::sidecar::SidecarEffectiveEndpoint>,
+    pub reviewed_audience_revision: Option<u64>,
     pub reviewed_audience:
         Option<arkret_models_collaboration::sidecar::SidecarParticipantAuthorityPreimage>,
     pub migrated_draft: String,
@@ -222,7 +226,7 @@ impl PersonalSidecarEnrollment {
             permissions.push(grant);
         }
         Ok(Self {
-            needs_confirmation: !confirmed,
+            needs_confirmation: !confirmed || view.audience_state.confirmation_pending,
             restrictions: Vec::new(),
             effective_endpoints: view.effective_endpoints.clone(),
             original: permissions.clone(),
@@ -249,7 +253,10 @@ pub(crate) fn host_ready(
     store: &crate::state::LocalStateStore,
     view: &arkret_sdk::SidecarView,
 ) -> bool {
-    if view.access_readiness != arkret_sdk::SidecarAccessReadiness::Ready
+    if !store
+        .live_sidecar_audience(view.sidecar.id.as_str())
+        .is_some_and(|state| same_audience(state, &view.audience_state))
+        || view.access_readiness != arkret_sdk::SidecarAccessReadiness::Ready
         || view.sidecar.state != arkret_sdk::SidecarState::Active
         || store.active_authority().as_ref() != Some(&view.sidecar.controller_account_id)
         || !matches!(
@@ -870,6 +877,10 @@ fn collect_sidecar_private_identifiers(
 /// complete cut to a fresh, bound view without rebuilding the signed Event.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct PrivateSendAccess {
+    // A queued operation cannot survive an intervening removal and re-add
+    // even if the final roster and protection look identical.
+    #[serde(default)]
+    audience_revision: Option<u64>,
     authority: arkret_models_collaboration::sidecar::SidecarParticipantAuthorityPreimage,
     protection: arkret_sdk::SidecarEncryptionMode,
     genesis: Option<arkret_sdk::EventId>,
@@ -878,6 +889,7 @@ pub(crate) struct PrivateSendAccess {
 impl PrivateSendAccess {
     pub(crate) fn capture(view: &arkret_sdk::SidecarView) -> Self {
         Self {
+            audience_revision: Some(view.audience_state.audience_revision),
             authority: view.participant_authority.clone(),
             protection: view.sidecar.encryption_mode,
             genesis: view
@@ -888,7 +900,9 @@ impl PrivateSendAccess {
         }
     }
     pub(crate) fn matches(&self, view: &arkret_sdk::SidecarView) -> bool {
-        self.authority == view.participant_authority
+        self.audience_revision == Some(view.audience_state.audience_revision)
+            && !view.audience_state.confirmation_pending
+            && self.authority == view.participant_authority
             && self.protection == view.sidecar.encryption_mode
             && self.genesis.as_ref()
                 == view
@@ -1107,6 +1121,7 @@ mod tests {
             }),
             native_mls_ready: true,
             plaintext_ready: false,
+            reviewed_audience_revision: None,
             reviewed_audience: None,
             effective_endpoints: vec![],
             migrated_draft: String::new(),
@@ -1243,7 +1258,7 @@ mod tests {
         );
     }
 
-    fn request_binding() -> arkret_sdk::SidecarEventExchangeBinding {
+    pub(super) fn request_binding() -> arkret_sdk::SidecarEventExchangeBinding {
         arkret_sdk::SidecarEventExchangeBinding {
             schema: arkret_sdk::SchemaId::SIDECAR_EVENT_EXCHANGE_BINDING_V1.to_owned(),
             exchange_id: "exchange-01964137000000000008".to_owned(),

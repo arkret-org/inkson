@@ -229,6 +229,16 @@ pub(crate) async fn resolve_mls_send_gate(
     input: &MlsSendGateInput,
     scope: &arkret_sdk::ScopeRef,
 ) -> Result<MlsSendGate, MlsSendGateBlocked> {
+    if let arkret_sdk::ScopeRef::Realm { realm_id } = scope
+        && input.store.read(|store| {
+            store.is_known_sidecar(realm_id.as_str())
+                && store.live_sidecar_audience(realm_id.as_str()).is_none()
+        })
+    {
+        return Err(MlsSendGateBlocked::NotReady(
+            "Private audience is no longer current".into(),
+        ));
+    }
     let gate = decide_mls_send_gate(
         read_durable_mls_current(input, scope).await,
         input.local.as_ref(),
@@ -518,6 +528,56 @@ impl ApplicationEvent for arkret_sdk::Event {
     fn typed_payload<K: arkret_sdk::EventSpec>(&self) -> anyhow::Result<K::Payload> {
         Ok(arkret_sdk::EventPayloadExt::typed_payload::<K>(self)?)
     }
+}
+
+/// The same frozen audience must survive initial authoring and durable retries.
+/// No current cut can be substituted into an already authored Event.
+pub(crate) fn check_sidecar_event(
+    input: &MlsSendGateInput,
+    scope: &arkret_sdk::ScopeRef,
+    event: &impl ApplicationEvent,
+    body: &ApplicationBody,
+) -> anyhow::Result<()> {
+    use arkret_sdk::{EventKind, event_spec};
+    let arkret_sdk::ScopeRef::Realm { realm_id } = scope else {
+        return Ok(());
+    };
+    input.store.read(|store| {
+        let id = realm_id.as_str();
+        if !store.is_known_sidecar(id) {
+            return Ok(());
+        }
+        let state = store
+            .live_sidecar_audience(id)
+            .ok_or_else(|| anyhow::anyhow!("Private audience is no longer current"))?;
+        if matches!(body, ApplicationBody::Encrypted(_)) {
+            return Ok(());
+        }
+        macro_rules! binding {
+            ($kind:ty) => {{
+                let payload = event.typed_payload::<$kind>()?;
+                (
+                    payload.participant_authority_digest,
+                    payload.audience_revision,
+                )
+            }};
+        }
+        let (digest, revision) = match event.kind() {
+            EventKind::MessageCreate => binding!(event_spec::MessageCreate),
+            EventKind::MessageRevise => binding!(event_spec::MessageRevise),
+            EventKind::StrandCreate => binding!(event_spec::StrandCreate),
+            EventKind::StrandUpdate => binding!(event_spec::StrandUpdate),
+            EventKind::SidecarExchangeControl => binding!(event_spec::SidecarExchangeControl),
+            _ => anyhow::bail!("Unsupported private plaintext Event"),
+        };
+        anyhow::ensure!(
+            state.encryption_mode == arkret_sdk::SidecarEncryptionMode::PlaintextAllowed
+                && digest.as_ref() == Some(&state.participant_authority_digest)
+                && revision == Some(state.audience_revision),
+            "Private plaintext is bound to a different audience"
+        );
+        Ok(())
+    })
 }
 
 impl ApplicationBody {

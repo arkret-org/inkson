@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use arkret_sdk::{CommittedEventView, RealmStateSnapshot, StreamRef};
 
 use super::LocalStateStore;
+use arkret_models_collaboration::sidecar::SidecarAudienceState;
 
 fn private_stream(snapshot: &RealmStateSnapshot) -> Result<&arkret_sdk::RealmId, String> {
     let [head] = snapshot.visible_stream_heads.as_slice() else {
@@ -27,19 +28,115 @@ fn private_stream(snapshot: &RealmStateSnapshot) -> Result<&arkret_sdk::RealmId,
 }
 
 #[derive(Clone, Default)]
-pub(super) struct LivePrivateReplicas(
-    imbl::OrdMap<String, std::sync::Arc<garth::own_station_results::OwnStationReplica>>,
-);
+pub(super) struct LivePrivateReplicas {
+    replicas: imbl::OrdMap<String, std::sync::Arc<garth::own_station_results::OwnStationReplica>>,
+    // One private stream per selected project. Dropping the subscription
+    // immediately disables sends, without deleting history or the watermark.
+    audience: Option<LiveAudience>,
+}
+
+#[derive(Clone)]
+struct LiveAudience {
+    subscription: std::sync::Weak<()>,
+    session_epoch: u64,
+    owner: arkret_sdk::AccountId,
+    state: SidecarAudienceState,
+}
 
 impl std::fmt::Debug for LivePrivateReplicas {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LivePrivateReplicas")
-            .field("count", &self.0.len())
+            .field("count", &self.replicas.len())
             .finish()
     }
 }
 
 impl LocalStateStore {
+    pub(crate) fn is_known_sidecar(&self, id: &str) -> bool {
+        self.with_unoverlaid_account_fields(|state| {
+            state.verified_sidecar_current_watermarks.contains_key(id)
+                || state.verified_sidecar_current.contains_key(id)
+        })
+    }
+
+    pub(crate) fn observed_sidecar_audience(&self, id: &str) -> Option<SidecarAudienceState> {
+        self.with_unoverlaid_account_fields(|state| {
+            state
+                .verified_sidecar_current_watermarks
+                .get(id)?
+                .audience
+                .clone()
+        })
+    }
+
+    pub(crate) fn suspend_sidecar_audience(&mut self, sidecar: Option<&str>) {
+        if self
+            .sidecar_replicas
+            .audience
+            .as_ref()
+            .is_some_and(|current| sidecar.is_none_or(|id| current.state.realm_id.as_str() == id))
+        {
+            self.sidecar_replicas.audience = None;
+        }
+    }
+
+    pub(crate) fn stage_sidecar_audience(
+        &mut self,
+        proof: &crate::sidecar::VerifiedAudience,
+    ) -> Result<(), String> {
+        self.ensure_cached_loaded();
+        let state = proof.state();
+        let id = state.realm_id.as_str();
+        let watermark = self
+            .cached
+            .verified_sidecar_current_watermarks
+            .entry(id.to_owned())
+            .or_default();
+        if let Some(previous) = watermark.audience.as_ref() {
+            proof.check_previous(previous).map_err(|e| e.to_string())?;
+        }
+        watermark.audience = Some(state.clone());
+        Ok(())
+    }
+
+    pub(crate) fn publish_sidecar_audience(
+        &mut self,
+        proof: &crate::sidecar::VerifiedAudience,
+        owner: &arkret_sdk::AccountId,
+        subscription: &std::sync::Arc<()>,
+    ) {
+        let state = proof.state();
+        if self.active_authority().as_ref() == Some(owner)
+            && self
+                .observed_sidecar_audience(state.realm_id.as_str())
+                .as_ref()
+                == Some(state)
+        {
+            self.sidecar_replicas.audience = Some(LiveAudience {
+                subscription: std::sync::Arc::downgrade(subscription),
+                session_epoch: crate::identity::device_directory::session_cache_epoch(),
+                owner: owner.clone(),
+                state: state.clone(),
+            });
+        }
+    }
+
+    pub(crate) fn live_sidecar_audience(&self, id: &str) -> Option<&SidecarAudienceState> {
+        let LiveAudience {
+            subscription,
+            session_epoch,
+            owner,
+            state,
+        } = self.sidecar_replicas.audience.as_ref()?;
+        (subscription.upgrade().is_some()
+            && *session_epoch == crate::identity::device_directory::session_cache_epoch()
+            && self.active_authority().as_ref() == Some(owner)
+            && state.realm_id.as_str() == id
+            && !state.confirmation_pending
+            && self.observed_sidecar_audience(id).as_ref() == Some(state))
+        .then_some(state)
+    }
+
     pub(crate) fn holds_complete_private_cut(&self, snapshot: &RealmStateSnapshot) -> bool {
         let Ok(id) = private_stream(snapshot) else {
             return false;
@@ -57,7 +154,7 @@ impl LocalStateStore {
     ) -> Option<garth::own_station_results::OwnStationReplica> {
         self.cached.verified_sidecar_current.get(id)?;
         self.sidecar_replicas
-            .0
+            .replicas
             .get(id)
             .map(|entry| (**entry).clone())
     }
@@ -66,7 +163,9 @@ impl LocalStateStore {
         id: &str,
         replica: garth::own_station_results::OwnStationReplica,
     ) {
-        self.sidecar_replicas.0.insert(id.into(), replica.into());
+        self.sidecar_replicas
+            .replicas
+            .insert(id.into(), replica.into());
     }
 }
 
@@ -353,6 +452,7 @@ impl LocalStateStore {
             return Err(super::current_index::CurrentCutSuperseded.into());
         }
         Ok(super::types::ObservedSidecarCurrentWatermark {
+            audience: prior.audience,
             governance_generation: generation,
             stream_heads: observed.into_values().collect(),
         })
@@ -360,13 +460,14 @@ impl LocalStateStore {
 
     pub(crate) fn invalidate_sidecar_current(&mut self, sidecar: Option<&str>) {
         self.ensure_cached_loaded();
+        self.suspend_sidecar_audience(sidecar);
         match sidecar {
             Some(sidecar) => {
-                self.sidecar_replicas.0.remove(sidecar);
+                self.sidecar_replicas.replicas.remove(sidecar);
                 self.cached.verified_sidecar_current.remove(sidecar);
             }
             None => {
-                self.sidecar_replicas.0.clear();
+                self.sidecar_replicas.replicas.clear();
                 self.cached.verified_sidecar_current.clear()
             }
         }

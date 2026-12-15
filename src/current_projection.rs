@@ -691,6 +691,7 @@ impl crate::state::LocalStateStore {
         &self,
         id: &str,
     ) -> Option<arkret_models_collaboration::sidecar::SidecarParticipantAuthorityPreimage> {
+        let audience = self.live_sidecar_audience(id)?;
         let sidecar = self.call_product_view(id)?.sidecar().ok()?;
         let (_, histories) = self.verified_sidecar_inputs(id).ok()?;
         let full = histories
@@ -700,6 +701,11 @@ impl crate::state::LocalStateStore {
             .find(|full| full.event.kind == arkret_sdk::EventKind::SidecarAudienceConfirm)?;
         let confirmed:arkret_models_collaboration::events_payloads::sidecar::SidecarAudienceConfirmPayload=serde_json::from_value(serde_json::to_value(&full.event.payload).ok()?).ok()?;
         confirmed.validate().ok()?;
+        if confirmed.participant_authority_digest != audience.participant_authority_digest
+            || confirmed.encryption_mode != audience.encryption_mode
+        {
+            return None;
+        }
         let target = confirmed.participant_authority;
         (target.realm_id == arkret_sdk::RealmId::from_event_id(&sidecar.id.event_id())
             && target.controller_account_id == sidecar.controller_account_id
