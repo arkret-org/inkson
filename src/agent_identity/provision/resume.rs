@@ -208,11 +208,17 @@ async fn resume_ceremony_inner(
                 check_holder(&owned, &check)?;
                 let salt = arkret_wire::GenesisSalt::generate()?;
                 let digest = arkret_signatures::agent::agent_requested_scope_digest(
-                    &allocation.agent_id, &owned.authority.principal_id, &owned.requested_scope,
+                    &allocation.agent_id,
+                    &owned.authority.principal_id,
+                    &owned.requested_scope,
                 )?;
                 let key = ed25519_dalek::SigningKey::from_bytes(&*owned.keys.binding_seed()?);
                 let proof = arkret_signatures::agent::sign_agent_birth_anchor(
-                    &key, &allocation.agent_id, &owned.authority, &salt, &digest,
+                    &key,
+                    &allocation.agent_id,
+                    &owned.authority,
+                    &salt,
+                    &digest,
                 )?;
                 let draft = arkret_bootstrap::build_owned_agent_genesis(
                     arkret_bootstrap::AgentPcrCreateEventInput {

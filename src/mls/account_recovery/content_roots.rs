@@ -105,7 +105,9 @@ pub(crate) async fn restore_replacement_pcr(
                 .await?;
             let frozen = vault.freeze_recovery_checkpoint(authored.event()).await?;
             crate::mls::history_exchange::publish(&source, state, &frozen).await?;
-            let original = pcr.read_original(&frozen.event_id).await?;
+            let original = pcr.read_original(&frozen.event_id).await.map_err(|_| {
+                anyhow::Error::new(UnavailableHistoryItem::Original(frozen.event_id.clone()))
+            })?;
             let accepted = original.full()?;
             anyhow::ensure!(
                 accepted.event == frozen,
@@ -281,7 +283,7 @@ async fn restore_history(
         policy_id: policy.policy_id.clone(),
         policy_revision: policy.policy_revision,
     };
-    let mut required = std::collections::BTreeSet::new();
+    let mut required = std::collections::BTreeMap::<arkret_sdk::Hash, arkret_sdk::EventId>::new();
     let mut restored = replacement.map(|pcr| pcr.roots.clone()).unwrap_or_default();
     basis.check()?;
     let active = crate::mls::runtime::all_secret_storage_backups(material)
@@ -311,8 +313,16 @@ async fn restore_history(
         let roots = backup
             .contents
             .iter()
-            .filter_map(|item| item.root_ref.clone())
-            .collect::<std::collections::BTreeSet<_>>();
+            .filter_map(|item| {
+                let root = item.root_ref.clone()?;
+                let event = item
+                    .root_context
+                    .as_ref()
+                    .map(|ctx| ctx.group_state_ref.clone())
+                    .unwrap_or_else(|| state.control_realm_id.event_id());
+                Some((root, event))
+            })
+            .collect::<Vec<_>>();
         let capture = backup
             .contents
             .iter()
@@ -320,7 +330,9 @@ async fn restore_history(
         if roots.is_empty() && !capture {
             continue;
         }
-        required.extend(roots);
+        for (root, event) in roots {
+            required.entry(root).or_insert(event);
+        }
         if backup.encryption.recipient_method
             != arkret_sdk::KeyBackupRecipientMethod::RecoveryPublicKey
             || backup.encryption.recipient_key_ref.as_deref() != Some(recipient.as_str())
@@ -384,10 +396,15 @@ async fn restore_history(
             }
         }
     }
-    anyhow::ensure!(
-        required.is_subset(&restored),
-        "current recovery recipients do not cover every retained content root"
-    );
+    if let Some((missing_root, missing_event)) = required
+        .into_iter()
+        .find(|(root, _)| !restored.contains(root))
+    {
+        return Err(anyhow::Error::new(UnavailableHistoryItem::Root {
+            root: missing_root,
+            event: missing_event,
+        }));
+    }
     basis.check()?;
     source.check_session()?;
     anyhow::ensure!(

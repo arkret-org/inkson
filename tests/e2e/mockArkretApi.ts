@@ -234,7 +234,6 @@ type InksonWireCommand =
   | "mock-realm-verify"
   | "mock-realm-authority-bundle"
   | "mock-realm-authority-bundle-for-request"
-  | "mock-runtime-candidate"
   | "mock-operation-verify"
   | "mock-account-data-value"
   | "mock-current-principal"
@@ -1811,13 +1810,12 @@ export async function mockArkretApi(
         },
       ];
   let appletMetadataResolution: any;
-  const pairingBootstraps = new Map<string, any>();
   const acceptedAccountDataEvents = structuredClone(options.initialAccountDataEvents ?? []);
   const remaining = remainingOperationMock({
     accountId, actor: accountActorId, did: accountPrincipalId, deviceId: currentDeviceId,
     seed: options.currentDeviceSigningSeedB64url ?? Buffer.alloc(32, 1).toString("base64url"),
     realmId: DEMO_REALM, principalRealmId: demoNative.identity.principal_control_realm_id, demo: demoNative,
-    nativeFixtures, agents: personalAgents, pairingBootstraps, agentProjection: projectAgent, agentAxes: projectAgentAxes,
+    nativeFixtures, agents: personalAgents, agentProjection: projectAgent, agentAxes: projectAgentAxes,
     stationAccountData: () => inviteDeliveryContent,
     initialAccountDataEvents: acceptedAccountDataEvents,
     onAccountDataAccepted: event => { if (!acceptedAccountDataEvents.some(prior => prior.event_id === event.event_id)) acceptedAccountDataEvents.push(structuredClone(event)); },
@@ -3440,67 +3438,6 @@ export async function mockArkretApi(
       });
     }
 
-    const agentRenewPairingMatch = url.pathname.match(
-      /^\/_arkret\/self\/agents\/([^/]+)\/renew-pairing$/,
-    );
-    if (agentRenewPairingMatch && route.request().method() === "POST") {
-      const agentId = decodeURIComponent(agentRenewPairingMatch[1]);
-      const agent = personalAgents.get(agentId);
-      if (!agent) {
-        return mockProblem(route, "not_found", "agent not found");
-      }
-      const renewAxes = projectAgentAxes(agentId);
-      if (renewAxes.lifecycle === "deactivated") {
-        return mockProblem(route, "failed_precondition", "agent is deactivated; deactivation is terminal");
-      }
-      personalAgentCounter += 1;
-      const renewedExpiresAt = "2099-07-06T00:20:00.000Z";
-      // Both active and paused agents may replace without a forced pause; the
-      // branch is bootstrap for a never-keyed agent, replacement otherwise
-      // (key-management.md §3.6.1).
-      const keyState: Record<string, unknown> = {
-        ...(personalAgentKeyStates.get(agentId) ?? {}),
-        pairing_request_id: `pair-renew-${personalAgentCounter}`,
-        pairing_code: "13579100",
-        pairing_expires_at: renewedExpiresAt,
-      };
-      const controllerAccount = keyState.controller_account_id;
-      if (
-        typeof controllerAccount !== "object" || controllerAccount === null ||
-        !("principal_id" in controllerAccount) ||
-        typeof controllerAccount.principal_id !== "string"
-      ) {
-        throw new Error("Agent key renewal requires its accepted controller Account");
-      }
-      personalAgents.set(agentId, {
-        ...agent,
-        updated_at: "2026-07-06T00:30:00.000Z",
-      });
-      personalAgentKeyStates.set(agentId, keyState);
-      // Issued only by this mock renewal transition; never inferred by resolve.
-      const pairingToken = Buffer.from(`fixture-pairing-token:${keyState.pairing_request_id}`).toString("base64url");
-      for (const [token, bootstrap] of pairingBootstraps) if (bootstrap.agent_id === agentId) pairingBootstraps.delete(token);
-      pairingBootstraps.set(pairingToken, {
-        arkret_base_url: "https://local.host", service_id: accountId.station_id, agent_id: agentId,
-        pairing_request_id: keyState.pairing_request_id, pairing_code: keyState.pairing_code,
-        pairing_expires_at: keyState.pairing_expires_at,
-        runtime_identity: { controller_account_id: accountId, verification_method: `${didFromCoreId(agentId)}#runtime-pairing` },
-      });
-      return json(route, {
-        agent_id: agentId,
-        principal_control_realm_id: keyState.principal_control_realm_id,
-        requested_scope_digest: canonicalSha256({
-          agent_id: keyState.agent_id,
-          controller_principal_id: controllerAccount.principal_id,
-          kind: "ak.agent.requested_scope_commitment.v1",
-          requested_scope: keyState.requested_scope,
-        }),
-        pairing_request_id: keyState.pairing_request_id,
-        pairing_code: keyState.pairing_code,
-        expires_at: keyState.pairing_expires_at,
-      });
-    }
-
     const agentGetMatch = url.pathname.match(
       /^\/_arkret\/self\/agents\/([^/]+)$/,
     );
@@ -3557,7 +3494,6 @@ export async function mockArkretApi(
           },
         ],
       };
-      for (const [token, bootstrap] of pairingBootstraps) if (bootstrap.agent_id === agentId) pairingBootstraps.delete(token);
       delete nextKeyState.pairing_request_id;
       delete nextKeyState.pairing_code;
       delete nextKeyState.pairing_expires_at;

@@ -4,7 +4,7 @@ import type { Route } from "@playwright/test";
 type Context = {
   accountId: any; actor: any; did: string; deviceId: string; seed: string;
   realmId: string; principalRealmId: string; demo: any;
-  nativeFixtures: Map<string, any>; agents: Map<string, any>; pairingBootstraps: Map<string, any>;
+  nativeFixtures: Map<string, any>; agents: Map<string, any>;
   agentProjection: (id: string) => any; agentAxes: (id: string) => any;
   stationAccountData: () => any | null;
   initialAccountDataEvents?: any[];
@@ -97,37 +97,6 @@ export function remainingOperationMock(context: Context) {
       if (operation.endsWith("ping.v1")) return respond({ applet_id: "ak:applet:01964137-0000-7000-8000-0000000000a2",
         service_id: resolution.service_id, protocol_version: "1.0" });
       return respond(context.appletDescribe(resolution));
-    }
-
-    if (operation.startsWith("ak.open.agent_pairing.")) {
-      const status = operation === "ak.open.agent_pairing.read.runtime_key_request_status.v1";
-      const headers = status ? { "retry-after": "1" } : undefined;
-      const missing = async () => { await context.problem(route, "not_found", "pairing request not found", undefined, headers); return true; };
-      // Secrets belong exclusively to the body, including on error paths.
-      if (url.search) { await context.problem(route, "schema_violation", "pairing secrets must be sent in the JSON body", undefined, headers); return true; }
-      const request = body();
-      const resolve = operation === "ak.open.agent_pairing.read.resolve.v1";
-      const schema = resolve ? "agent_pairing_resolve_request_body" : status ? "agent_runtime_approval_status_request_body" : "agent_runtime_approval_request_body";
-      context.validate(`schemas/agent-operations.schema.json#/$defs/${schema}`, request);
-      const bootstrap = resolve ? context.pairingBootstraps.get(request.pairing_token)
-        : [...context.pairingBootstraps.values()].find(item => item.pairing_request_id === request.pairing_request_id && item.agent_id === request.agent_id && item.pairing_code === request.pairing_code);
-      if (!bootstrap || context.agentAxes(bootstrap.agent_id).lifecycle === "deactivated" || Date.parse(bootstrap.pairing_expires_at) <= Date.now()) return missing();
-      if (resolve) return respond(bootstrap);
-      const current = candidates.get(bootstrap.pairing_request_id);
-      if (status) {
-        if (!current) return missing();
-        await route.fulfill({ status: 200, headers, json: { ...context.agentAxes(bootstrap.agent_id),
-          readiness: context.agentProjection(bootstrap.agent_id).readiness,
-          presence: context.agentProjection(bootstrap.agent_id).presence, approval_request_id: current.approval_request_id } });
-        return true;
-      }
-      const verified = context.native("mock-runtime-candidate", { bootstrap, request });
-      if (current && current.binding_digest !== verified.binding_digest) {
-        await context.problem(route, "conflict", "pairing handle already has a different candidate", { reason_code: "agent_runtime_request_conflict" }); return true;
-      }
-      const candidate = { ...verified, request, approval_request_id: current?.approval_request_id ?? `approval-${bootstrap.pairing_request_id}` };
-      candidates.set(bootstrap.pairing_request_id, candidate);
-      return respond({ approval_request_id: candidate.approval_request_id, status: context.agentAxes(bootstrap.agent_id).lifecycle });
     }
 
     if (operation === "ak.self.account_data.read.list.v1") {

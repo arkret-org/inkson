@@ -14,7 +14,7 @@ use arkret_sdk::{
 };
 use garth::mls::content_history::{HistoryExchangeVault, PendingHistoryRequest};
 pub(crate) use idle::IdleReconciliations;
-pub(crate) use selected::{read_attachment_key, verify_recovered_original};
+pub(crate) use selected::read_attachment_key;
 
 use crate::runtime::input::StateStoreHandle;
 

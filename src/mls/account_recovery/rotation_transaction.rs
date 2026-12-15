@@ -3,10 +3,7 @@ pub(super) use arkret_models_collaboration::events_payloads::key_backup::Control
 use arkret_models_collaboration::events_payloads::key_backup::resolve_controller_backup_trust_anchor;
 use arkret_models_crypto::{BackupKind, SecurityTransactionTerminalOutcome};
 use arkret_sdk::{BackupObjectRef, BackupRotationKind, SecurityTransactionStep};
-use arkret_wire::{
-    BackupSeriesId, Base64UrlString, Did, Hash, SchemaId,
-    TransactionId,
-};
+use arkret_wire::{BackupSeriesId, Base64UrlString, Did, Hash, SchemaId, TransactionId};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use garth::mls::backup_series::fresh_backup_id;

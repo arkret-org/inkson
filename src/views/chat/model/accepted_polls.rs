@@ -337,7 +337,7 @@ pub(super) fn verified_poll_cards(
         })
         .map(|(_, payload)| payload.target_ref)
         .collect::<BTreeSet<_>>();
-    let mut cutoffs = BTreeMap::new();
+    let mut manual_cutoffs = BTreeMap::new();
     for (close, strand_id, poll_ref) in closes {
         // Each fold starts from the retained accepted inputs. Missing or still
         // encrypted targets can acquire their cutoff when their original resolves.
@@ -350,9 +350,29 @@ pub(super) fn verified_poll_cards(
             && strand_id == poll.strand_id
         {
             // The inputs were sorted by accepting stream position.
-            cutoffs
+            manual_cutoffs
                 .entry(poll_ref)
                 .or_insert(close.accepted_ref.stream_position);
+        }
+    }
+    let mut cutoffs = BTreeMap::new();
+    for (poll_ref, poll) in &messages {
+        let Some(PollContentBlock::Definition(definition)) = &poll.block else {
+            continue;
+        };
+        let auto_cutoff = definition.poll.closes_at.and_then(|closes_at| {
+            store.first_stream_commit_after_timestamp(
+                &poll.original.accepted_ref.stream_ref,
+                poll.original.accepted_ref.stream_position,
+                closes_at,
+            )
+        });
+        let effective = match (manual_cutoffs.get(poll_ref).copied(), auto_cutoff) {
+            (Some(manual), Some(auto)) => Some(manual.min(auto)),
+            (manual, auto) => manual.or(auto),
+        };
+        if let Some(cutoff) = effective {
+            cutoffs.insert(poll_ref.clone(), cutoff);
         }
     }
     let visible = visible_events
@@ -382,19 +402,32 @@ pub(super) fn verified_poll_cards(
         card.verified_scope = Some(message.original.event.scope_ref.clone());
         card.creator = Some(message.original.event.actor_id.clone());
         card.strand_id = Some(message.strand_id.clone());
-        card.provisional = message.unresolved
-            || !store.verified_poll_partition_complete(
+        let cutoff = cutoffs.get(message_id).copied();
+        let prefix_verified = match cutoff {
+            Some(cutoff_pos) => store.verified_commit_partition_complete_through(
                 &message.original.accepted_ref.stream_ref,
                 message.original.accepted_ref.stream_position,
-            )
+                cutoff_pos,
+            ),
+            None => store.verified_poll_partition_complete(
+                &message.original.accepted_ref.stream_ref,
+                message.original.accepted_ref.stream_position,
+            ),
+        };
+        card.provisional = message.unresolved
+            || !prefix_verified
             || unknown.iter().any(|source| {
                 source.stream_ref == message.original.accepted_ref.stream_ref
                     && source.stream_position >= message.original.accepted_ref.stream_position
-                    && cutoffs
-                        .get(message_id)
-                        .is_none_or(|cutoff| source.stream_position < *cutoff)
+                    && cutoff.is_none_or(|cutoff_pos| source.stream_position < cutoff_pos)
             });
-        card.closed = !card.provisional && cutoffs.contains_key(message_id);
+        card.closed = !card.provisional && cutoff.is_some();
+        card.time_expired_awaiting_commit = !card.provisional
+            && !card.closed
+            && definition
+                .poll
+                .closes_at
+                .is_some_and(|closes_at| now > closes_at);
         indexes.insert(message_id.clone(), cards.len());
         cards.push(card);
     }

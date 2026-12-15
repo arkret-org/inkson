@@ -67,7 +67,10 @@ pub fn retained_sidecar_cut(
     arkret_sdk::RealmStateSnapshot,
     Vec<arkret_sdk::CommittedEventFullView>,
 )> {
-    let arkret_sdk::ScopeRef::Realm { realm_id: sidecar_id } = scope else {
+    let arkret_sdk::ScopeRef::Realm {
+        realm_id: sidecar_id,
+    } = scope
+    else {
         anyhow::bail!("private cut inspection requires a Sidecar Realm scope");
     };
     let (snapshot, histories) = store.verified_sidecar_inputs(sidecar_id.as_str())?;
@@ -578,7 +581,10 @@ pub fn encrypt_private_sidecar_request(
     content_material: arkret_models_crypto::EventContentMaterial,
     metadata_material: arkret_models_crypto::EventContentMaterial,
 ) -> anyhow::Result<(arkret_sdk::EncryptedPayload, arkret_sdk::EncryptedPayload)> {
-    let arkret_sdk::ScopeRef::Realm { realm_id: sidecar_id } = scope else {
+    let arkret_sdk::ScopeRef::Realm {
+        realm_id: sidecar_id,
+    } = scope
+    else {
         anyhow::bail!("native Sidecar Realm required");
     };
     let secure = crate::secure_key_store::default_secure_key_store("inkson");
@@ -638,7 +644,10 @@ pub async fn read_back_native_accepted_sidecar(
     event: &arkret_sdk::EventId,
     store: crate::runtime::input::StateStoreHandle,
 ) -> anyhow::Result<()> {
-    let arkret_sdk::ScopeRef::Realm { realm_id: sidecar_id } = scope else {
+    let arkret_sdk::ScopeRef::Realm {
+        realm_id: sidecar_id,
+    } = scope
+    else {
         anyhow::bail!("accepted private readback requires a Sidecar Realm scope");
     };
     crate::realm_events_engine::refresh_accepted_sidecar(

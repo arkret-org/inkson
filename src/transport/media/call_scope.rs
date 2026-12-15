@@ -40,9 +40,10 @@ pub(crate) async fn require_call_realm(
             "Realm Genesis belongs to another request or session".into(),
         ));
     }
-    let is_sidecar = genesis
-        .value()
-        .is_ok_and(|row| row.reducer_input().is_some_and(arkret_sdk::Event::is_sidecar_genesis));
+    let is_sidecar = genesis.value().is_ok_and(|row| {
+        row.reducer_input()
+            .is_some_and(arkret_sdk::Event::is_sidecar_genesis)
+    });
     if is_sidecar {
         let stream = arkret_sdk::StreamRef::Realm {
             realm_id: realm_id.clone(),

@@ -662,7 +662,10 @@ pub struct VerifiedAccountFrame {
     current_snapshots: BTreeMap<String, VerifiedCurrentSnapshot>,
     pub(crate) private_snapshots: BTreeMap<arkret_sdk::RealmId, VerifiedCurrentSnapshot>,
     pub(crate) pin_disclosures: BTreeMap<String, PinDisclosureTransition>,
-    genesis_roles: BTreeMap<String, Option<arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose>>,
+    genesis_roles: BTreeMap<
+        String,
+        Option<arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose>,
+    >,
     /// `preview_only` windows whose whole readable prefix this client
     /// replayed from genesis through a verified scan: exact from here on.
     resolved_preview_streams: BTreeSet<StreamRef>,
@@ -927,7 +930,10 @@ impl VerifiedAccountFrame {
 
     pub(crate) fn genesis_roles(
         &self,
-    ) -> &BTreeMap<String, Option<arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose>> {
+    ) -> &BTreeMap<
+        String,
+        Option<arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose>,
+    > {
         &self.genesis_roles
     }
 
@@ -3221,10 +3227,9 @@ mod tests {
             realm_id: sidecar.clone(),
         };
         let stream = native[0].commit.stream_ref.clone();
-        let source_realm: arkret_sdk::RealmId = serde_json::from_value(
-            native[0].event.payload["object"]["source_realm_id"].clone(),
-        )
-        .unwrap();
+        let source_realm: arkret_sdk::RealmId =
+            serde_json::from_value(native[0].event.payload["object"]["source_realm_id"].clone())
+                .unwrap();
         let source_strand = serde_json::from_value(
             native[1].event.payload["source_context_ref"]["strand_id"].clone(),
         )

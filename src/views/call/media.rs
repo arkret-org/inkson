@@ -164,7 +164,11 @@ pub(super) fn install_and_capture(
 ) -> Result<(), RtcClientError> {
     let mut t = transport.borrow_mut();
     // §8.1: the local key is sender-bound, installed under our own identity.
-    t.install_frame_key(&session.participant_id, session.epoch_id, &session.frame_key)?;
+    t.install_frame_key(
+        &session.participant_id,
+        session.epoch_id,
+        &session.frame_key,
+    )?;
     t.start_local_capture()?;
     Ok(())
 }

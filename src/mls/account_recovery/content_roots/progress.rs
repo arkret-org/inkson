@@ -69,7 +69,9 @@ pub(crate) async fn personal_history_progress(
             vault.ready_checkpoint(&trust.authorize_event_id).await?
         {
             use arkret_event_draft::EventPayloadExt as _;
-            let original = pcr.read_original(&id).await?;
+            let original = pcr.read_original(&id).await.map_err(|_| {
+                anyhow::Error::new(super::UnavailableHistoryItem::Original(id.clone()))
+            })?;
             let signed = original.full()?.event.as_mls_history_recovery()?;
             ensure!(
                 signed.state == arkret_models_crypto::ContentRecoveryState::Ready
@@ -95,7 +97,10 @@ pub(crate) async fn personal_history_progress(
                 );
                 restored == total
             } else {
-                false
+                return Err(anyhow::Error::new(super::UnavailableHistoryItem::Blob {
+                    reference,
+                    event: id,
+                }));
             }
         } else {
             false

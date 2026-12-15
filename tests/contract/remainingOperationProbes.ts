@@ -13,8 +13,6 @@ let fixture: any;
 export const remainingFixture = () => fixture ??= inksonWire<any>("mock-realm-fixture", { salt: 9, title: "Arkret Demo Realm", board: true });
 export const IMPLEMENTED_REMAINING_OPERATIONS = new Set([
   "ak.gate.account.command.logout.v1",
-  "ak.open.agent_pairing.read.resolve.v1", "ak.open.agent_pairing.command.submit_runtime_key_request.v1",
-  "ak.open.agent_pairing.read.runtime_key_request_status.v1",
   "ak.edge.applet.read.ping.v1", "ak.edge.applet.read.describe.v1", "ak.edge.applet.read.protocol_metadata.v1",
   "ak.edge.applet.realm.read.resolve.v1", "ak.edge.applet.third_party_locations.read.list.v1",
   "ak.peer.committed_event.read.scan.v1", "ak.peer.strand.watch.read.current.v1",
@@ -65,17 +63,6 @@ export async function additionalOperationProbe(operation: MockOperation, handler
   const host = id.startsWith("ak.edge.applet.") ? "applet.example" : "local.host";
   const request: Request = { url: `https://${host}${operation.path_template}`, method: operation.method,
     headers: { authorization: "Bearer sx:e2e-token" } };
-  if (id.startsWith("ak.open.agent_pairing.")) {
-    const state = await pairingProbeState(handler);
-    request.headers = {};
-    request.postData = id.endsWith("read.resolve.v1") ? { pairing_token: state.token }
-      : id.endsWith("submit_runtime_key_request.v1") ? state.candidate : state.credential;
-    if (id.endsWith("runtime_key_request_status.v1")) {
-      const submitted = await driveOnce(handler, { method: "POST", url: "https://local.host/_arkret/open/agent-pairing/runtime-key-requests", postData: state.candidate });
-      if (submitted?.status !== 200) throw new Error("runtime candidate setup failed");
-    }
-    return request;
-  }
   if (id.startsWith("ak.edge.applet.")) {
     request.headers = {};
     request.url = request.url.replace("{protocol}", "contract").replace("{realm_id_or_alias}", "contract-room");
@@ -131,16 +118,4 @@ export async function additionalOperationProbe(operation: MockOperation, handler
   }
   request.url = request.url.replace("{realm_id}", encodeURIComponent(DEMO_REALM));
   return request;
-}
-
-export async function pairingProbeState(handler: Handler) {
-  const renewed = await driveOnce(handler, { method: "POST", url: `https://local.host/_arkret/self/agents/${encodeURIComponent(CURRENT_ASSISTANT_CORE_ID)}/renew-pairing` });
-  if (renewed?.status !== 200) throw new Error("pairing renewal setup failed");
-  const material = renewed.body as any;
-  const token = Buffer.from(`fixture-pairing-token:${material.pairing_request_id}`).toString("base64url");
-  const resolved = await driveOnce(handler, { method: "POST", url: "https://local.host/_arkret/open/agent-pairing/resolve", postData: { pairing_token: token } });
-  if (resolved?.status !== 200) throw new Error("pairing bootstrap setup failed");
-  const bootstrap = resolved.body as any;
-  const candidate = inksonWire<any>("mock-runtime-candidate", { bootstrap });
-  return { token, bootstrap, candidate, credential: { pairing_request_id: bootstrap.pairing_request_id, pairing_code: bootstrap.pairing_code, agent_id: bootstrap.agent_id } };
 }

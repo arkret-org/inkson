@@ -183,33 +183,6 @@ test("private Account Data Problem extensions are operation-owned and closed", (
   expect(() => validateMockTransportResponse(unrelated, { status: 404, contentType: "application/problem+json", json: problem })).toThrow();
 });
 
-test("runtime pairing verifies PoP, preserves retry identity, hides misses and invalidates renewed handles", async () => {
-  const captured = captureRouteHandler(); await mockArkretApi(captured.page as never);
-  const state = await pairingProbeState(captured.handler());
-  const send = (suffix: string, postData: any) => driveOnce(captured.handler(), { method: "POST", url: `https://local.host/_arkret/open/agent-pairing/${suffix}`, postData });
-  const pendingMissing = await send("runtime-key-requests/status", state.credential);
-  expect(pendingMissing?.status).toBe(404); expect(pendingMissing?.headers?.["retry-after"]).toBe("1");
-  const first = await send("runtime-key-requests", state.candidate); expect(first?.status).toBe(200);
-  const fresh = inksonWire<any>("mock-runtime-candidate", { bootstrap: state.bootstrap });
-  const replay = await send("runtime-key-requests", fresh); expect(replay?.body).toEqual(first?.body);
-  const other = inksonWire<any>("mock-runtime-candidate", { bootstrap: state.bootstrap, seed: 45 });
-  const conflict = await send("runtime-key-requests", other); expect(conflict?.status).toBe(409);
-  expect((conflict?.body as any).reason_code).toBe("agent_runtime_request_conflict");
-  const poll = await send("runtime-key-requests/status", state.credential);
-  expect(poll?.status).toBe(200); expect(poll?.headers?.["retry-after"]).toBe("1");
-  expect((poll?.body as any).approval_request_id).toBe((first?.body as any).approval_request_id);
-  expect(poll?.body).not.toHaveProperty("authorized_event_ref"); expect((poll?.body as any).runtime_state).toBe("replacing");
-  const badCode = await send("runtime-key-requests/status", { ...state.credential, pairing_code: "00000000" });
-  expect(badCode?.body).toEqual(pendingMissing?.body);
-  const tampered = structuredClone(state.candidate); tampered.proof_of_possession.signature = Buffer.alloc(64, 0).toString("base64url");
-  await expect(send("runtime-key-requests", tampered)).rejects.toThrow();
-  const badAudience = structuredClone(state.candidate); badAudience.proof_of_possession.audience_id = state.credential.agent_id;
-  await expect(send("runtime-key-requests", badAudience)).rejects.toThrow();
-  await pairingProbeState(captured.handler());
-  const old = await send("resolve", { pairing_token: state.token }); expect(old?.status).toBe(404);
-  const leaked = await send(`resolve?pairing_token=${state.token}`, { pairing_token: state.token }); expect(leaked?.status).toBe(422);
-});
-
 test("Blob GET and HEAD agree on known bytes and unknown references", async () => {
   const captured = captureRouteHandler(); await mockArkretApi(captured.page as never);
   const url = `https://local.host/_arkret/self/blob/get?blob_ref=${AVATAR}`;

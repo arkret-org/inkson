@@ -1922,15 +1922,11 @@ fn contacts(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> Vi
                     .state_store
                     .read(|store| crate::views::helpers::contact_peer_label(store, &contact));
                 let can_resolve = contact.state == arkret_sdk::ContactState::Accepted
-                    && (contact
-                        .bidirectional_scopes
-                        .iter()
-                        .any(|scope| {
-                            *scope == arkret_sdk::contact_operations::ContactScope::DirectMessage
-                        })
-                        || contact.direct_conversation.as_ref().is_some_and(|direct| {
-                            direct.state == arkret_sdk::DirectConversationSummaryState::Found
-                        }));
+                    && (contact.bidirectional_scopes.iter().any(|scope| {
+                        *scope == arkret_sdk::contact_operations::ContactScope::DirectMessage
+                    }) || contact.direct_conversation.as_ref().is_some_and(|direct| {
+                        direct.state == arkret_sdk::DirectConversationSummaryState::Found
+                    }));
                 let mut children = vec![direct_button(
                     scope,
                     context.clone(),

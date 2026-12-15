@@ -94,7 +94,13 @@ pub struct PollCard {
     /// it. Same ordering as `options`.
     pub votes: Vec<Vec<arkret_sdk::ActorId>>,
     pub max_selection_count: u64,
+    pub closes_at: Option<chrono::DateTime<chrono::Utc>>,
     pub closed: bool,
+    /// True when the verified prefix is contiguous and caught up with no
+    /// closing commit yet, while the local clock has passed `closes_at`.
+    /// Voting is disabled, while authoritative closure still awaits a commit
+    /// with `committed_at > closes_at` (or manual `ak.poll.close`).
+    pub time_expired_awaiting_commit: bool,
     /// Exact accepted response identity per complete ActorId, never a local
     /// arrival-order winner. Unknown or incomplete verified input stays provisional.
     pub response_heads:
@@ -125,7 +131,9 @@ impl PollCard {
             options,
             votes,
             max_selection_count: u64::from(draft.max_selection_count.max(1)),
+            closes_at: None,
             closed: false,
+            time_expired_awaiting_commit: false,
             response_heads: Default::default(),
             provisional: true,
             verified_scope: None,
@@ -182,7 +190,9 @@ impl PollCard {
             votes: vec![Vec::new(); options.len()],
             options,
             max_selection_count: definition.poll.max_selection_count,
+            closes_at: definition.poll.closes_at,
             closed: false,
+            time_expired_awaiting_commit: false,
             response_heads: Default::default(),
             provisional: true,
             verified_scope: None,

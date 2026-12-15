@@ -121,6 +121,10 @@ pub(super) fn verified_poll_response_heads(
         !card.provisional,
         "poll stream prefix or decrypted inputs are incomplete"
     );
+    anyhow::ensure!(
+        !card.closed && !card.time_expired_awaiting_commit,
+        "poll is closed or has passed closes_at"
+    );
     if let Some(head) = card.response_heads.get(actor) {
         anyhow::ensure!(
             arkret_sdk::MessageId::from_event_id(&head.poll_event_ref) == *poll_ref,

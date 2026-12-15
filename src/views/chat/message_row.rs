@@ -939,6 +939,8 @@ fn poll_card(
                     app.tr("poll_provisional")
                 } else if card.closed {
                     "closed".into()
+                } else if card.time_expired_awaiting_commit {
+                    "expired".into()
                 } else {
                     "open".into()
                 },
@@ -946,7 +948,7 @@ fn poll_card(
         ];
         for (index, option) in card.options.iter().enumerate() {
             let label = option.label.clone();
-            let control = if !card.closed && !private {
+            let control = if !card.closed && !card.time_expired_awaiting_commit && !private {
                 let poll_ref = card.poll_ref.clone();
                 let id = card.message_id.clone();
                 let option = option.id.clone();

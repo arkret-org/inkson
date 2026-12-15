@@ -460,3 +460,268 @@ fn close_of_nonpoll_and_revisions_of_poll_definitions_leave_the_poll_open() {
         );
     }
 }
+
+#[test]
+fn closes_at_auto_closes_on_first_strictly_later_stream_commit_and_blocks_expired_local_votes() {
+    let definition_with_closes_at = |closes_at: chrono::DateTime<chrono::Utc>| {
+        let mut payload = definition_payload();
+        payload["content"]["poll"]["closes_at"] =
+            json!(arkret_sdk::canonical::format_timestamp_canonical(closes_at));
+        payload
+    };
+    let seed_realm = RealmId::new(REALM).unwrap();
+    let kind = "ak.message.create".to_owned();
+    // Fixture commit positions 1..=4 receive committed_at = fixture_time(51..=54).
+    // Setting closes_at = fixture_time(52) keeps position 2 (committed_at == closes_at)
+    // eligible, auto-closes at position 3 (unrelated text commit, committed_at > closes_at),
+    // and excludes position 4.
+    let closes_at = fixture_time(52);
+    let (_, _, first) = verified_realm_fixture_as(
+        seed_realm.clone(),
+        vec![(kind.clone(), definition_with_closes_at(closes_at))],
+        "alice.example",
+        DEVICE,
+    );
+    let poll = first[0].event.event_id.clone();
+    let vote_at_boundary = response_payload(&poll, "yes", None);
+    let (_, _, second) = verified_realm_fixture_as(
+        seed_realm.clone(),
+        vec![
+            (kind.clone(), definition_with_closes_at(closes_at)),
+            (kind.clone(), vote_at_boundary.clone()),
+        ],
+        "alice.example",
+        DEVICE,
+    );
+    let prior = second[1].event.event_id.clone();
+
+    // 1. When the stream head is at position 2 (committed_at == closes_at), the poll stays open.
+    {
+        let (bundle, keys, rows) = verified_realm_fixture_as(
+            seed_realm.clone(),
+            vec![
+                (kind.clone(), definition_with_closes_at(closes_at)),
+                (kind.clone(), vote_at_boundary.clone()),
+            ],
+            "alice.example",
+            DEVICE,
+        );
+        let realm = bundle.realm_id.clone();
+        let visible = vec![serde_json::to_value(&rows[0].event).unwrap()];
+        let mut committed = vec![CommittedEventView::Full(
+            arkret_sdk::CommittedEventFullView {
+                event: bundle.genesis_event.clone(),
+                commit: bundle.genesis_commit.clone(),
+            },
+        )];
+        committed.extend(rows.into_iter().map(CommittedEventView::Full));
+        let first_commit = committed[0].commit().clone();
+        let stream = bundle.realm_stream_head.stream_ref.clone();
+        let nonce = bundle.current_assertion.nonce.clone();
+        let freshness = RealmAuthorityFreshness::new(fixture_time(100), nonce.clone());
+        let mut replica = garth::RealmReplica::new(realm.clone());
+        replica
+            .install_verified_authority(
+                &arkret_sdk::RealmAuthorityBundleRequestBody {
+                    realm_id: realm.clone(),
+                    nonce,
+                },
+                bundle,
+                &freshness,
+                &keys,
+            )
+            .unwrap();
+        let page = replica
+            .apply_verified_scan(
+                &StreamScanRequestBody {
+                    stream_ref: stream,
+                    direction: StreamScanDirection::After(None),
+                    limit: 100,
+                },
+                StreamScanResponseBody {
+                    committed_events: committed,
+                    readable_floor: Some(ReadableFloor {
+                        oldest_position: first_commit.stream_position,
+                        floor_commit_id: first_commit.commit_id,
+                        floor_reason: ReadableFloorReason::StreamStart,
+                    }),
+                    truncated: false,
+                },
+                &freshness,
+                &keys,
+            )
+            .unwrap();
+        let mut store = crate::state::isolated_store_for_tests("poll-closes-at-equal-boundary");
+        store.ingest_verified_message_commits(&page).unwrap();
+        let cards = poll_cards_from_events_with_sidecar(&realm, &visible, Some(&store), None);
+        assert_eq!(cards.len(), 1);
+        assert!(!cards[0].closed);
+        assert!(!cards[0].provisional);
+        assert_eq!((cards[0].votes_for(0), cards[0].votes_for(1)), (1, 0));
+    }
+
+    // 2. An unrelated plain-text commit at position 3 (committed_at > closes_at) closes the poll
+    //    and excludes position 4, even when position 4 is withheld.
+    {
+        let unrelated_text = json!({
+            "strand_id": STRAND,
+            "track_name": "discussion",
+            "content": {"kind": "ak.content.text", "body": "Unrelated chatter"}
+        });
+        let late_vote = response_payload(&poll, "no", Some(&prior));
+        let (bundle, keys, rows) = verified_realm_fixture_as(
+            seed_realm.clone(),
+            vec![
+                (kind.clone(), definition_with_closes_at(closes_at)),
+                (kind.clone(), vote_at_boundary),
+                (kind.clone(), unrelated_text),
+                (kind.clone(), late_vote),
+            ],
+            "alice.example",
+            DEVICE,
+        );
+        let realm = bundle.realm_id.clone();
+        let visible = vec![serde_json::to_value(&rows[0].event).unwrap()];
+        let mut committed = vec![CommittedEventView::Full(
+            arkret_sdk::CommittedEventFullView {
+                event: bundle.genesis_event.clone(),
+                commit: bundle.genesis_commit.clone(),
+            },
+        )];
+        committed.extend(rows.into_iter().map(CommittedEventView::Full));
+        let post_cutoff = committed.last_mut().unwrap();
+        *post_cutoff = CommittedEventView::Withheld(arkret_sdk::CommittedEventWithheldView {
+            commit: post_cutoff.commit().clone(),
+            event_disclosure: arkret_sdk::EventDisclosure {
+                status: arkret_sdk::EventDisclosureStatus::Withheld,
+            },
+        });
+        let first_commit = committed[0].commit().clone();
+        let stream = bundle.realm_stream_head.stream_ref.clone();
+        let nonce = bundle.current_assertion.nonce.clone();
+        let freshness = RealmAuthorityFreshness::new(fixture_time(100), nonce.clone());
+        let mut replica = garth::RealmReplica::new(realm.clone());
+        replica
+            .install_verified_authority(
+                &arkret_sdk::RealmAuthorityBundleRequestBody {
+                    realm_id: realm.clone(),
+                    nonce,
+                },
+                bundle,
+                &freshness,
+                &keys,
+            )
+            .unwrap();
+        let page = replica
+            .apply_verified_scan(
+                &StreamScanRequestBody {
+                    stream_ref: stream,
+                    direction: StreamScanDirection::After(None),
+                    limit: 100,
+                },
+                StreamScanResponseBody {
+                    committed_events: committed,
+                    readable_floor: Some(ReadableFloor {
+                        oldest_position: first_commit.stream_position,
+                        floor_commit_id: first_commit.commit_id,
+                        floor_reason: ReadableFloorReason::StreamStart,
+                    }),
+                    truncated: false,
+                },
+                &freshness,
+                &keys,
+            )
+            .unwrap();
+        let mut store = crate::state::isolated_store_for_tests("poll-closes-at-unrelated-cutoff");
+        store.ingest_verified_message_commits(&page).unwrap();
+        let cards = poll_cards_from_events_with_sidecar(&realm, &visible, Some(&store), None);
+        assert_eq!(cards.len(), 1);
+        assert!(cards[0].closed);
+        assert!(!cards[0].provisional);
+        assert!(!cards[0].time_expired_awaiting_commit);
+        assert_eq!((cards[0].votes_for(0), cards[0].votes_for(1)), (1, 0));
+    }
+
+    // 3. When wall-clock time is past closes_at without any strictly later stream commit, the poll
+    //    remains open in projection but blocks local vote authoring.
+    {
+        let past_closes_at = fixture_time(-300_000_000);
+        let station = FixtureStation::did_web();
+        let (mut bundle, keys, mut rows) = verified_realm_fixture_as(
+            seed_realm,
+            vec![(kind, definition_with_closes_at(past_closes_at))],
+            "alice.example",
+            DEVICE,
+        );
+        bundle.genesis_commit.committed_at = fixture_time(-300_000_010);
+        bundle.genesis_commit = station.seal_commit(bundle.genesis_commit);
+        rows[0].commit.previous_commit_ref = Some(bundle.genesis_commit.commit_id.clone());
+        rows[0].commit.committed_at = past_closes_at;
+        rows[0].commit = station.seal_commit(rows[0].commit.clone());
+        bundle.realm_stream_head.commit_id = rows[0].commit.commit_id.clone();
+        bundle.current_assertion.realm_stream_head = bundle.realm_stream_head.clone();
+        let nonce = bundle.current_assertion.nonce.clone();
+        station.reassert_for_nonce(&mut bundle, nonce.clone(), fixture_time(100));
+
+        let realm = bundle.realm_id.clone();
+        let actor = rows[0].event.actor_id.clone();
+        let visible = vec![serde_json::to_value(&rows[0].event).unwrap()];
+        let committed = vec![
+            CommittedEventView::Full(arkret_sdk::CommittedEventFullView {
+                event: bundle.genesis_event.clone(),
+                commit: bundle.genesis_commit.clone(),
+            }),
+            CommittedEventView::Full(rows.into_iter().next().unwrap()),
+        ];
+        let first_commit = committed[0].commit().clone();
+        let stream = bundle.realm_stream_head.stream_ref.clone();
+        let freshness = RealmAuthorityFreshness::new(fixture_time(100), nonce.clone());
+        let mut replica = garth::RealmReplica::new(realm.clone());
+        replica
+            .install_verified_authority(
+                &arkret_sdk::RealmAuthorityBundleRequestBody {
+                    realm_id: realm.clone(),
+                    nonce,
+                },
+                bundle,
+                &freshness,
+                &keys,
+            )
+            .unwrap();
+        let page = replica
+            .apply_verified_scan(
+                &StreamScanRequestBody {
+                    stream_ref: stream,
+                    direction: StreamScanDirection::After(None),
+                    limit: 100,
+                },
+                StreamScanResponseBody {
+                    committed_events: committed,
+                    readable_floor: Some(ReadableFloor {
+                        oldest_position: first_commit.stream_position,
+                        floor_commit_id: first_commit.commit_id,
+                        floor_reason: ReadableFloorReason::StreamStart,
+                    }),
+                    truncated: false,
+                },
+                &freshness,
+                &keys,
+            )
+            .unwrap();
+        let mut store = crate::state::isolated_store_for_tests("poll-closes-at-awaiting-commit");
+        store.ingest_verified_message_commits(&page).unwrap();
+        let cards = poll_cards_from_events_with_sidecar(&realm, &visible, Some(&store), None);
+        assert_eq!(cards.len(), 1);
+        assert!(!cards[0].closed);
+        assert!(!cards[0].provisional);
+        assert!(cards[0].time_expired_awaiting_commit);
+        assert!(
+            super::super::poll_submission::verified_poll_response_heads(
+                &cards[0],
+                cards[0].poll_ref.as_ref().unwrap(),
+                &actor,
+            )
+            .is_err()
+        );
+    }
+}

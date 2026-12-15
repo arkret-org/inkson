@@ -2,12 +2,12 @@
 
 use arkret_sdk::{
     AccountId, AgentKeyScope, AgentProvisionAwaitingControllerEvent,
-    AgentProvisionCommitRequestBody, AgentProvisionComplete, DeviceId, Did,
-    IdempotencyKey, ProtocolOperationId,
+    AgentProvisionCommitRequestBody, AgentProvisionComplete, DeviceId, Did, IdempotencyKey,
+    ProtocolOperationId,
 };
 use serde::{Deserialize, Serialize};
 
-use super::{AgentDidKeys, AgentBirth};
+use super::{AgentBirth, AgentDidKeys};
 
 mod resume;
 pub(crate) use resume::resume_ceremony;
@@ -117,8 +117,7 @@ impl ProvisionCeremony {
                     && arkret_sdk::project_did_to_core_id(&did)? == prepared.agent_id
                     && prepared.initial_resolution.did == did
                     && prepared.initial_resolution.version_id == format!("synthetic-did-{head}")
-                    && prepared.initial_resolution.method_history_head
-                        == head,
+                    && prepared.initial_resolution.method_history_head == head,
                 "ceremony preparation replaced its accepted inception"
             );
         }
@@ -264,9 +263,4 @@ impl ProvisionCeremony {
         preserve!(profile_commit);
         Ok(())
     }
-}
-
-#[cfg(test)]
-mod custody_tests {
-    use super::*;
 }

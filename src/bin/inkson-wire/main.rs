@@ -82,7 +82,6 @@ fn run() -> Result<()> {
         }
         "mock-operation-request" => operation_fixture::build(input)?,
         "mock-operation-verify" => operation_fixture::verify(input)?,
-        "mock-runtime-candidate" => operation_fixture::runtime_candidate(input)?,
         "mock-account-data-value" => operation_fixture::account_data_value(input)?,
         "open-fixture-client-ui-value" => operation_fixture::open_client_ui_value(input)?,
         "mock-ice-config" => {

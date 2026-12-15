@@ -295,10 +295,9 @@ pub(crate) fn rebuild_with_closes(
     let mut closes = Vec::new();
     for row in &snapshot.current_state_entries {
         let CurrentState::Value {
-            selector:
-                CurrentSelector::Sidecar {
-                    realm_id: sidecar_id,
-                },
+            selector: CurrentSelector::Sidecar {
+                realm_id: sidecar_id,
+            },
             value,
             ..
         } = row

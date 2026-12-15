@@ -631,7 +631,19 @@ impl LocalStateStore {
         stream: &arkret_sdk::StreamRef,
         poll_position: u64,
     ) -> bool {
-        self.verified_commit_partition_complete_through(stream, poll_position, poll_position)
+        serde_json::to_string(stream)
+            .ok()
+            .and_then(|key| self.load().verified_poll_prefixes.get(&key).cloned())
+            .is_some_and(|prefix| {
+                prefix.contiguous
+                    && prefix.start_position <= poll_position
+                    && poll_position <= prefix.head.stream_position
+                    && prefix
+                        .non_full_positions
+                        .range(poll_position..=prefix.head.stream_position)
+                        .next()
+                        .is_none()
+            })
     }
 
     pub(crate) fn verified_commit_partition_complete_through(
@@ -648,7 +660,31 @@ impl LocalStateStore {
                     && prefix.start_position <= start_position
                     && start_position <= end_position
                     && end_position <= prefix.head.stream_position
+                    && prefix
+                        .non_full_positions
+                        .range(start_position..=end_position)
+                        .next()
+                        .is_none()
             })
+    }
+
+    /// Return the earliest `stream_position > after_position` on `stream` whose
+    /// authoritative `StreamCommit.committed_at` is strictly greater than
+    /// `closes_at` (`committed_at > closes_at`). Includes non-poll commits on
+    /// the same stream so `closes_at` auto-close evaluates the full stream.
+    pub(crate) fn first_stream_commit_after_timestamp(
+        &self,
+        stream: &arkret_sdk::StreamRef,
+        after_position: u64,
+        closes_at: chrono::DateTime<chrono::Utc>,
+    ) -> Option<u64> {
+        let key = serde_json::to_string(stream).ok()?;
+        let prefix = self.load().verified_poll_prefixes.get(&key).cloned()?;
+        let next_pos = after_position.checked_add(1)?;
+        prefix
+            .commit_timestamps
+            .range(next_pos..)
+            .find_map(|(position, committed_at)| (*committed_at > closes_at).then_some(*position))
     }
 }
 
@@ -678,13 +714,30 @@ fn merge_verified_poll_page(
                 && prefix.head.stream_position.checked_add(1) == Some(commit.stream_position)
                 && commit.previous_commit_ref.as_ref() == Some(&prefix.head.commit_id)
         });
-        let start_position = if extends && full {
+        let start_position = if extends {
             previous.map_or(commit.stream_position, |prefix| prefix.start_position)
         } else {
             commit.stream_position
         };
         // A verified re-scan starts at genesis and rebuilds continuity. Late
         // individual rows do not turn a newer verified prefix into a gap.
+        let mut commit_timestamps = previous
+            .map(|prefix| prefix.commit_timestamps.clone())
+            .unwrap_or_default();
+        if let Some(existing_at) = commit_timestamps.get(&commit.stream_position)
+            && *existing_at != commit.committed_at
+        {
+            return Err("conflicting verified poll Commit timestamp".to_owned());
+        }
+        commit_timestamps.insert(commit.stream_position, commit.committed_at);
+        let mut non_full_positions = previous
+            .map(|prefix| prefix.non_full_positions.clone())
+            .unwrap_or_default();
+        if full {
+            non_full_positions.remove(&commit.stream_position);
+        } else {
+            non_full_positions.insert(commit.stream_position);
+        }
         if (commit.stream_position == 0
             && !previous.is_some_and(|prefix| {
                 prefix.contiguous && prefix.start_position == 0 && prefix.head.stream_position > 0
@@ -700,11 +753,14 @@ fn merge_verified_poll_page(
                         stream_position: commit.stream_position,
                     },
                     start_position,
-                    contiguous: full,
+                    contiguous: true,
+                    non_full_positions,
+                    commit_timestamps,
                 },
             );
-        } else if !full && let Some(prefix) = next_prefixes.get_mut(&key) {
-            prefix.contiguous = false;
+        } else if let Some(prefix) = next_prefixes.get_mut(&key) {
+            prefix.non_full_positions = non_full_positions;
+            prefix.commit_timestamps = commit_timestamps;
         }
         let arkret_sdk::CommittedEventView::Full(full) = view else {
             continue;

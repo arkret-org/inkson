@@ -14,7 +14,7 @@ use arkret_sdk::{
     CapabilityActionId, GrantConstraint, GrantConstraintEffect, GrantConstraintKind,
     GrantConstraintSubkind, KeyState, ServiceOperationId,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 
 // ─────────────────────────────────────────────────────────────────────
 // Actor Profile `actor_kind` is non-authoritative display metadata.
@@ -363,47 +363,6 @@ pub fn requested_scope_for_presets(
 /// Builds a standard HTTPS Universal/App Link whose host is the
 /// deployment's `arkret_base_url` (a custom URI scheme is forbidden).
 /// The fragment carries only a short handoff token; runtimes resolve it through
-/// `POST /_arkret/open/agent-pairing/resolve` to obtain the bootstrap and its
-/// Station-supplied runtime identity.
-pub fn build_agent_pairing_deep_link(base_url: &str, pairing_token: &str) -> String {
-    let base = base_url.trim_end_matches('/');
-    format!("{base}/_arkret/open/agent-pairing/resolve#token={pairing_token}")
-}
-
-pub fn build_agent_pairing_handoff_token(pairing_request_id: &str, pairing_code: &str) -> String {
-    arkret_sdk::base64url_encode(
-        serde_json::to_vec(&json!({
-            "r": pairing_request_id,
-            "c": pairing_code,
-        }))
-        .unwrap_or_default(),
-    )
-}
-
-pub fn render_agent_pairing_qr_svg(deep_link: &str) -> String {
-    if deep_link.trim().is_empty() {
-        return String::new();
-    }
-    match qrcode::QrCode::with_error_correction_level(deep_link.as_bytes(), qrcode::EcLevel::M) {
-        Ok(code) => code
-            .render::<qrcode::render::svg::Color<'_>>()
-            .min_dimensions(192, 192)
-            .quiet_zone(true)
-            .build(),
-        Err(_) => String::new(),
-    }
-}
-
-/// Expand one preset into a canonical `ak.capability.grant` Event payload.
-/// The agent principal id is the
-/// grant `subject`; `realm_id` scopes it; `expires_at` (RFC3339 Z)
-/// bounds the TTL. This is a separate Realm-scoped grant and is never
-/// materialized by provisioning.
-///
-/// `acting_on_behalf_allowed` additionally attaches a `claim_based` /
-/// `accountability` constraint (`controller_approval_required=true`) per
-/// §4.10 so the high-risk executor path cannot run without controller
-/// approval.
 /// R3 spec sync (b47ff6ec) — UI label for an agent FSM state.
 ///
 /// `ak.agent.{pause,resume,deactivate}` uses sequenced domain transitions (terminal:

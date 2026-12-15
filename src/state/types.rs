@@ -105,6 +105,10 @@ pub(crate) struct VerifiedPollPrefix {
     pub head: arkret_sdk::CommitStreamHead,
     pub start_position: u64,
     pub contiguous: bool,
+    #[serde(default)]
+    pub non_full_positions: imbl::OrdSet<u64>,
+    #[serde(default)]
+    pub commit_timestamps: imbl::OrdMap<u64, DateTime<Utc>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

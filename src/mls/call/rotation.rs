@@ -417,9 +417,10 @@ async fn resolve_call_governance_station(
             if genesis.session() != own.session()? || genesis.request() != &realm_id.event_id() {
                 anyhow::bail!("Call genesis belongs to another request or session");
             }
-            let is_sidecar = genesis
-                .value()
-                .is_ok_and(|row| row.reducer_input().is_some_and(arkret_sdk::Event::is_sidecar_genesis));
+            let is_sidecar = genesis.value().is_ok_and(|row| {
+                row.reducer_input()
+                    .is_some_and(arkret_sdk::Event::is_sidecar_genesis)
+            });
             if is_sidecar {
                 let did = arkret_identity::verification_method_did(signing_method)?;
                 ensure!(

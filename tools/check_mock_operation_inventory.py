@@ -300,21 +300,23 @@ def serialized(value: Any) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--check", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true")
+    mode.add_argument("--write", action="store_true")
     args = parser.parse_args()
     generated = serialized(generate())
-    if args.check:
-        current = OUTPUT_PATH.read_text(encoding="utf-8") if OUTPUT_PATH.exists() else ""
-        if current != generated:
-            print(
-                f"{OUTPUT_PATH.relative_to(REPO)} is stale; regenerate with {Path(__file__).name}",
-                file=sys.stderr,
-            )
-            return 1
-        print(f"checked {OUTPUT_PATH.relative_to(REPO)}")
+    if args.write:
+        OUTPUT_PATH.write_text(generated, encoding="utf-8", newline="\n")
+        print(f"generated {OUTPUT_PATH.relative_to(REPO)}")
         return 0
-    OUTPUT_PATH.write_text(generated, encoding="utf-8", newline="\n")
-    print(f"generated {OUTPUT_PATH.relative_to(REPO)}")
+    current = OUTPUT_PATH.read_text(encoding="utf-8") if OUTPUT_PATH.exists() else ""
+    if current != generated:
+        print(
+            f"{OUTPUT_PATH.relative_to(REPO)} is stale; regenerate with {Path(__file__).name} --write",
+            file=sys.stderr,
+        )
+        return 1
+    print(f"checked {OUTPUT_PATH.relative_to(REPO)}")
     return 0
 
 

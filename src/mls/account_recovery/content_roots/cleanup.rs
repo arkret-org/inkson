@@ -21,10 +21,15 @@ async fn original(
     id: &EventId,
 ) -> Result<CommittedEventFullView> {
     let full = if entry.effective_scope == arkret_sdk::ScopeRef::realm(pcr.realm()?.clone()) {
-        pcr.read_original(id).await?.full()?.clone()
+        pcr.read_original(id)
+            .await
+            .map_err(|_| anyhow::Error::new(super::UnavailableHistoryItem::Original(id.clone())))?
+            .full()?
+            .clone()
     } else {
         garth::own_station_results::read_window_dependency_by_event_id(source, id)
-            .await?
+            .await
+            .map_err(|_| anyhow::Error::new(super::UnavailableHistoryItem::Original(id.clone())))?
             .full()?
             .clone()
     };
@@ -112,7 +117,12 @@ async fn rekeyed(
     let root = vault
         .root_for_group_state(scope, &winner.event.event_id)
         .await?
-        .context("winning epoch root has not been recovered locally")?;
+        .ok_or_else(|| {
+            anyhow::Error::new(super::UnavailableHistoryItem::Root {
+                root: digest.clone(),
+                event: winner.event.event_id.clone(),
+            })
+        })?;
     ensure!(
         root.root_context.genesis_event_ref == entry.genesis_event_ref
             && root.root_context.epoch == remove_epoch
@@ -198,48 +208,54 @@ fn verify_retired_response(
     );
     let expected_entry_digest =
         arkret_sdk::Hash::new(arkret_sdk::canonical::canonical_sha256(entry)?)?;
-    let (proof_replacement, proof_digest, proof_entry_digest, proof_scope, proof_genesis, proof_sig) =
-        match proof {
-            ContentScopeRetirementProof::Removed {
-                replacement,
-                inventory_digest,
-                inventory_entry_digest,
-                effective_scope,
-                genesis_event_ref,
-                remaining_old_leaf_count,
-                signature,
-                ..
-            } => {
-                ensure!(
-                    *remaining_old_leaf_count == 0,
-                    "removed proof retains displaced endpoint leaves"
-                );
-                (
-                    replacement,
-                    inventory_digest,
-                    inventory_entry_digest,
-                    effective_scope,
-                    genesis_event_ref,
-                    signature,
-                )
-            }
-            ContentScopeRetirementProof::Terminated {
-                replacement,
-                inventory_digest,
-                inventory_entry_digest,
-                effective_scope,
-                genesis_event_ref,
-                signature,
-                ..
-            } => (
+    let (
+        proof_replacement,
+        proof_digest,
+        proof_entry_digest,
+        proof_scope,
+        proof_genesis,
+        proof_sig,
+    ) = match proof {
+        ContentScopeRetirementProof::Removed {
+            replacement,
+            inventory_digest,
+            inventory_entry_digest,
+            effective_scope,
+            genesis_event_ref,
+            remaining_old_leaf_count,
+            signature,
+            ..
+        } => {
+            ensure!(
+                *remaining_old_leaf_count == 0,
+                "removed proof retains displaced endpoint leaves"
+            );
+            (
                 replacement,
                 inventory_digest,
                 inventory_entry_digest,
                 effective_scope,
                 genesis_event_ref,
                 signature,
-            ),
-        };
+            )
+        }
+        ContentScopeRetirementProof::Terminated {
+            replacement,
+            inventory_digest,
+            inventory_entry_digest,
+            effective_scope,
+            genesis_event_ref,
+            signature,
+            ..
+        } => (
+            replacement,
+            inventory_digest,
+            inventory_entry_digest,
+            effective_scope,
+            genesis_event_ref,
+            signature,
+        ),
+    };
     ensure!(
         proof_replacement == replacement
             && proof_digest == inventory_digest
@@ -375,8 +391,9 @@ mod tests {
         ContentRecoveryScopeCleanupRequestBody,
         ContentRecoveryScopeCleanupAuthorization,
     ) {
-        let f = arkret_schema_conformance::spec_json_artifact("fixtures/content-history-fixture.json")
-            .unwrap();
+        let f =
+            arkret_schema_conformance::spec_json_artifact("fixtures/content-history-fixture.json")
+                .unwrap();
         let f = &f["scope_retirement"];
         let source: ContentRecoveryScopeCleanupAuthorization =
             serde_json::from_value(f["authorization"].clone()).unwrap();
@@ -455,7 +472,8 @@ mod tests {
                     .unwrap();
             retired.cleanup.retirement_proof = proof;
             retired.delivery_attestation.proof_digest = proof_digest.clone();
-            let deliv_sig = signing_key.sign(&retired.delivery_attestation.signing_bytes().unwrap());
+            let deliv_sig =
+                signing_key.sign(&retired.delivery_attestation.signing_bytes().unwrap());
             retired.delivery_attestation.signature.signature = arkret_sdk::Base64UrlString::new(
                 arkret_sdk::canonical::base64url_encode(deliv_sig.to_bytes()),
             )
@@ -470,11 +488,13 @@ mod tests {
             .unwrap();
             response = ContentRecoveryScopeCleanupSelfResponseBody {
                 delivery: ContentRecoveryScopeCleanupResponseBody::Retired(retired),
-                attestor_signing_key: Some(arkret_models_crypto::ContentScopeRetirementSigningKey {
-                    proof_digest,
-                    verification_method,
-                    public_key_base64url: pk_b64.clone(),
-                }),
+                attestor_signing_key: Some(
+                    arkret_models_crypto::ContentScopeRetirementSigningKey {
+                        proof_digest,
+                        verification_method,
+                        public_key_base64url: pk_b64.clone(),
+                    },
+                ),
                 delivery_signing_key: Some(
                     arkret_models_crypto::ContentScopeRetirementDeliverySigningKey {
                         delivery_digest,
@@ -560,7 +580,7 @@ mod tests {
             )
             .is_err()
         );
-        let (expired_response, _, _) = test_self_retirement(false);
+        let (expired_response, ..) = test_self_retirement(false);
         let expired_at = match &expired_response.delivery {
             ContentRecoveryScopeCleanupResponseBody::Retired(retired) => {
                 retired.delivery_attestation.expires_at

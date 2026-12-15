@@ -38,7 +38,8 @@ pub(crate) struct RealmProjectionInput {
     /// Initial history access selected at creation time.
     pub history_access: String,
     pub plaintext_visible_services: Vec<String>,
-    pub collaboration_role: Option<arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose>,
+    pub collaboration_role:
+        Option<arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose>,
 }
 
 /// Caller-supplied fields for an optimistic Space projection body.
@@ -156,7 +157,8 @@ pub(crate) struct RealmProjectionBody {
     history_access: String,
     plaintext_visible_services: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    collaboration_role: Option<arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose>,
+    collaboration_role:
+        Option<arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose>,
     summary: RealmProjectionSummary,
     #[serde(rename = "timeline")]
     event_feed: ProjectionEventFeed,
@@ -641,7 +643,9 @@ fn unavailable_space_navigation_ids(
 
 pub fn realm_tree_nodes_from_sync_realms_with_roles(
     realms: &impl crate::state::account_items::ReadMap<Value>,
-    collaboration_roles: &impl crate::state::account_items::ReadMap<arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose>,
+    collaboration_roles: &impl crate::state::account_items::ReadMap<
+        arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose,
+    >,
 ) -> Vec<RealmTreeNode> {
     let unavailable = unavailable_space_navigation_ids(realms);
     let mut previews: Vec<RealmTreeNode> = realms

@@ -20,6 +20,8 @@ FIXTURE = REPO / "tests/contract/fixtures/native-read-evidence.json"
 MANIFEST = FIXTURE.with_suffix(".manifest.json")
 PRODUCER_TEST = "public_read_contracts_preserve_fourteen_native_authority_closures"
 RETIRED_CONSENT_GET = "ak.self.consent.resource.get.v1"
+RETIRED_THIRD_PARTY_USERS = "ak.edge.applet.third_party_users.read.list.v1"
+RETIRED_ARCHIVAL_OPERATIONS = {RETIRED_CONSENT_GET, RETIRED_THIRD_PARTY_USERS}
 
 def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
@@ -36,7 +38,7 @@ def operation_ids():
 def validate_error_surface():
     rows = read(SPEC_ARTIFACTS / "registry/operations-error-mapping.json")["operations"]
     mapping = {row["operation_id"]: row for row in rows}
-    for identifier in ("ak.edge.applet.third_party_users.read.list.v1", "ak.self.realm_actor.read.material.v1"):
+    for identifier in ("ak.edge.applet.ghost.read.resolve.v1", "ak.self.realm_actor.read.material.v1"):
         assert "not_found" in mapping[identifier]["operation_specific"], f"native non-enumerating error missing: {identifier}"
     assert "not_found" not in mapping["ak.self.consent.read.list.v1"]["operation_specific"], "an unavailable archive is not an absent Consent collection"
 
@@ -119,7 +121,7 @@ def validate(corpus, manifest, fixture_digest=None):
     rows = corpus["operations"]
     archived_ids = {row["operation_id"] for row in rows}
     assert len(rows) == len(archived_ids), "duplicate native read transcript"
-    assert archived_ids - {RETIRED_CONSENT_GET} == operation_ids(), "current native read transcript coverage changed"
+    assert archived_ids - RETIRED_ARCHIVAL_OPERATIONS == operation_ids(), "current native read transcript coverage changed"
     assert manifest["producer_test"] == PRODUCER_TEST
     assert manifest["native_result"] == {"passed": 1, "failed": 0, "ignored": 0}
     assert fixture_digest is None or fixture_digest == manifest["corpus_sha256"], "archival response bytes changed; rerun the native producer"
@@ -132,6 +134,9 @@ def validate(corpus, manifest, fixture_digest=None):
             assert row["method"] == "GET" and urlsplit(row["path"]).path == "/_arkret/self/consent/result"
             assert row["request_body"] is None
             validate_schema(registry, "schemas/consent-operations.schema.json#/$defs/consent_view", row["response_body"], identifier)
+            continue
+        if identifier == RETIRED_THIRD_PARTY_USERS:
+            assert identifier not in inventory, "retired third-party users read returned to the live inventory"
             continue
         operation = inventory[identifier]
         assert row["method"] == operation["method"]
