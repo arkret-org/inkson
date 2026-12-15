@@ -29,6 +29,7 @@ pub(crate) struct MessageAuthoringPlan {
     scope: arkret_sdk::ScopeRef,
     actor_id: arkret_sdk::ActorId,
     intent: MessageAuthoringIntent,
+    sealed_metadata: Option<arkret_sdk::MessageMetadata>,
     created_at: chrono::DateTime<chrono::Utc>,
 }
 
@@ -147,6 +148,7 @@ impl EventSubmitter {
         realm_id: &str,
         scope: arkret_sdk::ScopeRef,
         intent: MessageAuthoringIntent,
+        sealed_metadata: Option<arkret_sdk::MessageMetadata>,
         created_at: chrono::DateTime<chrono::Utc>,
     ) -> std::result::Result<MessageAuthoringPlan, MessageAuthoringFailure> {
         let account = self.authority().map_err(failure)?.clone();
@@ -158,6 +160,7 @@ impl EventSubmitter {
             scope,
             actor_id: arkret_sdk::ActorId::account(account),
             intent,
+            sealed_metadata,
             created_at,
         })
     }
@@ -202,7 +205,7 @@ impl EventSubmitter {
         tracing::warn!(stage = "authoring", "ordinary message pre-submit stage");
         timing.mark("direct authority");
         let event = self
-            .author_message_intent(&event_intent, &plan.intent)
+            .author_message_intent(&event_intent, &plan.intent, plan.sealed_metadata.as_ref())
             .await
             .map_err(|error| classify_presubmit_failure(&error))?;
         timing.mark("author and sign");
@@ -213,6 +216,7 @@ impl EventSubmitter {
         &self,
         intent: &arkret_sdk::EventIntent,
         message: &MessageAuthoringIntent,
+        sealed_metadata: Option<&arkret_sdk::MessageMetadata>,
     ) -> anyhow::Result<arkret_sdk::AuthoredEvent> {
         if !matches!(
             message.content,
@@ -316,7 +320,11 @@ impl EventSubmitter {
             producer.authorization_event_ref == native.device_projection.device_authorize_event_id,
             "encrypted message leaf differs from current native Device authorization"
         );
-        prepared.validate_message_encryption_binding(message, &producer)?;
+        prepared.validate_message_with_authenticated_metadata(
+            message,
+            &producer,
+            sealed_metadata,
+        )?;
         check()?;
         let mut event = prepared.clone().author_with_digest_suite(suite)?;
         self.sign_authored_event(&prepared, &mut event, proof_context)?;

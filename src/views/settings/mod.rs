@@ -712,6 +712,8 @@ pub(crate) fn page_with_header(
                             ),
                             {
                                 let ctx = context.clone();
+                                let expanded_notices =
+                                    scope.cage(std::collections::BTreeSet::new());
                                 let actions = scope.bond(move ||(crate::navigation_notifications::settings_actions(&ctx),crate::navigation_notifications::NavigationNotifications::current(&ctx).account_events));
                                 let ctx = context.clone();
                                 crate::presentation::widgets::reactive_distinct(
@@ -741,6 +743,8 @@ pub(crate) fn page_with_header(
                                         rows.push(crate::app::notification_activities(
                                             scope,
                                             ctx.clone(),
+                                            expanded_notices,
+                                            "account".to_owned(),
                                             events,
                                             false,
                                         ));

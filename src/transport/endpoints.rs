@@ -333,7 +333,7 @@ impl MlsEndpoints<'_> {
 
     pub async fn consume_key_package(
         &self,
-        request: &arkret_sdk::KeyPackagesConsumeRequestBody,
+        request: &arkret_sdk::RecipientMlsDurableReceipt,
     ) -> anyhow::Result<arkret_sdk::KeyPackagesConsumeResponseBody> {
         request.validate_shape().map_err(anyhow::Error::msg)?;
         self.transport

@@ -109,6 +109,7 @@ pub async fn send_native_ordinary_mls_message(
         None,
         format!("native-message:{}", crate::operation::uuid_v7()),
         Vec::new(),
+        None,
         created_at,
     );
     send.await.map_err(anyhow::Error::msg)

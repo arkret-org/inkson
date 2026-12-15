@@ -74,7 +74,7 @@ impl CommittedAccountRead {
     }
     pub(crate) async fn pending_consumes(
         &self,
-    ) -> anyhow::Result<Vec<(String, arkret_sdk::KeyPackagesConsumeRequestBody)>> {
+    ) -> anyhow::Result<Vec<(String, arkret_sdk::RecipientMlsDurableReceipt)>> {
         let rows: imbl::OrdMap<String, String> =
             self.map("mls_pending_keypackage_consumes", None).await?;
         rows.into_iter()

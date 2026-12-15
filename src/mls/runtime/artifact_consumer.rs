@@ -1320,7 +1320,7 @@ async fn persist_joined_welcome(
     group: &arkret_sdk::ArkretMlsGroup,
     snapshot_secret: &str,
     accepted_event_id: arkret_sdk::EventId,
-    consume: &arkret_sdk::KeyPackagesConsumeRequestBody,
+    consume: &arkret_sdk::RecipientMlsDurableReceipt,
     single_use: bool,
     accepted_source: &AcceptedWelcomeCommit,
     authority: &arkret_sdk::AccountId,
@@ -1349,7 +1349,7 @@ async fn record_joined_welcome(
     scope: &arkret_sdk::ScopeRef,
     envelope: garth::mls::checkpoint::MlsLocalCheckpointEnvelope,
     accepted_event_id: &arkret_sdk::EventId,
-    consume: &arkret_sdk::KeyPackagesConsumeRequestBody,
+    consume: &arkret_sdk::RecipientMlsDurableReceipt,
 ) -> Result<(), String> {
     record_joined_welcome_guarded(
         state,
@@ -1368,7 +1368,7 @@ async fn record_joined_welcome_guarded(
     scope: &arkret_sdk::ScopeRef,
     envelope: garth::mls::checkpoint::MlsLocalCheckpointEnvelope,
     accepted_event_id: &arkret_sdk::EventId,
-    consume: &arkret_sdk::KeyPackagesConsumeRequestBody,
+    consume: &arkret_sdk::RecipientMlsDurableReceipt,
     single_use_welcome: bool,
     guard: impl FnOnce(&crate::state::LocalStateStore) -> Result<(), String> + garth::MaybeSend,
 ) -> Result<(), String> {
@@ -1563,7 +1563,7 @@ mod tests {
         );
     }
 
-    fn consume_command() -> arkret_sdk::KeyPackagesConsumeRequestBody {
+    fn consume_command() -> arkret_sdk::RecipientMlsDurableReceipt {
         let method = arkret_sdk::DidUrl::new("did:web:alice.example#device").unwrap();
         let signature = || arkret_sdk::KeyOperationSignature {
             kid: arkret_sdk::NonEmptyString::new(method.as_str().to_owned()).unwrap(),
@@ -1573,7 +1573,7 @@ mod tests {
         let delivery = welcome_delivery(arkret_wire::EndpointId::Device {
             device_id: device_id(),
         });
-        arkret_sdk::KeyPackagesConsumeRequestBody {
+        arkret_sdk::RecipientMlsDurableReceipt {
             claim_id: delivery.keypackage_claim_ref.clone(),
             domain: arkret_sdk::NonEmptyString::new(
                 arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1.to_owned(),

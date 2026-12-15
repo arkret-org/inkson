@@ -635,6 +635,7 @@ fn local_event_sourced_ops_recover_authors_without_per_tab_backfill() {
             "realm_id": TEST_REALM_ID,
             "payload": {
                 "strand_id": strand_id,
+                "expected_synthesis_commit_id": null,
                 "patch": { "tracks.synthesis.content": content_patch_value("alice synthesis") }
             }
         }),
@@ -646,6 +647,7 @@ fn local_event_sourced_ops_recover_authors_without_per_tab_backfill() {
             "realm_id": TEST_REALM_ID,
             "payload": {
                 "strand_id": strand_id,
+                "expected_synthesis_commit_id": arkret_sdk::StreamCommitId::from_digest([9; 32]),
                 "patch": {
                     "tracks.synthesis.content": content_patch_value("alice synthesis\n\n---\n\nbob synthesis")
                 }
@@ -707,6 +709,7 @@ fn engine_ingest_dedupes_resent_strand_update_by_canonical_event_id() {
         "realm_id": "ak:realm:AhqX99K03QXK2MTH4KkLKdcUAjZEYYcxENCdxK3f6nN0",
         "payload": {
             "strand_id": "ak:strand:AbQHDTvS4ZELwYOPkH_Rdpweaio8GKWhHTHvvDJIAgzZ",
+            "expected_synthesis_commit_id": null,
             "patch": { "tracks.synthesis.content": content_patch_value("alice synthesis") }
         }
     });

@@ -16,6 +16,7 @@ pub(super) struct ShellState {
     pub agents_loaded: Cage<bool>,
     pub own_agents_expanded: Cage<bool>,
     pub expanded_contacts: Cage<BTreeSet<String>>,
+    pub expanded_notices: Cage<BTreeSet<(u64, String)>>,
     pub expanded_realms: Cage<BTreeSet<String>>,
     pub row_menu: Cage<Option<String>>,
     pub invite_realm: Cage<Option<String>>,
@@ -42,6 +43,7 @@ impl ShellState {
             agents_loaded: scope.cage(false),
             own_agents_expanded: scope.cage(true),
             expanded_contacts: scope.cage(BTreeSet::new()),
+            expanded_notices: scope.cage(BTreeSet::new()),
             expanded_realms: scope.cage(
                 context
                     .state_store

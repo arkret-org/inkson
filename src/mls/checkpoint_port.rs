@@ -116,7 +116,7 @@ pub(crate) async fn read_durable_checkpoint(
 
 pub(crate) async fn read_durable_consumes(
     state: &StateStoreHandle,
-) -> anyhow::Result<Vec<(String, arkret_sdk::KeyPackagesConsumeRequestBody)>> {
+) -> anyhow::Result<Vec<(String, arkret_sdk::RecipientMlsDurableReceipt)>> {
     let mut read = state.read(LocalStateStore::capture_committed_account_read)?;
     for _ in 0..COMMITTED_READ_ATTEMPTS {
         let consumes = read.pending_consumes().await;

@@ -293,6 +293,16 @@ pub(crate) fn verified_realm_fixture_signed_by(
     .sign_verifiable(&event_signer)
     .unwrap()
     .expect_verifiable();
+    // The genesis digest, not the fixture seed, identifies the signed Realm.
+    let derived = genesis.require_realm_id().unwrap();
+    let mut entries = entries;
+    for (kind, payload) in &mut entries {
+        if kind == "ak.member.state"
+            && payload.get("realm_id").and_then(Value::as_str) == Some(realm_seed.as_str())
+        {
+            payload["realm_id"] = json!(derived);
+        }
+    }
     verified_realm_fixture_from_genesis(station, genesis, entries, principal, device_id)
 }
 

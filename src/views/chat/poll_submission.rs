@@ -93,7 +93,7 @@ pub(super) async fn submit_poll_close(
                 arkret_sdk::mls::encrypted_envelope_from_payload(&encryption.content)?;
             let intent = draft.install_payload(PollClosePayload::Encrypted {
                 strand_id,
-                encrypted_content,
+                encrypted_content: Box::new(encrypted_content),
             })?;
             store
                 .read(|state| state.begin_durable_flush())?
@@ -229,6 +229,7 @@ pub(super) async fn submit_poll_operation(
                 None,
                 build.message_local_operation_id.to_string(),
                 authoring.blob_refs,
+                authoring.sealed_metadata,
                 authoring.created_at,
             )
             .await

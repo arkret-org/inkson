@@ -30,18 +30,17 @@ async fn submit_agent_key_authorize_event(
     operation: &crate::operation::LocalOperation,
     claim: arkret_wire::AgentRuntimeKeyClaim,
 ) -> anyhow::Result<arkret_sdk::EventId> {
-    let draft = submitter.author_for_direct_submission(operation).await?;
-    let mut submission = submitter
-        .prepare_initial_submissions(std::slice::from_ref(&draft))
-        .await?
-        .pop()
-        .ok_or_else(|| anyhow::anyhow!("Agent key authorization submission is missing"))?;
-    let event_id = submission.event.event_id.clone();
-    submission.agent_runtime_key_claim = Some(Box::new(claim));
-    let publication = submitter.verify_publication(submission)?;
-    let outcome = submitter.http().submit_event(&publication).await?;
-    crate::ephemeral::ensure_authority_accepted(outcome)?;
-    Ok(event_id)
+    let progress = submitter
+        .submit_runtime_authorization(operation, claim)
+        .await?;
+    let commit = progress
+        .commit
+        .ok_or_else(|| anyhow::anyhow!("Agent authorization has no covering commit"))?;
+    anyhow::ensure!(
+        commit.event_ref.as_str() == progress.event_id,
+        "Agent authorization commit differs"
+    );
+    Ok(commit.event_ref)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +60,8 @@ pub(super) struct AgentAdminController {
     pub(super) list_status: Cage<String>,
     pub(super) list_phase: Cage<AgentListPhase>,
     pub(super) last_op_status: Cage<String>,
+    pub(super) runtime_target:
+        Cage<Option<arkret_models_collaboration::agent_operations::AgentProvisionComplete>>,
     /// Guards against an out-of-order directory response overwriting a newer
     /// one: every refresh claims the next epoch and drops its own result once
     /// the epoch has moved on.
@@ -233,6 +234,22 @@ impl AgentAdminController {
                     }
                     match fetch_agent_details(&base, &api_token, &id).await {
                         Ok(view) => {
+                            if let Some(account) = _context.active_account.get_untracked()
+                                && let Ok(vault) = crate::outbound_store::InksonOutboundStore::open(
+                                    &account.authority,
+                                    crate::outbound_store::OutboundLane::Standard,
+                                )
+                                && let Ok(target) = vault
+                                    .agent_runtime_target(&account.authority, &base, &id)
+                                    .await
+                                && detail_refresh_epoch.get_untracked() == request_epoch
+                                && _context
+                                    .active_account
+                                    .get_untracked()
+                                    .is_some_and(|current| current.authority == account.authority)
+                            {
+                                self.runtime_target.revise(|value| *value = target);
+                            }
                             agents.revise(|rows| {
                                 apply_agent_detail_read(
                                     rows,
@@ -919,6 +936,8 @@ impl AgentAdminController {
                     return;
                 }
             };
+        self.runtime_target
+            .revise(|current| *current = Some(outcome));
         last_op_status.revise(|value| {
             let next = format!(
                 "Created {} with a Station-committed Agent PCR.",

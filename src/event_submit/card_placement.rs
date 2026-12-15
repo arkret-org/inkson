@@ -11,7 +11,7 @@ impl EventSubmitter {
         operation: &LocalOperation,
         placement: CardPlacement,
     ) -> anyhow::Result<EventSubmissionProgress> {
-        self.submit_sdk_event_inner(operation, Some(placement), None)
+        self.submit_sdk_event_inner(operation, Some(placement), None, None)
             .await
     }
 

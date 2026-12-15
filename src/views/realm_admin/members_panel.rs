@@ -818,7 +818,11 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, realm: String) -> 
     stack(
         "timeline realm-members-panel",
         vec![
-            status(state.controller.status_msg),
+            // Keep the command receipt mounted while the modal and roster change.
+            paragraph(
+                "muted write-status member-command-status",
+                state.controller.status_msg,
+            ),
             stack(
                 "member-permission-status",
                 vec![status(state.controller.permission_status)],
@@ -1502,8 +1506,6 @@ fn invite_modal(_scope: &Scope, state: &MembersPage) -> View {
             vec![
                 status(state.controller.status_msg),
                 status(state.controller.permission_status),
-                status(feedback),
-                contact_list,
                 Box::new(
                     sapid::field("invite-target-input")
                         .unstyled()
@@ -1551,6 +1553,9 @@ fn invite_modal(_scope: &Scope, state: &MembersPage) -> View {
                         });
                     },
                 ),
+                // Keep the direct target and action together as contact rows arrive.
+                paragraph("muted invite-contacts-status", feedback),
+                contact_list,
             ],
         );
         let mut body = Some(Box::new(glory::ui::group().fill(vec![

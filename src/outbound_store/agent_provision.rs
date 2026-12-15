@@ -44,6 +44,32 @@ impl InksonOutboundStore {
         }
         Ok(())
     }
+    pub(crate) async fn agent_runtime_target(
+        &self,
+        authority: &arkret_sdk::AccountId,
+        base: &str,
+        agent_id: &str,
+    ) -> garth::Result<Option<arkret_sdk::AgentProvisionComplete>> {
+        self.check_agent_ceremony_vault(authority)?;
+        self.mutate_state(|state| {
+            Ok(state
+                .agent_provision_records
+                .iter()
+                .filter(|record| {
+                    &record.authority == authority
+                        && record.principal_endpoint == base
+                        && record.is_complete()
+                })
+                .filter_map(|record| record.outcome.as_ref())
+                .find(|receipt| {
+                    receipt.agent_id.as_str() == agent_id
+                        && &receipt.controller_account_id == authority
+                })
+                .cloned())
+        })
+        .await
+    }
+
     pub(crate) async fn pending_agent_provisions(
         &self,
         authority: &arkret_sdk::AccountId,

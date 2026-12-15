@@ -553,6 +553,7 @@ pub(crate) type SecureControlPlan = Box<
 
 /// One ordinary message, ready to be completed by the account's own Station.
 pub(crate) struct SecureMessageAuthoring {
+    pub sealed_metadata: Option<arkret_sdk::MessageMetadata>,
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub strand_id: String,
     pub blob_refs: Vec<String>,
@@ -639,18 +640,27 @@ pub(crate) async fn build_secure_send(
         .referenced_blobs()
         .map_err(|e| format!("private attachment references: {e}"))?;
     let created_at = crate::clock::now_utc_millis();
-    let plaintext_message = crate::views::chat::model::chat_message_authoring_intent(
+    let sealed_metadata: Option<arkret_sdk::MessageMetadata> = metadata_plaintext_bytes
+        .map(serde_json::from_slice)
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    let mut plaintext_message = crate::views::chat::model::chat_message_authoring_intent(
         strand_id,
         arkret_sdk::MessageAuthoringContent::Plaintext {
             content: serde_json::from_slice(plaintext_bytes).map_err(|e| e.to_string())?,
-            metadata: metadata_plaintext_bytes
-                .map(serde_json::from_slice)
-                .transpose()
-                .map_err(|e| e.to_string())?,
+            metadata: sealed_metadata.clone().map(|mut metadata| {
+                metadata.sidecar_exchange_binding = None;
+                metadata.sidecar_exchange_ref = None;
+                metadata
+            }),
         },
         reply_to,
     )
     .map_err(|e| e.to_string())?;
+    if let Some(metadata) = &sealed_metadata {
+        plaintext_message.sidecar_exchange_binding = metadata.sidecar_exchange_binding.clone();
+        plaintext_message.sidecar_exchange_ref = metadata.sidecar_exchange_ref.clone();
+    }
     let submitter = api
         .event_submitter()
         .map_err(|e| e.to_string())?
@@ -785,6 +795,7 @@ pub(crate) async fn build_secure_send(
 
     Ok(SecureSendBuild {
         message_plan: SecureWritePlan::Message(SecureMessageAuthoring {
+            sealed_metadata,
             created_at,
             strand_id: strand_id.to_owned(),
             blob_refs: attachment_refs,
@@ -1074,6 +1085,7 @@ pub(crate) async fn submit_secure_send(
                 authoring.reply_to.as_deref(),
                 message_local_operation_id.to_string(),
                 authoring.blob_refs,
+                authoring.sealed_metadata,
                 authoring.created_at,
             )
             .await

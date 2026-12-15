@@ -208,7 +208,7 @@ mod tests {
             commit_id: StreamCommitId::from_digest([9; 32]),
             stream_position: 9,
         };
-        let material = arkret_models_collaboration::SignalProductAuthority::Realm(
+        let material = arkret_models_collaboration::SignalProductAuthority::Realm(Box::new(
             arkret_models_collaboration::RealmSignalProductAuthority {
                 authority_commit_id: head.commit_id.clone(),
 
@@ -223,7 +223,7 @@ mod tests {
                 profile_actions: vec![],
                 agent: None,
             },
-        );
+        ));
         let mut admitted = AdmittedSignal {
             domain: arkret_sdk::SignalSequenceDomain {
                 sender_actor_id: actor,

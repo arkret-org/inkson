@@ -73,7 +73,7 @@ pub(crate) fn sign_welcome_consume(
     device_id: &arkret_sdk::DeviceId,
     station: &arkret_sdk::DidCoreId,
     joined_epoch: u64,
-) -> Result<arkret_sdk::KeyPackagesConsumeRequestBody, String> {
+) -> Result<arkret_sdk::RecipientMlsDurableReceipt, String> {
     let signer = crate::event_signer::active_signer()
         .ok_or_else(|| "KeyPackage consume requires an active device signer".to_owned())?;
     let principal = arkret_sdk::Did::new(signer.signer_did().to_owned())

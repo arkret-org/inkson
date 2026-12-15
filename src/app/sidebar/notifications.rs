@@ -436,19 +436,31 @@ pub(in crate::app) fn source_detail(scope: &Scope, context: Rc<InksonContext>) -
 pub(crate) fn activities(
     scope: &Scope,
     context: Rc<InksonContext>,
+    expanded_groups: Cage<std::collections::BTreeSet<(u64, String)>>,
+    realm: String,
     items: Vec<StoredNotification>,
     direct: bool,
 ) -> View {
     if items.is_empty() {
         return empty();
     }
-    let expanded = scope.cage(false);
+    // Sync can rebuild the row between opening a group and marking it read.
+    // Keep the user's choice on the authenticated shell across those renders.
+    let key = (context.session_generation.get_untracked(), realm);
+    let expanded = scope.bond({
+        let key = key.clone();
+        move || expanded_groups.get().contains(&key)
+    });
     let label = format!("{} ({})", context.tr("attention.unread"), items.len());
     stack(
         "notice-activity",
         vec![
             action("btn sm notice-activity-toggle", label, move || {
-                expanded.revise(|v| *v = !*v)
+                expanded_groups.revise(|groups| {
+                    if !groups.remove(&key) {
+                        groups.insert(key.clone());
+                    }
+                })
             }),
             reactive_distinct(expanded, move |scope, open| {
                 if !open {

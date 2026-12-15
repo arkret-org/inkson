@@ -2035,7 +2035,7 @@ impl EventSubmitter {
         // The UI task and first-use key-backup publication both enter here.
         // Keep the full writer state out of their browser call frames.
         let result = crate::runtime::boxed_future_from(|| {
-            self.submit_sdk_event_inner(operation, None, None)
+            self.submit_sdk_event_inner(operation, None, None, None)
         })
         .await;
         #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
@@ -2051,7 +2051,21 @@ impl EventSubmitter {
         operation: &LocalOperation,
         material: arkret_wire::MlsGroupStateMaterial,
     ) -> anyhow::Result<EventSubmissionProgress> {
-        self.submit_sdk_event_inner(operation, None, Some(material))
+        self.submit_sdk_event_inner(operation, None, Some(material), None)
+            .await
+    }
+
+    pub(crate) async fn submit_runtime_authorization(
+        &self,
+        operation: &LocalOperation,
+        claim: arkret_wire::agent_runtime_key_claim::AgentRuntimeKeyClaim,
+    ) -> anyhow::Result<EventSubmissionProgress> {
+        anyhow::ensure!(
+            *operation.intent().kind() == arkret_sdk::EventKind::AgentKeyAuthorize
+                && self.authority()? == &claim.controller_account_id,
+            "Agent runtime claim requires its original controller"
+        );
+        self.submit_sdk_event_inner(operation, None, None, Some(claim))
             .await
     }
 
@@ -2060,6 +2074,7 @@ impl EventSubmitter {
         operation: &LocalOperation,
         card_placement: Option<crate::outbound_store::card_placement::CardPlacement>,
         genesis_material: Option<arkret_wire::MlsGroupStateMaterial>,
+        runtime_claim: Option<arkret_wire::agent_runtime_key_claim::AgentRuntimeKeyClaim>,
     ) -> anyhow::Result<EventSubmissionProgress> {
         let intent = operation.intent().clone();
         self.ensure_recovery_material_ready(&intent).await?;
@@ -2114,9 +2129,18 @@ impl EventSubmitter {
         {
             return Err(crate::mls::private_admission::PreparedMembershipOriginal.into());
         }
-        let submission = match genesis_material {
-            Some(material) => garth::event_authoring::genesis_submission(&event, material)?,
-            None => event_submission(&event)?,
+        let submission = match (genesis_material, runtime_claim) {
+            (Some(material), None) => garth::event_authoring::genesis_submission(&event, material)?,
+            (None, Some(claim)) => {
+                QueuedSubmission::new(arkret_wire::AuthoritySubmitRequestBody::Event(
+                    arkret_wire::EventAdmissionSubmission::with_agent_runtime_key_claim(
+                        event.event().clone(),
+                        claim,
+                    ),
+                ))?
+            }
+            (None, None) => event_submission(&event)?,
+            _ => anyhow::bail!("MLS material cannot accompany a runtime key claim"),
         };
         let outbound = self.outbound(OutboundLane::Standard)?;
         let continue_card_placement = card_placement.is_some();

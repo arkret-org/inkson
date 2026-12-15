@@ -55,7 +55,7 @@ impl LocalStateStore {
         effective_scope: &arkret_sdk::ScopeRef,
         envelope: garth::mls::checkpoint::MlsLocalCheckpointEnvelope,
         accepted_event_id: &arkret_sdk::EventId,
-        consume: &arkret_sdk::KeyPackagesConsumeRequestBody,
+        consume: &arkret_sdk::RecipientMlsDurableReceipt,
         single_use: bool,
     ) -> Result<LocalStatePersistBarrier, String> {
         self.ensure_cached_loaded();
@@ -139,7 +139,7 @@ impl LocalStateStore {
         let observed = if let Some(value) = state.mls_installed_welcomes.get(claim) {
             value.digest.clone()
         } else if let Some(value) = state.mls_pending_keypackage_consumes.get(claim) {
-            let original: arkret_sdk::KeyPackagesConsumeRequestBody =
+            let original: arkret_sdk::RecipientMlsDurableReceipt =
                 serde_json::from_str(value).map_err(|error| error.to_string())?;
             original.welcome_digest.to_string()
         } else {
@@ -166,7 +166,7 @@ impl LocalStateStore {
     #[cfg(test)]
     pub(crate) fn pending_keypackage_consumes(
         &self,
-    ) -> anyhow::Result<Vec<(String, arkret_sdk::KeyPackagesConsumeRequestBody)>> {
+    ) -> anyhow::Result<Vec<(String, arkret_sdk::RecipientMlsDurableReceipt)>> {
         let Some(state) = self.durable_mls_account_state(None)? else {
             return Ok(Vec::new());
         };

@@ -2124,7 +2124,7 @@ mod tests {
             "authority_depth":1, "status":"active", "issued_at":"2026-01-01T00:00:00.000Z"
         })).unwrap();
         signal.product_authority = Some(Box::new(
-            arkret_models_collaboration::SignalProductAuthority::Realm(
+            arkret_models_collaboration::SignalProductAuthority::Realm(Box::new(
                 arkret_models_collaboration::RealmSignalProductAuthority {
                     authority_commit_id: signal.authority_commit_id.clone(),
 
@@ -2139,7 +2139,7 @@ mod tests {
                     profile_actions: vec![],
                     agent: None,
                 },
-            ),
+            )),
         ));
     }
 

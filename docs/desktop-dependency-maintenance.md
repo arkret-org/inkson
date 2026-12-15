@@ -1,6 +1,6 @@
 # Desktop dependency maintenance
 
-The native application uses Glory's Apace renderer and Sapid. The browser application uses Glory Web. Both consume the same application state and typed protocol clients. Cargo locks Glory and Sapid to their crates.io `0.11.0` releases. `.ci/checkout-ui-dependencies.sh` verifies the resolved package versions and Sapid stylesheet.
+The native application uses Glory's Apace renderer and Sapid. The browser application uses Glory Web. Both consume the same application state and typed protocol clients. Cargo locks Glory and Sapid to their crates.io `0.13.0` releases. `.ci/checkout-ui-dependencies.sh` verifies the resolved package versions and Sapid stylesheet.
 
 `Cargo.lock` records the exact renderer graph, including Apace and Wingy. The SDK owns the OpenMLS and Secret Service dependencies. Renderer or D-Bus changes must preserve their package identities and original licenses.
 

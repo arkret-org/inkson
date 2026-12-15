@@ -1483,6 +1483,8 @@ fn realm_rows(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> 
                 realm_rows.push(notifications::activities(
                     scope,
                     context.clone(),
+                    ui.expanded_notices,
+                    node.id.clone(),
                     notices,
                     false,
                 ));
@@ -1504,7 +1506,14 @@ fn realm_rows(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> 
                 "sidebar-realm-group",
                 vec![
                     paragraph("notice-title", short_protocol_id(&realm)),
-                    notifications::activities(scope, context.clone(), notices, false),
+                    notifications::activities(
+                        scope,
+                        context.clone(),
+                        ui.expanded_notices,
+                        realm,
+                        notices,
+                        false,
+                    ),
                 ],
             ));
         }

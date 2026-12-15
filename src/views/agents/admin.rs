@@ -106,6 +106,7 @@ pub(crate) fn page_with_header(
             AgentListPhase::Loading
         }),
         last_op_status: scope.cage(String::new()),
+        runtime_target: scope.cage(None),
         refresh_epoch: scope.cage(0),
         detail_refresh_epoch: scope.cage(0),
         selected_agent_id: scope.cage(String::new()),
@@ -866,6 +867,34 @@ fn details_view(scope: &Scope, state: &AgentPage, view: AgentAdminView, id: Stri
     ));
     let terminal = view.selected_status == "deactivated";
     if !terminal && let Some(key_state) = view.selected_key_state_owned.clone() {
+        let target = state.controller.runtime_target;
+        let key = key_state.clone();
+        children.push(reactive(target, move |_, target| {
+            let Some(target) = target.filter(|t| {
+                t.agent_id == key.agent_id
+                    && t.controller_account_id == key.controller_account_id
+                    && t.principal_control_realm_id == key.principal_control_realm_id
+                    && t.agent_account_id.principal_id == key.agent_id
+                    && t.agent_account_id.station_id == key.controller_account_id.station_id
+            }) else {
+                return empty();
+            };
+            let mut config = serde_json::json!({
+                "agent_account_id": target.agent_account_id,
+                "controller_account_id": target.controller_account_id,
+                "principal_control_realm_id": target.principal_control_realm_id,
+                "station_base_url": target.station_base_url,
+                "auth_base_url": target.auth_base_url,
+            });
+            if let (Some(method), Some(event)) = (
+                &key.authorized_verification_method,
+                &key.authorized_event_ref,
+            ) {
+                config["verification_method"] = serde_json::json!(method);
+                config["authorized_event_ref"] = serde_json::json!(event);
+            }
+            paragraph("agent-runtime-target mono", config.to_string())
+        }));
         children.push(runtime_key_section(scope, state, key_state, id.clone()));
     }
     let enable = state.clone();

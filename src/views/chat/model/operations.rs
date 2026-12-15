@@ -611,6 +611,7 @@ pub(crate) async fn send_ordinary_chat_message(
         reply_to,
         local_operation_id,
         Vec::new(),
+        None,
         crate::clock::now_utc_millis(),
     )
     .await
@@ -678,6 +679,7 @@ pub(crate) async fn send_sidecar_plaintext_message(
         view.sidecar.id.as_str(),
         scope,
         intent,
+        None,
         crate::clock::now_utc_millis(),
     )?;
     crate::event_submit::drive_message_send(
@@ -700,6 +702,7 @@ pub(crate) async fn send_ordinary_chat_message_with_blob_refs(
     reply_to: Option<&str>,
     local_operation_id: String,
     blob_refs: Vec<String>,
+    sealed_metadata: Option<arkret_sdk::MessageMetadata>,
     created_at: chrono::DateTime<chrono::Utc>,
 ) -> std::result::Result<EventSubmissionProgress, garth::MessageAuthoringFailure> {
     let refused = |error: anyhow::Error| garth::MessageAuthoringFailure::Refused {
@@ -721,7 +724,17 @@ pub(crate) async fn send_ordinary_chat_message_with_blob_refs(
         }
         intent.blob_refs = blob_refs;
     }
-    let session = submitter.message_authoring_session(realm_id, scope, intent, created_at)?;
+    if let Some(metadata) = &sealed_metadata {
+        intent.sidecar_exchange_binding = metadata.sidecar_exchange_binding.clone();
+        intent.sidecar_exchange_ref = metadata.sidecar_exchange_ref.clone();
+    }
+    let session = submitter.message_authoring_session(
+        realm_id,
+        scope,
+        intent,
+        sealed_metadata,
+        created_at,
+    )?;
     crate::event_submit::drive_message_send(
         &submitter,
         crate::event_submit::MessageSendAttempt {

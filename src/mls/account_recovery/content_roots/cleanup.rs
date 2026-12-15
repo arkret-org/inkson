@@ -288,7 +288,7 @@ fn verify_retired_response(
         ),
         "retirement delivery attestation Ed25519 signature invalid"
     );
-    Ok(ContentScopeCleanup::Retired(retired.cleanup))
+    Ok(ContentScopeCleanup::Retired(Box::new(retired.cleanup)))
 }
 
 async fn retired(

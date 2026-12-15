@@ -348,6 +348,8 @@ pub(super) fn list(
                     items.push(notifications::activities(
                         scope,
                         context.clone(),
+                        ui.expanded_notices,
+                        row.realm.clone(),
                         notices,
                         true,
                     ));
@@ -359,7 +361,14 @@ pub(super) fn list(
                         "sidebar-realm-group",
                         vec![
                             paragraph("notice-title", short_protocol_id(&realm)),
-                            notifications::activities(scope, context.clone(), notices, true),
+                            notifications::activities(
+                                scope,
+                                context.clone(),
+                                ui.expanded_notices,
+                                realm,
+                                notices,
+                                true,
+                            ),
                         ],
                     ));
                 }

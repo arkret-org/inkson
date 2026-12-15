@@ -448,32 +448,24 @@ async fn verified_creator_create_at_cut(
     arkret_sdk::http_client::own_station_results::OwnStationStateClient,
 )> {
     let (client, response, cut) = creator_own_station_cut(http, intent).await?;
-    let full_response = client
-        .committed_event_get(intent.scope_create_event_id())
-        .await?;
-    let full = match full_response.value()? {
+    // client-sync, founding original disclosure: the exact founding original is disclosed to a
+    // current member even when position zero precedes its history floor.
+    let realm = intent.effective_scope().require_realm_id()?;
+    if intent.scope_create_event_id() != &realm.event_id() {
+        return Err(protocol("creator intent names another Realm genesis"));
+    }
+    let original =
+        garth::own_station_results::read_collaboration_realm_genesis(&client, realm).await?;
+    let full = match original.value()? {
         CommittedEventView::Full(full) => full.clone(),
         _ => return Err(protocol("creator original Create is withheld")),
     };
-    let reference = arkret_wire::CommittedEventRef {
-        commit_id: full.commit.commit_id.clone(),
-        stream_ref: full.commit.stream_ref.clone(),
-        stream_position: full.commit.stream_position,
-        event_id: full.event.event_id.clone(),
-    };
-    let original =
-        garth::own_station_results::consume_bound_event(&client, &reference, full_response).await?;
-    original.value()?;
     let accepted =
         arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapAcceptedCreate::new(
             intent,
             full.event,
             full.commit,
-            intent
-                .effective_scope()
-                .require_realm_id()?
-                .digest_suite_code()
-                .digest_suite(),
+            realm.digest_suite_code().digest_suite(),
             cut,
         )?;
     creator_own_station_unchanged(&client, &response).await?;
@@ -583,48 +575,22 @@ async fn verified_creator_genesis_at_cut(
     Option<arkret_sdk::CommittedEventFullView>,
     arkret_sdk::http_client::own_station_results::OwnStationStateClient,
 )> {
-    let realm = intent.effective_scope().require_realm_id()?;
-    let stream = StreamRef::from_scope(intent.effective_scope(), Some(realm.clone()))?;
-    let (client, snapshot_response, cut) = creator_own_station_cut(http, intent).await?;
-    let snapshot = snapshot_response.value()?;
-    let head = snapshot
-        .visible_stream_heads
-        .iter()
-        .find(|h| h.stream_ref == stream)
-        .ok_or_else(|| protocol("creator scope has no current head"))?;
-    let end = head
-        .stream_position
-        .checked_add(1)
-        .ok_or_else(|| protocol("creator head overflow"))?;
-    let mut replica = garth::own_station_results::OwnStationReplica::new(realm.clone());
-    replica.install_bound_snapshot(&snapshot_response)?;
-    let pages = own_station::genesis_pages(&client, &stream, end, &mut replica)
-        .await?
-        .ok_or_else(|| protocol("creator exact history is unavailable below the readable floor"))?;
-    if replica.head(&stream) != Some(head) {
-        return Err(protocol("creator history does not reach exact current cut"));
+    let client = crate::transport::own_station_results::client_for_http(http).await?;
+    let read = garth::mls::creator::read_creator_scope(&client, intent).await?;
+    own_station::validate_current_product(
+        &read.snapshot,
+        intent.effective_scope().require_realm_id()?,
+    )?;
+    if read.accepted_create.accepted_event() != pinned_create.accepted_event()
+        || read.accepted_create.covering_commit() != pinned_create.covering_commit()
+        || read.accepted_create.digest_suite() != pinned_create.digest_suite()
+    {
+        return Err(protocol(
+            "creator current differs from its pinned founding original",
+        ));
     }
-    let mut accepted = None;
-    for page in &pages {
-        for row in page.rows()? {
-            let CommittedEventView::Full(full) = row else {
-                return Err(protocol("creator history is withheld"));
-            };
-            if full.event.kind == arkret_sdk::EventKind::MlsGenesis
-                && full.event.scope_ref == *intent.effective_scope()
-                && accepted.replace(full.clone()).is_some()
-            {
-                return Err(protocol("creator scope has multiple accepted Genesis"));
-            }
-        }
-    }
-    if accepted.is_none() {
-        let current_create = arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapAcceptedCreate::new(
-            intent, pinned_create.accepted_event().clone(), pinned_create.covering_commit().clone(), pinned_create.digest_suite(), cut.clone())?;
-        arkret_models_collaboration::mls_creator_bootstrap::validate_creator_genesis_absence_snapshot(intent, &current_create, snapshot)?;
-    }
-    creator_own_station_unchanged(&client, &snapshot_response).await?;
-    Ok((cut, snapshot_response.into_value()?, accepted, client))
+    client.check_session()?;
+    Ok((read.authority, read.snapshot, read.genesis, client))
 }
 
 /// Pull one stream forward from its durable position until the Station stops

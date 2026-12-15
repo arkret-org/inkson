@@ -2007,7 +2007,7 @@ pub async fn submit_read_cursor_advance(
         .await?
     {
         arkret_wire::ActorPrivateEventSubmitResponseBody::ReadCursorAdvance { marker, .. } => {
-            Ok(marker)
+            Ok(*marker)
         }
         _ => anyhow::bail!("read cursor submit returned a different Event kind"),
     }
