@@ -238,7 +238,6 @@ mod tests {
                 ),
                 expires_at: None,
             }],
-            signer_resolution_evidence_ref: None,
             current_signer_evidence: None,
             current_key_authorization: None,
             control_commit_id: StreamCommitId::from_digest([3; 32]),

@@ -278,6 +278,7 @@ impl DevicePage {
             let current_owner = page_owner.clone();
             if let Some(scope) = current_owner.upgrade() {
                 super::widgets::spawn(&scope, async move {
+                    let expected_pairing_code = pairing_code.clone();
                     let claim_body = arkret_sdk::DevicePairingCodeClaimRequestBody { pairing_code };
                     match crate::transport::auth::with_endpoint_clients(
                         &base,
@@ -304,15 +305,13 @@ impl DevicePage {
                                 });
                                 return;
                             };
-                            if claimed.device_pairing_request_id
-                                != claimed.bootstrap.device_pairing_request_id
-                            {
+                            if claimed.bootstrap.pairing_code != expected_pairing_code {
                                 accept_resolved.revise(|value| {
                                     *value = String::new();
                                 });
                                 accept_status.revise(|value| {
                                     *value =
-                                        "The claimed code returned two different pairing requests."
+                                        "The claimed code returned a different pairing code."
                                             .to_owned()
                                 });
                                 accept_action_busy.revise(|value| {
@@ -566,7 +565,7 @@ impl DevicePage {
                             accept_code_input.revise(|value| {
                                 *value = String::new();
                             });
-                            let accepted_event = value.authorized_event_ref.event_id;
+                            let accepted_event = value.authorized_event_ref;
                             accept_status.revise(|value| { *value = format!("Device authorization accepted ({}). On the new device, check authorization status and sign in again. Encrypted Realms become available after KeyPackage publication and Welcome processing.", accepted_event); });
                         }
                         Err(err) => {

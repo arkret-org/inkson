@@ -274,7 +274,6 @@ fn test_agent_view(status: AgentLifecycleState, runtime_state: AgentRuntimeState
             authorized_verification_method: None,
             authorized_public_key_digest: None,
             active_authorizations,
-            signer_resolution_evidence_ref: None,
             current_signer_evidence: None,
             current_key_authorization: None,
             control_commit_id: arkret_sdk::StreamCommitId::from_digest([1; 32]),

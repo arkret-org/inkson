@@ -375,27 +375,33 @@ pub async fn approve_device_pairing(
     let authority =
         crate::identity::account_auth::AuthorityResolver::discover(api.base_url().as_str()).await?;
     let authority_base = url::Url::parse(&authority.gate_account_base_url)?;
-    let authority_http = http.with_base_url(url::Url::parse(
-        &authority_base.origin().ascii_serialization(),
-    )?)?;
+    let authority_http = http.with_base_url(authority_base)?;
     let outcome = authority_http
         .account_device_pair(
             &crate::transport::own_station_results::verify_local_publication(&http, body).await?,
         )
         .await?;
-    if outcome.authorized_event_ref.event_id != authorize_event.event_id {
+    if outcome.authorized_event_ref != authorize_event.event_id {
         anyhow::bail!("device-pair gate returned another authorize Event reference");
     }
     let committed = http
-        .committed_event_get(&outcome.authorized_event_ref.event_id)
+        .committed_event_get(&outcome.authorized_event_ref)
         .await?;
-    if !outcome.authorized_event_ref.matches(&committed) {
-        anyhow::bail!("device-pair gate returned a mismatched committed authorize Event");
-    }
-    let committed_event = committed.reducer_input().ok_or_else(|| {
-        anyhow::anyhow!("device-pair gate authorize Event is withheld instead of Full")
-    })?;
-    if committed_event != &authorize_event {
+    let arkret_sdk::CommittedEventView::Full(full) = &committed else {
+        anyhow::bail!("device-pair gate authorize Event is withheld instead of Full");
+    };
+    full.commit.verify_commit_id_matches_content()?;
+    let suite = full
+        .event
+        .require_realm_id()?
+        .digest_suite_code()
+        .digest_suite();
+    full.event
+        .verify_event_id_matches_content_with_digest_suite(suite)?;
+    if full.commit.event_ref != outcome.authorized_event_ref
+        || full.event.event_id != outcome.authorized_event_ref
+        || &full.event != &authorize_event
+    {
         anyhow::bail!("device-pair gate returned a mismatched committed authorize Event");
     }
     Ok(outcome)
@@ -431,14 +437,22 @@ pub async fn verify_authorized_pairing_event_for_authority(
     if attestation.account_id != *authority {
         anyhow::bail!("authorized pairing attestation was signed for another account");
     }
-    let resolved = http.committed_event_get(&event_ref.event_id).await?;
-    if !event_ref.matches(&resolved) {
+    let resolved = http.committed_event_get(event_ref).await?;
+    let arkret_sdk::CommittedEventView::Full(full) = resolved else {
+        anyhow::bail!("authorized device Event is withheld");
+    };
+    full.commit.verify_commit_id_matches_content()?;
+    let suite = full
+        .event
+        .require_realm_id()?
+        .digest_suite_code()
+        .digest_suite();
+    full.event
+        .verify_event_id_matches_content_with_digest_suite(suite)?;
+    if full.commit.event_ref != *event_ref || full.event.event_id != *event_ref {
         anyhow::bail!("authorized pairing status returned a mismatched committed Event reference");
     }
-    let event = resolved
-        .reducer_input()
-        .cloned()
-        .ok_or_else(|| anyhow::anyhow!("authorized device Event is withheld"))?;
+    let event = full.event;
     let principal_actor = arkret_sdk::project_did_to_core_id(principal)?;
     if authority.principal_id != principal_actor {
         anyhow::bail!("pairing authority does not match the target principal");

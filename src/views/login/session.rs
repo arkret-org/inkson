@@ -1180,10 +1180,6 @@ pub(crate) async fn issue_bound_handoff_session(
                 .attach_signature(signature)
                 .map_err(|error| format!("Finalize accepted-device proof: {error}"))?;
             let request = arkret_sdk::auth::session_grant::human_session_grant_request(
-                request_id,
-                principal_id.clone(),
-                device_id.clone(),
-                audience,
                 accepted_device_possession_proof,
             )
             .map_err(|error| format!("Build returning-device session request: {error}"))?;
@@ -1197,7 +1193,8 @@ pub(crate) async fn issue_bound_handoff_session(
         }
     };
     if let arkret_sdk::SessionGrantRequestBody::Human(human) = &request {
-        correlation.session_grant_request_id = Some(human.request_id.to_string());
+        correlation.session_grant_request_id =
+            Some(human.accepted_device_possession_proof.request_id.to_string());
         correlation.session_intent_digest = Some(
             human
                 .accepted_device_possession_proof

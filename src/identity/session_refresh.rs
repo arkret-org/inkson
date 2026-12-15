@@ -200,7 +200,7 @@ impl AuthenticatedTransportFactory for InksonAuthenticatedTransportFactory {
         let proof = mint_session_grant_refresh_proof(&persisted, self.device_handle.jkt())
             .map_err(|error| garth::Error::Protocol(error.to_string()))?;
         let request = arkret_sdk::auth::session_grant::human_session_grant_refresh_request(
-            persisted.session_grant.clone(),
+            &persisted.session_grant,
             Some(state.audience_id.clone()),
             state
                 .device_id
@@ -1456,7 +1456,7 @@ mod tests {
         )
         .unwrap();
         let request = arkret_sdk::auth::session_grant::human_session_grant_refresh_request(
-            grant.session_grant.clone(),
+            &grant.session_grant,
             Some(grant.audience_id.clone()),
             grant.device_id.clone(),
             unsigned.attach_signature(signature).unwrap(),

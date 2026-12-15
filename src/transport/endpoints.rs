@@ -336,11 +336,55 @@ impl MlsEndpoints<'_> {
         request: &arkret_sdk::RecipientMlsDurableReceipt,
     ) -> anyhow::Result<arkret_sdk::KeyPackagesConsumeResponseBody> {
         request.validate_shape().map_err(anyhow::Error::msg)?;
-        self.transport
+        let expected_digest = arkret_sdk::keypackages_consume_request_digest(request)
+            .map_err(anyhow::Error::msg)?;
+        let station = self.transport.describe_cached().await?.service_id.clone();
+        let response = self
+            .transport
             .http()
             .keypackages_consume(request)
             .await
-            .map_err(anyhow::Error::from)
+            .map_err(anyhow::Error::from)?;
+        let receipt = response
+            .consume_receipt
+            .reconstruct(request.clone())
+            .map_err(anyhow::Error::msg)?;
+        receipt.validate_shape().map_err(anyhow::Error::msg)?;
+        if receipt.request_digest.as_str() != expected_digest {
+            anyhow::bail!("consume receipt request_digest does not match durable request");
+        }
+        if response.consume_signing_key.verification_method.as_str()
+            != receipt.signature.kid.as_str()
+        {
+            anyhow::bail!("consume_signing_key verification_method does not match receipt kid");
+        }
+        let issuer_did = arkret_sdk::verification_method_did(receipt.signature.kid.as_str())
+            .map_err(anyhow::Error::msg)?;
+        let issuer_core =
+            arkret_sdk::project_did_to_core_id(&issuer_did).map_err(anyhow::Error::msg)?;
+        if issuer_core != station {
+            anyhow::bail!("consume receipt signer does not match own Account Station");
+        }
+        let public_key_bytes = arkret_sdk::canonical::base64url_decode(
+            response.consume_signing_key.public_key_base64url.as_str(),
+        )
+        .map_err(|error| anyhow::anyhow!("consume_signing_key decode: {error}"))?;
+        let public_key: [u8; 32] = public_key_bytes
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("consume_signing_key must be 32-byte Ed25519 key"))?;
+        let signing_bytes = receipt
+            .canonical_signing_bytes()
+            .map_err(anyhow::Error::msg)?;
+        if !arkret_signatures::verify_detached_ed25519_signature(
+            &arkret_signatures::PublicKeyMaterial::Ed25519Raw {
+                bytes: public_key.to_vec(),
+            },
+            &signing_bytes,
+            receipt.signature.signature.as_str(),
+        ) {
+            anyhow::bail!("consume receipt Ed25519 signature invalid");
+        }
+        Ok(response)
     }
 
     /// Read the exact outcome of the claim a Welcome names from this

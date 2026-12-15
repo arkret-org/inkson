@@ -447,7 +447,9 @@ mod historical_result_tests {
         );
         assert_eq!(
             query_selector(&selector).committed_event_ref(),
-            Some(&selector.target_ref)
+            Some(&arkret_sdk::HistoricalTargetRef::from_committed_ref(
+                &selector.target_ref
+            ))
         );
     }
 
