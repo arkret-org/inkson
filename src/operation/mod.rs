@@ -21,6 +21,30 @@ pub use arkret_sdk::{
 };
 use serde_json::Value;
 
+/// Local UI metadata cannot override the SDK marker or its associated body.
+pub(crate) fn local_event_projection<K: arkret_sdk::EventSpec>(
+    payload: &K::Payload,
+    metadata: Value,
+) -> anyhow::Result<Value> {
+    #[derive(serde::Serialize)]
+    struct Projection<'a, P> {
+        kind: &'static str,
+        body: &'a P,
+        #[serde(flatten)]
+        metadata: Value,
+    }
+    K::validate_payload(payload)?;
+    anyhow::ensure!(
+        metadata.is_object() && metadata.get("kind").is_none() && metadata.get("body").is_none(),
+        "local metadata cannot replace the typed event"
+    );
+    Ok(serde_json::to_value(Projection {
+        kind: K::KIND_STR,
+        body: payload,
+        metadata,
+    })?)
+}
+
 /// Active client-side proof attachment mode. Retained so the settings UI
 /// can surface which signer backend is wired and so the signer bootstrap
 /// path can flip from `Production` (fail-closed) to `RealEd25519` /

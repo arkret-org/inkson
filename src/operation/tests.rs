@@ -1,4 +1,4 @@
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::*;
 
@@ -86,6 +86,29 @@ fn proof_mode_labels_are_distinct() {
     }
     for key in &i18n_keys {
         assert_eq!(i18n_keys.iter().filter(|k| **k == *key).count(), 1);
+    }
+}
+
+#[test]
+fn local_event_projection_rejects_metadata_replacing_the_sdk_pair() {
+    type Message = arkret_sdk::event_spec::MessageCreate;
+    let op = message_builder(
+        "ak:realm:AXKJvMpMFIFTD9GYNEzOeImU-2ytvLCtsCq3Mrq9-Ci8",
+        "did:web:alice",
+        "hello",
+    )
+    .build("test_node");
+    let payload = op.typed_payload::<Message>().unwrap();
+    let row = local_event_projection::<Message>(&payload, json!({"write_state":"queued"})).unwrap();
+    assert_eq!(row["kind"], Message::KIND_STR);
+    assert_eq!(row["body"], op.payload_value());
+    assert_eq!(row["write_state"], "queued");
+    for invalid in [
+        json!({"kind":"ak.strand.move"}),
+        json!({"body":null}),
+        json!(null),
+    ] {
+        assert!(local_event_projection::<Message>(&payload, invalid).is_err());
     }
 }
 

@@ -131,31 +131,51 @@ impl crate::transport::TransportClient {
         fetch_recovery_policy(&self.sdk_http_client()?).await
     }
 
-    /// Publish or rotate the principal's signed recovery policy.
-    ///
-    /// Obtain one approval from the discovered Account Authority and submit
-    /// the exact signed `ak.policy.set` Event to its Station.
-    pub async fn put_recovery_policy(
+    /// A missing approval denotes the pre-submit stage only. Persist the
+    /// signed Event first and the complete approved submission before sending.
+    pub(crate) async fn put_recovery_policy(
         &self,
-        body: &arkret_wire::EventAdmissionSubmission,
+        mut submission: arkret_wire::EventAdmissionSubmission,
+        store: &(dyn crate::secure_key_store::SecureKeyStore + Send + Sync),
+        pending_key: &str,
+        grant_binding: &str,
     ) -> anyhow::Result<arkret_sdk::StreamCommit> {
         let http = self.sdk_http_client()?;
-        let gate = crate::identity::account_auth::resolve_principal_gate_account_base_url(
-            self.base_url().as_str(),
-        )
-        .await?;
-        let base =
-            crate::identity::session_refresh::sdk_base_url_from_gate_account_base_url(&gate)?;
-        let mut submission = body.clone();
         let target = arkret_sdk::RecoveryPolicyApprovalRequestBody::for_event(&submission.event)?;
-        let approval = http
-            .with_base_url(base)?
-            .issue_recovery_policy_approval(&target)
+        if submission.recovery_policy_approval.is_none() {
+            store
+                .store_secret_durable(
+                    pending_key,
+                    &serde_json::to_string(&(grant_binding, &submission))?,
+                )
+                .await?;
+            let gate = crate::identity::account_auth::resolve_principal_gate_account_base_url(
+                self.base_url().as_str(),
+            )
             .await?;
-        submission.recovery_policy_approval = Some(Box::new(approval));
+            let base =
+                crate::identity::session_refresh::sdk_base_url_from_gate_account_base_url(&gate)?;
+            let approval = http
+                .with_base_url(base)?
+                .issue_recovery_policy_approval(&target)
+                .await?;
+            anyhow::ensure!(
+                approval.core.target == target,
+                "approval target differs from the signed recovery policy"
+            );
+            submission.recovery_policy_approval = Some(Box::new(approval));
+            store
+                .store_secret_durable(
+                    pending_key,
+                    &serde_json::to_string(&(grant_binding, &submission))?,
+                )
+                .await?;
+        }
         let verified =
             super::own_station_results::verify_local_publication(&http, submission).await?;
-        Ok(http.submit_recovery_policy(&verified).await?)
+        let commit = http.submit_recovery_policy(&verified).await?;
+        store.delete_secret_durable(pending_key).await?;
+        Ok(commit)
     }
 
     /// 6.3 — open a recovery session bound to the active policy. `body` is the

@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use arkret_models_integration::{
     AppletActorPolicy, AppletApprovalRequest, AppletGhostActorMode,
-    AppletInstallAuthoringRequestBasis, AppletInstallPlan, AppletInstallPreviewRequestBody,
-    AppletInstallPreviewResponseBody, AppletInstallRequestBody, AppletManagedActorPurpose,
+    AppletInstallAuthoringRequestBasis, AppletInstallPlan, AppletInstallPrepareRequestBody,
+    AppletInstallPrepareResponseBody, AppletInstallRequestBody, AppletManagedActorPurpose,
     AppletPackage, AppletRegistrationEpochEvidence, AppletRevokeRequestBody,
 };
 use arkret_wire::{AppletRevokeMode, DidCoreId, ScopeRef, event_kind_str};
@@ -27,7 +27,7 @@ pub fn applet_install_material_from_manifest(
     let ManifestInputKind::Json(raw) = kind else {
         return None;
     };
-    let preview = serde_json::from_str::<AppletInstallPreviewRequestBody>(raw).ok()?;
+    let preview = serde_json::from_str::<AppletInstallPrepareRequestBody>(raw).ok()?;
     let registration_payload =
         serde_json::to_value(&preview.authoring_request_basis.registration_event.payload).ok()?;
     let registration: arkret_sdk::AppletRegistrationPayload =
@@ -86,7 +86,7 @@ pub fn parse_applet_approval_actions(raw: &str) -> Vec<String> {
 struct AppletInstallPreviewSnapshot {
     package: AppletPackage,
     basis: AppletInstallAuthoringRequestBasis,
-    preview: AppletInstallPreviewResponseBody,
+    preview: AppletInstallPrepareResponseBody,
 }
 
 fn applet_action_label(action: &str) -> String {
@@ -693,7 +693,7 @@ impl AppletPage {
                                                        .map(arkret_sdk::AuthoredEvent::into_event)
                                                        .collect::<Vec<_>>();
                                                    let registration_event = events.remove(0);
-                                                   let body = AppletInstallPreviewRequestBody {
+                                                   let body = AppletInstallPrepareRequestBody {
                                                        applet_package: authored_package.clone(),
                                                        authoring_request_basis:
                                                            AppletInstallAuthoringRequestBasis {
@@ -716,7 +716,7 @@ impl AppletPage {
                                                    let requested_basis = body.authoring_request_basis.clone();
                                                    let preview = submitter
                                                        .http()
-                                                       .applet_install_preview(&body)
+                                                       .applet_install_prepare(&body)
                                                        .await
                                                        .map_err(anyhow::Error::from)?;
                                                    Ok((preview, requested_basis))
@@ -2117,7 +2117,7 @@ mod tests {
     #[test]
     fn applet_permission_proposal_fixture_uses_the_closed_sdk_request() {
         let raw = include_str!("../../tests/e2e/fixtures/applet-permission-proposal.json");
-        let _: super::AppletInstallPreviewRequestBody =
+        let _: super::AppletInstallPrepareRequestBody =
             serde_json::from_str(raw).expect("closed request disclosure fixture");
         let (package, _) =
             applet_install_material_from_manifest(&super::ManifestInputKind::Json(raw.to_owned()))

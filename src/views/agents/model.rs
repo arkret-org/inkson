@@ -225,6 +225,7 @@ impl AgentServiceScopePreset {
                 ServiceOperationId::SELF_COMMITTED_EVENT_RESOURCE_GET_V1,
                 ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_CONSUME_V1,
                 ServiceOperationId::SELF_KEYS_KEYPACKAGES_READ_CLAIM_V1,
+                ServiceOperationId::SELF_KEYS_KEYPACKAGES_READ_DISPOSAL_V1,
                 ServiceOperationId::SELF_KEYS_BACKUPS_READ_LIST_V1,
                 ServiceOperationId::SELF_KEYS_BACKUPS_RESOURCE_REPLACE_V1,
                 ServiceOperationId::SELF_MLS_CONTENT_RECOVERY_RESOURCE_GET_V1,

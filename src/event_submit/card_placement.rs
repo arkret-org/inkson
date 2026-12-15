@@ -1,5 +1,7 @@
 //! Resume the original card's placement after its create receipt, without UI ownership.
 
+use arkret_sdk::EventPayloadExt as _;
+
 use super::*;
 use crate::outbound_store::card_placement::CardPlacement;
 
@@ -60,7 +62,7 @@ impl EventSubmitter {
         if !work.is_empty()
             && let Some(store) = &self.state_store
         {
-            let updates = store.read(|store| card_placement_projection_updates(store, &work));
+            let updates = store.read(|store| card_placement_projection_updates(store, &work))?;
             if !updates.is_empty() {
                 store.write(|store| {
                     apply_card_placement_projection(store, updates);
@@ -89,9 +91,9 @@ fn card_placement_projection_updates(
         CardPlacement,
         Option<garth::SendQueueItem>,
     )],
-) -> Vec<CardPlacementProjectionUpdate> {
+) -> anyhow::Result<Vec<CardPlacementProjectionUpdate>> {
     if work.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     // One snapshot per drain, with no repeated unchanged writes or resurrection
     // of old rows already evicted from the bounded product projection.
@@ -152,30 +154,36 @@ fn card_placement_projection_updates(
             continue;
         }
         let event = item.submission.primary_event();
-        let strand = arkret_sdk::StrandId::from_event_id(&create.event_id);
+        let movement = event.typed_payload::<arkret_sdk::event_spec::StrandMove>()?;
+        anyhow::ensure!(
+            movement == plan.payload(&create.event_id),
+            "retained card movement differs from its frozen placement"
+        );
+        let strand = &movement.strand_id;
         updates.push((
             id.clone(),
             event.scope_ref.effective_scope_key().ok().map(str::to_owned),
-            serde_json::json!({
-                "kind": event_kind_str::STRAND_MOVE,
-                "move_id": id,
-                "event_id": item.event_id(),
-                "cell": format!("{}#{}", plan.board_space_id, strand),
-                "board_space_id": plan.board_space_id,
-                "strand_id": strand,
-                "expected_position": null,
-                "target_position": {"list_space_id": plan.list_space_id, "rank": plan.rank},
-                "body": event.payload,
-                "card_display_commit": item.commit().map(|commit| serde_json::json!({
-                    "stream_ref": commit.stream_ref,
-                    "revision": {"commit_id": commit.commit_id, "stream_position": commit.stream_position}
-                })),
-                "write_state": state,
-                "error": item.last_error,
-            }),
+            crate::operation::local_event_projection::<arkret_sdk::event_spec::StrandMove>(
+                &movement,
+                serde_json::json!({
+                    "move_id": id,
+                    "event_id": item.event_id(),
+                    "cell": format!("{}#{}", plan.board_space_id, strand),
+                    "board_space_id": plan.board_space_id,
+                    "strand_id": strand,
+                    "expected_position": null,
+                    "target_position": {"list_space_id": plan.list_space_id, "rank": plan.rank},
+                    "card_display_commit": item.commit().map(|commit| serde_json::json!({
+                        "stream_ref": commit.stream_ref,
+                        "revision": {"commit_id": commit.commit_id, "stream_position": commit.stream_position}
+                    })),
+                    "write_state": state,
+                    "error": item.last_error,
+                }),
+            )?,
         ));
     }
-    updates
+    Ok(updates)
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -490,16 +498,35 @@ mod tests {
             ),
             serde_json::json!({"kind":"ak.strand.create", "write_state":"queued"}),
         );
-        let updates = card_placement_projection_updates(&state, &work);
+        let updates = card_placement_projection_updates(&state, &work).unwrap();
+        assert_eq!(
+            updates[1].2["kind"],
+            arkret_sdk::event_spec::StrandMove::KIND_STR
+        );
+        assert_eq!(
+            updates[1].2["body"],
+            serde_json::to_value(plan.payload(&create.event_id)).unwrap()
+        );
+        let mut changed = work.clone();
+        changed[0].1.rank.push('A');
+        assert!(card_placement_projection_updates(&state, &changed).is_err());
         assert_eq!(updates.len(), 2);
         apply_card_placement_projection(&mut state, updates);
         let before = state.load().raw_operations;
         for _ in 0..20 {
-            assert!(card_placement_projection_updates(&state, &work).is_empty());
+            assert!(
+                card_placement_projection_updates(&state, &work)
+                    .unwrap()
+                    .is_empty()
+            );
         }
         assert_eq!(state.load().raw_operations, before);
         let empty = crate::state::LocalStateStore::with_path(directory.path().join("evicted.json"));
-        assert!(card_placement_projection_updates(&empty, &work).is_empty());
+        assert!(
+            card_placement_projection_updates(&empty, &work)
+                .unwrap()
+                .is_empty()
+        );
         assert!(empty.load().raw_operations.is_empty());
     }
     #[tokio::test]
@@ -532,7 +559,11 @@ mod tests {
             );
         }
         let before = state.load().raw_operations;
-        assert!(card_placement_projection_updates(&state, &work).is_empty());
+        assert!(
+            card_placement_projection_updates(&state, &work)
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(state.load().raw_operations, before);
         for row in before {
             let event: arkret_sdk::Event = serde_json::from_value(row.payload).unwrap();

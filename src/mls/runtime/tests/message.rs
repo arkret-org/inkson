@@ -1157,6 +1157,8 @@ async fn replaced_device_incarnation_still_needs_its_welcome_at_the_installed_ep
     );
     let method = arkret_sdk::DidUrl::new("did:web:bob.example#device").unwrap();
     let unsigned = arkret_sdk::RecipientMlsDurableReceipt {
+        claim_id: delivery.keypackage_claim_ref.clone(),
+
         domain: arkret_sdk::NonEmptyString::new(
             arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1,
         )

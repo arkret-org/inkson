@@ -17,7 +17,6 @@ fn keypackage_upload_endpoint_signature_is_raw_signature_tuple() {
             principal_id.clone(),
             arkret_sdk::DidCoreId::new("ak:did_core:web:station.example".to_owned()).unwrap(),
         )),
-        principal_id,
         device_id: Some(
             arkret_sdk::DeviceId::new("ak:device:0196419b-0000-7000-8000-000000000001".to_owned())
                 .unwrap(),

@@ -41,7 +41,7 @@ mod retry;
 use crate::secure_key_store::PENDING_LOGOUT_SECRET_KEY_PREFIX as PENDING_LOGOUT_STORAGE_PREFIX;
 
 /// Maximum age for automatic presentation of the original captured holder.
-/// Passing this boundary does not authorize deletion or prove chain termination.
+/// Expiry releases the captured credentials without asserting remote success.
 const AUTOMATIC_RETRY_MAX_AGE_HOURS: i64 = 24;
 
 /// The journalled intent to terminate a server-side session, persisted so
@@ -145,8 +145,7 @@ impl PendingLogout {
         ))
     }
 
-    /// True when automatic presentation must stop. The original journal is
-    /// retained because an old grant's age says nothing about its successor chain.
+    /// Stop automatic presentation and release the expired capture.
     pub fn automatic_retry_expired(&self, now: DateTime<Utc>) -> bool {
         now - self.created_at >= Duration::hours(AUTOMATIC_RETRY_MAX_AGE_HOURS)
     }
@@ -177,8 +176,7 @@ pub enum LogoutRunOutcome {
     /// coauth could not be reached / failed transiently. The record is
     /// retained for the next retry or boot.
     Retain,
-    /// The captured holder cannot authorize this request. Keep the journal,
-    /// but do not repeatedly present the same rejected credential this runtime.
+    /// The captured holder is unusable. Remote termination remains unconfirmed.
     Blocked,
 }
 
@@ -189,7 +187,7 @@ enum AccountLogoutRunOutcome {
 
 /// Run one pending-logout record to completion via the SINGLE Account
 /// Authority hard logout (T1.Y3). Confirmed termination clears the record.
-/// Holder refusal keeps the record without repeated automatic presentation;
+/// Holder refusal releases the captured credential without reporting success;
 /// transient failure is subject to the SDK cadence and shared retry budget.
 pub async fn execute_pending_logout(
     record: &PendingLogout,
@@ -210,12 +208,12 @@ async fn execute_pending_logout_with<
     perform: impl FnOnce() -> F,
 ) -> LogoutRunOutcome {
     if record.automatic_retry_expired(now) {
-        return LogoutRunOutcome::Blocked;
+        return release_unconfirmed(record, store).await;
     }
     let mut attempt = match retry::claim(record, now) {
         Ok(retry::Admission::Attempt(attempt)) => attempt,
         Ok(retry::Admission::Deferred) => return LogoutRunOutcome::Retain,
-        Ok(retry::Admission::Blocked) => return LogoutRunOutcome::Blocked,
+        Ok(retry::Admission::Blocked) => return release_unconfirmed(record, store).await,
         Ok(retry::Admission::Terminated) => return clear_completed_logout(record, store).await,
         Err(error) => {
             tracing::warn!(?error, "pending logout: retry admission failed");
@@ -224,10 +222,8 @@ async fn execute_pending_logout_with<
     };
     if !record.has_coauth_revoke() {
         attempt.finish(LogoutRunOutcome::Blocked, now, None);
-        tracing::warn!(
-            "pending logout: captured holder material is incomplete; journal retained without automatic retry"
-        );
-        return LogoutRunOutcome::Blocked;
+        tracing::warn!("pending logout: captured holder material is incomplete");
+        return release_unconfirmed(record, store).await;
     }
     match perform().await {
         // Only a logout receipt or SessionLoggedOut proves termination.
@@ -261,35 +257,32 @@ async fn execute_pending_logout_with<
             tracing::warn!(
                 code = ?sdk_error.and_then(arkret_sdk::http_client::Error::error_code),
                 ?outcome,
-                "pending logout: authority did not confirm termination; journal retained"
+                "pending logout: authority did not confirm termination"
             );
+            if outcome == LogoutRunOutcome::Blocked {
+                return release_unconfirmed(record, store).await;
+            }
             outcome
         }
     }
+}
+
+async fn release_unconfirmed(
+    record: &PendingLogout,
+    store: &dyn crate::secure_key_store::SecureKeyStore,
+) -> LogoutRunOutcome {
+    tracing::warn!("local logout only; remote termination unconfirmed");
+    if clear_pending_capture(record, store).await.is_err() {
+        tracing::warn!("failed to release unusable logout credentials");
+    }
+    LogoutRunOutcome::Blocked
 }
 
 async fn clear_completed_logout(
     record: &PendingLogout,
     store: &dyn crate::secure_key_store::SecureKeyStore,
 ) -> LogoutRunOutcome {
-    let key = match matching_pending_logout_key(record, store) {
-        // Completion of an older captured intent must never clear a newer
-        // logout journal written for the same account/device secure-store slot.
-        Ok(None) => return LogoutRunOutcome::Completed,
-        Ok(Some(key)) => key,
-        Err(error) => {
-            tracing::warn!(
-                ?error,
-                "pending logout: confirmed termination journal identity check failed"
-            );
-            return LogoutRunOutcome::Retain;
-        }
-    };
-    let result = store
-        .delete_secret_durable(&key)
-        .await
-        .map_err(anyhow::Error::from);
-    match result {
+    match clear_pending_capture(record, store).await {
         Ok(()) => LogoutRunOutcome::Completed,
         Err(error) => {
             tracing::warn!(
@@ -299,6 +292,16 @@ async fn clear_completed_logout(
             LogoutRunOutcome::Retain
         }
     }
+}
+
+async fn clear_pending_capture(
+    record: &PendingLogout,
+    store: &dyn crate::secure_key_store::SecureKeyStore,
+) -> anyhow::Result<()> {
+    if let Some(key) = matching_pending_logout_key(record, store)? {
+        store.delete_secret_durable(&key).await?;
+    }
+    Ok(())
 }
 
 fn matching_pending_logout_key(
@@ -483,6 +486,7 @@ pub async fn run_pending_logout_with_store(
     };
     for record in records {
         if record.automatic_retry_expired(now) {
+            release_unconfirmed(&record, store).await;
             continue;
         }
         let _ = execute_pending_logout(&record, store).await;
@@ -619,7 +623,7 @@ mod tests {
         persist_pending_logout(&record, &store).unwrap();
         let outcome = execute_pending_logout(&record, &store).await;
         assert_eq!(outcome, LogoutRunOutcome::Blocked);
-        assert_eq!(restore_pending_logouts(&store).unwrap(), vec![record]);
+        assert!(restore_pending_logouts(&store).unwrap().is_empty());
     }
 
     #[test]
@@ -660,7 +664,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn missing_holder_refusal_is_retained_once_without_touching_current_credentials() {
+    async fn missing_holder_refusal_releases_capture_without_touching_current_credentials() {
         use std::cell::Cell;
 
         use crate::secure_key_store::{MemorySecureKeyStore, SecureKeyStore};
@@ -691,7 +695,7 @@ mod tests {
             1,
             "remounts cannot re-present the same refused holder"
         );
-        assert_eq!(restore_pending_logouts(&store).unwrap(), vec![record]);
+        assert!(restore_pending_logouts(&store).unwrap().is_empty());
         assert_eq!(
             store
                 .get_secret("auth.session_grant.v1")
@@ -757,11 +761,11 @@ mod tests {
         })
         .await;
         assert_eq!(result, LogoutRunOutcome::Blocked);
-        assert_eq!(restore_pending_logouts(&store).unwrap(), vec![record]);
+        assert!(restore_pending_logouts(&store).unwrap().is_empty());
     }
 
     #[tokio::test]
-    async fn expired_capture_retains_journal_without_presenting_holder_or_current_credentials() {
+    async fn expired_capture_releases_journal_without_presenting_holder_or_current_credentials() {
         use crate::secure_key_store::{MemorySecureKeyStore, SecureKeyStore};
         let now = Utc::now();
         let record = isolated_record(
@@ -783,7 +787,7 @@ mod tests {
             LogoutRunOutcome::Blocked
         );
         run_pending_logout_with_store(now, &store).await;
-        assert_eq!(restore_pending_logouts(&store).unwrap(), vec![record]);
+        assert!(restore_pending_logouts(&store).unwrap().is_empty());
         assert_eq!(
             store
                 .get_secret("auth.session_grant.v1")
@@ -848,7 +852,7 @@ mod tests {
             execute_pending_logout(&record, &store).await,
             LogoutRunOutcome::Blocked
         );
-        assert_eq!(restore_pending_logouts(&store).unwrap(), vec![record]);
+        assert!(restore_pending_logouts(&store).unwrap().is_empty());
     }
 
     #[tokio::test]

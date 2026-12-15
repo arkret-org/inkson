@@ -4437,6 +4437,7 @@ fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
         "退出后，其他账号仍会保持登录。",
     );
     dict.set("app.account.sign_out_current", "退出当前账号");
+    dict.set("app.account.logout_unconfirmed", "已在本机退出，尚未确认远端会话是否已终止。");
     dict.set("app.account.sign_out_all", "退出所有账号");
     dict.set("app.account.signing_out", "正在退出登录…");
     dict.set("app.account.sign_out_failed", "未能完成退出登录，请重试。");

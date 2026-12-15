@@ -450,7 +450,7 @@ pub(crate) async fn deliver_owed_keypackage_consumes(
             }
             // Recovery after the group was committed but the keystore deletion was interrupted.
             if state.read(|store| store.installed_single_use_claim(request.claim_id.as_str())) {
-                let durable = &request.recipient_durable_receipt;
+                let durable = &request;
                 if let arkret_sdk::RecipientMlsDurableSigner::Device {
                     recipient_account_id,
                     recipient_device_id,
@@ -1575,34 +1575,27 @@ mod tests {
         });
         arkret_sdk::KeyPackagesConsumeRequestBody {
             claim_id: delivery.keypackage_claim_ref.clone(),
-            recipient_durable_receipt: arkret_sdk::RecipientMlsDurableReceipt {
-                domain: arkret_sdk::NonEmptyString::new(
-                    arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1.to_owned(),
-                )
+            domain: arkret_sdk::NonEmptyString::new(
+                arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1.to_owned(),
+            )
+            .unwrap(),
+            claim_request_id: arkret_sdk::Base64UrlString::new("Y2xhaW0tcmVxdWVzdC1pZC0x").unwrap(),
+            keypackage_ref: arkret_sdk::NonEmptyString::new(format!("sha256:{}", "33".repeat(32)))
                 .unwrap(),
-                claim_request_id: arkret_sdk::Base64UrlString::new("Y2xhaW0tcmVxdWVzdC1pZC0x")
-                    .unwrap(),
-                keypackage_ref: arkret_sdk::NonEmptyString::new(format!(
-                    "sha256:{}",
-                    "33".repeat(32)
-                ))
-                .unwrap(),
-                recipient: arkret_sdk::RecipientMlsDurableSigner::Device {
-                    recipient_account_id: authority(),
-                    recipient_device_id: device_id(),
-                    device_verification_method: method.clone(),
-                },
-                recipient_id: authority().station_id,
-                effective_scope: arkret_sdk::ScopeRef::Realm {
-                    realm_id: realm_id(),
-                },
-                mls_group_id: garth::mls::mls_group_id_for_realm(&realm_id()).unwrap(),
-                mls_epoch: 1,
-                welcome_ref: delivery.welcome_id.clone(),
-                welcome_digest: delivery.durable_receipt_digest().unwrap(),
-                durable_at: chrono::DateTime::from_timestamp(1_790_000_000, 0).unwrap(),
-                signature: signature(),
+            recipient: arkret_sdk::RecipientMlsDurableSigner::Device {
+                recipient_account_id: authority(),
+                recipient_device_id: device_id(),
+                device_verification_method: method.clone(),
             },
+            recipient_id: authority().station_id,
+            effective_scope: arkret_sdk::ScopeRef::Realm {
+                realm_id: realm_id(),
+            },
+            mls_group_id: garth::mls::mls_group_id_for_realm(&realm_id()).unwrap(),
+            mls_epoch: 1,
+            welcome_ref: delivery.welcome_id.clone(),
+            welcome_digest: delivery.durable_receipt_digest().unwrap(),
+            durable_at: chrono::DateTime::from_timestamp(1_790_000_000, 0).unwrap(),
             signature: signature(),
         }
     }

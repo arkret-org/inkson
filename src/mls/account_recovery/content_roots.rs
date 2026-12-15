@@ -600,7 +600,6 @@ pub(crate) async fn ensure_content_root_backup(
                 series_id,
                 series_sequence: sequence,
                 supersedes,
-                custody: None,
             };
             let sealed = draft.seal(vec![root.clone()], &public, |bytes| {
                 signer
@@ -712,7 +711,6 @@ mod tests {
             series_id: original.series_id,
             series_sequence: original.series_sequence,
             supersedes: original.supersedes_id.zip(original.supersedes_digest),
-            custody: None,
         };
         let seal = || {
             draft

@@ -57,35 +57,68 @@ impl NavigationMove {
     }
 }
 
-fn navigation_ranks(body: &Value, realm: &str, kind: NavigationKind) -> BTreeMap<String, String> {
-    if body
-        .get(FIELD)
-        .and_then(|value| value.get("version"))
-        .and_then(Value::as_u64)
-        != Some(1)
-    {
-        return BTreeMap::new();
-    }
-    body.get(FIELD)
-        .and_then(|v| v.get("realms"))
-        .and_then(|v| v.get(realm))
-        .and_then(|v| v.get(kind.key()))
+/// Only the named Inkson preference is interpreted. Unrelated UI cells,
+/// unknown clients and malformed individual rank entries survive a read.
+#[derive(Default)]
+struct RealmNavigation {
+    boards: BTreeMap<arkret_sdk::SpaceId, String>,
+    chats: BTreeMap<arkret_sdk::StrandId, String>,
+}
+
+fn read_ranks<T: serde::de::DeserializeOwned + Ord>(
+    entries: Option<&Value>,
+) -> BTreeMap<T, String> {
+    entries
         .and_then(Value::as_object)
         .into_iter()
         .flatten()
         .filter_map(|(id, value)| {
             let rank = value.as_str()?;
-            (kind.valid(id)
-                && !rank.is_empty()
-                && rank.len() <= 128
-                && rank.bytes().all(|byte| byte.is_ascii_alphanumeric()))
-            .then(|| (id.clone(), rank.to_owned()))
+            if rank.is_empty()
+                || rank.len() > 128
+                || !rank.bytes().all(|byte| byte.is_ascii_alphanumeric())
+            {
+                return None;
+            }
+            let id = serde_json::from_value(Value::String(id.clone())).ok()?;
+            Some((id, rank.to_owned()))
         })
         .collect()
 }
 
-pub fn navigation_order(body: &Value, realm: &str, kind: NavigationKind) -> Vec<String> {
-    let ranks = navigation_ranks(body, realm, kind);
+impl RealmNavigation {
+    fn read(ui: &Value, realm: &str) -> Self {
+        let Some(section) = ui
+            .get(FIELD)
+            .filter(|section| section.get("version").and_then(Value::as_u64) == Some(1))
+            .and_then(|section| section.get("realms"))
+            .and_then(|realms| realms.get(realm))
+        else {
+            return Self::default();
+        };
+        Self {
+            boards: read_ranks(section.get("boards")),
+            chats: read_ranks(section.get("chats")),
+        }
+    }
+
+    fn ranks(self, kind: NavigationKind) -> BTreeMap<String, String> {
+        match kind {
+            NavigationKind::Boards => self
+                .boards
+                .into_iter()
+                .map(|(id, rank)| (id.into_string(), rank))
+                .collect(),
+            NavigationKind::Chats => self
+                .chats
+                .into_iter()
+                .map(|(id, rank)| (id.into_string(), rank))
+                .collect(),
+        }
+    }
+}
+
+fn navigation_order(ranks: &BTreeMap<String, String>) -> Vec<String> {
     let mut ids: Vec<_> = ranks.keys().cloned().collect();
     ids.sort_by(|left, right| ranks[left].cmp(&ranks[right]).then(left.cmp(right)));
     ids
@@ -114,7 +147,8 @@ pub fn apply_navigation_move(body: &mut Value, change: &NavigationMove) {
         }
         return;
     }
-    let mut ids = navigation_order(body, &change.realm, change.kind);
+    let mut ranks = RealmNavigation::read(body, &change.realm).ranks(change.kind);
+    let mut ids = navigation_order(&ranks);
     for id in &change.visible {
         if !ids.contains(id) {
             ids.push(id.clone());
@@ -129,7 +163,6 @@ pub fn apply_navigation_move(body: &mut Value, change: &NavigationMove) {
     // register CAS serializes devices, and the moved item's rank is calculated
     // against that latest value. Rebalance only when an interval is exhausted
     // or newly visible items have no private rank yet.
-    let mut ranks = navigation_ranks(body, &change.realm, change.kind);
     if ids.iter().any(|id| !ranks.contains_key(id)) {
         ranks = rebalance_ranks(&ids);
     } else {
@@ -192,7 +225,7 @@ pub fn effective_navigation_order(
     for change in &value.pending {
         apply_navigation_move(&mut value.accepted, change);
     }
-    navigation_order(&value.accepted, realm, kind)
+    navigation_order(&RealmNavigation::read(&value.accepted, realm).ranks(kind))
 }
 pub fn queue_navigation_move(store: &mut crate::state::LocalStateStore, change: NavigationMove) {
     if !change.valid() {
@@ -263,6 +296,23 @@ mod tests {
         }
     }
     #[test]
+    fn navigation_filters_wrong_id_families_and_invalid_rank_entries_individually() {
+        let board = change(NavigationKind::Boards);
+        let chat = change(NavigationKind::Chats);
+        let mut body = json!({});
+        apply_navigation_move(&mut body, &board);
+        let entries = &mut body[FIELD]["realms"][REALM]["boards"];
+        entries[&chat.moved] = json!("A");
+        entries[&board.target] = json!("!");
+        let ranks = RealmNavigation::read(&body, REALM).ranks(NavigationKind::Boards);
+        assert!(ranks.contains_key(&board.moved));
+        assert!(!ranks.contains_key(&board.target));
+        assert!(!ranks.contains_key(&chat.moved));
+        body[FIELD]["version"] = json!(2);
+        assert!(RealmNavigation::read(&body, REALM).boards.is_empty());
+    }
+
+    #[test]
     fn navigation_cas_patch_preserves_other_preferences_and_content_kinds() {
         let mut body = json!({"theme":"night", "language":"en", "other_client":{"x":true}});
         let boards = change(NavigationKind::Boards);
@@ -270,22 +320,22 @@ mod tests {
         apply_navigation_move(&mut body, &boards);
         apply_navigation_move(&mut body, &chats);
         assert_eq!(
-            navigation_order(&body, REALM, NavigationKind::Boards)[0],
+            navigation_order(&RealmNavigation::read(&body, REALM).ranks(NavigationKind::Boards))[0],
             boards.moved
         );
         assert_eq!(
-            navigation_order(&body, REALM, NavigationKind::Chats)[0],
+            navigation_order(&RealmNavigation::read(&body, REALM).ranks(NavigationKind::Chats))[0],
             chats.moved
         );
         assert_eq!(body["other_client"]["x"], true);
         assert_eq!(body["language"], "en");
-        let previous = navigation_ranks(&body, REALM, NavigationKind::Boards);
+        let previous = RealmNavigation::read(&body, REALM).ranks(NavigationKind::Boards);
         let mut next = boards.clone();
         next.moved = boards.visible[0].clone();
         next.target = boards.visible[1].clone();
         next.after = true;
         apply_navigation_move(&mut body, &next);
-        let ranks = navigation_ranks(&body, REALM, NavigationKind::Boards);
+        let ranks = RealmNavigation::read(&body, REALM).ranks(NavigationKind::Boards);
         assert_ne!(ranks[&next.moved], previous[&next.moved]);
         assert_eq!(ranks[&next.target], previous[&next.target]);
         assert!(ranks.values().all(|rank| !rank.is_empty()
@@ -294,9 +344,12 @@ mod tests {
         let mut reset = chats.clone();
         reset.reset = true;
         apply_navigation_move(&mut body, &reset);
-        assert!(navigation_order(&body, REALM, NavigationKind::Chats).is_empty());
+        assert!(
+            navigation_order(&RealmNavigation::read(&body, REALM).ranks(NavigationKind::Chats))
+                .is_empty()
+        );
         assert_eq!(
-            navigation_order(&body, REALM, NavigationKind::Boards)[0],
+            navigation_order(&RealmNavigation::read(&body, REALM).ranks(NavigationKind::Boards))[0],
             boards.moved
         );
     }

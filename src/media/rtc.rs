@@ -471,12 +471,14 @@ impl AuthorizedMediaJoin<'_> {
         participant_id: &str,
         roster_device_id: &DeviceId,
     ) -> Result<zeroize::Zeroizing<Vec<u8>>, RtcClientError> {
+        let participant_id = arkret_wire::RtcParticipantId::new(participant_id.to_owned())
+            .map_err(|_| RtcClientError::E2eeKeySourceUnauthorised)?;
         let frame_context = FrameKeyContext::Focus {
             scope_ref: self.ids.scope.clone(),
             call_id: self.ids.call_id.clone(),
             focus_id: self.request.focus_id.clone(),
             epoch_id: self.request.epoch_id,
-            participant_id: participant_id.to_owned(),
+            participant_id,
             endpoint: arkret_wire::EndpointId::Device {
                 device_id: roster_device_id.clone(),
             },
@@ -647,12 +649,14 @@ impl PerSenderFrameKeys {
                     .map_err(|_| RtcClientError::E2eeKeySourceUnauthorised)?,
             },
         };
+        let participant_id = arkret_wire::RtcParticipantId::new(participant_id.to_owned())
+            .map_err(|_| RtcClientError::E2eeKeySourceUnauthorised)?;
         let context = FrameKeyContext::Focus {
             scope_ref: self.scope.clone(),
             call_id,
             focus_id: self.focus_id.clone(),
             epoch_id: self.epoch_id,
-            participant_id: participant_id.to_owned(),
+            participant_id,
             endpoint,
         };
         derive_frame_key(&self.exporter, &context)
@@ -1416,7 +1420,10 @@ mod tests {
     #[test]
     fn expired_plaintext_service_entry_is_rejected() {
         let mut evidence = media_governance_evidence(true, true);
-        let payload = evidence.plaintext_visible_services_payload.as_mut().unwrap();
+        let payload = evidence
+            .plaintext_visible_services_payload
+            .as_mut()
+            .unwrap();
         payload.services[0].expires_at = Some(chrono::Utc::now() - chrono::Duration::seconds(5));
         let request = governed_join_request(Some(evidence));
         assert_eq!(
@@ -1623,7 +1630,10 @@ mod tests {
                 .unwrap(),
             focus_id: "fra-1".to_owned(),
             epoch_id: exporter.epoch(),
-            participant_id: "ak:rtc_participant:00000000-0000-0000-0000-000000000001".to_owned(),
+            participant_id: arkret_wire::RtcParticipantId::new(
+                "ak:rtc_participant:0198c2f4-0000-7000-8000-000000000001".to_owned(),
+            )
+            .unwrap(),
             endpoint: arkret_wire::EndpointId::Device {
                 device_id: arkret_sdk::DeviceId::new(EXPORTER_DEVICE.to_owned()).unwrap(),
             },
@@ -1883,7 +1893,7 @@ mod tests {
             call_id: call_id.clone(),
             focus_id: focus_id.clone(),
             epoch_id: epoch,
-            participant_id: ALICE_IDENTITY.to_owned(),
+            participant_id: arkret_wire::RtcParticipantId::new(ALICE_IDENTITY.to_owned()).unwrap(),
             endpoint: arkret_wire::EndpointId::Device {
                 device_id: DeviceId::new(ALICE_DEVICE.to_owned()).unwrap(),
             },
@@ -1924,7 +1934,7 @@ mod tests {
             call_id: call_id.clone(),
             focus_id: focus_id.clone(),
             epoch_id: epoch,
-            participant_id: BOB_IDENTITY.to_owned(),
+            participant_id: arkret_wire::RtcParticipantId::new(BOB_IDENTITY.to_owned()).unwrap(),
             endpoint: arkret_wire::EndpointId::Device {
                 device_id: DeviceId::new(BOB_DEVICE.to_owned()).unwrap(),
             },
@@ -2024,7 +2034,7 @@ mod tests {
             call_id: call_id.clone(),
             focus_id: focus_id.clone(),
             epoch_id: epoch + 1,
-            participant_id: ALICE_IDENTITY.to_owned(),
+            participant_id: arkret_wire::RtcParticipantId::new(ALICE_IDENTITY.to_owned()).unwrap(),
             endpoint: arkret_wire::EndpointId::Device {
                 device_id: DeviceId::new(ALICE_DEVICE.to_owned()).unwrap(),
             },

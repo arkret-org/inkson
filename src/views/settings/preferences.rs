@@ -442,7 +442,6 @@ pub(super) fn notifications(scope: &Scope, context: Rc<InksonContext>) -> View {
                                     };
                                     push_register.clone().register_push(
                                         register_context.base_url.get(),
-                                        register_context.token.get(),
                                         register_context.device_id.get(),
                                         account.authority,
                                         register_context
@@ -461,7 +460,6 @@ pub(super) fn notifications(scope: &Scope, context: Rc<InksonContext>) -> View {
                                 move || {
                                     push_unregister.clone().unregister_push(
                                         unregister_context.base_url.get(),
-                                        unregister_context.token.get(),
                                         unregister_context.device_id.get(),
                                         unregister_context
                                             .state_store

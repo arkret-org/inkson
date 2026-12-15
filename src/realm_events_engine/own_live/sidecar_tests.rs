@@ -45,21 +45,25 @@ impl PrivateFixture {
                     stream_position: 0,
                     commit_id: create.commit.commit_id.clone(),
                 },
-                value: serde_json::json!(arkret_sdk::Sidecar {
-                    id: sidecar_id.clone(),
-                    schema: arkret_sdk::SchemaId::SIDECAR_V1.to_owned(),
-                    source_realm_id: self.project.clone(),
-                    controller_account_id: account,
-                    state: arkret_sdk::SidecarState::Active,
-                    encryption_mode: serde_json::from_value(
-                        serde_json::to_value(&create.event.payload).unwrap()["object"]["encryption_mode"]
-                            .clone()
-                    )
-                    .unwrap(),
-                    state_changed_at: None,
-                    created_at: create.event.created_at,
-                    updated_at: None,
-                }),
+                value: serde_json::json!(
+                        arkret_sdk::Sidecar {
+                            id: sidecar_id.clone(),
+                            schema: arkret_sdk::SchemaId::SIDECAR_V1.to_owned(),
+                            source_realm_id: self.project.clone(),
+                            controller_account_id: account,
+                            state: arkret_sdk::SidecarState::Active,
+                            encryption_mode:
+                                serde_json::from_value(
+                                    serde_json::to_value(&create.event.payload).unwrap()["object"]
+                                        ["encryption_mode"]
+                                        .clone()
+                                )
+                                .unwrap(),
+                            state_changed_at: None,
+                            created_at: create.event.created_at,
+                            updated_at: None,
+                        }
+                    ),
             });
         if end > 0 {
             let row = self.rows[..=end]
@@ -275,6 +279,7 @@ fn fixture_with_mode(
                 (
                     "ak.sidecar.audience.confirm",
                     serde_json::json!(SidecarAudienceConfirmPayload {
+                        epoch: None,
                         expected_audience_revision: 0,
                         participant_authority_digest: target.digest().unwrap(),
                         participant_authority: target,
@@ -358,6 +363,32 @@ fn fixture_with_mode(
         sidecar: sidecar_id,
         rows,
         key: key.clone(),
+    }
+}
+
+#[test]
+fn both_sidecar_modes_use_their_own_realm_creation_for_backup() {
+    let _scope = DeviceSeedScopeTestGuard::replace(None);
+    let (_, _, key) = content_burst_fixture();
+    for plaintext in [true, false] {
+        let fixture = fixture_with_mode(30, 42, &key, plaintext);
+        let creation = &fixture.rows[0].event;
+        let (mode, strategy, reference) =
+            crate::mls::content_roots::sidecar_creation_strategy(&fixture.sidecar, creation)
+                .unwrap();
+        assert_eq!(
+            mode == arkret_sdk::SidecarEncryptionMode::PlaintextAllowed,
+            plaintext
+        );
+        assert_eq!(
+            strategy,
+            arkret_sdk::EncryptionBackupStrategy::EpochContentRoots
+        );
+        assert_eq!(reference, fixture.sidecar.event_id());
+        assert!(
+            crate::mls::content_roots::sidecar_creation_strategy(&fixture.project, creation)
+                .is_err()
+        );
     }
 }
 
@@ -906,8 +937,7 @@ async fn cold_plaintext_sidecar_recovers_audience_and_permission_for_the_same_ad
         Some(&f.rows[3].commit.commit_id)
     );
     view.participant_authority.desired_agents.as_mut().unwrap()[0].admission_generation += 1;
-    view.audience_state.participant_authority_digest =
-        view.participant_authority.digest().unwrap();
+    view.audience_state.participant_authority_digest = view.participant_authority.digest().unwrap();
     let replacement = crate::sidecar::PrivateSendAccess::capture(&view);
     assert_ne!(replacement, access);
     let returning = review(&view);

@@ -238,8 +238,6 @@ pub(super) fn verify_envelope_authorization(
     body.validate()?;
     anyhow::ensure!(
         body.actor_id == arkret_sdk::ActorId::account(authority.clone())
-            && body.custodian_actor_id.is_none()
-            && body.custody_authorization_ref.is_none()
             && body.device_id.as_ref() == Some(&authorization.device_id)
             && body.signature_proof.device_id.as_ref() == Some(&authorization.device_id)
             && body.signature_proof.agent_authorization_event_ref.is_none(),

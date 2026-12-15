@@ -384,29 +384,72 @@ pub async fn ensure_active_recovery_policy(
     if principal_core_id != account_id.principal_id {
         anyhow::bail!("recovery policy principal projection does not match account authority");
     }
+    // Serialize the read/issue/send sequence so a second setup attempt
+    // cannot replace an in-flight approval with another Event.
+    static PUBLICATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _publication = PUBLICATION.lock().await;
+    let pending_key = format!(
+        "recovery-policy.{}",
+        arkret_sdk::canonical::canonical_sha256(account_id)?
+    );
+    let store = crate::secure_key_store::default_secure_key_store("inkson");
+    let pending = store.get_secret(&pending_key)?;
     if let Some(policy) = fetch_active_recovery_policy(api).await? {
         validate_active_policy_key_material(&policy, account_id, key_material)?;
+        if pending.is_some() {
+            store.delete_secret_durable(&pending_key).await?;
+        }
         return Ok(policy);
     }
-
-    let description = api.describe().await?;
-    let body = build_signed_genesis_recovery_policy_for_session_device(
-        principal_did,
-        account_id,
-        description.trust_domain.as_str(),
+    let context = api.context();
+    let holder = context
+        .dpop
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("recovery policy requires a DPoP holder"))?;
+    let grant_binding = arkret_sdk::canonical::canonical_sha256(&(
+        api.base_url().as_str(),
+        &context.credential,
+        holder.jkt(),
         device_id,
-        key_material,
-    )?;
-    publish_recovery_policy(
-        api,
-        principal_did,
-        account_id,
-        device_id,
-        principal_control_realm_id,
-        accepted_pcr_genesis_unit,
-        body,
-    )
-    .await?;
+    ))?;
+    let submission = if let Some(saved) = pending {
+        let (original, submission): (String, arkret_wire::EventAdmissionSubmission) =
+            serde_json::from_str(&saved)?;
+        anyhow::ensure!(
+            original == grant_binding
+                && submission.event.require_realm_id()? == *principal_control_realm_id,
+            "pending recovery publication requires its original grant, holder and Realm"
+        );
+        let policy: RecoveryPolicy =
+            serde_json::from_value(submission.event.payload["value"].clone())?;
+        anyhow::ensure!(
+            &policy.account_id == account_id,
+            "pending recovery policy Account changed"
+        );
+        validate_recovery_key_pair(&policy, key_material, chrono::Utc::now())?;
+        submission
+    } else {
+        let description = api.describe().await?;
+        let body = build_signed_genesis_recovery_policy_for_session_device(
+            principal_did,
+            account_id,
+            description.trust_domain.as_str(),
+            device_id,
+            key_material,
+        )?;
+        prepare_recovery_policy(
+            api,
+            principal_did,
+            account_id,
+            device_id,
+            principal_control_realm_id,
+            accepted_pcr_genesis_unit,
+            body,
+        )
+        .await?
+    };
+    api.put_recovery_policy(submission, store.as_ref(), &pending_key, &grant_binding)
+        .await?;
 
     let policy = fetch_active_recovery_policy(api)
         .await?
@@ -415,10 +458,7 @@ pub async fn ensure_active_recovery_policy(
     Ok(policy)
 }
 
-// The `expect` below asserts the delayed-submission lease invariant named in
-// its message; a `?` rewrite would add an error path no caller can reach.
-#[allow(clippy::expect_used)]
-async fn publish_recovery_policy(
+async fn prepare_recovery_policy(
     api: &TransportClient,
     principal_did: &arkret_sdk::Did,
     account_id: &arkret_sdk::AccountId,
@@ -426,7 +466,7 @@ async fn publish_recovery_policy(
     principal_control_realm_id: &arkret_sdk::RealmId,
     _accepted_pcr_genesis_unit: &arkret_wire::PcrGenesisUnit,
     policy_value: Value,
-) -> anyhow::Result<arkret_sdk::StreamCommit> {
+) -> anyhow::Result<arkret_wire::EventAdmissionSubmission> {
     if arkret_sdk::project_did_to_core_id(principal_did)? != account_id.principal_id {
         anyhow::bail!("recovery policy principal projection does not match account authority");
     }
@@ -459,7 +499,7 @@ async fn publish_recovery_policy(
         .into_iter()
         .next()
         .ok_or_else(|| anyhow::anyhow!("recovery policy authoring produced no submission"))?;
-    api.put_recovery_policy(&submission).await
+    Ok(submission)
 }
 
 fn validate_policy_key_material_at(
@@ -489,6 +529,14 @@ fn validate_policy_key_material_at(
     {
         anyhow::bail!("active recovery policy summary does not match its signed policy body");
     }
+    validate_recovery_key_pair(policy, key_material, valid_at)
+}
+
+fn validate_recovery_key_pair(
+    policy: &RecoveryPolicy,
+    key_material: &arkret_sdk::identity_root::IdentityRecoveryKeyMaterial,
+    valid_at: chrono::DateTime<chrono::Utc>,
+) -> anyhow::Result<DidUrl> {
     if policy
         .not_before
         .is_some_and(|not_before| valid_at < not_before)
@@ -546,8 +594,18 @@ fn frozen_recovery_unlock_verification_method(
     key_material: &arkret_sdk::identity_root::IdentityRecoveryKeyMaterial,
 ) -> anyhow::Result<DidUrl> {
     session.validate_shape()?;
-    if session.state != arkret_sdk::RecoverySessionState::Pending {
-        anyhow::bail!("recovery unlock proof requires a pending recovery session");
+    // A repeated create can recover the verified Session after a lost
+    // submit response. Only the original mnemonic transcript may be retried.
+    if session.state != arkret_sdk::RecoverySessionState::Pending
+        && !(session.state == arkret_sdk::RecoverySessionState::Verified
+            && session
+                .proof_summary
+                .as_ref()
+                .is_some_and(|s| s.kind == RecoveryProofKind::RecoveryUnlock))
+    {
+        anyhow::bail!(
+            "recovery unlock proof requires a pending session or its exact verified replay"
+        );
     }
     if session.expires_at <= chrono::Utc::now() {
         anyhow::bail!("recovery unlock proof requires an unexpired recovery session");
@@ -569,7 +627,7 @@ fn frozen_recovery_unlock_verification_method(
     )
 }
 
-fn recovery_unlock_transcript(
+pub(crate) fn recovery_unlock_transcript(
     session: &arkret_sdk::RecoverySession,
     verification_method: DidUrl,
 ) -> anyhow::Result<GenericRecoveryTranscript> {
@@ -619,6 +677,13 @@ pub fn build_recovery_unlock_proof_from_words(
         frozen_recovery_unlock_verification_method(session, policy, &key_material)?;
     let transcript = recovery_unlock_transcript(session, verification_method.clone())?;
     let transcript_bytes = arkret_sdk::canonical::canonical_json_bytes(&transcript)?;
+    if let Some(summary) = &session.proof_summary {
+        anyhow::ensure!(
+            summary.proof_digest.as_str()
+                == arkret_sdk::canonical::sha256_digest(&transcript_bytes),
+            "verified session does not match the original recovery proof"
+        );
+    }
     let signing_key = ed25519_dalek::SigningKey::from_bytes(&key_material.recovery_proof_seed);
     let signature = signing_key.sign(&transcript_bytes);
     Ok(arkret_sdk::RecoverySessionProof::RecoveryUnlock(
@@ -871,6 +936,31 @@ mod tests {
             .unwrap()
             .verify(&bytes, &signature)
             .unwrap();
+    }
+
+    #[test]
+    fn verified_replay_reproduces_the_original_signed_request_only() {
+        let (words, _, policy, mut session) = recovery_unlock_fixture();
+        let proof = build_recovery_unlock_proof_from_words(&session, &policy, &words).unwrap();
+        let arkret_sdk::RecoverySessionProof::RecoveryUnlock(unlock) = &proof else {
+            panic!("expected recovery_unlock proof");
+        };
+        let transcript =
+            recovery_unlock_transcript(&session, unlock.verification_method.clone()).unwrap();
+        session.state = arkret_sdk::RecoverySessionState::Verified;
+        session.proof_summary = Some(arkret_models_crypto::RecoverySessionProofSummary {
+            kind: RecoveryProofKind::RecoveryUnlock,
+            proof_digest: arkret_wire::Hash::new(
+                arkret_sdk::canonical::canonical_sha256(&transcript).unwrap(),
+            )
+            .unwrap(),
+        });
+        assert_eq!(
+            build_recovery_unlock_proof_from_words(&session, &policy, &words).unwrap(),
+            proof
+        );
+        session.proof_summary.as_mut().unwrap().kind = RecoveryProofKind::DidRoot;
+        assert!(build_recovery_unlock_proof_from_words(&session, &policy, &words).is_err());
     }
 
     #[test]

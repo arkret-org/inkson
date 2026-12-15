@@ -257,9 +257,11 @@ impl MlsEndpoints<'_> {
             verification_method: arkret_wire::DidUrl::new(signer.verification_method())
                 .map_err(anyhow::Error::msg)?,
         };
+        if first.actor_id.signing_principal_id() != &principal_id {
+            anyhow::bail!("KeyPackage actor does not match endpoint");
+        }
         let unsigned = arkret_sdk::KeyPackagesUploadFields {
             actor_id: first.actor_id.clone(),
-            principal_id,
             device_id: Some(device_id),
             agent_verification_method: None,
             agent_key_authorize_event_id: None,

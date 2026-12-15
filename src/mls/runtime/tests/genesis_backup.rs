@@ -272,6 +272,8 @@ fn build_mls_genesis_payload_has_required_fields() {
     let payload = serde_json::to_value(&typed_payload).unwrap();
 
     typed_payload.validate().unwrap();
+    assert!(payload.get("encryption_backup_strategy").is_none());
+    assert!(payload.get("backup_strategy_ref").is_none());
     assert_eq!(
         typed_payload.mls_group_id().unwrap().as_str(),
         summary.group_id

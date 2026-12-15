@@ -31,9 +31,7 @@
 //!     floria_gateway_url: "https://push.example/_arkret/edge/push/notify".into(),
 //!     device_id: "dev-inkson".into(),
 //!     account_id: Some(active_account.authority.clone()),
-//!     authorization_credential: Some(api_token),
-//!     session_grant: None,
-//! }, &local_state_store).await?;
+//! }, persisted_grant, holder).await?;
 //! ```
 
 use arkret_models_integration::{PushRegisterDeviceResponseBody, PushUnregisterDeviceResponseBody};
@@ -42,11 +40,13 @@ use chime::{
     PushGatewayType, PushPreferences, PushRegistrationState, build_register_device_request,
 };
 
+use crate::identity::account_auth::grant_dpop::DpopHandle;
 use crate::identity::session_refresh::grant_matches_station;
 use crate::push::token_source::current_platform;
 use crate::push::{
     ensure_production_register_request, floria_gateway_url, registration_state_from_response,
 };
+use crate::secure_key_store::{UserLocalStore, default_secure_key_store};
 use crate::state::PersistedSessionGrant;
 
 /// Errors the orchestrator surfaces back to the UI / login flow.
@@ -74,8 +74,7 @@ pub enum PushRegistrationError {
     /// chime SDK reported a transport / HTTP failure.
     #[error("chime transport failure: {0}")]
     Transport(String),
-    /// No coauth session grant is available to populate
-    /// `X-Arkret-Session-Grant`.
+    /// The account grant or its DPoP holder is unavailable.
     #[error("no coauth session grant available for chime registration")]
     MissingSessionGrant,
     /// The persisted grant is not usable for this registration.
@@ -86,10 +85,7 @@ pub enum PushRegistrationError {
     Other(anyhow::Error),
 }
 
-/// Inputs to [`register_via_chime`]. Tracked as a struct (vs a 6-arg
-/// fn) so call sites stay readable when `account_id` /
-/// `authorization_credential`
-/// flip from `None` to `Some` after coauth lands.
+/// Inputs scoped to the authenticated Station and device.
 #[derive(Clone, Debug)]
 pub struct RegisterContext {
     /// Station base URL — the chime client posts the
@@ -101,26 +97,17 @@ pub struct RegisterContext {
     /// env-driven and resolves to an empty no-op in release builds
     /// without `INKSON_FLORIA_URL` set) when empty.
     pub floria_gateway_url: String,
-    /// Device id (e.g. `dev_inkson` or `did:web:alice#device-phone`).
+    /// Authenticated account device ID.
     pub device_id: String,
     /// Exact owning Station-local account. If omitted, filled only from the
     /// validated persisted session grant, never inferred from a URL or DID.
     pub account_id: Option<arkret_sdk::AccountId>,
-    /// API authorization credential (chime client posts it in the standard
-    /// `Authorization: Bearer ...` HTTP scheme).
-    pub authorization_credential: Option<String>,
-    /// X-Arkret-Session-Grant header (coauth-issued grant). `None`
-    /// means inkson loads the persisted coauth session grant from
-    /// `LocalStateStore` and fails closed if no grant is available.
-    pub session_grant: Option<String>,
 }
 
 #[derive(Clone, Debug)]
 pub struct UnregisterContext {
     pub station_url: String,
     pub device_id: String,
-    pub authorization_credential: Option<String>,
-    pub session_grant: Option<String>,
 }
 
 /// Outcome of a successful chime-driven registration. The caller owns
@@ -130,11 +117,18 @@ pub struct UnregisterContext {
 pub struct RegisterOutcome {
     pub state: PushRegistrationState,
     pub response: PushRegisterDeviceResponseBody,
+    pending: (String, Vec<u8>),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 struct ChimeSessionGrantHeaders {
     session_grant: String,
+}
+
+impl std::fmt::Debug for ChimeSessionGrantHeaders {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ChimeSessionGrantHeaders([REDACTED])")
+    }
 }
 
 /// Resolve a real token via the installed `PushTokenProvider`, build a
@@ -148,19 +142,19 @@ struct ChimeSessionGrantHeaders {
 pub async fn register_via_chime(
     mut ctx: RegisterContext,
     persisted_grant: Option<PersistedSessionGrant>,
+    holder: Option<DpopHandle>,
 ) -> Result<RegisterOutcome, PushRegistrationError> {
     let session_grant = resolve_chime_session_grant(&mut ctx, persisted_grant.as_ref())?;
     let token = resolve_real_token(&ctx).await?;
-    let request = build_request(&ctx, &token)?;
+    let mut request = build_request(&ctx, &token)?;
     ensure_production_register_request(&request)
         .map_err(|err| PushRegistrationError::PlaceholderTokenRejected(err.to_string()))?;
 
-    let client = chime_client(
-        &ctx.station_url,
-        ctx.authorization_credential.as_deref(),
-        &session_grant,
-    )?;
+    let client = chime_client(&ctx.station_url, holder, &session_grant)?;
 
+    let pending = prepare_intent(&mut request)
+        .await
+        .map_err(PushRegistrationError::Other)?;
     let response = client
         .register_device_with_request(&request)
         .await
@@ -171,12 +165,14 @@ pub async fn register_via_chime(
     Ok(RegisterOutcome {
         state,
         response: response.body,
+        pending,
     })
 }
 
 pub async fn unregister_via_chime(
     ctx: UnregisterContext,
     persisted_grant: Option<PersistedSessionGrant>,
+    holder: Option<DpopHandle>,
     registration: Option<chime::PushRegistrationState>,
 ) -> Result<PushUnregisterDeviceResponseBody, PushRegistrationError> {
     let mut grant_ctx = RegisterContext {
@@ -186,17 +182,11 @@ pub async fn unregister_via_chime(
         account_id: registration
             .as_ref()
             .and_then(|state| state.account_id.clone()),
-        authorization_credential: ctx.authorization_credential.clone(),
-        session_grant: ctx.session_grant.clone(),
     };
     let session_grant = resolve_chime_session_grant(&mut grant_ctx, persisted_grant.as_ref())?;
     let request = crate::push::build_unregister_request(&ctx.device_id, registration.as_ref())
         .map_err(PushRegistrationError::BuildRequest)?;
-    let client = chime_client(
-        &ctx.station_url,
-        ctx.authorization_credential.as_deref(),
-        &session_grant,
-    )?;
+    let client = chime_client(&ctx.station_url, holder, &session_grant)?;
     let response = client
         .unregister_device_with_request(&request)
         .await
@@ -204,41 +194,77 @@ pub async fn unregister_via_chime(
     Ok(response.body)
 }
 
+// The protected slot holds only a request ID and digest, never a provider token.
+// A changed request cannot silently replace an unresolved operation.
+async fn prepare_intent(
+    request: &mut ChimePushRegisterDeviceRequest,
+) -> anyhow::Result<(String, Vec<u8>)> {
+    let local = UserLocalStore::new(
+        request
+            .account_id
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("missing push account"))?,
+        arkret_sdk::DeviceId::new(request.device_id.clone())?,
+    )?;
+    let key = local.secret_key("push.register.inkson");
+    let store = default_secure_key_store("inkson");
+    let digest = arkret_sdk::canonical::canonical_sha256(request)?;
+    let old = store.read_secret_bytes_durable(&key).await?;
+    let bytes = if let Some(bytes) = old.as_deref().filter(|v| !v.is_empty()) {
+        bytes.to_vec()
+    } else {
+        let bytes = serde_json::to_vec(&(
+            format!("ak:request:{}", crate::operation::uuid_v7()),
+            &digest,
+        ))?;
+        anyhow::ensure!(
+            store
+                .compare_exchange_secret_bytes_durable(&key, old.as_deref(), &bytes)
+                .await?,
+            "concurrent push registration"
+        );
+        bytes
+    };
+    let (request_id, saved_digest): (String, String) = serde_json::from_slice(&bytes)?;
+    anyhow::ensure!(
+        saved_digest == digest,
+        "another push registration is unresolved"
+    );
+    request.request_id = Some(request_id);
+    Ok((key, bytes))
+}
+
+impl RegisterOutcome {
+    pub(crate) async fn acknowledge_persisted(&self) -> anyhow::Result<()> {
+        let (key, bytes) = &self.pending;
+        default_secure_key_store("inkson")
+            .compare_exchange_secret_bytes_durable(key, Some(bytes), b"")
+            .await?;
+        Ok(())
+    }
+}
+
 fn chime_client(
     station_url: &str,
-    authorization_credential: Option<&str>,
+    holder: Option<DpopHandle>,
     session_grant: &ChimeSessionGrantHeaders,
 ) -> Result<ArkretPushClient, PushRegistrationError> {
-    let mut client = ArkretPushClient::new(station_url).with_required_session_grant(true);
-    if let Some(token) = authorization_credential {
-        client = client.with_bearer_token(token);
-    }
-    client = client
-        .with_session_grant(&session_grant.session_grant)
-        .map_err(|err| PushRegistrationError::Transport(err.to_string()))?;
-    Ok(client)
+    let holder = holder.ok_or(PushRegistrationError::MissingSessionGrant)?;
+    Ok(ArkretPushClient::new(station_url).with_dpop_session(
+        session_grant.session_grant.clone(),
+        move |url, grant| {
+            holder
+                .sdk_dpop_auth_for_access_token(grant)
+                .proof_for(&reqwest::Method::POST, url)
+                .map_err(|_| chime::PushRegistrationError::MissingField("dpop"))
+        },
+    ))
 }
 
 fn resolve_chime_session_grant(
     ctx: &mut RegisterContext,
     persisted_grant: Option<&PersistedSessionGrant>,
 ) -> Result<ChimeSessionGrantHeaders, PushRegistrationError> {
-    if let Some(session_grant) = ctx
-        .session_grant
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        if ctx.account_id.is_none() {
-            return Err(PushRegistrationError::SessionGrantMismatch {
-                reason: "explicit grant requires an authenticated AccountId context".to_owned(),
-            });
-        }
-        return Ok(ChimeSessionGrantHeaders {
-            session_grant: session_grant.to_owned(),
-        });
-    }
-
     let grant = persisted_grant
         .cloned()
         .ok_or(PushRegistrationError::MissingSessionGrant)?;
@@ -337,7 +363,6 @@ fn build_request(
         gateways: vec![binding.clone()],
         ..Default::default()
     };
-    let idempotency_key = format!("inkson-push-register-{}", ctx.device_id);
     let platform = current_platform();
     let config = PushDeviceConfig {
         account_id: ctx.account_id.clone(),
@@ -349,7 +374,7 @@ fn build_request(
         registration_id: None,
         display_name: Some("inkson"),
         visible_notification_opt_in: false,
-        idempotency_key: Some(idempotency_key.as_str()),
+        idempotency_key: None,
         request_id: None,
     };
     build_register_device_request(&config, &binding, &prefs).map_err(|err| {
@@ -409,8 +434,6 @@ mod tests {
                 arkret_sdk::DidCoreId::new("ak:did_core:web:alice.example").unwrap(),
                 arkret_sdk::DidCoreId::new("ak:did_core:web:principal.example").unwrap(),
             )),
-            authorization_credential: Some("session-secret".to_owned()),
-            session_grant: None,
         }
     }
 
@@ -476,7 +499,7 @@ mod tests {
     }
 
     #[test]
-    fn resolves_persisted_grant_into_chime_bearer() {
+    fn resolves_persisted_grant_for_dpop() {
         let device_id = "ak:device:01904100-0000-7000-8000-000000000005";
         let mut store = isolated_store("grant-headers");
         store.set_session_grant(Some(persisted_grant(device_id)));

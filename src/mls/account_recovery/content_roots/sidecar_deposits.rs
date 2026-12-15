@@ -97,8 +97,6 @@ pub(super) async fn unlock(
                 .issue_key_backup_unlock_challenge(
                     &summary.backup_id,
                     &arkret_sdk::KeysBackupsIssueUnlockChallengeRequestBody {
-                        subject_actor_id: None,
-                        custody_authorization_ref: None,
                         content_history: None,
                         request_id: arkret_sdk::RequestId::new(format!(
                             "ak:request:{}",

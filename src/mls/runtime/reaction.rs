@@ -57,7 +57,7 @@ pub fn encrypt_reaction_with_device_snapshot(
     realm_id: &str,
     authority: &AccountId,
     device_id: &DeviceId,
-    target_ref: &arkret_sdk::EventId,
+    target_ref: &arkret_sdk::MessageId,
     created_at: chrono::DateTime<chrono::Utc>,
     canonical_emoji: &str,
     material: arkret_models_crypto::EventContentMaterial,
@@ -194,10 +194,10 @@ mod routing_tag_tests {
         // arkret-private-kdf-fixture.json:
         // ak.vector.reaction.routing_hmac_kat.v1. The SDK separately tests
         // the exporter root and target/window key expansion.
-        let key = hex::decode("0599b6e51be62e8baf6cdec6bf5f326fe1a7c3cf1d56e38d091029b5a7dcf675")
+        let key = hex::decode("53561476c2094dfce318dbae3024688b2696b956d9126a7a73b60f6f538258b6")
             .unwrap();
         let expected = arkret_sdk::base64url_encode(
-            hex::decode("e61c8ae48d2cf86d721e73c9f72969aacdff69fdbbbf5383a18e17173d2bdddb")
+            hex::decode("4096d79b214775dbceda9cfc27446c6e9d4aa44c4868cc40da5116ec2e53bc64")
                 .unwrap(),
         );
         assert_eq!(
@@ -206,7 +206,7 @@ mod routing_tag_tests {
         );
         assert_eq!(reaction_routing_tag_from_key(&key, "é").unwrap(), expected);
         let skin_tone = arkret_sdk::base64url_encode(
-            hex::decode("65a3319be4bc655c9967c470fe339c129ffb46fea1b5a125fe4665a4576a0158")
+            hex::decode("3afdc5f53c5b0e8c78fd8470294b992b37a2f4c4dbc07e499cfaf542929c1420")
                 .unwrap(),
         );
         assert_eq!(

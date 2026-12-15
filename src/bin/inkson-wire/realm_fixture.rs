@@ -180,11 +180,12 @@ struct Builder {
 #[error("watch expected_value differs from the complete current value")]
 struct FixtureWatchConflict;
 
+// WebVH records whole seconds. Keep identity versions and Realm commits on one ordered clock.
 fn at(position: usize) -> chrono::DateTime<chrono::Utc> {
     chrono::DateTime::parse_from_rfc3339("2026-09-19T00:00:00.000Z")
         .expect("fixed fixture timestamp")
         .with_timezone(&chrono::Utc)
-        + chrono::Duration::milliseconds(position as i64)
+        + chrono::Duration::seconds(position as i64)
 }
 
 fn unsigned<T: Serialize>(value: &T, excluded: &[&str]) -> Result<Value> {
@@ -534,7 +535,6 @@ impl Builder {
             .actor
             .as_account_id()
             .ok_or_else(|| anyhow::anyhow!("controller Account missing"))?;
-        let time = |seconds| at(0) + chrono::Duration::seconds(seconds);
         let next = ed25519_pubkey_to_did_key_multibase(
             &ed25519_dalek::SigningKey::from_bytes(&[42; 32])
                 .verifying_key()
@@ -554,7 +554,7 @@ impl Builder {
                 "assistant"
             },
             controller_principal_id: &controller.principal_id,
-            version_created_at: time(2),
+            version_created_at: at(2),
             root_seed: &[41; 32],
             next_root_public_key_multibase: &next,
         })?;
@@ -586,7 +586,7 @@ impl Builder {
                     initial_discoverability: Discoverability::Secret,
                 },
                 executed_by: self.actor.clone(),
-                created_at: time(3),
+                created_at: at(3),
             })?;
         let sign = |mut authored: AuthoredEvent| -> Result<Event> {
             let created_at = authored.created_at;
@@ -610,7 +610,7 @@ impl Builder {
             None,
             arkret_bootstrap::AgentProvisionIntentOptions {
                 controller_station_id: controller.station_id.clone(),
-                created_at: time(3),
+                created_at: at(3),
             },
         )?)?;
         let source_genesis = match &self.source_authorization.commit.authority_ref {
@@ -633,7 +633,7 @@ impl Builder {
             did: did.as_str(),
             local_id: &inception.local_id,
             previous_entries: std::slice::from_ref(&inception.log_entry),
-            version_created_at: time(4),
+            version_created_at: at(4),
             current_root_seed: &[42; 32],
             next_root_public_key_multibase: &successor,
             controller_principal_id: &controller.principal_id,
@@ -664,7 +664,7 @@ impl Builder {
         let method = DidUrl::new(format!("{did}#runtime-key-1")).map_err(anyhow::Error::msg)?;
         let pairing_id =
             OpaqueLocalId::new("fixture-assistant-pairing").map_err(anyhow::Error::msg)?;
-        let expires_at = time(65);
+        let expires_at = at(65);
         let bootstrap = AgentPairingBootstrap {
             arkret_base_url: "https://server.local".into(),
             service_id: controller.station_id.clone(),
@@ -684,8 +684,8 @@ impl Builder {
                 bootstrap,
                 &method,
             )
-            .proof_created_at(time(5))
-            .proof_expires_at(time(60))
+            .proof_created_at(at(5))
+            .proof_expires_at(at(60))
             .build_approval_request()?
             .body;
         let runtime_digest = agent_runtime_key_binding_digest(
@@ -703,7 +703,7 @@ impl Builder {
             &runtime_digest,
             "12345678",
             expires_at,
-            time(5),
+            at(5),
         )?;
         ensure!(
             arkret_signatures::verify_detached_ed25519_signature(
@@ -723,7 +723,7 @@ impl Builder {
             accountable_principal_id: controller.principal_id.clone(),
             agent_key_scope: requested_scope.clone(),
             audience: vec![controller.station_id.to_string()],
-            issued_at: time(5),
+            issued_at: at(5),
             expires_at: None,
             expected_control_commit_id: genesis.commit.commit_id.clone(),
             supersedes: vec![],
@@ -738,7 +738,7 @@ impl Builder {
             ActorId::account(account_id.clone()),
             self.actor.clone(),
             pcr.event_id(),
-            time(5),
+            at(5),
         )?
         .author_with_digest_suite(DigestSuite::Sha256)?;
         let runtime_authorization = self.source_commit(
@@ -919,10 +919,9 @@ impl Builder {
     }
 
     fn project(&mut self, full: &CommittedEventFullView) -> Result<()> {
-        let payload = serde_json::to_value(&full.event.payload)?;
         match full.event.kind {
             EventKind::RealmCreate => {
-                let payload: RealmCreatePayload = serde_json::from_value(payload)?;
+                let payload = full.event.typed_payload::<event_spec::RealmCreate>()?;
                 self.row(full, CurrentSelector::RealmGenesis, payload.object)?;
                 self.row(
                     full,
@@ -938,34 +937,37 @@ impl Builder {
             EventKind::RealmProfile => self.row(
                 full,
                 CurrentSelector::RealmProfile,
-                serde_json::from_value::<RealmProfile>(payload)?,
+                full.event.typed_payload::<event_spec::RealmProfile>()?,
             )?,
             EventKind::RealmPolicyBundle => self.row(
                 full,
                 CurrentSelector::RealmPolicyBundle,
-                serde_json::from_value::<RealmPolicyBundlePayload>(payload)?,
+                full.event
+                    .typed_payload::<event_spec::RealmPolicyBundle>()?,
             )?,
             EventKind::RealmPlaintextVisibleServices => self.row(
                 full,
                 CurrentSelector::RealmPlaintextVisibleServices,
-                serde_json::from_value::<PlaintextVisibleServicesPayload>(payload)?,
+                full.event
+                    .typed_payload::<event_spec::RealmPlaintextVisibleServices>()?,
             )?,
             EventKind::RealmJoinRule => {
-                let payload: RealmJoinRulePayload = serde_json::from_value(payload)?;
+                let payload = full.event.typed_payload::<event_spec::RealmJoinRule>()?;
                 self.row(full, CurrentSelector::RealmJoinRule, payload.value)?;
             }
             EventKind::RealmHistoryAccess => {
-                let payload: HistoryAccessPayload = serde_json::from_value(payload)?;
+                let payload = full
+                    .event
+                    .typed_payload::<event_spec::RealmHistoryAccess>()?;
                 self.row(full, CurrentSelector::RealmHistoryAccess, payload.to)?;
             }
             EventKind::RealmDiscovery => {
-                let payload: RealmDiscoveryPayload = serde_json::from_value(payload)?;
+                let payload = full.event.typed_payload::<event_spec::RealmDiscovery>()?;
                 self.row(full, CurrentSelector::RealmDiscovery, payload.value)?;
             }
             EventKind::MemberState => {
-                let payload: MembershipPayload = serde_json::from_value(payload)?;
+                let payload = full.event.typed_payload::<event_spec::MemberState>()?;
                 if let Some(binding) = &payload.agent_controller_binding {
-                    let controller_actor = serde_json::to_value(&self.actor)?;
                     let agent = self
                         .managed_agent
                         .as_ref()
@@ -980,9 +982,11 @@ impl Builder {
                                 == EventKind::MemberState
                                 && row.event.event_id
                                     == binding.controller_membership_generation_ref
-                                && row.event.payload.get("member_id") == Some(&controller_actor)
-                                && row.event.payload.get("membership").and_then(Value::as_str)
-                                    == Some("join")),
+                                && row
+                                    .event
+                                    .as_member_state()
+                                    .is_ok_and(|controller| controller.member_id == self.actor
+                                        && controller.membership == MembershipPayloadState::Join)),
                         "Agent membership lacks its exact current controller and accepted managed source"
                     );
                 }
@@ -992,14 +996,17 @@ impl Builder {
                         actor_id: payload.member_id,
                     },
                     arkret_wire::MemberStateValue {
-                        membership: serde_json::from_value(serde_json::to_value(
-                            payload.membership,
-                        )?)?,
+                        membership: match payload.membership {
+                            MembershipPayloadState::Join => arkret_wire::MembershipState::Join,
+                            MembershipPayloadState::Knock => arkret_wire::MembershipState::Knock,
+                            MembershipPayloadState::Leave => arkret_wire::MembershipState::Leave,
+                            MembershipPayloadState::Ban => arkret_wire::MembershipState::Ban,
+                        },
                     },
                 )?;
             }
             EventKind::MlsGenesis => {
-                let payload: MlsGenesisPayload = serde_json::from_value(payload)?;
+                let payload = full.event.typed_payload::<event_spec::MlsGenesis>()?;
                 self.validate_mls_genesis(&payload)?;
                 ensure!(
                     !self
@@ -1026,7 +1033,7 @@ impl Builder {
                 )?;
             }
             EventKind::SpaceCreate => {
-                let payload: SpaceCreatePayload = serde_json::from_value(payload)?;
+                let payload = full.event.typed_payload::<event_spec::SpaceCreate>()?;
                 let mut space = payload.object;
                 let id = SpaceId::from_event_id(&full.event.event_id);
                 let parent = space.parent_space_id.take();
@@ -1074,7 +1081,7 @@ impl Builder {
                 self.row(full, selector, serde_json::from_value::<Space>(post)?)?;
             }
             EventKind::StrandCreate => {
-                let payload: StrandCreatePayload = serde_json::from_value(payload)?;
+                let payload = full.event.typed_payload::<event_spec::StrandCreate>()?;
                 let mut strand = payload.object;
                 let id = StrandId::from_event_id(&full.event.event_id);
                 strand.id = Some(id.clone());
@@ -1129,9 +1136,9 @@ impl Builder {
                         _ => None,
                     })
                     .ok_or_else(|| anyhow::anyhow!("fixture watch requires its original Strand"))?;
+                let strand: Strand = serde_json::from_value(strand.clone())?;
                 ensure!(
-                    strand.get("state").and_then(Value::as_str) == Some("active")
-                        && strand.get("scope_circle_id").is_none_or(Value::is_null)
+                    strand.state == Some(ObjectState::Active)
                         && full.event.scope_ref
                             == (ScopeRef::Realm {
                                 realm_id: full.event.require_realm_id().unwrap().clone()
@@ -1182,7 +1189,7 @@ impl Builder {
                     CurrentSelector::MessageRevision {
                         message_id: MessageId::from_event_id(&full.event.event_id),
                     },
-                    payload,
+                    message,
                 )?;
             }
             EventKind::MessageRevise => {
@@ -1201,9 +1208,9 @@ impl Builder {
                 self.row(
                     full,
                     CurrentSelector::MessageRevision {
-                        message_id: revision.message_id,
+                        message_id: revision.message_id.clone(),
                     },
-                    payload,
+                    revision,
                 )?;
             }
             EventKind::PolicySet => {
@@ -1253,10 +1260,10 @@ impl Builder {
             EventKind::StrandMove | EventKind::StrandReorder => {
                 let (board_space_id, strand_id, list_space_id, rank) =
                     if full.event.kind == EventKind::StrandMove {
-                        let p: StrandMovePayload = serde_json::from_value(payload)?;
+                        let p = full.event.typed_payload::<event_spec::StrandMove>()?;
                         (p.board_space_id, p.strand_id, p.target_space_id, p.rank)
                     } else {
-                        let p: StrandReorderPayload = serde_json::from_value(payload)?;
+                        let p = full.event.typed_payload::<event_spec::StrandReorder>()?;
                         (
                             p.board_space_id,
                             p.strand_id,
@@ -1283,7 +1290,9 @@ impl Builder {
                 )?;
             }
             EventKind::RealmSetDefaultStrand => {
-                let payload: RealmSetDefaultStrandPayload = serde_json::from_value(payload)?;
+                let payload = full
+                    .event
+                    .typed_payload::<event_spec::RealmSetDefaultStrand>()?;
                 self.row(
                     full,
                     CurrentSelector::RealmSetDefaultStrand,
@@ -1292,9 +1301,9 @@ impl Builder {
             }
             EventKind::InviteCreate => {
                 use arkret_models_collaboration::governance::membership_invite::{
-                    InviteCreatePayload, InviteDirectedInviteeValue, InviteLiveTargetOccupant,
+                    InviteDirectedInviteeValue, InviteLiveTargetOccupant,
                 };
-                let payload: InviteCreatePayload = serde_json::from_value(payload)?;
+                let payload = full.event.typed_payload::<event_spec::InviteCreate>()?;
                 let invite_id = InviteId::from_event_id(&full.event.event_id);
                 self.row(
                     full,
@@ -1322,13 +1331,12 @@ impl Builder {
             }
             EventKind::InviteAccept | EventKind::InviteCancel => {
                 use arkret_models_collaboration::governance::membership_invite::{
-                    InviteAcceptPayload, InviteCancelPayload, InviteCancelTargetState,
-                    InviteCreatePayload, InviteDirectedInviteeValue, InviteExpectedState,
-                    InviteLiveTargetOccupant,
+                    InviteCancelTargetState, InviteCreatePayload, InviteDirectedInviteeValue,
+                    InviteExpectedState, InviteLiveTargetOccupant,
                 };
                 let (invite_id, invitee, expected_state, next_state) =
                     if full.event.kind == EventKind::InviteAccept {
-                        let accept: InviteAcceptPayload = serde_json::from_value(payload)?;
+                        let accept = full.event.typed_payload::<event_spec::InviteAccept>()?;
                         accept.validate_actor(&full.event.actor_id)?;
                         (
                             accept.invite_id,
@@ -1337,7 +1345,7 @@ impl Builder {
                             InviteState::Accepted,
                         )
                     } else {
-                        let decline: InviteCancelPayload = serde_json::from_value(payload)?;
+                        let decline = full.event.typed_payload::<event_spec::InviteCancel>()?;
                         ensure!(
                             decline.target_state == InviteCancelTargetState::Rejected,
                             "only the invitee's decline is supported by this fixture"
@@ -1446,12 +1454,19 @@ impl Builder {
                 )?;
             }
             EventKind::RealmArchive | EventKind::RealmRestore => {
+                let archived = if full.event.kind == EventKind::RealmArchive {
+                    full.event.as_realm_archive()?;
+                    true
+                } else {
+                    full.event.as_realm_restore()?;
+                    false
+                };
                 // The registered lifecycle current value is the closed archived
                 // boolean object; this bounded projection has no raw-row input.
                 self.row(
                     full,
                     CurrentSelector::RealmArchive,
-                    json!({ "archived": full.event.kind == EventKind::RealmArchive }),
+                    json!({ "archived": archived }),
                 )?;
             }
             _ => bail!(
@@ -1959,7 +1974,7 @@ pub(super) fn build(input: Value) -> Result<Value> {
         builder.actor.clone(),
         agent_join,
     )?
-    .author_with_digest_suite(at(0) + chrono::Duration::seconds(6), DigestSuite::Sha256)?;
+    .author_with_digest_suite(at(builder.events.len() + 10), DigestSuite::Sha256)?;
     builder.append(joined)?;
     if input.encrypted {
         let scope = ScopeRef::Realm {
@@ -1996,9 +2011,8 @@ pub(super) fn build(input: Value) -> Result<Value> {
         };
         let info_ref = save_blob(info)?;
         let tree_ref = save_blob(tree)?;
-        let created_at = canonical::normalize_timestamp_canonical(chrono::Utc::now());
+        let created_at = at(builder.events.len() + 10);
         let payload = MlsGenesisPayload {
-            encryption_backup_strategy: None,
             cipher_suite: NonEmptyString::new("MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519")
                 .map_err(anyhow::Error::msg)?,
             group_info_ref: info_ref,

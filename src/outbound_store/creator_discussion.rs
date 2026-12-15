@@ -145,7 +145,7 @@ impl DurableOutboundState {
                     serde_json::from_value(serde_json::to_value(&event.payload)?)?;
                 if event.kind != EventKind::RealmSetDefaultStrand
                     || &payload.realm_id != realm
-                    || payload.strand_id != StrandId::from_event_id(&create.event_id)
+                    || payload.strand_id != Some(StrandId::from_event_id(&create.event_id))
                     || payload.expected_default_strand_id.is_some()
                     || payload.reason.is_some()
                 {

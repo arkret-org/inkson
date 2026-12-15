@@ -996,7 +996,6 @@ impl SettingsController {
     pub(super) fn register_push(
         self,
         base: String,
-        api_token: String,
         dev: String,
         push_account_id: arkret_sdk::AccountId,
         persisted_grant: Option<crate::state::PersistedSessionGrant>,
@@ -1013,20 +1012,53 @@ impl SettingsController {
             let current_owner = page_owner.clone();
             if let Some(scope) = current_owner.upgrade() {
                 super::widgets::spawn(&scope, async move {
+                    let holder = state_store
+                        .write(|store| {
+                            crate::identity::account_auth::grant_dpop::load_or_recover_device_key(
+                                store,
+                            )
+                        })
+                        .ok()
+                        .flatten();
                     let context = crate::push::registration::RegisterContext {
                         station_url: base,
                         floria_gateway_url: crate::push::floria_gateway_url(),
                         device_id: dev,
                         account_id: Some(push_account_id),
-                        authorization_credential: Some(api_token),
-                        session_grant: None,
                     };
-                    match crate::push::registration::register_via_chime(context, persisted_grant)
-                        .await
+                    let expected_grant = persisted_grant
+                        .as_ref()
+                        .map(|grant| grant.grant_ref.clone());
+                    match crate::push::registration::register_via_chime(
+                        context,
+                        persisted_grant,
+                        holder,
+                    )
+                    .await
                     {
                         Ok(outcome) => {
-                            state_store
-                                .write(|store| store.save_push_registration(outcome.state.clone()));
+                            if state_store.read(|store| {
+                                store.session_grant().map(|grant| grant.grant_ref.clone())
+                            }) != expected_grant
+                            {
+                                return;
+                            }
+                            let saved = state_store.write(|store| {
+                                store.save_push_registration(outcome.state.clone());
+                                store.begin_durable_flush()
+                            });
+                            let persisted = async {
+                                saved?.wait().await?;
+                                outcome.acknowledge_persisted().await
+                            }
+                            .await;
+                            if let Err(error) = persisted {
+                                push_state.revise(|value| {
+                                    *value =
+                                        format!("push registration persistence failed: {error}")
+                                });
+                                return;
+                            }
                             let label = outcome.response.registration_id.into_string();
                             push_state.revise(|value| {
                                 *value = label.clone();
@@ -1057,7 +1089,6 @@ impl SettingsController {
     pub(super) fn unregister_push(
         self,
         base: String,
-        api_token: String,
         dev: String,
         persisted_grant: Option<crate::state::PersistedSessionGrant>,
         registration: Option<chime::PushRegistrationState>,
@@ -1074,21 +1105,32 @@ impl SettingsController {
             let current_owner = page_owner.clone();
             if let Some(scope) = current_owner.upgrade() {
                 super::widgets::spawn(&scope, async move {
+                    let holder = state_store
+                        .write(|store| {
+                            crate::identity::account_auth::grant_dpop::load_or_recover_device_key(
+                                store,
+                            )
+                        })
+                        .ok()
+                        .flatten();
                     let context = crate::push::registration::UnregisterContext {
                         station_url: base,
                         device_id: dev,
-                        authorization_credential: Some(api_token),
-                        session_grant: None,
                     };
                     match crate::push::registration::unregister_via_chime(
                         context,
                         persisted_grant,
-                        registration,
+                        holder,
+                        registration.clone(),
                     )
                     .await
                     {
                         Ok(_) => {
-                            state_store.write(|store| store.clear_push_registration());
+                            state_store.write(|store| {
+                                if store.push_registration() == registration {
+                                    store.clear_push_registration();
+                                }
+                            });
                             push_state.revise(|value| {
                                 *value = crate::i18n::tr("settings.push.not_registered")
                             });

@@ -77,10 +77,7 @@ async fn journal_accounts(
             crate::identity::account_auth::grant_dpop::load_user_device_key_with_secure_store(
                 &user, secure,
             )?;
-        if grant.is_none() && account.authority != active.authority {
-            continue;
-        }
-        let record = PendingLogout {
+        let mut record = PendingLogout {
             authority: account.authority.clone(),
             device_id: account.device_id.clone(),
             session_grant: grant.as_ref().map(|grant| grant.session_grant.clone()),
@@ -96,7 +93,18 @@ async fn journal_accounts(
             principal_id: account.principal_id().clone(),
             created_at: chrono::Utc::now(),
         };
-        crate::pending_logout::persist_pending_logout_durable(&record, secure).await?;
+        if !record.has_coauth_revoke()
+            || crate::pending_logout::persist_pending_logout_durable(&record, secure)
+                .await
+                .is_err()
+        {
+            // Preserve only the in-memory comparison needed to clear this exact
+            // local session. A journal failure must not re-enable business access.
+            if let Some(mut seed) = record.device_seed_b64.take() {
+                zeroize::Zeroize::zeroize(&mut seed);
+            }
+            record.device_jkt = None;
+        }
         records.push(record);
     }
     Ok(records)
@@ -135,6 +143,7 @@ async fn clear_account_sessions(
         for key in [
             LocalStateStore::SECURE_SESSION_GRANT_KEY,
             LocalStateStore::SECURE_DPOP_DEVICE_KEY,
+            "push.register.inkson",
         ] {
             if let Err(error) = user.delete_secret_durable(secure, key).await {
                 errors.push(error.to_string());
@@ -199,18 +208,33 @@ async fn perform_logout(context: Rc<InksonContext>, all: bool) -> anyhow::Result
             return Err(error);
         }
     };
-    let retry_secure = secure.clone();
-    let retry_records = records.clone();
-    context.spawn(async move {
-        for record in retry_records {
-            let _ =
-                crate::pending_logout::execute_pending_logout(&record, retry_secure.as_ref()).await;
-        }
-    })?;
     let cleared = clear_account_sessions(&accounts, &records, secure.as_ref()).await;
     context
         .state_store
         .write(|store| store.clear_session_memory_for_logout());
+    context.token.revise(String::clear);
+    if context
+        .spawn(async move {
+            let mut confirmed = true;
+            for record in records {
+                if !record.has_coauth_revoke()
+                    || crate::pending_logout::execute_pending_logout(&record, secure.as_ref()).await
+                        != crate::pending_logout::LogoutRunOutcome::Completed
+                {
+                    confirmed = false;
+                }
+            }
+            if !confirmed {
+                crate::components::feedback::toast_warning(
+                    "app.account.logout_unconfirmed",
+                    vec![],
+                );
+            }
+        })
+        .is_err()
+    {
+        crate::components::feedback::toast_warning("app.account.logout_unconfirmed", vec![]);
+    }
     let flush = context
         .state_store
         .read(|store| store.begin_durable_flush())?;
@@ -230,7 +254,6 @@ async fn perform_logout(context: Rc<InksonContext>, all: bool) -> anyhow::Result
     });
     let _ = crate::identity::account_auth::clear_all_persisted_oidc_scaffolds();
     context.device_queue.revise(|value| *value = 0);
-    context.token.revise(String::clear);
     context.account_busy.revise(|value| *value = false);
     super::transition_session_boot_state(
         context.session_boot_state,

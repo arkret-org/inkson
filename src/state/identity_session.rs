@@ -101,6 +101,7 @@ impl LocalStateStore {
         self.ensure_cached_loaded();
         self.cached.session_grant = None;
         self.cached.dpop_device_key = None;
+        self.cached.push_registration = None;
         self.clear_e2ee_plaintext_from_memory();
         let _ = self.flush();
     }

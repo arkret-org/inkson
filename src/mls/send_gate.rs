@@ -828,7 +828,7 @@ mod tests {
             group.local_content_sender_domain().unwrap(),
             if kind == arkret_sdk::EventKind::ReactionAdd.as_str() {
                 arkret_sdk::EventContentRoutingContext::Reaction {
-                    target_ref: event(3),
+                    target_ref: arkret_sdk::MessageId::from_event_id(&event(3)),
                     routing_window: 0,
                     routing_tag: arkret_sdk::base64url_encode([7u8; 32]),
                 }
@@ -926,9 +926,12 @@ mod tests {
             .encryption_context
             .routing_context()
             .expect("encrypted reaction fixture has routing context");
-        assert_eq!(routing.target_ref, event(3));
+        assert_eq!(
+            routing.target_ref,
+            arkret_sdk::MessageId::from_event_id(&event(3))
+        );
         let payload = json!({
-            "target_ref": arkret_sdk::MessageId::from_event_id(&routing.target_ref),
+            "target_ref": routing.target_ref,
             "key": routing.routing_tag,
             "encrypted_payload": envelope,
         });

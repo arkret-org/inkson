@@ -165,8 +165,6 @@ pub fn build_key_backup_unlock_proof(
                     && challenge.ciphertext_digest == backup.ciphertext_digest
                     && challenge.audience.as_str() == audience
                     && challenge.service_id == account.station_id
-                    && challenge.subject_actor_id.is_none()
-                    && challenge.custody_authorization_ref.is_none()
                     && challenge.content_history.is_none()
                     && challenge.operation
                         == arkret_wire::ServiceOperationId::SELF_KEYS_BACKUPS_COMMAND_UNLOCK_V1
@@ -188,8 +186,6 @@ pub fn build_key_backup_unlock_proof(
         schema: arkret_sdk::KeyBackupUnlockProof::SCHEMA.to_owned(),
         authority,
         account_id: account.clone(),
-        subject_actor_id: None,
-        custody_authorization_ref: None,
         content_history: None,
         requesting_device_id: device_id,
         backup_id: backup.backup_id.clone(),
@@ -369,8 +365,6 @@ async fn fetch_key_backup_with_unlock_proof(
     } else {
         let issued = if recovery_session.is_none() {
             let request = arkret_sdk::KeysBackupsIssueUnlockChallengeRequestBody {
-                subject_actor_id: None,
-                custody_authorization_ref: None,
                 content_history: None,
                 request_id: arkret_sdk::RequestId::new(format!(
                     "ak:request:{}",
@@ -631,8 +625,6 @@ mod tests {
         let account = backup.actor_id.as_account_id().unwrap().clone();
         let now = crate::clock::now_utc_canonical();
         let challenge = arkret_sdk::KeysBackupsUnlockChallenge {
-            subject_actor_id: None,
-            custody_authorization_ref: None,
             content_history: None,
             challenge_id: arkret_sdk::Base64UrlString::new("A".repeat(22)).unwrap(),
             challenge: arkret_sdk::Base64UrlString::new("A".repeat(43)).unwrap(),
@@ -809,8 +801,7 @@ mod tests {
             "proof_summary": {
                 "kind": "recovery_unlock",
                 "proof_digest":
-                    "sha256:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
-                "verification_method": verification_method
+                    "sha256:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
             },
             "expires_at": now + chrono::Duration::minutes(10),
             "created_at": now - chrono::Duration::minutes(1),

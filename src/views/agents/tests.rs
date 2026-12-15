@@ -137,13 +137,14 @@ mod agent_tests {
                 "ak.self.committed_event.read.scan.v1",
                 "ak.self.committed_event.stream.subscribe.v1",
                 "ak.self.events.command.submit.v1",
+                "ak.self.keys.keypackages.command.consume.v1",
+                "ak.self.keys.keypackages.read.claim.v1",
+                "ak.self.keys.keypackages.read.disposal.v1",
                 "ak.self.keys.keypackages.upload.create.v1",
                 "ak.self.direct_conversation.read.resolve.v1",
                 "ak.self.account.stream.subscribe.v1",
                 "ak.self.signer_keys.read.resolve.v1",
                 "ak.self.committed_event.resource.get.v1",
-                "ak.self.keys.keypackages.command.consume.v1",
-                "ak.self.keys.keypackages.read.claim.v1",
                 "ak.self.keys.backups.read.list.v1",
                 "ak.self.keys.backups.resource.replace.v1",
                 "ak.self.mls.content_recovery.resource.get.v1",
@@ -157,91 +158,13 @@ mod agent_tests {
             ]
         );
         let wire = serde_json::to_value(&scope).unwrap();
-        assert_eq!(
-            wire["resources"],
-            serde_json::json!([
-                {
-                    "kind": "operation",
-                    "operation": "ak.self.committed_event.read.scan.v1"
-                },
-                {
-                    "kind": "operation",
-                    "operation": "ak.self.committed_event.stream.subscribe.v1"
-                },
-                {
-                    "kind": "operation",
-                    "operation": "ak.self.events.command.submit.v1"
-                },
-                {
-                    "kind": "operation",
-                    "operation": "ak.self.keys.keypackages.upload.create.v1"
-                },
-                {
-                    "kind": "operation",
-                    "operation": "ak.self.direct_conversation.read.resolve.v1"
-                },
-                {
-                    "kind": "operation",
-                    "operation": "ak.self.account.stream.subscribe.v1"
-                },
-                {
-                    "kind": "operation",
-                    "operation": "ak.self.signer_keys.read.resolve.v1"
-                },
-                {
-                    "kind": "operation",
-                    "operation": "ak.self.committed_event.resource.get.v1"
-                },
-                {
-                    "kind": "operation",
-                    "operation": "ak.self.keys.keypackages.command.consume.v1"
-                },
-                {
-                    "kind": "operation",
-                    "operation": "ak.self.keys.keypackages.read.claim.v1"
-                },
-                {
-                    "kind": "operation",
-                    "operation": "ak.self.keys.backups.read.list.v1"
-                },
-                {
-                    "kind": "operation",
-                    "operation": "ak.self.keys.backups.resource.replace.v1"
-                },
-                {
-                    "kind": "operation",
-                    "operation": "ak.self.mls.content_recovery.resource.get.v1"
-                },
-                {
-                    "kind": "operation",
-                    "operation": "ak.self.blob.resource.get.v1"
-                },
-                {
-                    "kind": "operation",
-                    "operation": "ak.self.mls.read.group_state_material.v1"
-                },
-                {
-                    "kind": "operation",
-                    "operation": "ak.self.mls.read.roster_authority.v1"
-                },
-                {
-                    "kind": "operation",
-                    "operation": "ak.self.realm_state_snapshot.read.manifest_head.v1"
-                },
-                {
-                    "kind": "operation",
-                    "operation": "ak.self.device_messages.read.list.v1"
-                },
-                {
-                    "kind": "operation",
-                    "operation": "ak.self.device_messages.command.ack.v1"
-                },
-                {
-                    "kind": "operation",
-                    "operation": "ak.self.signal.command.send.v1"
-                }
-            ])
-        );
+        let expected_resources: Vec<_> = scope
+            .actions
+            .iter()
+            .filter(|action| action.starts_with("ak.self."))
+            .map(|action| serde_json::json!({"kind": "operation", "operation": action}))
+            .collect();
+        assert_eq!(wire["resources"], serde_json::Value::Array(expected_resources));
         assert!(scope.constraints.is_empty());
     }
 

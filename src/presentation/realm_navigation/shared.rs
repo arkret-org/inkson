@@ -321,7 +321,7 @@ pub(crate) fn move_default(
             crate::operation::TypedOperationBuilder::new::<arkret_sdk::event_spec::StrandUpdate>(
                 &realm,
                 account.authority.principal_id.as_str(),
-                body.clone(),
+                body,
             )
             .target_ref(moved);
         let operation = if let Some(context) = store.direct_structure_context(
@@ -337,9 +337,13 @@ pub(crate) fn move_default(
         } else {
             builder.build_sdk_event("inkson")?
         };
-        Ok(Some((operation, body)))
+        let projection = crate::operation::local_event_projection::<arkret_sdk::event_spec::StrandUpdate>(
+            &operation.typed_payload::<arkret_sdk::event_spec::StrandUpdate>()?,
+            serde_json::json!({"write_state":"optimistic","operation_id":operation.local_operation_id().to_string()}),
+        )?;
+        Ok(Some((operation, projection)))
     });
-    let (operation, body) = match prepared {
+    let (operation, projection) = match prepared {
         Ok(Some(value)) => value,
         Ok(None) => return,
         Err(error) => {
@@ -353,15 +357,8 @@ pub(crate) fn move_default(
     // before any network await; interrupted unsigned drafts are reconciled by
     // the existing outbound recovery path rather than becoming shared facts.
     let id = operation.local_operation_id().to_string();
-    app.state_store.write(|store| {
-        store.upsert_outbound_draft(
-            id.clone(),
-            Some(realm.clone()),
-            serde_json::json!({
-                "kind":"ak.strand.update","body":&body,"write_state":"optimistic","operation_id":&id
-            }),
-        )
-    });
+    app.state_store
+        .write(|store| store.upsert_outbound_draft(id.clone(), Some(realm.clone()), projection));
     let revision = app.state_store.revision();
     app.state_revision.revise(|value| *value = revision);
     let base = app.base_url.get_untracked();

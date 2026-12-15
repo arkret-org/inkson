@@ -270,8 +270,6 @@ fn build_recovery_public_key_backup_body_for_items_and_index_in_series(
     let mut body = KeyBackup {
         backup_id: arkret_sdk::BackupId::new(backup_id.to_owned())?,
         actor_id: actor_id.clone(),
-        custodian_actor_id: None,
-        custody_authorization_ref: None,
         device_id: device_id.clone(),
         backup_kind: class,
         mixed_secret_storage: None,

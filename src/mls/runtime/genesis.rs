@@ -637,7 +637,6 @@ pub fn build_mls_genesis_payload(
         ));
     }
     let payload = arkret_sdk::MlsGenesisPayload {
-        encryption_backup_strategy: None,
         cipher_suite: arkret_sdk::NonEmptyString::new(summary.cipher_suite.clone()).map_err(
             |error| MlsRuntimeError::Genesis(format!("invalid MLS cipher suite: {error}")),
         )?,

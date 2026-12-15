@@ -497,9 +497,10 @@ pub(crate) async fn resolve_public_root_context(
         genesis_row.session() == source.session()? && genesis_row.request() == &realm.event_id(),
         "Realm genesis belongs to another request or session"
     );
-    let is_sidecar = genesis_row
-        .value()
-        .is_ok_and(|row| row.reducer_input().is_some_and(arkret_sdk::Event::is_sidecar_genesis));
+    let is_sidecar = genesis_row.value().is_ok_and(|row| {
+        row.reducer_input()
+            .is_some_and(arkret_sdk::Event::is_sidecar_genesis)
+    });
     let (strategy, strategy_ref) = if is_sidecar {
         let stream = arkret_sdk::StreamRef::Realm {
             realm_id: realm.clone(),
@@ -510,39 +511,24 @@ pub(crate) async fn resolve_public_root_context(
         let original =
             garth::own_station_results::read_sidecar_history_create(source, &snapshot, &create)
                 .await?;
-        let payload: arkret_models_collaboration::events_payloads::RealmCreatePayload =
-            serde_json::from_value(serde_json::to_value(&original.full()?.event.payload)?)?;
-        payload.object.validate()?;
-        match payload
-            .object
-            .encryption_mode
-            .ok_or_else(|| anyhow::anyhow!("missing private protection"))?
-        {
-            arkret_models_collaboration::sidecar::SidecarEncryptionMode::MlsRequired => (
-                payload.object.initial_encryption_backup_strategy,
-                create.event_id,
-            ),
-            arkret_models_collaboration::sidecar::SidecarEncryptionMode::PlaintextAllowed => {
-                let activation =
-                    garth::own_station_results::read_window_dependency_by_event_id(source, genesis)
-                        .await?;
-                let row = activation.full()?;
-                anyhow::ensure!(
-                    row.commit.stream_ref == stream
-                        && row.event.kind == arkret_sdk::EventKind::MlsGenesis
-                        && &row.event.scope_ref == scope,
-                    "wrong private activation"
-                );
-                let payload: arkret_sdk::MlsGenesisPayload =
-                    serde_json::from_value(serde_json::to_value(&row.event.payload)?)?;
-                (
-                    payload.encryption_backup_strategy.ok_or_else(|| {
-                        anyhow::anyhow!("private activation has no backup strategy")
-                    })?,
-                    genesis.clone(),
-                )
-            }
+        let (mode, strategy, creation_ref) =
+            sidecar_creation_strategy(realm, &original.full()?.event)?;
+        if mode == arkret_sdk::SidecarEncryptionMode::PlaintextAllowed {
+            // An upgrade proves MLS is now active, but it cannot choose a
+            // replacement policy or replace the signed Realm creation ID.
+            let activation =
+                garth::own_station_results::read_window_dependency_by_event_id(source, genesis)
+                    .await?;
+            let row = activation.full()?;
+            anyhow::ensure!(
+                row.commit.stream_ref == stream
+                    && &row.event.event_id == genesis
+                    && &row.event.scope_ref == scope,
+                "wrong private activation"
+            );
+            row.event.as_mls_genesis()?;
         }
+        (strategy, creation_ref)
     } else {
         let principal_request = arkret_sdk::CurrentPrincipalRequestBody {
             request_id: arkret_sdk::RequestId::new_v7_at(crate::clock::now_unix_ms()),
@@ -599,6 +585,28 @@ pub(crate) async fn resolve_public_root_context(
     context.validate()?;
     source.check_session()?;
     Ok(context)
+}
+
+pub(crate) fn sidecar_creation_strategy(
+    realm: &arkret_sdk::RealmId,
+    creation: &arkret_sdk::Event,
+) -> anyhow::Result<(
+    arkret_sdk::SidecarEncryptionMode,
+    arkret_sdk::EncryptionBackupStrategy,
+    arkret_sdk::EventId,
+)> {
+    anyhow::ensure!(
+        creation.is_sidecar_genesis() && creation.event_id == realm.event_id(),
+        "backup strategy must belong to the Sidecar's own Realm creation"
+    );
+    let object = creation.as_realm_create()?.object;
+    Ok((
+        object
+            .encryption_mode
+            .ok_or_else(|| anyhow::anyhow!("missing private protection"))?,
+        object.initial_encryption_backup_strategy,
+        creation.event_id.clone(),
+    ))
 }
 
 fn content_strategy_from_authority(

@@ -189,28 +189,46 @@ impl SecureKeyStore for FailingStore {
 }
 
 #[tokio::test]
-async fn journal_failure_keeps_live_credentials_and_no_wrong_account_holder_is_accepted() {
+async fn journal_failure_still_clears_local_credentials_without_an_automatic_retry() {
     let f = fixture().await;
     let keys = FailingStore {
         inner: f.keys,
         journal: true,
         delete: None,
     };
-    assert!(
-        journal_accounts(&f.accounts[..2], &f.accounts[0], None, &keys)
-            .await
-            .is_err()
-    );
+    let records = journal_accounts(&f.accounts[..2], &f.accounts[0], None, &keys)
+        .await
+        .unwrap();
+    assert!(records.iter().all(|record| !record.has_coauth_revoke()));
+    clear_account_sessions(&f.accounts[..2], &records, &keys)
+        .await
+        .unwrap();
     assert!(
         user(&f.accounts[0])
             .load_grant_binding_seed(&keys)
             .unwrap()
-            .is_some()
+            .is_none()
     );
-    assert_eq!(
-        f.config.load_profiles().profiles[0].session_credential,
-        "credential-a"
+    assert!(
+        f.config.load_profiles().profiles[0]
+            .session_credential
+            .is_empty()
     );
+    assert!(
+        crate::pending_logout::restore_pending_logouts(&keys)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn no_wrong_account_holder_is_accepted() {
+    let f = fixture().await;
+    let keys = FailingStore {
+        inner: f.keys,
+        journal: false,
+        delete: None,
+    };
     let wrong = user(&f.accounts[0])
         .load_secret(&keys, LocalStateStore::SECURE_SESSION_GRANT_KEY)
         .unwrap()

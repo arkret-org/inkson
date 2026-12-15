@@ -131,6 +131,7 @@ impl PersonalSidecarEnrollment {
         view.validate()?;
         let target = &view.participant_authority;
         let audience = SidecarAudienceConfirmPayload {
+            epoch: view.mls_context.as_ref().filter(|_| target.mode == arkret_sdk::SidecarAudienceMode::Solo).map(|c| c.epoch),
             expected_audience_revision: view.audience_state.audience_revision,
             participant_authority: target.clone(),
             participant_authority_digest: target.digest()?,

@@ -62,7 +62,7 @@ impl LocalStateStore {
         let claim_id = consume.claim_id.as_str().to_owned();
         let signed = arkret_sdk::canonical::canonical_json_string(consume)
             .map_err(|error| format!("KeyPackage consume command encoding: {error}"))?;
-        let digest = consume.recipient_durable_receipt.welcome_digest.to_string();
+        let digest = consume.welcome_digest.to_string();
         if let Some(installed) = self.cached.mls_installed_welcomes.get(&claim_id) {
             if installed.digest != digest {
                 return Err("claim already installed a different Welcome".into());
@@ -141,10 +141,7 @@ impl LocalStateStore {
         } else if let Some(value) = state.mls_pending_keypackage_consumes.get(claim) {
             let original: arkret_sdk::KeyPackagesConsumeRequestBody =
                 serde_json::from_str(value).map_err(|error| error.to_string())?;
-            original
-                .recipient_durable_receipt
-                .welcome_digest
-                .to_string()
+            original.welcome_digest.to_string()
         } else {
             return Ok(false);
         };

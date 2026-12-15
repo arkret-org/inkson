@@ -169,16 +169,34 @@ pub(super) async fn recover_bound_principal_device(
         &policy,
         recovery_words,
     )?;
+    if session.state == arkret_sdk::RecoverySessionState::Pending
+        && let Some(ms) = policy.policy.as_ref().and_then(|frozen| frozen.cooldown_ms)
+    {
+        let earliest = session
+            .created_at
+            .checked_add_signed(chrono::Duration::milliseconds(i64::try_from(ms)?))
+            .context("invalid recovery cooldown")?;
+        anyhow::ensure!(
+            earliest < session.expires_at,
+            "recovery cooldown exceeds the grant window"
+        );
+        if let Ok(delay) = (earliest - crate::clock::now_utc()).to_std() {
+            crate::runtime_helpers::sleep_for(delay).await;
+        }
+        anyhow::ensure!(
+            crate::clock::now_utc() < session.expires_at,
+            "recovery session expired while waiting"
+        );
+    }
+    let request = arkret_models_crypto::RecoverySessionProofSubmitRequestBody { proof };
     let proof_outcome = api
-        .submit_recovery_proof(
-            session.recovery_session_id.as_str(),
-            &arkret_models_crypto::RecoverySessionProofSubmitRequestBody { proof },
-        )
+        .submit_recovery_proof(session.recovery_session_id.as_str(), &request)
         .await?;
     let mut completed = crate::mls::account_recovery::execute_pcr_policy_recovery(
         &api,
         principal_did,
         &session,
+        &request.proof,
         &proof_outcome,
     )
     .await?;

@@ -272,9 +272,6 @@ pub(crate) async fn build_chat_reaction_add_operation(
         return Ok(Some(operation));
     }
     let realm_id = trim_realm_id(realm_id);
-    // The encrypted routing context binds the original create Event. The
-    // outer reaction still targets the Message derived from that Event.
-    let target_event = target.event_id();
     let created_at = crate::clock::now_utc();
     let draft = operation.into_intent().with_created_at(created_at);
     let handle = state_store.handle();
@@ -302,7 +299,7 @@ pub(crate) async fn build_chat_reaction_add_operation(
             &realm_id,
             authority,
             device_id,
-            &target_event,
+            target,
             created_at,
             emoji,
             material,
@@ -504,6 +501,8 @@ pub(crate) fn chat_message_authoring_intent(
         arkret_sdk::MessageAuthoringContent::Mls { .. } => Vec::new(),
     };
     let intent = arkret_sdk::MessageAuthoringIntent {
+        sidecar_exchange_ref: None,
+        sidecar_exchange_binding: None,
         strand_id: strand_id_value(strand_id)?,
         track_name: arkret_sdk::MessageTrackName::Discussion,
         content,

@@ -41,22 +41,18 @@ impl LogEntry {
             .get("kind")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        let target = match kind {
-            arkret_wire::event_kind_str::SPACE_CREATE
-            | arkret_wire::event_kind_str::STRAND_CREATE => {
-                // Create targets come from the Event identity, including for local records
-                // whose operation_id is a submission identifier.
-                event
-                    .get("event_id")
-                    .and_then(Value::as_str)
-                    .and_then(|id| arkret_sdk::EventId::new(id).ok())
-                    .map(|id| {
-                        if kind == arkret_wire::event_kind_str::SPACE_CREATE {
-                            arkret_sdk::SpaceId::from_event_id(&id).into_string()
-                        } else {
-                            arkret_sdk::StrandId::from_event_id(&id).into_string()
-                        }
-                    })
+        // The log also retains partial optimistic drafts. Create targets
+        // exist only when a real EventId was assigned to the record.
+        let event_id = event
+            .get("event_id")
+            .and_then(Value::as_str)
+            .and_then(|id| arkret_sdk::EventId::new(id).ok());
+        let target = match kind.parse::<arkret_sdk::EventKind>() {
+            Ok(arkret_sdk::EventKind::SpaceCreate) => {
+                event_id.map(|id| arkret_sdk::SpaceId::from_event_id(&id).into_string())
+            }
+            Ok(arkret_sdk::EventKind::StrandCreate) => {
+                event_id.map(|id| arkret_sdk::StrandId::from_event_id(&id).into_string())
             }
             _ => ["target_ref", "strand_id", "space_id", "target_space_id"]
                 .iter()

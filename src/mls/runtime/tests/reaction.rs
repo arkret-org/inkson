@@ -12,7 +12,7 @@ fn encrypt_reaction_with_device_snapshot(
     realm: &str,
     account: &arkret_sdk::AccountId,
     device: &arkret_sdk::DeviceId,
-    target: &arkret_sdk::EventId,
+    target: &arkret_sdk::MessageId,
     at: chrono::DateTime<chrono::Utc>,
     emoji: &str,
 ) -> Result<EncryptedReaction, MlsRuntimeError> {
@@ -20,7 +20,7 @@ fn encrypt_reaction_with_device_snapshot(
     let reference = state
         .mls_checkpoint_for_scope(&scope)
         .and_then(|s| s.group_state_event_id)
-        .unwrap_or_else(|| target.clone());
+        .unwrap_or_else(|| target.event_id());
     let mut material = fixture::content::checkpoint_material(
         state,
         secure,
@@ -81,8 +81,9 @@ fn non_minimal_reaction_never_forces_commit_and_persists_in_place() {
     overdue.epoch_started_at = chrono::Utc::now() - chrono::Duration::hours(2);
     state.save_mls_checkpoint(realm, overdue).unwrap();
 
-    let target =
-        arkret_sdk::EventId::new("ak:event:ARELvWOpF6BRrks3DlbQy-9XIE6aAQQumDQp7fA4ApeM").unwrap();
+    let target = arkret_sdk::MessageId::from_event_id(
+        &arkret_sdk::EventId::new("ak:event:ARELvWOpF6BRrks3DlbQy-9XIE6aAQQumDQp7fA4ApeM").unwrap(),
+    );
     let _sealed = encrypt_reaction_with_device_snapshot(
         &mut state,
         &secure,
