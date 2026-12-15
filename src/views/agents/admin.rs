@@ -870,30 +870,24 @@ fn details_view(scope: &Scope, state: &AgentPage, view: AgentAdminView, id: Stri
         let target = state.controller.runtime_target;
         let key = key_state.clone();
         children.push(reactive(target, move |_, target| {
-            let Some(target) = target.filter(|t| {
-                t.agent_id == key.agent_id
-                    && t.controller_account_id == key.controller_account_id
-                    && t.principal_control_realm_id == key.principal_control_realm_id
-                    && t.agent_account_id.principal_id == key.agent_id
-                    && t.agent_account_id.station_id == key.controller_account_id.station_id
-            }) else {
+            let Some(target) = target else {
                 return empty();
             };
-            let mut config = serde_json::json!({
-                "agent_account_id": target.agent_account_id,
-                "controller_account_id": target.controller_account_id,
-                "principal_control_realm_id": target.principal_control_realm_id,
-                "station_base_url": target.station_base_url,
-                "auth_base_url": target.auth_base_url,
-            });
-            if let (Some(method), Some(event)) = (
-                &key.authorized_verification_method,
-                &key.authorized_event_ref,
-            ) {
-                config["verification_method"] = serde_json::json!(method);
-                config["authorized_event_ref"] = serde_json::json!(event);
+            let Ok(connection) = target.connection(&key) else {
+                return empty();
+            };
+            let Ok(config) = serde_json::to_string(&target) else {
+                return empty();
+            };
+            // A replacement runtime needs the target before it can issue its
+            // claim, even when another runtime is still authorized.
+            let mut deliveries = vec![paragraph("agent-runtime-target mono", config)];
+            if let Some(connection) = connection
+                && let Ok(config) = serde_json::to_string(&connection)
+            {
+                deliveries.push(paragraph("agent-runtime-connection mono", config));
             }
-            paragraph("agent-runtime-target mono", config.to_string())
+            stack("agent-runtime-deliveries", deliveries)
         }));
         children.push(runtime_key_section(scope, state, key_state, id.clone()));
     }

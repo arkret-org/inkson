@@ -3,6 +3,18 @@
 
 use serde::{Deserialize, Serialize};
 
+pub(crate) fn check_bootstrap_station(
+    http: &arkret_sdk::http_client::Client,
+    bootstrap: &arkret_sdk::DevicePairingBootstrap,
+) -> anyhow::Result<()> {
+    let base = url::Url::parse(&bootstrap.arkret_base_url)?;
+    anyhow::ensure!(
+        base.as_str().trim_end_matches('/') == http.base_url().as_str().trim_end_matches('/'),
+        "pairing bootstrap belongs to another Station mount"
+    );
+    Ok(())
+}
+
 const PENDING_DEVICE_PAIRING_VERIFICATION_KEY: &str = "pending-device-pairing-verification.v1";
 
 /// App-local out-of-band handoff. Protocol-owned server fields stay inside
@@ -345,6 +357,8 @@ pub async fn approve_device_pairing(
     let scope = crate::secure_key_store::active_device_seed_scope()
         .ok_or_else(|| anyhow::anyhow!("no active account can approve pairing"))?;
     let store = crate::secure_key_store::default_secure_key_store("inkson");
+    let approving_account = scope.authority.clone();
+    let epoch = crate::identity::device_directory::session_cache_epoch();
     let local = crate::secure_key_store::UserLocalStore::new(scope.authority, scope.device_id)?;
     let retry_key = format!(
         "device-pairing-commit.{}",
@@ -374,8 +388,8 @@ pub async fn approve_device_pairing(
     let http = api.sdk_http_client()?;
     let authority =
         crate::identity::account_auth::AuthorityResolver::discover(api.base_url().as_str()).await?;
-    let authority_base = url::Url::parse(&authority.gate_account_base_url)?;
-    let authority_http = http.with_base_url(authority_base)?;
+    check_bootstrap_station(&http, &payload.bootstrap)?;
+    let authority_http = http.with_account_gate(&authority.gate_account_base_url)?;
     let outcome = authority_http
         .account_device_pair(
             &crate::transport::own_station_results::verify_local_publication(&http, body).await?,
@@ -384,26 +398,32 @@ pub async fn approve_device_pairing(
     if outcome.authorized_event_ref != authorize_event.event_id {
         anyhow::bail!("device-pair gate returned another authorize Event reference");
     }
+    let pcr = crate::identity::principal_control::resolve_accepted_for_authority(
+        &http,
+        &approving_account,
+    )
+    .await?;
     let committed = http
         .committed_event_get(&outcome.authorized_event_ref)
         .await?;
     let arkret_sdk::CommittedEventView::Full(full) = &committed else {
         anyhow::bail!("device-pair gate authorize Event is withheld instead of Full");
     };
-    full.commit.verify_commit_id_matches_content()?;
-    let suite = full
-        .event
-        .require_realm_id()?
-        .digest_suite_code()
-        .digest_suite();
-    full.event
-        .verify_event_id_matches_content_with_digest_suite(suite)?;
-    if full.commit.event_ref != outcome.authorized_event_ref
-        || full.event.event_id != outcome.authorized_event_ref
-        || &full.event != &authorize_event
-    {
+    if full.event != authorize_event {
         anyhow::bail!("device-pair gate returned a mismatched committed authorize Event");
     }
+    garth::own_station_results::verify_pairing_original(
+        &http,
+        &approving_account,
+        &pcr,
+        &outcome.authorized_event_ref,
+        &committed,
+    )
+    .await?;
+    anyhow::ensure!(
+        epoch == crate::identity::device_directory::session_cache_epoch(),
+        "pairing approval session changed"
+    );
     Ok(outcome)
 }
 
@@ -437,21 +457,16 @@ pub async fn verify_authorized_pairing_event_for_authority(
     if attestation.account_id != *authority {
         anyhow::bail!("authorized pairing attestation was signed for another account");
     }
+    let pcr =
+        crate::identity::principal_control::resolve_accepted_for_authority(http, authority).await?;
     let resolved = http.committed_event_get(event_ref).await?;
+    garth::own_station_results::verify_pairing_original(
+        http, authority, &pcr, event_ref, &resolved,
+    )
+    .await?;
     let arkret_sdk::CommittedEventView::Full(full) = resolved else {
         anyhow::bail!("authorized device Event is withheld");
     };
-    full.commit.verify_commit_id_matches_content()?;
-    let suite = full
-        .event
-        .require_realm_id()?
-        .digest_suite_code()
-        .digest_suite();
-    full.event
-        .verify_event_id_matches_content_with_digest_suite(suite)?;
-    if full.commit.event_ref != *event_ref || full.event.event_id != *event_ref {
-        anyhow::bail!("authorized pairing status returned a mismatched committed Event reference");
-    }
     let event = full.event;
     let principal_actor = arkret_sdk::project_did_to_core_id(principal)?;
     if authority.principal_id != principal_actor {
@@ -464,8 +479,6 @@ pub async fn verify_authorized_pairing_event_for_authority(
             "authorized pairing status does not reference this principal's authorize Event"
         );
     }
-    let pcr =
-        crate::identity::principal_control::resolve_accepted_for_authority(http, authority).await?;
     if event.require_realm_id()? != pcr {
         anyhow::bail!("authorized pairing Event is outside the principal control Realm");
     }
@@ -497,6 +510,25 @@ pub async fn verify_authorized_pairing_event_for_authority(
     Ok(event)
 }
 
+pub(crate) fn current_pairing_authorization(
+    directory: &[arkret_sdk::AccountDeviceSummary],
+    device_id: &arkret_sdk::DeviceId,
+    expected: &arkret_sdk::EventId,
+) -> bool {
+    let mut devices = directory
+        .iter()
+        .filter(|device| &device.device_id == device_id);
+    devices.next().is_some_and(|device| {
+        device.status == arkret_models_identity::DeviceSummaryStatus::Active
+            && device.authorized_event_ref.as_ref() == Some(expected)
+            && device.revoked_at.is_none()
+            && device.verification_state
+                == arkret_models_identity::DeviceSummaryVerificationState::Verified
+            && device.verification_source
+                == Some(arkret_models_identity::DeviceSummaryVerificationSource::PairingCode)
+    }) && devices.next().is_none()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -507,6 +539,37 @@ mod tests {
             arkret_sdk::DidCoreId::new(principal).unwrap(),
             arkret_sdk::DidCoreId::new("ak:did_core:webvh:z6mkstation").unwrap(),
         )
+    }
+
+    #[test]
+    fn pairing_requires_one_current_authorization_for_the_frozen_target() {
+        let current: arkret_sdk::AccountDeviceSummary = serde_json::from_value(serde_json::json!({
+            "device_id": "ak:device:0196419b-0000-7000-8000-000000000001",
+            "status": "active",
+            "verification_state": "verified",
+            "verification_source": "pairing_code",
+            "authorized_event_ref": "ak:event:AfAnsJqSlM9bHVI7P1QBMOEW3p5P1PNQu7BBMpiSnD_e"
+        }))
+        .unwrap();
+        let check = |rows: &[arkret_sdk::AccountDeviceSummary]| {
+            current_pairing_authorization(
+                rows,
+                &current.device_id,
+                current.authorized_event_ref.as_ref().unwrap(),
+            )
+        };
+        assert!(check(std::slice::from_ref(&current)));
+        assert!(!check(&[]));
+        assert!(!check(&[current.clone(), current.clone()]));
+        let mut stale = current.clone();
+        stale.authorized_event_ref = None;
+        assert!(!check(&[stale]));
+        let mut revoked = current.clone();
+        revoked.revoked_at = Some(chrono::Utc::now());
+        assert!(!check(&[revoked]));
+        let mut unverified = current.clone();
+        unverified.verification_source = None;
+        assert!(!check(&[unverified]));
     }
 
     #[test]

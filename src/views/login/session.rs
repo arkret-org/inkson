@@ -1231,8 +1231,7 @@ pub(crate) async fn issue_bound_handoff_session(
         .current_state()
         .ok_or_else(|| "Account Authority handoff session issue did not yield state.".to_owned())?;
     correlation.session_grant_ref = Some(session_grant.grant_ref.clone());
-    if session_grant.account_id.principal_id != principal_id
-        || session_grant.device_id.as_ref() != Some(&device_id)
+    if session_grant.account_id != authority || session_grant.device_id.as_ref() != Some(&device_id)
     {
         return Err(ReturningSessionExchangeError::Fatal(
             "Account Authority returned a session for a different principal or device.".to_owned(),
@@ -1249,7 +1248,13 @@ pub(crate) async fn issue_bound_handoff_session(
     let principal_http = authed_principal
         .sdk_http_client()
         .map_err(|error| format!("Build authenticated Station client: {error}"))?;
-    if let Some(pairing) = pending_pairing.as_ref() {
+    let pairing_epoch = crate::identity::device_directory::session_cache_epoch();
+    let verified_pairing = if let Some(pairing) = pending_pairing.as_ref() {
+        if pairing.account_id != authority || pairing.device_id != device_id {
+            return Err(ReturningSessionExchangeError::Fatal(
+                "Pairing handoff changed account or device.".into(),
+            ));
+        }
         let status_http = TransportClient::unauthenticated(station_url)
             .map_err(|error| format!("Build pairing status client: {error}"))?
             .sdk_http_client()
@@ -1272,31 +1277,49 @@ pub(crate) async fn issue_bound_handoff_session(
                     .to_owned(),
             ));
         }
-        crate::identity::device_pairing::verify_authorized_pairing_event_for_authority(
-            &principal_http,
-            &pairing.principal_did,
-            &pairing.account_id,
-            &status,
-            &pairing.target_proof,
-        )
-        .await
-        .map_err(|error| {
-            classify_returning_verification_error(
-                "Verify accepted paired-device authorization Event",
-                error,
+        let verified =
+            crate::identity::device_pairing::verify_authorized_pairing_event_for_authority(
+                &principal_http,
+                &pairing.principal_did,
+                &pairing.account_id,
+                &status,
+                &pairing.target_proof,
             )
-        })?;
-    }
-    let account = crate::transport::account::account_me(&principal_http)
+            .await
+            .map_err(|error| {
+                classify_returning_verification_error(
+                    "Verify accepted paired-device authorization Event",
+                    error,
+                )
+            })?;
+        Some(verified.event_id)
+    } else {
+        None
+    };
+    let account = crate::transport::account::account_viewer(&principal_http)
         .await
         .map_err(|error| {
             classify_returning_verification_error("Station rejected the returning session", error)
         })?;
+    if let Some(expected) = verified_pairing {
+        if pairing_epoch != crate::identity::device_directory::session_cache_epoch()
+            || !crate::identity::device_pairing::current_pairing_authorization(
+                &account.devices,
+                &device_id,
+                &expected,
+            )
+        {
+            return Err(ReturningSessionExchangeError::Fatal(
+                "Paired device lacks a unique current authorization in this session.".into(),
+            ));
+        }
+    }
     if account.principal_id != principal_id {
         return Err(ReturningSessionExchangeError::Fatal(
             "Station account does not match the authenticated handoff.".to_owned(),
         ));
     }
+    let account = crate::transport::account::current_account_from_viewer(account);
     let session_private_key_pem = dpop_handle
         .session_signing_key_pkcs8_pem()
         .map_err(|error| format!("export session key: {error}"))?

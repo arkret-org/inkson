@@ -90,11 +90,10 @@ impl KeysEndpoints<'_> {
         &self,
         body: &arkret_sdk::DevicePairingResolveRequestBody,
     ) -> anyhow::Result<arkret_sdk::DevicePairingBootstrap> {
-        self.transport
-            .http()
-            .device_pairing_resolve(body)
-            .await
-            .map_err(anyhow::Error::from)
+        let http = self.transport.http();
+        let bootstrap = http.device_pairing_resolve(body).await?;
+        crate::identity::device_pairing::check_bootstrap_station(http, &bootstrap)?;
+        Ok(bootstrap)
     }
 
     /// Claim a typed-in eight-character pairing code
@@ -107,11 +106,21 @@ impl KeysEndpoints<'_> {
         &self,
         body: &arkret_sdk::DevicePairingCodeClaimRequestBody,
     ) -> anyhow::Result<arkret_sdk::DevicePairingCodeClaimResponseBody> {
-        self.transport
-            .http()
+        let http = self.transport.http();
+        let gate = crate::identity::account_auth::resolve_principal_gate_account_base_url(
+            http.base_url().as_str(),
+        )
+        .await?;
+        let claim = http
+            .with_account_gate(&gate)?
             .device_pairing_claim_code(body)
-            .await
-            .map_err(anyhow::Error::from)
+            .await?;
+        crate::identity::device_pairing::check_bootstrap_station(http, &claim.bootstrap)?;
+        anyhow::ensure!(
+            claim.bootstrap.pairing_code == body.pairing_code,
+            "claim changed the pairing code"
+        );
+        Ok(claim)
     }
 }
 
@@ -336,9 +345,11 @@ impl MlsEndpoints<'_> {
         request: &arkret_sdk::RecipientMlsDurableReceipt,
     ) -> anyhow::Result<arkret_sdk::KeyPackagesConsumeResponseBody> {
         request.validate_shape().map_err(anyhow::Error::msg)?;
-        let expected_digest = arkret_sdk::keypackages_consume_request_digest(request)
-            .map_err(anyhow::Error::msg)?;
         let station = self.transport.describe_cached().await?.service_id.clone();
+        anyhow::ensure!(
+            request.recipient_id == station,
+            "durable request belongs to another Account Station"
+        );
         let response = self
             .transport
             .http()
@@ -349,10 +360,6 @@ impl MlsEndpoints<'_> {
             .consume_receipt
             .reconstruct(request.clone())
             .map_err(anyhow::Error::msg)?;
-        receipt.validate_shape().map_err(anyhow::Error::msg)?;
-        if receipt.request_digest.as_str() != expected_digest {
-            anyhow::bail!("consume receipt request_digest does not match durable request");
-        }
         if response.consume_signing_key.verification_method.as_str()
             != receipt.signature.kid.as_str()
         {

@@ -1088,7 +1088,7 @@ pub async fn identity_describe(
         .map_err(|error| anyhow::Error::new(error).context("identity describe"))
 }
 
-fn current_account_from_viewer(
+pub(crate) fn current_account_from_viewer(
     viewer: arkret_models_collaboration::account_operations::AccountView,
 ) -> CurrentAccount {
     let display_name = viewer.profile.as_ref().and_then(|profile| {

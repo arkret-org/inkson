@@ -9,6 +9,15 @@
 
 use super::*;
 
+async fn trusted_runtime_target(
+    base: &str,
+    receipt: Option<&arkret_sdk::AgentProvisionComplete>,
+) -> Option<arkret_sdk::AgentRuntimeTargetConfig> {
+    let receipt = receipt?;
+    let station = crate::station_connection::load_accepted(base).await.ok()?;
+    arkret_sdk::http_client::Client::agent_runtime_target(&station, receipt).ok()
+}
+
 async fn submit_lifecycle_event(
     submitter: &crate::event_submit::EventSubmitter,
     operation: &crate::operation::LocalOperation,
@@ -60,8 +69,7 @@ pub(super) struct AgentAdminController {
     pub(super) list_status: Cage<String>,
     pub(super) list_phase: Cage<AgentListPhase>,
     pub(super) last_op_status: Cage<String>,
-    pub(super) runtime_target:
-        Cage<Option<arkret_models_collaboration::agent_operations::AgentProvisionComplete>>,
+    pub(super) runtime_target: Cage<Option<arkret_sdk::AgentRuntimeTargetConfig>>,
     /// Guards against an out-of-order directory response overwriting a newer
     /// one: every refresh claims the next epoch and drops its own result once
     /// the epoch has moved on.
@@ -242,13 +250,15 @@ impl AgentAdminController {
                                 && let Ok(target) = vault
                                     .agent_runtime_target(&account.authority, &base, &id)
                                     .await
-                                && detail_refresh_epoch.get_untracked() == request_epoch
-                                && _context
-                                    .active_account
-                                    .get_untracked()
-                                    .is_some_and(|current| current.authority == account.authority)
                             {
-                                self.runtime_target.revise(|value| *value = target);
+                                let target = trusted_runtime_target(&base, target.as_ref()).await;
+                                if detail_refresh_epoch.get_untracked() == request_epoch
+                                    && _context.active_account.get_untracked().is_some_and(
+                                        |current| current.authority == account.authority,
+                                    )
+                                {
+                                    self.runtime_target.revise(|value| *value = target);
+                                }
                             }
                             agents.revise(|rows| {
                                 apply_agent_detail_read(
@@ -887,6 +897,7 @@ impl AgentAdminController {
         } = self.clone();
         let agent_id = outcome.agent_id.clone();
         let details = fetch_agent_details(&base, &api_token, agent_id.as_str()).await;
+        let target = trusted_runtime_target(&base, Some(&outcome)).await;
         if fence.check().is_err()
             || provision_operation_id.get_untracked().as_ref() != Some(&record.operation_id)
         {
@@ -936,8 +947,7 @@ impl AgentAdminController {
                     return;
                 }
             };
-        self.runtime_target
-            .revise(|current| *current = Some(outcome));
+        self.runtime_target.revise(|current| *current = target);
         last_op_status.revise(|value| {
             let next = format!(
                 "Created {} with a Station-committed Agent PCR.",

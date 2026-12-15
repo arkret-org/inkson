@@ -1043,24 +1043,8 @@ pub(crate) fn grant_matches_principal_id(
 pub(crate) fn sdk_base_url_from_gate_account_base_url(
     gate_account_base_url: &str,
 ) -> anyhow::Result<Url> {
-    let mut url = Url::parse(gate_account_base_url.trim())
-        .with_context(|| format!("invalid Account Authority URL: {gate_account_base_url}"))?;
-    url.set_query(None);
-    url.set_fragment(None);
-
-    let path = url.path().trim_end_matches('/');
-    if let Some(prefix) = path.strip_suffix("/_arkret/gate/account") {
-        let root_path = if prefix.is_empty() {
-            "/".to_owned()
-        } else {
-            format!("{}/", prefix.trim_end_matches('/'))
-        };
-        url.set_path(&root_path);
-    } else if !url.path().ends_with('/') {
-        let with_slash = format!("{}/", url.path());
-        url.set_path(&with_slash);
-    }
-    Ok(url)
+    arkret_sdk::http_client::Client::account_gate_service_base(gate_account_base_url)
+        .context("invalid Account Authority gate base")
 }
 
 fn mint_session_grant_refresh_proof(
