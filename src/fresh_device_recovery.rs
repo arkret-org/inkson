@@ -260,8 +260,10 @@ where
         initial_session: arkret_sdk::InitialSessionGrantIntent,
         accepted_device_possession_proof: arkret_wire::AcceptedDeviceIssuePossessionProof,
     ) -> anyhow::Result<RecoveryCompletionGrantRequestBody> {
+        let receipt = self.receipt_for_completion(transaction_id)?;
         let request = RecoveryCompletionGrantRequestBody::new(
-            self.receipt_for_completion(transaction_id)?,
+            receipt.transaction_id.clone(),
+            receipt.receipt_digest()?,
             initial_session,
             accepted_device_possession_proof,
         )?;

@@ -408,7 +408,8 @@ pub(super) async fn issue_recovery_completion_grant(
         holder_jkt: holder.jkt().to_owned(),
         session_intent_digest:
             arkret_models_identity::RecoveryCompletionGrantRequestBody::session_intent_digest(
-                &receipt,
+                &receipt.transaction_id,
+                &receipt.receipt_digest()?,
                 &initial_session,
             )?,
         issued_at: now,
@@ -425,7 +426,8 @@ pub(super) async fn issue_recovery_completion_grant(
         .build_completion_grant_issuance(transaction_id, initial_session.clone(), proof.clone())
         .await?;
     let fresh_request = arkret_models_identity::RecoveryCompletionGrantRequestBody::new(
-        receipt,
+        receipt.transaction_id.clone(),
+        receipt.receipt_digest()?,
         initial_session.clone(),
         proof,
     )?;
