@@ -366,10 +366,7 @@ fn build_welcome_delivery(
             .map_err(|error| format!("Welcome delivery signing transcript: {error}"))
         })?;
     let producer_proof = arkret_wire::DetachedObjectSignature {
-        context: arkret_wire::DetachedSignatureContext::MlsWelcomeDelivery,
-        signature_algorithm: arkret_wire::DetachedSignatureAlgorithm::Ed25519,
         verification_method,
-        signed_digest,
         created_at,
         signature: arkret_sdk::Base64UrlString::new(URL_SAFE_NO_PAD.encode(signature))
             .map_err(|error| format!("Welcome delivery signature encoding: {error}"))?,
@@ -738,10 +735,7 @@ mod tests {
             ]
         );
         let delivery = unsigned.into_delivery(arkret_wire::DetachedObjectSignature {
-            context: arkret_wire::DetachedSignatureContext::MlsWelcomeDelivery,
-            signature_algorithm: arkret_wire::DetachedSignatureAlgorithm::Ed25519,
             verification_method: arkret_sdk::DidUrl::new("did:web:alice.example#device").unwrap(),
-            signed_digest: arkret_sdk::Hash::new(format!("sha256:{}", "0".repeat(64))).unwrap(),
             created_at: "2026-09-16T00:00:00.000Z".parse().unwrap(),
             signature: arkret_sdk::Base64UrlString::new("AA").unwrap(),
         });
@@ -788,7 +782,7 @@ mod tests {
         assert_eq!(digest.as_str(), case["expected_signed_digest"]);
         let proof = &delivery.producer_proof;
         let input = arkret_signatures::detached_object::detached_object_signing_bytes(
-            proof.context,
+            arkret_wire::DetachedSignatureContext::MlsWelcomeDelivery,
             &proof.verification_method,
             &digest,
             proof.created_at,

@@ -1758,7 +1758,7 @@ pub(crate) fn shared_message_pins_from_current(
     store.current_product_cut_generation(realm_id)?;
     let view = store.current_product_view()?;
     let entries = view.entries_for(realm_id)?;
-    let Some(arkret_wire::CurrentState::Value { value, revision, source_stream_ref, .. }) =
+    let Some(arkret_wire::CurrentState::Value { value, revision, .. }) =
         entries.iter().find(|arkret_wire::CurrentState::Value { selector, .. }| {
             matches!(selector, arkret_wire::CurrentSelector::Pin { pin_scope } if scope.matches_wire(pin_scope))
         })
@@ -1766,13 +1766,10 @@ pub(crate) fn shared_message_pins_from_current(
         return Some(Vec::new());
     };
     let roster: PinCurrentValue = serde_json::from_value(value.clone()).ok()?;
-    if source_stream_ref
-        .realm_id()
-        .is_none_or(|id| id.as_str() != realm_id)
-    {
-        return None;
-    }
-    roster.validate_at(source_stream_ref, revision).ok()?;
+    let stream = arkret_wire::StreamRef::Realm {
+        realm_id: arkret_sdk::RealmId::new(realm_id).ok()?,
+    };
+    roster.validate_at(&stream, revision).ok()?;
     Some(
         roster
             .entries()

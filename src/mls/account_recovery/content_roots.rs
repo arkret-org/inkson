@@ -82,8 +82,6 @@ pub(crate) async fn restore_replacement_pcr(
         state: arkret_models_crypto::ContentRecoveryState::Pending,
         pcr_cut: coverage.inventory.pcr_cut.clone(),
         restored_event_count: 0,
-        cleanup_inventory_digest: None,
-        cleanup_completed: false,
         inventory_blob_ref: coverage.inventory_blob_ref.clone(),
         cleanup_blob_ref: None,
         replacement: coverage.inventory.replacement.clone(),
@@ -114,7 +112,9 @@ pub(crate) async fn restore_replacement_pcr(
                 "accepted recovery checkpoint differs from frozen original"
             );
             use arkret_event_draft::EventPayloadExt as _;
-            if frozen.as_mls_history_recovery()?.cleanup_completed {
+            if frozen.as_mls_history_recovery()?.state
+                == arkret_models_crypto::ContentRecoveryState::Ready
+            {
                 vault.retain_ready_checkpoint(accepted).await?;
             }
             Ok(())
@@ -133,12 +133,10 @@ pub(crate) async fn restore_replacement_pcr(
     );
     source.check_session()?;
     let cleanup = async {
-        let (reference, digest) = cleanup::verify(&source, state, &pcr, &coverage, &vault).await?;
+        let (reference, _digest) = cleanup::verify(&source, state, &pcr, &coverage, &vault).await?;
         let mut ready = pending;
         ready.state = arkret_models_crypto::ContentRecoveryState::Ready;
         ready.cleanup_blob_ref = Some(reference);
-        ready.cleanup_inventory_digest = Some(digest);
-        ready.cleanup_completed = true;
         ready.restored_event_count = originals;
         publish(ready).await
     }

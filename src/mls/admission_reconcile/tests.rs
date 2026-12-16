@@ -167,14 +167,12 @@ async fn admission_current_requires_complete_account_cut_and_pages_full_actor_id
             ));
             members.insert(actor.to_string());
             entries.push(json!({"selector":{"kind":"member_state","actor_id":actor},
-                "source_stream_ref":{"kind":"realm","realm_id":realm},
-                "revision":{"commit_id":commit,"stream_position":701},
+                    "revision":{"commit_id":commit,"stream_position":701},
                 "value":{"membership":"join"}}));
         }
         let departed = arkret_sdk::ActorId::account(account.clone());
         entries.push(
             json!({"selector":{"kind":"member_state","actor_id":departed},
-            "source_stream_ref":{"kind":"realm","realm_id":realm},
             "revision":{"commit_id":commit,"stream_position":701},
             "value":{"membership":"leave"}}),
         );
@@ -375,8 +373,7 @@ async fn complete_current_membership_does_not_scan_accepted_history() {
         "realms":{realm:{"current":{"realm_id":realm,"governance_generation":"1",
             "stream_heads":heads,"entries":[{
                 "selector":{"kind":"member_state","actor_id":actor},
-                "source_stream_ref":{"kind":"realm","realm_id":realm},
-                "revision":{"commit_id":commit,"stream_position":701},
+                    "revision":{"commit_id":commit,"stream_position":701},
                 "value":{"membership":"join"}
             }]},
             "baseline":{"snapshot_cursor":"ak:cursor:YQ","cut_revision":1,

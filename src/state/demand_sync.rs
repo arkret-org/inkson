@@ -1435,7 +1435,6 @@ mod tests {
         let row = |selector: arkret_wire::CurrentSelector, value: Value| {
             serde_json::from_value::<arkret_wire::CurrentState>(json!({
                 "selector": selector,
-                "source_stream_ref": {"kind":"realm","realm_id":REALM},
                 "revision": {
                     "commit_id": arkret_wire::StreamCommitId::from_digest([0x21; 32]),
                     "stream_position": 1

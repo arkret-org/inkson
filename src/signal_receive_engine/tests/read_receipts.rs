@@ -88,7 +88,6 @@ async fn routed_policy(value: Option<Value>, complete: bool) -> Vec<arkret_sdk::
     let commit = arkret_sdk::StreamCommitId::from_digest([93; 32]);
     let row = |selector, value| arkret_sdk::CurrentState::Value {
         selector,
-        source_stream_ref: stream.clone(),
         revision: arkret_sdk::CurrentRevision {
             commit_id: commit.clone(),
             stream_position: 1,

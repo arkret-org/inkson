@@ -270,9 +270,6 @@ fn test_agent_view(status: AgentLifecycleState, runtime_state: AgentRuntimeState
             )
             .unwrap(),
             requested_scope: scope,
-            authorized_event_ref: None,
-            authorized_verification_method: None,
-            authorized_public_key_digest: None,
             active_authorizations,
             current_signer_evidence: None,
             current_key_authorization: None,

@@ -226,20 +226,16 @@ pub(crate) fn space_container_views_from_current(
     entries: &[arkret_wire::CurrentState],
     realm_id: &str,
 ) -> Vec<crate::state::projection_views::SpaceContainerProjectionView> {
-    use arkret_wire::{CurrentSelector, CurrentState, StreamRef};
+    use arkret_wire::{CurrentSelector, CurrentState};
 
     let value_for = |selector: &CurrentSelector| {
         entries.iter().find_map(|entry| {
             let CurrentState::Value {
                 selector: candidate,
-                source_stream_ref: StreamRef::Realm { realm_id: source },
                 value,
                 ..
-            } = entry
-            else {
-                return None;
-            };
-            (source.as_str() == realm_id && candidate == selector).then_some(value)
+            } = entry;
+            (candidate == selector).then_some(value)
         })
     };
     let spaces = entries
@@ -247,14 +243,13 @@ pub(crate) fn space_container_views_from_current(
         .filter_map(|entry| {
             let CurrentState::Value {
                 selector: CurrentSelector::Space { space_id },
-                source_stream_ref: StreamRef::Realm { realm_id: source },
                 value,
                 ..
             } = entry
             else {
                 return None;
             };
-            if source.as_str() != realm_id || value.get("parent_space_id").is_some() {
+            if value.get("parent_space_id").is_some() {
                 return None;
             }
             let parent = value_for(&CurrentSelector::SpaceParent {
@@ -434,10 +429,6 @@ pub(crate) fn terminal_space_ids_from_current(
         .filter_map(|entry| {
             let arkret_wire::CurrentState::Value {
                 selector: arkret_wire::CurrentSelector::Space { space_id },
-                source_stream_ref:
-                    arkret_wire::StreamRef::Realm {
-                        realm_id: source_realm,
-                    },
                 value,
                 ..
             } = entry
@@ -445,8 +436,7 @@ pub(crate) fn terminal_space_ids_from_current(
                 return None;
             };
             let space: arkret_sdk::Space = serde_json::from_value(value.clone()).ok()?;
-            (source_realm.as_str() == realm_id
-                && space.realm_id.as_str() == realm_id
+            (space.realm_id.as_str() == realm_id
                 && space.id.as_ref() == Some(space_id)
                 && space.state == Some(arkret_sdk::SpaceState::Tombstoned))
             .then(|| space_id.to_string())

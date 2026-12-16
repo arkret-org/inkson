@@ -1102,7 +1102,7 @@ mod tests {
                 arkret_sdk::Did::new("did:web:station.example").unwrap(),
                 arkret_sdk::TrustDomainId::new("ak:trust_domain:example.net").unwrap(),
                 arkret_sdk::ServiceKind::Station,
-                vec!["ak.operation_bundle.station.http_core_current.v1".to_owned()],
+                vec!["ak.operation_bundle.station.http_core_active.v1".to_owned()],
                 vec![arkret_sdk::TransportBinding::HttpJson {
                     base_url: "https://station.example/".to_owned(),
                     extension_profile_required: (),
@@ -1516,7 +1516,7 @@ mod tests {
         assert!(input.get_untracked().is_none());
         context.server_description.revise(|value| {
             *value = Some(description(
-                &["ak.operation_bundle.station.http_core_current.v1"],
+                &["ak.operation_bundle.station.http_core_active.v1"],
                 "one.example",
             ))
         });
@@ -1547,7 +1547,7 @@ mod tests {
         );
         context.server_description.revise(|value| {
             *value = Some(description(
-                &["ak.operation_bundle.station.http_core_current.v1"],
+                &["ak.operation_bundle.station.http_core_active.v1"],
                 "two.example",
             ))
         });
@@ -1563,7 +1563,7 @@ mod tests {
         assert_eq!(draft.get_untracked(), "unsaved discussion draft");
         context.server_description.revise(|value| {
             *value = Some(description(
-                &["ak.operation_bundle.station.http_core_current.v1"],
+                &["ak.operation_bundle.station.http_core_active.v1"],
                 "two.example",
             ))
         });

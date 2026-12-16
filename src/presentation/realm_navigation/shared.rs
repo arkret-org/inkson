@@ -65,18 +65,12 @@ fn current_rows(
             let CurrentState::Value {
                 selector: CurrentSelector::Strand { strand_id },
                 revision,
-                source_stream_ref,
                 ..
             } = row
             else {
                 continue;
             };
-            if let Some(CurrentState::Value {
-                revision: old,
-                source_stream_ref: old_stream,
-                ..
-            }) = rows.get(strand_id.as_str())
-                && source_stream_ref == old_stream
+            if let Some(CurrentState::Value { revision: old, .. }) = rows.get(strand_id.as_str())
                 && revision.stream_position >= old.stream_position
             {
                 rows.insert(strand_id.to_string(), row.clone());
@@ -93,7 +87,7 @@ fn pending_rank(payload: &Value, row: &CurrentState) -> bool {
             let Some(marker) = payload.get("card_display_commit") else {
                 return false;
             };
-            let (Some(stream), Some(position)) = (
+            let (Some(_stream), Some(position)) = (
                 marker.get("stream_ref"),
                 marker
                     .pointer("/revision/stream_position")
@@ -101,13 +95,8 @@ fn pending_rank(payload: &Value, row: &CurrentState) -> bool {
             ) else {
                 return false;
             };
-            let CurrentState::Value {
-                source_stream_ref,
-                revision,
-                ..
-            } = row;
-            serde_json::to_value(source_stream_ref).ok().as_ref() == Some(stream)
-                && revision.stream_position < position
+            let CurrentState::Value { revision, .. } = row;
+            revision.stream_position < position
         }
         _ => false,
     }
@@ -425,7 +414,6 @@ mod tests {
             selector: CurrentSelector::Strand {
                 strand_id: arkret_sdk::StrandId::new(format!("ak:strand:{token}")).unwrap(),
             },
-            source_stream_ref: serde_json::from_value(stream.clone()).unwrap(),
             revision: arkret_sdk::CurrentRevision {
                 commit_id: arkret_sdk::StreamCommitId::from_digest([5; 32]),
                 stream_position: 5,

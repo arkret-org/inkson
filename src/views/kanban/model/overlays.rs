@@ -288,7 +288,7 @@ pub(crate) fn overlay_pending_card_updates(
                 else {
                     continue;
                 };
-                let Some(stream) = marker
+                let Some(_stream) = marker
                     .get("stream_ref")
                     .cloned()
                     .and_then(|value| serde_json::from_value::<arkret_wire::StreamRef>(value).ok())
@@ -312,15 +312,9 @@ pub(crate) fn overlay_pending_card_updates(
                 match matching.next() {
                     None => true,
                     Some(arkret_wire::CurrentState::Value {
-                        source_stream_ref,
-                        revision,
-                        value,
-                        ..
+                        revision, value, ..
                     }) => {
-                        if matching.next().is_some()
-                            || value.is_null()
-                            || source_stream_ref != &stream
-                        {
+                        if matching.next().is_some() || value.is_null() {
                             continue;
                         }
                         if revision.stream_position >= accepted.stream_position {

@@ -1508,11 +1508,7 @@ mod tests {
             .unwrap(),
             ciphertext_base64url: arkret_sdk::Base64UrlString::new("AQID").unwrap(),
             producer_proof: arkret_wire::DetachedObjectSignature {
-                context: arkret_wire::DetachedSignatureContext::MlsWelcomeDelivery,
-                signature_algorithm: arkret_wire::DetachedSignatureAlgorithm::Ed25519,
                 verification_method: arkret_sdk::DidUrl::new("did:web:alice.example#key-1")
-                    .unwrap(),
-                signed_digest: arkret_sdk::Hash::new(format!("sha256:{}", "11".repeat(32)))
                     .unwrap(),
                 created_at: chrono::Utc::now(),
                 signature: arkret_sdk::Base64UrlString::new("A".repeat(86)).unwrap(),
@@ -2192,7 +2188,6 @@ mod tests {
             }],
             current_state_entries: vec![arkret_wire::CurrentState::Value {
                 selector: arkret_wire::CurrentSelector::MlsGroup { scope_ref: scope },
-                source_stream_ref: stream,
                 revision: arkret_wire::CurrentRevision {
                     commit_id: rows[1].commit.commit_id.clone(),
                     stream_position: 2,

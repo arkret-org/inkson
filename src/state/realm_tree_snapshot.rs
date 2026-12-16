@@ -371,8 +371,6 @@ impl LocalStateStore {
         if let Some(value) = policy {
             entries.push(arkret_wire::CurrentState::Value {
                 selector,
-                source_stream_ref: arkret_wire::StreamRef::from_scope(&scope, Some(realm.clone()))
-                    .unwrap(),
                 revision: revision.clone(),
                 value,
             });
@@ -383,9 +381,6 @@ impl LocalStateStore {
         entries.retain(|entry| !matches!(entry, arkret_wire::CurrentState::Value { selector, .. } if selector == &parent_selector));
         entries.push(arkret_wire::CurrentState::Value {
             selector: parent_selector,
-            source_stream_ref: arkret_wire::StreamRef::Realm {
-                realm_id: realm.clone(),
-            },
             revision: revision.clone(),
             value: serde_json::json!({"membership":"join"}),
         });

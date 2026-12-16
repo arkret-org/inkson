@@ -481,7 +481,6 @@ mod tests {
             ttl_ms: 300_000,
             refresh_lead_ms: 60_000,
             turn_required: false,
-            issuer_did: arkret_sdk::Did::new("did:web:media.example").unwrap(),
         }
     }
 

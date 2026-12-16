@@ -40,7 +40,6 @@ impl PrivateFixture {
                 selector: arkret_sdk::CurrentSelector::Sidecar {
                     realm_id: sidecar_id.clone(),
                 },
-                source_stream_ref: create.commit.stream_ref.clone(),
                 revision: arkret_sdk::CurrentRevision {
                     stream_position: 0,
                     commit_id: create.commit.commit_id.clone(),
@@ -80,7 +79,6 @@ impl PrivateFixture {
                         realm_id: sidecar_id.clone(),
                         source_context_ref: payload.source_context_ref,
                     },
-                    source_stream_ref: row.commit.stream_ref.clone(),
                     revision: arkret_sdk::CurrentRevision {
                         commit_id: row.commit.commit_id.clone(),
                         stream_position: row.commit.stream_position,
@@ -788,7 +786,6 @@ pub(in crate::realm_events_engine) async fn verified_prefix() -> (
                 selector: arkret_sdk::CurrentSelector::MlsGroup {
                     scope_ref: scope.clone(),
                 },
-                source_stream_ref: stream.clone(),
                 revision: arkret_sdk::CurrentRevision {
                     commit_id: native[0].commit.commit_id.clone(),
                     stream_position: 0,

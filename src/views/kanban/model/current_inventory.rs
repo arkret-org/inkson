@@ -91,26 +91,14 @@ pub(crate) fn kanban_inventory_from_current(
     let mut assignments = BTreeMap::<String, Vec<AssignedToRelationProjectionView>>::new();
     for row in &view.entries {
         let CurrentState::Value {
-            selector,
-            source_stream_ref,
-            value,
-            ..
+            selector, value, ..
         } = row;
-        anyhow::ensure!(
-            source_stream_ref.realm_id() == Some(&realm),
-            "Kanban current row belongs to another Realm"
-        );
         match selector {
             CurrentSelector::Strand { strand_id } => {
                 let strand: arkret_sdk::Strand = serde_json::from_value(value.clone())?;
                 anyhow::ensure!(
                     strand.id.as_ref() == Some(strand_id) && strand.realm_id == realm,
                     "Kanban current Strand differs from its selector"
-                );
-                let scope_matches = matches!(source_stream_ref, StreamRef::Realm { .. });
-                anyhow::ensure!(
-                    scope_matches,
-                    "Kanban current Strand differs from its source scope"
                 );
                 let metadata = strand.metadata.unwrap_or_default();
                 let projected = StrandProjectionView {
@@ -151,10 +139,6 @@ pub(crate) fn kanban_inventory_from_current(
                 board_space_id,
                 strand_id,
             } => {
-                anyhow::ensure!(
-                    matches!(source_stream_ref, StreamRef::Realm { .. }),
-                    "Kanban position must be selected by its Realm"
-                );
                 let position: Option<
                     arkret_models_collaboration::objects::strand::StrandPositionCurrent,
                 > = serde_json::from_value(value.clone())?;
@@ -283,20 +267,25 @@ fn pre_join_encrypted_titles(
     let Some(floor) = view.since_join_floor.filter(|_| view.complete_cut) else {
         return BTreeSet::new();
     };
+    let Ok(realm_id) = arkret_sdk::RealmId::new(&view.realm_id) else {
+        return BTreeSet::new();
+    };
+    let stream = StreamRef::Realm {
+        realm_id: realm_id.clone(),
+    };
     let sources = view
         .entries
         .iter()
         .filter_map(|entry| {
             let CurrentState::Value {
                 selector: CurrentSelector::CalendarScheduleSource { strand_id },
-                source_stream_ref,
                 revision,
                 value,
             } = entry
             else {
                 return None;
             };
-            Some((strand_id, (source_stream_ref, revision, value)))
+            Some((strand_id, (revision, value)))
         })
         .collect::<BTreeMap<_, _>>();
     view.entries
@@ -304,16 +293,9 @@ fn pre_join_encrypted_titles(
         .filter_map(|entry| {
             let CurrentState::Value {
                 selector,
-                source_stream_ref,
                 revision,
                 value,
             } = entry;
-            let StreamRef::Realm { realm_id } = source_stream_ref else {
-                return None;
-            };
-            if realm_id.as_str() != view.realm_id {
-                return None;
-            }
             let envelope = value.get("encrypted_metadata")?.as_object()?;
             let id = match selector {
                 CurrentSelector::Space { space_id } => space_id.as_str(),
@@ -326,14 +308,14 @@ fn pre_join_encrypted_titles(
             let CurrentSelector::Strand { strand_id } = selector else {
                 return None;
             };
-            let &(stream, source_revision, source) = sources.get(strand_id)?;
-            if stream != source_stream_ref || source_revision != revision {
+            let &(source_revision, source) = sources.get(strand_id)?;
+            if source_revision != revision {
                 return None;
             }
             let source: arkret_wire::CalendarScheduleSourceValue =
                 serde_json::from_value(source.clone()).ok()?;
             source
-                .validate_for_current(realm_id, stream, revision)
+                .validate_for_current(&realm_id, &stream, revision)
                 .ok()?;
             let context = source.metadata_context?;
             if context.source.stream_position >= floor {
@@ -435,9 +417,6 @@ mod tests {
     fn row(selector: CurrentSelector, value: impl serde::Serialize) -> CurrentState {
         CurrentState::Value {
             selector,
-            source_stream_ref: arkret_sdk::StreamRef::Realm {
-                realm_id: arkret_sdk::RealmId::new(REALM).unwrap(),
-            },
             revision: CurrentRevision {
                 commit_id: arkret_sdk::StreamCommitId::from_digest([9; 32]),
                 stream_position: 9,
@@ -570,20 +549,20 @@ mod tests {
             },
             Value::Null,
         );
+        let stream_ref = arkret_sdk::StreamRef::Realm {
+            realm_id: arkret_sdk::RealmId::new(REALM).unwrap(),
+        };
         let CurrentState::Value {
-            source_stream_ref,
-            revision,
-            value,
-            ..
+            revision, value, ..
         } = &mut paired;
         let source = arkret_wire::CommittedEventRef {
             event_id: event(4),
             commit_id: arkret_sdk::StreamCommitId::from_digest([4; 32]),
-            stream_ref: source_stream_ref.clone(),
+            stream_ref: stream_ref.clone(),
             stream_position: 4,
         };
         *value = json!(arkret_wire::CalendarScheduleSourceValue {
-            effective_scope: source_stream_ref.scope_ref(),
+            effective_scope: stream_ref.scope_ref(),
             source: Some(source.clone()),
             strand_revision: revision.clone(),
             metadata_context: Some(arkret_wire::CalendarMetadataContext {

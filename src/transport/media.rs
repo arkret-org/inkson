@@ -52,18 +52,12 @@ fn call_scope(
     entries: &[CurrentState],
 ) -> anyhow::Result<ScopeRef> {
     parent.validate_chat()?;
-    let CurrentState::Value {
-        source_stream_ref, ..
-    } = current_entry(
+    let _ = current_entry(
         entries,
         &CurrentSelector::CallState {
             call_id: call.clone(),
         },
     )?;
-    anyhow::ensure!(
-        source_stream_ref.scope_ref() == *parent,
-        "Call current belongs to another parent"
-    );
     Ok(parent.clone())
 }
 
@@ -98,15 +92,7 @@ pub(crate) fn capture_key<'a>(
             scope_ref: group_scope.clone(),
         },
     )?;
-    let CurrentState::Value {
-        source_stream_ref,
-        value,
-        ..
-    } = mls;
-    anyhow::ensure!(
-        source_stream_ref.scope_ref() == scope,
-        "Capture MLS current belongs to another stream"
-    );
+    let CurrentState::Value { value, .. } = mls;
     let current: arkret_sdk::MlsGroupValue =
         garth::current_ingest::closed_current_value(value, "mls_group")?;
     anyhow::ensure!(
@@ -153,30 +139,11 @@ pub(crate) fn call_capture_source(
             call_id: call.clone(),
         },
     )?;
-    let CurrentState::Value {
-        source_stream_ref,
-        value,
-        ..
-    } = focus;
-    anyhow::ensure!(
-        source_stream_ref.scope_ref() == scope,
-        "Call focus belongs to another stream"
-    );
+    let CurrentState::Value { value, .. } = focus;
     let selected: arkret_sdk::CallFocus =
         garth::current_ingest::closed_current_value(value, "call_focus")?;
     let media = current_entry(entries, &CurrentSelector::RealmMediaService)?;
-    let CurrentState::Value {
-        source_stream_ref,
-        value,
-        ..
-    } = media;
-    anyhow::ensure!(
-        *source_stream_ref
-            == arkret_sdk::StreamRef::Realm {
-                realm_id: realm.clone()
-            },
-        "Media descriptor belongs to another stream"
-    );
+    let CurrentState::Value { value, .. } = media;
     let descriptor: arkret_models_collaboration::events_payloads::RealmMediaServiceValue =
         garth::current_ingest::closed_current_value(value, "realm_media_service")?;
     descriptor.validate()?;
@@ -258,14 +225,10 @@ pub(crate) fn active_capture_segments(
     entries: &[CurrentState],
     kind: RecordingCaptureKind,
 ) -> anyhow::Result<Vec<CallRecordingId>> {
-    let scope = call_scope(realm, call, entries)?;
+    let _ = call_scope(realm, call, entries)?;
     let mut active = Vec::new();
     for row in entries {
-        let CurrentState::Value {
-            selector,
-            source_stream_ref,
-            ..
-        } = row;
+        let CurrentState::Value { selector, .. } = row;
         let id = match (kind, selector) {
             (
                 RecordingCaptureKind::Recording,
@@ -283,10 +246,6 @@ pub(crate) fn active_capture_segments(
             ) if call_id == call => recording_id,
             _ => continue,
         };
-        anyhow::ensure!(
-            source_stream_ref.scope_ref() == scope,
-            "Capture current belongs to another Call stream"
-        );
         let is_active = capture_state_is_active(row)?;
         if is_active {
             active.push(id.clone());
@@ -307,7 +266,7 @@ pub(crate) fn capture_segment_is_stopped(
     segment: &CallRecordingId,
     kind: RecordingCaptureKind,
 ) -> anyhow::Result<bool> {
-    let scope = call_scope(realm, call, entries)?;
+    let _ = call_scope(realm, call, entries)?;
     let selector = match kind {
         RecordingCaptureKind::Recording => CurrentSelector::CallRecordingState {
             call_id: call.clone(),
@@ -319,13 +278,6 @@ pub(crate) fn capture_segment_is_stopped(
         },
     };
     let row = current_entry(entries, &selector)?;
-    let CurrentState::Value {
-        source_stream_ref, ..
-    } = row;
-    anyhow::ensure!(
-        source_stream_ref.scope_ref() == scope,
-        "Capture Stop source belongs to another stream"
-    );
     Ok(!capture_state_is_active(row)?)
 }
 

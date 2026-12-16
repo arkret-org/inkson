@@ -118,7 +118,6 @@ fn saved_card_content_never_rolls_back_between_receipt_backfill_and_current() {
         selector: arkret_wire::CurrentSelector::Strand {
             strand_id: arkret_sdk::StrandId::new(id).unwrap(),
         },
-        source_stream_ref: stream.clone(),
         revision: revision(position),
         value,
     };
@@ -1434,9 +1433,6 @@ fn card_current_keeps_value_and_revision_together_across_remote_replacement() {
         let entry = arkret_wire::CurrentState::Value {
             selector: arkret_wire::CurrentSelector::Strand {
                 strand_id: arkret_sdk::StrandId::new(id.to_owned()).unwrap(),
-            },
-            source_stream_ref: arkret_wire::StreamRef::Realm {
-                realm_id: arkret_sdk::RealmId::new(TEST_REALM_ID).unwrap(),
             },
             revision: revision.clone(),
             value: json!({

@@ -65,18 +65,21 @@ fn scope_current_evidence(
         .unwrap_or(crate::current_projection::ScopeMlsCurrent::Unknown);
     let source = view
         .and_then(|view| {
-            scope
-                .realm_id()
-                .and_then(|realm| view.entries_for(realm.as_str()))
+            scope.realm_id().and_then(|realm| {
+                view.entries_for(realm.as_str())
+                    .map(|entries| (realm, entries))
+            })
         })
-        .and_then(|entries| {
+        .and_then(|(realm, entries)| {
+            let stream = arkret_sdk::StreamRef::Realm {
+                realm_id: realm.clone(),
+            };
             entries.iter().find_map(|entry| match entry {
                 arkret_sdk::CurrentState::Value {
                     selector: arkret_sdk::CurrentSelector::MlsGroup { scope_ref },
-                    source_stream_ref,
                     revision,
                     ..
-                } if scope_ref == scope => Some((source_stream_ref.clone(), revision.clone())),
+                } if scope_ref == scope => Some((stream.clone(), revision.clone())),
                 _ => None,
             })
         });
@@ -190,6 +193,9 @@ pub(crate) fn scope_send_probe(
                     let current = current_mls_group(&snapshot.current_state_entries, scope)
                         .map(ScopeMlsCurrent::Activated)
                         .unwrap_or(ScopeMlsCurrent::NotActivated);
+                    let stream = arkret_sdk::StreamRef::Realm {
+                        realm_id: sidecar_id.clone(),
+                    };
                     let source =
                         snapshot
                             .current_state_entries
@@ -197,12 +203,9 @@ pub(crate) fn scope_send_probe(
                             .find_map(|entry| match entry {
                                 arkret_sdk::CurrentState::Value {
                                     selector: arkret_sdk::CurrentSelector::MlsGroup { scope_ref },
-                                    source_stream_ref,
                                     revision,
                                     ..
-                                } if scope_ref == scope => {
-                                    Some((source_stream_ref.clone(), revision.clone()))
-                                }
+                                } if scope_ref == scope => Some((stream.clone(), revision.clone())),
                                 _ => None,
                             });
                     return (current, source);
@@ -1208,9 +1211,6 @@ mod readiness_current_tests {
         CurrentState::Value {
             selector: CurrentSelector::MlsGroup {
                 scope_ref: scope.clone(),
-            },
-            source_stream_ref: StreamRef::Realm {
-                realm_id: scope.require_realm_id().unwrap().clone(),
             },
             revision: CurrentRevision {
                 commit_id: arkret_sdk::StreamCommitId::from_digest([position as u8; 32]),

@@ -908,7 +908,6 @@ impl Builder {
         );
         self.rows.push(CurrentState::Value {
             selector,
-            source_stream_ref: full.commit.stream_ref.clone(),
             revision: CurrentRevision {
                 commit_id: full.commit.commit_id.clone(),
                 stream_position: full.commit.stream_position,
@@ -2583,24 +2582,22 @@ pub(super) fn strand_watch_current(input: Value) -> Result<Value> {
                         strand_id,
                         watcher_actor_id,
                     },
-                source_stream_ref,
                 revision,
                 value,
             } if strand_id == &input.request.strand_id
                 && watcher_actor_id == &input.request.watcher_actor_id =>
             {
-                Some((source_stream_ref, revision, value))
+                Some((revision, value))
             }
             _ => None,
         });
     let outcome = match current {
-        Some((source_stream_ref, revision, value)) => StrandWatchCurrentResponseBody::Current {
+        Some((revision, value)) => StrandWatchCurrentResponseBody::Current {
             realm_id: input.request.realm_id.clone(),
             governance_generation: fixture.snapshot.governance_generation,
             stream_head: head,
             current_state: CurrentStrandWatch {
                 selector,
-                source_stream_ref: source_stream_ref.clone(),
                 revision: revision.clone(),
                 value: serde_json::from_value(value.clone())?,
             },
@@ -3093,12 +3090,8 @@ mod tests {
             CurrentState::Value { selector: CurrentSelector::MessageRevision { message_id: key }, .. } if key == &message_id
         )).expect("message current");
         let CurrentState::Value {
-            source_stream_ref,
-            revision,
-            value,
-            ..
+            revision, value, ..
         } = current;
-        assert_eq!(source_stream_ref, &original.commit.stream_ref);
         assert_eq!(revision.commit_id, original.commit.commit_id);
         assert_eq!(revision.stream_position, original.commit.stream_position);
         assert_eq!(value, &serde_json::to_value(&original.event.payload)?);
@@ -3197,12 +3190,8 @@ mod tests {
                 })
                 .ok_or_else(|| anyhow::anyhow!("atomic result missing"))?;
             let CurrentState::Value {
-                source_stream_ref,
-                revision,
-                value,
-                ..
+                revision, value, ..
             } = row;
-            assert_eq!(source_stream_ref, &accepted.commit.stream_ref);
             assert_eq!(revision.commit_id, accepted.commit.commit_id);
             assert_eq!(revision.stream_position, accepted.commit.stream_position);
             assert_eq!(value, &expected_value);

@@ -338,7 +338,7 @@ mod tests {
             "kind":"delta", "cursor":"ak:cursor:YQ", "realms":{REALM:{
                 "current":{"realm_id":REALM,"governance_generation":"1","stream_heads":head,"entries":[{
                     "selector":{"kind":"mls_group","scope_ref":scope},
-                    "source_stream_ref":scope,"revision":{"commit_id":commit,"stream_position":1},
+                    "revision":{"commit_id":commit,"stream_position":1},
                     "value":{
                         "effective_scope":scope,
                         "genesis_event_ref":arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256,[1;32]),

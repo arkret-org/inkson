@@ -174,17 +174,14 @@ pub(crate) fn local_membership_fact_from_raw_operation(
             if raw_operation_path_string(payload, &["write_state"]).as_deref() != Some("synced") {
                 return None;
             }
-            let body: arkret_sdk::RealmInviteLinkAcceptPayload = serde_json::from_value(
+            let _body: arkret_sdk::RealmInviteLinkAcceptPayload = serde_json::from_value(
                 payload
                     .get("body")
                     .or_else(|| payload.get("payload"))?
                     .clone(),
             )
             .ok()?;
-            let actor = arkret_sdk::ActorId::account(body.subject_account_id).to_string();
-            if raw_member_actor_id(payload).as_deref() != Some(actor.as_str()) {
-                return None;
-            }
+            let actor = raw_member_actor_id(payload)?;
             let mut fact = MembershipFact::bare(actor);
             fact.membership = Some("join".into());
             Some(fact)

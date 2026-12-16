@@ -244,11 +244,7 @@ pub(crate) async fn write(
         "watch write crossed a governance generation"
     );
     anyhow::ensure!(
-        result.source_stream_ref == stream_head.stream_ref,
-        "watch readback source differs from stream head"
-    );
-    anyhow::ensure!(
-        result.source_stream_ref == commit.stream_ref
+        stream_head.stream_ref == commit.stream_ref
             && result.revision.stream_position >= commit.stream_position
             && (result.revision.stream_position != commit.stream_position
                 || result.revision.commit_id == commit.commit_id),
@@ -298,7 +294,7 @@ mod tests {
             }
             Some(value) => {
                 json!({"status":"current","realm_id":realm,"governance_generation":bundle.current_generation.to_string(),"stream_head":bundle.realm_stream_head,"current_state":{
-                "selector":selector,"source_stream_ref":rows[0].commit.stream_ref,
+                "selector":selector,
                 "revision":{"commit_id":rows[0].commit.commit_id,"stream_position":rows[0].commit.stream_position},"value":value}})
             }
         };
@@ -366,8 +362,7 @@ mod tests {
     }
 
     fn cut(bundle: &arkret_sdk::RealmAuthorityBundle) -> arkret_sdk::RealmStateSnapshot {
-        let mut signature = bundle.current_assertion.signature.clone();
-        signature.context = arkret_sdk::DetachedSignatureContext::RealmSnapshot;
+        let signature = bundle.current_assertion.signature.clone();
         // Shape fixture for observation checks, not authenticated origin proof.
         arkret_sdk::RealmStateSnapshot {
             purpose: arkret_wire::RealmSnapshotPurpose::FullRecovery,

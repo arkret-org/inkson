@@ -33,10 +33,12 @@ impl Cut {
             .ok()??;
         let mut active = false;
         let mut removals = Vec::new();
+        let stream_ref = arkret_sdk::StreamRef::Realm {
+            realm_id: view.scope.require_realm_id().ok()?.clone(),
+        };
         for CurrentState::Value {
             selector,
             revision,
-            source_stream_ref,
             value,
             ..
         } in &view.entries
@@ -52,12 +54,9 @@ impl Cut {
                     );
                 }
                 CurrentSelector::CallModeration { call_id } if call_id == &call => {
-                    if source_stream_ref.scope_ref() != view.scope {
-                        return None;
-                    }
                     let axis: CallModerationCurrentValue =
                         serde_json::from_value(value.clone()).ok()?;
-                    axis.validate_sources(source_stream_ref, revision).ok()?;
+                    axis.validate_sources(&stream_ref, revision).ok()?;
                     for item in axis.entries {
                         if let CallModerationDelta::RemoveParticipant { removal } = item.value {
                             removals.push((removal, item.source_commit.stream_position));
@@ -279,7 +278,6 @@ impl CallRotation {
         let check = || state.read(|s| Cut::read(s, join).as_ref() == Some(&cut));
         ensure!(check(), "Call changed before the local authoring turn");
         let mut removed_leaves = plan.removed.clone();
-        let mut projection_expiry = None;
         if blocked || !removed_leaves.is_empty() {
             let tree = arkret_sdk::base64url_decode(&local.ratchet_tree()?)?;
             ensure!(
@@ -306,14 +304,8 @@ impl CallRotation {
                 .mls()
                 .unverified_removal_targets(&request)
                 .await?;
-            let (station_id, generation, resolution) = resolve_call_governance_station(
-                &api,
-                &scope,
-                account,
-                response.signature.kid.as_str(),
-            )
-            .await?;
-            projection_expiry = Some(response.expires_at);
+            let (station_id, generation, resolution) =
+                resolve_call_governance_station(&api, &scope, account).await?;
             let ctx = arkret_sdk::MlsRemovalTargetsContext {
                 station_id: &station_id,
                 governance_generation: generation,
@@ -351,10 +343,6 @@ impl CallRotation {
             .with_state_store(state.clone());
         submitter.drain_outbound().await?;
         ensure!(check(), "Call repair lost its accepted base");
-        ensure!(
-            projection_expiry.is_some_and(|expiry| crate::clock::now_utc() < expiry),
-            "Call removal targets expired before authoring"
-        );
         let binding = arkret_sdk::MlsGovernanceBindingPayload::new(
             scope.clone(),
             Some(group.current_mls_commit_event_ref.clone()),
@@ -403,7 +391,6 @@ async fn resolve_call_governance_station(
     api: &crate::transport::TransportClient,
     scope: &arkret_sdk::ScopeRef,
     account: &AccountId,
-    signing_method: &str,
 ) -> Result<(
     arkret_sdk::DidCoreId,
     u64,
@@ -422,14 +409,7 @@ async fn resolve_call_governance_station(
                     .is_some_and(arkret_sdk::Event::is_sidecar_genesis)
             });
             if is_sidecar {
-                let did = arkret_identity::verification_method_did(signing_method)?;
-                ensure!(
-                    arkret_sdk::project_did_to_core_id(&did)? == account.station_id,
-                    "Sidecar removal targets require the home Station"
-                );
-                let route = http
-                    .resolve_service_from_did(&did, arkret_sdk::ServiceKind::Station)
-                    .await?;
+                let route = http.open_service_resolution(&account.station_id).await?;
                 route.validate_shape(&account.station_id, crate::clock::now_utc())?;
                 return Ok((account.station_id.clone(), 0, route));
             }
@@ -625,16 +605,7 @@ mod tests {
             removal_leaf_indices: vec![2],
             governance_station_id: station.clone(),
             governance_generation: 0,
-            issued_at: now - chrono::Duration::seconds(2),
-            expires_at: now + chrono::Duration::seconds(50),
-            signature: arkret_signatures::keypackages::keypackage_signature_from_bytes(
-                &method_str,
-                &[0u8; 64],
-            )?,
         };
-        let sig = key.sign(&response.signing_bytes()?).to_bytes();
-        response.signature =
-            arkret_signatures::keypackages::keypackage_signature_from_bytes(&method_str, &sig)?;
         let ctx = arkret_sdk::MlsRemovalTargetsContext {
             station_id: &station,
             governance_generation: 0,

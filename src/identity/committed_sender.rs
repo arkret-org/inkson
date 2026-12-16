@@ -82,6 +82,11 @@ fn committed_account_device_producer(
     let event = serde_json::from_value::<arkret_sdk::Event>(envelope.clone()).map_err(|_| ())?;
     let digest_suite = event.event_id.digest_suite_code().digest_suite();
     event
+        .verify_event_id_matches_content_with_digest_suite(digest_suite)
+        .map_err(|error| {
+            tracing::warn!(event_id = %event.event_id, %error, "committed chat event content mismatch");
+        })?;
+    event
         .verify_producer_proof_self_consistency(digest_suite)
         .map_err(|error| {
             tracing::warn!(event_id = %event.event_id, %error, "committed chat producer proof rejected");

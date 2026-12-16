@@ -715,7 +715,6 @@ mod tests {
         let current_row = |actor: &serde_json::Value, membership: &str| {
             serde_json::json!({
                 "selector":{"kind":"member_state","actor_id":actor},
-                "source_stream_ref":{"kind":"realm","realm_id":"ak:realm:AYlS_mnxn8_f65A0YrWEeLzd0F1vnM347xZzMSQEcrlz"},
                 "revision":{"commit_id":"ak:stream_commit:AT33EWBTXdTx5CjY-ogbIIF2T4vh-v7jCMCQ80Fss2Rq","stream_position":1},
                 "value":{"membership":membership}
             })
@@ -768,7 +767,7 @@ mod tests {
             arkret_sdk::Did::new("did:webvh:z6mkfixture:service.example").unwrap(),
             arkret_sdk::TrustDomainId::new("ak:trust_domain:example.net").unwrap(),
             arkret_sdk::ServiceKind::Station,
-            vec!["ak.operation_bundle.station.http_core_current.v1".to_owned()],
+            vec!["ak.operation_bundle.station.http_core_active.v1".to_owned()],
             vec![arkret_sdk::TransportBinding::HttpJson {
                 base_url: "https://service.example/_arkret".to_owned(),
                 extension_profile_required: (),

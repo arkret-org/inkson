@@ -339,7 +339,6 @@ impl AttachmentObject {
                     stream.size_bytes == self.input_size
                         && stream.media_type == self.media_type
                         && stream.segment_bytes == u64::from(SEGMENT_BYTES)
-                        && Some(&stream.nonce_prefix) == self.nonce_prefix.as_ref()
                         && descriptor.blob_ref() == &prepared.blob_ref
                         && descriptor.content_key_context(
                             self.scope.clone(),

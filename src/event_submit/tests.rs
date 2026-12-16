@@ -522,13 +522,10 @@ pub(super) fn author_and_sign(
 }
 
 fn detached_signature(
-    context: arkret_wire::DetachedSignatureContext,
+    _context: arkret_wire::DetachedSignatureContext,
 ) -> arkret_wire::DetachedObjectSignature {
     arkret_wire::DetachedObjectSignature {
-        context,
-        signature_algorithm: arkret_wire::DetachedSignatureAlgorithm::Ed25519,
         verification_method: arkret_wire::DidUrl::new("did:web:authority.example#key-1").unwrap(),
-        signed_digest: arkret_wire::Hash::new(format!("sha256:{}", "a".repeat(64))).unwrap(),
         created_at: chrono::DateTime::parse_from_rfc3339("2026-05-19T00:00:01.000Z")
             .unwrap()
             .with_timezone(&chrono::Utc),

@@ -98,21 +98,33 @@ const CHAT_FIXTURE_DEVICE: &str = "ak:device:01964137-0000-7000-8000-00000000caf
 const CHAT_FIXTURE_SEED: [u8; 32] = [91; 32];
 
 fn sign_chat_fixture(value: &mut Value) {
+    let mut remaps = Vec::new();
+    sign_chat_fixture_collecting(value, &mut remaps);
+    if !remaps.is_empty() {
+        apply_fixture_id_remaps(value, &remaps);
+    }
+}
+
+fn sign_chat_fixture_collecting(value: &mut Value, remaps: &mut Vec<(String, String)>) {
     match value {
         Value::Array(values) => {
             for value in values {
-                sign_chat_fixture(value);
+                sign_chat_fixture_collecting(value, remaps);
             }
         }
         Value::Object(object) => {
             for child in object.values_mut() {
-                sign_chat_fixture(child);
+                sign_chat_fixture_collecting(child, remaps);
             }
             let Some(actor_id) = object.get("actor_id").and_then(|value| {
                 serde_json::from_value::<arkret_sdk::ActorId>(value.clone()).ok()
             }) else {
                 return;
             };
+            let old_event_id = object
+                .get("event_id")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
             let actor_core_id = actor_id.signing_principal_id().clone();
             // Proof fixtures need an exact DID for their verification
             // URL. These fixtures use reversible did:web ids only; production
@@ -135,28 +147,70 @@ fn sign_chat_fixture(value: &mut Value) {
             // verifier could reproduce.
             let preimage = arkret_sdk::event_digest_preimage(value).unwrap();
             let canonical_bytes = crate::canonical::canonical_json_bytes(&preimage).unwrap();
-            let event_digest = crate::canonical::sha256_digest(&canonical_bytes);
+            let digest_bytes: [u8; 32] =
+                crate::canonical::hex_decode(&crate::canonical::sha256_hex(&canonical_bytes))
+                    .unwrap()
+                    .try_into()
+                    .unwrap();
+            let computed_event_id =
+                arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, digest_bytes);
+            if let Some(old_id) = old_event_id
+                && old_id != computed_event_id.as_str()
+            {
+                if let Ok(old_parsed) = arkret_sdk::EventId::new(old_id.clone()) {
+                    let old_msg = arkret_sdk::MessageId::from_event_id(&old_parsed);
+                    let new_msg = arkret_sdk::MessageId::from_event_id(&computed_event_id);
+                    remaps.push((old_msg.as_str().to_owned(), new_msg.as_str().to_owned()));
+                }
+                remaps.push((old_id, computed_event_id.as_str().to_owned()));
+            }
+            let event_digest =
+                arkret_sdk::Hash::new(crate::canonical::sha256_digest(&canonical_bytes)).unwrap();
             let mut proof = arkret_sdk::ProducerEventProof {
-                kind: "detached_jws".to_owned(),
                 verification_method: arkret_sdk::DidUrl::new(
                     signer.verification_method().to_owned(),
                 )
                 .unwrap(),
-                event_digest: arkret_sdk::Hash::new(event_digest).unwrap(),
                 created_at: chrono::DateTime::parse_from_rfc3339("2026-07-10T00:00:00.000Z")
                     .unwrap()
                     .with_timezone(&chrono::Utc),
                 domain: None,
                 audience: None,
                 proof_purpose: None,
-                jws: String::new(),
+                signature: None,
+                jws: None,
             };
-            let binding = proof.canonical_binding_bytes(&actor_id).unwrap();
-            proof.jws = signer.detached_jws_over(&binding).unwrap();
-            value
-                .as_object_mut()
-                .unwrap()
-                .insert("producer_proof".to_owned(), json!(proof));
+            let binding = proof
+                .canonical_binding_bytes(&event_digest, &actor_id)
+                .unwrap();
+            proof.jws = Some(signer.detached_jws_over(&binding).unwrap());
+            let obj = value.as_object_mut().unwrap();
+            obj.insert("event_id".to_owned(), json!(computed_event_id));
+            obj.insert("producer_proof".to_owned(), json!(proof));
+        }
+        _ => {}
+    }
+}
+
+fn apply_fixture_id_remaps(value: &mut Value, remaps: &[(String, String)]) {
+    match value {
+        Value::String(text) => {
+            for (old, new) in remaps {
+                if text == old {
+                    *text = new.clone();
+                    break;
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                apply_fixture_id_remaps(item, remaps);
+            }
+        }
+        Value::Object(map) => {
+            for item in map.values_mut() {
+                apply_fixture_id_remaps(item, remaps);
+            }
         }
         _ => {}
     }

@@ -414,14 +414,22 @@ impl CurrentIndex {
                     .map(|current| current.entries.as_slice())
             })
             .unwrap_or_default();
+        let realm_stream = snapshot
+            .and_then(|snapshot| snapshot.realm_id.as_ref())
+            .or_else(|| incoming.current.as_ref().map(|current| &current.realm_id))
+            .map(|realm_id| arkret_wire::StreamRef::Realm {
+                realm_id: realm_id.clone(),
+            });
         for row in rows {
             let CurrentState::Value {
                 selector: CurrentSelector::ObjectRedaction { target_ref },
-                source_stream_ref,
                 value,
                 ..
             } = row
             else {
+                continue;
+            };
+            let Some(source_stream_ref) = realm_stream.as_ref() else {
                 continue;
             };
             let event = target_ref.parse::<arkret_sdk::EventId>().ok();
@@ -694,10 +702,7 @@ impl CurrentIndex {
         generation: u64,
     ) -> anyhow::Result<bool> {
         let Some(CurrentState::Value {
-            source_stream_ref,
-            revision,
-            value,
-            ..
+            revision, value, ..
         }) = self
             .ready_selector(
                 carrier.event.scope_ref.effective_scope_key()?,
@@ -710,8 +715,7 @@ impl CurrentIndex {
         else {
             return Ok(false);
         };
-        Ok(source_stream_ref == carrier.commit.stream_ref
-            && revision.commit_id == carrier.commit.commit_id
+        Ok(revision.commit_id == carrier.commit.commit_id
             && revision.stream_position == carrier.commit.stream_position
             && value == serde_json::to_value(&carrier.event.payload)?)
     }
@@ -1331,7 +1335,6 @@ pub(crate) mod tests {
         for revised in [false, true] {
             for scenario in [
                 "missing",
-                "wrong_source",
                 "wrong_commit",
                 "wrong_position",
                 "wrong_payload",
@@ -1533,10 +1536,7 @@ pub(crate) mod tests {
             let target = MessageId::from_event_id(&fixture.message.event.event_id);
             fixture.redact_message_current(target.as_str());
             let CurrentState::Value {
-                value,
-                source_stream_ref,
-                revision,
-                ..
+                value, revision, ..
             } = fixture.snapshot.current_state_entries.last_mut().unwrap();
             match scenario {
                 "empty" => value["assertions"] = json!([]),
@@ -1549,14 +1549,9 @@ pub(crate) mod tests {
                 }
                 _ => {
                     let head = &fixture.snapshot.visible_stream_heads[0];
-                    *source_stream_ref = arkret_wire::StreamRef::Realm {
-                        realm_id: arkret_wire::RealmId::from_event_id(
-                            &fixture.message.event.event_id,
-                        ),
-                    };
                     *revision = CurrentRevision {
                         commit_id: head.commit_id.clone(),
-                        stream_position: head.stream_position,
+                        stream_position: head.stream_position + 1,
                     };
                 }
             }
@@ -2027,7 +2022,6 @@ pub(crate) mod tests {
         let row = |selector, value| CurrentState::Value {
             selector,
             value,
-            source_stream_ref: full.commit.stream_ref.clone(),
             revision: CurrentRevision {
                 commit_id: full.commit.commit_id.clone(),
                 stream_position: full.commit.stream_position,
@@ -2130,7 +2124,6 @@ pub(crate) mod tests {
             selector: CurrentSelector::Policy {
                 policy_id: policies.last().unwrap().id.clone(),
             },
-            source_stream_ref: full.commit.stream_ref.clone(),
             revision: CurrentRevision {
                 commit_id: full.commit.commit_id.clone(),
                 stream_position: full.commit.stream_position,
@@ -2191,7 +2184,6 @@ pub(crate) mod tests {
         snapshot.visible_stream_heads[0].commit_id = redaction.commit.commit_id.clone();
         snapshot.current_state_entries.push(CurrentState::Value {
             selector: CurrentSelector::ObjectRedaction { target_ref: subject },
-            source_stream_ref: redaction.commit.stream_ref.clone(),
             revision: CurrentRevision { commit_id: redaction.commit.commit_id.clone(), stream_position: redaction.commit.stream_position },
             value: json!({"assertions":[{"tag_id":format!("{}:0",redaction.event.event_id),"value":redaction.event.payload}]}),
         });
@@ -2259,7 +2251,6 @@ pub(crate) mod tests {
             ) {
                 *current = CurrentState::Value {
                     selector: selector_of(current).clone(),
-                    source_stream_ref: revision.commit.stream_ref.clone(),
                     revision: CurrentRevision {
                         commit_id: revision.commit.commit_id.clone(),
                         stream_position: revision.commit.stream_position,
@@ -2335,7 +2326,6 @@ pub(crate) mod tests {
                     selector: CurrentSelector::MemberState {
                         actor_id: actor.clone(),
                     },
-                    source_stream_ref: create.commit.stream_ref.clone(),
                     revision: revision.clone(),
                     value: json!({"membership":"join"}),
                 },
@@ -2343,7 +2333,6 @@ pub(crate) mod tests {
                     selector: CurrentSelector::Strand {
                         strand_id: strand.clone(),
                     },
-                    source_stream_ref: create.commit.stream_ref.clone(),
                     revision: revision.clone(),
                     value: serde_json::to_value(arkret_sdk::Strand::discussion(
                         strand,
@@ -2357,7 +2346,6 @@ pub(crate) mod tests {
                     selector: CurrentSelector::MessageRevision {
                         message_id: MessageId::from_event_id(&create.event.event_id),
                     },
-                    source_stream_ref: create.commit.stream_ref.clone(),
                     revision,
                     value: json!(create.event.payload),
                 },
@@ -2598,7 +2586,6 @@ pub(crate) mod tests {
                     selector: CurrentSelector::MessageRevision {
                         message_id: message.clone(),
                     },
-                    source_stream_ref: row.commit.stream_ref.clone(),
                     revision: CurrentRevision {
                         commit_id: row.commit.commit_id.clone(),
                         stream_position: row.commit.stream_position,

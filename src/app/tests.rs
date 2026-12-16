@@ -1163,9 +1163,6 @@ fn encrypted_realm_current() -> arkret_wire::CurrentState {
 
     arkret_wire::CurrentState::Value {
         selector: arkret_wire::CurrentSelector::MlsGroup { scope_ref: scope },
-        source_stream_ref: arkret_wire::StreamRef::Realm {
-            realm_id: arkret_wire::RealmId::new(ENCRYPTED_REALM).unwrap(),
-        },
         revision: arkret_wire::CurrentRevision {
             commit_id: arkret_wire::StreamCommitId::from_digest([7; 32]),
             stream_position: 4,

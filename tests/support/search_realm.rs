@@ -75,7 +75,6 @@ fn accepted(event: Event, previous: Option<&CommittedEventFullView>) -> Committe
 fn row(full: &CommittedEventFullView, selector: CurrentSelector, value: Value) -> CurrentState {
     CurrentState::Value {
         selector,
-        source_stream_ref: full.commit.stream_ref.clone(),
         revision: CurrentRevision {
             commit_id: full.commit.commit_id.clone(),
             stream_position: full.commit.stream_position,
@@ -508,18 +507,10 @@ impl Fixture {
         } else {
             let CurrentState::Value {
                 selector,
-                source_stream_ref,
                 revision,
                 value,
             } = &mut self.snapshot.current_state_entries[position];
             match scenario {
-                "wrong_source" => {
-                    *source_stream_ref = StreamRef::Realm {
-                        realm_id: "ak:realm:AQJmSg1s9QyzppFeJL40dN92YVHZeLdBBt3UWHa9XNOD"
-                            .parse()
-                            .unwrap(),
-                    }
-                }
                 "wrong_commit" => revision.commit_id = StreamCommitId::from_digest([91; 32]),
                 "wrong_position" => revision.stream_position -= 1,
                 "wrong_payload" => value["content"]["body"] = json!("different current body"),
@@ -769,22 +760,6 @@ impl Fixture {
                 value["realm_id"] = json!("ak:realm:AQJmSg1s9QyzppFeJL40dN92YVHZeLdBBt3UWHa9XNOD")
             }
             "wrong_schema" => value["schema"] = json!("ak.schema.message.v1"),
-            "wrong_source" => {
-                let CurrentState::Value {
-                    source_stream_ref,
-                    revision,
-                    ..
-                } = &mut self.snapshot.current_state_entries[1];
-                *source_stream_ref = StreamRef::Realm {
-                    realm_id: "ak:realm:AQJmSg1s9QyzppFeJL40dN92YVHZeLdBBt3UWHa9XNOD"
-                        .parse()
-                        .unwrap(),
-                };
-                *revision = CurrentRevision {
-                    commit_id: self.message.commit.commit_id.clone(),
-                    stream_position: self.message.commit.stream_position,
-                };
-            }
             "missing" => {
                 self.snapshot.current_state_entries.remove(1);
             }
@@ -804,14 +779,13 @@ pub fn expected_search_result<T>(scenario: &str, hidden: T) -> std::result::Resu
     }
 }
 
-pub const SCENARIOS: [&str; 7] = [
+pub const SCENARIOS: [&str; 6] = [
     "archived",
     "redacted",
     "missing",
     "wrong_id",
     "wrong_realm",
     "wrong_schema",
-    "wrong_source",
 ];
 
 pub struct SearchAuthorizationCase {
@@ -832,9 +806,6 @@ impl SearchAuthorizationCase {
         let expected_error = match self.name {
             "wrong_strand_id" | "wrong_strand_realm" => {
                 Some("Strand current differs from its selected subject")
-            }
-            "wrong_strand_scope" => {
-                Some("Strand current source stream differs from its security scope")
             }
             _ => None,
         };
@@ -861,7 +832,6 @@ pub fn authorization_cases() -> Vec<SearchAuthorizationCase> {
         "wrong_station",
         "missing_strand",
         "wrong_strand_id",
-        "wrong_strand_scope",
         "wrong_strand_realm",
     ]
     .into_iter()
@@ -900,24 +870,14 @@ pub fn authorization_cases() -> Vec<SearchAuthorizationCase> {
                 if name == "missing_strand" {
                     fixture.snapshot.current_state_entries.remove(position);
                 } else {
-                    let CurrentState::Value {
-                        value,
-                        source_stream_ref,
-                        ..
-                    } = &mut fixture.snapshot.current_state_entries[position];
+                    let CurrentState::Value { value, .. } =
+                        &mut fixture.snapshot.current_state_entries[position];
                     match name {
                         "wrong_strand_id" => {
                             value["id"] = json!(StrandId::from_event_id(&EventId::from_digest(
                                 DigestSuite::Sha256,
                                 [93; 32]
                             )))
-                        }
-                        "wrong_strand_scope" => {
-                            *source_stream_ref = StreamRef::Realm {
-                                realm_id: "ak:realm:AQJmSg1s9QyzppFeJL40dN92YVHZeLdBBt3UWHa9XNOD"
-                                    .parse()
-                                    .unwrap(),
-                            };
                         }
                         "wrong_strand_realm" => {
                             value["realm_id"] =

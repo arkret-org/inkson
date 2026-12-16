@@ -65,19 +65,14 @@ pub(super) fn verified_governance_root(
     entries: &[arkret_wire::CurrentState],
     issuer: &arkret_sdk::AccountId,
 ) -> Result<VerifiedGovernanceRoot, &'static str> {
-    let realm: arkret_sdk::RealmId = realm_id
+    let _realm: arkret_sdk::RealmId = realm_id
         .parse()
         .map_err(|_| VERIFIED_AUTHORITY_ROOT_UNAVAILABLE)?;
     let mut roots = entries.iter().filter_map(|entry| {
         let arkret_wire::CurrentState::Value {
-            selector,
-            source_stream_ref,
-            value,
-            ..
+            selector, value, ..
         } = entry;
-        (matches!(selector, arkret_wire::CurrentSelector::RealmAuthorityRoot)
-            && matches!(source_stream_ref, arkret_wire::StreamRef::Realm { realm_id: source } if source == &realm))
-            .then_some(value)
+        matches!(selector, arkret_wire::CurrentSelector::RealmAuthorityRoot).then_some(value)
     });
     let value = roots.next().ok_or(VERIFIED_AUTHORITY_ROOT_UNAVAILABLE)?;
     if roots.next().is_some() {
@@ -172,12 +167,12 @@ pub(super) fn capability_issuer_basis(
     entries: &[arkret_wire::CurrentState],
     issuer: &arkret_sdk::AccountId,
 ) -> Option<crate::operation::ak_ops::IssuerRealmAuthorityBasis> {
-    let realm: arkret_sdk::RealmId = realm_id.parse().ok()?;
+    let _realm: arkret_sdk::RealmId = realm_id.parse().ok()?;
     let mut roots = entries.iter().filter_map(|entry| {
-        let arkret_wire::CurrentState::Value { selector, source_stream_ref, value, .. } = entry;
-        (matches!(selector, arkret_wire::CurrentSelector::RealmAuthorityRoot)
-            && matches!(source_stream_ref, arkret_wire::StreamRef::Realm { realm_id: source } if source == &realm))
-            .then_some(value)
+        let arkret_wire::CurrentState::Value {
+            selector, value, ..
+        } = entry;
+        matches!(selector, arkret_wire::CurrentSelector::RealmAuthorityRoot).then_some(value)
     });
     let root: arkret_wire::RealmAuthorityRootValue =
         serde_json::from_value(roots.next()?.clone()).ok()?;

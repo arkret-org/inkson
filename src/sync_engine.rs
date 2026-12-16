@@ -5178,8 +5178,8 @@ mod tests {
             .as_mut()
             .unwrap()[0]
         {
-            row.commit.signature.signed_digest =
-                arkret_sdk::Hash::new(format!("sha256:{}", "f".repeat(64))).unwrap();
+            row.commit.signature.signature =
+                arkret_sdk::Base64UrlString::new(arkret_sdk::base64url_encode([0xff; 64])).unwrap();
         }
         cases.push(bad_signature);
         let mut missing_key = base.clone();

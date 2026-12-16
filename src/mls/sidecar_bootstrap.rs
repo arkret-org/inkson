@@ -499,10 +499,8 @@ async fn reconcile_existing_sidecar_leaves(
             .active_authorizations
             .iter()
             .find(|key| {
-                Some(&key.authorized_event_ref) == keys.authorized_event_ref.as_ref()
-                    && key
-                        .expires_at
-                        .is_none_or(|expiry| expiry > crate::clock::now_utc())
+                key.expires_at
+                    .is_none_or(|expiry| expiry > crate::clock::now_utc())
             })
             .ok_or_else(|| anyhow::anyhow!("Sidecar runtime key is not current"))?;
         expected.push((
@@ -911,10 +909,8 @@ async fn reconcile_sidecar_mls_attempt(
                 .active_authorizations
                 .iter()
                 .find(|key| {
-                    Some(&key.authorized_event_ref) == keys.authorized_event_ref.as_ref()
-                        && key
-                            .expires_at
-                            .is_none_or(|expiry| expiry > crate::clock::now_utc())
+                    key.expires_at
+                        .is_none_or(|expiry| expiry > crate::clock::now_utc())
                 })
                 .ok_or_else(|| {
                     anyhow::anyhow!("Sidecar Agent has no current authorized runtime key")

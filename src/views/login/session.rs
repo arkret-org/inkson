@@ -1193,8 +1193,12 @@ pub(crate) async fn issue_bound_handoff_session(
         }
     };
     if let arkret_sdk::SessionGrantRequestBody::Human(human) = &request {
-        correlation.session_grant_request_id =
-            Some(human.accepted_device_possession_proof.request_id.to_string());
+        correlation.session_grant_request_id = Some(
+            human
+                .accepted_device_possession_proof
+                .request_id
+                .to_string(),
+        );
         correlation.session_intent_digest = Some(
             human
                 .accepted_device_possession_proof

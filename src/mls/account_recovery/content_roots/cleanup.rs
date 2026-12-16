@@ -186,10 +186,6 @@ fn verify_retired_response(
         .attestor_signing_key
         .as_ref()
         .context("retirement attestor signing key missing")?;
-    let delivery_key = response
-        .delivery_signing_key
-        .as_ref()
-        .context("retirement delivery signing key missing")?;
     let proof = &retired.cleanup.retirement_proof;
     let delivery = &retired.delivery_attestation;
     let delivery_ttl = delivery
@@ -276,18 +272,6 @@ fn verify_retired_response(
         ),
         "retirement proof Ed25519 signature invalid"
     );
-    let delivery_bytes = decode_ed25519_key(delivery_key.public_key_base64url.as_str())?;
-    let delivery_signing_bytes = delivery.signing_bytes()?;
-    ensure!(
-        arkret_signatures::verify_detached_ed25519_signature(
-            &arkret_signatures::PublicKeyMaterial::Ed25519Raw {
-                bytes: delivery_bytes
-            },
-            &delivery_signing_bytes,
-            delivery.signature.signature.as_str(),
-        ),
-        "retirement delivery attestation Ed25519 signature invalid"
-    );
     Ok(ContentScopeCleanup::Retired(Box::new(retired.cleanup)))
 }
 
@@ -299,16 +283,12 @@ async fn retired(
 ) -> Result<ContentScopeCleanup> {
     let mut nonce = [0u8; 32];
     getrandom::fill(&mut nonce).map_err(|err| anyhow::anyhow!("getrandom nonce: {err}"))?;
-    let mut delivery_challenge = [0u8; 32];
-    getrandom::fill(&mut delivery_challenge)
-        .map_err(|err| anyhow::anyhow!("getrandom delivery challenge: {err}"))?;
     let request = ContentRecoveryScopeCleanupRequestBody {
         authorization_event_ref: coverage.inventory.authorization_event_ref.clone(),
         inventory_digest: digest.clone(),
         effective_scope: entry.effective_scope.clone(),
         genesis_event_ref: entry.genesis_event_ref.clone(),
         nonce_base64url: arkret_sdk::canonical::base64url_encode(nonce),
-        delivery_challenge_base64url: arkret_sdk::canonical::base64url_encode(delivery_challenge),
     };
     let response = source
         .http_client()?
@@ -397,15 +377,18 @@ mod tests {
         let f = &f["scope_retirement"];
         let source: ContentRecoveryScopeCleanupAuthorization =
             serde_json::from_value(f["authorization"].clone()).unwrap();
+        let mut raw_removed = f["self_deliveries"]["removed"].clone();
+        if let Some(obj) = raw_removed.as_object_mut() {
+            obj.remove("delivery_signing_key");
+        }
         let mut response: ContentRecoveryScopeCleanupSelfResponseBody =
-            serde_json::from_value(f["self_deliveries"]["removed"].clone()).unwrap();
+            serde_json::from_value(raw_removed).unwrap();
         let request = ContentRecoveryScopeCleanupRequestBody {
             authorization_event_ref: source.replacement.authorization_event_ref.clone(),
             inventory_digest: source.inventory_digest.clone(),
             effective_scope: source.inventory_entry.effective_scope.clone(),
             genesis_event_ref: source.inventory_entry.genesis_event_ref.clone(),
             nonce_base64url: source.nonce_base64url.clone(),
-            delivery_challenge_base64url: source.delivery_challenge_base64url.clone(),
         };
         if terminated {
             let signing_key = SigningKey::from_bytes(&[0x31; 32]);
@@ -478,10 +461,6 @@ mod tests {
                 arkret_sdk::canonical::base64url_encode(deliv_sig.to_bytes()),
             )
             .unwrap();
-            let delivery_digest = arkret_sdk::Hash::new(
-                arkret_sdk::canonical::canonical_sha256(&retired.delivery_attestation).unwrap(),
-            )
-            .unwrap();
             let pk_b64 = arkret_sdk::Base64UrlString::new(arkret_sdk::canonical::base64url_encode(
                 signing_key.verifying_key().to_bytes(),
             ))
@@ -492,16 +471,6 @@ mod tests {
                     arkret_models_crypto::ContentScopeRetirementSigningKey {
                         proof_digest,
                         verification_method,
-                        public_key_base64url: pk_b64.clone(),
-                    },
-                ),
-                delivery_signing_key: Some(
-                    arkret_models_crypto::ContentScopeRetirementDeliverySigningKey {
-                        delivery_digest,
-                        verification_method: response
-                            .delivery_signing_key
-                            .unwrap()
-                            .verification_method,
                         public_key_base64url: pk_b64,
                     },
                 ),
@@ -606,7 +575,6 @@ mod tests {
                 },
             ),
             attestor_signing_key: None,
-            delivery_signing_key: None,
         };
         assert!(
             verify_retired_response(

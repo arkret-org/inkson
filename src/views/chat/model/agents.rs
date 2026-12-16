@@ -14,19 +14,14 @@ pub(crate) fn annotate_agents_from_current(
     for row in &view.entries {
         let arkret_wire::CurrentState::Value {
             selector: arkret_wire::CurrentSelector::AgentInteraction { agent_account_id },
-            source_stream_ref:
-                arkret_wire::StreamRef::Realm {
-                    realm_id: source_realm,
-                },
             value,
             ..
         } = row
         else {
             continue;
         };
-        if source_realm.as_str() != realm_id
-            || serde_json::from_value::<arkret_sdk::AgentInteractionCurrentValue>(value.clone())
-                .is_err()
+        if serde_json::from_value::<arkret_sdk::AgentInteractionCurrentValue>(value.clone())
+            .is_err()
         {
             continue;
         }
@@ -73,9 +68,6 @@ fn public_agent_identity_uses_exact_authorized_current_without_private_inventory
     let row = arkret_wire::CurrentState::Value {
         selector: arkret_wire::CurrentSelector::AgentInteraction {
             agent_account_id: agent.clone(),
-        },
-        source_stream_ref: arkret_wire::StreamRef::Realm {
-            realm_id: arkret_sdk::RealmId::new(REALM).unwrap(),
         },
         revision: arkret_sdk::CurrentRevision {
             commit_id: arkret_sdk::StreamCommitId::from_digest([1; 32]),
@@ -124,18 +116,10 @@ fn public_agent_identity_uses_exact_authorized_current_without_private_inventory
     );
     let mut incomplete = view.clone();
     incomplete.complete_cut = false;
-    let mut wrong_stream = view.clone();
-    let arkret_wire::CurrentState::Value {
-        source_stream_ref, ..
-    } = &mut wrong_stream.entries[0];
-    *source_stream_ref = arkret_wire::StreamRef::Realm {
-        realm_id: arkret_sdk::RealmId::new("ak:realm:AV1bzsPGpTD74Cq12d9EOrCkieTddiSndS0kDtK1W2hM")
-            .unwrap(),
-    };
     let mut malformed = view.clone();
     let arkret_wire::CurrentState::Value { value, .. } = &mut malformed.entries[0];
     *value = serde_json::json!({"interaction_mode":"public"});
-    for invalid in [&incomplete, &wrong_stream, &malformed] {
+    for invalid in [&incomplete, &malformed] {
         let mut participants = ordinary.clone();
         annotate_agents_from_current(&mut participants, Some(invalid), REALM);
         assert!(participants.iter().all(|p| !p.is_agent));

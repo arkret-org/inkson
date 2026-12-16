@@ -1239,7 +1239,6 @@ fn active_grant_counts(
                     service_id,
                 },
             value,
-            source_stream_ref,
             ..
         } = entry
         else {
@@ -1250,10 +1249,7 @@ fn active_grant_counts(
         else {
             continue;
         };
-        if reg.applet_id == *applet_id
-            && reg.service_id == *service_id
-            && source_stream_ref.scope_ref() == scope
-        {
+        if reg.applet_id == *applet_id && reg.service_id == *service_id {
             let key = (applet_id.to_string(), service_id.to_string());
             counts.insert(key.clone(), 0);
             epochs.insert(key, reg.registration_epoch);
@@ -1263,7 +1259,6 @@ fn active_grant_counts(
         let arkret_wire::CurrentState::Value {
             selector: arkret_wire::CurrentSelector::CapabilityGrant { grant_id },
             value,
-            source_stream_ref,
             ..
         } = entry
         else {
@@ -1278,8 +1273,15 @@ fn active_grant_counts(
         else {
             continue;
         };
-        if grant.id != grant_id || grant.validate_authority_shape().is_err() || grant.status != arkret_models_collaboration::governance::grant_constraint::CapabilityGrantStatus::Active
-            || source_stream_ref.scope_ref() != scope || grant.realm_id.as_ref() != scope.realm_id() || !grant.resources.iter().any(|r| r.is_exact_scope(&scope)) {continue;}
+        if grant.id != grant_id
+            || grant.validate_authority_shape().is_err()
+            || grant.status
+                != arkret_models_collaboration::governance::grant_constraint::CapabilityGrantStatus::Active
+            || grant.realm_id.as_ref() != scope.realm_id()
+            || !grant.resources.iter().any(|r| r.is_exact_scope(&scope))
+        {
+            continue;
+        }
         for constraint in &grant.constraints {
             let Some(applet) = &constraint.applet_id else {
                 continue;

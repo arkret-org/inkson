@@ -165,7 +165,7 @@ impl MlsEndpoints<'_> {
             .await?
             .into_value()?;
         response
-            .validate_for_request(request, crate::clock::now_utc())
+            .validate_for_request(request)
             .map_err(anyhow::Error::from)?;
         Ok(response)
     }
@@ -292,8 +292,8 @@ impl MlsEndpoints<'_> {
 
     pub(crate) async fn verified_keypackage_disposal(
         &self,
-        owner: &arkret_wire::MlsJoinSigner,
-        home: &arkret_sdk::DidCoreId,
+        _owner: &arkret_wire::MlsJoinSigner,
+        _home: &arkret_sdk::DidCoreId,
         reference: &arkret_sdk::Hash,
     ) -> anyhow::Result<bool> {
         let request = arkret_wire::KeyPackageDisposalRequestBody {
@@ -305,18 +305,14 @@ impl MlsEndpoints<'_> {
             .http()
             .self_keypackage_disposal(&request)
             .await?;
-        let arkret_wire::KeyPackageDisposalResponseBody::Proof { proof } = response else {
-            return Ok(false);
-        };
-        let history = self.transport.http().open_service_resolution(home).await?;
-        arkret_sdk::verify_keypackage_disposal(
-            &proof,
-            home,
-            owner,
-            &request.keypackage_ref,
-            &history,
-        )?;
-        Ok(true)
+        Ok(matches!(
+            response,
+            arkret_wire::KeyPackageDisposalResponseBody::Disposable {
+                disposable: true,
+                ref keypackage_ref,
+                ..
+            } if keypackage_ref == &request.keypackage_ref
+        ))
     }
 
     pub async fn revoke_key_packages(

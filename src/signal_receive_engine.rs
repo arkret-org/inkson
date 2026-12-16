@@ -728,7 +728,7 @@ impl InksonSignalSink {
             if !snapshot.visible_stream_heads.contains(&material.current_scope_head) ||
                !snapshot.current_state_entries.iter().any(|row| matches!(row,arkret_sdk::CurrentState::Value {
                    selector:arkret_sdk::CurrentSelector::SidecarContext {realm_id: sidecar_id,source_context_ref:context},
-                   source_stream_ref,..} if sidecar_id == id && context==source_context_ref && source_stream_ref == &material.current_scope_head.stream_ref)) {
+                   ..} if sidecar_id == id && context==source_context_ref)) {
                 return false;
             }
             let Some(creation) = history.get(id.as_str()).and_then(|rows|rows.first()) else { return false };
@@ -991,7 +991,7 @@ impl InksonSignalSink {
             .call_invitation
             .as_ref()
             .map_or(signal.expires_at, |delivery| {
-                signal.expires_at.min(delivery.decision.expires_at)
+                signal.expires_at.min(delivery.invitation.expires_at)
             });
         let epoch = crate::identity::device_directory::session_cache_epoch();
         let current_session = || {
@@ -1008,10 +1008,6 @@ impl InksonSignalSink {
         if let Some(delivery) = &signal.call_invitation
             && (!matches!(&call.signal, arkret_sdk::CallSignalData::Invite(_))
                 || delivery.invitation.holder_account_id != account.authority
-                || delivery.request.subject_endpoint
-                    != (arkret_wire::EndpointId::Device {
-                        device_id: account.device_id.clone(),
-                    })
                 || delivery.invitation.call_id != call.call_id
                 || delivery.invitation.scope_ref != *signal.scope_ref())
         {
@@ -1200,10 +1196,6 @@ impl InksonSignalSink {
             || delivery.invitation.call_id != call.call_id
             || delivery.invitation.scope_ref != *signal.scope_ref()
             || delivery.invitation.inviter_actor_id != *signal.actor_id()
-            || delivery.request.subject_endpoint
-                != (arkret_wire::EndpointId::Device {
-                    device_id: account.device_id.clone(),
-                })
             || delivery.invitation.media
                 != (arkret_sdk::CallInvitationMedia {
                     audio: invite.media.audio,
@@ -1215,15 +1207,11 @@ impl InksonSignalSink {
         {
             #[cfg(feature = "spec-conformance")]
             eprintln!(
-                "[call-product-cut] holder_matches={} call_matches={} scope_matches={} inviter_matches={} device_matches={} media_matches={} invitation_live={} signal_live={}",
+                "[call-product-cut] holder_matches={} call_matches={} scope_matches={} inviter_matches={} media_matches={} invitation_live={} signal_live={}",
                 delivery.invitation.holder_account_id == account.authority,
                 delivery.invitation.call_id == call.call_id,
                 delivery.invitation.scope_ref == *signal.scope_ref(),
                 delivery.invitation.inviter_actor_id == *signal.actor_id(),
-                delivery.request.subject_endpoint
-                    == arkret_wire::EndpointId::Device {
-                        device_id: account.device_id.clone()
-                    },
                 delivery.invitation.media
                     == (arkret_sdk::CallInvitationMedia {
                         audio: invite.media.audio,
@@ -1292,16 +1280,7 @@ impl InksonSignalSink {
             eprintln!("[call-product-cut] private_current_permitted=false");
             return Ok(false);
         }
-        let delivery_current = delivery.decision.validate_for_request(
-            &delivery.request,
-            response.value()?.governance_generation,
-            crate::clock::now_utc(),
-        );
-        #[cfg(feature = "spec-conformance")]
-        if delivery_current.is_err() {
-            eprintln!("[call-product-cut] delivery_current={delivery_current:?}");
-        }
-        Ok(delivery_current.is_ok())
+        Ok(delivery.invitation.expires_at > crate::clock::now_utc())
     }
 
     /// Drop presence/typing bodies whose effective TTL has passed.
@@ -2196,7 +2175,6 @@ mod tests {
         let head = material.current_realm_head.clone();
         let row = |selector, value| arkret_sdk::CurrentState::Value {
             selector,
-            source_stream_ref: stream.clone(),
             revision: arkret_sdk::CurrentRevision {
                 commit_id: head.commit_id.clone(),
                 stream_position: 1,

@@ -223,7 +223,6 @@ impl super::TransportClient {
         )?;
         let payload = RealmInviteLinkAcceptPayload {
             realm_invite_link_id: credential.realm_invite_link_id.clone(),
-            subject_account_id: account.clone(),
             request_id,
             link_proof: proof,
             gate_proofs,

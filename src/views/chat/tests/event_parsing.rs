@@ -32,10 +32,7 @@ fn parses_committed_message_event_fields() {
     )
     .unwrap();
 
-    assert_eq!(
-        message.id,
-        "ak:event:AZccWZlaAUrqgOzXQ7OucnyL0J8C4O-JnwPOLdtlGX9k"
-    );
+    assert_eq!(message.id, event["event_id"].as_str().unwrap());
     assert_eq!(
         message.realm_id,
         "ak:realm:ARUALC69_WeDbu3WQ3suidUfmxa1MAW5tIIxjRS1C9yE"
@@ -81,10 +78,7 @@ fn parses_message_event_with_nested_envelope_payload_shape() {
     )
     .unwrap();
 
-    assert_eq!(
-        message.id,
-        "ak:event:AQ6V68zzvc5Qi7Qo6XcK38HBtXkkopkL0Y-dhmOTIlmE"
-    );
+    assert_eq!(message.id, event["event"]["event_id"].as_str().unwrap());
     assert_eq!(
         message.strand_id,
         "ak:strand:A-KafHE4KSJLkmXVT_Mi2jvxt9YuOP_vQeOTOtjeaXSc"
@@ -188,10 +182,7 @@ fn folds_received_redaction_tombstone_onto_message() {
     )
     .unwrap();
 
-    assert_eq!(
-        message.id,
-        "ak:event:AVpOUPvtrgs_YaMdpjTSrJvTrtQP8fvBxcu1UnOriMzY"
-    );
+    assert_eq!(message.id, event["event_id"].as_str().unwrap());
     assert!(message.redacted);
     assert_eq!(message.body, "");
 }

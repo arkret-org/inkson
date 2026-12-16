@@ -2,10 +2,10 @@
 
 use std::collections::BTreeMap;
 
+use arkret_models_collaboration::sidecar::SidecarAudienceState;
 use arkret_sdk::{CommittedEventView, RealmStateSnapshot, StreamRef};
 
 use super::LocalStateStore;
-use arkret_models_collaboration::sidecar::SidecarAudienceState;
 
 fn private_stream(snapshot: &RealmStateSnapshot) -> Result<&arkret_sdk::RealmId, String> {
     let [head] = snapshot.visible_stream_heads.as_slice() else {

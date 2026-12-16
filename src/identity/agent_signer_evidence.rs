@@ -388,11 +388,7 @@ mod historical_result_tests {
                     .created_at,
                 producer_signer_fact_digest: None,
                 signature: arkret_wire::DetachedObjectSignature {
-                    context: arkret_wire::DetachedSignatureContext::StreamCommit,
-                    signature_algorithm: arkret_wire::DetachedSignatureAlgorithm::Ed25519,
                     verification_method: DidUrl::new("did:web:station.example#commit-key").unwrap(),
-                    signed_digest: arkret_sdk::Hash::new(format!("sha256:{}", "c".repeat(64)))
-                        .unwrap(),
                     created_at: selector
                         .accepted_event
                         .producer_proof

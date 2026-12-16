@@ -5265,7 +5265,10 @@ fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
         "Signing out here keeps your other accounts signed in.",
     );
     dict.set("app.account.sign_out_current", "Sign out of this account");
-    dict.set("app.account.logout_unconfirmed", "Signed out locally. Remote sign-out is unconfirmed.");
+    dict.set(
+        "app.account.logout_unconfirmed",
+        "Signed out locally. Remote sign-out is unconfirmed.",
+    );
     dict.set("app.account.sign_out_all", "Sign out of all accounts");
     dict.set("app.account.signing_out", "Signing out…");
     dict.set(

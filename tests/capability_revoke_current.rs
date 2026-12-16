@@ -80,7 +80,6 @@ fn owned_issuer_revoke_uses_exact_current_even_without_effective_grant_list() {
     let mut row: arkret_sdk::exact_current_state::CurrentCapabilityGrant =
         serde_json::from_value(json!({
             "selector":{"kind":"capability_grant","grant_id":GRANT_ID},
-            "source_stream_ref":{"kind":"realm","realm_id":REALM_ID},
             "revision":effective.revision, "value":value
         }))
         .unwrap();

@@ -644,10 +644,7 @@ async fn verified_lines(
         let current = snapshot.current_state_entries.iter().find(|entry| matches!(entry,
             arkret_wire::CurrentState::Value { selector: arkret_wire::CurrentSelector::CapabilityGrant { grant_id }, .. } if grant_id == &grant));
         if let Some(arkret_wire::CurrentState::Value {
-            source_stream_ref,
-            revision,
-            value,
-            ..
+            revision, value, ..
         }) = current
         {
             let current: arkret_sdk::CapabilityGrant = serde_json::from_value(value.clone())?;
@@ -655,7 +652,9 @@ async fn verified_lines(
             anyhow::ensure!(
                 current.id == grant
                     && current.realm_id.as_ref() == Some(realm)
-                    && source_stream_ref.scope_ref() == record.effective_scope
+                    && arkret_sdk::ScopeRef::Realm {
+                        realm_id: realm.clone(),
+                    } == record.effective_scope
                     && matches!(&current.subject, arkret_sdk::CapabilitySubject::Actor(actor) if actor == &arkret_sdk::ActorId::service(record.service_id.clone())),
                 "audit grant current coordinates differ"
             );

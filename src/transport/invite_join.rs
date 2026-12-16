@@ -95,7 +95,10 @@ impl crate::transport::TransportClient {
             anyhow::bail!("join preparation returned an expired authority assertion");
         }
         if prepared.authority_bundle.realm_stream_head
-            != prepared.authority_bundle.current_assertion.realm_stream_head
+            != prepared
+                .authority_bundle
+                .current_assertion
+                .realm_stream_head
         {
             anyhow::bail!("join preparation stream head contradicts the authority assertion");
         }

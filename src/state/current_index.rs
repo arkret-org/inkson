@@ -476,18 +476,6 @@ fn plan_current_entry(
         );
         let old_revision = revision_of(old);
         let new_revision = revision_of(entry);
-        let CurrentState::Value {
-            source_stream_ref: old_source,
-            ..
-        } = old;
-        let CurrentState::Value {
-            source_stream_ref: new_source,
-            ..
-        } = entry;
-        anyhow::ensure!(
-            old_source == new_source,
-            "current result changed its source stream"
-        );
         anyhow::ensure!(
             old_revision.commit_id != new_revision.commit_id
                 || old_revision.stream_position == new_revision.stream_position,
@@ -534,17 +522,10 @@ fn cached_typed_value_valid(entry: &CurrentState) -> bool {
             serde_json::from_value::<arkret_wire::MlsGroupValue>(value.clone())
                 .is_ok_and(|group| group.effective_scope == *scope_ref)
         }
-        CurrentSelector::Pin { .. } => {
-            let CurrentState::Value {
-                source_stream_ref,
-                revision,
-                ..
-            } = entry;
-            serde_json::from_value::<
-                arkret_models_collaboration::objects::productivity::PinCurrentValue,
-            >(value.clone())
-            .is_ok_and(|current| current.validate_at(source_stream_ref, revision).is_ok())
-        }
+        CurrentSelector::Pin { .. } => serde_json::from_value::<
+            arkret_models_collaboration::objects::productivity::PinCurrentValue,
+        >(value.clone())
+        .is_ok(),
         _ => true,
     }
 }
@@ -583,12 +564,10 @@ pub(crate) fn current_reads_any_stream(
             .stream_heads
             .iter()
             .any(|head| preview.contains(&head.stream_ref))
-            || current.entries.iter().any(|row| {
-                let CurrentState::Value {
-                    source_stream_ref, ..
-                } = row;
-                preview.contains(source_stream_ref)
-            })
+            || (!current.entries.is_empty()
+                && preview.contains(&arkret_sdk::StreamRef::Realm {
+                    realm_id: current.realm_id.clone(),
+                }))
     });
     let baseline = entry.baseline.as_ref().is_some_and(|baseline| {
         baseline
@@ -1414,20 +1393,19 @@ impl CurrentIndex {
             let row_generation = self
                 .latest_generation(&self.row_prefix(realm, selector)?, generation)
                 .await?;
-            let CurrentState::Value {
-                source_stream_ref,
-                revision,
-                ..
-            } = &entry;
+            let CurrentState::Value { revision, .. } = &entry;
+            let realm_stream = arkret_wire::StreamRef::Realm {
+                realm_id: arkret_sdk::RealmId::new(realm.to_owned())?,
+            };
             let covering_head = mark
                 .stream_heads
                 .iter()
-                .find(|head| &head.stream_ref == source_stream_ref);
+                .find(|head| head.stream_ref == realm_stream);
             if let Some(head) = covering_head {
                 require_compatible_stream_coordinates(
                     head,
                     &arkret_wire::CommitStreamHead {
-                        stream_ref: source_stream_ref.clone(),
+                        stream_ref: realm_stream,
                         commit_id: revision.commit_id.clone(),
                         stream_position: revision.stream_position,
                     },
@@ -1641,7 +1619,6 @@ impl CurrentIndex {
                 }
                 let Some(CurrentState::Value {
                     selector: found,
-                    source_stream_ref,
                     revision,
                     value,
                 }) = self
@@ -1651,7 +1628,7 @@ impl CurrentIndex {
                     continue;
                 };
                 anyhow::ensure!(
-                    found == selector && source_stream_ref == stream,
+                    found == selector,
                     "MLS admission member current belongs to another subject or stream"
                 );
                 match selector {
@@ -1698,12 +1675,11 @@ impl CurrentIndex {
             None => None,
             Some(CurrentState::Value {
                 selector: found,
-                source_stream_ref,
                 value,
                 ..
             }) => {
                 anyhow::ensure!(
-                    found == selector && source_stream_ref == stream,
+                    found == selector,
                     "MLS admission group current belongs to another subject or stream"
                 );
                 let group: arkret_wire::MlsGroupValue = serde_json::from_value(value)?;
@@ -1914,7 +1890,6 @@ impl CurrentIndex {
             None => Ok(None),
             Some(CurrentState::Value {
                 selector: found,
-                source_stream_ref,
                 value,
                 ..
             }) if found == selector => {
@@ -1924,13 +1899,6 @@ impl CurrentIndex {
                         && current.realm_id == *realm
                         && current.schema == arkret_wire::SchemaId::STRAND_V1,
                     "Strand current differs from its selected subject"
-                );
-                let expected_stream = arkret_sdk::StreamRef::Realm {
-                    realm_id: current.realm_id.clone(),
-                };
-                anyhow::ensure!(
-                    source_stream_ref == expected_stream,
-                    "Strand current source stream differs from its security scope"
                 );
                 if current.encrypted_metadata.is_none() {
                     current.validate_title()?;
@@ -2028,14 +1996,9 @@ impl CurrentIndex {
             None => Ok(None),
             Some(CurrentState::Value {
                 selector: found,
-                source_stream_ref,
                 value,
                 ..
             }) if found == selector => {
-                anyhow::ensure!(
-                    source_stream_ref == expected_stream,
-                    "Call current belongs to another scope"
-                );
                 let current:arkret_models_collaboration::events_payloads::call::CallStateCurrentValue=serde_json::from_value(value)?;
                 current.validate().map_err(anyhow::Error::msg)?;
                 Ok(Some(current))
@@ -3020,31 +2983,30 @@ impl CurrentIndex {
                     snapshot.is_some() || targeted_consent.is_some() || entries.len() <= 100,
                     "current selector limit exceeded"
                 );
+                let realm_stream = arkret_wire::StreamRef::Realm {
+                    realm_id: arkret_sdk::RealmId::new(realm.clone())?,
+                };
                 for entry in &entries {
                     if plan.discard_frame {
                         break;
                     }
                     let selector = selector_of(entry);
-                    let CurrentState::Value {
-                        source_stream_ref,
-                        revision,
-                        ..
-                    } = entry;
+                    let CurrentState::Value { revision, .. } = entry;
                     let row_head = arkret_wire::CommitStreamHead {
-                        stream_ref: source_stream_ref.clone(),
+                        stream_ref: realm_stream.clone(),
                         commit_id: revision.commit_id.clone(),
                         stream_position: revision.stream_position,
                     };
                     anyhow::ensure!(
                         delivered_positions
                             .insert(
-                                (source_stream_ref, revision.stream_position),
+                                (&realm_stream, revision.stream_position),
                                 &revision.commit_id
                             )
                             .is_none_or(|old| old == &revision.commit_id)
                             && delivered_commits
                                 .insert(
-                                    (source_stream_ref, &revision.commit_id),
+                                    (&realm_stream, &revision.commit_id),
                                     revision.stream_position
                                 )
                                 .is_none_or(|old| old == revision.stream_position),
@@ -3838,7 +3800,6 @@ mod tests {
         let make_row = |revision| {
             serde_json::from_value(json!({
                 "selector": {"kind":"strand", "strand_id": strand_id},
-                "source_stream_ref": {"kind":"realm", "realm_id": realm},
                 "revision": {"commit_id": commit_at(revision), "stream_position": revision},
                 "value": strand
             }))
@@ -4000,9 +3961,6 @@ mod tests {
                 selector: CurrentSelector::MemberState {
                     actor_id: actor.clone(),
                 },
-                source_stream_ref: arkret_sdk::StreamRef::Realm {
-                    realm_id: realm.clone(),
-                },
                 revision: arkret_wire::CurrentRevision {
                     commit_id: COMMIT.parse().unwrap(),
                     stream_position: 1,
@@ -4053,9 +4011,6 @@ mod tests {
                 rows.push(CurrentState::Value {
                     selector: CurrentSelector::Strand {
                         strand_id: strand_id.clone(),
-                    },
-                    source_stream_ref: arkret_sdk::StreamRef::Realm {
-                        realm_id: realm.clone(),
                     },
                     revision: arkret_wire::CurrentRevision {
                         commit_id: COMMIT.parse().unwrap(),
@@ -4224,7 +4179,6 @@ mod tests {
     fn row(revision: u64, removed: bool) -> CurrentState {
         serde_json::from_value(json!({
             "selector":{"kind":"realm_profile"},
-            "source_stream_ref":{"kind":"realm","realm_id":REALM},
             "revision":{"commit_id":commit_at(revision),"stream_position":revision},
             "value":if removed{json!({"status":"removed"})}else{json!({"status":"value","value":null})}
         })).unwrap()
@@ -4232,7 +4186,6 @@ mod tests {
     fn mls_group_row(realm: &str, revision: u64) -> CurrentState {
         serde_json::from_value(json!({
             "selector":{"kind":"mls_group","scope_ref":{"kind":"realm","realm_id":realm}},
-            "source_stream_ref":{"kind":"realm","realm_id":realm},
             "revision":{"commit_id":commit_at(revision),"stream_position":revision},
             "value":{
                 "effective_scope":{"kind":"realm","realm_id":realm},
@@ -4328,7 +4281,6 @@ mod tests {
     fn member_row(_realm: &str, actor: &str, revision: u64) -> CurrentState {
         serde_json::from_value(json!({
             "selector":{"kind":"member_state","actor_id":{"kind":"service","service_id":actor}},
-            "source_stream_ref":{"kind":"realm","realm_id":_realm},
             "revision":{"commit_id":commit_at(revision),"stream_position":revision},
             "value":{"membership":"join"}
         }))
@@ -4443,14 +4395,8 @@ mod tests {
                 )
                 .unwrap(),
             },
-            source_stream_ref: arkret_wire::StreamRef::Realm {
-                realm_id: arkret_wire::RealmId::new(
-                    "ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
-                )
-                .unwrap(),
-            },
             revision: CurrentRevision {
-                commit_id: arkret_sdk::StreamCommitId::from_digest([1; 32]),
+                commit_id: COMMIT.parse().unwrap(),
                 stream_position: 1,
             },
             value: json!({"status":"value","value":null}),
@@ -5283,14 +5229,6 @@ mod tests {
             .parse()
             .unwrap();
         assert!(plan_current_entry(&progress, None, &conflict, Some(&invalid), true).is_err());
-        let mut foreign = fresh.clone();
-        let CurrentState::Value {
-            source_stream_ref, ..
-        } = &mut foreign;
-        *source_stream_ref = arkret_sdk::StreamRef::Realm {
-            realm_id: OTHER_REALM.parse().unwrap(),
-        };
-        assert!(plan_current_entry(&progress, None, &foreign, Some(&invalid), true).is_err());
         assert_eq!(
             plan_current_entry(
                 &progress,
@@ -6009,7 +5947,6 @@ mod tests {
     fn membership_row(realm: &str, actor: &str, revision: u64, membership: &str) -> CurrentState {
         serde_json::from_value(json!({
             "selector":{"kind":"member_state","actor_id":{"kind":"service","service_id":actor}},
-            "source_stream_ref":{"kind":"realm","realm_id":realm},
             "revision":{"commit_id":commit_at(revision),"stream_position":revision},
             "value":{"membership":membership}
         }))
@@ -6096,15 +6033,6 @@ mod tests {
             .collect::<std::collections::BTreeSet<_>>();
         assert_eq!(read.len(), 151);
         assert_eq!(selectors.len(), 151, "a row was read twice");
-        assert!(read.iter().all(|entry| {
-            let CurrentState::Value {
-                source_stream_ref, ..
-            } = entry;
-            source_stream_ref
-                == &arkret_sdk::StreamRef::Realm {
-                    realm_id: arkret_sdk::RealmId::new(REALM).unwrap(),
-                }
-        }));
         assert_eq!(realm_rows(&store, OTHER_REALM, 40).await.len(), 1);
     }
 
@@ -6299,8 +6227,7 @@ mod tests {
                         "station_id":"ak:did_core:web:peer-station.example"
                     }
                 }},
-                "source_stream_ref":{"kind":"realm","realm_id":REALM},
-                "revision":{"commit_id":commit_at(7),"stream_position":7},
+                    "revision":{"commit_id":commit_at(7),"stream_position":7},
                 "value":{"permissions":permissions}
             }))
             .unwrap();

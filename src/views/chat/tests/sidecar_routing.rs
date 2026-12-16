@@ -289,8 +289,6 @@ fn unscoped_chat_seed_cannot_enter_ordinary_realm_projection() {
 fn unverified_projection_tombstone_suppresses_exact_visible_body() {
     let realm = "ak:realm:AS8XThowW7JnZc80U10gJh-_lqkA-iSQ-LAvBXj6_9O5";
     let event_id = "ak:event:ATrYU3cGlcWkAcHXWgJ8sIYfraoV9pIwEHNNStEqHvFh";
-    let message_id =
-        arkret_sdk::MessageId::from_event_id(&arkret_sdk::EventId::new(event_id).unwrap());
     let mut shared = json!({
         "event_id": event_id,
         "kind": "ak.message.create",
@@ -308,6 +306,9 @@ fn unverified_projection_tombstone_suppresses_exact_visible_body() {
         }
     });
     sign_chat_fixture(&mut shared);
+    let message_id = arkret_sdk::MessageId::from_event_id(
+        &arkret_sdk::EventId::new(shared["event_id"].as_str().unwrap()).unwrap(),
+    );
     let tombstone = json!({
         "event_id":"ak:event:AQ4lJ43jR05ytJIf7AGNbPU_MuY1FqT_ny_e8MhCCnwc",
         "kind":"ak.message.revise",

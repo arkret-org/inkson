@@ -171,27 +171,30 @@ fn current_metadata_context(
     let strand_id: arkret_sdk::StrandId = id.parse().ok()?;
     let entries = store.realm_current_state_entries(realm);
     let mut strands = entries.iter().filter_map(|entry| {
-        let arkret_wire::CurrentState::Value { selector, source_stream_ref, revision, value } = entry;
-        matches!(selector, arkret_wire::CurrentSelector::Strand { strand_id: target } if target == &strand_id).then_some((source_stream_ref, revision, value))
+        let arkret_wire::CurrentState::Value { selector, revision, value } = entry;
+        matches!(selector, arkret_wire::CurrentSelector::Strand { strand_id: target } if target == &strand_id).then_some((revision, value))
     });
-    let (stream, revision, strand) = strands.next()?;
+    let (revision, strand) = strands.next()?;
     if strands.next().is_some()
         || strand.get("encrypted_metadata")? != &serde_json::to_value(envelope).ok()?
     {
         return None;
     }
     let mut sources = entries.iter().filter_map(|entry| {
-        let arkret_wire::CurrentState::Value { selector, source_stream_ref, revision, value } = entry;
-        matches!(selector, arkret_wire::CurrentSelector::CalendarScheduleSource { strand_id: target } if target == &strand_id).then_some((source_stream_ref, revision, value))
+        let arkret_wire::CurrentState::Value { selector, revision, value } = entry;
+        matches!(selector, arkret_wire::CurrentSelector::CalendarScheduleSource { strand_id: target } if target == &strand_id).then_some((revision, value))
     });
-    let (source_stream, source_revision, value) = sources.next()?;
-    if sources.next().is_some() || source_stream != stream || source_revision != revision {
+    let (source_revision, value) = sources.next()?;
+    if sources.next().is_some() || source_revision != revision {
         return None;
     }
     let source: arkret_wire::CalendarScheduleSourceValue =
         serde_json::from_value(value.clone()).ok()?;
+    let stream = arkret_wire::StreamRef::Realm {
+        realm_id: realm_id.clone(),
+    };
     source
-        .validate_for_current(&realm_id, stream, revision)
+        .validate_for_current(&realm_id, &stream, revision)
         .ok()?;
     let context = source.metadata_context?;
     if context.payload_digest != envelope.payload_digest().ok()? {

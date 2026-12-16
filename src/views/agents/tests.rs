@@ -164,7 +164,10 @@ mod agent_tests {
             .filter(|action| action.starts_with("ak.self."))
             .map(|action| serde_json::json!({"kind": "operation", "operation": action}))
             .collect();
-        assert_eq!(wire["resources"], serde_json::Value::Array(expected_resources));
+        assert_eq!(
+            wire["resources"],
+            serde_json::Value::Array(expected_resources)
+        );
         assert!(scope.constraints.is_empty());
     }
 

@@ -2279,11 +2279,8 @@ mod tests {
         let time = event.created_at;
         // Shape-only acceptance for storage fault tests. Cryptographic source
         // authentication is covered by the host's Garth gate and live tests.
-        let signature = |context| DetachedObjectSignature {
-            context,
-            signature_algorithm: DetachedSignatureAlgorithm::Ed25519,
+        let signature = |_context| DetachedObjectSignature {
             verification_method: DidUrl::new("did:web:principal.example#key").unwrap(),
-            signed_digest: Hash::new(format!("sha256:{}", "a".repeat(64))).unwrap(),
             created_at: time,
             signature: Base64UrlString::new("AA").unwrap(),
         };
@@ -2383,7 +2380,6 @@ mod tests {
             .current_state_entries
             .push(arkret_sdk::CurrentState::Value {
                 selector: arkret_sdk::CurrentSelector::RealmGenesis,
-                source_stream_ref: native.covering_commit().stream_ref.clone(),
                 revision: arkret_sdk::CurrentRevision {
                     commit_id: native.covering_commit().commit_id.clone(),
                     stream_position: 0,
@@ -4987,7 +4983,7 @@ mod tests {
         let key = "inkson.outbound.v1::nsA.standard";
 
         mutate_queue_in_store(&store, key, |queue| {
-            enqueue_items(queue, 4608);
+            enqueue_items(queue, 5120);
             Ok(())
         })
         .await
@@ -5023,7 +5019,7 @@ mod tests {
         })
         .await
         .unwrap();
-        assert_eq!(items, 4608);
+        assert_eq!(items, 5120);
         assert_ne!(
             first, last,
             "every queued item keeps its own Event identity"

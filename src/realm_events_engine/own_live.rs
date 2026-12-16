@@ -1356,7 +1356,6 @@ pub(super) mod tests {
                 .current_state_entries
                 .push(arkret_sdk::CurrentState::Value {
                     selector,
-                    source_stream_ref: commit.stream_ref.clone(),
                     revision: arkret_sdk::CurrentRevision {
                         commit_id: commit.commit_id.clone(),
                         stream_position: commit.stream_position,
@@ -1515,7 +1514,18 @@ pub(super) mod tests {
         let fixture =
             arkret_schema_conformance::spec_json_artifact("fixtures/content-history-fixture.json")
                 .unwrap();
-        let attachment = fixture["attachment_key_receive"]["parent_plaintext"].clone();
+        let mut attachment = fixture["attachment_key_receive"]["parent_plaintext"].clone();
+        if let Some(items) = attachment
+            .get_mut("attachments")
+            .and_then(serde_json::Value::as_array_mut)
+        {
+            for item in items {
+                if let Some(object) = item.as_object_mut() {
+                    object.remove("nonce");
+                    object.remove("nonce_prefix");
+                }
+            }
+        }
         let (rows, snapshot, key) = content_burst_fixture_with(false, Some(attachment));
         let realm = snapshot.realm_id.clone().unwrap();
         let CommittedEventView::Full(plain) = &rows[2] else {
@@ -1920,11 +1930,8 @@ pub(super) mod tests {
             committed_at: "2026-10-05T00:00:01.000Z".parse().unwrap(),
             producer_signer_fact_digest: None,
             signature: arkret_sdk::DetachedObjectSignature {
-                context: arkret_sdk::DetachedSignatureContext::StreamCommit,
-                signature_algorithm: arkret_sdk::DetachedSignatureAlgorithm::Ed25519,
                 verification_method: arkret_sdk::DidUrl::new("did:web:station.example#key-1")
                     .unwrap(),
-                signed_digest: arkret_sdk::Hash::new(format!("sha256:{}", "a".repeat(64))).unwrap(),
                 created_at: "2026-10-05T00:00:01.000Z".parse().unwrap(),
                 signature: arkret_sdk::Base64UrlString::new("AA").unwrap(),
             },
@@ -2201,7 +2208,6 @@ pub(super) mod tests {
                 .current_state_entries
                 .push(arkret_sdk::CurrentState::Value {
                     selector: arkret_sdk::CurrentSelector::Strand { strand_id },
-                    source_stream_ref: revision.stream_ref.clone(),
                     revision: arkret_sdk::CurrentRevision {
                         commit_id: revision.commit_id.clone(),
                         stream_position: revision.stream_position,
@@ -3260,7 +3266,6 @@ pub(super) mod tests {
         };
         let pin = |entries| arkret_wire::CurrentState::Value {
             selector: selector.clone(),
-            source_stream_ref: second.commit().stream_ref.clone(),
             revision: arkret_wire::CurrentRevision {
                 commit_id: second.commit().commit_id.clone(),
                 stream_position: second.commit().stream_position,

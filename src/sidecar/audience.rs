@@ -82,9 +82,10 @@ impl VerifiedAudience {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
+    use arkret_models_collaboration::sidecar::{SidecarAudienceUnsigned, SidecarEncryptionMode};
+
     use super::*;
     use crate::state::LocalStateStore;
-    use arkret_models_collaboration::sidecar::{SidecarAudienceUnsigned, SidecarEncryptionMode};
 
     #[test]
     fn audience_only_window_is_signed_home_bound_and_revocable_across_restart() {

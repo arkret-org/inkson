@@ -740,8 +740,8 @@ async fn ensure_owned_sidecar(
             let attached = current.value()?.current_state_entries.iter().any(|row|
                 matches!(row, arkret_sdk::CurrentState::Value {
                     selector: arkret_sdk::CurrentSelector::SidecarContext { realm_id: sidecar_id, source_context_ref },
-                    source_stream_ref, ..
-                } if sidecar_id == &id && source_context_ref == &context_ref && source_stream_ref == &stream));
+                    ..
+                } if sidecar_id == &id && source_context_ref == &context_ref));
             if !attached {
                 let operation = initial_context_operation(actor.clone(), id.clone(), context_ref.clone())?;
                 let outcome = submitter.submit_sdk_event(&operation).await?;

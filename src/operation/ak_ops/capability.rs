@@ -182,10 +182,6 @@ pub fn capability_revoke_from_owned_current(
     let realm = arkret_sdk::RealmId::new(trim_realm_id(realm_id))?;
     let signer = super::actor_id(actor)?;
     if row.value.realm_id.as_ref() != Some(&realm)
-        || row.source_stream_ref
-            != (arkret_sdk::StreamRef::Realm {
-                realm_id: realm.clone(),
-            })
         || row.selector.grant_id != row.value.id
         || row.value.owned_agent_issuer() != signer.as_account_id()
         || row.value.owned_agent_issuer().is_none()
@@ -391,9 +387,6 @@ mod tests {
                 kind: CapabilityGrantExactCurrentSelectorKind::CapabilityGrant,
                 grant_id: id.clone(),
             },
-            source_stream_ref: arkret_sdk::StreamRef::Realm {
-                realm_id: realm.clone(),
-            },
             revision: arkret_sdk::CurrentRevision {
                 commit_id: arkret_sdk::StreamCommitId::from_digest([0x42; 32]),
                 stream_position: 9,
@@ -418,23 +411,18 @@ mod tests {
             revoke.actor_id(),
             &arkret_sdk::ActorId::account(controller.clone())
         );
-        for mutation in 0..5 {
+        for mutation in 0..4 {
             let mut wrong = row.clone();
             match mutation {
                 0 => wrong.value.status = arkret_sdk::CapabilityGrantStatus::Revoked,
                 1 => wrong.value.issuer_id = arkret_sdk::ActorId::account(agent.clone()),
                 2 => wrong.value.realm_id = None,
-                3 => {
+                _ => {
                     wrong.selector.grant_id =
                         arkret_sdk::GrantId::from_event_id(&arkret_sdk::EventId::from_digest(
                             arkret_sdk::DigestSuite::Sha256,
                             [0x44; 32],
                         ))
-                }
-                _ => {
-                    wrong.source_stream_ref = arkret_sdk::StreamRef::Realm {
-                        realm_id: arkret_sdk::RealmId::from_event_id(&join),
-                    }
                 }
             }
             assert!(

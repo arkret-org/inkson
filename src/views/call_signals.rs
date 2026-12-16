@@ -64,7 +64,7 @@ pub struct CallSignalHub {
     /// Cleared by `CallPanel` once the ring is presented / answered, or when
     /// the call ends.
     pub incoming_call: Cage<Option<IncomingCallInfo>>,
-    pub invitation_contexts: Cage<BTreeMap<String, arkret_sdk::CallInvitationDeliveryView>>,
+    pub invitation_contexts: Cage<BTreeMap<String, arkret_sdk::CallInvitationJoinContext>>,
     /// Per-call FIFO inbox of non-invite signals awaiting `CallPanel`.
     pub inbox: Cage<BTreeMap<String, VecDeque<CallSignalInboxItem>>>,
     /// Processed-signal dedup set.
@@ -219,10 +219,8 @@ pub async fn route_decrypted_call_signals(
                 continue;
             };
             if delivery
-                .validate_for_envelope(
-                    &delivery.request.envelope,
-                    &delivery.invitation.holder_account_id,
-                )
+                .invitation
+                .validate_for_envelope(&delivery.envelope)
                 .is_err()
             {
                 continue;
@@ -346,7 +344,7 @@ pub fn route_decoded_signal(
     decoded: DecodedCallSignal,
     local_actor: &str,
     local_device: &str,
-    context: Option<arkret_sdk::CallInvitationDeliveryView>,
+    context: Option<arkret_sdk::CallInvitationJoinContext>,
 ) {
     let key: SignalDedupKey = (
         decoded.realm_id.clone(),

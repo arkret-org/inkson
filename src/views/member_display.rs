@@ -109,14 +109,14 @@ pub(crate) fn test_handle_claim(
     let issued_at = now - chrono::Duration::minutes(5);
     let proof = |purpose: PayloadProofPurpose, domain: &str, created_at| {
         PayloadProof {
-        kind: "detached_jws".to_owned(),
         verification_method: DidUrl::new("did:webvh:z6mkfixture:issuer.example#key-1").unwrap(),
-        payload_digest: Hash::new(format!("sha256:{}", "0".repeat(64))).unwrap(),
+        payload_digest: Some(Hash::new(format!("sha256:{}", "0".repeat(64))).unwrap()),
         created_at,
         domain: Some(domain.to_owned()),
         audience: None,
         proof_purpose: Some(purpose),
-        jws: "eyJhbGciOiJFZDI1NTE5In0..AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_owned(),
+        signature: None,
+        jws: Some("eyJhbGciOiJFZDI1NTE5In0..AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_owned()),
     }
     };
     let mut core = HandleClaimCore {
@@ -146,7 +146,7 @@ pub(crate) fn test_handle_claim(
     };
     let digest = core.claim_digest().unwrap();
     for entry in &mut core.proofs {
-        entry.payload_digest = digest.clone();
+        entry.payload_digest = Some(digest.clone());
     }
     let mut claim = HandleClaim {
         schema: HandleClaim::SCHEMA.to_owned(),
@@ -164,7 +164,7 @@ pub(crate) fn test_handle_claim(
             now,
         ),
     };
-    claim.status_proof.payload_digest = claim.status_digest().unwrap();
+    claim.status_proof.payload_digest = Some(claim.status_digest().unwrap());
     claim
 }
 

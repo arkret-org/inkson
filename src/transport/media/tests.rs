@@ -32,7 +32,6 @@ fn revision(position: u8) -> CurrentRevision {
 fn entry(selector: CurrentSelector, position: u8, value: Value) -> CurrentState {
     CurrentState::Value {
         selector,
-        source_stream_ref: arkret_sdk::StreamRef::Realm { realm_id: realm() },
         revision: revision(position),
         value,
     }
@@ -261,16 +260,6 @@ fn start_requires_active_focus_and_real_current_media_source() {
         call_capture_source(&realm(), &call(), &rows, RecordingCaptureKind::Recording).is_err()
     );
     let mut rows = current();
-    let CurrentState::Value {
-        source_stream_ref, ..
-    } = &mut rows[2];
-    *source_stream_ref = arkret_sdk::StreamRef::Realm {
-        realm_id: RealmId::from_event_id(&event_id(99)),
-    };
-    assert!(
-        call_capture_source(&realm(), &call(), &rows, RecordingCaptureKind::Recording).is_err()
-    );
-    let mut rows = current();
     rows.push(rows[1].clone());
     assert!(
         call_capture_source(&realm(), &call(), &rows, RecordingCaptureKind::Recording).is_err()
@@ -354,28 +343,19 @@ fn capture_requires_one_current_mls_source_in_the_exact_call_scope() {
         )
         .is_err()
     );
-    for axis in 0..5 {
+    for axis in 0..4 {
         let mut wrong = current();
-        let CurrentState::Value {
-            source_stream_ref,
-            value,
-            ..
-        } = &mut wrong[3];
+        let CurrentState::Value { value, .. } = &mut wrong[3];
         match axis {
             0 => {
-                *source_stream_ref = arkret_sdk::StreamRef::Realm {
-                    realm_id: RealmId::from_event_id(&event_id(90)),
-                }
-            }
-            1 => {
                 value["effective_scope"]["parent_scope"]["realm_id"] =
                     json!(RealmId::from_event_id(&event_id(90)))
             }
-            2 => value["covered_key_access_revision"] = json!("1"),
-            3 => {
+            1 => value["covered_key_access_revision"] = json!("1"),
+            2 => {
                 value["cipher_suite"] = json!("MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519")
             }
-            4 => value["epoch"] = json!("0"),
+            3 => value["epoch"] = json!("0"),
             _ => unreachable!(),
         }
         for kind in [
@@ -445,35 +425,6 @@ fn recording_current_winner_and_revision_are_fenced_between_real_snapshot_reads(
         before_transcript
             .require_unchanged(&next_transcript)
             .is_err()
-    );
-}
-
-#[test]
-fn recording_rejects_mls_current_from_another_realm() {
-    let stream = arkret_sdk::StreamRef::Realm {
-        realm_id: RealmId::from_event_id(&event_id(91)),
-    };
-    let mut rows = current();
-    let realm_mls = rows[3].clone();
-    for index in [0, 1, 3] {
-        let CurrentState::Value {
-            source_stream_ref, ..
-        } = &mut rows[index];
-        *source_stream_ref = stream.clone();
-    }
-    let CurrentState::Value { selector, .. } = &mut rows[3];
-    *selector = CurrentSelector::MlsGroup {
-        scope_ref: stream.scope_ref(),
-    };
-    // An exact selector with a foreign value is not a qualified source.
-    assert!(
-        call_capture_source(&realm(), &call(), &rows, RecordingCaptureKind::Recording).is_err()
-    );
-    let CurrentState::Value { value, .. } = &mut rows[3];
-    value["effective_scope"] = serde_json::to_value(stream.scope_ref()).unwrap();
-    rows.push(realm_mls);
-    assert!(
-        call_capture_source(&realm(), &call(), &rows, RecordingCaptureKind::Recording).is_err()
     );
 }
 
@@ -686,13 +637,9 @@ fn private_capture_uses_the_installed_call_key_and_signing_device() {
         )
     });
     for CurrentState::Value {
-        source_stream_ref,
-        selector,
-        value,
-        ..
+        selector, value, ..
     } in &mut rows
     {
-        *source_stream_ref = arkret_sdk::StreamRef::from_scope(&scope, None).unwrap();
         if let CurrentSelector::MlsGroup { scope_ref } = selector {
             *scope_ref = group.clone();
             value["effective_scope"] = json!(group);

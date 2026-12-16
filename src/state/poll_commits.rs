@@ -1019,11 +1019,7 @@ mod tests {
                 committed_at: at,
                 producer_signer_fact_digest: None,
                 signature: arkret_sdk::DetachedObjectSignature {
-                    context: arkret_sdk::DetachedSignatureContext::StreamCommit,
-                    signature_algorithm: arkret_sdk::DetachedSignatureAlgorithm::Ed25519,
                     verification_method: arkret_sdk::DidUrl::new("did:web:station.example#key")
-                        .unwrap(),
-                    signed_digest: arkret_sdk::Hash::new(format!("sha256:{}", "a".repeat(64)))
                         .unwrap(),
                     created_at: at,
                     signature: arkret_sdk::Base64UrlString::new("AA").unwrap(),

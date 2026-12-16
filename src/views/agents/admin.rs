@@ -1039,10 +1039,7 @@ fn runtime_key_section(scope: &Scope, state: &AgentPage, key_state: KeyState, id
             context.translated(scope, "agents.key.none"),
         ));
     } else {
-        let full_digest = key_state
-            .authorized_public_key_digest
-            .as_ref()
-            .map(|h| h.as_str().to_owned());
+        let full_digest: Option<String> = None;
         for entry in &key_state.active_authorizations {
             let key_id_str = entry.key_id.as_str().to_owned();
             let method_str = entry.verification_method.as_str().to_owned();

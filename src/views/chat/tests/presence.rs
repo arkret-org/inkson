@@ -214,9 +214,6 @@ fn presence_members_follow_complete_current_and_drop_stale_roster_members() {
         selector: arkret_wire::CurrentSelector::MemberState {
             actor_id: peer.clone(),
         },
-        source_stream_ref: arkret_wire::StreamRef::Realm {
-            realm_id: realm.parse().unwrap(),
-        },
         revision: arkret_wire::CurrentRevision {
             commit_id: arkret_wire::StreamCommitId::from_digest([3; 32]),
             stream_position: 2,

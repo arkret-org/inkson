@@ -2610,9 +2610,6 @@ fn rsvp_original_survives_a_cold_empty_tail_and_rejects_header_rebinding() {
             selector: arkret_wire::CurrentSelector::Strand {
                 strand_id: strand.clone(),
             },
-            source_stream_ref: arkret_wire::StreamRef::Realm {
-                realm_id: realm.parse().unwrap(),
-            },
             revision: arkret_wire::CurrentRevision {
                 commit_id: arkret_sdk::StreamCommitId::from_digest([94; 32]),
                 stream_position: 94,
@@ -2868,7 +2865,6 @@ fn calendar_current_projection_cannot_replace_missing_original_encryption_header
             selector: arkret_wire::CurrentSelector::Strand {
                 strand_id: strand_id.clone(),
             },
-            source_stream_ref: stream.clone(),
             revision: revision.clone(),
             value: serde_json::to_value(strand).unwrap(),
         },
@@ -2876,7 +2872,6 @@ fn calendar_current_projection_cannot_replace_missing_original_encryption_header
             selector: arkret_wire::CurrentSelector::CalendarScheduleSource {
                 strand_id: strand_id.clone(),
             },
-            source_stream_ref: stream.clone(),
             revision: revision.clone(),
             value: serde_json::to_value(source).unwrap(),
         },
@@ -2884,7 +2879,6 @@ fn calendar_current_projection_cannot_replace_missing_original_encryption_header
             selector: arkret_wire::CurrentSelector::MlsGroup {
                 scope_ref: scope.clone(),
             },
-            source_stream_ref: stream,
             revision,
             value: serde_json::to_value(accepted_mls_base_current(
                 &scope,

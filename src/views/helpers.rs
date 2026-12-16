@@ -190,14 +190,14 @@ pub(crate) fn verified_handle_claim(
     let method = arkret_sdk::DidUrl::new("did:web:issuer.acme.example#handle-claim").unwrap();
     let placeholder = Hash::new(format!("sha256:{}", "0".repeat(64))).unwrap();
     let proof = |purpose, payload_digest| PayloadProof {
-        kind: "detached_jws".to_owned(),
         verification_method: method.clone(),
-        payload_digest,
+        payload_digest: Some(payload_digest),
         created_at: issued_at,
         domain: Some(arkret_models_identity::HANDLE_CLAIM_PROOF_DOMAIN.to_owned()),
         audience: None,
         proof_purpose: Some(purpose),
-        jws: "eyJhbGciOiJFZERTQSJ9..c2ln".to_owned(),
+        signature: None,
+        jws: Some("eyJhbGciOiJFZERTQSJ9..c2ln".to_owned()),
     };
     let mut core = HandleClaimCore {
         schema: HandleClaimCore::SCHEMA.to_owned(),
@@ -217,8 +217,8 @@ pub(crate) fn verified_handle_claim(
         ],
     };
     let digest = core.claim_digest().unwrap();
-    core.proofs[0].payload_digest = digest.clone();
-    core.proofs[1].payload_digest = digest.clone();
+    core.proofs[0].payload_digest = Some(digest.clone());
+    core.proofs[1].payload_digest = Some(digest.clone());
     let mut claim = HandleClaim {
         schema: HandleClaim::SCHEMA.to_owned(),
         claim: core,
@@ -231,7 +231,7 @@ pub(crate) fn verified_handle_claim(
         status_proof: proof(PayloadProofPurpose::StatusAttestation, placeholder),
     };
     claim.status_proof.domain = Some(arkret_models_identity::HANDLE_CLAIM_STATUS_DOMAIN.to_owned());
-    claim.status_proof.payload_digest = claim.status_digest().unwrap();
+    claim.status_proof.payload_digest = Some(claim.status_digest().unwrap());
     claim.validate().unwrap();
     claim
 }

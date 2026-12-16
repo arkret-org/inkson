@@ -19,7 +19,6 @@ use crate::views::settings::widgets::*;
 
 mod agent_policy;
 mod controller;
-mod management_review;
 mod model;
 
 use controller::*;
@@ -1463,7 +1462,6 @@ fn access_view(scope: &Scope, state: &AdminPage) -> View {
         "settings-content-stack",
         vec![
             agent_policy::page(scope, context.clone(), state.realm.clone()),
-            management_review::page(scope, context.clone(), state.realm.clone()),
             card(
                 scope,
                 context.clone(),

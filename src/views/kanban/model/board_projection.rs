@@ -915,7 +915,7 @@ fn display_commit_ahead_of_current(
     let Some(marker) = record.payload.get("card_display_commit") else {
         return false;
     };
-    let (Some(stream), Some(position)) = (
+    let (Some(_stream), Some(position)) = (
         marker
             .get("stream_ref")
             .and_then(|v| serde_json::from_value::<arkret_wire::StreamRef>(v.clone()).ok()),
@@ -927,13 +927,9 @@ fn display_commit_ahead_of_current(
     };
     !entries.iter().any(|entry| {
         let arkret_wire::CurrentState::Value {
-            selector,
-            revision,
-            source_stream_ref,
-            ..
+            selector, revision, ..
         } = entry;
-        matches_cell(selector)
-            && (source_stream_ref != &stream || revision.stream_position >= position)
+        matches_cell(selector) && revision.stream_position >= position
     })
 }
 
@@ -1296,21 +1292,19 @@ pub(crate) fn install_current_card_sources(
             // folded accepted RSVP cells. The endpoint baseline omits them.
             view.rsvps = card.calendar_rsvp_cells.clone();
             view.schedule_revision_source = decrypt_ctx.and_then(|ctx| {
-                let source_stream = entries.iter().find_map(|entry| {
-                    let arkret_sdk::CurrentState::Value { selector, source_stream_ref, .. } = entry;
-                    matches!(selector, arkret_sdk::CurrentSelector::Strand { strand_id: id } if id == &strand_id)
-                        .then_some(source_stream_ref)
-                })?;
                 let _ = ctx;
+                let stream = arkret_wire::StreamRef::Realm {
+                    realm_id: strand.realm_id.clone(),
+                };
                 let mut sources = entries.iter().filter_map(|entry| {
-                    let arkret_sdk::CurrentState::Value { selector, source_stream_ref, revision: paired_revision, value } = entry;
+                    let arkret_sdk::CurrentState::Value { selector, revision: paired_revision, value } = entry;
                     matches!(selector, arkret_sdk::CurrentSelector::CalendarScheduleSource { strand_id: id } if id == &strand_id)
-                        .then_some((source_stream_ref, paired_revision, value))
+                        .then_some((paired_revision, value))
                 });
-                let (stream, paired_revision, value) = sources.next()?;
-                if sources.next().is_some() || stream != source_stream || paired_revision != &revision { return None; }
+                let (paired_revision, value) = sources.next()?;
+                if sources.next().is_some() || paired_revision != &revision { return None; }
                 let source: arkret_wire::CalendarScheduleSourceValue = serde_json::from_value(value.clone()).ok()?;
-                source.validate_for_current(stream.realm_id()?, stream, &revision).ok()?;
+                source.validate_for_current(&strand.realm_id, &stream, &revision).ok()?;
                 source.source.map(|source| source.event_id.event_digest().to_string())
             });
             let mut complete = card_from_strand_projection_for_actor(&view, decrypt_ctx, actor);
@@ -1854,9 +1848,6 @@ mod tests {
         strand.state = Some(arkret_sdk::ObjectState::Archived);
         let entries = vec![arkret_wire::CurrentState::Value {
             selector: arkret_wire::CurrentSelector::Strand { strand_id: id },
-            source_stream_ref: arkret_wire::StreamRef::Realm {
-                realm_id: arkret_sdk::RealmId::new(REALM).unwrap(),
-            },
             revision: arkret_wire::CurrentRevision {
                 commit_id: arkret_wire::StreamCommitId::from_digest([9; 32]),
                 stream_position: 9,
@@ -2249,7 +2240,6 @@ mod tests {
                 board_space_id: board.parse().unwrap(),
                 strand_id: strand.clone(),
             },
-            source_stream_ref: stream.clone(),
             revision: arkret_wire::CurrentRevision {
                 commit_id: arkret_sdk::StreamCommitId::from_digest([position as u8; 32]),
                 stream_position: position,

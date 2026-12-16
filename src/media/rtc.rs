@@ -702,44 +702,7 @@ pub async fn home_ice_config(
     {
         return Err(RtcClientError::ParticipantBindingInvalid);
     }
-    let kid = arkret_sdk::DidUrl::new(response.signature.kid.clone()).map_err(ice_issuer_error)?;
-    let did = arkret_identity::verification_method_did(kid.as_str()).map_err(ice_issuer_error)?;
-    if arkret_sdk::project_did_to_core_id(&did).map_err(ice_issuer_error)? != *station {
-        return Err(RtcClientError::TokenIssuerUnauthorised);
-    }
-    let current = http
-        .resolve_service_from_did(&did, arkret_sdk::ServiceKind::Station)
-        .await
-        .map_err(ice_issuer_error)?;
-    current
-        .validate_shape(station, chrono::Utc::now())
-        .map_err(ice_issuer_error)?;
-    let doc = current.normalized_did_document;
-    arkret_identity::validate_verification_method_relationship(
-        &doc,
-        &kid,
-        &did,
-        arkret_identity::DidVerificationRelationship::AssertionMethod,
-    )
-    .map_err(ice_issuer_error)?;
-    let key = arkret_identity::public_key_material_from_document(&doc, &kid)
-        .map_err(ice_issuer_error)?
-        .ed25519_bytes()
-        .map_err(ice_issuer_error)?;
-    let mut anchors =
-        MediaServiceAnchors::new([(station.clone(), did)]).map_err(ice_issuer_error)?;
-    anchors
-        .insert_key(
-            kid.as_str(),
-            VerifyingKey::from_bytes(&key).map_err(ice_issuer_error)?,
-        )
-        .map_err(ice_issuer_error)?;
-    verify_ice_config_outcome(&response, &anchors).map_err(|e| classify_protocol_error(&e))
-}
-
-fn ice_issuer_error(error: impl std::fmt::Display) -> RtcClientError {
-    tracing::warn!(%error, "could not authenticate the home Station ICE signing key");
-    RtcClientError::TokenIssuerUnauthorised
+    verify_ice_config_outcome(&response).map_err(|e| classify_protocol_error(&e))
 }
 
 pub(crate) struct VerifiedFocusCredentials {

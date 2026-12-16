@@ -1362,21 +1362,25 @@ mod tests {
                 .to_vec(),
         };
         let mut proof = arkret_sdk::PayloadProof {
-            kind: "detached_jws".to_owned(),
             verification_method: DidUrl::new("did:web:history.example#key-1".to_owned()).unwrap(),
-            payload_digest: arkret_sdk::Hash::new(format!("sha256:{}", "a".repeat(64))).unwrap(),
+            payload_digest: Some(
+                arkret_sdk::Hash::new(format!("sha256:{}", "a".repeat(64))).unwrap(),
+            ),
             created_at: "2026-09-08T00:00:00.000Z".parse().unwrap(),
             domain: None,
             audience: None,
             proof_purpose: None,
-            jws: signer.detached_jws_over_payload(binding).unwrap(),
+            signature: None,
+            jws: Some(signer.detached_jws_over_payload(binding).unwrap()),
         };
         let verify = arkret_sdk::signatures::verify_ed25519_detached_jws_payload_proof;
         verify(&proof, binding, &key).unwrap();
         assert!(verify(&proof, b"changed binding", &key).is_err());
-        proof.jws = signer
-            .detached_jws_over_payload_with_kid(proof.verification_method.as_str(), binding)
-            .unwrap();
+        proof.jws = Some(
+            signer
+                .detached_jws_over_payload_with_kid(proof.verification_method.as_str(), binding)
+                .unwrap(),
+        );
         assert!(verify(&proof, binding, &key).is_err());
     }
 
@@ -1495,22 +1499,24 @@ mod tests {
         signer.sign_envelope(&mut event).expect("sign");
 
         let proof = producer_proof(&event);
-        assert_eq!(proof.kind, "detached_jws");
         assert_eq!(
             proof.verification_method,
             format!("did:web:bob.example#{TEST_DEVICE_ID}")
         );
-        assert!(proof.event_digest.as_str().starts_with("sha256:"));
-        // Real detached JWS: header..signature, signature non-empty.
-        let parts: Vec<&str> = proof.jws.split('.').collect();
-        assert_eq!(parts.len(), 3);
-        assert!(parts[1].is_empty()); // detached
-        assert!(!parts[2].is_empty());
         use base64::Engine;
         use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-        let header = URL_SAFE_NO_PAD.decode(parts[0]).expect("header b64");
-        let header: serde_json::Value = serde_json::from_slice(&header).expect("header json");
-        assert_eq!(header, json!({"alg": "Ed25519"}));
+        if let Some(jws) = proof.jws.as_deref() {
+            let parts: Vec<&str> = jws.split('.').collect();
+            assert_eq!(parts.len(), 3);
+            assert!(parts[1].is_empty()); // detached
+            assert!(!parts[2].is_empty());
+            let header = URL_SAFE_NO_PAD.decode(parts[0]).expect("header b64");
+            let header: serde_json::Value = serde_json::from_slice(&header).expect("header json");
+            assert_eq!(header, json!({"alg": "Ed25519"}));
+        } else {
+            let sig = proof.signature.as_deref().expect("bare signature");
+            assert_eq!(URL_SAFE_NO_PAD.decode(sig).expect("sig b64").len(), 64);
+        }
 
         assert!(signer.last_signed_at_snapshot().is_some());
     }
@@ -1608,23 +1614,27 @@ mod tests {
         // `{event_digest, actor_id, verification_method, created_at}`,
         // not the full event bytes directly.
         let proof = producer_proof(&event);
-        assert_eq!(
-            proof.event_digest.as_str(),
+        let event_digest = arkret_sdk::Hash::new(
             event
                 .event_digest_with_digest_suite(arkret_sdk::DigestSuite::Sha256)
-                .unwrap()
-                .as_str()
-        );
+                .unwrap(),
+        )
+        .unwrap();
         // The binding transcript is the SDK's authoritative `canonical_binding_bytes`
         // (folds in the `context = "ak.event_proof.v1"` domain tag), matching the
         // production signer.
-        let proof_binding_bytes = proof.canonical_binding_bytes(&event.actor_id).unwrap();
+        let proof_binding_bytes = proof
+            .canonical_binding_bytes(&event_digest, &event.actor_id)
+            .unwrap();
 
         use base64::Engine;
         use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-        let parts: Vec<&str> = proof.jws.split('.').collect();
-        assert_eq!(parts.len(), 3);
-        let signature = URL_SAFE_NO_PAD.decode(parts[2]).expect("signature b64");
+        let sig_b64 = proof
+            .signature
+            .as_deref()
+            .or_else(|| proof.jws.as_deref().and_then(|jws| jws.split('.').nth(2)))
+            .expect("signature");
+        let signature = URL_SAFE_NO_PAD.decode(sig_b64).expect("signature b64");
 
         let verifier = Ed25519DetachedJwsVerifier::new();
         verifier
@@ -1667,21 +1677,26 @@ mod tests {
             Some(Audience::Single("did:web:server.example".to_owned()))
         );
 
-        assert_eq!(
-            proof.event_digest.as_str(),
+        let event_digest = arkret_sdk::Hash::new(
             event
                 .event_digest_with_digest_suite(arkret_sdk::DigestSuite::Sha256)
-                .unwrap()
-                .as_str()
-        );
+                .unwrap(),
+        )
+        .unwrap();
         // Binding transcript via the SDK's authoritative `canonical_binding_bytes`
         // (context tag + domain + audience folded in), matching the production signer.
-        let proof_binding_bytes = proof.canonical_binding_bytes(&event.actor_id).unwrap();
+        let proof_binding_bytes = proof
+            .canonical_binding_bytes(&event_digest, &event.actor_id)
+            .unwrap();
 
         use base64::Engine;
         use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-        let parts: Vec<&str> = proof.jws.split('.').collect();
-        let signature = URL_SAFE_NO_PAD.decode(parts[2]).expect("signature b64");
+        let sig_b64 = proof
+            .signature
+            .as_deref()
+            .or_else(|| proof.jws.as_deref().and_then(|jws| jws.split('.').nth(2)))
+            .expect("signature");
+        let signature = URL_SAFE_NO_PAD.decode(sig_b64).expect("signature b64");
         Ed25519DetachedJwsVerifier::new()
             .verify(&proof_binding_bytes, &signature, &public_key)
             .expect("SDK verifier accepts domain/audience-bound proof");
@@ -1706,8 +1721,6 @@ mod tests {
             .expect("sign SDK event");
 
         let proof = producer_proof(&event);
-        assert_eq!(proof.kind, "detached_jws");
-        assert!(proof.event_digest.as_str().starts_with("sha256:"));
         assert_eq!(
             proof.verification_method,
             format!("did:web:sdk.example#{TEST_DEVICE_ID}")

@@ -501,11 +501,10 @@ async fn creator_own_station_cut(
         .iter()
         .find_map(|row| match row {
             arkret_wire::CurrentState::Value {
-                source_stream_ref: stream_ref,
                 selector: arkret_wire::CurrentSelector::RealmGenesis,
                 value,
                 ..
-            } if stream_ref == &realm_stream => Some(value),
+            } => Some(value),
             _ => None,
         })
         .ok_or_else(|| protocol("creator current original omits Realm Genesis"))?;
@@ -1384,7 +1383,6 @@ mod tests {
         );
         let row = |selector, value| CurrentState::Value {
             selector,
-            source_stream_ref: head.stream_ref.clone(),
             revision: arkret_wire::CurrentRevision {
                 commit_id: head.commit_id.clone(),
                 stream_position: head.stream_position,
@@ -1485,18 +1483,6 @@ mod tests {
                 "accepted invalid {field}"
             );
         }
-        let mut wrong_source = snapshot.clone();
-        let CurrentState::Value {
-            source_stream_ref, ..
-        } = wrong_source.current_state_entries.first_mut().unwrap();
-        *source_stream_ref = StreamRef::Realm {
-            realm_id: arkret_sdk::RealmId::from_event_id(&rows[1].commit().event_ref),
-        };
-        assert!(
-            wrong_source
-                .validate_sidecar_history_create(original)
-                .is_err()
-        );
     }
 
     #[test]
@@ -1530,13 +1516,11 @@ mod tests {
         };
         let row = CurrentState::Value {
             selector: arkret_wire::CurrentSelector::RealmGenesis,
-            source_stream_ref: stream_ref.clone(),
             revision: genesis_revision.clone(),
             value: serde_json::to_value(&genesis).unwrap(),
         };
         let root = CurrentState::Value {
             selector: arkret_wire::CurrentSelector::RealmAuthorityRoot,
-            source_stream_ref: stream_ref.clone(),
             revision: genesis_revision,
             value: json!({
                 "controller_actor_id": bundle.genesis_event.actor_id,
@@ -1571,17 +1555,6 @@ mod tests {
         let CurrentState::Value { selector, .. } = &mut unsupported;
         *selector = arkret_wire::CurrentSelector::DeviceGeneration;
         forged_rows.push(vec![unsupported, root.clone()]);
-        let mut wrong_source = row.clone();
-        let CurrentState::Value {
-            source_stream_ref, ..
-        } = &mut wrong_source;
-        *source_stream_ref = StreamRef::Realm {
-            realm_id: arkret_sdk::RealmId::new(
-                "ak:realm:AfTcej7ZFNg8uTbkOiUJT0KN1F_c9l1fmtil65CUwncm",
-            )
-            .unwrap(),
-        };
-        forged_rows.push(vec![wrong_source, root.clone()]);
         let mut readable_revision = row.clone();
         let CurrentState::Value { revision, .. } = &mut readable_revision;
         revision.stream_position = 1;
@@ -1899,13 +1872,11 @@ mod tests {
             let rows = vec![
                 CurrentState::Value {
                     selector: arkret_wire::CurrentSelector::RealmGenesis,
-                    source_stream_ref: stream_ref.clone(),
                     revision: revision.clone(),
                     value: serde_json::to_value(&genesis).unwrap(),
                 },
                 CurrentState::Value {
                     selector: arkret_wire::CurrentSelector::RealmAuthorityRoot,
-                    source_stream_ref: stream_ref,
                     revision,
                     value: json!({
                             "controller_actor_id": bundle.genesis_event.actor_id,
@@ -1930,14 +1901,9 @@ mod tests {
             // Only a Direct Conversation genesis writes history access in
             // its own covering Commit.
             let mut with_history = rows.clone();
-            let CurrentState::Value {
-                source_stream_ref,
-                revision,
-                ..
-            } = rows[0].clone();
+            let CurrentState::Value { revision, .. } = rows[0].clone();
             with_history.push(CurrentState::Value {
                 selector: arkret_wire::CurrentSelector::RealmHistoryAccess,
-                source_stream_ref,
                 revision,
                 value: json!("since_join"),
             });
@@ -2007,7 +1973,6 @@ mod tests {
         };
         let facet = |selector, value| CurrentState::Value {
             selector,
-            source_stream_ref: items[0].commit.stream_ref.clone(),
             revision: arkret_wire::CurrentRevision {
                 commit_id: items[0].commit.commit_id.clone(),
                 stream_position: items[0].commit.stream_position,
@@ -2142,7 +2107,6 @@ mod tests {
                 selector: arkret_wire::CurrentSelector::CallState {
                     call_id: arkret_sdk::CallId::from_event_id(&items[1].event.event_id),
                 },
-                source_stream_ref: head.stream_ref.clone(),
                 revision: arkret_wire::CurrentRevision {
                     commit_id: head.commit_id.clone(),
                     stream_position: head.stream_position,
@@ -2172,14 +2136,6 @@ mod tests {
                     .is_err()
             );
         }
-        let mut foreign = rows_with(json!({"from":null,"to":"ringing"}));
-        let CurrentState::Value {
-            source_stream_ref, ..
-        } = foreign.last_mut().unwrap();
-        *source_stream_ref = StreamRef::Realm {
-            realm_id: arkret_sdk::RealmId::from_event_id(&items[2].event.event_id),
-        };
-        assert!(validate_signed_floor_rows(&realm_id, &bundle, &head, access, &foreign).is_err());
     }
 
     #[test]
@@ -2209,7 +2165,6 @@ mod tests {
                 occurrence: None,
                 responder_actor_id: creator,
             },
-            source_stream_ref: head.stream_ref.clone(),
             revision: arkret_wire::CurrentRevision {
                 commit_id: head.commit_id.clone(),
                 stream_position: head.stream_position,
@@ -2234,14 +2189,6 @@ mod tests {
                 validate_signed_floor_rows(&realm_id, &bundle, &head, access, &forged).is_err()
             );
         }
-        let mut foreign = rows.clone();
-        let CurrentState::Value {
-            source_stream_ref, ..
-        } = foreign.last_mut().unwrap();
-        *source_stream_ref = StreamRef::Realm {
-            realm_id: arkret_sdk::RealmId::from_event_id(&items[2].event.event_id),
-        };
-        assert!(validate_signed_floor_rows(&realm_id, &bundle, &head, access, &foreign).is_err());
         let CurrentState::Value { selector, .. } = rows.last_mut().unwrap();
         let arkret_wire::CurrentSelector::Rsvp { occurrence, .. } = selector else {
             unreachable!()
@@ -2283,7 +2230,6 @@ mod tests {
             selector: arkret_wire::CurrentSelector::AgentInteraction {
                 agent_account_id: agent,
             },
-            source_stream_ref: head.stream_ref.clone(),
             revision: arkret_wire::CurrentRevision {
                 commit_id: head.commit_id.clone(),
                 stream_position: head.stream_position,
@@ -2312,14 +2258,6 @@ mod tests {
                 validate_signed_floor_rows(&realm_id, &bundle, &head, access, &forged).is_err()
             );
         }
-        let mut foreign = rows.clone();
-        let CurrentState::Value {
-            source_stream_ref, ..
-        } = foreign.last_mut().unwrap();
-        *source_stream_ref = StreamRef::Realm {
-            realm_id: arkret_sdk::RealmId::from_event_id(&items[2].event.event_id),
-        };
-        assert!(validate_signed_floor_rows(&realm_id, &bundle, &head, access, &foreign).is_err());
     }
 
     #[test]
@@ -2373,7 +2311,6 @@ mod tests {
             selector: arkret_wire::CurrentSelector::MessageReactions {
                 target_ref: message.to_string(),
             },
-            source_stream_ref: head.stream_ref.clone(),
             revision: arkret_wire::CurrentRevision {
                 commit_id: head.commit_id.clone(),
                 stream_position: head.stream_position,
@@ -2473,7 +2410,6 @@ mod tests {
                     id: realm_id.clone(),
                 },
             },
-            source_stream_ref: head.stream_ref.clone(),
             revision: arkret_wire::CurrentRevision {
                 commit_id: head.commit_id.clone(),
                 stream_position: head.stream_position,
@@ -2587,7 +2523,6 @@ mod tests {
             selector: arkret_wire::CurrentSelector::ObjectRedaction {
                 target_ref: target.to_owned(),
             },
-            source_stream_ref: head.stream_ref.clone(),
             revision: arkret_wire::CurrentRevision {
                 commit_id: head.commit_id.clone(),
                 stream_position: head.stream_position,
@@ -2711,7 +2646,6 @@ mod tests {
             selector: arkret_wire::CurrentSelector::MessageReactions {
                 target_ref: target.to_string(),
             },
-            source_stream_ref: head.stream_ref.clone(),
             revision: arkret_wire::CurrentRevision {
                 commit_id: head.commit_id.clone(),
                 stream_position: head.stream_position,
@@ -2779,7 +2713,6 @@ mod tests {
         let mut rows = coland_bootstrap_rows(&bundle, &items);
         rows.push(CurrentState::Value {
             selector: arkret_wire::CurrentSelector::Pin { pin_scope: scope },
-            source_stream_ref: head.stream_ref.clone(),
             revision: arkret_wire::CurrentRevision {
                 commit_id: head.commit_id.clone(),
                 stream_position: head.stream_position,
@@ -2922,7 +2855,6 @@ mod tests {
         use arkret_wire::CurrentSelector;
         let row = |selector, commit: &arkret_sdk::StreamCommit, value| CurrentState::Value {
             selector,
-            source_stream_ref: commit.stream_ref.clone(),
             revision: arkret_wire::CurrentRevision {
                 commit_id: commit.commit_id.clone(),
                 stream_position: commit.stream_position,
@@ -4067,7 +3999,6 @@ mod tests {
             selector: serde_json::from_value(json!({"kind":"relation",
                 "primary_conflict_domain":domain}))
             .unwrap(),
-            source_stream_ref: accepted.commit.stream_ref.clone(),
             revision: arkret_wire::CurrentRevision {
                 commit_id: accepted.commit.commit_id.clone(),
                 stream_position: accepted.commit.stream_position,
@@ -4228,22 +4159,15 @@ mod tests {
             }),
         )
         .unwrap();
-        let event_digest = arkret_sdk::Hash::new(
-            event
-                .event_digest_with_digest_suite(arkret_sdk::DigestSuite::Sha256)
-                .unwrap(),
-        )
-        .unwrap();
         event.producer_proof = Some(arkret_sdk::ProducerEventProof {
-            kind: "detached_jws".to_owned(),
             verification_method: arkret_sdk::DidUrl::new(format!("{ACTOR_CONTROLLER}#{DEVICE_ID}"))
                 .unwrap(),
-            event_digest,
             created_at: event.created_at,
             domain: None,
             audience: None,
             proof_purpose: None,
-            jws: "a..b".to_owned(),
+            signature: None,
+            jws: Some("a..b".to_owned()),
         });
         match garth::InboundDecoder::new()
             .try_decode_event(event)

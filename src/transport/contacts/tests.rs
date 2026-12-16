@@ -573,12 +573,25 @@ fn nested_peer_request_keeps_its_own_producer_and_original_event_signature_is_re
     let event = event(arkret_wire::event_kind_str::CONTACT_ACCEPTED);
     let descriptor = direct_producer(&event, &local_signer());
     let proof = event.producer_proof.as_ref().expect("producer proof");
+    let event_digest = arkret_sdk::Hash::new(
+        event
+            .event_digest_with_digest_suite(arkret_sdk::DigestSuite::Sha256)
+            .unwrap(),
+    )
+    .unwrap();
+    let sig_b64 = proof
+        .signature
+        .as_deref()
+        .or_else(|| proof.jws.as_deref().and_then(|jws| jws.split('.').nth(2)))
+        .expect("producer proof signature");
     let signature = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(proof.jws.split('.').nth(2).unwrap())
+        .decode(sig_b64)
         .unwrap();
     Ed25519DetachedJwsVerifier::new()
         .verify(
-            &proof.canonical_binding_bytes(&event.actor_id).unwrap(),
+            &proof
+                .canonical_binding_bytes(&event_digest, &event.actor_id)
+                .unwrap(),
             &signature,
             &PublicKeyMaterial::Ed25519Raw {
                 bytes: descriptor.public_key_bytes().unwrap().to_vec(),

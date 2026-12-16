@@ -115,10 +115,7 @@ mod tests {
 
     fn producer_proof() -> DetachedObjectSignature {
         DetachedObjectSignature {
-            context: DetachedSignatureContext::MlsWelcomeDelivery,
-            signature_algorithm: DetachedSignatureAlgorithm::Ed25519,
             verification_method: arkret_sdk::DidUrl::new("did:web:alice.example#device").unwrap(),
-            signed_digest: Hash::new(format!("sha256:{}", "11".repeat(32))).unwrap(),
             created_at: "2026-09-16T00:00:00.000Z".parse().unwrap(),
             signature: arkret_wire::Base64UrlString::new(arkret_sdk::base64url_encode([7_u8; 64]))
                 .unwrap(),

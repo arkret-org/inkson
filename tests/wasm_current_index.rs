@@ -233,7 +233,6 @@ async fn search_revision_current_requires_exact_carrier_evidence() {
     for revised in [false, true] {
         for scenario in [
             "missing",
-            "wrong_source",
             "wrong_commit",
             "wrong_position",
             "wrong_payload",
@@ -376,7 +375,7 @@ async fn search_current_message_redaction_is_terminal_without_history_and_scrubs
 
 #[wasm_bindgen_test(async)]
 async fn search_current_message_redaction_rejects_bad_evidence_without_publication() {
-    for scenario in ["empty", "wrong_subject", "wrong_stream"] {
+    for scenario in ["empty", "wrong_subject"] {
         let id = authority(&format!("invalid-redaction-{scenario}"));
         let index = CurrentIndexHarness::open(&id, 0).await.unwrap();
         let mut fixture = search_realm::Fixture::new();
@@ -392,12 +391,8 @@ async fn search_current_message_redaction_rejects_bad_evidence_without_publicati
             .unwrap();
         let target = arkret_sdk::MessageId::from_event_id(&fixture.message.event.event_id);
         fixture.redact_message_current(target.as_str());
-        let arkret_sdk::CurrentState::Value {
-            value,
-            source_stream_ref,
-            revision,
-            ..
-        } = fixture.snapshot.current_state_entries.last_mut().unwrap();
+        let arkret_sdk::CurrentState::Value { value, .. } =
+            fixture.snapshot.current_state_entries.last_mut().unwrap();
         match scenario {
             "empty" => value["assertions"] = json!([]),
             "wrong_subject" => {
@@ -408,16 +403,7 @@ async fn search_current_message_redaction_rejects_bad_evidence_without_publicati
                     ))
                 )
             }
-            _ => {
-                let head = &fixture.snapshot.visible_stream_heads[0];
-                *source_stream_ref = arkret_wire::StreamRef::Realm {
-                    realm_id: arkret_wire::RealmId::from_event_id(&fixture.message.event.event_id),
-                };
-                *revision = arkret_sdk::CurrentRevision {
-                    commit_id: head.commit_id.clone(),
-                    stream_position: head.stream_position,
-                };
-            }
+            _ => unreachable!(),
         }
         search_realm::seal(&mut fixture.snapshot);
         assert!(
@@ -445,9 +431,6 @@ async fn search_requires_active_strand_and_current_realm_evidence() {
         let id = authority(&format!("search-realm-{scenario}"));
         let index = CurrentIndexHarness::open(&id, 0).await.unwrap();
         let mut fixture = search_realm::Fixture::new();
-        if scenario == "wrong_source" {
-            fixture.change(scenario);
-        }
         let actor = serde_json::to_string(&fixture.actor).unwrap();
         let now = search_realm::at(20).to_rfc3339();
         index
@@ -459,15 +442,6 @@ async fn search_requires_active_strand_and_current_realm_evidence() {
             .await
             .unwrap();
         let initial = index.search(&actor, &now).await;
-        if scenario == "wrong_source" {
-            let denied =
-                Err("Strand current source stream differs from its security scope".to_owned());
-            assert_eq!(initial, denied);
-            drop(index);
-            let reopened = CurrentIndexHarness::open(&id, 1).await.unwrap();
-            assert_eq!(reopened.search(&actor, &now).await, denied);
-            continue;
-        }
         assert_eq!(
             initial.unwrap(),
             serde_json::to_string(&vec![fixture.message.clone()]).unwrap(),
@@ -617,7 +591,6 @@ fn realm_frame(
         "stream_heads": if baseline.is_some() { heads.clone() } else { json!([]) },
         "entries":[{
             "selector":selector,
-            "source_stream_ref":{"kind":"realm","realm_id":realm},
             "revision":{"commit_id":COMMIT,"stream_position":revision},
             "value":value,
         }]
@@ -640,7 +613,6 @@ fn realm_frame(
 fn frame(revision: u64, removed: bool) -> String {
     let entry = json!({
         "selector": serde_json::from_str::<serde_json::Value>(&selector()).unwrap(),
-        "source_stream_ref": {"kind":"realm","realm_id":REALM},
         "revision": {"commit_id":COMMIT,"stream_position":revision},
         "value": if removed { json!({"status":"removed"}) } else { json!({"status":"value","value":null}) },
     });
@@ -1006,7 +978,6 @@ fn member_frame(
                     "ak:did_core:webvh:z6mkactor{n:04}"
                 )))
                 .unwrap(),
-                "source_stream_ref":{"kind":"realm","realm_id":realm},
                 "revision":{"commit_id":COMMIT,"stream_position":revision},
                 "value":{"membership":membership},
             })

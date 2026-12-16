@@ -27,9 +27,6 @@ fn snapshot_payload() -> Value {
         }],
         current_state_entries: vec![arkret_sdk::CurrentState::Value {
             selector: arkret_sdk::CurrentSelector::RealmProfile,
-            source_stream_ref: arkret_sdk::StreamRef::Realm {
-                realm_id: realm_id.clone(),
-            },
             revision: arkret_sdk::CurrentRevision {
                 commit_id,
                 stream_position: 7,
@@ -45,13 +42,10 @@ fn snapshot_payload() -> Value {
         },
         created_at,
         signature: arkret_sdk::DetachedObjectSignature {
-            context: arkret_sdk::DetachedSignatureContext::RealmSnapshot,
-            signature_algorithm: arkret_sdk::DetachedSignatureAlgorithm::Ed25519,
             verification_method: arkret_sdk::DidUrl::new(
                 "did:web:server.local#snapshot".to_owned(),
             )
             .unwrap(),
-            signed_digest: hash(2),
             created_at,
             signature: arkret_sdk::Base64UrlString::new("AQ".to_owned()).unwrap(),
         },

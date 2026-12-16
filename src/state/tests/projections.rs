@@ -125,7 +125,6 @@ fn mls_encrypted_projection_reads_the_installed_realm_genesis_value() {
     assert!(!store.realm_projection_is_mls_encrypted(realm));
     let group = serde_json::from_value(json!({
         "selector": {"kind": "mls_group", "scope_ref": {"kind": "realm", "realm_id": realm}},
-        "source_stream_ref": {"kind": "realm", "realm_id": realm},
         "revision": {
             "commit_id": arkret_wire::StreamCommitId::from_digest([0x31; 32]),
             "stream_position": 1

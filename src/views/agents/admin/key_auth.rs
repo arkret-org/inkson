@@ -86,7 +86,10 @@ pub(super) fn verify_imported_agent_claim(
 }
 
 fn resolve_agent_did(key_state: &KeyState) -> anyhow::Result<String> {
-    if let Some(method) = key_state.authorized_verification_method.as_ref()
+    if let Some(method) = key_state
+        .active_authorizations
+        .first()
+        .map(|entry| &entry.verification_method)
         && let Some((did, _)) = method.as_str().split_once('#')
     {
         return Ok(did.to_owned());
@@ -223,9 +226,6 @@ mod tests {
                 resources: vec![],
                 constraints: vec![],
             },
-            authorized_event_ref: None,
-            authorized_verification_method: None,
-            authorized_public_key_digest: None,
             active_authorizations: vec![AgentKeyAuthorizationState {
                 key_id: NonEmptyString::new("agent-key-old").unwrap(),
                 verification_method: DidUrl::new(

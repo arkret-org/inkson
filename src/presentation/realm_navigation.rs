@@ -51,7 +51,6 @@ fn contents_from_current(
     for row in rows {
         let arkret_sdk::CurrentState::Value {
             selector: arkret_sdk::CurrentSelector::Strand { strand_id },
-            source_stream_ref,
             value,
             ..
         } = row
@@ -60,9 +59,7 @@ fn contents_from_current(
         };
         let strand: arkret_sdk::Strand = serde_json::from_value(value.clone())?;
         anyhow::ensure!(
-            matches!(source_stream_ref, arkret_sdk::StreamRef::Realm { realm_id } if realm_id.as_str() == realm)
-                && strand.realm_id.as_str() == realm
-                && strand.id.as_ref() == Some(strand_id),
+            strand.realm_id.as_str() == realm && strand.id.as_ref() == Some(strand_id),
             "navigation Strand differs from its current selector"
         );
         if strand.is_active_chat() {

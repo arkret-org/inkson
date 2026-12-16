@@ -163,12 +163,8 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                             && delivery.invitation.call_id.as_str() == id
                             && active_account.get().is_some_and(|account| {
                                 account.authority == delivery.invitation.holder_account_id
-                                    && delivery.request.subject_endpoint
-                                        == (arkret_wire::EndpointId::Device {
-                                            device_id: account.device_id.clone(),
-                                        })
                             })
-                            && delivery.decision.expires_at > crate::clock::now_utc()
+                            && delivery.invitation.expires_at > crate::clock::now_utc()
                     })
                 });
                 if !invited || stage.get() != CallStage::IncomingRinging {
@@ -1527,10 +1523,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                     && f.session_focus.is_none()
                             }) && roster.iter().any(|p| {
                                 p.actor_id == delivery.invitation.inviter_actor_id
-                                    && match (
-                                        &p.endpoint,
-                                        &delivery.request.envelope.sender_device_id,
-                                    ) {
+                                    && match (&p.endpoint, &delivery.envelope.sender_device_id) {
                                         (
                                             arkret_wire::EndpointId::Device { device_id },
                                             Some(sender),
@@ -1542,11 +1535,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                             None,
                                         ) => {
                                             *verification_method
-                                                == delivery
-                                                    .request
-                                                    .envelope
-                                                    .proof
-                                                    .verification_method
+                                                == delivery.envelope.proof.verification_method
                                         }
                                         _ => false,
                                     }
@@ -1598,7 +1587,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                             arkret_sdk::CallInvitationJoinContext {
                                 kind: arkret_sdk::CallInvitationJoinKind::Invitation,
                                 invitation: delivery.invitation.clone(),
-                                envelope: delivery.request.envelope,
+                                envelope: delivery.envelope,
                             },
                         )
                     });

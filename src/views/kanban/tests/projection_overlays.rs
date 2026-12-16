@@ -32,9 +32,6 @@ fn current_space_siblings(
     .into_iter()
     .map(|(selector, value)| CurrentState::Value {
         selector,
-        source_stream_ref: StreamRef::Realm {
-            realm_id: arkret_sdk::RealmId::new(PENDING_TEST_REALM).unwrap(),
-        },
         revision: CurrentRevision {
             commit_id: arkret_wire::StreamCommitId::from_digest([9; 32]),
             stream_position: 9,
@@ -158,15 +155,6 @@ fn current_space_requires_exact_realm_and_complete_resolved_siblings() {
         Some(PENDING_TEST_SPACE),
     ));
     assert!(space_container_views_from_current(&cycle, PENDING_TEST_REALM).is_empty());
-    let mut foreign = entries.clone();
-    let arkret_wire::CurrentState::Value {
-        source_stream_ref, ..
-    } = &mut foreign[1];
-    *source_stream_ref = arkret_wire::StreamRef::Realm {
-        realm_id: arkret_sdk::RealmId::new("ak:realm:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-")
-            .unwrap(),
-    };
-    assert!(space_container_views_from_current(&foreign, PENDING_TEST_REALM).is_empty());
 }
 
 #[test]
@@ -804,9 +792,6 @@ fn terminal_current_suppresses_history_when_projection_omits_the_board() {
         selector: arkret_wire::CurrentSelector::Space {
             space_id: space.id.clone().unwrap(),
         },
-        source_stream_ref: arkret_wire::StreamRef::Realm {
-            realm_id: space.realm_id.clone(),
-        },
         revision: arkret_wire::CurrentRevision {
             commit_id: arkret_wire::StreamCommitId::from_digest([9; 32]),
             stream_position: 9,
@@ -842,15 +827,6 @@ fn terminal_current_suppresses_history_when_projection_omits_the_board() {
     );
 
     let mut foreign = entries.clone();
-    let arkret_wire::CurrentState::Value {
-        source_stream_ref, ..
-    } = &mut foreign[0];
-    *source_stream_ref = arkret_wire::StreamRef::Realm {
-        realm_id: arkret_sdk::RealmId::new("ak:realm:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-")
-            .unwrap(),
-    };
-    assert!(terminal_space_ids_from_current(&foreign, PENDING_TEST_REALM).is_empty());
-    foreign = entries.clone();
     let arkret_wire::CurrentState::Value { selector, .. } = &mut foreign[0];
     *selector = arkret_wire::CurrentSelector::Space {
         space_id: arkret_sdk::SpaceId::new("ak:space:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-")

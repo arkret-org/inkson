@@ -178,7 +178,7 @@ fn creator_probe_current_purpose(
     realm_id: &str,
 ) -> Option<arkret_sdk::RealmPurpose> {
     store.current_product_cut_generation(realm_id)?;
-    let realm = arkret_sdk::RealmId::new(realm_id).ok()?;
+    let _ = arkret_sdk::RealmId::new(realm_id).ok()?;
     let entries = store.realm_current_state_entries(realm_id);
     let mut origins = entries.iter().filter(|entry| {
         matches!(
@@ -190,15 +190,9 @@ fn creator_probe_current_purpose(
         )
     });
     let arkret_wire::CurrentState::Value {
-        source_stream_ref,
-        revision,
-        value,
-        ..
+        revision, value, ..
     } = origins.next()?;
-    if origins.next().is_some()
-        || source_stream_ref != &(arkret_wire::StreamRef::Realm { realm_id: realm })
-        || revision.stream_position != 0
-    {
+    if origins.next().is_some() || revision.stream_position != 0 {
         return None;
     }
     let genesis = serde_json::from_value::<arkret_sdk::RealmGenesis>(value.clone()).ok()?;
@@ -1145,9 +1139,6 @@ mod tests {
                     REALM,
                     vec![arkret_wire::CurrentState::Value {
                         selector: arkret_wire::CurrentSelector::RealmGenesis,
-                        source_stream_ref: arkret_wire::StreamRef::Realm {
-                            realm_id: arkret_sdk::RealmId::new(REALM).unwrap(),
-                        },
                         revision: arkret_wire::CurrentRevision {
                             commit_id: arkret_wire::StreamCommitId::from_digest([0x61; 32]),
                             stream_position: 0,
@@ -1202,9 +1193,6 @@ mod tests {
         .unwrap();
         let entries = vec![arkret_wire::CurrentState::Value {
             selector: arkret_wire::CurrentSelector::RealmGenesis,
-            source_stream_ref: arkret_wire::StreamRef::Realm {
-                realm_id: arkret_sdk::RealmId::new(REALM).unwrap(),
-            },
             revision: arkret_wire::CurrentRevision {
                 commit_id: arkret_wire::StreamCommitId::from_digest([0x62; 32]),
                 stream_position: 0,
@@ -1303,9 +1291,6 @@ mod tests {
                 REALM,
                 vec![arkret_wire::CurrentState::Value {
                     selector: arkret_wire::CurrentSelector::RealmGenesis,
-                    source_stream_ref: arkret_wire::StreamRef::Realm {
-                        realm_id: scope.require_realm_id().unwrap().clone(),
-                    },
                     revision: arkret_wire::CurrentRevision {
                         commit_id: arkret_wire::StreamCommitId::from_digest([0x61; 32]),
                         stream_position: 0,

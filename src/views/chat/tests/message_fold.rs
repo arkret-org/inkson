@@ -5,32 +5,45 @@ use super::*;
 // Positive fold fixtures represent signed ordinary Realm Events. Keep their
 // signed scope explicit: an attributed Event with no signed scope is no longer
 // eligible for the ordinary timeline, even when payload.strand_id matches.
-fn sign_chat_fixture(value: &mut Value) {
-    fn add_realm_scope(value: &mut Value) {
-        match value {
-            Value::Array(values) => values.iter_mut().for_each(add_realm_scope),
-            Value::Object(object) => {
-                if object.contains_key("actor_id")
-                    && !object.contains_key("scope_ref")
-                    && let Some(realm_id) = object.get("realm_id").cloned()
-                {
-                    object.insert(
-                        "scope_ref".to_owned(),
-                        json!({"kind":"realm","realm_id":realm_id}),
-                    );
-                }
-                object.values_mut().for_each(add_realm_scope);
+fn add_realm_scope(value: &mut Value) {
+    match value {
+        Value::Array(values) => values.iter_mut().for_each(add_realm_scope),
+        Value::Object(object) => {
+            if object.contains_key("actor_id")
+                && !object.contains_key("scope_ref")
+                && let Some(realm_id) = object.get("realm_id").cloned()
+            {
+                object.insert(
+                    "scope_ref".to_owned(),
+                    json!({"kind":"realm","realm_id":realm_id}),
+                );
             }
-            _ => {}
+            object.values_mut().for_each(add_realm_scope);
         }
+        _ => {}
     }
+}
+
+fn sign_chat_fixture(value: &mut Value) {
     add_realm_scope(value);
     super::sign_chat_fixture(value);
 }
 
 fn sign_chat_fixtures(values: &mut [Value]) {
-    for value in values {
-        sign_chat_fixture(value);
+    for value in values.iter_mut() {
+        add_realm_scope(value);
+    }
+    for _ in 0..4 {
+        let mut remaps = Vec::new();
+        for value in values.iter_mut() {
+            super::sign_chat_fixture_collecting(value, &mut remaps);
+        }
+        if remaps.is_empty() {
+            break;
+        }
+        for value in values.iter_mut() {
+            super::apply_fixture_id_remaps(value, &remaps);
+        }
     }
 }
 
@@ -69,7 +82,6 @@ fn verified_remote_message_displays_reactions_from_its_current_scope() {
     let reaction_commit = arkret_sdk::StreamCommitId::from_digest([42; 32]);
     let row = |selector, value| CurrentState::Value {
         selector,
-        source_stream_ref: stream.clone(),
         revision: CurrentRevision {
             commit_id: reaction_commit.clone(),
             stream_position: 2,
@@ -454,10 +466,13 @@ fn chat_messages_keep_streamed_reaction_envelope_provisional_without_commit() {
     };
     let messages = chat_messages_from_local_state_with_sidecar(&state, None, None);
 
+    let expected_message_id = arkret_sdk::MessageId::from_event_id(
+        &arkret_sdk::EventId::new(events[0]["event_id"].as_str().unwrap().to_owned()).unwrap(),
+    );
     assert_eq!(messages.len(), 1);
     assert_eq!(
         messages[0].protocol_message_id.as_deref(),
-        Some("ak:message:AfqXI4jyBJWA5HRhSr3SdFP5Qb_2V210Q00mFqUjA7_z")
+        Some(expected_message_id.as_str())
     );
     assert!(messages[0].reactions.is_empty());
 }
@@ -569,7 +584,6 @@ fn chat_messages_fold_revision_chain_into_latest_message() {
             "created_at": "2026-05-22T10:00:00.000Z",
             "payload": {
                 "strand_id": "ak:strand:ARJxD7BSUwmnyinQVd_KxLCG7gwfyIFlTzeJk7F_phHE",
-                "message_id": "ak:message:AeVYtOcVkQu9JLkr0AO35k8Vn36NgL7qI1NnvHuzyDDs",
                 "content": {"kind": "ak.content.text", "body": "v1"}
             }
         }),
@@ -606,10 +620,7 @@ fn chat_messages_fold_revision_chain_into_latest_message() {
     );
 
     assert_eq!(messages.len(), 1);
-    assert_eq!(
-        messages[0].id,
-        "ak:event:AeVYtOcVkQu9JLkr0AO35k8Vn36NgL7qI1NnvHuzyDDs"
-    );
+    assert_eq!(messages[0].id, events[0]["event_id"].as_str().unwrap());
     assert_eq!(messages[0].body, "v3");
     assert!(messages[0].edited);
     assert_eq!(
@@ -629,11 +640,9 @@ fn chat_messages_fold_revision_chain_into_latest_message() {
     assert_eq!(
         incomplete[0].revision_source,
         Some(
-            arkret_sdk::EventId::new(
-                "ak:event:AWDOsZS5t1FOYT8QB0mLKRUnOOqWz9iWSIfk6RKZ91T8".to_owned(),
-            )
-            .unwrap()
-            .event_digest(),
+            arkret_sdk::EventId::new(events[2]["event_id"].as_str().unwrap().to_owned())
+                .unwrap()
+                .event_digest(),
         )
     );
 
@@ -701,7 +710,6 @@ fn message_revisions_follow_accepted_commit_order() {
             "created_at": "2026-05-22T10:00:00.000Z",
             "payload": {
                 "strand_id": "ak:strand:ARJxD7BSUwmnyinQVd_KxLCG7gwfyIFlTzeJk7F_phHE",
-                "message_id": message_id,
                 "content": {"kind": "ak.content.text", "body": "original"}
             }
         }),
@@ -739,8 +747,10 @@ fn message_revisions_follow_accepted_commit_order() {
         None,
     );
 
-    let id_a = arkret_sdk::EventId::new(revision_a.to_owned()).unwrap();
-    let id_b = arkret_sdk::EventId::new(revision_b.to_owned()).unwrap();
+    let id_a =
+        arkret_sdk::EventId::new(events[1]["event_id"].as_str().unwrap().to_owned()).unwrap();
+    let id_b =
+        arkret_sdk::EventId::new(events[2]["event_id"].as_str().unwrap().to_owned()).unwrap();
     assert_eq!(forward[0].revision_source, Some(id_b.event_digest()));
     assert_eq!(forward[0].body, "branch b");
     assert_eq!(backward[0].revision_source, Some(id_a.event_digest()));
@@ -800,8 +810,14 @@ fn chat_messages_keep_folded_timeline_revision_over_older_backfill_create() {
         None,
     );
 
+    let expected_message_id = arkret_sdk::MessageId::from_event_id(
+        &arkret_sdk::EventId::new(events[1]["event_id"].as_str().unwrap().to_owned()).unwrap(),
+    );
     assert_eq!(messages.len(), 1);
-    assert_eq!(messages[0].protocol_message_id.as_deref(), Some(message_id));
+    assert_eq!(
+        messages[0].protocol_message_id.as_deref(),
+        Some(expected_message_id.as_str())
+    );
     assert_eq!(messages[0].body, "edited body");
     assert_eq!(messages[0].reply_to.as_deref(), Some(reply_to));
     assert!(messages[0].edited);
@@ -899,8 +915,6 @@ fn chat_messages_fold_nested_server_redacted_revision_tombstone_into_root_tombst
             "created_at": "2026-05-22T10:00:00.000Z",
             "payload": {
                 "content": {"kind": "ak.content.text", "body": "[redacted]"},
-                "event_id": "ak:event:AXLf0mAo4UUC50gymplf5Oowi6lfIjnA1pl45rHyZXXs",
-                "message_id": "ak:message:AXLf0mAo4UUC50gymplf5Oowi6lfIjnA1pl45rHyZXXs",
                 "redacted": true,
                 "redacted_at": "2026-05-22T10:05:00.000Z",
                 "redaction_ref": "ak:event:AVDqt89EJm8Vurg41PAsnseqxyxB0Gg-Xr0WywWjcia0",
@@ -917,7 +931,6 @@ fn chat_messages_fold_nested_server_redacted_revision_tombstone_into_root_tombst
             "created_at": "2026-05-22T10:01:00.000Z",
             "payload": {
                 "content": {"kind": "ak.content.text", "body": "[redacted]"},
-                "event_id": "ak:event:ATU1l-Eisb3OsJErxiFpnMdIrcBcnCih6I8bEfreUYQ4",
                 "redacted": true,
                 "redacted_at": "2026-05-22T10:05:00.000Z",
                 "redaction_ref": "ak:event:AVDqt89EJm8Vurg41PAsnseqxyxB0Gg-Xr0WywWjcia0",
@@ -937,10 +950,7 @@ fn chat_messages_fold_nested_server_redacted_revision_tombstone_into_root_tombst
     );
 
     assert_eq!(messages.len(), 1);
-    assert_eq!(
-        messages[0].id,
-        "ak:event:AXLf0mAo4UUC50gymplf5Oowi6lfIjnA1pl45rHyZXXs"
-    );
+    assert_eq!(messages[0].id, events[0]["event_id"].as_str().unwrap());
     assert!(messages[0].redacted);
 }
 

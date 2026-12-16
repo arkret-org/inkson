@@ -312,10 +312,8 @@ pub(super) async fn current_owned_agent_endpoint(
                     .active_authorizations
                     .iter()
                     .find(|key| {
-                        Some(&key.authorized_event_ref) == keys.authorized_event_ref.as_ref()
-                            && key
-                                .expires_at
-                                .is_none_or(|expiry| expiry > crate::clock::now_utc())
+                        key.expires_at
+                            .is_none_or(|expiry| expiry > crate::clock::now_utc())
                     })
                     .context("Agent has no current authorized runtime key")?;
                 Some(arkret_sdk::MlsEndpointIdentity::agent_runtime(
@@ -437,9 +435,13 @@ fn member_join_route_from_current_original(
             payload.invitee_account_id
         }
         arkret_sdk::EventKind::RealmInviteLinkAccept => {
-            let payload: arkret_sdk::RealmInviteLinkAcceptPayload =
+            let _payload: arkret_sdk::RealmInviteLinkAcceptPayload =
                 serde_json::from_value(serde_json::to_value(&event.payload)?)?;
-            payload.subject_account_id
+            event
+                .actor_id
+                .as_account_id()
+                .cloned()
+                .context("MLS admission invite-link accept has no human Account endpoint")?
         }
         _ => anyhow::bail!("MLS admission current join has no accepting human endpoint"),
     };

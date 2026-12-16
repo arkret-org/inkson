@@ -206,18 +206,10 @@ async fn join_basis(
         "Realm Genesis current is unavailable"
     );
     let arkret_sdk::CurrentState::Value {
-        source_stream_ref,
-        revision,
-        value,
-        ..
+        revision, value, ..
     } = genesis_rows[0];
     anyhow::ensure!(
-        snapshot.realm_id.as_ref() == Some(realm)
-            && *source_stream_ref
-                == arkret_sdk::StreamRef::Realm {
-                    realm_id: realm.clone()
-                }
-            && revision.stream_position == 0,
+        snapshot.realm_id.as_ref() == Some(realm) && revision.stream_position == 0,
         "Realm Genesis current has another scope or revision"
     );
     let founding: arkret_sdk::RealmGenesis = serde_json::from_value(value.clone())?;
@@ -536,7 +528,6 @@ async fn load(
     for row in &before.value()?.current_state_entries {
         let arkret_sdk::CurrentState::Value {
             selector: arkret_sdk::CurrentSelector::Policy { .. },
-            source_stream_ref,
             revision,
             value,
         } = row
@@ -554,7 +545,9 @@ async fn load(
         management_rules.push(format!(
             "规则记录 {}；scope {}；默认 {:?}；生效 {:?}；到期 {:?}；接纳版本 {}",
             policy.id,
-            serde_json::to_string(source_stream_ref)?,
+            serde_json::to_string(&arkret_sdk::StreamRef::Realm {
+                realm_id: realm.clone(),
+            })?,
             policy.default_effect,
             policy.not_before,
             policy.expires_at,

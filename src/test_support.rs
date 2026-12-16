@@ -107,18 +107,11 @@ pub(crate) fn device_claim_attestation(
 }
 
 fn detached_signature(
-    context: arkret_sdk::DetachedSignatureContext,
+    _context: arkret_sdk::DetachedSignatureContext,
     seed: u8,
 ) -> arkret_sdk::DetachedObjectSignature {
     arkret_sdk::DetachedObjectSignature {
-        context,
-        signature_algorithm: arkret_sdk::DetachedSignatureAlgorithm::Ed25519,
         verification_method: arkret_sdk::DidUrl::new("did:web:authority.example#key-1").unwrap(),
-        signed_digest: arkret_sdk::Hash::new(format!(
-            "sha256:{}",
-            format!("{seed:02x}").repeat(32)
-        ))
-        .unwrap(),
         created_at: "2026-09-22T00:00:00.000Z".parse().unwrap(),
         signature: arkret_sdk::Base64UrlString::new(arkret_sdk::base64url_encode([seed; 64]))
             .unwrap(),
@@ -389,7 +382,6 @@ pub(crate) fn install_accepted_mls_group_at_epoch(
         arkret_sdk::EventId::new("ak:event:AZEvldDJcWI9IRHqP2BMibDDfc59Ax_LwrbsrQmeD6Ml").unwrap();
     let entry = serde_json::json!({
         "selector": {"kind": "mls_group", "scope_ref": effective_scope},
-        "source_stream_ref": arkret_wire::StreamRef::from_scope(effective_scope, None).unwrap(),
         "revision": {
             "commit_id": arkret_wire::StreamCommitId::from_digest([0x31; 32]),
             "stream_position": 1,
@@ -430,9 +422,6 @@ pub(crate) fn install_complete_joined_members(
     for actor_id in members {
         entries.push(arkret_wire::CurrentState::Value {
             selector: arkret_wire::CurrentSelector::MemberState { actor_id },
-            source_stream_ref: arkret_wire::StreamRef::Realm {
-                realm_id: arkret_sdk::RealmId::new(realm_id).unwrap(),
-            },
             revision: arkret_wire::CurrentRevision {
                 commit_id: arkret_wire::StreamCommitId::from_digest([0x32; 32]),
                 stream_position: 2,

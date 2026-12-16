@@ -21,13 +21,10 @@ fn accepted_commit() -> arkret_wire::StreamCommit {
         committed_at: chrono::Utc.with_ymd_and_hms(2026, 9, 22, 0, 0, 0).unwrap(),
         producer_signer_fact_digest: None,
         signature: arkret_wire::DetachedObjectSignature {
-            context: arkret_wire::DetachedSignatureContext::StreamCommit,
-            signature_algorithm: arkret_wire::DetachedSignatureAlgorithm::Ed25519,
             verification_method: arkret_wire::DidUrl::new(
                 "did:web:authority.example#key-1".to_owned(),
             )
             .unwrap(),
-            signed_digest: arkret_wire::Hash::new(format!("sha256:{}", "a".repeat(64))).unwrap(),
             created_at: chrono::Utc.with_ymd_and_hms(2026, 9, 22, 0, 0, 0).unwrap(),
             signature: arkret_wire::Base64UrlString::new("AA".to_owned()).unwrap(),
         },

@@ -134,9 +134,8 @@ async fn read_policy(
                     && policy.realm_id.as_ref() == Some(realm),
                 "The exact result is not this Realm's Agent Policy"
             );
-            let scope = match row.source_stream_ref {
-                StreamRef::Realm { realm_id } => ScopeRef::Realm { realm_id },
-                _ => anyhow::bail!("This Policy has an unsupported source scope"),
+            let scope = ScopeRef::Realm {
+                realm_id: realm.clone(),
             };
             (Some(*policy), Some(row.revision), scope)
         }

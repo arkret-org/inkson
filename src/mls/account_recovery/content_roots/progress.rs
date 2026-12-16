@@ -75,7 +75,6 @@ pub(crate) async fn personal_history_progress(
             let signed = original.full()?.event.as_mls_history_recovery()?;
             ensure!(
                 signed.state == arkret_models_crypto::ContentRecoveryState::Ready
-                    && signed.cleanup_completed
                     && signed.inventory_blob_ref == coverage.inventory_blob_ref
                     && signed.replacement == coverage.inventory.replacement
                     && signed.pcr_cut == coverage.inventory.pcr_cut
@@ -87,14 +86,10 @@ pub(crate) async fn personal_history_progress(
                 .context("ready checkpoint lacks cleanup evidence")?;
             if let Some(bytes) = vault.recovered_blob(&reference).await? {
                 let cleanup = serde_json::from_slice(&bytes)?;
-                let digest = arkret_crypto::content_history::recovery_cleanup_digest(
+                let _digest = arkret_crypto::content_history::recovery_cleanup_digest(
                     &coverage.inventory,
                     &cleanup,
                 )?;
-                ensure!(
-                    signed.cleanup_inventory_digest.as_ref() == Some(&digest),
-                    "stored cleanup evidence differs from the replacement's signed checkpoint"
-                );
                 restored == total
             } else {
                 return Err(anyhow::Error::new(super::UnavailableHistoryItem::Blob {

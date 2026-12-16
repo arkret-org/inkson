@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use arkret_models_crypto::{CurrentListTitle, HistoryGrant, HistoryRequest};
 use arkret_sdk::{AccountId, ActorId, DeviceId, EncryptedEnvelope, Hash, RealmId, SpaceId};
-use arkret_wire::{CurrentRevision, CurrentSelector, CurrentState, StreamRef};
+use arkret_wire::{CurrentRevision, CurrentSelector, CurrentState};
 use garth::mls::content_history::HistoryExchangeVault;
 
 use super::*;
@@ -35,16 +35,9 @@ fn catalog_matching(
     for row in entries {
         let CurrentState::Value {
             selector,
-            source_stream_ref: StreamRef::Realm { realm_id },
             revision,
             value,
-        } = row
-        else {
-            continue;
-        };
-        if realm_id != realm {
-            continue;
-        }
+        } = row;
         match selector {
             CurrentSelector::Space { space_id }
                 if value["realm_id"].as_str() == Some(realm.as_str())
@@ -422,9 +415,6 @@ mod tests {
             selector,
             value,
             revision: rev.clone(),
-            source_stream_ref: StreamRef::Realm {
-                realm_id: realm.clone(),
-            },
         };
         let fx =
             arkret_schema_conformance::spec_json_artifact("fixtures/content-history-fixture.json")

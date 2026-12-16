@@ -56,11 +56,8 @@ fn pending_welcome_delivery(
         keypackage_claim_ref: draft.keypackage_claim_ref.clone(),
         ciphertext_base64url: draft.ciphertext_base64url.clone(),
         producer_proof: arkret_wire::DetachedObjectSignature {
-            context: arkret_wire::DetachedSignatureContext::MlsWelcomeDelivery,
-            signature_algorithm: arkret_wire::DetachedSignatureAlgorithm::Ed25519,
             verification_method: arkret_sdk::DidUrl::new("did:web:alice.example#device-key")
                 .unwrap(),
-            signed_digest: arkret_sdk::Hash::new(format!("sha256:{}", "11".repeat(32))).unwrap(),
             created_at: "2026-09-22T00:00:00.000Z".parse().unwrap(),
             signature: arkret_sdk::Base64UrlString::new("A".repeat(86)).unwrap(),
         },

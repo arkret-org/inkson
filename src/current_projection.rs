@@ -49,25 +49,16 @@ pub(crate) fn local_authorization_preview(
     use arkret_policy::grant_evaluation::{
         AuthorizationOperation, GrantEvaluation, OperationFacts,
     };
-    use arkret_wire::{CapabilityActionId, PolicyKind, RealmAuthorityRootValue, StreamRef};
+    use arkret_wire::{CapabilityActionId, PolicyKind, RealmAuthorityRootValue};
 
     let realm = target.realm_id.as_ref()?;
-    let stream = StreamRef::Realm {
-        realm_id: realm.clone(),
-    };
     let mut root = None;
     let mut grants = std::collections::BTreeMap::new();
     let mut policies = Vec::new();
     for CurrentState::Value {
-        selector,
-        source_stream_ref,
-        value,
-        ..
+        selector, value, ..
     } in entries
     {
-        if *source_stream_ref != stream {
-            continue;
-        }
         match selector {
             CurrentSelector::RealmAuthorityRoot => {
                 let current: RealmAuthorityRootValue =
@@ -203,10 +194,7 @@ pub(crate) fn read_receipt_policy_from_current(
         .iter()
         .filter(|entry| selector_of(entry) == &selector);
     let policy = if let Some(CurrentState::Value {
-        source_stream_ref,
-        revision,
-        value,
-        ..
+        revision, value, ..
     }) = matching.next()
     {
         anyhow::ensure!(
@@ -215,14 +203,9 @@ pub(crate) fn read_receipt_policy_from_current(
         );
         let current = arkret_sdk::CurrentScopeReadReceiptPolicy {
             selector,
-            source_stream_ref: source_stream_ref.clone(),
             revision: revision.clone(),
             value: serde_json::from_value(value.clone())?,
         };
-        anyhow::ensure!(
-            &current.source_stream_ref.scope_ref() == scope,
-            "receipt policy belongs to a different Realm"
-        );
         current.validate()?;
         current.value.resolved()
     } else {
@@ -275,18 +258,10 @@ impl RealmCurrentView {
         let target_selector = CurrentSelector::MessageRevision {
             message_id: message.clone(),
         };
-        let Some(CurrentState::Value {
-            source_stream_ref: target_stream,
-            ..
-        }) = entry_for(&self.entries, &target_selector)
-        else {
+        if entry_for(&self.entries, &target_selector).is_none() {
             return Ok(None);
-        };
+        }
         let stream = arkret_sdk::StreamRef::from_scope(scope, scope.realm_id().cloned())?;
-        anyhow::ensure!(
-            target_stream == &stream,
-            "reaction target current differs from its visible scope"
-        );
         if entry_for(
             &self.entries,
             &CurrentSelector::ObjectRedaction {
@@ -301,18 +276,11 @@ impl RealmCurrentView {
             target_ref: message.to_string(),
         };
         let Some(CurrentState::Value {
-            source_stream_ref,
-            revision,
-            value,
-            ..
+            revision, value, ..
         }) = entry_for(&self.entries, &selector)
         else {
             return Ok(Some(Vec::new()));
         };
-        anyhow::ensure!(
-            source_stream_ref == &stream,
-            "reaction current belongs to another target scope"
-        );
         let current: arkret_sdk::MessageReactionsCurrentValue =
             serde_json::from_value(value.clone())?;
         current.validate_for_target(message.as_str())?;
@@ -365,20 +333,6 @@ impl RealmCurrentView {
     ) -> anyhow::Result<Self> {
         let realm = RealmId::new(realm_id.to_owned())?;
         for entry in &entries {
-            if let CurrentState::Value {
-                selector: CurrentSelector::MemberState { .. },
-                source_stream_ref,
-                ..
-            } = entry
-            {
-                anyhow::ensure!(
-                    source_stream_ref
-                        == &arkret_wire::StreamRef::Realm {
-                            realm_id: realm.clone()
-                        },
-                    "current member state belongs to another Realm stream"
-                );
-            }
             // Only the scope-carrying selectors can name another Realm at all;
             // the rest are Realm-singletons of the index region they came from.
             if let CurrentSelector::MlsGroup { scope_ref } = selector_of(entry) {
@@ -473,14 +427,6 @@ impl CallCurrentView {
         entries: Vec<CurrentState>,
     ) -> anyhow::Result<Self> {
         scope.validate_chat()?;
-        anyhow::ensure!(
-            entries.iter().all(
-                |CurrentState::Value {
-                     source_stream_ref, ..
-                 }| source_stream_ref.scope_ref() == scope
-            ),
-            "Mixed parent in Call cut"
-        );
         let view = Self { scope, entries };
         if view.has_sidecar_entry() {
             view.sidecar()?;
@@ -556,21 +502,13 @@ impl CallCurrentView {
         &self,
         call: &arkret_sdk::CallId,
     ) -> anyhow::Result<Option<arkret_sdk::CallFocus>> {
-        let state = entry_for(
+        let _state = entry_for(
             &self.entries,
             &CurrentSelector::CallState {
                 call_id: call.clone(),
             },
         )
         .ok_or_else(|| anyhow::anyhow!("accepted Call lifecycle is unavailable"))?;
-        let CurrentState::Value {
-            source_stream_ref: call_stream,
-            ..
-        } = state;
-        anyhow::ensure!(
-            call_stream.scope_ref() == self.scope,
-            "Call current belongs to another parent"
-        );
         entry_for(
             &self.entries,
             &CurrentSelector::CallFocus {
@@ -578,15 +516,7 @@ impl CallCurrentView {
             },
         )
         .map(|focus| {
-            let CurrentState::Value {
-                source_stream_ref,
-                value,
-                ..
-            } = focus;
-            anyhow::ensure!(
-                source_stream_ref == call_stream,
-                "Call focus belongs to another stream"
-            );
+            let CurrentState::Value { value, .. } = focus;
             Ok(serde_json::from_value(value.clone())?)
         })
         .transpose()
@@ -622,9 +552,7 @@ impl CallCurrentView {
     > {
         use arkret_models_collaboration::events_payloads::call::CallRosterCurrentValue;
         let Some(CurrentState::Value {
-            source_stream_ref: call_stream,
-            value: lifecycle,
-            ..
+            value: lifecycle, ..
         }) = entry_for(
             &self.entries,
             &CurrentSelector::CallState {
@@ -634,18 +562,13 @@ impl CallCurrentView {
         else {
             return Ok(None);
         };
-        anyhow::ensure!(
-            call_stream.scope_ref() == self.scope,
-            "Call current belongs to another parent"
-        );
+        let call_stream =
+            arkret_sdk::StreamRef::from_scope(&self.scope, self.scope.realm_id().cloned())?;
         let lifecycle: arkret_sdk::CallStateCurrentValue =
             serde_json::from_value(lifecycle.clone())?;
         lifecycle.validate().map_err(anyhow::Error::msg)?;
         let Some(CurrentState::Value {
-            source_stream_ref,
-            revision,
-            value,
-            ..
+            revision, value, ..
         }) = entry_for(
             &self.entries,
             &CurrentSelector::CallRoster {
@@ -655,13 +578,9 @@ impl CallCurrentView {
         else {
             return Ok(None);
         };
-        anyhow::ensure!(
-            source_stream_ref == call_stream,
-            "Call roster scope differs from its lifecycle"
-        );
         let roster: CallRosterCurrentValue = serde_json::from_value(value.clone())?;
-        roster.validate_sources(source_stream_ref, revision)?;
-        arkret_sdk::verify_call_roster_bindings(&source_stream_ref.scope_ref(), call, &roster)?;
+        roster.validate_sources(&call_stream, revision)?;
+        arkret_sdk::verify_call_roster_bindings(&self.scope, call, &roster)?;
         Ok(Some(roster))
     }
 
@@ -669,17 +588,13 @@ impl CallCurrentView {
         &self,
     ) -> anyhow::Result<Option<arkret_models_collaboration::events_payloads::RealmMediaServiceValue>>
     {
-        let Some(CurrentState::Value {
-            source_stream_ref,
-            value,
-            ..
-        }) = entry_for(&self.entries, &CurrentSelector::RealmMediaService)
+        let Some(CurrentState::Value { value, .. }) =
+            entry_for(&self.entries, &CurrentSelector::RealmMediaService)
         else {
             return Ok(None);
         };
         anyhow::ensure!(
-            matches!(self.scope, arkret_sdk::ScopeRef::Realm { .. })
-                && source_stream_ref.scope_ref() == self.scope,
+            matches!(self.scope, arkret_sdk::ScopeRef::Realm { .. }),
             "Media service current belongs to another stream"
         );
         Ok(Some(serde_json::from_value(value.clone())?))
@@ -893,9 +808,8 @@ mod tests {
                 "stream_position":position,"previous_commit_ref":previous,
                 "event_ref":event,"governance_generation":"0","authority_ref":event,
                 "committed_at":"2026-10-15T00:00:00.000Z",
-                "signature":{"context":"ak.stream_commit_signature.v1","signature_algorithm":"Ed25519",
+                "signature":{
                     "verification_method":"did:web:authority.example#key-1",
-                    "signed_digest":format!("sha256:{}","0".repeat(64)),
                     "created_at":"2026-10-15T00:00:00.000Z",
                     "signature":arkret_sdk::canonical::base64url_encode([0;64])}
             }});
@@ -996,21 +910,12 @@ mod tests {
             None,
         );
         assert_eq!(
-            RealmCurrentView::new(REALM, rows.clone(), true)
+            RealmCurrentView::new(REALM, rows, true)
                 .unwrap()
                 .complete_joined_members()
                 .unwrap(),
             Some(std::collections::BTreeSet::from([actor])),
         );
-        let mut stale = rows;
-        let CurrentState::Value {
-            source_stream_ref, ..
-        } = &mut stale[0];
-        *source_stream_ref = arkret_wire::StreamRef::Realm {
-            realm_id: RealmId::new("ak:realm:AV1bzsPGpTD74Cq12d9EOrCkieTddiSndS0kDtK1W2hM")
-                .unwrap(),
-        };
-        assert!(RealmCurrentView::new(REALM, stale, true).is_err());
     }
 
     fn revision(position: u64) -> CurrentRevision {
@@ -1025,9 +930,6 @@ mod tests {
     fn entry(selector: CurrentSelector, position: u64, value: Value) -> CurrentState {
         CurrentState::Value {
             selector,
-            source_stream_ref: arkret_wire::StreamRef::Realm {
-                realm_id: RealmId::new(REALM).unwrap(),
-            },
             revision: revision(position),
             value,
         }

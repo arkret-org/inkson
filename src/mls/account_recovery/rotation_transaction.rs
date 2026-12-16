@@ -430,7 +430,7 @@ async fn drive_security_rotation(
         })
         .map_err(|error| anyhow!(error.to_string()))?;
     let local_commit = arkret_models_crypto::SecurityRotationLocalCommit {
-        schema: SchemaId::SECURITY_ROTATION_LOCAL_COMMIT_V1.to_owned(),
+        schema: "ak.schema.security_rotation_local_commit.v1".to_owned(),
         transaction_id: transaction.transaction_id().clone(),
         transaction_request_digest: rotation_resource(transaction)?.request_digest.clone(),
         prepared_plan_digest: rotation_resource(transaction)?.prepared_plan_digest.clone(),

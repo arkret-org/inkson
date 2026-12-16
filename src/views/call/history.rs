@@ -30,19 +30,15 @@ enum Output {
     Media(Rc<String>, bool),
 }
 
-fn artifact_row_state(row: &CurrentState, stream: &StreamRef) -> Option<ArtifactRowState> {
+fn artifact_row_state(row: &CurrentState, _stream: &StreamRef) -> Option<ArtifactRowState> {
     let CurrentState::Value {
-        selector,
-        source_stream_ref,
-        value,
-        ..
+        selector, value, ..
     } = row;
     if !matches!(
         selector,
         CurrentSelector::CallRecordingArtifact { .. }
             | CurrentSelector::CallTranscriptArtifact { .. }
-    ) || source_stream_ref != stream
-    {
+    ) {
         return None;
     }
     if value["details"]["artifact"].get("deletion_audit").is_some() {
@@ -667,7 +663,6 @@ fn ready_history_presents_the_two_formal_segment_kinds() {
         };
         let row = CurrentState::Value {
             selector,
-            source_stream_ref: stream.clone(),
             revision: arkret_wire::CurrentRevision {
                 commit_id: arkret_wire::StreamCommitId::from_digest([42; 32]),
                 stream_position: 8,
@@ -706,7 +701,6 @@ fn processing_failed_and_deleted_artifacts_are_never_playable() {
     };
     let make_row = |value: serde_json::Value| CurrentState::Value {
         selector: selector.clone(),
-        source_stream_ref: stream.clone(),
         revision: arkret_wire::CurrentRevision {
             commit_id: arkret_wire::StreamCommitId::from_digest([7; 32]),
             stream_position: 4,
