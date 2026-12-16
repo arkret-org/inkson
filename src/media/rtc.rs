@@ -673,7 +673,6 @@ pub async fn home_ice_config(
     mode: MediaIceMode,
 ) -> Result<IceConfig, RtcClientError> {
     let ids = request.typed_ids()?;
-    let station = &request.account_id.station_id;
     let http = api.http();
     let query = MediaIceConfigurationRequestBody {
         scope_ref: ids.scope,
