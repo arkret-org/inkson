@@ -405,6 +405,11 @@ web-sys = { version = "0.3", features = ["EventInit", "NodeList"] }
 [lints]
 workspace = true
 
+[profile.dev.package.inkson]
+# Full type information can overflow the Windows COFF archive's 32-bit
+# member offsets. Keep source locations for desktop debug backtraces.
+debug = "line-tables-only"
+
 # Keep the large native test binary within Apple's compact-unwind offset limit.
 [profile.test]
 opt-level = 1
