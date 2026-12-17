@@ -425,7 +425,7 @@ fn build_realm_preview_policy_event_matches_event_schema() {
         arkret_sdk::DigestSuite::Sha256,
         serde_json::from_value(serde_json::json!({
             "value": {
-                "mode": "stripped_state",
+                "preview_kind": "stripped_state",
                 "audiences": ["link_token_holder"],
                 "fields": ["title", "summary", "join_rule", "history_access"],
                 "token": {

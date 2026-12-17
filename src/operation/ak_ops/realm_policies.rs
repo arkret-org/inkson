@@ -29,7 +29,7 @@ pub fn realm_preview_policy_set(
     );
     let payload = arkret_sdk::PreviewPolicyPayload {
         value: arkret_sdk::PreviewPolicyPayloadValue {
-            mode: mode.to_owned(),
+            preview_kind: mode.to_owned(),
             audiences,
             fields,
             history: None,
