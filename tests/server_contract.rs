@@ -37,6 +37,22 @@ fn service_resolution(did: &str) -> serde_json::Value {
     })
 }
 
+fn station_authentication(origin: &str) -> serde_json::Value {
+    json!({
+        "account_authority": {
+            "origin": origin,
+            "gate_account_base_url": format!("{origin}/_arkret/gate/account")
+        },
+        "methods": [{
+            "method": "oidc",
+            "issuer_uri": origin,
+            "openid_configuration_url": format!("{origin}/.well-known/openid-configuration"),
+            "client_id": "inkson-server-contract",
+            "grant_exchange": {"kind": "account_handoff"}
+        }]
+    })
+}
+
 fn public_realm_entry(
     realm_id: &str,
     display_name: &str,
@@ -75,7 +91,7 @@ fn inkson_accepts_server_contract_payloads() {
         "protocol_version": "1.0",
         "supported_profiles": ["ak.profile.core_event_store.v1"],
         "supported_operation_bundles": [
-            "ak.operation_bundle.station.http_core_current.v1"
+            "ak.operation_bundle.station.http_core_active.v1"
         ],
         "transport_bindings": [{
             "kind": "http_json",
@@ -83,13 +99,13 @@ fn inkson_accepts_server_contract_payloads() {
             "extension_profile_required": null
         }],
         "supported_features": [],
-        "authentication_metadata": {},
+        "authentication_metadata": station_authentication("https://server.local"),
         "limits": {},
         "rate_limit_policy": {"policy_tag": "1", "entries": []},
         "plaintext_visibility": {"data_classes": [], "max_visibility": "none"},
         "verified_profiles": [],
         "interop_surfaces": [],
-        "development_mode": true,
+        "development_only": true,
     }))
     .unwrap();
     describe.validate().expect("formal Station ServiceDescribe");
@@ -134,7 +150,7 @@ fn inkson_accepts_server_contract_payloads() {
         "protocol_version": "1.0",
         "supported_profiles": ["ak.profile.minimal_client.v1"],
         "supported_operation_bundles": [
-            "ak.operation_bundle.station.http_core_current.v1"
+            "ak.operation_bundle.station.http_core_active.v1"
         ],
         "transport_bindings": [{
             "kind": "http_json",
@@ -142,13 +158,13 @@ fn inkson_accepts_server_contract_payloads() {
             "extension_profile_required": null
         }],
         "supported_features": [],
-        "authentication_metadata": {},
+        "authentication_metadata": station_authentication("https://server.local"),
         "limits": {},
         "rate_limit_policy": {"policy_tag": "1", "entries": []},
         "plaintext_visibility": {"data_classes": [], "max_visibility": "none"},
         "verified_profiles": [],
         "interop_surfaces": [],
-        "development_mode": false
+        "development_only": false
     }))
     .unwrap();
     sync_describe
@@ -202,7 +218,7 @@ fn inkson_accepts_server_contract_payloads() {
         "rate_limit_policy": {"policy_tag": "1", "entries": []},
         "verified_profiles": [],
         "interop_surfaces": [],
-        "development_mode": false,
+        "development_only": false,
         "resource_kinds": ["realm"]
     }))
     .unwrap();
@@ -222,7 +238,7 @@ fn inkson_accepts_server_contract_payloads() {
                 "id": "ak:grant:AfpU2UOijpNUdGOoAgQdaqV0xwreLXwLE3yXXHvB6n7X",
                 "schema": arkret_wire::SchemaId::CAPABILITY_V1,
                 "realm_id": "ak:realm:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-",
-                "issuer_id": {
+                "issuer_actor_id": {
                     "kind": "account",
                     "account_id": {
                         "principal_id": "ak:did_core:web:server.local",
@@ -239,14 +255,14 @@ fn inkson_accepts_server_contract_payloads() {
                 "issuer_authority_refs": [{
                     "kind": "realm_root",
                     "realm_id": "ak:realm:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-",
-                    "authority_event_ref": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
+                    "authority_event_id": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
                     "authority_generation": "0"
                 }],
                 "authority_depth": 1,
                 "authority_root_ref": {
                     "kind": "realm_root",
                     "realm_id": "ak:realm:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-",
-                    "authority_event_ref": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
+                    "authority_event_id": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
                     "authority_generation": "0"
                 },
                 "actions": ["ak.message.create"],
@@ -271,7 +287,9 @@ fn inkson_accepts_server_contract_payloads() {
 
     let push: inkson::models::PushRegisterDeviceResponseBody = serde_json::from_value(json!({
         "push_target_id": "ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8",
-        "registration_id": "registration-test-inkson-alice"
+        "registration_id": "registration-test-inkson-alice",
+        "revision": 1,
+        "accepted_event_id": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19"
     }))
     .unwrap();
     assert_eq!(
@@ -284,24 +302,12 @@ fn inkson_accepts_server_contract_payloads() {
     assert!(ok.ok);
 
     // The content-addressed `blob_ref` is the sole carrier of the content
-    // digest; the outcome and its receipt carry no sibling `content_digest`
-    // (`conformance/encoding.md` §4.0.1).
+    // digest. The closed upload outcome has no separate receipt or digest.
     let blob_digest = format!("sha256:{}", "ab".repeat(32));
     let blob: inkson::models::BlobUploadResponseBody = serde_json::from_value(json!({
         "blob_ref": format!("ak:blob:{blob_digest}"),
         "size_bytes": 23,
-        "media_type": "application/octet-stream",
-        "upload_receipt": {
-            "blob_ref": format!("ak:blob:{blob_digest}"),
-            "size_bytes": 23,
-            "received_at": "2026-04-28T12:00:00.000Z",
-            "issuer_id": "ak:did_core:web:server.local",
-            "signature": {
-                "kid": "did:web:server.local#key-1",
-                "signature_algorithm": "Ed25519",
-                "signature": "A".repeat(86)
-            }
-        }
+        "media_type": "application/octet-stream"
     }))
     .unwrap();
     assert_eq!(blob.size_bytes, 23);
@@ -468,7 +474,7 @@ fn server_description_gates_event_envelope_write_plane() {
             "ak.profile.station_events_api.v1"
         ],
         "supported_operation_bundles": [
-            "ak.operation_bundle.station.http_core_current.v1"
+            "ak.operation_bundle.station.http_core_active.v1"
         ],
         "transport_bindings": [{
             "kind": "http_json",
@@ -476,13 +482,13 @@ fn server_description_gates_event_envelope_write_plane() {
             "extension_profile_required": null
         }],
         "supported_features": [],
-        "authentication_metadata": {},
+        "authentication_metadata": station_authentication("https://coland.local"),
         "limits": {},
         "rate_limit_policy": {"policy_tag": "1", "entries": []},
         "plaintext_visibility": {"data_classes": [], "max_visibility": "none"},
         "verified_profiles": [],
         "interop_surfaces": [],
-        "development_mode": true,
+        "development_only": true,
     }))
     .unwrap();
     assert!(service_supports_event_envelope_write_plane(&events_ready));
@@ -510,7 +516,7 @@ fn server_description_gates_event_envelope_write_plane() {
             "ak.profile.station_events_api.v1"
         ],
         "supported_operation_bundles": [
-            "ak.operation_bundle.station.http_core_current.v1"
+            "ak.operation_bundle.station.http_core_active.v1"
         ],
         "transport_bindings": [{
             "kind": "http_json",
@@ -518,13 +524,13 @@ fn server_description_gates_event_envelope_write_plane() {
             "extension_profile_required": null
         }],
         "supported_features": [],
-        "authentication_metadata": {},
+        "authentication_metadata": station_authentication("https://local.host"),
         "limits": {},
         "rate_limit_policy": {"policy_tag": "1", "entries": []},
         "plaintext_visibility": {"data_classes": [], "max_visibility": "none"},
         "verified_profiles": [],
         "interop_surfaces": [external_interop_surface],
-        "development_mode": true,
+        "development_only": true,
     }))
     .unwrap();
     assert_eq!(
@@ -570,7 +576,7 @@ fn server_description_gates_event_envelope_write_plane() {
         "protocol_version": "1.0",
         "supported_profiles": [],
         "supported_operation_bundles": [
-            "ak.operation_bundle.station.device_pairing_handoff.v1",
+            "ak.operation_bundle.station.device_pairing_handoff_read.v1",
         ],
         "transport_bindings": [{
             "kind": "http_json",
@@ -578,13 +584,13 @@ fn server_description_gates_event_envelope_write_plane() {
             "extension_profile_required": null
         }],
         "supported_features": [],
-        "authentication_metadata": {},
+        "authentication_metadata": station_authentication("https://minimal.local"),
         "limits": {},
         "rate_limit_policy": {"policy_tag": "1", "entries": []},
         "plaintext_visibility": {"data_classes": [], "max_visibility": "none"},
         "verified_profiles": [],
         "interop_surfaces": [],
-        "development_mode": true,
+        "development_only": true,
     }))
     .unwrap();
     assert!(!service_supports_event_envelope_write_plane(

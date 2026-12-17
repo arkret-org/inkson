@@ -25,7 +25,7 @@ fn effective_grants() -> EffectiveGrantSnapshot {
                 "id": GRANT_ID,
                 "schema": "ak.schema.capability.v1",
                 "realm_id": REALM_ID,
-                "issuer_id": {"kind": "account", "account_id": {
+                "issuer_actor_id": {"kind": "account", "account_id": {
                     "principal_id": "ak:did_core:web:alice.example",
                     "station_id": "ak:did_core:web:station.example"
                 }},
@@ -39,14 +39,14 @@ fn effective_grants() -> EffectiveGrantSnapshot {
                     "kind": "realm_root",
                     "realm_id": REALM_ID,
                     "authority_generation": "0",
-                    "authority_event_ref": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19"
+                    "authority_event_id": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19"
                 }],
-                "authority_depth": 0,
+                "authority_depth": 1,
                 "authority_root_ref": {
                     "kind": "realm_root",
                     "realm_id": REALM_ID,
                     "authority_generation": "0",
-                    "authority_event_ref": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19"
+                    "authority_event_id": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19"
                 },
                 "issued_at": "2026-01-01T00:00:00.000Z",
                 "status": "active"
@@ -66,10 +66,15 @@ fn effective_grants() -> EffectiveGrantSnapshot {
 fn owned_issuer_revoke_uses_exact_current_even_without_effective_grant_list() {
     select_authoring_station();
     let effective = effective_grants().grants.remove(0);
+    let controller_account_id = effective
+        .grant
+        .issuer_id
+        .as_account_id()
+        .expect("fixture issuer is a complete Account");
     let mut value = serde_json::to_value(&effective.grant).unwrap();
     let authority = json!({
         "kind":"owned_agent", "realm_id":REALM_ID,
-        "controller_account_id":value["issuer_id"]["account_id"],
+        "controller_account_id":controller_account_id,
         "controller_join_event_id":"ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
         "agent_join_event_id":"ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19"
     });
