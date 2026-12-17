@@ -16,14 +16,9 @@ use crate::state::LocalStateStore;
 use crate::state::realm_membership::*;
 use crate::views::helpers::short_protocol_id;
 
-// A verified Direct resolution may arrive before the account window role.
-// An explicit role takes precedence over a cached peer.
 fn direct_admission(store: &LocalStateStore, realm: &str) -> bool {
     use arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose;
-    match store.realm_collaboration_role(realm) {
-        Some(role) => role == WindowStartRealmPurpose::DirectConversation,
-        None => store.direct_conversation_peer(realm).is_some(),
-    }
+    store.realm_collaboration_role(realm) == Some(WindowStartRealmPurpose::DirectConversation)
 }
 
 async fn submit_mls_admission_for_invitee(

@@ -541,6 +541,17 @@ mod tests {
         store
             .save_direct_conversation_peer(realm.into(), peer.clone())
             .unwrap();
+        use arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose;
+        assert_eq!(
+            store.realm_collaboration_role(realm),
+            Some(WindowStartRealmPurpose::DirectConversation)
+        );
+        store.save_realm_collaboration_role(realm, Some(WindowStartRealmPurpose::Collaboration));
+        assert_eq!(
+            store.realm_collaboration_role(realm),
+            Some(WindowStartRealmPurpose::Collaboration)
+        );
+        store.save_realm_collaboration_role(realm, None);
         let sequence = crate::mls::direct_binding::begin_query(&authority, &peer).unwrap();
         let reference = arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [7; 32]);
         store.set_direct_message_context(

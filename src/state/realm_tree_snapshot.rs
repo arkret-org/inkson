@@ -509,7 +509,13 @@ impl LocalStateStore {
         realm_id: &str,
     ) -> Option<arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose>
     {
-        self.cached.realm_collaboration_roles.get(realm_id).copied()
+        // A verified Direct resolution can precede account-window metadata.
+        // Admission, signing and binding must agree on the same Realm purpose.
+        self.cached.realm_collaboration_roles.get(realm_id).copied().or_else(|| {
+            self.cached.direct_conversation_peers.contains_key(realm_id).then_some(
+                arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose::DirectConversation,
+            )
+        })
     }
 
     pub(crate) fn realm_allows_spaces(&self, realm_id: &str) -> bool {
