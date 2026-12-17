@@ -182,7 +182,7 @@ fn realm_create_carries_only_the_closed_genesis_members() {
             "genesis_salt".to_owned(),
             "governance_station_id".to_owned(),
             "initial_discoverability".to_owned(),
-            "initial_encryption_backup_strategy".to_owned(),
+            "initial_encryption_backup_policy".to_owned(),
             "initial_history_access".to_owned(),
             "initial_join_rule".to_owned(),
             "purpose".to_owned(),
@@ -327,7 +327,7 @@ fn member_state_ban_event_uses_realm_scoped_member_payload() {
         "ak:realm:AVFSR4O2uTcP6zGsyewp0OdaGeDZBXQAUZ9VIEKLSXYo"
     );
     let member_id: arkret_sdk::ActorId =
-        serde_json::from_value(event.payload()["member_id"].clone()).unwrap();
+        serde_json::from_value(event.payload()["member_actor_id"].clone()).unwrap();
     assert_eq!(
         member_id.signing_principal_id().as_str(),
         "ak:did_core:web:bob.example"

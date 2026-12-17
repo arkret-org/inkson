@@ -14,12 +14,12 @@ class MockInventoryTests(unittest.TestCase):
         self.assertEqual(stream["409"]["schema_combination"], "anyOf")
         self.assertEqual(len(stream["409"]["schema_alternatives"]), 2)
         self.assertEqual(operations["ak.self.actor_private_events.command.submit.v1"]["request"]["schema_ref"], "schemas/service-operation-dtos.schema.json#/$defs/ActorPrivateEventSubmitRequestBody")
-        self.assertEqual(operations["ak.open.realm_authority.read.bundle.v1"]["request"]["schema_ref"], "schemas/authority-commit-operations.schema.json#/$defs/realm_authority_bundle_request_body")
+        self.assertEqual(operations["ak.open.realm_authority_bundle.read.resolve.v1"]["request"]["schema_ref"], "schemas/authority-commit-operations.schema.json#/$defs/realm_authority_bundle_request_body")
         blob = operations["ak.self.blob.resource.get.v1"]["responses"]["200"]
         self.assertTrue(blob["content"]["application/octet-stream"]["binary"])
         locator = operations["ak.self.invite_locator.command.issue.v1"]["responses"]["200"]
         self.assertEqual(locator["headers"]["cache-control"]["schema"]["const"], "private, no-store")
-        self.assertEqual(operations["ak.edge.push.command.unregister_device.v1"]["responses"]["204"]["content"], {})
+        self.assertEqual(operations["ak.edge.push.device_registration.command.unregister.v1"]["responses"]["204"]["content"], {})
 
     def test_guard_cannot_be_removed_or_raw_route_aliased(self):
         original = gate.MOCK_SOURCES[0].read_text(encoding="utf-8")

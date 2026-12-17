@@ -97,7 +97,7 @@ impl KeysEndpoints<'_> {
     }
 
     /// Claim a typed-in eight-character pairing code
-    /// (`ak.gate.account.read.claim_device_pairing_code.v1`). The caller's own
+    /// (`ak.gate.account.device_pairing.command.claim_code.v1`). The caller's own
     /// accepted-device session supplies the account, so this is the typed
     /// sibling of the short-link resolve rather than a weaker code-only
     /// authorization branch: it returns the same bootstrap plus the target
@@ -147,8 +147,9 @@ impl MlsEndpoints<'_> {
     }
 
     /// Fetch one unverified 0332 removal-targets projection from this member's
-    /// Account Station. Callers MUST verify the governance signature and exact
-    /// winning tree coordinates with `arkret_sdk::verify_mls_removal_targets`.
+    /// Account Station over the authenticated session. Callers MUST verify the
+    /// current governance identity, generation and winning tree coordinates with
+    /// `arkret_sdk::verify_mls_removal_targets`.
     pub async fn unverified_removal_targets(
         &self,
         request: &arkret_sdk::MlsRemovalTargetsReadRequestBody,
@@ -269,7 +270,39 @@ impl MlsEndpoints<'_> {
         if first.actor_id.signing_principal_id() != &principal_id {
             anyhow::bail!("KeyPackage actor does not match endpoint");
         }
-        let unsigned = arkret_sdk::KeyPackagesUploadFields {
+        let authority = first
+            .actor_id
+            .as_account_id()
+            .ok_or_else(|| anyhow::anyhow!("human MLS endpoint requires account"))?;
+        let bundle = garth::endpoint_auth::retained_directory_device(
+            crate::secure_key_store::default_secure_key_store("inkson").as_ref(),
+            authority,
+            &device_id,
+            &owner.authorization_event_ref,
+            chrono::Utc::now(),
+        )?;
+        for record in records {
+            let bytes = arkret_sdk::base64url_decode(record.keypackage.as_bytes())?;
+            let id = arkret_sdk::mls::endpoint_auth_bundle_id_from_key_package_bytes(&bytes)?;
+            anyhow::ensure!(
+                id.as_ref() == Some(&bundle.endpoint_auth_bundle_id),
+                "MLS package was created under different endpoint authority"
+            );
+            let leaf = arkret_sdk::mls::author_leaf_from_key_package_bytes(&bytes, 0)?;
+            let expected = arkret_sdk::canonical::ed25519_pubkey_to_did_key_multibase(
+                &leaf
+                    .signature_key
+                    .as_slice()
+                    .try_into()
+                    .map_err(|_| anyhow::anyhow!("invalid MLS signing key"))?,
+            );
+            anyhow::ensure!(
+                signer.public_key_multibase().as_deref() == Some(expected.as_str()),
+                "MLS package signing key differs from active device"
+            );
+        }
+        let body = arkret_models_crypto::KeyPackagesUploadRequestBody {
+            endpoint_auth_bundles: vec![bundle],
             actor_id: first.actor_id.clone(),
             device_id: Some(device_id),
             agent_verification_method: None,
@@ -279,9 +312,7 @@ impl MlsEndpoints<'_> {
             strand_id: None,
             mls_group_id: None,
         };
-        let endpoint_signature =
-            crate::mls_api_helpers::sign_keypackage_upload_batch_with_signer(&signer, &unsigned)?;
-        let body = unsigned.into_signed(endpoint_signature);
+        body.validate_shape().map_err(anyhow::Error::msg)?;
         self.transport
             .http()
             .keypackages_upload(&body)
@@ -323,15 +354,14 @@ impl MlsEndpoints<'_> {
         if keypackage_refs.is_empty() {
             anyhow::bail!("KeyPackage revoke batch is empty");
         }
-        let unsigned = arkret_sdk::KeyPackagesRevokeFields {
+        let body = arkret_models_crypto::KeyPackagesRevokeRequestBody {
             keypackage_refs,
             device_id: device_id.clone(),
             reason: None,
         };
-        let signature = crate::mls_api_helpers::sign_keypackage_revoke_batch(&unsigned)?;
         self.transport
             .http()
-            .keypackages_revoke(&unsigned.into_signed(signature))
+            .keypackages_revoke(&body)
             .await
             .map_err(anyhow::Error::from)
     }
@@ -391,7 +421,7 @@ impl MlsEndpoints<'_> {
     }
 
     /// Read the exact outcome of the claim a Welcome names from this
-    /// endpoint's own Account Station (`ak.self.keys.keypackages.read.claim.v1`)
+    /// endpoint's own Account Station (`ak.self.keys.keypackage_claim.read.resolve.v1`)
     /// and verify its receipt before anything is decrypted
     /// (device-lifecycle.md §9 `claims/query`). The receipt must be this
     /// Station's own, signed under its service key effective at `claimed_at`.
@@ -427,6 +457,12 @@ impl MlsEndpoints<'_> {
         arkret_sdk::verify_keypackage_claim_outcome(&outcome, &resolution).map_err(|error| {
             anyhow::anyhow!("KeyPackage claim receipt signature is invalid: {error}")
         })?;
+        garth::endpoint_auth::verify_claim_endpoints(
+            crate::secure_key_store::default_secure_key_store("inkson").as_ref(),
+            &outcome,
+            None,
+        )
+        .await?;
         Ok((outcome, station))
     }
 
@@ -480,7 +516,7 @@ impl MlsEndpoints<'_> {
         } else {
             body
         };
-        let expected_request = body.unsigned_request();
+
         let expected_service_binding = body.service_binding.clone();
         let expected_request_digest =
             arkret_sdk::Hash::new(arkret_sdk::canonical::canonical_sha256(&body)?)?;
@@ -506,8 +542,8 @@ impl MlsEndpoints<'_> {
             .validate_shape()
             .map_err(|error| anyhow::anyhow!("KeyPackage claim outcome is invalid: {error}"))?;
         let receipt = &outcome.claim_receipt;
-        if receipt.request != expected_request
-            || receipt.source_id != expected_service_binding.source_id
+        outcome.validate_for_request(&body)?;
+        if receipt.source_id != expected_service_binding.source_id
             || receipt.destination_id != expected_service_binding.destination_id
             || receipt.request_digest != expected_request_digest
             || receipt.expires_at <= chrono::Utc::now()
@@ -538,6 +574,12 @@ impl MlsEndpoints<'_> {
         arkret_sdk::verify_keypackage_claim_outcome(&outcome, &destination_resolution).map_err(
             |error| anyhow::anyhow!("KeyPackage claim receipt signature is invalid: {error}"),
         )?;
+        garth::endpoint_auth::verify_claim_endpoints(
+            crate::secure_key_store::default_secure_key_store("inkson").as_ref(),
+            &outcome,
+            Some(chrono::Utc::now()),
+        )
+        .await?;
         Ok(outcome)
     }
 }

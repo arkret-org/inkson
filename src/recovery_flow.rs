@@ -24,6 +24,32 @@ use serde_json::Value;
 
 use crate::transport::TransportClient;
 
+pub(crate) fn endpoint_policy_core(
+    policy: &RecoveryPolicy,
+) -> anyhow::Result<arkret_wire::EndpointRecoveryPolicyCore> {
+    use arkret_wire::EndpointCustodyMode;
+    let core = arkret_wire::EndpointRecoveryPolicyCore {
+        policy_revision: policy.policy_revision,
+        policy_digest: arkret_wire::Hash::new(arkret_sdk::canonical::canonical_sha256(policy)?)?,
+        custody_mode: if policy.methods.iter().any(|method| {
+            matches!(
+                method,
+                arkret_sdk::RecoveryMethod::TrustedRecoveryService { .. }
+            )
+        }) {
+            EndpointCustodyMode::EnterpriseCustodial
+        } else {
+            EndpointCustodyMode::SelfCustodial
+        },
+        methods: policy.methods.clone(),
+        cooldown_ms: policy.cooldown_ms.unwrap_or_default(),
+        not_before: policy.not_before.unwrap_or(policy.issued_at),
+        expires_at: policy.expires_at,
+    };
+    core.validate_shape()?;
+    Ok(core)
+}
+
 /// Return the accepted policy from the already-validated transport DTO.
 pub fn active_recovery_policy(outcome: &RecoveryPolicyStatusView) -> Option<RecoveryPolicySummary> {
     outcome
@@ -204,6 +230,7 @@ pub fn build_signed_genesis_recovery_policy_for_session_device(
             trust_domain,
             key_material,
             &verification_method,
+            None,
             |bytes| signer.sign_raw(bytes),
         );
     }
@@ -249,8 +276,31 @@ fn build_signed_genesis_recovery_policy_with_signer(
         trust_domain,
         key_material,
         verification_method,
+        None,
         |bytes| signer.sign_raw(bytes),
     )
+}
+
+pub(crate) fn founding_recovery_policy(
+    principal: &arkret_sdk::Did,
+    account: &arkret_sdk::AccountId,
+    trust_domain: &str,
+    device: &arkret_sdk::DeviceId,
+    keys: &arkret_sdk::identity_root::IdentityRecoveryKeyMaterial,
+    signer: &crate::event_signer::InksonEventSigner,
+    at: chrono::DateTime<chrono::Utc>,
+) -> anyhow::Result<RecoveryPolicy> {
+    let method = format!("{principal}#{device}");
+    let value = build_signed_genesis_recovery_policy_with_raw_signer(
+        principal,
+        account,
+        trust_domain,
+        keys,
+        &method,
+        Some((device, at)),
+        |bytes| signer.sign_raw(bytes),
+    )?;
+    Ok(serde_json::from_value(value)?)
 }
 
 fn build_signed_genesis_recovery_policy_with_raw_signer(
@@ -259,6 +309,7 @@ fn build_signed_genesis_recovery_policy_with_raw_signer(
     trust_domain: &str,
     key_material: &arkret_sdk::identity_root::IdentityRecoveryKeyMaterial,
     verification_method: &str,
+    founding: Option<(&arkret_sdk::DeviceId, chrono::DateTime<chrono::Utc>)>,
     sign_raw: impl Fn(&[u8]) -> Result<Vec<u8>, crate::event_signer::EventSignerError>,
 ) -> anyhow::Result<Value> {
     let trust_domain = trust_domain.trim();
@@ -270,7 +321,22 @@ fn build_signed_genesis_recovery_policy_with_raw_signer(
         anyhow::bail!("recovery policy principal projection does not match account authority");
     }
     principal_scoped_recovery_policy_verification_method_id(principal_did, verification_method)?;
-    let issued_at = chrono::Utc::now();
+    // A retry must reproduce the exact policy committed by the cold root.
+    // The founding Device and policy live in distinct identifier namespaces.
+    let (issued_at, policy_nonce) = match founding {
+        Some((device, at)) => (
+            at,
+            device
+                .as_str()
+                .strip_prefix("ak:device:")
+                .ok_or_else(|| anyhow::anyhow!("malformed founding device"))?
+                .to_owned(),
+        ),
+        None => (
+            crate::clock::now_utc_millis(),
+            crate::operation::uuid_v7().to_string(),
+        ),
+    };
     let key_expires_at = issued_at + chrono::Duration::days(3650);
     let recovery_proof_ref = DidUrl::new(format!("{principal_did}#recovery-proof-0"))
         .map_err(|error| anyhow::anyhow!(error))?;
@@ -278,7 +344,7 @@ fn build_signed_genesis_recovery_policy_with_raw_signer(
         .map_err(|error| anyhow::anyhow!(error))?;
     let mut typed_policy = RecoveryPolicy {
         schema: arkret_sdk::SchemaId::RECOVERY_POLICY_V1.to_owned(),
-        policy_id: PolicyId::new(format!("ak:policy:{}", crate::operation::uuid_v7()))?,
+        policy_id: PolicyId::new(format!("ak:policy:{policy_nonce}"))?,
         account_id: account_id.clone(),
         policy_revision: 1,
         supersedes_id: None,
@@ -412,6 +478,16 @@ pub async fn ensure_active_recovery_policy(
         holder.jkt(),
         device_id,
     ))?;
+    let original = accepted_pcr_genesis_unit.founding_authorize();
+    let payload: arkret_sdk::DeviceAuthorizePayload =
+        serde_json::from_value(serde_json::to_value(&original.payload)?)?;
+    let cert = payload
+        .account_generation_cert
+        .ok_or_else(|| anyhow::anyhow!("founding account certificate unavailable"))?;
+    anyhow::ensure!(
+        cert.account_id == *account_id && cert.anchor_device_id == *device_id,
+        "recovery policy publication requires the registered founding device"
+    );
     let submission = if let Some(saved) = pending {
         let (original, submission): (String, arkret_wire::EventAdmissionSubmission) =
             serde_json::from_str(&saved)?;
@@ -420,23 +496,46 @@ pub async fn ensure_active_recovery_policy(
                 && submission.event.require_realm_id()? == *principal_control_realm_id,
             "pending recovery publication requires its original grant, holder and Realm"
         );
-        let policy: RecoveryPolicy =
-            serde_json::from_value(submission.event.payload["value"].clone())?;
+        let pending_payload: arkret_sdk::RecoveryPolicySetPayload =
+            serde_json::from_value(serde_json::to_value(&submission.event.payload)?)?;
+        pending_payload.validate_shape()?;
+        let policy = &pending_payload.value;
         anyhow::ensure!(
-            &policy.account_id == account_id,
-            "pending recovery policy Account changed"
+            &policy.account_id == account_id
+                && policy.policy_revision == 1
+                && policy.supersedes_id.is_none()
+                && pending_payload.recovery_policy_cert.is_none()
+                && endpoint_policy_core(policy)? == cert.initial_recovery_policy,
+            "pending recovery policy differs from the registration commitment"
         );
-        validate_recovery_key_pair(&policy, key_material, chrono::Utc::now())?;
+        validate_recovery_key_pair(policy, key_material, chrono::Utc::now())?;
         submission
     } else {
         let description = api.describe().await?;
-        let body = build_signed_genesis_recovery_policy_for_session_device(
+        let signer = match crate::event_signer::active_signer() {
+            Some(signer) => signer,
+            None => {
+                default_principal_scoped_recovery_policy_signer(principal_did, device_id)?.into()
+            }
+        };
+        anyhow::ensure!(
+            signer.device_id() == Some(device_id.as_str()),
+            "recovery policy publication requires the original founding device"
+        );
+        let policy = founding_recovery_policy(
             principal_did,
             account_id,
             description.trust_domain.as_str(),
             device_id,
             key_material,
+            &signer,
+            cert.issued_at,
         )?;
+        anyhow::ensure!(
+            endpoint_policy_core(&policy)? == cert.initial_recovery_policy,
+            "recovery policy differs from the registration commitment"
+        );
+        let body = serde_json::to_value(policy)?;
         prepare_recovery_policy(
             api,
             principal_did,
@@ -473,6 +572,7 @@ async fn prepare_recovery_policy(
     let policy: RecoveryPolicy = serde_json::from_value(policy_value)?;
     policy.validate_shape()?;
     let recovery_payload = arkret_sdk::RecoveryPolicySetPayload {
+        recovery_policy_cert: None,
         policy_id: policy.policy_id.clone(),
         value: policy,
     };
@@ -727,7 +827,7 @@ pub async fn ensure_recovery_policy(
 }
 
 #[cfg(test)]
-pub(crate) use tests::recovery_unlock_fixture_for_principal;
+pub(crate) use tests::verified_recovery_fixture;
 
 #[cfg(test)]
 mod tests {
@@ -757,26 +857,39 @@ mod tests {
         RecoveryPolicySummary,
         arkret_sdk::RecoverySession,
     ) {
-        recovery_unlock_fixture_for_principal("did:webvh:z6mkfixture:principal.example")
+        let (words, key, policy, session, _) = verified_recovery_fixture();
+        (words, key, policy, session)
     }
 
-    pub(crate) fn recovery_unlock_fixture_for_principal(
-        principal_did: &str,
-    ) -> (
+    pub(crate) fn verified_recovery_fixture() -> (
         String,
         arkret_sdk::identity_root::IdentityRecoveryKeyMaterial,
         RecoveryPolicySummary,
         arkret_sdk::RecoverySession,
+        arkret_sdk::Did,
     ) {
+        use arkret_test_kit::pcr_genesis::{HumanPcrFixtureInput, HumanPcrOriginalsFixture};
         crate::operation::set_authoring_station_id(None);
-        let principal_did = arkret_sdk::Did::new(principal_did.to_owned()).unwrap();
-        let account_id = arkret_sdk::AccountId::new(
-            arkret_sdk::project_did_to_core_id(&principal_did).unwrap(),
-            arkret_sdk::DidCoreId::new(
-                "ak:did_core:webvh:z6mkfixture:onboarding-station.example".to_owned(),
-            )
+        let holder = HumanPcrOriginalsFixture::webvh(HumanPcrFixtureInput {
+            station_id: &arkret_sdk::DidCoreId::new("ak:did_core:web:station.example").unwrap(),
+            endpoint: &url::Url::parse("https://principal.example/").unwrap(),
+            root_seed: [11; 32],
+            next_root_seed: [12; 32],
+            device_seed: [9; 32],
+            device_hpke_private_key: [13; 32],
+            device_id: "ak:device:01964137-0000-7000-8000-000000000001"
+                .parse()
+                .unwrap(),
+            genesis_salt: arkret_wire::GenesisSalt::new(arkret_sdk::canonical::base64url_encode(
+                [61; 32],
+            ))
             .unwrap(),
-        );
+            created_at: crate::clock::now_utc_canonical() - chrono::Duration::minutes(1),
+        })
+        .unwrap();
+        let principal_did = holder.resolution.did;
+        let account_id = holder.account;
+        let mut prefix = holder.endpoint_auth_bundle.bundle;
         let words = crate::recovery_crypto::format_recovery_key(&[7_u8; 32]);
         let key_material =
             arkret_sdk::identity_root::derive_identity_recovery_key_material_from_bip39(
@@ -836,6 +949,20 @@ mod tests {
             device_signing_key.verifying_key().as_bytes(),
         );
         let created_at = policy.issued_at;
+        let certificate = &mut prefix.generation_entries[0].certificate;
+        certificate.issued_at = created_at;
+        certificate.initial_recovery_policy = endpoint_policy_core(&policy).unwrap();
+        use arkret_signatures::endpoint_auth::{
+            generation_certificate_input, sign_endpoint_input, sign_generation_anchor_pop,
+        };
+        sign_generation_anchor_pop(certificate, &[9; 32]).unwrap();
+        certificate.authority_proof.signatures = vec![
+            sign_endpoint_input(
+                &generation_certificate_input(certificate).unwrap(),
+                &[11; 32],
+            )
+            .unwrap(),
+        ];
         // Exercise a whole-second expiry: chrono's generic JSON serializer
         // omits .000, whereas the wire contract requires millisecond precision.
         let expires_at = chrono::DateTime::from_timestamp(
@@ -856,7 +983,8 @@ mod tests {
             "policy_id": policy.policy_id,
             "policy_revision": policy.policy_revision,
             "identity_model": "pcr_policy",
-            "current_device_generation_ref": 3,
+            "current_device_generation": 1,
+            "current_endpoint_auth_bundle": prefix,
             "realm_stream_head": {
                 "stream_ref": {"kind": "realm", "realm_id": realm_id},
                 "stream_position": 12,
@@ -890,7 +1018,7 @@ mod tests {
         }))
         .unwrap();
         session.validate_shape().unwrap();
-        (words, key_material, summary, session)
+        (words, key_material, summary, session, principal_did)
     }
 
     #[test]

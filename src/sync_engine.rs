@@ -242,6 +242,7 @@ impl AccountTransportProvider {
                     }
                 }),
             replace_filter,
+            include_authority_signatures: None,
         }
     }
 
@@ -573,6 +574,7 @@ impl NativeAccountHost {
             filter: Some(selected_account_filter(&ctx)),
             realm_list_parameters: None,
             replace_filter: None,
+            include_authority_signatures: None,
         };
         let selected_detail_invalidation_revision = ctx
             .state_store
@@ -933,12 +935,10 @@ impl AccountFrameStep {
 
     /// `(lost, limited)` of the delivered to-device window, when there was one.
     fn to_device_window(&self) -> Option<(bool, bool)> {
-        self.frame.to_device.as_ref().map(|container| {
-            (
-                container.lost.unwrap_or(false),
-                container.limited.unwrap_or(false),
-            )
-        })
+        self.frame
+            .to_device
+            .as_ref()
+            .map(|container| (container.lost.unwrap_or(false), container.has_more))
     }
 
     fn to_device_ack_token(&self) -> Option<&str> {
@@ -957,7 +957,7 @@ impl AccountFrameStep {
         if container.lost.unwrap_or(false) {
             return Some(String::new());
         }
-        if container.limited.unwrap_or(false) {
+        if container.has_more {
             return container.next_cursor.clone();
         }
         None
@@ -3434,15 +3434,12 @@ async fn drain_device_pages(
         let page = fetch((!cursor.is_empty()).then_some(cursor.as_str())).await?;
         persist(&page.deliveries).await?;
         if !page.deliveries.is_empty()
-            && to_device_window_safe_for_ingest_ack(Some((
-                page.lost.unwrap_or(false),
-                page.limited.unwrap_or(false),
-            )))
+            && !page.lost.unwrap_or(false)
             && let Some(token) = page.acknowledgement_token.as_deref()
         {
             ack(token).await?;
         }
-        if !(page.has_more || page.limited.unwrap_or(false)) {
+        if !page.has_more {
             return Ok(());
         }
         next = Some(
@@ -3836,6 +3833,10 @@ pub(crate) fn apply_account_data_entries(
     entries: &[arkret_sdk::Event],
     authority: &arkret_sdk::AccountId,
 ) -> anyhow::Result<Option<String>> {
+    garth::validate_account_data_updates(
+        entries,
+        &arkret_sdk::ActorId::account(authority.clone()),
+    )?;
     let mut synced_theme = None;
     for entry in entries {
         let Some(account_data_key) = entry.payload.get("key").and_then(Value::as_str) else {
@@ -4146,7 +4147,6 @@ mod tests {
                             acknowledgement_token: Some(format!("ack-{number}")),
                             next_cursor: (number < 3).then(|| (number + 1).to_string()),
                             has_more: number < 3,
-                            limited: None,
                             lost: None,
                         })
                     },
@@ -4437,6 +4437,7 @@ mod tests {
                 filter: projector.request_filter.clone(),
                 realm_list_parameters: None,
                 replace_filter: None,
+                include_authority_signatures: None,
             };
             let mut folder = arkret_sdk::AccountSubscribeFolder::for_request(&request);
             folder
@@ -4830,12 +4831,13 @@ mod tests {
             filter: None,
             realm_list_parameters: None,
             replace_filter: None,
+            include_authority_signatures: None,
         };
         let mut folder = arkret_sdk::AccountSubscribeFolder::for_request(&request);
         folder
             .push(
                 serde_json::from_value(
-                    json!({"kind":"delta","cursor":"ak:cursor:blocklist-delta","partial":false}),
+                    json!({"kind":"delta","cursor":"ak:cursor:blocklist-delta"}),
                 )
                 .unwrap(),
             )
@@ -5300,7 +5302,6 @@ mod tests {
             "{}\n{}\n{}\n",
             json!({
                 "kind": "committed_event",
-                "cursor": "ak:cursor:realmframe1",
                 "payload": {"commit": accepted.commit, "event": accepted.event}
             }),
             json!({ "kind": "catchup_complete", "stream_ref":accepted.commit.stream_ref,
@@ -5359,7 +5360,7 @@ mod tests {
                     arkret_sdk::EventKind::MemberState.as_str().to_owned(),
                     json!({
                         "realm_id": realm_id,
-                        "member_id": {"kind":"account","account_id":{"principal_id":"ak:did_core:web:bob.example","station_id":"ak:did_core:web:principal.example"}},
+                        "member_actor_id": {"kind":"account","account_id":{"principal_id":"ak:did_core:web:bob.example","station_id":"ak:did_core:web:principal.example"}},
                         "membership": "join"
                     }),
                 ),
@@ -5367,7 +5368,6 @@ mod tests {
                     arkret_sdk::EventKind::InviteAccept.as_str().to_owned(),
                     json!({
                         "invite_id": "ak:invite:AT75JCcnHexLP4y-Juac4pnRIpfUaiaat4XhL9W7g610",
-                        "invitee_account_id": {"principal_id":"ak:did_core:web:alice.example","station_id":"ak:did_core:web:station.example"},
                         "expected_state": "pending"
                     }),
                 ),
@@ -5410,7 +5410,6 @@ mod tests {
             arkret_sdk::EventKind::InviteAccept.as_str(),
             json!({
                 "invite_id": "ak:invite:AT75JCcnHexLP4y-Juac4pnRIpfUaiaat4XhL9W7g610",
-                        "invitee_account_id": {"principal_id":"ak:did_core:web:alice.example","station_id":"ak:did_core:web:station.example"},
                 "expected_state": "pending"
             }),
             "alice.example",
@@ -5490,14 +5489,14 @@ mod tests {
                 arkret_models_collaboration::sync_frames::account_subscribe::RealmSyncEntry,
             >(json!({
                 "member_roster": {
-                    "entries": [{
+                    "members": [{
                         "actor_id": {"kind":"account","account_id":{
                             "principal_id":actor_id,
                             "station_id":"ak:did_core:web:principal.example"
                         }},
                         "membership": membership
                     }],
-                    "limited": false
+                    "has_more": false
                 }
             }))
             .unwrap();
@@ -5574,12 +5573,12 @@ mod tests {
             "principal_id":principal,"state":"active","devices":[{
                 "device_id":device,"status":"revoked","verification_state":"verified",
                 "verification_source":"pairing_code",
-                "authorized_event_ref":authorization_event,
+                "authorized_event_id":authorization_event,
                 "revocation_states":[{
                     "schema":"ak.schema.device_revocation_state.v1",
                     "account_id":account,
                     "device_id":device,"target_device_authorize_event_id":authorization_event,
-                    "target_device_generation_ref":1,"proposal_event_id":proposal_event,
+                    "target_device_generation":1,"proposal_event_id":proposal_event,
                     "accepted_at":"2026-09-22T00:00:00.000Z",
                     "acceptance_sequence":1,"status":"revoked",
                     "committed_at":"2026-09-22T00:00:01.000Z"

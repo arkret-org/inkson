@@ -23,6 +23,7 @@ async fn submit(
         );
         let mut request = original.request(command);
         if !signatures.trim().is_empty() {
+            original.approval_material()?;
             request.approval_signatures = Some(serde_json::from_str(signatures.trim())?);
         }
         request.validate()?;
@@ -401,68 +402,29 @@ pub(super) fn page(
             return empty();
         };
         let mut children = vec![paragraph("muted", tr("applets.configure_pending"))];
-        if let Some(review) = record
-            .outcome
-            .as_ref()
-            .and_then(|outcome| outcome.review_request_id.as_ref())
-        {
+        if let Ok(outcome) = record.approval_material() {
             children.push(paragraph(
                 "mono",
-                applet_value_label("applets.review_id", &review.to_string()),
+                applet_value_label(
+                    "applets.configuration_request_id",
+                    outcome.request_id.as_ref(),
+                ),
             ));
-            if let Some(event) = record
-                .outcome
-                .as_ref()
-                .and_then(|outcome| outcome.source_response_body.as_ref())
-                .and_then(|source| source.create_event.clone())
-            {
-                let shared = (|| -> anyhow::Result<String> {
-                    let candidate: arkret_models_integration::RealmActorCreatePayload =
-                        serde_json::from_value(serde_json::to_value(&event.payload)?)?;
-                    let operation = match candidate.actor_role {
-                        arkret_models_integration::RealmActorCreatePayloadActorRole::Bot => {
-                            arkret_sdk::ManagementOperation::CreateBot
-                        }
-                    };
-                    let request = arkret_sdk::ManagementReviewRequestBody {
-                        request_id: review.to_string(),
-                        effective_scope: record.intent.effective_scope.clone(),
-                        management_operation: operation,
-                        requester_actor_id: event.actor_id.clone(),
-                        target: arkret_sdk::ManagementReviewTarget::Event { event },
-                        configuration_ref: Some(
-                            arkret_models_integration::AppletConfigurationRef {
-                                request_id: record.intent.request_id.clone(),
-                                intent_digest: record
-                                    .outcome
-                                    .as_ref()
-                                    .ok_or_else(|| {
-                                        anyhow::anyhow!("Missing configuration outcome")
-                                    })?
-                                    .intent_digest
-                                    .clone(),
-                            },
-                        ),
-                    };
-                    crate::transport::management_review::candidate(&request)?;
-                    Ok(serde_json::to_string_pretty(&request)?)
-                })();
-                if let Ok(shared) = shared {
-                    children.push(action(
-                        scope,
-                        st.context.clone(),
-                        "applet-export-review",
-                        "applets.export_review",
-                        "secondary",
-                        true,
-                        move || {
-                            crate::components::platform_io::download_text_as_file(
-                                "applet-review.json",
-                                &shared,
-                            )
-                        },
-                    ));
-                }
+            if let Ok(shared) = serde_json::to_string_pretty(outcome) {
+                children.push(action(
+                    scope,
+                    st.context.clone(),
+                    "applet-export-review",
+                    "applets.export_review",
+                    "secondary",
+                    true,
+                    move || {
+                        crate::components::platform_io::download_text_as_file(
+                            "applet-configuration.json",
+                            &shared,
+                        )
+                    },
+                ));
             }
             children.push(field(
                 scope,

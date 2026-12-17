@@ -859,7 +859,7 @@ mod tests {
             nonce: bundle.current_assertion.nonce.clone(),
         };
         let freshness = arkret_identity::RealmAuthorityFreshness::new(
-            bundle.bundle_issued_at + chrono::Duration::seconds(50),
+            bundle.current_assertion.signature.created_at + chrono::Duration::seconds(50),
             request.nonce.clone(),
         );
         let mut replica = garth::RealmReplica::new(realm.clone());
@@ -889,6 +889,7 @@ mod tests {
                             limit: 3,
                         },
                         arkret_sdk::StreamScanResponseBody {
+                            endpoint_auth_bundles: vec![],
                             committed_events: rows,
                             readable_floor: Some(arkret_sdk::ReadableFloor {
                                 oldest_position: 0,
@@ -1040,9 +1041,9 @@ mod tests {
         let second = make(1, Some(first_commit.commit_id.clone()), 2);
         let fork = make(1, Some(first_commit.commit_id.clone()), 3);
         let bodies = [
-            serde_json::json!({"committed_events":[first.clone(),second],"readable_floor":{"oldest_position":0,"floor_commit_id":first_commit.commit_id,"floor_reason":"stream_start"},"truncated":false}),
-            serde_json::json!({"committed_events":[first.clone()],"readable_floor":{"oldest_position":0,"floor_commit_id":first_commit.commit_id,"floor_reason":"stream_start"},"truncated":false}),
-            serde_json::json!({"committed_events":[first,fork],"readable_floor":{"oldest_position":0,"floor_commit_id":first_commit.commit_id,"floor_reason":"stream_start"},"truncated":false}),
+            serde_json::json!({"committed_events":[first.clone(),second],"readable_floor":{"oldest_position":0,"floor_commit_id":first_commit.commit_id,"floor_reason_code":"stream_start"},"truncated":false}),
+            serde_json::json!({"committed_events":[first.clone()],"readable_floor":{"oldest_position":0,"floor_commit_id":first_commit.commit_id,"floor_reason_code":"stream_start"},"truncated":false}),
+            serde_json::json!({"committed_events":[first,fork],"readable_floor":{"oldest_position":0,"floor_commit_id":first_commit.commit_id,"floor_reason_code":"stream_start"},"truncated":false}),
         ];
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}/", listener.local_addr().unwrap());
@@ -1224,7 +1225,7 @@ mod tests {
             nonce: bundle.current_assertion.nonce.clone(),
         };
         let freshness = arkret_identity::RealmAuthorityFreshness::new(
-            bundle.bundle_issued_at + chrono::Duration::seconds(50),
+            bundle.current_assertion.signature.created_at + chrono::Duration::seconds(50),
             request.nonce.clone(),
         );
         let stream = arkret_sdk::StreamRef::Realm {
@@ -1242,6 +1243,7 @@ mod tests {
                     limit: 3,
                 },
                 arkret_sdk::StreamScanResponseBody {
+                    endpoint_auth_bundles: vec![],
                     committed_events: std::iter::once(arkret_sdk::CommittedEventView::Full(
                         arkret_sdk::CommittedEventFullView {
                             commit: bundle.genesis_commit.clone(),
@@ -1382,7 +1384,7 @@ mod tests {
             nonce: bundle.current_assertion.nonce.clone(),
         };
         let freshness = arkret_identity::RealmAuthorityFreshness::new(
-            bundle.bundle_issued_at + chrono::Duration::seconds(50),
+            bundle.current_assertion.signature.created_at + chrono::Duration::seconds(50),
             request.nonce.clone(),
         );
         let stream = arkret_sdk::StreamRef::Realm {
@@ -1400,6 +1402,7 @@ mod tests {
                     limit: 4,
                 },
                 arkret_sdk::StreamScanResponseBody {
+                    endpoint_auth_bundles: vec![],
                     committed_events: std::iter::once(arkret_sdk::CommittedEventView::Full(
                         arkret_sdk::CommittedEventFullView {
                             commit: bundle.genesis_commit.clone(),
@@ -1450,21 +1453,23 @@ mod tests {
             1
         );
         store
-            .apply_read_cursor_outcome(arkret_sdk::ReadCursorMarker {
-                realm_id: realm.clone(),
-                actor_id: actor.clone(),
-                device_id: arkret_sdk::DeviceId::new(
-                    "ak:device:0196419b-0000-7000-8000-000000000001",
-                )
-                .unwrap(),
-                read_scope: read_scope_for_cursor(realm.as_str(), Some(chats[0].as_str())),
-                position: serde_json::from_value(serde_json::json!({
-                    "event_id": items[0].event.event_id,
-                    "hlc": "01970e589d21-0001-a13f9c2e",
-                }))
-                .unwrap(),
-                updated_at: Utc::now(),
-            })
+            .apply_read_cursor_outcome((
+                actor.clone(),
+                arkret_sdk::ReadCursorMarker {
+                    realm_id: realm.clone(),
+                    device_id: arkret_sdk::DeviceId::new(
+                        "ak:device:0196419b-0000-7000-8000-000000000001",
+                    )
+                    .unwrap(),
+                    read_scope: read_scope_for_cursor(realm.as_str(), Some(chats[0].as_str())),
+                    position: serde_json::from_value(serde_json::json!({
+                        "event_id": items[0].event.event_id,
+                        "hlc": "01970e589d21-0001-a13f9c2e",
+                    }))
+                    .unwrap(),
+                    updated_at: Utc::now(),
+                },
+            ))
             .unwrap();
         let restarted = LocalStateStore::with_path(&path);
         let counts = restarted.direct_chat_unread_counts(&realm, &actor, &allowed);
@@ -1534,8 +1539,9 @@ mod tests {
             bundle.genesis_commit.authority_ref =
                 arkret_sdk::StreamCommitAuthorityRef::GenesisOrChangeEvent(event.event_id.clone());
             bundle.genesis_commit = station.seal_commit(bundle.genesis_commit);
-            bundle.realm_stream_head.commit_id = bundle.genesis_commit.commit_id.clone();
-            bundle.current_assertion.realm_stream_head = bundle.realm_stream_head.clone();
+            bundle.current_assertion.realm_stream_head.commit_id =
+                bundle.genesis_commit.commit_id.clone();
+
             let nonce = bundle.current_assertion.nonce.clone();
             station.reassert_for_nonce(&mut bundle, nonce.clone(), fixture_time(50));
             let request = arkret_sdk::RealmAuthorityBundleRequestBody {
@@ -1556,6 +1562,7 @@ mod tests {
                 .apply_verified_scan(
                     &scan,
                     arkret_sdk::StreamScanResponseBody {
+                        endpoint_auth_bundles: vec![],
                         committed_events: vec![arkret_sdk::CommittedEventView::Full(
                             arkret_sdk::CommittedEventFullView {
                                 commit: bundle.genesis_commit.clone(),

@@ -1345,8 +1345,8 @@ impl EventSubmitter {
                 ..
             } => Ok(VerifiedRelationCurrent {
                 primary_conflict_domain,
-                revision: Some(entry.revision),
-                value: Some(entry.value),
+                revision: Some(entry.revision.clone()),
+                value: Some(entry.relation(request.stream_ref.require_realm_id()?)?),
             }),
             ExactCurrentStateReadResponseBody::Present { .. } => {
                 anyhow::bail!("exact Relation current read returned another result family")
@@ -1439,7 +1439,7 @@ impl EventSubmitter {
                 && matches!(&signature.input.approval_target,arkret_sdk::ApprovalTarget::Event{event_id} if *event_id==submission.event.event_id)
             ),"Current Account did not approve this Ghost original");
             let context =
-                crate::transport::management_review::ghost_producer(self.http(), &submission.event)
+                crate::transport::ghost_producer::ghost_producer(self.http(), &submission.event)
                     .await?;
             return Ok(arkret_sdk::VerifiedSubmission::verify(request, |_| {
                 Ok(context.clone())
@@ -1754,13 +1754,13 @@ impl EventSubmitter {
         &self,
         intent: &EventIntent,
     ) -> anyhow::Result<arkret_sdk::AuthoredEvent> {
-        let digest_suite = self.digest_suite_for_intent(&intent)?;
+        let digest_suite = self.digest_suite_for_intent(intent)?;
         let proof_context = self.event_proof_context(digest_suite).await?;
         let mut event = intent
             .clone()
             .author_with_digest_suite(digest_suite)
             .map_err(|error| anyhow::anyhow!("author Event: {error}"))?;
-        self.sign_authored_event(&intent, &mut event, proof_context)?;
+        self.sign_authored_event(intent, &mut event, proof_context)?;
         Ok(event)
     }
 
@@ -2099,13 +2099,13 @@ impl EventSubmitter {
         }
         if intent.kind() == &arkret_sdk::EventKind::StrandWatchSet {
             let payload = intent.typed_payload::<arkret_sdk::event_spec::StrandWatchSet>()?;
-            let request = arkret_sdk::StrandWatchCurrentRequestBody {
+            let request = crate::watch_observation::StrandWatchTarget {
                 realm_id: intent
                     .realm_id_opt()
                     .ok_or_else(|| anyhow::anyhow!("watch write omits Realm"))?
                     .clone(),
                 strand_id: payload.strand_id,
-                watcher_actor_id: payload.watcher_actor_id,
+                watcher_actor_id: intent.actor_id().clone(),
             };
             ensure_strand_watch_settled(self.authority()?, &request).await?;
         }
@@ -4740,10 +4740,11 @@ impl EventSubmitter {
             expires_at: envelope.expires_at,
             proof: arkret_sdk::CallInvitationProof {
                 verification_method: envelope.proof.verification_method.to_string(),
-                jws: String::new(),
+                signature: String::new(),
             },
         };
-        invitation.proof.jws = signer.detached_jws_over_payload(&invitation.signature_input()?)?;
+        invitation.proof.signature =
+            signer.detached_jws_over_payload(&invitation.signature_input()?)?;
         Ok(arkret_sdk::CallInvitationSendRequestBody {
             invitation,
             envelope,
@@ -4925,6 +4926,7 @@ pub(crate) fn creator_genesis_submission(
     )
 }
 
+#[cfg(test)]
 fn account_authority_http_client(
     authority_origin: &str,
 ) -> anyhow::Result<arkret_sdk::http_client::Client> {

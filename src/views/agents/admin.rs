@@ -1047,6 +1047,10 @@ fn runtime_key_section(scope: &Scope, state: &AgentPage, key_state: KeyState, id
             let revoke_id = key_id_str.clone();
             let show_fp_id = key_id_str.clone();
             let confirm_id = key_id_str.clone();
+            let renew = state.clone();
+            let renew_key = key_id_str.clone();
+            let renew_state = key_state.clone();
+            let renew_id = id.clone();
             let key_id_for_submit = entry.key_id.clone();
             let key_state_for_revoke = key_state.clone();
             let state_for_revoke = state.clone();
@@ -1075,6 +1079,23 @@ fn runtime_key_section(scope: &Scope, state: &AgentPage, key_state: KeyState, id
                                     Some(toggle_id.clone())
                                 };
                             });
+                        },
+                    ),
+                    action(
+                        scope,
+                        context.clone(),
+                        "agent-key-reconfirm-button",
+                        "agents.key.reconfirm",
+                        "secondary",
+                        scope.bond(move || !busy.get()),
+                        move || {
+                            renew.controller.clone().authorize_agent_runtime_key(
+                                renew.context.base_url.get(),
+                                renew.context.token.get(),
+                                renew_id.clone(),
+                                renew_state.clone(),
+                                RuntimeAuthorization::Reconfirm(renew_key.clone()),
+                            )
                         },
                     ),
                     action(
@@ -1279,9 +1300,24 @@ fn runtime_key_section(scope: &Scope, state: &AgentPage, key_state: KeyState, id
                         let submit_key_state = key_state.clone();
                         let submit_id = id.clone();
                         let submit_valid = valid.clone();
+                        let runtime_key_id = format!("agent-key-{}", crate::operation::uuid_v7());
+                        let proposal = match runtime_subject(&valid, &key_state, &runtime_key_id)
+                            .and_then(|subject| {
+                                crate::identity::endpoint_issuance::propose(
+                                    &key_state.controller_account_id,
+                                    subject,
+                                )
+                            }) {
+                            Ok(proposal) => proposal,
+                            Err(error) => return paragraph("callout danger", error.to_string()),
+                        };
+                        let signed_response = scope.cage(String::new());
                         stack(
                             "agent-key-verified-box",
                             vec![
+                                paragraph("muted","Send this request to the Agent runtime. Paste its signed response below before authorizing the key."),
+                                paragraph("mono",serde_json::to_string(&arkret_signatures::endpoint_auth::candidate::EndpointAgentCandidate{candidate:proposal.clone(),agent_key_scope:key_state.requested_scope.clone()}).unwrap_or_default()),
+                                Box::new(sapid::text_field().unstyled().class("input mono agent-key-candidate").multiline(true).value(signed_response).on_value_change(move|next|signed_response.revise(|v|*v=next))),
                                 line(
                                     "event-head",
                                     vec![
@@ -1334,7 +1370,7 @@ fn runtime_key_section(scope: &Scope, state: &AgentPage, key_state: KeyState, id
                                                         submit_state.context.token.get(),
                                                         submit_id.clone(),
                                                         submit_key_state.clone(),
-                                                        submit_valid.clone(),
+                                                        RuntimeAuthorization::Claim(Box::new((submit_valid.clone(),proposal.clone(),signed_response.get_untracked()))),
                                                     );
                                             },
                                         ),

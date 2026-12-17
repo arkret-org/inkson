@@ -635,13 +635,18 @@ pub(super) fn surface(
                                     "badge call-transcription-status call-transcription-finalizing",
                                     crate::i18n::tr("call.transcription_stopped"),
                                 ),
-                                TranscriptionState::Ready => label(
-                                    "badge call-transcription-status call-transcription-ready",
-                                    crate::i18n::tr("call.transcription_ready"),
-                                ),
-                                TranscriptionState::Failed => label(
-                                    "badge call-transcription-status call-transcription-failed",
-                                    crate::i18n::tr("call.transcription_failed"),
+                                TranscriptionState::Ready | TranscriptionState::Failed => label(
+                                    &format!(
+                                        "badge call-transcription-status call-transcription-{}",
+                                        transcription.as_data_state()
+                                    ),
+                                    crate::i18n::tr(
+                                        if transcription == TranscriptionState::Ready {
+                                            "call.transcription_ready"
+                                        } else {
+                                            "call.transcription_failed"
+                                        },
+                                    ),
                                 ),
                             }
                         }),

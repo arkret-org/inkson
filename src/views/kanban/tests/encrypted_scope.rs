@@ -811,7 +811,7 @@ async fn encrypted_private_patch_uses_checkpoint_proven_creator_snapshot() {
     );
     assert_eq!(patched["encrypted_content"]["value"]["version"], "1.0");
     assert_eq!(
-        patched["encrypted_content"]["value"]["encryption_context"]["group_state_ref"],
+        patched["encrypted_content"]["value"]["encryption_context"]["group_state_event_id"],
         accepted_ref.as_str()
     );
 }
@@ -995,7 +995,7 @@ async fn encrypted_private_patch_with_ready_checkpoint_replaces_plaintext() {
     // no fresh epoch-0 material and genesis is not emitted on this path.
     let _ = mls_events;
     assert_eq!(
-        patched["encrypted_content"]["value"]["encryption_context"]["group_state_ref"],
+        patched["encrypted_content"]["value"]["encryption_context"]["group_state_event_id"],
         base_group_state_ref
     );
     assert!(state.load().raw_operations.is_empty());

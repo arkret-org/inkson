@@ -317,12 +317,12 @@ impl StationFeature {
                 ServerReadDescribeV1,
                 SelfEventsCommandSubmitV1,
                 SelfCommittedEventReadScanV1,
-                OpenServiceReadResolutionV1,
+                OpenServiceResolutionResourceGetV1,
                 SelfSignerKeysReadResolveV1,
             ],
             Self::CreateSpace => &[SelfEventsCommandSubmitV1, SelfCommittedEventReadScanV1],
             Self::PublishKeyPackage => &[
-                SelfKeysKeypackagesUploadCreateV1,
+                SelfKeysKeypackagesCommandUploadV1,
                 SelfKeysKeypackagesCommandRevokeV1,
             ],
             Self::MlsAdmission => &[
@@ -931,7 +931,7 @@ mod tests {
             vec![
                 "ak.self.events.command.submit.v1 (http_json)",
                 "ak.self.committed_event.read.scan.v1 (http_json)",
-                "ak.open.service.read.resolution.v1 (http_json)",
+                "ak.open.service.resolution.resource.get.v1 (http_json)",
                 "ak.self.signer_keys.read.resolve.v1 (http_json)",
             ]
         );

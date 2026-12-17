@@ -353,7 +353,7 @@ mod tests {
             "series_sequence": 1,
             "created_at": "2026-09-27T00:00:00.000Z",
             "contents": [{ "item_kind": "mls_account_secret" }],
-            "encryption": { "recipient_method": "recovery_public_key" }
+            "encryption": { "recipient_kind": "recovery_public_key" }
         });
         assert!(!is_mls_account_secret_backup(&summary));
         assert!(!is_recovery_public_key_account_secret_backup(&summary));

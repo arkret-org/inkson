@@ -4,9 +4,9 @@ import { buildMockProblem, guardMockRoute, mockArkretApi, validateMockTransportR
 import { captureRouteHandler, driveOnce, mockOperations } from "./mockShapeDriver";
 
 const readCursors = { method: "GET", url: "https://local.host/_arkret/self/read-cursors" };
-const stream = { method: "GET", url: "https://local.host/_arkret/self/committed-events/subscribe" };
-const blob = { method: "GET", url: "https://local.host/_arkret/self/blob/get" };
-const signal = { method: "GET", url: "https://local.host/_arkret/self/signal/subscribe" };
+const stream = { method: "POST", url: "https://local.host/_arkret/self/committed-events/subscribe" };
+const blob = { method: "GET", url: "https://local.host/_arkret/self/blobs/ak:blob:sha256:431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460" };
+const signal = { method: "GET", url: "https://local.host/_arkret/self/signals/subscribe" };
 const validJson = { status: 200, contentType: "application/json", body: JSON.stringify({ markers: [] }) };
 
 test("Account fixture observation preserves the exact validated NDJSON delivery", async () => {
@@ -16,13 +16,14 @@ test("Account fixture observation preserves the exact validated NDJSON delivery"
     observeAccountSubscribe: (body, url) => observed.push({ body, url: url.href }),
   });
   const response = await driveOnce(captured.handler(), {
-    method: "GET",
-    url: "https://local.host/_arkret/self/account/subscribe?catchup=true",
+    method: "POST",
+    url: "https://local.host/_arkret/self/account/subscribe",
+    postData: { catchup_requested: true },
   });
   expect(response?.status).toBe(200);
   expect(response?.contentType).toBe("application/x-ndjson");
   expect(observed).toHaveLength(1);
-  expect(observed[0].url).toBe("https://local.host/_arkret/self/account/subscribe?catchup=true");
+  expect(observed[0].url).toBe("https://local.host/_arkret/self/account/subscribe");
   expect(observed[0].body).toBe(response?.body);
   expect(observed[0].body.trim().split("\n").map(line => JSON.parse(line)))
     .toEqual(expect.arrayContaining([expect.objectContaining({ kind: "catchup_complete" })]));
@@ -37,8 +38,9 @@ test("a failed Account fulfillment never records a delivered cut", async () => {
       observeAccountSubscribe: body => observed.push(body),
     });
     await expect(driveOnce(captured.handler(), {
-      method: "GET",
-      url: "https://local.host/_arkret/self/account/subscribe?catchup=true",
+      method: "POST",
+      url: "https://local.host/_arkret/self/account/subscribe",
+      postData: { catchup_requested: true },
       onFulfill: () => { throw new Error("cancelled before fulfillment"); },
     })).rejects.toThrow("cancelled before fulfillment");
     expect(observed).toHaveLength(0);
@@ -88,7 +90,7 @@ test("raw fulfill separates binary responses, no-content responses and Problems"
   expect((await emit(blob, { status: 200, contentType: "application/json", body: Buffer.from('{"file_content":true}') })).emitted).toBe(1);
   await expect(emit(blob, { status: 200, contentType: "image/png", body: "not binary" })).rejects.toThrow();
   await expect(emit(blob, { status: 200, body: Buffer.from([1]) })).rejects.toThrow();
-  const unregister = { method: "POST", url: "https://local.host/_arkret/edge/push/unregister-device" };
+  const unregister = { method: "POST", url: "https://local.host/_arkret/edge/push/device-registrations/unregister" };
   expect((await emit(unregister, { status: 204 })).emitted).toBe(1);
   await expect(emit(unregister, { status: 204, body: "{}", contentType: "application/json" })).rejects.toThrow();
   const denied = { status: 403, contentType: "application/problem+json", json: buildMockProblem("capability_denied", "denied") };
@@ -100,7 +102,7 @@ test("raw fulfill separates binary responses, no-content responses and Problems"
 test("locator bearer responses require exact cache prevention at the raw boundary", async () => {
   const captured = captureRouteHandler();
   await mockArkretApi(captured.page as never);
-  const request = { method: "POST", url: "https://local.host/_arkret/self/invite-locators", postData: { ttl_ms: 900_000, one_time_use: false } };
+  const request = { method: "POST", url: "https://local.host/_arkret/self/invite-locators", postData: { ttl_ms: 900_000, single_use: false } };
   const response = await driveOnce(captured.handler(), request);
   expect(response?.headers?.["cache-control"]).toBe("private, no-store");
   const operation = mockOperations().find(op => op.operation_id === "ak.self.invite_locator.command.issue.v1")!;
@@ -110,7 +112,7 @@ test("locator bearer responses require exact cache prevention at the raw boundar
 });
 
 test("provided HTTP headers cannot bypass length and unsupported-schema checks", () => {
-  const operation = mockOperations().find(op => op.operation_id === "ak.self.blob.upload.create.v1")!;
+  const operation = mockOperations().find(op => op.operation_id === "ak.self.blob.command.upload.v1")!;
   expect(() => validateMockTransportResponse(operation, { status: 200, contentType: "application/json", headers: { "x-arkret-request-id": "x".repeat(129) } })).toThrow("maxLength");
   const future = { ...operation, responses: { "200": { schema_ref: null, headers: { "future": { required: true, schema: { allOf: [{ const: "x" }] } } } } } };
   expect(() => validateMockTransportResponse(future, { status: 200, headers: { future: "x" } })).toThrow("unsupported header constraint");

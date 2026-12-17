@@ -345,7 +345,7 @@ pub(crate) fn freeze_creator_genesis_core(
         .validate_binding(intent)
         .map_err(|error| MlsRuntimeError::Genesis(error.to_string()))?;
     let payload = build_mls_genesis_payload(summary, evidence.governance_binding())?;
-    let created_at = payload.created_at;
+    let created_at = crate::clock::now_utc_millis();
     let suite = intent
         .effective_scope()
         .require_realm_id()
@@ -648,7 +648,6 @@ pub fn build_mls_genesis_payload(
         })?,
         creator_leaf_authority: summary.creator_leaf_authority.clone(),
         governance_binding: governance_binding.clone(),
-        created_at: crate::clock::now_utc_canonical(),
     };
     payload.validate().map_err(|error| {
         MlsRuntimeError::Genesis(format!("invalid MLS genesis payload: {error}"))

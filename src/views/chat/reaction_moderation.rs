@@ -169,7 +169,7 @@ pub(super) fn controls(
                                 Ok(_) => selected.revise(|value| *value = None),
                                 Err(error) => controller
                                     .status_msg
-                                    .revise(|value| *value = format!("{}", error.display())),
+                                    .revise(|value| *value = error.display().to_string()),
                             }
                         });
                     },

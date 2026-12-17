@@ -25,11 +25,11 @@ async function openRequest(page: import("@playwright/test").Page) {
   return modal;
 }
 
-test("contact request signs the prepared draft and consumes the accepted receipt", async ({ page }) => {
+test("contact request signs the local request and receives the compact receipt digest", async ({ page }) => {
   const modal = await openRequest(page);
   const commitResponse = page.waitForResponse(response =>
     new URL(response.url()).pathname === "/_arkret/self/contacts/request" &&
-    response.request().postDataJSON()?.phase === "commit");
+    response.request().method() === "POST");
   await byClass(modal, "send-contact-request-button").click();
   const response = await commitResponse;
   const submitted = response.request().postDataJSON();
@@ -37,7 +37,8 @@ test("contact request signs the prepared draft and consumes the accepted receipt
   expect(outcome.status).toBe("accepted");
   expect(submitted.signed_event.payload.peer).toEqual(peer);
   expect(submitted.signed_event.payload.message).toBe("Hello from the real client");
-  expect(inksonWire("contact-request-verify", { outcome, event: submitted.signed_event })).toEqual({ verified: true });
+  expect(outcome.acceptance_receipt_digest).toMatch(/^sha256:[a-f0-9]{64}$/);
+  expect(response.request().headers()["idempotency-key"]).toBe(submitted.signed_event.event_id);
   await expect(modal).toBeHidden();
   const shell = page.locator(".shell.app").last();
   const outgoing = byClass(shell, "contact-row").filter({ hasText: peerIdentity });
@@ -54,10 +55,10 @@ test("contact request terminal failure stays visible and creates no contact", as
   await expect(byClass(page.locator(".shell.app").last(), "contact-row").filter({ hasText: peerIdentity })).toHaveCount(0);
 });
 
-test("contact request rejects tampered receipt before reporting UI success", async ({ page }) => {
+test("contact request rejects wrong response branch before reporting UI success", async ({ page }) => {
   const modal = await openRequest(page);
   await byClass(modal, "send-contact-request-button").click();
-  await expect(byClass(modal, "contact-request-status")).toContainText("exact Event");
+  await expect(byClass(modal, "contact-request-status")).toContainText("changed operation branch");
   await expect(modal).toBeVisible();
   await expect(inputByClass(modal, "contact-message-input")).toHaveValue("Hello from the real client");
 });

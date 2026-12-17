@@ -52,14 +52,14 @@ fn project_moderation_decisions(
         }
         let verdict = match event.get("kind").and_then(Value::as_str) {
             Some(event_kind_str::MODERATION_DECISION_LIFT) => {
-                if let Some(id) = body.get("decision_ref").and_then(Value::as_str) {
+                if let Some(id) = body.get("decision_event_id").and_then(Value::as_str) {
                     lifted.insert((target, id));
                 }
                 continue;
             }
             Some(event_kind_str::MODERATION_REVIEW_RESOLVE) => {
                 for id in body
-                    .get("decision_refs")
+                    .get("decision_event_ids")
                     .and_then(Value::as_array)
                     .into_iter()
                     .flatten()
@@ -527,7 +527,7 @@ mod tests {
             }),
             json!({
                 "kind": "ak.moderation.decision.lift",
-                "body": { "target_ref": "target", "decision_ref": "ak:event:A42FkwFdQPw7aC_yPcdlVU5ZjKLAnFCbmrXTVRJTNhRc" }
+                "body": { "target_ref": "target", "decision_event_id": "ak:event:A42FkwFdQPw7aC_yPcdlVU5ZjKLAnFCbmrXTVRJTNhRc" }
             }),
         ];
         assert!(project_moderation_decisions(&operations).0.is_empty());
@@ -556,7 +556,7 @@ mod tests {
             }),
             json!({
                 "kind": "ak.moderation.review.resolve",
-                "payload": { "target_ref": "target-1", "decision_refs":["ak:event:A42FkwFdQPw7aC_yPcdlVU5ZjKLAnFCbmrXTVRJTNhRc"], "resolution": "allow" }
+                "payload": { "target_ref": "target-1", "decision_event_ids":["ak:event:A42FkwFdQPw7aC_yPcdlVU5ZjKLAnFCbmrXTVRJTNhRc"], "resolution": "allow" }
             }),
         ];
         let (standing, pending) = project_moderation_decisions(&operations);

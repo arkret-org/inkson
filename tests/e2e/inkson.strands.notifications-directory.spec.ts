@@ -38,7 +38,7 @@ test("directory search refuses unindexed Realms and exposes only public Realm me
   const response = page.waitForResponse((value) =>
     value.request().method() === "POST" &&
     new URL(value.url()).hostname === "directory.example" &&
-    new URL(value.url()).pathname === "/_arkret/find/directory/search-realms",
+    new URL(value.url()).pathname === "/_arkret/find/directory/realms/search",
   );
   await page.locator("[class~=\"directory-search-button\"]").click();
   const result = await response;

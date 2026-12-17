@@ -44,6 +44,11 @@ fn build_register_request_with_gateway(
 
 fn register_outcome(registration_id: &str) -> PushRegisterDeviceResponseBody {
     PushRegisterDeviceResponseBody {
+        revision: 1,
+        accepted_event_id: arkret_wire::EventId::from_digest(
+            arkret_sdk::DigestSuite::Sha256,
+            [1; 32],
+        ),
         push_target_id: arkret_wire::PushTargetId::new(
             "ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8".to_owned(),
         )

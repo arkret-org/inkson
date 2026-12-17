@@ -196,10 +196,10 @@ mod tests {
             arkret_sdk::EventId::from_digest(arkret_sdk::canonical::DigestSuite::Sha256, [7; 32]);
         let grant: arkret_models_collaboration::governance::grant_constraint::CapabilityGrant = serde_json::from_value(serde_json::json!({
             "id":arkret_sdk::GrantId::from_event_id(&event), "schema":"ak.schema.capability.v1", "realm_id":realm,
-            "issuer_id":actor, "subject":actor, "actions":[CapabilityActionId::MESSAGE_STREAM_SEND,CapabilityActionId::MESSAGE_CREATE],
+            "issuer_actor_id":actor, "subject":actor, "actions":[CapabilityActionId::MESSAGE_STREAM_SEND,CapabilityActionId::MESSAGE_CREATE],
             "resources":[{"kind":"strand","realm_id":realm,"strand_id":strand}], "status":"active", "issued_at":"2026-10-01T00:00:00.000Z",
-            "issuer_authority_refs":[{"kind":"realm_root","realm_id":realm,"authority_event_ref":event,"authority_generation":"0"}],
-            "authority_root_ref":{"kind":"realm_root","realm_id":realm,"authority_event_ref":event,"authority_generation":"0"}, "authority_depth":1
+            "issuer_authority_refs":[{"kind":"realm_root","realm_id":realm,"authority_event_id":event,"authority_generation":"0"}],
+            "authority_root_ref":{"kind":"realm_root","realm_id":realm,"authority_event_id":event,"authority_generation":"0"}, "authority_depth":1
         })).unwrap();
         let head = CommitStreamHead {
             stream_ref: StreamRef::Realm {
@@ -210,21 +210,20 @@ mod tests {
         };
         let material = arkret_models_collaboration::SignalProductAuthority::Realm(Box::new(
             arkret_models_collaboration::RealmSignalProductAuthority {
-                authority_commit_id: head.commit_id.clone(),
+                current_matches_historical: None,
 
                 current_realm_head: head.clone(),
-                current_scope_head: head.clone(),
-                sent_at: now,
                 grants: vec![grant.clone()],
-                current_grants: vec![grant],
+                current_grants: Some(vec![grant]),
                 historical_product_policies: vec![],
-                current_product_policies: vec![],
+                current_product_policies: Some(vec![]),
                 owner_actions: vec![],
                 profile_actions: vec![],
                 agent: None,
             },
         ));
         let mut admitted = AdmittedSignal {
+            sent_at: now,
             domain: arkret_sdk::SignalSequenceDomain {
                 sender_actor_id: actor,
                 endpoint: arkret_sdk::SignalSequenceEndpoint::AccountDevice {
@@ -270,7 +269,7 @@ mod tests {
             assert!(hub.visible_for(realm.as_str(), strand.as_str()).is_empty());
             let mut revoked = material.clone();
             if let SignalProductAuthority::Realm(m) = &mut revoked {
-                m.current_grants.clear();
+                m.current_grants.as_mut().unwrap().clear();
             }
             admitted.product_authority = Some(Box::new(revoked));
             assert!(hub.apply_admitted(&admitted, now).is_err());

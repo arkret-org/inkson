@@ -201,7 +201,7 @@ pub(crate) async fn holder_pcr_root_ref(
     let current = crate::transport::account::current_principal_for_authority(http, holder).await?;
     client.check_session()?;
     anyhow::ensure!(
-        current.account_id == *holder && current.principal_control_realm_id == *realm,
+        current.principal_control_realm_id == *realm,
         "self principal result does not name the holder's exact pinned PCR"
     );
     Ok(arkret_sdk::EventId::from_digest(

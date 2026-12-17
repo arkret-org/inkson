@@ -5,7 +5,7 @@ import {
 } from "../e2e/mockArkretApi";
 import { captureRouteHandler, driveOnce, mockOperations } from "./mockShapeDriver";
 
-const operationId = "ak.self.realm.read.streams.v1";
+const operationId = "ak.self.realm_stream.read.list.v1";
 const absentRealm = "ak:realm:AUEAoXMJeJWBETvkqm7gk4imduk7g-l8bim19OPFQDaO";
 
 test("Realm stream enumeration returns the same closed not_found for absent and invisible Realms, preserving accepted stream anchors", async () => {
@@ -26,7 +26,7 @@ test("Realm stream enumeration returns the same closed not_found for absent and 
   expect(accepted?.status).toBe(200);
   validateMockSchema("schemas/realm-read-operations.schema.json#/$defs/realm_stream_page", accepted!.body);
   expect(accepted).toEqual(await read(DEMO_REALM));
-  expect(JSON.stringify(accepted!.body)).toContain("head_commit_ref");
+  expect(JSON.stringify(accepted!.body)).toContain("head_commit_id");
 
   const operations = mockOperations();
   const operation = operations.find(row => row.operation_id === operationId)!;

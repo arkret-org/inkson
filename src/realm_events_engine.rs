@@ -34,13 +34,11 @@ use std::time::Duration;
 use arkret_sdk::EventPayloadExt;
 #[cfg(test)]
 use garth::RealmReplica;
-#[cfg(test)]
-use garth::StreamScanRequestBody;
 use garth::current_ingest::committed_views_to_client_events;
 #[cfg(test)]
 use garth::current_ingest::validate_floor_product_rows;
 use garth::history_recovery::require_exact_claimed_rows;
-use garth::{ClientEvent, CommittedEventView, RetrySchedule, StreamRef};
+use garth::{ClientEvent, CommittedEventView, RetrySchedule, StreamRef, StreamScanRequestBody};
 pub(crate) use own_station::{
     refresh_accepted_sidecar, refresh_joined_realm, refresh_sidecar_history,
 };
@@ -1254,28 +1252,27 @@ mod tests {
         let strand_id = arkret_sdk::StrandId::from_event_id(&probe[6].event.event_id);
         for level in [None, Some(arkret_sdk::StrandWatchLevel::All)] {
             let watch = match level {
-                Some(level) => arkret_sdk::StrandWatchSetPayload::set(
-                    strand_id.clone(),
-                    creator.clone(),
-                    level,
-                    Some(true),
-                ),
-                None => {
-                    arkret_sdk::StrandWatchSetPayload::clear(strand_id.clone(), creator.clone())
+                Some(level) => {
+                    arkret_sdk::StrandWatchSetPayload::set(strand_id.clone(), level, Some(true))
                 }
+                None => arkret_sdk::StrandWatchSetPayload::clear(strand_id.clone()),
             };
             let (bundle, keys, items) = chain(vec![
                 strand.clone(),
                 ("ak.strand.watch.set".to_owned(), json!(watch)),
             ]);
-            let mut snapshot = snapshot_at(&bundle, &items, bundle.bundle_issued_at);
+            let mut snapshot = snapshot_at(
+                &bundle,
+                &items,
+                bundle.current_assertion.signature.created_at,
+            );
             station.sign_snapshot(&mut snapshot);
             let request = arkret_sdk::RealmAuthorityBundleRequestBody {
                 realm_id: realm_id.clone(),
                 nonce: bundle.current_assertion.nonce.clone(),
             };
             let freshness = arkret_identity::RealmAuthorityFreshness::new(
-                bundle.bundle_issued_at + chrono::Duration::seconds(50),
+                bundle.current_assertion.signature.created_at + chrono::Duration::seconds(50),
                 request.nonce.clone(),
             );
             let mut replica = RealmReplica::new(realm_id.clone());
@@ -1371,7 +1368,11 @@ mod tests {
                 DEVICE_ID,
             );
         let realm_id = bundle.realm_id.clone();
-        let snapshot = snapshot_at(&bundle, &items, bundle.bundle_issued_at);
+        let snapshot = snapshot_at(
+            &bundle,
+            &items,
+            bundle.current_assertion.signature.created_at,
+        );
         let head = &snapshot.visible_stream_heads[0];
         let space_id = arkret_sdk::SpaceId::from_event_id(&items[0].event.event_id);
         let space = arkret_models_collaboration::objects::space::Space::new(
@@ -1526,7 +1527,7 @@ mod tests {
                 "controller_actor_id": bundle.genesis_event.actor_id,
                 "controller_epoch": 0,
                 "authority_generation": "0",
-                "authority_event_ref": realm_id.event_id(),
+                "authority_event_id": realm_id.event_id(),
             }),
         };
         let since_join = arkret_sdk::HistoryAccess::SinceJoin;
@@ -1567,7 +1568,7 @@ mod tests {
                 "controller_actor_id": {"kind":"service", "service_id":"ak:did_core:web:wrong.example"},
                 "controller_epoch": 0,
                 "authority_generation": "0",
-                "authority_event_ref": realm_id.event_id(),
+                "authority_event_id": realm_id.event_id(),
             }),
         );
         forged_rows.push(vec![row.clone(), other_controller]);
@@ -1578,7 +1579,7 @@ mod tests {
                 "controller_actor_id": bundle.genesis_event.actor_id,
                 "controller_epoch": 1,
                 "authority_generation": "0",
-                "authority_event_ref": realm_id.event_id(),
+                "authority_event_id": realm_id.event_id(),
             }),
         );
         forged_rows.push(vec![row.clone(), rotated]);
@@ -1697,8 +1698,9 @@ mod tests {
             bundle.genesis_commit.authority_ref =
                 arkret_sdk::StreamCommitAuthorityRef::GenesisOrChangeEvent(event.event_id.clone());
             bundle.genesis_commit = station.seal_commit(bundle.genesis_commit);
-            bundle.realm_stream_head.commit_id = bundle.genesis_commit.commit_id.clone();
-            bundle.current_assertion.realm_stream_head = bundle.realm_stream_head.clone();
+            bundle.current_assertion.realm_stream_head.commit_id =
+                bundle.genesis_commit.commit_id.clone();
+
             let nonce = bundle.current_assertion.nonce.clone();
             station.reassert_for_nonce(&mut bundle, nonce.clone(), fixture_time(50));
             let stream = StreamRef::Realm {
@@ -1882,7 +1884,7 @@ mod tests {
                             "controller_actor_id": bundle.genesis_event.actor_id,
                             "controller_epoch": 0,
                             "authority_generation": "0",
-                    "authority_event_ref": realm_id.event_id(),
+                    "authority_event_id": realm_id.event_id(),
                         }),
                 },
             ];
@@ -2170,14 +2172,14 @@ mod tests {
                 stream_position: head.stream_position,
             },
             value: json!({
-                "schedule_basis_refs": [bundle.genesis_event.event_id],
+                "schedule_basis_event_ids": [bundle.genesis_event.event_id],
                 "response": {"status":"accepted"},
             }),
         });
         let access = arkret_sdk::HistoryAccess::SinceJoin;
         validate_signed_floor_rows(&realm_id, &bundle, &head, access, &rows).unwrap();
         for (key, invalid) in [
-            ("schedule_basis_refs", json!([])),
+            ("schedule_basis_event_ids", json!([])),
             ("response", json!({"status":"unknown"})),
             ("encrypted_response", json!({})),
             ("scope_ref", json!({"realm_id": realm_id})),
@@ -2564,7 +2566,7 @@ mod tests {
             json!({"assertions": [{
                 "tag_id": redaction_tag,
                 "value": {"message_id": retracted}
-            }], "redaction_ref": redaction_tag}),
+            }], "redaction_event_id": redaction_tag}),
         );
         forged.push(open_redaction);
         let mut empty_redaction = rows.clone();
@@ -2875,7 +2877,7 @@ mod tests {
                     "controller_actor_id": bundle.genesis_event.actor_id,
                     "controller_epoch": 0,
                     "authority_generation": "0",
-                "authority_event_ref": bundle.realm_id.event_id(),
+                "authority_event_id": bundle.realm_id.event_id(),
                 }),
             ),
         ];
@@ -2907,7 +2909,7 @@ mod tests {
                 ),
                 "ak.member.state" => row(
                     CurrentSelector::MemberState {
-                        actor_id: serde_json::from_value(payload["member_id"].clone()).unwrap(),
+                        actor_id: serde_json::from_value(payload["member_actor_id"].clone()).unwrap(),
                     },
                     commit,
                     json!({"membership": "join"}),
@@ -2959,7 +2961,7 @@ mod tests {
                     row(
                         CurrentSelector::StrandWatch {
                             strand_id: watch.strand_id,
-                            watcher_actor_id: watch.watcher_actor_id,
+                            watcher_actor_id: item.event.actor_id.clone(),
                         },
                         commit,
                         json!(value),
@@ -3005,7 +3007,7 @@ mod tests {
                 "ak.member.state".to_owned(),
                 json!({
                     "realm_id": REALM_ID,
-                    "member_id": creator,
+                    "member_actor_id": creator,
                     "membership": "join",
                     "reason": "creator_membership"
                 }),
@@ -3048,10 +3050,14 @@ mod tests {
             nonce: bundle.current_assertion.nonce.clone(),
         };
         let freshness = arkret_identity::RealmAuthorityFreshness::new(
-            bundle.bundle_issued_at + chrono::Duration::seconds(50),
+            bundle.current_assertion.signature.created_at + chrono::Duration::seconds(50),
             request.nonce.clone(),
         );
-        let mut snapshot = snapshot_at(&bundle, &items, bundle.bundle_issued_at);
+        let mut snapshot = snapshot_at(
+            &bundle,
+            &items,
+            bundle.current_assertion.signature.created_at,
+        );
         station.sign_snapshot(&mut snapshot);
         let mut replica = RealmReplica::new(realm.clone());
         replica
@@ -3069,6 +3075,7 @@ mod tests {
             limit: 200,
         };
         let outcome = arkret_sdk::StreamScanResponseBody {
+            endpoint_auth_bundles: vec![],
             committed_events: std::iter::once(arkret_sdk::CommittedEventFullView {
                 event: bundle.genesis_event.clone(),
                 commit: bundle.genesis_commit.clone(),
@@ -3142,9 +3149,12 @@ mod tests {
         fn open(path: impl AsRef<std::path::Path>) -> LocalStateStore {
             let mut store = LocalStateStore::with_path(path.as_ref());
             if store.active_authority().is_none() {
-                let account = crate::test_support::AccountFixture::new("did:web:alice.example")
-                    .station("ak:did_core:web:station.example")
-                    .build();
+                let anchor = crate::test_support::committed_event::endpoint_anchor();
+                let account =
+                    crate::test_support::AccountFixture::new(anchor.resolution.did.as_str())
+                        .station(anchor.account.station_id.as_str())
+                        .device(anchor.device_id.as_str())
+                        .build();
                 store.switch_active_account(&account).unwrap();
             }
             store
@@ -3161,7 +3171,9 @@ mod tests {
         let checkpoint_scope = garth::CursorScope::Account {
             service_id: None,
             actor_id: actor.clone(),
-            device_id: arkret_sdk::DeviceId::new(DEVICE_ID).unwrap(),
+            device_id: crate::test_support::committed_event::endpoint_anchor()
+                .device_id
+                .clone(),
         };
         let old_checkpoint = garth::AccountCursorCheckpoint {
             cursor: "ak:cursor:verified-sidecar-old-cut".to_owned(),
@@ -3250,7 +3262,7 @@ mod tests {
             })?;
             store
                 .save_account_checkpoint(
-                    &account_scope(),
+                    &checkpoint_scope,
                     garth::AccountCursorCheckpoint {
                         cursor: "ak:cursor:sidecar-position-2".into(),
                         station_cas: garth::StationCasProjection::default(),
@@ -3621,7 +3633,11 @@ mod tests {
                 DEVICE_ID,
             );
         let realm = &bundle.realm_id;
-        let mut snapshot = snapshot_at(&bundle, &items, bundle.bundle_issued_at);
+        let mut snapshot = snapshot_at(
+            &bundle,
+            &items,
+            bundle.current_assertion.signature.created_at,
+        );
         station.sign_snapshot(&mut snapshot);
         let head = (200, json!(snapshot));
         let agents: Vec<_> = (0..5)
@@ -3712,10 +3728,14 @@ mod tests {
             nonce: bundle.current_assertion.nonce.clone(),
         };
         let freshness = arkret_identity::RealmAuthorityFreshness::new(
-            bundle.bundle_issued_at + chrono::Duration::seconds(50),
+            bundle.current_assertion.signature.created_at + chrono::Duration::seconds(50),
             request.nonce.clone(),
         );
-        let mut snapshot = snapshot_at(&bundle, &items, bundle.bundle_issued_at);
+        let mut snapshot = snapshot_at(
+            &bundle,
+            &items,
+            bundle.current_assertion.signature.created_at,
+        );
         station.sign_snapshot(&mut snapshot);
         let mut replica = RealmReplica::new(realm_id.clone());
         replica
@@ -3746,7 +3766,7 @@ mod tests {
             .streams = Some(vec![
             serde_json::from_value(json!({
                 "stream_ref": head.stream_ref,
-                "head_commit_ref": head.commit_id,
+                "head_commit_id": head.commit_id,
                 "next_position": head.stream_position + 1,
                 "limited": true,
                 "max_window_event_count": 1,
@@ -4004,10 +4024,9 @@ mod tests {
                 stream_position: accepted.commit.stream_position,
             },
             value: json!({
-                "schema":arkret_wire::SchemaId::RELATION_V1,
                 "id":arkret_wire::RelationId::from_event_id(&accepted.event.event_id),
-                "realm_id":realm_id,"effective_scope":accepted.event.scope_ref,
-                "relation_kind":"references","from_ref":realm_id,"to_ref":realm_id,
+                "effective_scope":accepted.event.scope_ref,
+                "to_ref":realm_id,
                 "state":"active","created_by":creator,
                 "created_at":accepted.event.created_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
             }),
@@ -4024,6 +4043,18 @@ mod tests {
         validate(&rows).unwrap();
         let arkret_wire::CurrentState::Value { value, .. } = rows.last().unwrap();
         let valid = value.clone();
+        for (field, duplicate) in [
+            ("schema", json!(arkret_wire::SchemaId::RELATION_V1)),
+            ("realm_id", json!(realm_id)),
+            ("relation_kind", json!("references")),
+            ("from_ref", json!(realm_id)),
+        ] {
+            let mut invalid = valid.clone();
+            invalid[field] = duplicate;
+            let mut rejected = rows.clone();
+            set_row_value(rejected.last_mut().unwrap(), invalid);
+            assert!(validate(&rejected).is_err(), "repeated {field}");
+        }
         for invalid in [
             {
                 let mut value = valid.clone();
@@ -4060,7 +4091,7 @@ mod tests {
         ));
         *selector = serde_json::from_value(json!({"kind":"relation",
             "primary_conflict_domain":{"domain_kind":"tuple","relation_kind":"references",
-                "from_ref":foreign,"to_ref":realm_id}}))
+                "from_ref":realm_id,"to_ref":foreign}}))
         .unwrap();
         assert!(validate(&rejected).is_err());
     }

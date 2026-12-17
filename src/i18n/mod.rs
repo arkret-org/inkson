@@ -98,17 +98,14 @@ impl BuiltinTranslationDict {
 
     #[track_caller]
     fn set(&mut self, key: impl Into<String>, value: &str) {
-        use std::collections::hash_map::Entry;
-        match self.0.strings.entry(key.into()) {
-            Entry::Vacant(entry) => {
-                entry.insert(value.to_owned());
-            }
-            Entry::Occupied(entry) => panic!(
-                "duplicate built-in translation for locale={} key={:?}",
-                self.0.locale.code(),
-                entry.key()
-            ),
-        }
+        let key = key.into();
+        assert!(
+            !self.0.strings.contains_key(&key),
+            "duplicate built-in translation for locale={} key={:?}",
+            self.0.locale.code(),
+            key
+        );
+        self.0.strings.insert(key, value.to_owned());
     }
 }
 

@@ -1,3 +1,5 @@
+//! Configure the approved gateway DID core ID in INKSON_FLORIA_ID together with
+//! INKSON_FLORIA_URL. The signing path never infers a gateway identity from its URL.
 //! Push gateway configuration and payload validation.
 //!
 //! This module owns the runtime resolution of the floria push gateway
@@ -37,6 +39,12 @@ pub fn floria_gateway_url() -> String {
                 return trimmed.to_owned();
             }
         }
+    }
+    if let Some(url) = option_env!("INKSON_FLORIA_URL")
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        return url.to_owned();
     }
     if cfg!(debug_assertions) {
         DEV_FLORIA_GATEWAY.to_owned()

@@ -58,7 +58,6 @@ pub(crate) async fn write(
     );
     let payload = AgentInteractionSetPayload {
         agent_account_id: agent.clone(),
-        controller_account_id: controller.clone(),
         interaction_mode: mode,
         expected_commit_id: revision.map(|revision| revision.commit_id),
     };

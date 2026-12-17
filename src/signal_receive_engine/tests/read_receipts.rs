@@ -31,6 +31,7 @@ fn received(signal: &AdmittedSignal) -> SignalReceiveOutcome {
     SignalReceiveOutcome::Accepted {
         domain: Box::new(signal.domain.clone()),
         plaintext: Box::new(signal.payload.clone()),
+        sent_at: signal.sent_at,
         effective_expires_at: signal.expires_at,
         authority_commit_id: signal.authority_commit_id.clone(),
 

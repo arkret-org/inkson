@@ -280,6 +280,9 @@ pub fn decrypt_application_payload_for_scope_from_verified_sender(
     verified_sender_domain: &[u8],
 ) -> Option<Vec<u8>> {
     let payload = bound_payload.payload();
+    if payload.content_type == crate::state::archived_identity_link::RETIRED_CONTENT_TYPE {
+        return None;
+    }
     let plaintext = decrypt_application_payload_for_scope_internal(
         state_store,
         secure_store,
@@ -292,7 +295,8 @@ pub fn decrypt_application_payload_for_scope_from_verified_sender(
     )
     .or_else(|| {
         let (source, path) = bound_payload.original_slot()?;
-        if state_store.realm_projection_has_retired_minimal_metadata_marker(realm_id)
+        if payload.content_type == crate::state::archived_identity_link::RETIRED_CONTENT_TYPE
+            || state_store.realm_projection_has_retired_minimal_metadata_marker(realm_id)
             || effective_scope.effective_scope_key().ok()? != realm_id
             || payload.pre_encryption_header.effective_scope != *effective_scope
             || payload.pre_encryption_header.sender_domain.as_bytes() != verified_sender_domain
@@ -327,106 +331,7 @@ pub fn decrypt_application_payload_for_scope_from_verified_sender(
         state_store.retain_decrypted_content(realm_id, payload.payload_digest.as_str(), &plaintext);
         Some(plaintext)
     })?;
-    authenticate_received_identity_link(
-        state_store,
-        secure_store,
-        authority,
-        device_id,
-        effective_scope,
-        payload,
-        verified_sender_domain,
-        &plaintext,
-    )?;
     Some(plaintext)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn authenticate_received_identity_link(
-    state_store: &crate::state::LocalStateStore,
-    secure_store: &dyn SecureKeyStore,
-    authority: &AccountId,
-    device_id: &DeviceId,
-    effective_scope: &arkret_sdk::ScopeRef,
-    payload: &arkret_sdk::EncryptedPayload,
-    verified_sender_domain: &[u8],
-    plaintext: &[u8],
-) -> Option<()> {
-    if payload.content_type != arkret_sdk::IDENTITY_LINK_MLS_CONTENT_TYPE {
-        return Some(());
-    }
-    let identity_link: arkret_sdk::IdentityLink = serde_json::from_slice(plaintext).ok()?;
-    identity_link.validate_minimal().ok()?;
-    let canonical = arkret_sdk::canonical::canonical_json_bytes(&identity_link).ok()?;
-    let pairwise_actor = arkret_sdk::ActorId::service(identity_link.pairwise_id.clone());
-    let pairwise_credential = arkret_sdk::mls_basic_credential_identity(&pairwise_actor).ok()?;
-    let trusted_domain = state_store.server_trust_domain()?;
-    if canonical != plaintext
-        || identity_link.status != arkret_sdk::IdentityLinkStatus::Active
-        || pairwise_credential.as_slice() != verified_sender_domain
-        || identity_link.trust_domain.as_str() != trusted_domain
-        || effective_scope.realm_id()? != &identity_link.realm_id
-        || identity_link.mls_group_id.as_deref() != Some(payload.group_id.as_str())
-        || identity_link.mls_epoch != payload.epoch
-        || identity_link
-            .expires_at
-            .is_some_and(|expires_at| expires_at <= chrono::Utc::now())
-    {
-        return None;
-    }
-    let accepted_ref = state_store
-        .mls_group_state_ref_for_effective_scope(
-            identity_link.realm_id.as_str(),
-            &payload.group_id,
-            payload.epoch,
-        )
-        .ok()?;
-    let view = verified_author_group_view_for_scope(
-        state_store,
-        secure_store,
-        authority,
-        device_id,
-        effective_scope,
-        &payload.group_id,
-        payload.epoch,
-        accepted_ref.as_str(),
-    )?;
-    let leaf_index = u32::try_from(identity_link.mls_leaf_index).ok()?;
-    let mut matching = view.active_leaves.iter().filter(|leaf| {
-        leaf.leaf_index == leaf_index
-            && matches!(
-                &leaf.credential,
-                arkret_sdk::mls::AuthorLeafCredential::Basic { identity }
-                    if identity.as_slice() == pairwise_credential.as_slice()
-            )
-    });
-    let leaf = matching.next()?;
-    if matching.next().is_some() || leaf.leaf_node_canonical_bytes.is_empty() {
-        return None;
-    }
-    let entry = crate::state::LocallyAuthenticatedIdentityLink {
-        identity_link,
-        identity_link_canonical_bytes_b64u: arkret_sdk::Base64UrlString::new(
-            arkret_sdk::base64url_encode(&canonical),
-        )
-        .ok()?,
-        identity_link_digest: arkret_sdk::Hash::new(arkret_sdk::canonical::sha256_digest(
-            &canonical,
-        ))
-        .ok()?,
-        leaf_node_canonical_bytes_b64u: arkret_sdk::Base64UrlString::new(
-            arkret_sdk::base64url_encode(&leaf.leaf_node_canonical_bytes),
-        )
-        .ok()?,
-        leaf_node_digest: arkret_sdk::Hash::new(arkret_sdk::canonical::sha256_digest(
-            &leaf.leaf_node_canonical_bytes,
-        ))
-        .ok()?,
-        winning_group_state_ref: accepted_ref,
-    };
-    state_store
-        .cache_locally_authenticated_identity_link(entry)
-        .ok()?;
-    Some(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -440,7 +345,8 @@ fn decrypt_application_payload_for_scope_internal(
     effective_scope: &arkret_sdk::ScopeRef,
     verified_sender_domain: Option<&[u8]>,
 ) -> Option<Vec<u8>> {
-    if state_store.realm_projection_has_retired_minimal_metadata_marker(realm_id)
+    if payload.content_type == crate::state::archived_identity_link::RETIRED_CONTENT_TYPE
+        || state_store.realm_projection_has_retired_minimal_metadata_marker(realm_id)
         || effective_scope.effective_scope_key().ok()? != realm_id
         || !matches!(effective_scope, arkret_sdk::ScopeRef::Realm { .. })
     {
@@ -1244,7 +1150,7 @@ mod agent_authorization_tests {
         let method = arkret_sdk::DidUrl::new("did:web:agent.example#runtime").unwrap();
         let signing = ed25519_dalek::SigningKey::from_bytes(&[31; 32]);
         let key = signing.verifying_key().to_bytes();
-        let identity = arkret_sdk::ArkretMlsIdentity::new_agent(
+        let identity = arkret_sdk::ArkretMlsIdentity::new_test_agent(
             actor.clone(),
             method,
             authorization.clone(),

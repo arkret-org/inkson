@@ -144,7 +144,7 @@ impl DurableOutboundState {
                 let payload: arkret_sdk::RealmSetDefaultStrandPayload =
                     serde_json::from_value(serde_json::to_value(&event.payload)?)?;
                 if event.kind != EventKind::RealmSetDefaultStrand
-                    || &payload.realm_id != realm
+                    || event.realm_id().as_ref() != Some(realm)
                     || payload.strand_id != Some(StrandId::from_event_id(&create.event_id))
                     || payload.expected_default_strand_id.is_some()
                     || payload.reason.is_some()

@@ -574,13 +574,9 @@ pub(crate) mod tests {
 
     #[test]
     fn a_service_without_the_profile_stays_on_http() {
-        let selector = WebSocketTransportSelector::from_describe(&describe_with(
-            "ak.operation_bundle.station.http_core_active.v1",
-            arkret_sdk::TransportBinding::HttpJson {
-                base_url: "https://server.example/_arkret".to_owned(),
-                extension_profile_required: (),
-            },
-        ));
+        let selector = WebSocketTransportSelector::from_describe(
+            &super::tests_support::describe_without_websocket(),
+        );
         assert!(selector.descriptor().is_none());
     }
 

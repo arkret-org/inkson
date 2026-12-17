@@ -4,11 +4,15 @@ use super::types::BackupSummaryRow;
 
 pub(crate) fn parse_backup_summary(v: &serde_json::Value) -> Option<BackupSummaryRow> {
     let backup_id = v.get("backup_id")?.as_str()?.to_owned();
-    let backup_kind = v
-        .get("backup_kind")
-        .and_then(|c| c.as_str())
-        .unwrap_or("")
-        .to_owned();
+    let backup_kind = if v.get("ciphertext").is_some() {
+        serde_json::from_value::<arkret_sdk::KeyBackup>(v.clone())
+            .ok()?
+            .backup_kind
+            .as_str()
+            .to_owned()
+    } else {
+        v.get("backup_kind")?.as_str()?.to_owned()
+    };
     let created_at = v
         .get("created_at")
         .and_then(|c| c.as_str())

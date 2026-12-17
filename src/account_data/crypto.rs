@@ -115,12 +115,14 @@ pub fn decrypt_account_data_entry<T: Serialize>(
     entry: &T,
 ) -> anyhow::Result<Value> {
     let entry = serde_json::to_value(entry)?;
-    let value = entry
-        .get("content")
-        .or_else(|| entry.get("body"))
-        .or_else(|| entry.get("encrypted_payload"))
-        .or_else(|| entry.get("encrypted_content"))
-        .ok_or_else(|| anyhow::anyhow!("account_data entry has no encrypted value"))?;
+    let value = match (entry.get("account_data_key"), entry.get("key")) {
+        (Some(key), None) if key.as_str() == Some(account_data_key) => entry.get("content"),
+        (None, Some(key)) if key.as_str() == Some(account_data_key) => {
+            entry.get("encrypted_payload")
+        }
+        _ => anyhow::bail!("account data key does not match authenticated context"),
+    }
+    .ok_or_else(|| anyhow::anyhow!("account_data entry has no encrypted value"))?;
     decrypt_account_data_value(authority, account_data_key, value)
 }
 

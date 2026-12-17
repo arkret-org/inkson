@@ -199,7 +199,7 @@ test.describe('Shared responsive layout', () => {
 
   test('settings and navigation hubs retain readable controls in both themes and layouts', async ({ page }, info) => {
     test.setTimeout(360_000);
-    await page.route('**/_arkret/self/consent/results', route => route.fulfill({ json: { consents: [] } }));
+    await page.route('**/_arkret/self/consents', route => route.fulfill({ json: { consents: [] } }));
     const records: object[] = [];
     try {
       await gotoAndDismissRecovery(page, '/settings/privacy');

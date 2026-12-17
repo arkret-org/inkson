@@ -13,20 +13,33 @@ fn fixture() -> (
     let mut store = LocalStateStore::with_path(directory.path().join("state.json"));
     store
         .switch_active_account(
-            &crate::test_support::AccountFixture::new("did:web:alice.example")
-                .station("ak:did_core:web:station.example")
-                .build(),
+            &crate::test_support::AccountFixture::new(
+                crate::test_support::committed_event::endpoint_anchor()
+                    .resolution
+                    .did
+                    .as_str(),
+            )
+            .station("ak:did_core:web:station.example")
+            .build(),
         )
         .unwrap();
     let authority = store.active_authority().unwrap();
-    let device =
-        arkret_sdk::DeviceId::new("ak:device:01964137-0000-7000-8000-000000000001").unwrap();
+    let device = crate::test_support::committed_event::endpoint_anchor()
+        .device_id
+        .clone();
     let realm = arkret_sdk::RealmId::from_event_id(&arkret_sdk::EventId::from_digest(
         arkret_sdk::DigestSuite::Sha256,
         [71; 32],
     ));
-    let (bundle, ..) =
-        verified_realm_fixture_as(realm.clone(), Vec::new(), "alice.example", device.as_str());
+    let (bundle, ..) = verified_realm_fixture_as(
+        realm.clone(),
+        Vec::new(),
+        crate::test_support::committed_event::endpoint_anchor()
+            .resolution
+            .did
+            .as_str(),
+        device.as_str(),
+    );
     let (snapshot, rows) = crate::realm_events_engine::private_cut(1);
     let (_, definition) = snapshot.sidecar_history_definition().unwrap();
     let sidecar: arkret_sdk::Sidecar = serde_json::from_value(definition.clone()).unwrap();
@@ -150,14 +163,20 @@ fn close_authoring_refuses_a_replaced_signer_even_on_the_same_cut() {
         crate::secure_key_store::DeviceSeedScopeTestGuard::replace(Some((&authority, &device)));
     let signer = std::sync::Arc::new(crate::event_signer::build_ed25519_signer(
         [81; 32],
-        "did:web:alice.example",
+        crate::test_support::committed_event::endpoint_anchor()
+            .resolution
+            .did
+            .as_str(),
     ));
     let _signer_guard = crate::event_signer::ActiveSignerTestGuard::replace(Some(signer));
     let session = crate::transport::auth::AuthoringSessionFence::capture().unwrap();
     let captured = SidecarCloseCutFence::capture(&store, &authority, &device, &realm).unwrap();
     let replacement = std::sync::Arc::new(crate::event_signer::build_ed25519_signer(
         [82; 32],
-        "did:web:alice.example",
+        crate::test_support::committed_event::endpoint_anchor()
+            .resolution
+            .did
+            .as_str(),
     ));
     // Installation is intentionally first-write-only. An actual rotation
     // uses replacement, which must invalidate the captured signer instance.

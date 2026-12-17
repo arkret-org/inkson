@@ -219,15 +219,15 @@ async fn prepare_material_at_current(
         )
         .await?;
     fence.check()?;
-    let content_context = arkret_models_crypto::ContentContext {
-        root_context: context,
+    let content_context = arkret_models_crypto::ContentKdfContext {
         root_ref,
         purpose: arkret_models_crypto::ContentPurpose::EventBody,
         encryption_scheme: arkret_sdk::EncryptedPayloadScheme::EpochContentAead,
         encryption_algorithm: arkret_models_crypto::ContentEncryptionAlgorithm::Aes128Gcm,
         producer,
         content_key_salt: salt,
-    };
+    }
+    .resolve(context)?;
     let key = arkret_crypto::content_history::derive_content_key(&root, &content_context)?;
     Ok(arkret_models_crypto::EventContentMaterial {
         key_commitment: arkret_crypto::content_history::content_key_commitment(
@@ -530,10 +530,7 @@ pub(crate) async fn resolve_public_root_context(
         }
         (strategy, creation_ref)
     } else {
-        let principal_request = arkret_sdk::CurrentPrincipalRequestBody {
-            request_id: arkret_sdk::RequestId::new_v7_at(crate::clock::now_unix_ms()),
-            account_id: source.session()?.account_id().clone(),
-        };
+        let principal_request = source.session()?.account_id().clone();
         let principal = source.current_principal(&principal_request).await?;
         if principal.value()?.principal_control_realm_id == *realm {
             let pcr =
@@ -786,7 +783,7 @@ mod tests {
             scheme: arkret_crypto::blob_aead::SCHEME_STREAM.into(),
             encryption_algorithm: arkret_crypto::blob_aead::ALG_STREAM_XCHACHA.into(),
             content_key_salt: AttachmentContentKeySalt::from_bytes([81; 32]),
-            producer: material.content_context.producer,
+            producer: material.content_context.producer.clone(),
         };
         let key = arkret_crypto::content_history::derive_attachment_content_key(
             &root.root_base64url,

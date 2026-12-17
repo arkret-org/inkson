@@ -24,7 +24,9 @@ fn did_key_verification_method(public_key_multibase: &str) -> anyhow::Result<ark
     .map_err(anyhow::Error::msg)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn build_founding_authorize_payload(
+    certificate: arkret_wire::AccountGenerationCert,
     principal_did: arkret_sdk::Did,
     station_id: arkret_sdk::DidCoreId,
     device_id: arkret_sdk::DeviceId,
@@ -39,8 +41,11 @@ pub fn build_founding_authorize_payload(
     // the temporary material private to this function, replace it immediately,
     // and only return the fully signed canonical payload.
     let mut payload = arkret_sdk::DeviceAuthorizePayload {
+        account_generation_cert: Some(certificate),
+        endpoint_capability_cert: None,
         device_id,
-        device_public_key_did: non_empty(device_public_key)?,
+        device_public_key_did: arkret_wire::DidKey::new(device_public_key)
+            .map_err(anyhow::Error::msg)?,
         hpke_key: non_empty(hpke_key)?,
         algorithms: algorithms()?,
         device_key_algorithm: non_empty("Ed25519".to_owned())?,
@@ -55,6 +60,7 @@ pub fn build_founding_authorize_payload(
         )?),
         recovery_session_id: None,
         pairing_challenge_transcript_digest: None,
+        pairing_proof_context: None,
         applet_id: None,
         expected_control_commit_id: None,
         expected_device_commit_id: None,
@@ -84,7 +90,7 @@ pub fn build_genesis_unit(
     did_inception_version_id: String,
     did_inception_log_head: String,
     created_at: DateTime<Utc>,
-    root_seed: &[u8; 32],
+    keys: &arkret_sdk::identity_root::IdentityRecoveryKeyMaterial,
     root_public_key_multibase: &str,
     device_id: arkret_sdk::DeviceId,
     device_public_key: String,
@@ -92,7 +98,67 @@ pub fn build_genesis_unit(
     device_signer: &crate::event_signer::InksonEventSigner,
 ) -> anyhow::Result<arkret_wire::PcrGenesisUnit> {
     let principal_id = arkret_sdk::project_did_to_core_id(&principal_did)?;
+    let root_seed = &keys.root_seed;
+    let account = arkret_sdk::AccountId::new(principal_id.clone(), station_id.clone());
+    let policy = crate::recovery_flow::founding_recovery_policy(
+        &principal_did,
+        &account,
+        trust_domain.as_str(),
+        &device_id,
+        keys,
+        device_signer,
+        created_at,
+    )?;
+    let hpke = arkret_sdk::canonical::decode_multibase_base58btc(&hpke_key)?;
+    anyhow::ensure!(
+        hpke.len() == 34 && hpke[..2] == [0xec, 1],
+        "expected the X25519 device encryption key"
+    );
+    let raw = device_signer
+        .public_key_base64url()
+        .ok_or_else(|| anyhow::anyhow!("founding signer has no device key"))?;
+    let root_method = did_key_verification_method(root_public_key_multibase)?;
+    let mut certificate = arkret_wire::AccountGenerationCert {
+        account_id: account,
+        device_generation: 1,
+        anchor_device_id: device_id.clone(),
+        anchor_signing_key: arkret_sdk::Base64UrlString::new(raw).map_err(anyhow::Error::msg)?,
+        anchor_hpke_key: arkret_sdk::Base64UrlString::new(URL_SAFE_NO_PAD.encode(&hpke[2..]))
+            .map_err(anyhow::Error::msg)?,
+        anchor_algorithms: INKSON_DEVICE_ALGORITHMS
+            .iter()
+            .map(|item| item.to_string())
+            .collect(),
+        initial_recovery_policy: crate::recovery_flow::endpoint_policy_core(&policy)?,
+        previous_generation_cert_digest: None,
+        previous_policy_digest: None,
+        issued_at: created_at,
+        anchor_device_pop_signature: arkret_sdk::Base64UrlString::new(
+            URL_SAFE_NO_PAD.encode([0u8; 64]),
+        )
+        .map_err(anyhow::Error::msg)?,
+        authority_proof: arkret_wire::EndpointAuthorityProof {
+            recovery_service_audience: None,
+            method: arkret_wire::EndpointAuthorityMethod::DidRoot,
+            signer_kids: vec![root_method],
+            device_witnesses: Vec::new(),
+            signatures: Vec::new(),
+        },
+    };
+    use arkret_signatures::endpoint_auth::{
+        generation_anchor_pop_input, generation_certificate_input, sign_endpoint_input,
+    };
+    certificate.anchor_device_pop_signature = arkret_sdk::Base64UrlString::new(
+        URL_SAFE_NO_PAD
+            .encode(device_signer.sign_raw(&generation_anchor_pop_input(&certificate)?)?),
+    )
+    .map_err(anyhow::Error::msg)?;
+    certificate.authority_proof.signatures = vec![sign_endpoint_input(
+        &generation_certificate_input(&certificate)?,
+        root_seed,
+    )?];
     let payload = build_founding_authorize_payload(
+        certificate,
         principal_did.clone(),
         station_id.clone(),
         device_id,
@@ -187,22 +253,45 @@ mod tests {
 
     #[test]
     fn founding_authorization_binds_generation_one() {
-        let principal = arkret_sdk::Did::new("did:webvh:z6mkfixture:principal.example").unwrap();
-        let signer = crate::event_signer::build_ed25519_signer([7_u8; 32], principal.as_str());
+        let f = arkret_test_kit::pcr_genesis::HumanPcrOriginalsFixture::webvh(
+            arkret_test_kit::pcr_genesis::HumanPcrFixtureInput {
+                station_id: &"ak:did_core:web:station.example".parse().unwrap(),
+                endpoint: &url::Url::parse("https://principal.example/").unwrap(),
+                root_seed: [1; 32],
+                next_root_seed: [2; 32],
+                device_seed: [7; 32],
+                device_hpke_private_key: [8; 32],
+                device_id: "ak:device:01964137-0000-7000-8000-000000000001"
+                    .parse()
+                    .unwrap(),
+                genesis_salt: arkret_wire::GenesisSalt::new(arkret_sdk::base64url_encode([3; 32]))
+                    .unwrap(),
+                created_at: "2026-09-20T00:00:00Z".parse().unwrap(),
+            },
+        )
+        .unwrap();
+        let signer = crate::event_signer::build_ed25519_signer([7; 32], f.resolution.did.as_str());
+        let certificate = f.endpoint_auth_bundle.bundle.generation_entries[0]
+            .certificate
+            .clone();
+        let hpke = crate::identity::did_key::encode_x25519_multibase(
+            &arkret_sdk::base64url_decode(certificate.anchor_hpke_key.as_str()).unwrap(),
+        );
         let payload = build_founding_authorize_payload(
-            principal,
-            arkret_sdk::DidCoreId::new("ak:did_core:webvh:z6mkstation").unwrap(),
-            arkret_sdk::DeviceId::new("ak:device:01964137-0000-7000-8000-000000000001").unwrap(),
-            "did:key:z6Mki3devicepublickey".to_owned(),
-            "z6LSdevicehpke".to_owned(),
-            "2026-09-20T00:00:00Z".parse().unwrap(),
+            certificate.clone(),
+            f.resolution.did,
+            f.account.station_id,
+            f.device_id,
+            format!("did:key:{}", signer.public_key_multibase().unwrap()),
+            hpke,
+            certificate.issued_at,
             &signer,
         )
         .unwrap();
-
+        assert_eq!(payload.account_generation_cert.as_ref(), Some(&certificate));
         assert_eq!(payload.authorized_generation_ref, 1);
         assert_eq!(
-            serde_json::to_value(payload).unwrap()["authorized_generation_ref"],
+            serde_json::to_value(payload).unwrap()["authorized_device_generation"],
             serde_json::json!(1)
         );
     }

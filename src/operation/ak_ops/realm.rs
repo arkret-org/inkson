@@ -5,7 +5,7 @@ use arkret_models_collaboration::events_payloads::{
     RealmOrganizationRelationship, RealmOrganizationStatus,
 };
 
-use super::{TypedOperationBuilder, realm_id_value, space_id_value};
+use super::{TypedOperationBuilder, space_id_value};
 
 /// Build a `ak.space.archive` operation against a container Space. The
 /// Space transitions from `Active` to `Archived`; reversible via
@@ -146,7 +146,6 @@ pub fn realm_organization_statement(
 
     let payload = RealmOrganizationPayload {
         statement_id: statement_id.to_owned(),
-        realm_id: realm_id_value(realm_id)?,
         organization_id: organization_id.clone(),
         relationship,
         status,

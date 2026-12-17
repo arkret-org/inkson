@@ -1675,7 +1675,7 @@ mod tests {
                 "status": "active",
                 "verification_state": "verified",
                 "verification_source": "genesis",
-                "authorized_event_ref": "ak:event:AfAnsJqSlM9bHVI7P1QBMOEW3p5P1PNQu7BBMpiSnD_e"
+                "authorized_event_id": "ak:event:AfAnsJqSlM9bHVI7P1QBMOEW3p5P1PNQu7BBMpiSnD_e"
             }]
         });
 

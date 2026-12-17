@@ -253,6 +253,14 @@ pub(crate) fn restore_persisted_device_authoring_authority(
         || persisted.authoring_generation.authority_model
             != crate::identity::authoring_generation::AuthoringAuthorityModel::AcceptedDevice
         || persisted.authoring_generation.authority_principal_id != expected_account.principal_id
+        || garth::endpoint_auth::verify_retained_projection(
+            crate::secure_key_store::default_secure_key_store("inkson").as_ref(),
+            expected_account,
+            expected_device,
+            projection,
+            chrono::Utc::now(),
+        )
+        .is_err()
     {
         return false;
     }
@@ -747,14 +755,14 @@ mod verification_method_controller_tests {
         serde_json::from_value(serde_json::json!({
             "device_keys": [{"account_id": account, "device_keys": {
                 device.as_str(): {
-                    "signer_evidence_ref": FIXTURE_SIGNER_EVIDENCE_REF,
+                    "endpoint_auth_bundle_id":crate::test_support::committed_event::endpoint_anchor().endpoint_auth_bundle.endpoint_auth_bundle_id, "signer_evidence_id": FIXTURE_SIGNER_EVIDENCE_REF,
                     "trust_algorithms": [],
                     "device_projection": projection
                 }
             }}],
             "failures": [],
             "device_generations": [{"account_id": account, "generation_state": {
-                "current_device_generation_ref": 7
+                "current_device_generation": 7
             }}]
         }))
         .unwrap()
@@ -873,17 +881,86 @@ mod verification_method_controller_tests {
         ));
     }
 
-    #[test]
-    fn trusted_device_result_requires_exact_binding_and_current_generation() {
+    #[tokio::test]
+    async fn directory_observation_is_bounded_by_the_grant_not_the_client_clock() {
+        let f = crate::test_support::committed_event::endpoint_anchor();
+        let now = arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now());
+        let mut outcome = crate::test_support::committed_event::anchor_directory(
+            now + chrono::Duration::seconds(1),
+        );
+        let store = garth::MemorySecureKeyStore::default();
+        garth::endpoint_auth::verified_directory_device(
+            &store,
+            &f.account,
+            &f.device_id,
+            &outcome,
+            now,
+        )
+        .await
+        .unwrap();
+        let projection = &mut outcome.device_keys[0]
+            .device_keys
+            .get_mut(&f.device_id)
+            .unwrap()
+            .device_projection;
+        projection.authorization_window.expires_at =
+            Some(projection.expires_at - chrono::Duration::seconds(1));
+        assert!(
+            garth::endpoint_auth::verified_directory_device(
+                &garth::MemorySecureKeyStore::default(),
+                &f.account,
+                &f.device_id,
+                &outcome,
+                now
+            )
+            .await
+            .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn ambiguous_directory_generation_does_not_advance_retained_authority() {
+        let fixture = crate::test_support::committed_event::endpoint_anchor();
+        let now = arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now());
+        let mut outcome = crate::test_support::committed_event::anchor_directory(now);
+        outcome
+            .device_generations
+            .push(outcome.device_generations[0].clone());
+        let store = garth::MemorySecureKeyStore::default();
+        assert!(
+            garth::endpoint_auth::verified_directory_device(
+                &store,
+                &fixture.account,
+                &fixture.device_id,
+                &outcome,
+                now
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            garth::endpoint_auth::retained_directory_device(
+                &store,
+                &fixture.account,
+                &fixture.device_id,
+                &fixture.unit.founding_authorize().event_id,
+                now
+            )
+            .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn trusted_device_result_requires_exact_binding_and_current_generation() {
         // Session cache mutations share the signer/scope tests' process-wide fence.
         let _scope = crate::secure_key_store::DeviceSeedScopeTestGuard::replace(None);
-        let (account, device) = projection_fixture_account();
+        let fixture = crate::test_support::committed_event::endpoint_anchor();
+        let account = fixture.account.clone();
+        let device = fixture.device_id.clone();
         let now = arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now());
-        let signing_key = ed25519_dalek::SigningKey::from_bytes(&[43u8; 32]);
-        let public_key =
-            arkret_sdk::ed25519_pubkey_to_did_key_multibase(signing_key.verifying_key().as_bytes());
-        let projection = self_projection_fixture(now, &format!("did:key:{public_key}"));
-        let mut outcome = self_outcome_fixture(&account, &device, &projection);
+        let (_guard, trusted) = crate::test_support::retain_anchor(now).await;
+        let projection = trusted.device_projection;
+        let mut outcome = crate::test_support::committed_event::anchor_directory(now);
         assert!(super::accepted_device_evidence(&outcome, &account, device.as_str()).is_some());
         super::reset_session_cache();
         let directory_epoch = super::cache_epoch();
@@ -903,7 +980,7 @@ mod verification_method_controller_tests {
             authority_model:
                 crate::identity::authoring_generation::AuthoringAuthorityModel::AcceptedDevice,
             authority_principal_id: account.principal_id.clone(),
-            generation_ref: "7".to_owned(),
+            generation_ref: "1".to_owned(),
         };
         let persisted = super::persisted_device_authoring_authority_from_outcome(
             &outcome,
@@ -1005,7 +1082,7 @@ mod verification_method_controller_tests {
         );
         outcome.device_generations[0]
             .generation_state
-            .current_device_generation_ref = 7;
+            .current_device_generation_ref = 1;
         // A closed authorization window fences the device even while the
         // Station's observation of the projection is still fresh.
         let closed_window = arkret_models_crypto::VerifiedDeviceProjection {
@@ -1015,7 +1092,12 @@ mod verification_method_controller_tests {
             },
             ..projection.clone()
         };
-        let closed = self_outcome_fixture(&account, &device, &closed_window);
+        let mut closed = outcome.clone();
+        closed.device_keys[0]
+            .device_keys
+            .get_mut(&device)
+            .unwrap()
+            .device_projection = closed_window;
         assert!(super::accepted_device_evidence(&closed, &account, device.as_str()).is_none());
         assert!(
             super::persisted_device_authoring_authority_from_outcome(
@@ -1025,7 +1107,7 @@ mod verification_method_controller_tests {
                 crate::identity::authoring_generation::AuthoringGeneration {
                     authority_model: crate::identity::authoring_generation::AuthoringAuthorityModel::AcceptedDevice,
                     authority_principal_id: account.principal_id.clone(),
-                    generation_ref: "7".to_owned(),
+                    generation_ref: "1".to_owned(),
                 },
             )
             .is_none()
@@ -1084,7 +1166,7 @@ mod verification_method_controller_tests {
         missing_evidence["device_keys"][0]["device_keys"][device.as_str()]
             .as_object_mut()
             .unwrap()
-            .remove("signer_evidence_ref");
+            .remove("signer_evidence_id");
         assert!(
             serde_json::from_value::<arkret_models_crypto::KeysQueryResponseBody>(missing_evidence)
                 .is_err()

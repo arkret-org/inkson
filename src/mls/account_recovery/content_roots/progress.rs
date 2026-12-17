@@ -32,12 +32,7 @@ pub(crate) async fn personal_history_progress(
     let endpoint = EndpointId::Device {
         device_id: device.clone(),
     };
-    let principal = source
-        .current_principal(&arkret_sdk::CurrentPrincipalRequestBody {
-            account_id: account.clone(),
-            request_id: arkret_sdk::RequestId::new_v7_at(crate::clock::now_unix_ms()),
-        })
-        .await?;
+    let principal = source.current_principal(account).await?;
     let pcr =
         garth::own_station_results::read_own_station_human_pcr_genesis(&source, principal).await?;
     let Some(status) = pcr

@@ -143,22 +143,28 @@ fn nonce_reservations_are_unique_across_real_processes() {
 async fn signal_seal_commits_checkpoint_and_restart_and_stale_snapshot_do_not_reuse_nonce() {
     let path = directory().join("client.json");
     let mut store = crate::state::LocalStateStore::with_path(path.clone());
-    store.switch_test_account("did:web:signal-persistence.example");
+    let fixture = crate::test_support::committed_event::endpoint_anchor();
+    let device = fixture.device_id.clone();
+    let context = crate::test_support::AccountFixture::new(fixture.anchor.did().as_str())
+        .station(fixture.account.station_id.as_str())
+        .device(device.as_str())
+        .build();
+    store.switch_active_account(&context).unwrap();
     let authority = store.active_authority().unwrap();
+    assert_eq!(authority, fixture.account);
     let actor = arkret_sdk::ActorId::account(authority.clone());
-    let device =
-        arkret_sdk::DeviceId::new("ak:device:01904100-0000-7000-8000-000000000076").unwrap();
     let scope = arkret_sdk::ScopeRef::Realm {
         realm_id: arkret_sdk::RealmId::from_event_id(&event(81)),
     };
     let identity = arkret_sdk::ArkretMlsIdentity::new_human_device(
         actor.clone(),
         device.clone(),
-        arkret_sdk::ArkretMlsSigner::from_ed25519_signing_key(
-            ed25519_dalek::SigningKey::from_bytes(&[81; 32]),
-        ),
+        arkret_sdk::ArkretMlsSigner::from_ed25519_signing_key(fixture.device_signing_key.clone()),
     )
     .unwrap();
+    let identity = identity
+        .with_endpoint_auth_bundle(fixture.endpoint_auth_bundle.clone())
+        .unwrap();
     let mut group = identity.create_group(&scope).unwrap();
     group
         .install_local_creator_binding(actor.clone(), Some(event(82)))

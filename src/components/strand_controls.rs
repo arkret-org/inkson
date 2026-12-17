@@ -111,11 +111,19 @@ pub fn read_strand_workflow_snapshot(
                 }
             }
             arkret_sdk::CurrentState::Value {
-                selector: arkret_sdk::CurrentSelector::Relation { .. },
+                selector:
+                    arkret_sdk::CurrentSelector::Relation {
+                        primary_conflict_domain,
+                    },
                 value,
                 ..
             } => {
-                if let Ok(rel) = serde_json::from_value::<arkret_sdk::Relation>(value.clone())
+                if let Ok(realm) = arkret_sdk::RealmId::new(realm_id)
+                    && let Ok(rel) = arkret_sdk::Relation::from_current_value(
+                        value,
+                        &realm,
+                        primary_conflict_domain,
+                    )
                     && rel.state != Some(arkret_sdk::RelationState::Tombstoned)
                 {
                     raw_relations.push(rel);

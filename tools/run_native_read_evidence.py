@@ -54,7 +54,7 @@ def source_files():
     # Wire serializers and native admission/read implementations are part of
     # the producing SUT, including transitive helpers beyond the test module.
     for repository, crates in (
-        ("arkret-rust-sdk", ("canonical", "crypto", "identifiers", "wire", "models-crypto", "models-identity",
+        ("arkret-rust-sdk", ("canonical", "crypto", "identifiers", "wire", "models-kernel", "models-crypto", "models-identity",
             "models-collaboration", "models-discovery", "models-integration", "identity", "signatures", "mls", "sdk", "http-client",
             "policy", "test-kit", "bootstrap", "event-draft", "egress-reqwest")),
         ("coland", ("contracts", "domain", "storage", "storage-postgres", "services", "http", "test-support")),

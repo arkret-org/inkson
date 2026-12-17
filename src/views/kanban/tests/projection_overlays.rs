@@ -6,7 +6,7 @@ fn current_space_siblings(
     title: &str,
     parent: Option<&str>,
 ) -> Vec<arkret_wire::CurrentState> {
-    use arkret_wire::{CurrentRevision, CurrentSelector, CurrentState, StreamRef};
+    use arkret_wire::{CurrentRevision, CurrentSelector, CurrentState};
     let space_id = arkret_sdk::SpaceId::new(id).unwrap();
     let space = arkret_sdk::Space::new(
         space_id.clone(),
@@ -1328,7 +1328,7 @@ fn remote_encrypted_strand_update_overlay_marks_private_fields_locked() {
         state: SpaceContainerLifecycleState::Active,
     }];
     let envelope = json!({
-        "scheme": "mls_rfc9420",
+        "encryption_profile": "mls_rfc9420",
         "ciphertext": "AAAA",
         "content_type": KANBAN_STRAND_PATCH_VALUE_CONTENT_TYPE,
         "group_id": "g",

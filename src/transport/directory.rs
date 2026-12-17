@@ -66,7 +66,7 @@ fn realm_search_http_json_base(description: &arkret_sdk::ServiceDescribe) -> any
         "Directory role describe returned another service kind"
     );
     let operation = arkret_sdk::ServiceOperationId::from_wire(
-        arkret_sdk::ServiceOperationId::FIND_DIRECTORY_READ_SEARCH_REALMS_V1,
+        arkret_sdk::ServiceOperationId::FIND_DIRECTORY_REALM_READ_SEARCH_V1,
     )
     .ok_or_else(|| anyhow::anyhow!("registered search_realms operation is missing"))?;
     anyhow::ensure!(
@@ -219,7 +219,7 @@ pub async fn search_realms(
 }
 
 /// Resolve one exact Realm by RealmId from a route-verified public Directory
-/// (`ak.find.directory.read.resolve_realm.v1`, `G-26`).
+/// (`ak.find.directory.realm.read.resolve.v1`, `G-26`).
 pub async fn resolve_realm_exact(
     http: &arkret_sdk::http_client::Client,
     realm_id: arkret_sdk::RealmId,

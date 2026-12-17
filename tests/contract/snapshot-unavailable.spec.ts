@@ -11,9 +11,9 @@ import {
 } from "../e2e/mockArkretApi";
 import { captureRouteHandler, mockOperations } from "./mockShapeDriver";
 
-const HEAD = "ak.self.realm_state_snapshot.read.manifest_head.v1";
-const BY_REF = "ak.self.realm_state_snapshot.read.by_ref.v1";
-const BASE = "https://local.host/_arkret/self/realm-state-snapshot";
+const HEAD = "ak.self.realm_state_snapshot.head.read.resolve.v1";
+const BY_REF = "ak.self.realm_state_snapshot.resource.get.v1";
+const BASE = "https://local.host/_arkret/self/realm-state-snapshots";
 const UNKNOWN_REALM = "ak:realm:AUEAoXMJeJWBETvkqm7gk4imduk7g-l8bim19OPFQDaO";
 const MISSING_SNAPSHOT = "ak:realm_snapshot:AUjRA6G8R-TXotecelrSOdg_YXeFYRh1NE-aQ34q9sOu";
 const problemSchema = "schemas/http-problem-details.schema.json";
@@ -32,15 +32,18 @@ async function install(): Promise<Handler> {
   return handler();
 }
 
-async function driveSnapshot(handler: Handler, url: string): Promise<Response> {
+async function driveSnapshot(handler: Handler, path: string, realm_id: string): Promise<Response> {
+  const stream_ref = { kind: "realm", realm_id };
+  const head = path === "head";
+  const url = BASE + (head ? "/head/resolve" : "/" + path + "?stream_ref=" + encodeURIComponent(JSON.stringify(stream_ref)));
   let fulfilled: Response | undefined;
   await handler({
     request: () => ({
-      method: () => "GET",
+      method: () => head ? "POST" : "GET",
       url: () => url,
       headers: () => ({ authorization: "Bearer sx:e2e-token" }),
-      postData: () => null,
-      postDataJSON: () => ({}),
+      postData: () => head ? JSON.stringify({stream_ref}) : null,
+      postDataJSON: () => ({stream_ref}),
     }),
     fulfill: async (response: { status: number; contentType: string; body: string }) => {
       fulfilled = { status: response.status, contentType: response.contentType, body: JSON.parse(response.body) };
@@ -65,26 +68,26 @@ function assertUnavailable(response: Response) {
 test("Unknown Realm snapshot reads emit only the registered unavailable HTTP Problem", async () => {
   const handler = await install();
   for (const path of ["head", MISSING_SNAPSHOT]) {
-    assertUnavailable(await driveSnapshot(handler, `${BASE}/${path}?realm_id=${UNKNOWN_REALM}`));
+    assertUnavailable(await driveSnapshot(handler, path, UNKNOWN_REALM));
   }
 });
 
 test("Known snapshot reads preserve the exact success artifact and never replace a missing reference with the head", async () => {
   const handler = await install();
-  const head = await driveSnapshot(handler, `${BASE}/head?realm_id=${DEMO_REALM}`);
+  const head = await driveSnapshot(handler, "head", DEMO_REALM);
   expect(head.status).toBe(200);
   expect(head.contentType).toBe("application/json");
   expect(head.body.realm_id).toBe(DEMO_REALM);
   expect(head.body.snapshot_id).toEqual(expect.any(String));
   expect(head.body.snapshot_id).not.toBe(MISSING_SNAPSHOT);
-  const exact = await driveSnapshot(handler, `${BASE}/${head.body.snapshot_id}?realm_id=${DEMO_REALM}`);
+  const exact = await driveSnapshot(handler, head.body.snapshot_id, DEMO_REALM);
   expect(exact).toEqual(head);
-  assertUnavailable(await driveSnapshot(handler, `${BASE}/${MISSING_SNAPSHOT}?realm_id=${DEMO_REALM}`));
+  assertUnavailable(await driveSnapshot(handler, MISSING_SNAPSHOT, DEMO_REALM));
 });
 
 test("Snapshot unavailable validation rejects status, registry, content type and producer closure drift without widening other operations", async () => {
   const handler = await install();
-  const canonical = (await driveSnapshot(handler, `${BASE}/head?realm_id=${UNKNOWN_REALM}`)).body;
+  const canonical = (await driveSnapshot(handler, "head", UNKNOWN_REALM)).body;
   const operations = mockOperations();
   for (const operationId of [HEAD, BY_REF]) {
     const operation = operations.find((entry) => entry.operation_id === operationId)!;

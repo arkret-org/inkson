@@ -33,11 +33,19 @@ pub(crate) fn backup_matches_summary(
         && backup.series_id == summary.series_id
         && backup.series_sequence == summary.series_sequence
         && backup.ciphertext_digest == summary.ciphertext_digest
-        && backup.supersedes_id == summary.supersedes_id.clone().flatten()
+        && backup.contents == summary.contents
+        && match (&backup.retention, &summary.retention) {
+            (None, None) => true,
+            (Some(expected), Some(actual)) => {
+                serde_json::to_value(expected).is_ok_and(|value| value.as_object() == Some(actual))
+            }
+            _ => false,
+        }
+        && backup.supersedes_id == summary.supersedes_id
         && backup.supersedes_digest == summary.supersedes_digest
         && backup.created_at == summary.created_at
         && backup.updated_at == summary.updated_at
-        && backup.expires_at == summary.expires_at
+        && backup.expires_at.flatten() == summary.expires_at
         && backup.encryption.recipient_method == summary.encryption.recipient_method
         && backup.encryption.recipient_key_ref == summary.encryption.recipient_key_ref
 }
@@ -579,6 +587,12 @@ mod tests {
             arkret_sdk::DidCoreId::new("ak:did_core:web:other.example").unwrap(),
         ));
         assert!(!backup_matches_summary(&body, &changed));
+        let mut changed = summary.clone();
+        changed.contents.clear();
+        assert!(!backup_matches_summary(&body, &changed));
+        let mut changed = summary.clone();
+        changed.retention = Some(serde_json::Map::new());
+        assert!(!backup_matches_summary(&body, &changed));
         let mut changed = summary;
         changed.series_sequence += 1;
         assert!(!backup_matches_summary(&body, &changed));
@@ -712,16 +726,17 @@ mod tests {
 
     #[test]
     fn recovery_session_unlock_uses_frozen_device_key_and_rejects_pending_session() {
+        let fixture = crate::test_support::committed_event::endpoint_anchor();
+        let principal = fixture.anchor.did().as_str();
         let signer = Arc::new(crate::event_signer::build_ed25519_device_signer(
             [12u8; 32],
-            "did:web:alice.example",
+            principal,
             "ak:device:0196419b-0000-7000-8000-000000000003",
         ));
         let backup = arkret_sdk::KeyBackupSummary {
             backup_id: arkret_sdk::BackupId::new("ak:backup:0196419b-0000-7000-8000-000000000001")
                 .unwrap(),
-            actor_id: crate::mls_api_helpers::local_account_actor_id("did:web:alice.example")
-                .unwrap(),
+            actor_id: arkret_sdk::ActorId::account(fixture.account.clone()),
             device_id: None,
             backup_kind: arkret_sdk::BackupKind::SecretStorage,
             backup_version: arkret_sdk::NonEmptyString::new("kb_1").unwrap(),
@@ -769,7 +784,8 @@ mod tests {
             "policy_id": "ak:policy:0198ff00-0000-7000-8000-000000000001",
             "policy_revision": 1,
             "identity_model": "pcr_policy",
-            "current_device_generation_ref": 3,
+            "current_device_generation": 1,
+            "current_endpoint_auth_bundle": fixture.endpoint_auth_bundle.bundle,
             "realm_stream_head": {
                 "stream_ref": {"kind": "realm", "realm_id": realm_id},
                 "stream_position": 12,
@@ -812,7 +828,7 @@ mod tests {
 
         let proof = build_key_backup_unlock_proof(
             &backup,
-            "did:web:alice.example",
+            principal,
             "ak:device:0196419b-0000-7000-8000-000000000003",
             Some(&session),
             None,
@@ -849,7 +865,7 @@ mod tests {
         assert!(
             build_key_backup_unlock_proof(
                 &backup,
-                "did:web:alice.example",
+                principal,
                 "ak:device:0196419b-0000-7000-8000-000000000003",
                 Some(&pending),
                 None,

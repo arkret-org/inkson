@@ -3,11 +3,11 @@
 //! This module is the single source of truth for joining a call's media
 //! plane. The flow is:
 //!
-//! 1. **CALL-1** — `media_token_exchange` POSTs `ak.self.call.media.exchange.issue_token.v1` to
-//!    coland's `/_arkret/self/rtc/token`, then anchors + verifies the response via
+//! 1. **CALL-1** — `media_token_exchange` POSTs `ak.self.call.media_token.exchange.issue.v1` to
+//!    coland's `/_arkret/self/rtc/media-tokens/issue`, then anchors + verifies the response via
 //!    [`arkret_signatures::media::verify_call_media_token_outcome`] (issuer anchoring, ≤600s TTL,
 //!    six-tuple binding).
-//! 2. **ICE** — `ice_config` POSTs to `/_arkret/self/rtc/ice-config` and runs
+//! 2. **ICE** — `ice_config` POSTs to `/_arkret/self/rtc/ice-configurations/resolve` and runs
 //!    [`arkret_signatures::media::verify_ice_config_outcome`] (issuer anchoring, TURN credential
 //!    privacy, refresh-lead invariants).
 //! 3. **MEDIA-1** — the SFrame frame key is derived from the live MLS exporter via
@@ -40,7 +40,7 @@ use super::service_route::VerifiedMediaBinding;
 use crate::transport::TransportClient;
 
 /// Spec-mandated TTL ceiling for media tokens
-/// (`ak.self.call.media.exchange.issue_token.v1`). Coland defaults to 300s; the
+/// (`ak.self.call.media_token.exchange.issue.v1`). Coland defaults to 300s; the
 /// ceiling is 600s.
 pub const MEDIA_TOKEN_TTL_MAX_SECS: u64 = arkret_sdk::MEDIA_TOKEN_TTL_MAX_SECS;
 
@@ -1056,7 +1056,7 @@ pub fn voluntary_join_context(
         nonce,
         proof: CallVoluntaryJoinProof {
             verification_method: signer.verification_method().to_owned(),
-            jws: String::new(),
+            signature: String::new(),
         },
     });
     let mut body = call_media_token_exchange(
@@ -1078,7 +1078,7 @@ pub fn voluntary_join_context(
     let CallMediaJoinContext::Voluntary(mut context) = body.join_context else {
         unreachable!()
     };
-    context.proof.jws = signer
+    context.proof.signature = signer
         .detached_jws_over_payload_with_kid(signer.verification_method(), &input)
         .map_err(|_| RtcClientError::ParticipantBindingInvalid)?;
     Ok(CallMediaJoinContext::Voluntary(context))
@@ -1213,7 +1213,7 @@ mod tests {
             join_context:Some(arkret_models_collaboration::call_invitation::CallMediaJoinContext::Voluntary(arkret_models_collaboration::call_invitation::CallVoluntaryJoinContext {
                 kind:arkret_models_collaboration::call_invitation::CallVoluntaryJoinKind::Voluntary,
                 created_at:arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now()),expires_at:arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now()+chrono::Duration::seconds(30)),
-                nonce:arkret_sdk::canonical::base64url_encode([71u8;32]),proof:arkret_models_collaboration::call_invitation::CallVoluntaryJoinProof{verification_method:"did:web:alice.example#device".to_owned(),jws:"unused_by_plaintext_policy_gate".to_owned()},
+                nonce:arkret_sdk::canonical::base64url_encode([71u8;32]),proof:arkret_models_collaboration::call_invitation::CallVoluntaryJoinProof{verification_method:"did:web:alice.example#device".to_owned(),signature:"unused_by_plaintext_policy_gate".to_owned()},
             })),
             realm_id: "ak:realm:AVxu7KCm9qmiOqakDKBXUia9rbZ3NBurP875XbqG1rbs".to_owned(),
             call_id: "ak:call:AYf05kF8z4cSo8r6qmqXgu4KPuv2YtKBlsE00FOmblaz".to_owned(),
@@ -1423,7 +1423,7 @@ mod tests {
             join_context:Some(arkret_models_collaboration::call_invitation::CallMediaJoinContext::Voluntary(arkret_models_collaboration::call_invitation::CallVoluntaryJoinContext {
                 kind:arkret_models_collaboration::call_invitation::CallVoluntaryJoinKind::Voluntary,
                 created_at:arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now()),expires_at:arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now()+chrono::Duration::seconds(30)),
-                nonce:arkret_sdk::canonical::base64url_encode([71u8;32]),proof:arkret_models_collaboration::call_invitation::CallVoluntaryJoinProof{verification_method:"did:web:alice.example#device".to_owned(),jws:"unused_by_plaintext_policy_gate".to_owned()},
+                nonce:arkret_sdk::canonical::base64url_encode([71u8;32]),proof:arkret_models_collaboration::call_invitation::CallVoluntaryJoinProof{verification_method:"did:web:alice.example#device".to_owned(),signature:"unused_by_plaintext_policy_gate".to_owned()},
             })),
             realm_id: "ak:realm:AVxu7KCm9qmiOqakDKBXUia9rbZ3NBurP875XbqG1rbs".to_owned(),
             call_id: "ak:call:AYf05kF8z4cSo8r6qmqXgu4KPuv2YtKBlsE00FOmblaz".to_owned(),
@@ -1445,12 +1445,12 @@ mod tests {
     ) -> MediaGovernanceEvidence {
         let media_service_payload = json!({
             "service_id": "ak:did_core:web:media.example",
-            "ice_configuration_url": "https://media.example/_arkret/self/rtc/ice-config",
+            "ice_configuration_url": "https://media.example/_arkret/self/rtc/ice-configurations/resolve",
             "foci": [
                 {
                     "focus_id": "fra-1",
                     "type": "livekit",
-                    "token_endpoint": "https://media.example/_arkret/self/rtc/token"
+                    "token_endpoint": "https://media.example/_arkret/self/rtc/media-tokens/issue"
                 }
             ]
         });

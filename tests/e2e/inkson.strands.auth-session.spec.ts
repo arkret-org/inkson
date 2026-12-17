@@ -65,10 +65,9 @@ async function selectRealmAtDurableCut(page: Page, button: Locator) {
   const [response] = await Promise.all([
     page.waitForResponse(response => {
       const url = new URL(response.url());
-      if (response.request().method() !== "GET" || url.pathname !== "/_arkret/self/account/subscribe"
-        || url.searchParams.get("replace_filter") !== "true") return false;
-      const filter = JSON.parse(url.searchParams.get("filter") ?? "{}");
-      return Array.isArray(filter.realm_ids) && filter.realm_ids.includes(realm);
+      if (response.request().method() !== "POST" || url.pathname !== "/_arkret/self/account/subscribe") return false;
+      const { filter_replaced, filter } = response.request().postDataJSON();
+      return filter_replaced === true && Array.isArray(filter?.realm_ids) && filter.realm_ids.includes(realm);
     }),
     button.click(),
   ]);

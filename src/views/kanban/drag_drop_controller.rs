@@ -1306,56 +1306,6 @@ fn full_board_archive_children(
     Ok((cards.into_iter().collect(), lists.into_iter().collect()))
 }
 
-#[cfg(test)]
-mod board_archive_inventory_tests {
-    use super::*;
-    #[test]
-    fn complete_inventory_includes_unrendered_cards_and_keeps_board_boundaries() {
-        use crate::state::projection_views::{SpaceContainerProjectionView, StrandProjectionView};
-        let space =
-            |id: &str, kind: &str, parent: Option<&str>, state| SpaceContainerProjectionView {
-                space_id: id.into(),
-                realm_id: "realm".into(),
-                kind: kind.into(),
-                title: id.into(),
-                state,
-                rank: None,
-                parent_space_id: parent.map(Into::into),
-            };
-        let spaces = vec![
-            space("board", "board", None, arkret_wire::SpaceState::Active),
-            space(
-                "active",
-                "list",
-                Some("board"),
-                arkret_wire::SpaceState::Active,
-            ),
-            space(
-                "archived",
-                "list",
-                Some("board"),
-                arkret_wire::SpaceState::Archived,
-            ),
-        ];
-        let card = |id: &str, board: &str, list: &str, state: &str| {
-            serde_json::from_value::<StrandProjectionView>(serde_json::json!({
-            "strand_id":id,"realm_id":"realm","board_space_id":board,"list_space_id":list,"state":state,
-        })).unwrap()
-        };
-        let mut cards = vec![
-            card("offscreen", "board", "active", "active"),
-            card("retained", "board", "archived", "active"),
-            card("already-archived", "board", "active", "archived"),
-            card("other-board", "elsewhere", "active", "active"),
-        ];
-        let (selected, lists) = full_board_archive_children("board", &spaces, &cards).unwrap();
-        assert_eq!(selected, vec!["offscreen", "retained"]);
-        assert_eq!(lists, vec!["active"]);
-        cards.push(card("orphan", "board", "missing-list", "active"));
-        assert!(full_board_archive_children("board", &spaces, &cards).is_err());
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 fn dispatch_board_archive_selected(
     app: Rc<InksonContext>,
@@ -1700,4 +1650,54 @@ pub(super) fn submit_strand_position_move(
             }
         });
     };
+}
+
+#[cfg(test)]
+mod board_archive_inventory_tests {
+    use super::*;
+    #[test]
+    fn complete_inventory_includes_unrendered_cards_and_keeps_board_boundaries() {
+        use crate::state::projection_views::{SpaceContainerProjectionView, StrandProjectionView};
+        let space =
+            |id: &str, kind: &str, parent: Option<&str>, state| SpaceContainerProjectionView {
+                space_id: id.into(),
+                realm_id: "realm".into(),
+                kind: kind.into(),
+                title: id.into(),
+                state,
+                rank: None,
+                parent_space_id: parent.map(Into::into),
+            };
+        let spaces = vec![
+            space("board", "board", None, arkret_wire::SpaceState::Active),
+            space(
+                "active",
+                "list",
+                Some("board"),
+                arkret_wire::SpaceState::Active,
+            ),
+            space(
+                "archived",
+                "list",
+                Some("board"),
+                arkret_wire::SpaceState::Archived,
+            ),
+        ];
+        let card = |id: &str, board: &str, list: &str, state: &str| {
+            serde_json::from_value::<StrandProjectionView>(serde_json::json!({
+            "strand_id":id,"realm_id":"realm","board_space_id":board,"list_space_id":list,"state":state,
+        })).unwrap()
+        };
+        let mut cards = vec![
+            card("offscreen", "board", "active", "active"),
+            card("retained", "board", "archived", "active"),
+            card("already-archived", "board", "active", "archived"),
+            card("other-board", "elsewhere", "active", "active"),
+        ];
+        let (selected, lists) = full_board_archive_children("board", &spaces, &cards).unwrap();
+        assert_eq!(selected, vec!["offscreen", "retained"]);
+        assert_eq!(lists, vec!["active"]);
+        cards.push(card("orphan", "board", "missing-list", "active"));
+        assert!(full_board_archive_children("board", &spaces, &cards).is_err());
+    }
 }

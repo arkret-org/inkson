@@ -11,7 +11,7 @@ registerStrandsBeforeEach();
 test("settings capabilities and consent read surfaces and forms follow the active language", async ({ page }) => {
   let failConsent = true;
   let consentReads = 0;
-  await page.route("**/_arkret/self/consent/results", async (route) => {
+  await page.route("**/_arkret/self/consents", async (route) => {
     consentReads += 1;
     await route.fulfill({
       status: failConsent ? 500 : 200,

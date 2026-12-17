@@ -102,7 +102,7 @@ impl PrivateFixture {
             stream_ref: self.rows[0].commit.stream_ref.clone(),
             direction: arkret_sdk::StreamScanDirection::After(after), limit: (end - start + 1) as u16,
         }, "response":{"committed_events": rows, "readable_floor": {
-            "oldest_position":0,"floor_commit_id":self.rows[0].commit.commit_id,"floor_reason":"stream_start"
+            "oldest_position":0,"floor_commit_id":self.rows[0].commit.commit_id,"floor_reason_code":"stream_start"
         }, "truncated":false}})
     }
 
@@ -127,14 +127,7 @@ impl PrivateFixture {
         store: &Arc<Mutex<crate::state::LocalStateStore>>,
     ) -> garth::Result<bool> {
         let projector = test_projector(store.clone(), &self.project);
-        read_sidecar(
-            client,
-            &client.http_client()?,
-            &self.sidecar,
-            &projector.state_store,
-            &|| true,
-        )
-        .await
+        read_sidecar(client, &self.sidecar, &projector.state_store, &|| true).await
     }
 
     fn replica(&self, store: &Arc<Mutex<crate::state::LocalStateStore>>) -> OwnStationReplica {
@@ -169,7 +162,9 @@ fn fixture_with_mode(
     };
     use arkret_test_kit::signed_event::SignedEventFixtureBuilder;
     let station = FixtureStation::did_web();
-    let device = "ak:device:0196419b-0000-7000-8000-000000000001";
+    let device = crate::test_support::committed_event::endpoint_anchor()
+        .device_id
+        .as_str();
     let source_realm = arkret_sdk::RealmId::from_event_id(&arkret_sdk::EventId::from_digest(
         arkret_sdk::DigestSuite::Sha256,
         [source_seed; 32],
@@ -178,10 +173,23 @@ fn fixture_with_mode(
         arkret_sdk::DigestSuite::Sha256,
         [host_seed; 32],
     ));
-    let (bundle, ..) = verified_realm_fixture_as(seed, vec![], "alice.example", device);
+    let (bundle, ..) = verified_realm_fixture_as(
+        seed,
+        vec![],
+        crate::test_support::committed_event::endpoint_anchor()
+            .resolution
+            .did
+            .as_str(),
+        device,
+    );
     let signer = arkret_test_kit::keys::seeded_signer(
-        arkret_sdk::Did::new("did:web:alice.example").unwrap(),
-        arkret_sdk::DidUrl::new(format!("did:web:alice.example#{device}")).unwrap(),
+        crate::test_support::committed_event::endpoint_anchor()
+            .resolution
+            .did
+            .clone(),
+        crate::test_support::committed_event::endpoint_anchor()
+            .device_verification_method
+            .clone(),
     );
     let actor = bundle.genesis_event.actor_id.clone();
     let owner_station = actor.as_account_id().unwrap().station_id.clone();
@@ -201,7 +209,7 @@ fn fixture_with_mode(
                 "initial_join_rule": "closed",
                 "initial_history_access": "since_join",
                 "initial_discoverability": "invite_only",
-                "initial_encryption_backup_strategy": "ak.encryption_backup.epoch_content_roots.v1",
+                "initial_encryption_backup_policy": "ak.encryption_backup.epoch_content_roots.v1",
                 "encryption_mode": if plaintext {
                     arkret_sdk::SidecarEncryptionMode::PlaintextAllowed
                 } else {
@@ -279,7 +287,6 @@ fn fixture_with_mode(
                     serde_json::json!(SidecarAudienceConfirmPayload {
                         epoch: None,
                         expected_audience_revision: 0,
-                        participant_authority_digest: target.digest().unwrap(),
                         participant_authority: target,
                         encryption_mode: arkret_sdk::SidecarEncryptionMode::PlaintextAllowed,
                         genesis_event_ref: None,
@@ -308,7 +315,7 @@ fn fixture_with_mode(
                 )
             };
             SignedEventFixtureBuilder::new(kind, scope.clone(), actor.clone(), payload)
-                .with_created_at(fixture_time(4 + position as i64))
+                .with_created_at(fixture_time(4 + position))
                 .sign_verifiable(&signer)
                 .unwrap()
                 .expect_verifiable()
@@ -316,7 +323,7 @@ fn fixture_with_mode(
             let mut payload = serde_json::json!({
             "source_context_ref":{"kind":"strand","strand_id":strand_id},"version":position});
             if position > 1 {
-                payload["predecessor_event_ref"] =
+                payload["predecessor_event_id"] =
                     serde_json::json!(rows.last().unwrap().event.event_id);
             }
             SignedEventFixtureBuilder::new(
@@ -332,6 +339,10 @@ fn fixture_with_mode(
         };
         let fact =
             arkret_models_collaboration::authority_commit::AccountDeviceHistoricalSignerFact {
+                endpoint_auth_bundle_id: crate::test_support::committed_event::endpoint_anchor()
+                    .endpoint_auth_bundle
+                    .endpoint_auth_bundle_id
+                    .clone(),
                 event_id: event.event_id.clone(),
                 actor: event.actual_signer().clone(),
                 device_id: event.account_device_producer().unwrap().unwrap().device_id,
@@ -391,8 +402,10 @@ fn both_sidecar_modes_use_their_own_realm_creation_for_backup() {
 }
 
 fn local_store(path: &std::path::Path) -> Arc<Mutex<crate::state::LocalStateStore>> {
-    let account = crate::test_support::AccountFixture::new("did:web:alice.example")
-        .station("ak:did_core:web:station.example")
+    let anchor = crate::test_support::committed_event::endpoint_anchor();
+    let account = crate::test_support::AccountFixture::new(anchor.resolution.did.as_str())
+        .station(anchor.account.station_id.as_str())
+        .device(anchor.device_id.as_str())
         .build();
     let mut store = crate::state::LocalStateStore::with_path(path);
     store.switch_active_account(&account).unwrap();
@@ -458,7 +471,8 @@ async fn ten_legal_sidecars_only_the_changed_stream_reads_one_tail_row() {
     assert_eq!(
         followup
             .iter()
-            .filter(|request| request.starts_with("get ") && !request.contains("committed-events"))
+            .filter(|request| request
+                .starts_with("post /_arkret/self/realm-state-snapshots/head/resolve "))
             .count(),
         10
     );
@@ -472,7 +486,7 @@ async fn ten_legal_sidecars_only_the_changed_stream_reads_one_tail_row() {
     assert_eq!(
         followup
             .iter()
-            .filter(|request| request.contains("/signer-keys/query"))
+            .filter(|request| request.contains("/signer-keys/resolve"))
             .count(),
         2
     );
@@ -535,7 +549,7 @@ async fn one_account_refreshes_busy_sixty_fifth_and_new_private_streams() {
     assert_eq!(
         followup
             .iter()
-            .filter(|r| r.starts_with("get ") && !r.contains("committed-events"))
+            .filter(|r| r.starts_with("post /_arkret/self/realm-state-snapshots/head/resolve "))
             .count(),
         65
     );
@@ -878,7 +892,7 @@ async fn cold_plaintext_sidecar_recovers_audience_and_permission_for_the_same_ad
     let audience:arkret_models_collaboration::events_payloads::sidecar::SidecarAudienceConfirmPayload=serde_json::from_value(serde_json::to_value(&f.rows[2].event.payload).unwrap()).unwrap();
     let unsigned = arkret_models_collaboration::sidecar::SidecarAudienceUnsigned {
         realm_id: audience.participant_authority.realm_id.clone(),
-        participant_authority_digest: audience.participant_authority_digest.clone(),
+        participant_authority_digest: audience.participant_authority.digest().unwrap(),
         audience_revision: audience.expected_audience_revision,
         encryption_mode: audience.encryption_mode,
         confirmation_pending: false,
@@ -889,14 +903,15 @@ async fn cold_plaintext_sidecar_recovers_audience_and_permission_for_the_same_ad
             .clone(),
         issued_at: f.rows[2].event.created_at,
     };
-    let signature = arkret_signatures::keypackages::sign_keypackage_signing_input(
-        &[3; 32],
-        "did:web:station.example#assertion",
-        &unsigned.signing_bytes().unwrap(),
-    )
-    .unwrap();
     let mut view = arkret_sdk::SidecarView {
-        audience_state: unsigned.signed(signature),
+        audience_state: unsigned
+            .into_authenticated_view(
+                &audience
+                    .participant_authority
+                    .controller_account_id
+                    .station_id,
+            )
+            .unwrap(),
         main_strand_id: arkret_sdk::StrandId::from_event_id(&f.rows[1].event.event_id),
         project_resume_candidate: None,
         sidecar: serde_json::from_value(

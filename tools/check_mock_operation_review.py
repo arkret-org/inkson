@@ -10,6 +10,17 @@ REPO = Path(__file__).resolve().parents[1]
 ROOT = REPO.parent
 REVIEW = REPO / "tests/contract/mock-operation-review.json"
 
+# These browser handlers can exercise valid responses, while their native
+# tests independently authenticate a device handover or an exact governor cut.
+NATIVE_AUTHORITY_REQUIRED = {
+    "ak.gate.account.device_pairing.command.create.v1",
+    "ak.gate.account.device_pairing.command.propose.v1",
+    "ak.gate.account.device_pairing.command.confirm.v1",
+    "ak.self.current_state.read.exact.v1",
+    "ak.peer.current_state.read.exact.v1",
+}
+
+
 def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
@@ -29,6 +40,7 @@ def verify_contract_bindings(document):
     identifiers = {row["operation_id"] for row in rows}
     assert len(rows) == len(identifiers), "duplicate reviewed operation"
     assert identifiers == expected, "review operation set drift"
+    assert NATIVE_AUTHORITY_REQUIRED <= identifiers, "native operation missing from review"
     required = {"operation_id", "verification_need", "reason", "normative_documents", "source_references", "mock_test"}
     for row in rows:
         identifier = row["operation_id"]
@@ -42,6 +54,8 @@ def verify_contract_bindings(document):
             assert (ROOT / "arkret/spec/v1" / path).is_file(), path
     for row in rows:
         identifier = row["operation_id"]
+        if identifier in NATIVE_AUTHORITY_REQUIRED:
+            assert row["verification_need"] == "native_authority", identifier
         if identifier in native:
             assert row["verification_need"] == "native_fixture_replay", identifier
             assert row["mock_test"] == {"file": "tests/contract/native-read-evidence.spec.ts", "name": f"native accepted read replay preserves original contract: {identifier}"}, identifier
@@ -77,6 +91,9 @@ def render(document):
                     for row in document["operations"])
     labels = {"mock_behavior": "mock behavior", "native_authority": "native authority", "native_evidence_fixture": "native evidence fixture missing", "native_fixture_replay": "native accepted fixture / archival replay"}
     implemented, native = implemented_ids(), native_ids()
+    coverage = (REPO / "tests/contract/mockOperationCoverage.ts").read_text(encoding="utf-8")
+    response_only = coverage.split("NATIVE_AUTHORITY_OPERATIONS_WITH_MOCK_RESPONSES = new Set([", 1)[1].split("]);", 1)[0]
+    implemented.update(re.findall(r'"(ak\.[^"\n]+)"', response_only))
     lines = ["# Remaining mock operation contract review", "", "Generated from mock-operation-review.json. Classification is not executed coverage.", f"{len(native)} reads have a mandatory native PostgreSQL/registered-route fixture producer and exact archival replay. The replay is not live authorization; StandardGrant introspection uses the trusted native test channel. The inventory covers current MLS receipt issuance, claim finality and owner disposal. Withdrawn operations earn no native coverage. The remaining {uncovered} native contracts remain independently tracked. Source references alone never certify execution.", "", "| Operation | Mock implementation | Verification need | Reason / scope |", "| --- | --- | --- | --- |"]
     for row in document["operations"]:
         implementation = "implemented" if row["operation_id"] in implemented else "archival_fixture" if row["operation_id"] in native else "missing"

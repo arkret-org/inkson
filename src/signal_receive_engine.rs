@@ -402,6 +402,7 @@ impl InksonSignalSink {
     /// plaintext reaches a product consumer.
     pub(crate) async fn handle(&self, outcome: SignalReceiveOutcome) -> garth::Result<()> {
         let SignalReceiveOutcome::Accepted {
+            sent_at,
             domain,
             plaintext,
             effective_expires_at,
@@ -415,6 +416,7 @@ impl InksonSignalSink {
             return Ok(());
         };
         let signal = AdmittedSignal {
+            sent_at,
             expires_at: effective_expires_at,
             domain: *domain,
             authority_commit_id,
@@ -509,16 +511,16 @@ pub(crate) fn preview_authorized(signal: &AdmittedSignal, now: DateTime<Utc>) ->
         (
             Some(SignalProductAuthority::Realm(material)),
             Some(SignalTargetRef::Strand { strand_id }),
-        ) => {
-            material.authority_commit_id == signal.authority_commit_id
-                && policy::message_stream_allowed(
-                    material,
-                    signal.actor_id(),
-                    signal.scope_ref(),
-                    strand_id,
-                    now,
-                )
-        }
+        ) => policy::message_stream_allowed(
+            material,
+            signal.actor_id(),
+            signal.scope_ref(),
+            strand_id,
+            arkret_policy::signal_authorization::SignalPolicyTimes {
+                sent_at: signal.sent_at,
+                now,
+            },
+        ),
         (
             Some(SignalProductAuthority::Sidecar(material)),
             Some(SignalTargetRef::SidecarContext { source_context_ref }),
@@ -675,21 +677,25 @@ impl InksonSignalSink {
                 else {
                     return self.private_product_allowed(signal, now);
                 };
-                material.authority_commit_id == signal.authority_commit_id
-                    && arkret_policy::signal_authorization::typing_visible(
-                        material,
-                        &arkret_sdk::ActorId::account(recipient.clone()),
-                        signal.scope_ref(),
-                        strand,
+                arkret_policy::signal_authorization::typing_visible(
+                    material,
+                    &arkret_sdk::ActorId::account(recipient.clone()),
+                    signal.scope_ref(),
+                    strand,
+                    arkret_policy::signal_authorization::SignalPolicyTimes {
+                        sent_at: signal.sent_at,
                         now,
-                    )
-                    && arkret_policy::signal_authorization::typing_allowed(
-                        material,
-                        signal.actor_id(),
-                        signal.scope_ref(),
-                        strand,
+                    },
+                ) && arkret_policy::signal_authorization::typing_allowed(
+                    material,
+                    signal.actor_id(),
+                    signal.scope_ref(),
+                    strand,
+                    arkret_policy::signal_authorization::SignalPolicyTimes {
+                        sent_at: signal.sent_at,
                         now,
-                    )
+                    },
+                )
             })
     }
 
@@ -1490,13 +1496,8 @@ fn live_body_value(signal: &AdmittedSignal) -> garth::Result<Value> {
             );
         }
     }
-    // No `sent_at`: the admitted outcome carries the receiver-computed
-    // effective expiry (the earlier of the envelope expiry and
-    // `sent_at + ttl_ms`) and never the sender's own instant, so a `sent_at`
-    // here could only be guessed back out of a TTL that may not be the binding
-    // constraint. Consumers that need "which of this actor's live bodies is the
-    // newest" order by `expires_at`, which is the same order for a fixed TTL
-    // profile and is comparable across endpoints.
+    // The signed sent_at is reserved for policy evaluation. Product
+    // expiry uses the receiver-computed minimum of the TTL and envelope.
     body.insert(
         "expires_at".to_owned(),
         Value::String(arkret_sdk::canonical::format_timestamp_canonical(
@@ -1717,6 +1718,7 @@ async fn run_signal_receive_attempt(
                 envelope,
                 delivery_authority,
             } => {
+                delivery_authority.validate_for_recipient(&envelope, &ctx.account.authority)?;
                 #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
                 let observation = {
                     let principal = ctx.account.principal_id().to_string();
@@ -2004,6 +2006,7 @@ mod tests {
             .expect("test plaintext matches its registered closed profile");
         assert_eq!(payload.kind().as_str(), kind);
         AdmittedSignal {
+            sent_at: at(0),
             call_invitation: None,
             signer_verification_method: arkret_sdk::DidUrl::new("did:web:alice.example#device-1")
                 .unwrap(),
@@ -2095,25 +2098,23 @@ mod tests {
         let grant: arkret_models_collaboration::governance::grant_constraint::CapabilityGrant = serde_json::from_value(serde_json::json!({
             "id":arkret_sdk::GrantId::from_event_id(&arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256,[72;32])),
             "schema":"ak.schema.capability.v1", "realm_id":signal.scope_ref().realm_id(),
-            "issuer_id":signal.actor_id(), "subject":signal.actor_id(),
+            "issuer_actor_id":signal.actor_id(), "subject":signal.actor_id(),
             "actions":[arkret_sdk::CapabilityActionId::TYPING_BROADCAST],
             "resources":[{"kind":"realm", "realm_id":signal.scope_ref().realm_id()}],
-            "issuer_authority_refs":[{"kind":"realm_root", "realm_id":signal.scope_ref().realm_id(), "authority_event_ref":arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256,[73;32]), "authority_generation":"0"}],
-            "authority_root_ref":{"kind":"realm_root", "realm_id":signal.scope_ref().realm_id(), "authority_event_ref":arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256,[73;32]), "authority_generation":"0"},
+            "issuer_authority_refs":[{"kind":"realm_root", "realm_id":signal.scope_ref().realm_id(), "authority_event_id":arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256,[73;32]), "authority_generation":"0"}],
+            "authority_root_ref":{"kind":"realm_root", "realm_id":signal.scope_ref().realm_id(), "authority_event_id":arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256,[73;32]), "authority_generation":"0"},
             "authority_depth":1, "status":"active", "issued_at":"2026-01-01T00:00:00.000Z"
         })).unwrap();
         signal.product_authority = Some(Box::new(
             arkret_models_collaboration::SignalProductAuthority::Realm(Box::new(
                 arkret_models_collaboration::RealmSignalProductAuthority {
-                    authority_commit_id: signal.authority_commit_id.clone(),
+                    current_matches_historical: None,
 
                     current_realm_head: head.clone(),
-                    current_scope_head: head,
-                    sent_at: crate::clock::now_utc(),
                     grants: vec![grant.clone()],
-                    current_grants: vec![grant],
+                    current_grants: Some(vec![grant]),
                     historical_product_policies: vec![],
-                    current_product_policies: vec![],
+                    current_product_policies: Some(vec![]),
                     owner_actions: vec![],
                     profile_actions: vec![],
                     agent: None,
@@ -2243,7 +2244,7 @@ mod tests {
         else {
             unreachable!()
         };
-        material.current_grants.clear();
+        material.current_grants.as_mut().unwrap().clear();
         assert!(!sink.apply_live_body(&revoked).unwrap());
         // An accepted governance advance invalidates the retained authority cut.
         // No new Typing frame is delivered and the original TTL is still live.
@@ -2483,6 +2484,7 @@ mod tests {
         );
         // Accepted fixture isolates product containment; it claims no transport/MLS proof.
         sink.handle(SignalReceiveOutcome::Accepted {
+            sent_at: signal.sent_at,
             call_invitation: None,
             domain: Box::new(signal.domain),
             authority_commit_id: signal.authority_commit_id,
@@ -2540,6 +2542,7 @@ mod tests {
                 live: Mutex::new(Default::default()),
             };
             let SignalReceiveOutcome::Accepted {
+                sent_at,
                 domain,
                 plaintext,
                 effective_expires_at,
@@ -2553,6 +2556,7 @@ mod tests {
                 return Ok(0);
             };
             let signal = AdmittedSignal {
+                sent_at,
                 domain: *domain,
                 authority_commit_id,
 
@@ -2624,6 +2628,7 @@ mod tests {
             signer_verification_method: signal.signer_verification_method,
             product_authority: signal.product_authority,
             plaintext: Box::new(signal.payload),
+            sent_at: signal.sent_at,
             effective_expires_at: signal.expires_at,
         };
         store

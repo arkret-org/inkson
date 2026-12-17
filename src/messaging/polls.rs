@@ -503,7 +503,7 @@ mod tests {
         assert!(block.get("poll_id").is_none());
         assert!(block.get("choice").is_none());
         assert_eq!(
-            block["poll_response"]["poll_ref"],
+            block["poll_response"]["poll_message_id"],
             "ak:message:AUg3kgXpMvW4kMuGtTepFkRVooX03jTSKInIfDj4dDvu"
         );
         assert_eq!(block["poll_response"]["selections"], json!(["opt-1"]));

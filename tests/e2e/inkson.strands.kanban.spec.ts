@@ -750,7 +750,7 @@ test("restart resumes a committed Card create before its Move was persisted", as
   await page.reload({ waitUntil: "domcontentloaded" });
   const response = await receipt;
   const move = submittedEvent(response.request().postDataJSON());
-  expect((await response.json()).commit.event_ref).toBe(move.event_id);
+  expect((await response.json()).commit.event_id).toBe(move.event_id);
   expect(creates).toHaveLength(1);
   expect(moves).toEqual([creates[0].replace("ak:event:", "ak:strand:")]);
 });

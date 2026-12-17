@@ -142,7 +142,6 @@ impl PersonalSidecarEnrollment {
                 .map(|c| c.epoch),
             expected_audience_revision: view.audience_state.audience_revision,
             participant_authority: target.clone(),
-            participant_authority_digest: target.digest()?,
             encryption_mode: view.sidecar.encryption_mode,
             genesis_event_ref: view
                 .mls_context

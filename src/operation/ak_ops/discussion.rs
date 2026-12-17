@@ -73,7 +73,7 @@ pub fn realm_set_default_strand(
     actor: &str,
     strand_id: &str,
 ) -> anyhow::Result<TypedOperationBuilder> {
-    let realm_id_value = arkret_sdk::RealmId::new(trim_realm_id(realm_id))
+    arkret_sdk::RealmId::new(trim_realm_id(realm_id))
         .map_err(|e| anyhow::anyhow!("invalid realm_id: {e:?}"))?;
     let strand_id_value = arkret_sdk::StrandId::new(strand_id.to_owned())
         .map_err(|e| anyhow::anyhow!("invalid strand_id: {e:?}"))?;
@@ -82,6 +82,6 @@ pub fn realm_set_default_strand(
     >(
         realm_id,
         actor,
-        arkret_sdk::RealmSetDefaultStrandPayload::new(realm_id_value, strand_id_value),
+        arkret_sdk::RealmSetDefaultStrandPayload::new(strand_id_value),
     ))
 }

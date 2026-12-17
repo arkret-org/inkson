@@ -17,14 +17,14 @@ let cachedNative: Record<string, any> | undefined;
 
 export const VALID_REQUEST_OPERATIONS = new Set([
   ...NATIVE_AUTHORITY_OPERATIONS_WITH_MOCK_RESPONSES,
-  "ak.self.media.read.ice_config.v1",
+  "ak.self.rtc.ice_configuration.read.resolve.v1",
   "ak.self.invite_receive_policy.resource.replace.v1",
 ]);
 
 export async function operationProbe(operation: MockOperation, handler: Handler): Promise<ProbeRequest> {
   const archival = nativeReadProbe(operation);
   if (archival) return archival;
-  if (operation.operation_id === "ak.self.blob.resource.get.v1") return { method: "GET", url: "https://local.host/_arkret/self/blob/get?blob_ref=ak:blob:sha256:431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460" };
+  if (operation.operation_id === "ak.self.blob.resource.get.v1") return { method: "GET", url: "https://local.host/_arkret/self/blobs/ak:blob:sha256:431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460" };
   const additional = await additionalOperationProbe(operation, handler);
   if (additional) return additional;
   const directory = operation.path_template.startsWith("/_arkret/find/directory/");
@@ -45,7 +45,22 @@ export async function operationProbe(operation: MockOperation, handler: Handler)
     return request;
   }
   switch (operation.operation_id) {
-    case "ak.gate.account.command.issue_recovery_policy_approval.v1": {
+    case "ak.edge.push.device_registration.command.register.v1":
+      request.postData = inksonWire("mock-push-register", {});
+      break;
+    case "ak.edge.push.device_registration.command.unregister.v1":
+      request.postData = inksonWire("mock-push-unregister", {});
+      break;
+    case "ak.gate.account.device_pairing.command.create.v1":
+      request.postData = inksonWire("mock-pairing-create", CURRENT_ACCOUNT_ID);
+      break;
+    case "ak.gate.account.session_grant.command.revoke.v1":
+      request.postData = { request_id: requestId };
+      break;
+    case "ak.self.account.stream.subscribe.v1":
+      request.postData = {};
+      break;
+    case "ak.gate.account.recovery_policy_approval.command.issue.v1": {
       cachedNative ??= native();
       const { commit, event } = cachedNative.source_create;
       request.postData = {
@@ -55,7 +70,7 @@ export async function operationProbe(operation: MockOperation, handler: Handler)
       };
       break;
     }
-    case "ak.self.media.read.ice_config.v1":
+    case "ak.self.rtc.ice_configuration.read.resolve.v1":
       request.postData = { scope_ref: {kind:"realm",realm_id:DEMO_REALM}, call_id: "ak:call:AbhvODyrIRCskAIoS9IXLjMfD-Zsr8lwDpiCU_zLR4it",
         actor_id: CURRENT_ACCOUNT_ACTOR_ID, endpoint: {kind:"device",device_id: "ak:device:01964137-0000-7000-8000-0000000000a1"}, mode: "p2p" };
       validateMockSchema("schemas/media-operations.schema.json#/$defs/media_ice_configuration_request_body", request.postData);
@@ -65,11 +80,10 @@ export async function operationProbe(operation: MockOperation, handler: Handler)
       validateMockSchema("schemas/invite-receive-policy.schema.json", request.postData);
       break;
     case "ak.open.invite_locator.read.resolve.v1": request.postData = { locator_token: "e2e_invite_locator_token_00000001" }; break;
-    case "ak.self.invite_locator.command.issue.v1": request.postData = { ttl_ms: 900_000, one_time_use: false }; break;
-    case "ak.self.invite_locator.command.rotate.v1": request.postData = {}; break;
+    case "ak.self.invite_locator.command.issue.v1": request.postData = { ttl_ms: 900_000, single_use: false }; break;
     case "ak.self.keys.read.lookup.v1": request.postData = { device_keys: [{ account_id: CURRENT_ACCOUNT_ID, device_ids: ["ak:device:01964137-0000-7000-8000-0000000000a1"] }] }; break;
     case "ak.self.direct_conversation.read.resolve.v1": request.postData = { peer: { kind: "human", account_id: BOB_ACCOUNT_ID } }; break;
-    case "ak.self.current_principal.read.resolve.v1": request.postData = { request_id: requestId, account_id: CURRENT_ACCOUNT_ID }; break;
+    case "ak.self.account.current_principal.resource.get.v1": break;
     case "ak.self.current_state.read.exact.v1":
       cachedNative ??= native();
       request.postData = { stream_ref: {kind: "realm", realm_id: DEMO_REALM}, selector: { kind: "agent_interaction", agent_account_id: cachedNative.managed_agent.account_id } };
@@ -79,20 +93,16 @@ export async function operationProbe(operation: MockOperation, handler: Handler)
       request.postData = { stream_ref: cachedNative.committed_events[0].commit.stream_ref, after_position: null, limit: 100 };
       break;
     case "ak.self.committed_event.stream.subscribe.v1":
-      request.url += `?stream_refs=${encodeURIComponent(JSON.stringify({kind:"realm",realm_id:DEMO_REALM}))}`;
-      break;
-    case "ak.self.strand.watch.read.current.v1":
-      cachedNative ??= native();
-      request.postData = { realm_id: DEMO_REALM, strand_id: cachedNative.ids.review, watcher_actor_id: CURRENT_ACCOUNT_ACTOR_ID };
+      request.postData = { stream_refs: [{kind:"realm", realm_id: DEMO_REALM}] };
       break;
     case "ak.self.signer_keys.read.resolve.v1": {
       cachedNative ??= native();
       const fact = cachedNative.signer_facts[1];
       const full = cachedNative.committed_events.find((full: any) => full.event.event_id === fact.event_id);
-      request.postData = { request_id: requestId, stream_ref: {kind:"realm",realm_id:DEMO_REALM}, recipient_account_id: CURRENT_ACCOUNT_ID, queries: [{
+      request.postData = { request_id: requestId, stream_ref: {kind:"realm",realm_id:DEMO_REALM}, queries: [{
         verification_mode: "historical_event", sender_kind: "account_device", actor: fact.actor,
         device_id: fact.device_id, verification_method: fact.verification_method,
-        committed_event_ref: { event_id: full.event.event_id, commit_id: full.commit.commit_id, stream_ref: full.commit.stream_ref, stream_position: full.commit.stream_position },
+        committed_event_ref: { event_id: full.event.event_id, commit_id: full.commit.commit_id, stream_position: full.commit.stream_position },
       }] };
       break;
     }

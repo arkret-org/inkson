@@ -914,7 +914,8 @@ mod projection_read_tests {
                                 assert!(headers.lines().next().unwrap().contains("/strands?"));
                                 "strands"
                             };
-                            let body = json!({"realm_id":requested_realm,(collection):[],"total_count":0,"has_more":false}).to_string();
+                            let body = json!({(collection):[],"total_count":0,"has_more":false})
+                                .to_string();
                             write!(connection,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",body.len(),body).unwrap();
                             count += 1;
                         }
@@ -1051,8 +1052,7 @@ mod projection_read_tests {
                     "strands"
                 };
                 let body =
-                    json!({"realm_id": realm, (collection): [], "total_count": 0, "has_more": false})
-                        .to_string();
+                    json!({(collection): [], "total_count": 0, "has_more": false}).to_string();
                 write!(connection, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}", body.len(), body).unwrap();
                 paths.push(path);
             }

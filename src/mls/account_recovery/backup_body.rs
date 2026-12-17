@@ -90,7 +90,6 @@ pub fn build_mls_account_secret_backup_body_with_kek_and_version(
         kek,
         account_secret.as_bytes(),
         BackupKind::SecretStorage,
-        "recovery_vault",
         &SecretStorageContentIndex {
             item_kind: MLS_ACCOUNT_SECRET_ITEM_KIND,
             capture_segment: None,
@@ -190,7 +189,6 @@ pub fn build_mls_account_secret_recovery_public_key_backup_in_series(
         recovery_public_key,
         recovery_key_ref,
         crate::key_backup::BackupKind::SecretStorage,
-        "recovery_vault",
         &SecretStorageContentIndex {
             item_kind: MLS_ACCOUNT_SECRET_ITEM_KIND,
             capture_segment: None,

@@ -88,7 +88,7 @@ fn direct_route_resolves_agent_peer_independently_of_reply_participation() {
             "next_prepare_input": {
                 "contact_round_id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                 "version": 2,
-                "predecessor_event_ref": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19"
+                "predecessor_event_id": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19"
             },
             "granted_to_peer_scopes": ["direct_message"],
             "granted_by_peer_scopes": ["direct_message"],
@@ -106,7 +106,7 @@ fn direct_route_resolves_agent_peer_independently_of_reply_participation() {
                 "direct_conversation": {
                     "realm_id": "ak:realm:AUuXpUO-yBwwyCNB7AS1IIm5_sgsxyEsG7PBmmkXdFog",
                     "main_strand_id": "ak:strand:AYdzR-cxE5CaMt7Xeab7lJ6oTMVcXRDFIfPqcXOahgQ4",
-                    "binding_event_ref": "ak:event:AQmnyvvBmKOWOEOSD2rAYsVBQn6vJ_wdbdUY8CKUGB5c",
+                    "binding_event_id": "ak:event:AQmnyvvBmKOWOEOSD2rAYsVBQn6vJ_wdbdUY8CKUGB5c",
                     "state": "found"
                 }
             }]
@@ -288,7 +288,7 @@ fn verified_device_row(device: &str) -> serde_json::Value {
         "status": "active",
         "verification_state": "verified",
         "verification_source": "genesis",
-        "authorized_event_ref": "ak:event:AfAnsJqSlM9bHVI7P1QBMOEW3p5P1PNQu7BBMpiSnD_e"
+        "authorized_event_id": "ak:event:AfAnsJqSlM9bHVI7P1QBMOEW3p5P1PNQu7BBMpiSnD_e"
     })
 }
 
@@ -331,7 +331,7 @@ fn current_device_authorization_treats_missing_current_device_as_unauthorized() 
             "status": "active",
             "verification_state": "verified",
             "verification_source": "genesis",
-            "authorized_event_ref": VERIFIED_DEVICE_EVENT
+            "authorized_event_id": VERIFIED_DEVICE_EVENT
         }]
     });
 
@@ -414,7 +414,7 @@ fn account_has_other_active_devices_detects_prior_device() {
                 "status": "active",
                 "verification_state": "verified",
             "verification_source": "genesis",
-            "authorized_event_ref": VERIFIED_DEVICE_EVENT
+            "authorized_event_id": VERIFIED_DEVICE_EVENT
             },
             {
                 "device_id": current,
@@ -440,7 +440,7 @@ fn account_has_other_active_devices_ignores_revoked_prior_device() {
                 "status": "revoked",
                 "verification_state": "verified",
             "verification_source": "genesis",
-            "authorized_event_ref": VERIFIED_DEVICE_EVENT,
+            "authorized_event_id": VERIFIED_DEVICE_EVENT,
                 "revoked_at": "2026-06-14T00:00:00.000Z"
             },
             {
@@ -448,7 +448,7 @@ fn account_has_other_active_devices_ignores_revoked_prior_device() {
                 "status": "active",
                 "verification_state": "verified",
             "verification_source": "genesis",
-            "authorized_event_ref": VERIFIED_DEVICE_EVENT
+            "authorized_event_id": VERIFIED_DEVICE_EVENT
             }
         ]
     });
@@ -478,7 +478,7 @@ fn current_device_authorization_rejects_authorized_at_without_verification() {
 fn current_device_authorization_rejects_current_record_without_authorization_evidence() {
     let device = "ak:device:01964137-0000-7000-8000-000000000001";
     let mut row = verified_device_row(device);
-    row.as_object_mut().unwrap().remove("authorized_event_ref");
+    row.as_object_mut().unwrap().remove("authorized_event_id");
     let viewer = serde_json::json!({
         "devices": [row]
     });
@@ -1151,9 +1151,9 @@ fn encrypted_realm_current() -> arkret_wire::CurrentState {
     };
     let group: arkret_wire::MlsGroupValue = serde_json::from_value(serde_json::json!({
         "effective_scope": scope,
-        "genesis_event_ref": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
+        "genesis_event_id": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
         "cipher_suite": "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519",
-        "current_mls_commit_event_ref": "ak:event:AQM8rE4gp8l4axkSbbb9_dkqwWE8ZPYHwFsC24o2mrIL",
+        "current_mls_commit_event_id": "ak:event:AQM8rE4gp8l4axkSbbb9_dkqwWE8ZPYHwFsC24o2mrIL",
         "epoch": "4",
         "current_key_access_revision": "2",
         "covered_key_access_revision": "2",

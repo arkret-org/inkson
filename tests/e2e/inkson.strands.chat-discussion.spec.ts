@@ -45,15 +45,15 @@ test("chat fails closed until this device receives Realm encryption keys", async
   expect(messageSubmissions).toBe(0);
 });
 
-const watchPath = "/_arkret/self/strands/watch/current";
+const watchPath = "/_arkret/self/current-state/exact";
 
 async function openWatchCell(page: Page) {
   const { realmId, strands } = strandWatchTargets(page);
   const [response] = await Promise.all([
     page.waitForResponse(response => response.request().method() === "POST"
       && new URL(response.url()).pathname === watchPath
-      && response.request().postDataJSON()?.realm_id === realmId
-      && response.request().postDataJSON()?.strand_id === strands.chatGeneral
+      && response.request().postDataJSON()?.stream_ref?.realm_id === realmId
+      && response.request().postDataJSON()?.selector?.strand_id === strands.chatGeneral
       && response.status() === 200),
     (async () => {
       await gotoAndDismissRecovery(page, `/chat/${realmId}`);
@@ -62,18 +62,18 @@ async function openWatchCell(page: Page) {
     })(),
   ]);
   const request = response.request().postDataJSON();
-  expect(request.realm_id).toBe(realmId);
-  expect(request.strand_id).toBe(strands.chatGeneral);
-  expect(request.watcher_actor_id).toEqual(CURRENT_ACCOUNT_ACTOR_ID);
-  const target = { realmId: request.realm_id as string, strandId: request.strand_id as string };
+  expect(request.stream_ref.realm_id).toBe(realmId);
+  expect(request.selector.strand_id).toBe(strands.chatGeneral);
+  expect(request.selector.watcher_actor_id).toEqual(CURRENT_ACCOUNT_ACTOR_ID);
+  const target = { realmId: request.stream_ref.realm_id as string, strandId: request.selector.strand_id as string };
   await expect(byClass(page, "watch-level-toggle")).toBeEnabled();
   return target;
 }
 
 function isWatchRead(response: Response, target: { realmId: string; strandId: string }) {
   return new URL(response.url()).pathname === watchPath
-    && response.request().postDataJSON()?.realm_id === target.realmId
-    && response.request().postDataJSON()?.strand_id === target.strandId;
+    && response.request().postDataJSON()?.stream_ref?.realm_id === target.realmId
+    && response.request().postDataJSON()?.selector?.strand_id === target.strandId;
 }
 
 async function awaitEntered(entered: Promise<void>) {
@@ -104,8 +104,8 @@ test("watch menu remains usable during a same-cell background read and ignores i
     const [originalRead] = await Promise.all([
       page.waitForRequest(request => request.method() === "POST"
         && new URL(request.url()).pathname === watchPath
-        && request.postDataJSON()?.realm_id === target.realmId
-        && request.postDataJSON()?.strand_id === target.strandId),
+        && request.postDataJSON()?.stream_ref?.realm_id === target.realmId
+        && request.postDataJSON()?.selector?.strand_id === target.strandId),
       refreshWatchThroughMessage(page),
     ]);
     await awaitEntered(gate.entered);
@@ -125,7 +125,8 @@ test("watch menu remains usable during a same-cell background read and ignores i
     const event = submittedEvent(accepted.request().postDataJSON());
     expect(event.actor_id).toEqual(CURRENT_ACCOUNT_ACTOR_ID);
     expect(event.payload.strand_id).toBe(target.strandId);
-    expect(event.payload.watcher_actor_id).toEqual(CURRENT_ACCOUNT_ACTOR_ID);
+    expect(event.actor_id).toEqual(CURRENT_ACCOUNT_ACTOR_ID);
+    expect(event.payload).not.toHaveProperty("watcher_actor_id");
     expect(event.payload.level).toBe("muted");
     expect(Object.hasOwn(event.payload, "expected_value")).toBe(false);
     await expect(byClass(page, "watch-level-toggle")).toContainText("Muted");

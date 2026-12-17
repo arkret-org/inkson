@@ -107,7 +107,7 @@ fn selector_key(parameters: &WebSocketOpenParameters) -> garth::Result<Vec<u8>> 
     let mut value =
         serde_json::to_value(parameters).map_err(|e| garth::Error::Protocol(e.to_string()))?;
     if let Some(object) = value.as_object_mut() {
-        for name in ["after", "catchup", "replace_filter"] {
+        for name in ["after", "catchup_requested", "filter_replaced"] {
             object.remove(name);
         }
     }
@@ -262,8 +262,8 @@ impl SharedConnection {
         let full = self.with(|q| -> garth::Result<bool> {
             let c = q.channels.get_mut(&id).ok_or_else(|| garth::Error::Protocol("unsolicited socket channel".to_owned()))?;
             match &frame {
-                WebSocketServerFrame::Opened { operation_id, .. } => {
-                    if c.opened || *operation_id != c.operation { return Err(garth::Error::Protocol("unexpected opened operation".to_owned())); }
+                WebSocketServerFrame::Opened { .. } => {
+                    if c.opened { return Err(garth::Error::Protocol("unexpected opened operation".to_owned())); }
                     c.opened = true;
                     return Ok(false);
                 }
@@ -615,6 +615,7 @@ impl<H: garth::AccountSubscribeTransport> garth::AccountSubscribeTransport for S
             wait_for: None,
             realm_list_parameters: request.realm_list_parameters.clone(),
             replace_filter: request.replace_filter,
+            include_authority_signatures: request.include_authority_signatures,
         });
         loop {
             if let Some(mut channel) = self.rail.open_preferred(parameters.clone()).await? {
@@ -705,6 +706,7 @@ impl CommittedRailSource {
         after: Option<String>,
     ) -> garth::Result<Self> {
         let parameters = WebSocketOpenParameters::Events(WebSocketEventsOpenParameters {
+            include_authority_signatures: None,
             stream_refs: Some(vec![arkret_sdk::StreamRef::Realm {
                 realm_id: realm.clone(),
             }]),
@@ -713,7 +715,7 @@ impl CommittedRailSource {
             after: after.clone(),
         });
         if let Some(channel) = rail.open_preferred(parameters.clone()).await? {
-            return Ok(Self::Socket { channel, trace: arkret_models_collaboration::sync_frames::committed_event_subscribe::CommittedEventStreamTrace::new(after.is_some(), after) });
+            return Ok(Self::Socket { channel, trace: arkret_models_collaboration::sync_frames::committed_event_subscribe::CommittedEventStreamTrace::for_selection(after.is_some(), after, vec![arkret_sdk::StreamRef::Realm { realm_id: realm }]) });
         }
         let mut options = arkret_sdk::http_client::CommittedEventSubscribeOptions::new()
             .stream(arkret_sdk::StreamRef::Realm { realm_id: realm });
@@ -830,6 +832,7 @@ mod tests {
     }
     fn events() -> WebSocketOpenParameters {
         WebSocketOpenParameters::Events(WebSocketEventsOpenParameters {
+            include_authority_signatures: None,
             stream_refs: Some(vec![arkret_sdk::StreamRef::Realm {
                 realm_id: arkret_sdk::RealmId::from_event_id(&arkret_sdk::EventId::from_digest(
                     arkret_sdk::DigestSuite::Sha256,
@@ -1032,7 +1035,6 @@ mod tests {
         connection.next_command();
         connection
             .publish(WebSocketServerFrame::ChannelError {
-                frame_scope: WebSocketChannelScope::Channel,
                 channel_id: stream.id.clone(),
                 error: arkret_wire::WebSocketTransportError::new(
                     arkret_wire::ErrorCode::ParamInvalid,
@@ -1103,7 +1105,7 @@ mod tests {
             catchup: Some(false),
             filter: Some(
                 serde_json::from_value(serde_json::json!({
-                    "realm_ids": [], "max_window_event_count": 20, "lazy_load_members": true,
+                    "realm_ids": [], "max_window_event_count": 20, "member_lazy_loading_requested": true,
                 }))
                 .unwrap(),
             ),
@@ -1116,6 +1118,7 @@ mod tests {
             wait_for: None,
             realm_list_parameters: request.realm_list_parameters.clone(),
             replace_filter: request.replace_filter,
+            include_authority_signatures: request.include_authority_signatures,
         });
         let attempt = tokio::spawn(async move {
             garth::AccountSubscribeTransport::subscribe(&transport, &request).await
@@ -1139,7 +1142,7 @@ mod tests {
         assert!(cancelled.load(Ordering::SeqCst));
         let WebSocketClientFrame::Open {
             channel_id,
-            operation_id,
+            operation_id: _,
             parameters,
         } = command
         else {
@@ -1152,7 +1155,6 @@ mod tests {
         connection
             .publish(WebSocketServerFrame::Opened {
                 channel_id: channel_id.clone(),
-                operation_id,
             })
             .unwrap();
         let frame = Box::new(
@@ -1169,7 +1171,6 @@ mod tests {
                 }
             } else {
                 WebSocketServerFrame::ChannelControl {
-                    frame_scope: WebSocketChannelScope::Channel,
                     channel_id: channel_id.clone(),
                     payload: WebSocketChannelControlPayload::Account(frame),
                 }
@@ -1239,22 +1240,15 @@ mod tests {
         })
         .await
         .unwrap();
-        let WebSocketClientFrame::Open {
-            channel_id,
-            operation_id,
-            ..
-        } = command
-        else {
+        let WebSocketClientFrame::Open { channel_id, .. } = command else {
             panic!("open required")
         };
         connection
             .publish(WebSocketServerFrame::Opened {
                 channel_id: channel_id.clone(),
-                operation_id,
             })
             .unwrap();
         let control = |kind: &str, cursor: &str| WebSocketServerFrame::ChannelControl {
-            frame_scope: WebSocketChannelScope::Channel,
             channel_id: channel_id.clone(),
             payload: WebSocketChannelControlPayload::Account(Box::new(
                 serde_json::from_value(serde_json::json!({"kind":kind, "cursor":cursor})).unwrap(),
@@ -1380,12 +1374,10 @@ mod tests {
             connection
                 .publish(WebSocketServerFrame::Opened {
                     channel_id: channel.id.clone(),
-                    operation_id: connection.with(|q| q.channels[&channel.id].operation),
                 })
                 .unwrap();
         }
         let heartbeat = |id: &str| WebSocketServerFrame::ChannelControl {
-            frame_scope: WebSocketChannelScope::Channel,
             channel_id: id.to_owned(),
             payload: WebSocketChannelControlPayload::Heartbeat(
                 WebSocketChannelHeartbeat::Heartbeat,

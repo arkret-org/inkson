@@ -1,13 +1,9 @@
 use serde_json::Value;
 
 mod build;
-#[cfg(test)]
-mod domain_sep;
 mod signing;
 
 pub use build::*;
-#[cfg(test)]
-pub use domain_sep::*;
 pub use signing::*;
 
 #[cfg(test)]

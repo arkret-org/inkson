@@ -215,7 +215,7 @@ for (const width of [1440, 320]) {
     await byClass(page, "settings-invite-locator-copy").click();
     const link = await url.inputValue();
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(link);
-    const rotated = page.waitForResponse(response => response.url().endsWith("/invite-locators/rotate") && response.ok());
+    const rotated = page.waitForResponse(response => response.url().endsWith("/invite-locators") && response.request().postDataJSON().replaces_locator_id && response.ok());
     await refresh.click();
     await rotated;
     await byClass(page, "settings-invite-locator-revoke").click();
@@ -389,7 +389,7 @@ test("settings avatar upload fails closed before profile publication without dur
   for (let step = 0; step < 10; step += 1) await zoom.press("ArrowRight");
   await expect(zoom).toHaveAttribute("aria-valuenow", "150");
 
-  const uploadRequest = page.waitForRequest("**/_arkret/self/blob/upload");
+  const uploadRequest = page.waitForRequest("**/_arkret/self/blobs/upload");
   let profileRequests = 0;
   page.on("request", (request) => {
     if (new URL(request.url()).pathname === "/_arkret/self/account/profile") {
@@ -742,7 +742,7 @@ test("account settings split account/server info and surface Agents", async ({ p
     buffer: agentAvatarPng,
   });
   await expect(agentCreation(page).locator(".avatar-crop-editor")).toBeVisible();
-  const agentAvatarUpload = page.waitForRequest("**/_arkret/self/blob/upload");
+  const agentAvatarUpload = page.waitForRequest("**/_arkret/self/blobs/upload");
   await agentCreation(page).locator(".avatar-crop-editor").getByRole("button", { name: "Save avatar", exact: true }).click();
   await agentAvatarUpload;
   await expect(agentCreation(page).locator(".avatar-crop-editor")).toHaveCount(0);
@@ -855,7 +855,7 @@ test("agent deactivation submits controller-signed lifecycle without revoke bund
     transition: "deactivate", previous_status: "active", reason: "controller_deactivated",
   });
   const outcome = await response.json();
-  expect(outcome).toMatchObject({ status: "committed", commit: { event_ref: body.event.event_id } });
+  expect(outcome).toMatchObject({ status: "committed", commit: { event_id: body.event.event_id } });
   await expect(agentLastOperation(page)).toHaveText("Agent deactivated permanently.");
   await expect(byClass(page, "agent-admin-deactivate-modal")).toHaveCount(0);
   await expect(byClass(page, "agent-admin-deactivate-button")).toHaveCount(0);
@@ -963,7 +963,7 @@ test("diagnostic and preview surfaces stay behind clear user-facing states", asy
 
 for (const width of [320, 1440]) {
   test(`personal settings sections fit their detail pane at ${width}px`, async ({ page }) => {
-    await page.route("**/_arkret/self/consent/results", route => route.fulfill({ json: { consents: [] } }));
+    await page.route("**/_arkret/self/consents", route => route.fulfill({ json: { consents: [] } }));
     await page.setViewportSize({ width, height: 800 });
     await gotoAndDismissRecovery(page, "/settings");
     const nav = page.locator(".settings-nav-list");

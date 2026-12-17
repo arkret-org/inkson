@@ -86,8 +86,8 @@ mod send_probe_presentation_tests {
         };
         let current: arkret_wire::MlsGroupValue = serde_json::from_value(json!({
             "effective_scope": scope,
-            "genesis_event_ref": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
-            "current_mls_commit_event_ref": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
+            "genesis_event_id": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
+            "current_mls_commit_event_id": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
             "cipher_suite": "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519", "epoch": "4",
             "current_key_access_revision": "2", "covered_key_access_revision": "2",
             "public_tree_ref": "ak:blob:sha256:431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460"
@@ -358,7 +358,9 @@ fn verified_scope_timeline_seed(rows: &[ChatMessage]) -> Vec<ChatMessage> {
             (row.pending || row.failed)
                 && row.local_scope.as_ref().is_some_and(|scope| {
                     matches!(scope, arkret_sdk::ScopeRef::Realm { .. })
-                        && scope.effective_scope_key().unwrap() == row.realm_id
+                        && scope
+                            .effective_scope_key()
+                            .is_ok_and(|key| key == row.realm_id)
                 })
         })
         .cloned()
@@ -529,16 +531,16 @@ struct OwnedSidecarEnsureResult {
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct PendingNativeSidecarCommit {
-    request: arkret_sdk::SidecarEnsureRequestBody,
+    request: arkret_models_collaboration::sidecar_operations::SidecarEnsureJournalEntry,
 }
 
 async fn submit_frozen_sidecar_ensure<'a, F, Fut>(
-    request: &'a arkret_sdk::SidecarEnsureRequestBody,
+    request: &'a arkret_models_collaboration::sidecar_operations::SidecarEnsureJournalEntry,
     check_session: impl Fn() -> anyhow::Result<()>,
     mut submit: F,
 ) -> anyhow::Result<arkret_sdk::SidecarEnsureResponseBody>
 where
-    F: FnMut(&'a arkret_sdk::SidecarEnsureRequestBody) -> Fut,
+    F: FnMut(&'a arkret_models_collaboration::sidecar_operations::SidecarEnsureJournalEntry) -> Fut,
     Fut: std::future::Future<
             Output = arkret_sdk::http_client::Result<arkret_sdk::SidecarEnsureResponseBody>,
         >,
@@ -683,7 +685,7 @@ async fn ensure_owned_sidecar(
                 ).build_sdk_event("inkson")?;
                 let main_strand_event = submitter.author_for_direct_submission(&main).await?.into_event();
                 fence.check()?;
-                arkret_sdk::SidecarEnsureRequestBody {
+                arkret_models_collaboration::sidecar_operations::SidecarEnsureJournalEntry {
                     idempotency_key: arkret_sdk::IdempotencyKey::new(uuid_v7()).map_err(anyhow::Error::msg)?,
                     create_event, main_strand_event,
                 }

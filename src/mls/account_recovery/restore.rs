@@ -8,7 +8,7 @@ use super::backup_body::{
     decrypt_mls_account_secret_backup, open_mls_account_secret_recovery_public_key_backup,
 };
 use crate::mls::runtime::{
-    active_secret_storage_series_id_for, all_secret_storage_backups, backup_series_seq_of,
+    active_secret_storage_series_id_for, all_secret_storage_backups,
     select_mls_account_secret_backup, select_mls_account_secret_recovery_public_key_backup,
     select_preferred_mls_account_secret_backup,
 };
@@ -150,24 +150,22 @@ pub(super) fn verify_active_backup_series(list_payload: &Value, backup_kind: &st
             "{backup_kind} active-series pointer is unavailable"
         ));
     };
-    let bodies = crate::mls::runtime::iter_backup_bodies(list_payload)
-        .filter(|body| body.get("backup_kind").and_then(Value::as_str) == Some(backup_kind))
+    let chain = crate::mls::runtime::iter_backup_bodies(list_payload)
         .filter(|body| {
             body.get("series_id").and_then(Value::as_str) == Some(active_series.as_str())
         })
         .cloned()
-        .collect::<Vec<_>>();
-    let Some(tail) = bodies.iter().max_by_key(|body| backup_series_seq_of(body)) else {
+        .map(serde_json::from_value::<arkret_models_crypto::KeyBackup>)
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    if chain.iter().any(|body| body.backup_kind != class) {
+        return Err(anyhow!("unexpected class in active {backup_kind} series"));
+    }
+    let Some(tail) = chain.iter().max_by_key(|body| body.series_sequence) else {
         return Err(anyhow!(
             "authoritative {backup_kind} series has no envelopes"
         ));
     };
-    let tail: arkret_models_crypto::KeyBackup = serde_json::from_value(tail.clone())?;
-    let chain = bodies
-        .into_iter()
-        .map(serde_json::from_value::<arkret_models_crypto::KeyBackup>)
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    verify_series_chain(&tail, &chain).map_err(|error| anyhow!("{error}"))
+    verify_series_chain(tail, &chain).map_err(|error| anyhow!("{error}"))
 }
 
 pub(super) fn validate_backup_account(
@@ -317,21 +315,18 @@ async fn hydrate_mls_restore_payload_with_unlock_proof(
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
-        let backup_kind = entry
-            .get("backup_kind")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        if let Ok(class) = arkret_sdk::BackupKind::try_from(backup_kind) {
-            let active_series = active_secret_storage_series_id_for(&payload, class);
-            if entry.get("series_id").and_then(Value::as_str) != active_series.as_deref() {
-                continue;
-            }
-        }
-        if entry.get("ciphertext").and_then(Value::as_str).is_some() {
-            full_backups.push(entry);
+        let class = if entry.get("ciphertext").is_some() {
+            serde_json::from_value::<arkret_sdk::KeyBackup>(entry.clone())?.backup_kind
+        } else {
+            serde_json::from_value::<arkret_sdk::KeyBackupSummary>(entry.clone())?.backup_kind
+        };
+        let Some(active_series) = active_secret_storage_series_id_for(&payload, class) else {
+            continue;
+        };
+        if entry.get("series_id").and_then(Value::as_str) != Some(active_series.as_str()) {
             continue;
         }
-        if backup_kind != "secret_storage" {
+        if entry.get("ciphertext").is_some() {
             full_backups.push(entry);
             continue;
         }

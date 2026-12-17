@@ -699,40 +699,6 @@ mod tests {
         assert_eq!(mls_send_refusal(&api_error(wrong_outer)), None);
     }
 
-    #[test]
-    fn identity_creation_expired_classifier_requires_structured_terminal_reason() {
-        let error = anyhow::Error::new(arkret_sdk::http_client::Error::Api {
-            status: 409,
-            error: Box::new(
-                Problem::from_code(
-                    arkret_sdk::error_codes::ErrorCode::FAILED_PRECONDITION,
-                    "identity binding challenge expired",
-                )
-                .with_extension(
-                    "reason_code",
-                    serde_json::json!(
-                        arkret_sdk::error_codes::ReasonCode::IDENTITY_CREATION_CHALLENGE_EXPIRED
-                    ),
-                ),
-            ),
-        });
-
-        assert!(is_identity_creation_challenge_expired_error(&error));
-        for detail in [
-            "lease, fence, reservation, or challenge is stale",
-            "reason_code=identity_creation_challenge_expired; expired",
-        ] {
-            let error = anyhow::Error::new(arkret_sdk::http_client::Error::Api {
-                status: 409,
-                error: Box::new(Problem::from_code(
-                    arkret_sdk::error_codes::ErrorCode::FAILED_PRECONDITION,
-                    detail,
-                )),
-            });
-            assert!(!is_identity_creation_challenge_expired_error(&error));
-        }
-    }
-
     fn station_rejection(reason_code: &str) -> anyhow::Error {
         crate::ephemeral::ensure_authority_accepted(
             arkret_wire::AuthoritySubmitResponseBody::Rejected {

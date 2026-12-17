@@ -47,7 +47,6 @@ pub(crate) async fn refresh_joined_realm(
         client.check_session()?;
         let result = super::own_live::drain(
             &client,
-            http,
             realm,
             &StreamRef::Realm {
                 realm_id: realm.clone(),
@@ -116,7 +115,7 @@ pub(crate) async fn refresh_sidecar_history<F: Fn() -> bool>(
         ));
     }
     let session_active = || require_readback_session(&client, account, request_epoch).is_ok();
-    super::own_live::read_sidecar(&client, http, sidecar, &state_store, &session_active).await?;
+    super::own_live::read_sidecar(&client, sidecar, &state_store, &session_active).await?;
     require_readback_session(&client, account, request_epoch)?;
     if !active() {
         return Err(protocol(

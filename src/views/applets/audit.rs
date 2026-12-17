@@ -94,7 +94,7 @@ fn effect_target(request: &AppletRevokeRequestBody, id: &EventId) -> String {
                 .event
                 .payload
                 .get("grant_id")
-                .or_else(|| submission.event.payload.get("member_id"))
+                .or_else(|| submission.event.payload.get("member_actor_id"))
         })
         .map(text)
         .unwrap_or_else(|| tr("applets.audit.unknown"))
@@ -509,11 +509,11 @@ async fn verified_lines(
     garth::own_station_results::consume_bound_snapshot(&snapshot, snapshot.request())?;
     let snapshot = snapshot.into_value()?;
     anyhow::ensure!(
-        snapshot.governance_generation == before.current_generation
+        snapshot.governance_generation == before.current_assertion.current_generation
             && snapshot
                 .visible_stream_heads
                 .iter()
-                .any(|head| head == &before.realm_stream_head),
+                .any(|head| head == &before.current_assertion.realm_stream_head),
         "audit snapshot crossed the current Realm cut"
     );
     let request = ExactCurrentStateReadRequestBody {
@@ -529,14 +529,15 @@ async fn verified_lines(
         ),
     };
     let registration = client
-        .exact_current_state(&request, before.current_generation)
+        .exact_current_state(&request, before.current_assertion.current_generation)
         .await
         .context("audit registration current")?;
     let mut rows = vec![row(
         "applets.audit.read_cut",
         format!(
             "{} · {}",
-            before.realm_stream_head.commit_id, before.current_generation
+            before.current_assertion.realm_stream_head.commit_id,
+            before.current_assertion.current_generation
         ),
     )];
     match registration
@@ -549,7 +550,7 @@ async fn verified_lines(
             ..
         } => {
             anyhow::ensure!(
-                effective_stream_head == before.realm_stream_head,
+                effective_stream_head == before.current_assertion.realm_stream_head,
                 "registration read crossed the accepted current cut"
             );
             let payload: arkret_sdk::AppletRegistrationPayload = *current.value;
@@ -791,9 +792,11 @@ async fn verified_lines(
         .await
         .context("audit final authority")?;
     anyhow::ensure!(
-        before.current_generation == after.current_generation
-            && before.current_service_id == after.current_service_id
-            && before.realm_stream_head == after.realm_stream_head,
+        before.current_assertion.current_generation == after.current_assertion.current_generation
+            && before.current_assertion.current_service_id
+                == after.current_assertion.current_service_id
+            && before.current_assertion.realm_stream_head
+                == after.current_assertion.realm_stream_head,
         "audit crossed a current cut; refresh again"
     );
     Ok(rows)

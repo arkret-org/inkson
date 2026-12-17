@@ -19,7 +19,7 @@ test("an actual late IndexedDB search read cannot republish plaintext after hold
   await expect(rows).toHaveCount(1);
   await assertSearchSource(rows);
   await expect(byClass(rows, "global-search-result-snippet")).toHaveText(body);
-  await page.route("**/_arkret/self/keys/query", route => route.abort());
+  await page.route("**/_arkret/self/keys/lookup", route => route.abort());
   await page.route("**/_arkret/self/auth/**", route => route.abort());
   await page.evaluate(() => {
     const pending: Array<() => void> = [];

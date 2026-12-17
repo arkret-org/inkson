@@ -11,7 +11,8 @@ use arkret_sdk::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{MockServiceAuthority, mock_service_authority};
+use super::{ServiceIdentityFixture, mock_service_authority};
+use crate::watch_observation::{StrandWatchObservation, StrandWatchTarget};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -123,8 +124,6 @@ struct ManagedAgentFixture {
     did: Did,
     account_id: AccountId,
     principal_control_realm_id: RealmId,
-    inception_log_entry: Value,
-    binding_log_entry: Value,
     provision: CommittedEventFullView,
     genesis: CommittedEventFullView,
     runtime_authorization: CommittedEventFullView,
@@ -142,6 +141,7 @@ fn default_device() -> String {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FixtureIdentity {
+    endpoint_auth_bundle: arkret_wire::EndpointAuthBundleEntry,
     did: Did,
     account_id: AccountId,
     principal_control_realm_id: RealmId,
@@ -159,7 +159,7 @@ struct FixturePrincipalSource {
 }
 
 struct Builder {
-    authority: MockServiceAuthority,
+    authority: ServiceIdentityFixture,
     actor: ActorId,
     signer: Ed25519PayloadSigner,
     key: arkret_models_identity::signer_key_operations::ResolvedSignerKey,
@@ -202,7 +202,6 @@ impl Builder {
     fn new(input: &BuildInput) -> Result<Self> {
         let authority = mock_service_authority()?;
         use arkret_identity::DidResolver as _;
-        use rand_core::SeedableRng as _;
         let seed: [u8; 32] = base64url_decode(&input.seed_b64url)?
             .try_into()
             .map_err(|_| anyhow::anyhow!("fixture producer seed must contain 32 bytes"))?;
@@ -211,11 +210,25 @@ impl Builder {
         } else {
             "https://alice.example/"
         })?;
-        let mut rng = rand_chacha::ChaCha20Rng::seed_from_u64(1);
-        let inception = arkret_signatures::webvh::prepare_service_inception_with_did_key_seed(
-            &mut rng,
-            &arkret_signatures::webvh::ServiceInceptionInput {
+        let root_seed = if input.directed_invite {
+            [81; 32]
+        } else {
+            [82; 32]
+        };
+        let root_multibase = ed25519_pubkey_to_did_key_multibase(
+            ed25519_dalek::SigningKey::from_bytes(&root_seed)
+                .verifying_key()
+                .as_bytes(),
+        );
+        let next = ed25519_pubkey_to_did_key_multibase(
+            ed25519_dalek::SigningKey::from_bytes(&[83; 32])
+                .verifying_key()
+                .as_bytes(),
+        );
+        let inception = arkret_signatures::webvh::prepare_principal_inception(
+            &arkret_signatures::webvh::PrincipalInceptionInput {
                 principal_endpoint: &endpoint,
+                provider_endpoint: &endpoint,
                 local_id: if input.directed_invite {
                     "bob"
                 } else {
@@ -223,9 +236,10 @@ impl Builder {
                 },
                 also_known_as: &[],
                 version_created_at: at(0),
-                did_key_fragment: Some("signing-1"),
+                root_seed: &root_seed,
+                next_root_public_key_multibase: &next,
+                witness_policy: None,
             },
-            &seed,
         )?;
         let did = Did::new(inception.did.clone())?;
         let mut resolver = arkret_identity::DidWebvhResolver::new();
@@ -265,11 +279,42 @@ impl Builder {
         ));
         let multibase =
             ed25519_pubkey_to_did_key_multibase(producer_key.verifying_key().as_bytes());
+        let root_method = DidUrl::new(format!("did:key:{root_multibase}#{root_multibase}"))
+            .map_err(anyhow::Error::msg)?;
+        let cert = arkret_test_kit::endpoint_auth::generation_cert_with_hpke(
+            actor.as_account_id().unwrap().clone(),
+            device_id.clone(),
+            root_method.clone(),
+            root_seed,
+            seed,
+            at(0),
+            [17; 32],
+        )?;
+        let bundle = arkret_wire::EndpointAuthBundle {
+            service_resolutions: Vec::new(),
+            account_id: actor.as_account_id().unwrap().clone(),
+            did_webvh_control_proof: arkret_identity::build_webvh_method_history_evidence(
+                &serde_json::from_value(inception.log_entry["state"].clone())?,
+                vec![inception.log_entry.clone()],
+                vec![],
+            )?,
+            generation_entries: vec![arkret_wire::EndpointGenerationEntry {
+                certificate: cert.clone(),
+                policy_updates: Vec::new(),
+            }],
+            capability_certificates: Vec::new(),
+        };
+        let endpoint_auth_bundle = arkret_wire::EndpointAuthBundleEntry {
+            endpoint_auth_bundle_id: bundle.content_id()?,
+            bundle,
+        };
         let mut authorize = DeviceAuthorizePayload {
+            account_generation_cert: Some(cert),
+            endpoint_capability_cert: None,
             expected_control_commit_id: None,
             expected_device_commit_id: None,
             device_id: device_id.clone(),
-            device_public_key_did: NonEmptyString::new(format!("did:key:{multibase}"))
+            device_public_key_did: arkret_wire::DidKey::new(format!("did:key:{multibase}"))
                 .map_err(anyhow::Error::msg)?,
             hpke_key: NonEmptyString::new(arkret_sdk::encode_multibase_base58btc(
                 [vec![0xec, 0x01], vec![17; 32]].concat(),
@@ -291,6 +336,7 @@ impl Builder {
             ),
             recovery_session_id: None,
             pairing_challenge_transcript_digest: None,
+            pairing_proof_context: None,
             applet_id: None,
         };
         let possession = device_signer
@@ -337,9 +383,9 @@ impl Builder {
             },
         )?;
         let root = Ed25519PayloadSigner::from_did_key_seed(
-            seed,
-            Did::new(format!("did:key:{multibase}"))?,
-            DidUrl::new(format!("did:key:{multibase}#{multibase}")).map_err(anyhow::Error::msg)?,
+            root_seed,
+            Did::new(format!("did:key:{root_multibase}"))?,
+            root_method,
         );
         arkret_sdk::signatures::sign_event(
             &mut create,
@@ -415,6 +461,7 @@ impl Builder {
         };
         key.validate()?;
         let identity = FixtureIdentity {
+            endpoint_auth_bundle,
             did,
             account_id: actor.as_account_id().unwrap().clone(),
             principal_control_realm_id: source_authorization
@@ -443,7 +490,7 @@ impl Builder {
             invite_recipient: None,
             directed_invite: input.directed_invite,
         };
-        result.managed_agent = Some(result.build_managed_agent()?);
+        result.managed_agent = Some(result.build_managed_agent(&seed, &input.device_id)?);
         if input.directed_invite {
             let recipient = BuildInput {
                 salt: 10,
@@ -492,6 +539,11 @@ impl Builder {
         )?;
         let fact =
             arkret_models_collaboration::authority_commit::AccountDeviceHistoricalSignerFact {
+                endpoint_auth_bundle_id: self
+                    .identity
+                    .endpoint_auth_bundle
+                    .endpoint_auth_bundle_id
+                    .clone(),
                 event_id: event.event_id.clone(),
                 actor: self.actor.clone(),
                 device_id: self.source_authorization.event.payload["device_id"]
@@ -520,45 +572,56 @@ impl Builder {
         Ok(full)
     }
 
-    fn build_managed_agent(&self) -> Result<ManagedAgentFixture> {
-        use arkret_identity::DidResolver as _;
+    fn verify_provision(
+        &self,
+        request: AgentProvisionRequestBody,
+        device_seed: &[u8; 32],
+        device_id: &str,
+    ) -> Result<()> {
+        arkret_signatures::agent::verify_agent_provision(&request)?;
+        ensure!(
+            request.provision_event.event.require_realm_id()?
+                == self.identity.principal_control_realm_id
+        );
+        let key = ed25519_dalek::SigningKey::from_bytes(device_seed);
+        let context = ProducerVerificationContext {
+            actor: self.actor.clone(),
+            verification_method: DidUrl::new(format!("{}#{device_id}", self.identity.did))
+                .map_err(anyhow::Error::msg)?,
+            public_key: arkret_sdk::signatures::PublicKeyMaterial::Ed25519Raw {
+                bytes: key.verifying_key().to_bytes().to_vec(),
+            },
+            digest_suite: DigestSuite::Sha256,
+        };
+        VerifiedSubmission::verify(request, |_| Ok(context.clone()))?;
+        Ok(())
+    }
+
+    fn build_managed_agent(
+        &self,
+        device_seed: &[u8; 32],
+        device_id: &str,
+    ) -> Result<ManagedAgentFixture> {
         use arkret_models_collaboration::agent_operations::{
             AgentPairingBootstrap, AgentPairingRuntimeIdentity,
         };
         use arkret_models_collaboration::agent_scope::agent_runtime_key_binding_digest;
         use arkret_models_identity::handle::HandleVisibility;
-        use arkret_signatures::webvh::{
-            AgentBindingUpdateInput, AgentInceptionInput, prepare_agent_binding_update,
-            prepare_agent_inception,
-        };
         let controller = self
             .actor
             .as_account_id()
             .ok_or_else(|| anyhow::anyhow!("controller Account missing"))?;
-        let next = ed25519_pubkey_to_did_key_multibase(
-            &ed25519_dalek::SigningKey::from_bytes(&[42; 32])
-                .verifying_key()
-                .to_bytes(),
-        );
-        let successor = ed25519_pubkey_to_did_key_multibase(
-            &ed25519_dalek::SigningKey::from_bytes(&[43; 32])
-                .verifying_key()
-                .to_bytes(),
-        );
-        let endpoint = url::Url::parse("https://agents.example/")?;
-        let inception = prepare_agent_inception(&AgentInceptionInput {
-            principal_endpoint: &endpoint,
-            local_id: if self.directed_invite {
-                "helper"
-            } else {
-                "assistant"
-            },
-            controller_principal_id: &controller.principal_id,
-            version_created_at: at(2),
-            root_seed: &[41; 32],
-            next_root_public_key_multibase: &next,
-        })?;
-        let did = Did::new(inception.did.clone())?;
+        let seed = if self.directed_invite {
+            [42; 32]
+        } else {
+            [41; 32]
+        };
+        let birth = ed25519_dalek::SigningKey::from_bytes(&seed);
+        let did = Did::new(format!(
+            "did:key:{}",
+            ed25519_pubkey_to_did_key_multibase(birth.verifying_key().as_bytes())
+        ))?;
+        let head = canonical::sha256_digest(did.as_str().as_bytes());
         let agent_id = project_did_to_core_id(&did)?;
         let account_id = AccountId::new(agent_id.clone(), controller.station_id.clone());
         let requested_scope: AgentKeyScope = serde_json::from_value(json!({
@@ -569,17 +632,21 @@ impl Builder {
             &controller.principal_id,
             &requested_scope,
         )?;
-        let create =
-            arkret_bootstrap::build_agent_pcr_create(arkret_bootstrap::AgentPcrCreateEventInput {
+        let salt = GenesisSalt::new(base64url_encode([34; 32]))?;
+        let assertion = arkret_signatures::agent::sign_agent_birth_anchor(
+            &birth, &agent_id, controller, &salt, &digest,
+        )?;
+        let create = arkret_bootstrap::build_owned_agent_genesis(
+            arkret_bootstrap::AgentPcrCreateEventInput {
                 payload: arkret_bootstrap::AgentPcrCreatePayloadInput {
                     agent_id: agent_id.clone(),
                     governance_station_id: controller.station_id.clone(),
                     initial_resolution: arkret_models_identity::ResolutionCommitment {
                         did: did.clone(),
-                        method_history_head: inception.version_id.clone(),
-                        version_id: inception.version_id.clone(),
+                        version_id: format!("synthetic-did-{head}"),
+                        method_history_head: head,
                     },
-                    genesis_salt: GenesisSalt::new(base64url_encode([34; 32]))?,
+                    genesis_salt: salt,
                     trust_domain: TrustDomainId::new("ak:trust_domain:server.local")?,
                     initial_join_rule: JoinRule::Closed,
                     initial_history_access: HistoryAccess::SinceJoin,
@@ -587,7 +654,9 @@ impl Builder {
                 },
                 executed_by: self.actor.clone(),
                 created_at: at(3),
-            })?;
+            },
+            assertion,
+        )?;
         let sign = |mut authored: AuthoredEvent| -> Result<Event> {
             let created_at = authored.created_at;
             arkret_sdk::signatures::sign_event(
@@ -629,38 +698,16 @@ impl Builder {
             None,
             genesis_event.event_id.clone(),
         )?;
-        let binding = prepare_agent_binding_update(&AgentBindingUpdateInput {
-            did: did.as_str(),
-            local_id: &inception.local_id,
-            previous_entries: std::slice::from_ref(&inception.log_entry),
-            version_created_at: at(4),
-            current_root_seed: &[42; 32],
-            next_root_public_key_multibase: &successor,
-            controller_principal_id: &controller.principal_id,
-            principal_control_realm_id: &pcr,
-            requested_scope_digest: &digest,
-        })?;
-        let mut resolver = arkret_identity::DidWebvhResolver::new();
-        resolver.insert_from_https_response(
-            &did,
-            arkret_identity::DidWebvhDocumentHttpResponse {
-                url: arkret_identity::DidWebvhResolver::document_url(&did)?,
-                content_type: "application/json".into(),
-                body: serde_json::to_vec(&binding.log_entry["state"])?,
-            },
-        )?;
-        let mut log = serde_json::to_vec(&inception.log_entry)?;
-        log.push(b'\n');
-        log.extend(serde_json::to_vec(&binding.log_entry)?);
-        resolver.ingest_log(
-            &did,
-            arkret_identity::DidWebvhLogHttpResponse {
-                url: arkret_identity::DidWebvhResolver::log_url(&did)?,
-                content_type: "application/jsonl".into(),
-                body: log,
-            },
-        )?;
-        resolver.resolve_did(&did)?;
+        let request = AgentProvisionRequestBody {
+            agent_id: agent_id.clone(),
+            did: arkret_wire::DidKey::new(did.as_str()).map_err(anyhow::Error::msg)?,
+            principal_control_realm_id: pcr.clone(),
+            slug: "assistant".to_owned(),
+            requested_scope: requested_scope.clone(),
+            provision_event: arkret_wire::EventAdmissionSubmission::new(provision.event.clone()),
+            genesis_event: arkret_wire::EventAdmissionSubmission::new(genesis.event.clone()),
+        };
+        self.verify_provision(request, device_seed, device_id)?;
         let method = DidUrl::new(format!("{did}#runtime-key-1")).map_err(anyhow::Error::msg)?;
         let pairing_id =
             OpaqueLocalId::new("fixture-assistant-pairing").map_err(anyhow::Error::msg)?;
@@ -715,16 +762,48 @@ impl Builder {
             ),
             "runtime candidate possession signature is invalid"
         );
+        use arkret_signatures::endpoint_auth::candidate::EndpointCapabilityProposal;
+        use arkret_signatures::endpoint_auth::sign_endpoint_input;
+        let anchor = &self.identity.endpoint_auth_bundle.bundle.generation_entries[0].certificate;
+        let proposal = EndpointCapabilityProposal {
+            account_id: controller.clone(),
+            device_generation: 1,
+            delegation_depth: 1,
+            issuer_device_id: anchor.anchor_device_id.clone(),
+            endpoint_subject: arkret_wire::EndpointSubject::OwnedAgentRuntime {
+                agent_id: agent_id.clone(),
+                key_id: arkret_wire::AgentKeyId::new("runtime-key-1")?,
+                verification_method: method.clone(),
+                signing_key: candidate.public_key.key.clone(),
+                agent_key_scope_digest: arkret_wire::Hash::new(canonical::canonical_sha256(
+                    &requested_scope,
+                )?)?,
+            },
+            not_before: at(5),
+            expires_at: at(5) + chrono::Duration::days(30),
+        };
+        let proof = proposal.clone().with_candidate_pop(sign_endpoint_input(
+            &proposal.signing_input()?,
+            &runtime_key.to_bytes(),
+        )?)?;
+        let input = proof.issuer_signing_input(&proposal, at(5))?;
+        let certificate = proof.finish(
+            &proposal,
+            at(5),
+            &anchor.anchor_signing_key,
+            sign_endpoint_input(&input, device_seed)?,
+        )?;
         let authorize_payload = AgentKeyAuthorizePayload {
+            endpoint_capability_cert: Some(certificate),
             agent_id: agent_id.clone(),
-            key_id: NonEmptyString::new(method.as_str()).map_err(anyhow::Error::msg)?,
+            key_id: NonEmptyString::new("runtime-key-1").map_err(anyhow::Error::msg)?,
             verification_method: method,
             public_key: candidate.public_key,
             accountable_principal_id: controller.principal_id.clone(),
             agent_key_scope: requested_scope.clone(),
             audience: vec![controller.station_id.to_string()],
             issued_at: at(5),
-            expires_at: None,
+            expires_at: Some(proposal.expires_at),
             expected_control_commit_id: genesis.commit.commit_id.clone(),
             supersedes: vec![],
             revocation_check_ref: None,
@@ -751,8 +830,6 @@ impl Builder {
             did,
             account_id,
             principal_control_realm_id: pcr,
-            inception_log_entry: inception.log_entry.clone(),
-            binding_log_entry: binding.log_entry.clone(),
             provision,
             genesis,
             runtime_authorization,
@@ -851,6 +928,11 @@ impl Builder {
             .ok_or_else(|| anyhow::anyhow!("fixture Event omits its producer proof"))?;
         let fact =
             arkret_models_collaboration::authority_commit::AccountDeviceHistoricalSignerFact {
+                endpoint_auth_bundle_id: producer
+                    .identity
+                    .endpoint_auth_bundle
+                    .endpoint_auth_bundle_id
+                    .clone(),
                 event_id: event.event_id.clone(),
                 actor: event.actor_id.clone(),
                 device_id: producer.source_authorization.event.payload["device_id"]
@@ -1120,7 +1202,8 @@ impl Builder {
             EventKind::StrandWatchSet => {
                 let watch = full.event.typed_payload::<event_spec::StrandWatchSet>()?;
                 ensure!(
-                    watch.watcher_actor_id == full.event.actor_id,
+                    full.event.actor_id.as_account_id().is_some()
+                        && full.event.executed_by.is_none(),
                     "fixture watch must belong to its complete authenticated Actor"
                 );
                 let strand = self
@@ -1146,7 +1229,7 @@ impl Builder {
                 );
                 let selector = CurrentSelector::StrandWatch {
                     strand_id: watch.strand_id,
-                    watcher_actor_id: watch.watcher_actor_id,
+                    watcher_actor_id: full.event.actor_id.clone(),
                 };
                 let current = self
                     .rows
@@ -1339,7 +1422,13 @@ impl Builder {
                         accept.validate_actor(&full.event.actor_id)?;
                         (
                             accept.invite_id,
-                            accept.invitee_account_id,
+                            full.event
+                                .actor_id
+                                .as_account_id()
+                                .cloned()
+                                .ok_or_else(|| {
+                                    anyhow::anyhow!("Invite accept requires a complete Account")
+                                })?,
                             accept.expected_state,
                             InviteState::Accepted,
                         )
@@ -1525,13 +1614,8 @@ impl Builder {
                 }],
             },
             created_at: last.event.created_at,
-            signature: arkret_signatures::detached_object::sign_detached_object(
-                &json!({}),
-                arkret_wire::DetachedSignatureContext::RealmSnapshot,
-                self.authority.verification_method.clone(),
-                last.event.created_at,
-                &self.authority.signing_key,
-            )?,
+            // Replaced below after computing the snapshot ID over the unsigned fields.
+            signature: last.commit.signature.clone(),
         };
         snapshot.snapshot_id = RealmSnapshotId::from_digest(arkret_sdk::canonical::sha256_bytes(
             &arkret_sdk::canonical::canonical_json_bytes(&unsigned(
@@ -1706,6 +1790,7 @@ pub(super) fn realm_list(input: Value) -> Result<Value> {
     let page = RealmListPage {
         snapshot_cursor,
         snapshot_revision: items.iter().map(|row| row.revision).sum(),
+        has_more: false,
         items,
         next_cursor: None,
     };
@@ -1854,7 +1939,7 @@ pub(super) fn build(input: Value) -> Result<Value> {
             strand.created_at = at(builder.events.len() + 10);
             strand.state = Some(ObjectState::Active);
             strand.tracks = serde_json::from_value(json!({
-                "synthesis": {"is_primary": true, "profile": "kanban_card"},
+                "synthesis": {"primary": true, "profile": "kanban_card"},
                 "discussion": {"profile": "discussion"}
             }))?;
             if let Some(metadata) = strand.metadata.as_mut() {
@@ -1923,7 +2008,7 @@ pub(super) fn build(input: Value) -> Result<Value> {
             strand.chat_rank = Some(["H", "O", "U"][index].into());
             strand.created_at = at(builder.events.len() + 10);
             strand.tracks = serde_json::from_value(
-                json!({"discussion":{"is_primary":true,"profile":"discussion"}}),
+                json!({"discussion":{"primary":true,"profile":"discussion"}}),
             )?;
             let event = builder.author::<event_spec::StrandCreate>(
                 &realm,
@@ -1938,7 +2023,7 @@ pub(super) fn build(input: Value) -> Result<Value> {
             if index == 0 {
                 builder.author::<event_spec::RealmSetDefaultStrand>(
                     &realm,
-                    RealmSetDefaultStrandPayload::new(realm.clone(), id),
+                    RealmSetDefaultStrandPayload::new(id),
                 )?;
             }
         }
@@ -1989,7 +2074,9 @@ pub(super) fn build(input: Value) -> Result<Value> {
             device.clone(),
             ArkretMlsSigner::from_ed25519_signing_key(ed25519_dalek::SigningKey::from_bytes(&seed)),
         )?;
-        let mut group = identity.create_group_with_governance_binding(&scope, &binding)?;
+        let mut group = identity
+            .with_endpoint_auth_bundle(builder.identity.endpoint_auth_bundle.clone())?
+            .create_group_with_governance_binding(&scope, &binding)?;
         group.install_local_creator_binding(
             builder.actor.clone(),
             Some(builder.source_authorization.event.event_id.clone()),
@@ -2022,7 +2109,6 @@ pub(super) fn build(input: Value) -> Result<Value> {
                 authorization_event_ref: builder.source_authorization.event.event_id.clone(),
             },
             governance_binding: binding,
-            created_at,
         };
         let event =
             TypedEventDraft::<event_spec::MlsGenesis>::new(scope, builder.actor.clone(), payload)?
@@ -2302,13 +2388,8 @@ fn authority_bundle_with_nonce(input: Value, nonce: Base64UrlString) -> Result<V
         realm_stream_head: head.clone(),
         nonce,
         expires_at: issued_at + chrono::Duration::minutes(5),
-        signature: arkret_signatures::detached_object::sign_detached_object(
-            &json!({}),
-            arkret_wire::DetachedSignatureContext::RealmAuthorityCurrentAssertion,
-            authority.verification_method.clone(),
-            issued_at,
-            &authority.signing_key,
-        )?,
+        // Replaced below after freezing all assertion fields.
+        signature: genesis.commit.signature.clone(),
     };
     assertion.signature = arkret_signatures::detached_object::sign_detached_object(
         &unsigned(&assertion, &["signature"])?,
@@ -2323,11 +2404,7 @@ fn authority_bundle_with_nonce(input: Value, nonce: Base64UrlString) -> Result<V
         genesis_commit: genesis.commit.clone(),
         producer_signer_fact: None,
         authority_transitions: vec![],
-        current_generation: 0,
-        current_service_id: authority.service_id,
         current_route_record: serde_json::to_value(authority.resolution)?,
-        realm_stream_head: head,
-        bundle_issued_at: issued_at,
         current_assertion: assertion,
     };
     bundle.validate_shape()?;
@@ -2370,7 +2447,13 @@ pub(super) fn streams(input: Value) -> Result<Value> {
             limit: 1,
         })?;
         let row = arkret_wire::RealmStreamView {
-            stream_ref: head.stream_ref.clone(),
+            stream_kind: match &head.stream_ref {
+                arkret_wire::StreamRef::Realm { .. } => arkret_wire::RealmStreamKind::Realm,
+                arkret_wire::StreamRef::RealmControl { .. } => {
+                    arkret_wire::RealmStreamKind::RealmControl
+                }
+                _ => anyhow::bail!("fixture encountered unregistered stream"),
+            },
             head_commit_ref: head.commit_id.clone(),
             next_position: head
                 .stream_position
@@ -2379,7 +2462,7 @@ pub(super) fn streams(input: Value) -> Result<Value> {
             readable_floor: scan.readable_floor,
         };
         rows.push((
-            arkret_sdk::canonical::canonical_json_bytes(&row.stream_ref)?,
+            arkret_sdk::canonical::canonical_json_bytes(&head.stream_ref)?,
             row,
         ));
     }
@@ -2389,12 +2472,11 @@ pub(super) fn streams(input: Value) -> Result<Value> {
         "fixture requires paginated stream enumeration"
     );
     let page = arkret_wire::RealmStreamPage {
-        realm_id: fixture.snapshot.realm_id.as_ref().unwrap().clone(),
         streams: rows.into_iter().map(|(_, row)| row).collect(),
         next_cursor: None,
         has_more: false,
     };
-    page.validate()?;
+    page.validate(fixture.snapshot.realm_id.as_ref().unwrap())?;
     serde_json::to_value(page).map_err(Into::into)
 }
 
@@ -2434,9 +2516,18 @@ struct SignerInput {
 
 pub(super) fn signer_keys(input: Value) -> Result<Value> {
     use arkret_models_identity::signer_key_operations::*;
-    let input: SignerInput = serde_json::from_value(input)?;
+    let mut input: SignerInput = serde_json::from_value(input)?;
     let fixture = validate_fixture(&input.fixture)?;
     let realm_readable = require_fixture_readable(&fixture).is_ok();
+    input.request.recipient_account_id = Some(
+        fixture
+            .invite_recipient
+            .as_ref()
+            .map_or(&fixture.identity.account_id, |source| {
+                &source.identity.account_id
+            })
+            .clone(),
+    );
     input.request.validate()?;
     ensure!(
         input.request.stream_ref.realm_id() == fixture.snapshot.realm_id.as_ref(),
@@ -2482,8 +2573,12 @@ pub(super) fn signer_keys(input: Value) -> Result<Value> {
                                         && &full.event.actor_id == actor
                                 });
                             (realm_readable || own_decline)
-                                && committed_event_ref
-                                    .matches(&CommittedEventView::Full(full.clone()))
+                                && full.commit.commit_id == committed_event_ref.commit_id
+                                && full.commit.stream_position
+                                    == committed_event_ref.stream_position
+                                && full.commit.stream_ref == input.request.stream_ref
+                                && full.event.event_id == committed_event_ref.event_id
+                                && full.commit.event_ref == full.event.event_id
                         })
                 }
                 _ => false,
@@ -2494,6 +2589,7 @@ pub(super) fn signer_keys(input: Value) -> Result<Value> {
         );
         results.push(match fact {
             Some(fact) => SignerKeyResolution::HistoricalResolved {
+                endpoint_auth_bundle_id: fact.endpoint_auth_bundle_id.clone(),
                 selector: selector.clone(),
                 key: fact.key.clone(),
                 accepted_at: fact.accepted_at,
@@ -2503,7 +2599,24 @@ pub(super) fn signer_keys(input: Value) -> Result<Value> {
             },
         });
     }
+    let required = results
+        .iter()
+        .filter_map(SignerKeyResolution::endpoint_auth_bundle_id)
+        .filter(|id| !input.request.known_endpoint_bundle_ids.contains(id))
+        .collect::<std::collections::BTreeSet<_>>();
+    let endpoint_auth_bundles = required
+        .into_iter()
+        .map(|id| {
+            std::iter::once(&fixture.identity)
+                .chain(fixture.invite_recipient.iter().map(|p| &p.identity))
+                .map(|i| &i.endpoint_auth_bundle)
+                .find(|e| &e.endpoint_auth_bundle_id == id)
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("fixture endpoint authorization missing"))
+        })
+        .collect::<Result<Vec<_>>>()?;
     let outcome = SignerKeyQueryResponseBody {
+        endpoint_auth_bundles,
         recipient_actor_id: input.request.recipient_actor_id.clone(),
         request_id: input.request.request_id.clone(),
         stream_ref: input.request.stream_ref.clone(),
@@ -2525,12 +2638,12 @@ struct ExactCurrentInput {
 #[serde(deny_unknown_fields)]
 struct StrandWatchCurrentInput {
     fixture: Fixture,
-    request: StrandWatchCurrentRequestBody,
+    request: StrandWatchTarget,
 }
 
 pub(super) fn strand_watch_current(input: Value) -> Result<Value> {
     let input: StrandWatchCurrentInput = serde_json::from_value(input)?;
-    input.request.validate()?;
+    input.request.watcher_actor_id.validate()?;
     let fixture = validate_fixture(&input.fixture)?;
     require_fixture_readable(&fixture)?;
     let account = fixture
@@ -2592,7 +2705,7 @@ pub(super) fn strand_watch_current(input: Value) -> Result<Value> {
             _ => None,
         });
     let outcome = match current {
-        Some((revision, value)) => StrandWatchCurrentResponseBody::Current {
+        Some((revision, value)) => StrandWatchObservation::Current {
             realm_id: input.request.realm_id.clone(),
             governance_generation: fixture.snapshot.governance_generation,
             stream_head: head,
@@ -2610,11 +2723,10 @@ pub(super) fn strand_watch_current(input: Value) -> Result<Value> {
                     == EventKind::StrandWatchSet
                     && full.event.payload.get("strand_id")
                         == Some(&json!(input.request.strand_id))
-                    && full.event.payload.get("watcher_actor_id")
-                        == Some(&json!(input.request.watcher_actor_id))),
+                    && full.event.actor_id == input.request.watcher_actor_id),
                 "accepted watch history cannot become never_written"
             );
-            StrandWatchCurrentResponseBody::NeverWritten {
+            StrandWatchObservation::NeverWritten {
                 realm_id: input.request.realm_id.clone(),
                 governance_generation: fixture.snapshot.governance_generation,
                 stream_head: head,
@@ -2623,7 +2735,7 @@ pub(super) fn strand_watch_current(input: Value) -> Result<Value> {
         }
     };
     outcome
-        .validate_for_generation(&input.request, fixture.snapshot.governance_generation)
+        .validate_for_request(&input.request)
         .map_err(anyhow::Error::msg)?;
     serde_json::to_value(outcome).map_err(Into::into)
 }
@@ -2641,6 +2753,43 @@ pub(super) fn exact_current(input: Value) -> Result<Value> {
         input.request.stream_ref.realm_id() == fixture.snapshot.realm_id.as_ref(),
         "exact current request belongs to another Realm"
     );
+    if let ExactCurrentStateSelector::StrandWatch(selector) = &input.request.selector {
+        use arkret_models_collaboration::exact_current_state::ExactCurrentState;
+        let observation: StrandWatchObservation =
+            serde_json::from_value(strand_watch_current(json!({
+                "fixture": input.fixture,
+                "request": StrandWatchTarget {
+                    realm_id: input.request.stream_ref.require_realm_id()?.clone(),
+                    strand_id: selector.strand_id.clone(),
+                    watcher_actor_id: selector.watcher_actor_id.clone(),
+                },
+            }))?)?;
+        let response = match observation {
+            StrandWatchObservation::Current {
+                governance_generation,
+                stream_head,
+                current_state,
+                ..
+            } => ExactCurrentStateReadResponseBody::Present {
+                governance_generation,
+                effective_stream_head: stream_head,
+                attribution: None,
+                current_state: ExactCurrentState::StrandWatch(current_state),
+            },
+            StrandWatchObservation::NeverWritten {
+                governance_generation,
+                stream_head,
+                selector,
+                ..
+            } => ExactCurrentStateReadResponseBody::NeverWritten {
+                governance_generation,
+                effective_stream_head: stream_head,
+                selector: NeverWrittenExactCurrentSelector::StrandWatch(selector),
+            },
+        };
+        response.validate_for_request(&input.request, fixture.snapshot.governance_generation)?;
+        return Ok(serde_json::to_value(response)?);
+    }
     let ExactCurrentStateSelector::AgentInteraction(selector) = &input.request.selector else {
         bail!("restricted fixture only reads its managed Agent interaction selector");
     };
@@ -2842,25 +2991,167 @@ pub(super) fn submit(input: Value) -> Result<Value> {
 #[serde(deny_unknown_fields)]
 struct CurrentPrincipalInput {
     fixture: Fixture,
-    request: CurrentPrincipalRequestBody,
 }
 
 pub(super) fn current_principal(input: Value) -> Result<Value> {
     let input: CurrentPrincipalInput = serde_json::from_value(input)?;
     let fixture = validate_fixture(&input.fixture)?;
-    input.request.validate()?;
-    ensure!(
-        input.request.account_id == fixture.identity.account_id,
-        "current principal fixture Account mismatch"
-    );
+    let account = fixture.identity.account_id.clone();
     let outcome = CurrentPrincipalResponseBody {
-        request_id: input.request.request_id.clone(),
-        account_id: fixture.identity.account_id,
         principal_control_realm_id: fixture.identity.principal_control_realm_id,
         resolution_projection: fixture.identity.resolution,
     };
-    outcome.validate_for_request(&input.request)?;
+    outcome.validate_for_request(&account)?;
     serde_json::to_value(outcome).map_err(Into::into)
+}
+
+/// Produce a new target's signed request for the browser contract probe.
+/// Actual issuance, consent and code replay are checked by the native gate.
+pub(super) fn verify_agent_provision(input: Value) -> Result<Value> {
+    let request: AgentProvisionRequestBody = serde_json::from_value(input)?;
+    let fixture = Builder::new(&serde_json::from_value(
+        json!({"salt":9,"title":"Arkret Demo Realm"}),
+    )?)?;
+    fixture.verify_provision(request, &[1; 32], &default_device())?;
+    Ok(json!({"controller_account_id":fixture.identity.account_id}))
+}
+
+pub(super) fn pairing_create(input: Value) -> Result<Value> {
+    use arkret_sdk::{
+        DevicePairingNonce, NonEmptyString, PairingProofContext, SignatureMaterial,
+        UnsignedDevicePairingTargetProof,
+    };
+    use ed25519_dalek::Signer as _;
+    let account = serde_json::from_value(input)?;
+    let device: arkret_wire::DeviceId = "ak:device:01964137-0000-7000-8000-0000000000b2".parse()?;
+    let key = ed25519_dalek::SigningKey::from_bytes(&[0x84; 32]);
+    let public = key.verifying_key().to_bytes();
+    let x = x25519_dalek::PublicKey::from(&x25519_dalek::StaticSecret::from([0x85; 32]));
+    let mut hpke = vec![0xec, 1];
+    hpke.extend_from_slice(x.as_bytes());
+    let nonce = DevicePairingNonce::new(arkret_sdk::base64url_encode([0x86; 32]))
+        .map_err(anyhow::Error::msg)?;
+    let unsigned = UnsignedDevicePairingTargetProof::new(
+        account,
+        device.clone(),
+        arkret_sdk::DidKey::new(format!(
+            "did:key:{}",
+            arkret_sdk::ed25519_pubkey_to_did_key_multibase(&public)
+        ))
+        .map_err(anyhow::Error::msg)?,
+        NonEmptyString::new(arkret_sdk::canonical::encode_multibase_base58btc(hpke))
+            .map_err(anyhow::Error::msg)?,
+        vec![
+            NonEmptyString::new(arkret_wire::HPKE_SUITE_X25519_CHACHA20POLY1305_V1.to_owned())
+                .map_err(anyhow::Error::msg)?,
+            NonEmptyString::new(arkret_sdk::mls::ARKRET_MLS_ALGORITHM.to_owned())
+                .map_err(anyhow::Error::msg)?,
+        ],
+        PairingProofContext {
+            gate_audience_uri: "https://local.host".to_owned(),
+            client_nonce: nonce.clone(),
+            issued_at: arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+        },
+    )?;
+    let signature = key.sign(&unsigned.signing_input()?);
+    let proof = unsigned.attach_signature(SignatureMaterial::NonEmptyString(
+        NonEmptyString::new(arkret_sdk::base64url_encode(signature.to_bytes()))
+            .map_err(anyhow::Error::msg)?,
+    ));
+    arkret_signatures::device_pairing::verify_device_pairing_target_proof(&proof)?;
+    Ok(serde_json::to_value(
+        arkret_sdk::DevicePairingCreateRequestBody {
+            device_id: device.clone(),
+            hpke_key: proof.hpke_key.clone(),
+            algorithms: proof.algorithms.clone(),
+            target_proof: proof,
+            new_device_public_key: arkret_sdk::PublicKey {
+                kty: NonEmptyString::new("OKP".to_owned()).map_err(anyhow::Error::msg)?,
+                device_id: device,
+                algorithm: NonEmptyString::new("Ed25519".to_owned()).map_err(anyhow::Error::msg)?,
+                key: arkret_sdk::Base64UrlString::new(arkret_sdk::base64url_encode(public))
+                    .map_err(anyhow::Error::msg)?,
+                key_digest: None,
+            },
+            client_nonce: nonce,
+            display_name: None,
+            device_metadata: None,
+        },
+    )?)
+}
+
+/// Release probes reuse the same stable gateway route as registration.
+pub(super) fn push_command(unregister: bool) -> Result<Value> {
+    use arkret_models_integration::models_push::{
+        PushRegisterDeviceIntent, PushUnregisterDeviceIntent,
+    };
+    let config: BuildInput = serde_json::from_value(json!({"salt":9,"title":"Arkret Demo Realm"}))?;
+    let owner = Builder::new(&config)?;
+    let registration: PushRegisterDeviceIntent = serde_json::from_value(json!({
+        "request_id":"ak:request:01964137-0000-7000-8000-000000000001",
+        "device_id":config.device_id,
+        "push_gateway_url":"https://push.example",
+        "push_key":"provider-token"
+    }))?;
+    let revoke: PushUnregisterDeviceIntent =
+        serde_json::from_value(json!({"registration_id":"push_e2e_registration_0001"}))?;
+    let push_gateway_id = DidCoreId::new("ak:did_core:web:push.example".to_owned())?;
+    let push_route = registration.push_route_id(&push_gateway_id)?;
+    let account_id = owner.identity.account_id;
+    let device_id = registration.device_id.clone();
+    let route = if unregister {
+        DevicePushRoutePayload::Revoked(DevicePushRouteRevokedPayload {
+            account_id,
+            device_id,
+            push_route,
+            expected_server_revision: 1,
+            registration_intent_digest: revoke.registration_intent_digest()?,
+            revoked: PushRouteRevokedMarker,
+            updated_at: None,
+        })
+    } else {
+        let public = x25519_dalek::PublicKey::from(&x25519_dalek::StaticSecret::from([0x89; 32]));
+        DevicePushRoutePayload::Active(DevicePushRouteActivePayload {
+            account_id,
+            device_id,
+            push_route,
+            expected_server_revision: 0,
+            registration_intent_digest: registration.registration_intent_digest()?,
+            push_gateway_id,
+            encryption_key: encode_multibase_base58btc(
+                [vec![0xec, 1], public.as_bytes().to_vec()].concat(),
+            ),
+            capabilities: vec!["blind_wakeup".to_owned()],
+            expires_at: None,
+            updated_at: None,
+        })
+    };
+    let timestamp = at(if unregister { 3 } else { 2 });
+    let mut event = TypedEventDraft::<event_spec::DevicePushRoute>::new(
+        ScopeRef::Realm {
+            realm_id: owner.identity.principal_control_realm_id,
+        },
+        owner.actor,
+        route,
+    )?
+    .author_with_digest_suite(timestamp, DigestSuite::Sha256)?;
+    arkret_sdk::signatures::sign_event(
+        &mut event,
+        &owner.signer,
+        arkret_sdk::signatures::SignEventOptions::new().with_created_at(timestamp),
+    )?;
+    if unregister {
+        let body = revoke.with_event(event.into_event());
+        body.validate()?;
+        Ok(serde_json::to_value(body)?)
+    } else {
+        let body = registration.with_event(event.into_event());
+        ensure!(
+            body.expected_response_revision()? == 1,
+            "registration revision"
+        );
+        Ok(serde_json::to_value(body)?)
+    }
 }
 
 #[cfg(test)]
@@ -2889,33 +3180,32 @@ mod tests {
         let initial: Fixture = serde_json::from_value(build(json!({
             "salt": 9, "title": "Watch Realm", "board": true,
         }))?)?;
-        let request = StrandWatchCurrentRequestBody {
+        let request = StrandWatchTarget {
             realm_id: initial.snapshot.realm_id.as_ref().unwrap().clone(),
             strand_id: initial.ids["review"].parse()?,
             watcher_actor_id: ActorId::account(initial.identity.account_id.clone()),
         };
-        let read = |fixture: &Fixture| -> Result<StrandWatchCurrentResponseBody> {
+        let read = |fixture: &Fixture| -> Result<StrandWatchObservation> {
             Ok(serde_json::from_value(strand_watch_current(
                 json!({"fixture":fixture,"request":request}),
             )?)?)
         };
         assert!(matches!(
             read(&initial)?,
-            StrandWatchCurrentResponseBody::NeverWritten { .. }
+            StrandWatchObservation::NeverWritten { .. }
         ));
         let mut builder = watch_builder(&initial)?;
         let first = builder.author::<event_spec::StrandWatchSet>(
             &request.realm_id,
             StrandWatchSetPayload::set(
                 request.strand_id.clone(),
-                request.watcher_actor_id.clone(),
                 StrandWatchLevel::All,
                 Some(true),
             ),
         )?;
         let first_fixture = builder.finish()?;
         validate_fixture(&first_fixture)?;
-        let StrandWatchCurrentResponseBody::Current {
+        let StrandWatchObservation::Current {
             current_state: result,
             ..
         } = read(&first_fixture)?
@@ -2942,10 +3232,7 @@ mod tests {
         let before = serde_json::to_value((&builder.events, &builder.rows, &builder.facts))?;
         let conflict = builder.author::<event_spec::StrandWatchSet>(
             &request.realm_id,
-            StrandWatchSetPayload::clear(
-                request.strand_id.clone(),
-                request.watcher_actor_id.clone(),
-            ),
+            StrandWatchSetPayload::clear(request.strand_id.clone()),
         );
         assert!(conflict.unwrap_err().is::<FixtureWatchConflict>());
         assert_eq!(
@@ -2954,15 +3241,12 @@ mod tests {
         );
         builder.author::<event_spec::StrandWatchSet>(
             &request.realm_id,
-            StrandWatchSetPayload::clear(
-                request.strand_id.clone(),
-                request.watcher_actor_id.clone(),
-            )
-            .with_expected_value(result.value),
+            StrandWatchSetPayload::clear(request.strand_id.clone())
+                .with_expected_value(result.value),
         )?;
         let cleared = builder.finish()?;
         validate_fixture(&cleared)?;
-        let StrandWatchCurrentResponseBody::Current {
+        let StrandWatchObservation::Current {
             current_state: result,
             ..
         } = read(&cleared)?
@@ -2973,13 +3257,8 @@ mod tests {
         let mut builder = watch_builder(&cleared)?;
         let second = builder.author::<event_spec::StrandWatchSet>(
             &request.realm_id,
-            StrandWatchSetPayload::set(
-                request.strand_id.clone(),
-                request.watcher_actor_id.clone(),
-                StrandWatchLevel::Muted,
-                None,
-            )
-            .with_expected_value(result.value),
+            StrandWatchSetPayload::set(request.strand_id.clone(), StrandWatchLevel::Muted, None)
+                .with_expected_value(result.value),
         )?;
         let finished = builder.finish()?;
         validate_fixture(&finished)?;
@@ -2987,7 +3266,7 @@ mod tests {
         assert_eq!(replay["outcome"]["status"], "duplicate");
         assert_eq!(replay["fixture"], serde_json::to_value(&finished)?);
         let current = read(&finished)?;
-        let StrandWatchCurrentResponseBody::Current {
+        let StrandWatchObservation::Current {
             current_state: result,
             ..
         } = &current
@@ -3036,15 +3315,12 @@ mod tests {
         let page: arkret_wire::RealmStreamPage = serde_json::from_value(streams(json!({
             "fixture": fixture, "limit": 1,
         }))?)?;
-        page.validate()?;
-        assert_eq!(
-            page.realm_id,
-            fixture.snapshot.realm_id.as_ref().unwrap().clone()
-        );
+        let realm = fixture.snapshot.realm_id.as_ref().unwrap();
+        page.validate(realm)?;
         assert_eq!(page.streams.len(), 1);
         let row = &page.streams[0];
         let head = &fixture.snapshot.visible_stream_heads[0];
-        assert_eq!(row.stream_ref, head.stream_ref);
+        assert_eq!(row.stream_ref(realm), head.stream_ref);
         assert_eq!(row.head_commit_ref, head.commit_id);
         assert_eq!(row.next_position, head.stream_position + 1);
         let floor = row
@@ -3136,7 +3412,7 @@ mod tests {
                 realm_id: builder.events[0].event.require_realm_id().unwrap().clone(),
             },
             recipient.actor.clone(),
-            InviteAcceptPayload::directed(invite, recipient.identity.account_id.clone(), previous),
+            InviteAcceptPayload::directed(invite, previous),
         )?
         .author_with_digest_suite(at(ordinal), DigestSuite::Sha256)?;
         arkret_sdk::signatures::sign_event(
@@ -3219,11 +3495,7 @@ mod tests {
                 realm_id: builder.events[0].event.require_realm_id().unwrap().clone(),
             },
             builder.actor.clone(),
-            InviteAcceptPayload::directed(
-                invite.clone(),
-                builder.identity.account_id.clone(),
-                InviteExpectedState::Pending,
-            ),
+            InviteAcceptPayload::directed(invite.clone(), InviteExpectedState::Pending),
         )?
         .author_with_digest_suite(at(1000), DigestSuite::Sha256)?;
         assert!(builder.append(foreign_actor).is_err());

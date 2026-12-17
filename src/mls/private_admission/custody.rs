@@ -25,7 +25,7 @@ pub async fn delegate(
 ) -> anyhow::Result<String> {
     let event: Event = serde_json::from_str(event)?;
     let receipt: Box<MlsJoinAdmissionReceipt> = serde_json::from_str(receipt)?;
-    let r = &receipt.commitment.reservation;
+    let r = &receipt.reservation;
     r.verify_member_event(&event)?;
     ensure!(
         r.realm_id.as_str() == realm
@@ -151,7 +151,7 @@ pub async fn accept(
         .mls_join_admission_receipt
         .as_deref()
         .context("missing receipt")?;
-    let r = &receipt.commitment.reservation;
+    let r = &receipt.reservation;
     let delegation = submission
         .membership_compensation_delegation
         .as_deref()
@@ -229,7 +229,7 @@ pub async fn publish(
         // A replacement device can carry the same original. Authenticate the
         // issuer and original signing device before creating its own local slot.
         let issuer = http
-            .open_service_resolution(&receipt.commitment.reservation.issuer_station_id)
+            .open_service_resolution(&receipt.reservation.issuer_station_id)
             .await?;
         arkret_sdk::verify_mls_join_receipt_signature(receipt, &issuer)?;
         let producer = event

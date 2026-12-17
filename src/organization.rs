@@ -232,7 +232,6 @@ pub fn sign_organization_statement(
 
     let payload = RealmOrganizationPayload {
         statement_id: input.statement_id.clone(),
-        realm_id,
         organization_id: input.organization_id.clone(),
         relationship: input.relationship,
         status: input.status,
@@ -259,7 +258,7 @@ pub fn sign_organization_statement(
         },
     };
 
-    arkret_sdk::realm_organization_statement_sign(&payload, control_key)
+    arkret_sdk::realm_organization_statement_sign(&realm_id, &payload, control_key)
         .map_err(|err| anyhow::anyhow!("organization statement signing failed: {err}"))
 }
 
@@ -336,7 +335,7 @@ mod tests {
             .expect("base64url decode");
         let signature =
             ed25519_dalek::Signature::from_slice(&sig_bytes).expect("64-byte signature");
-        let signing_bytes = arkret_models_collaboration::events_payloads::realm_organization_statement_signing_bytes(&signed)
+        let signing_bytes = arkret_models_collaboration::events_payloads::realm_organization_statement_signing_bytes(&arkret_sdk::RealmId::new(input.realm_id.clone()).unwrap(),&signed)
             .expect("signing bytes");
         use ed25519_dalek::Verifier;
         control_key

@@ -301,13 +301,13 @@ async fn invite_writes_serialize_hide_secret_and_retain_failed_revoke_for_retry(
         });
         controller
             .clone()
-            .run_invite_locator(true, |id| async move {
+            .run_invite_locator(true, |id, _| async move {
                 assert_eq!(id, "owned-locator");
                 receive.await.unwrap()
             });
         controller
             .clone()
-            .run_invite_locator(false, |_| async { panic!("overlapping write") });
+            .run_invite_locator(false, |_, _| async { panic!("overlapping write") });
         let state = controller.invite_locator.get_untracked();
         assert!(state.busy);
         assert!(state.token.is_empty());
@@ -323,7 +323,7 @@ async fn invite_writes_serialize_hide_secret_and_retain_failed_revoke_for_retry(
         assert!(!controller.invite_locator.get_untracked().busy);
         controller
             .clone()
-            .run_invite_locator(true, |_| async { Ok(None) });
+            .run_invite_locator(true, |_, _| async { Ok(None) });
     };
     settle(&mut dom).await;
     {
@@ -349,7 +349,7 @@ async fn invite_delayed_completion_cannot_cross_any_session_coordinate() {
             });
             controller
                 .clone()
-                .run_invite_locator(false, |_| async move { receive.await.unwrap() });
+                .run_invite_locator(false, |_, _| async move { receive.await.unwrap() });
         };
         settle(&mut dom).await;
         match change {
@@ -410,7 +410,7 @@ async fn invite_switch_before_first_poll_does_not_dispatch_old_operation() {
     {
         controller
             .clone()
-            .run_invite_locator(false, |_| async { panic!("stale invite dispatch") });
+            .run_invite_locator(false, |_, _| async { panic!("stale invite dispatch") });
         account.revise(|value| {
             *value = Some(
                 crate::test_support::AccountFixture::new("ak:did_core:web:bob.example").build(),

@@ -307,7 +307,7 @@ fn project_member_roster_from_sdk_entry(
     let Some(object) = projection.as_object_mut() else {
         return Ok(());
     };
-    let Some(roster) = entry.member_roster.as_ref().and_then(Value::as_object) else {
+    let Some(roster) = entry.member_roster.as_ref() else {
         // Some Stations omit the optional roster convenience projection. The
         // entry's current then carries only the member rows this frame
         // changed, never a complete roster, so they are merged into the
@@ -320,15 +320,12 @@ fn project_member_roster_from_sdk_entry(
         }
         return Ok(());
     };
-    let entries = roster.get("entries").cloned().unwrap_or(Value::Null);
-    let limited = roster
-        .get("limited")
-        .and_then(Value::as_bool)
-        .unwrap_or_default();
+    let entries = serde_json::to_value(&roster.entries)?;
+    let limited = roster.limited;
     let next_cursor = roster
-        .get("next_cursor")
-        .and_then(Value::as_str)
-        .map(ToOwned::to_owned);
+        .next_cursor
+        .as_ref()
+        .map(|cursor| cursor.as_str().to_owned());
     object.remove("member_roster");
     object.insert("member_roster_entries".to_owned(), entries);
     object.insert(
@@ -639,7 +636,7 @@ mod tests {
             // established its own membership. The current typed roster is the
             // authoritative projection input in that case.
             "member_roster": {
-                "entries": [
+                "members": [
                     {"actor_id": {"kind": "account", "account_id": {
                         "principal_id": alice,
                         "station_id": "ak:did_core:web:station.example"
@@ -649,7 +646,7 @@ mod tests {
                         "station_id": "ak:did_core:web:station.example"
                     }}, "membership": "join"}
                 ],
-                "limited": false,
+                "has_more": true,
                 "next_cursor": "ak:cursor:roster-next"
             }
         }))
@@ -667,7 +664,6 @@ mod tests {
             account_data: None,
 
             notifications: None,
-            partial: None,
             priority: None,
             reconnect_after_ms: None,
             realm_list: None,
@@ -682,7 +678,7 @@ mod tests {
             projection.get("member_roster").is_none(),
             "durable local projection must not retain a competing wire roster shape"
         );
-        assert_eq!(projection["member_roster_entries_limited"], false);
+        assert_eq!(projection["member_roster_entries_limited"], true);
         assert_eq!(
             projection["member_roster_entries_next_cursor"],
             "ak:cursor:roster-next"
@@ -828,7 +824,7 @@ mod tests {
                 "next_prepare_input": {
                     "contact_round_id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                     "version": 2,
-                    "predecessor_event_ref": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19"
+                    "predecessor_event_id": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19"
                 },
                 "granted_to_peer_scopes": ["direct_message"],
                 "granted_by_peer_scopes": ["direct_message"],
@@ -836,7 +832,7 @@ mod tests {
                 "direct_conversation": {
                     "realm_id": "ak:realm:AUEAoXMJeJWBETvkqm7gk4imduk7g-l8bim19OPFQDaO",
                     "main_strand_id": "ak:strand:Ae9PN2rTd0Dojs9yS8iLnfheJtjSEZ3mgDDyONpztHUd",
-                    "binding_event_ref": "ak:event:AQmnyvvBmKOWOEOSD2rAYsVBQn6vJ_wdbdUY8CKUGB5c",
+                    "binding_event_id": "ak:event:AQmnyvvBmKOWOEOSD2rAYsVBQn6vJ_wdbdUY8CKUGB5c",
                     "state": "found"
                 },
                 "contact_agents": [{
@@ -854,7 +850,7 @@ mod tests {
                     "direct_conversation": {
                         "realm_id": "ak:realm:Ab8b2glgQEo48OSA-g8P4SfHSFLwgN1jG8Jv-AlcdVnI",
                         "main_strand_id": "ak:strand:AQAG6N7vDa1nxssksTCIdqNm-FTDJoKuBrHIclJ7FBy0",
-                        "binding_event_ref": "ak:event:ARhOgV4T1qZleEVITbO4iNd_ggoy771-VwFQBRHzRm4x",
+                        "binding_event_id": "ak:event:ARhOgV4T1qZleEVITbO4iNd_ggoy771-VwFQBRHzRm4x",
                         "state": "found"
                     }
                 }]
@@ -1043,7 +1039,7 @@ impl From<arkret_wire::StreamScanResponseBody> for BackfillView {
     }
 }
 
-// `ak.self.realm_state_snapshot.read.manifest_head.v1` returns the full signed
+// `ak.self.realm_state_snapshot.head.read.resolve.v1` returns the full signed
 // `ak.schema.realm_state_snapshot.v1` manifest. See
 // `api::TransportClient::realm_state_snapshot_head`.
 
@@ -1062,7 +1058,7 @@ pub use arkret_models_collaboration::device_messages::{
 /// DID) remains the ONLY authoritative field — the `*_at_time` fields
 /// are compose-time audit metadata only.
 pub use arkret_models_collaboration::events_payloads::mention::Mention;
-/// `ak.self.authz.grants.read.effective.v1` response. Each SDK row atomically
+/// `ak.self.authz.effective_grant.read.resolve.v1` response. Each SDK row atomically
 /// binds an effective grant to the exact current-state revision that may be
 /// copied into a subject-signed relinquish; the list digest is never a CAS
 /// substitute.

@@ -286,7 +286,7 @@ test('Card creation never discovers its Discussion as a Chat before acceptance, 
   let create: any;
   await page.route('**/_arkret/self/events', async route => {
     const event = route.request().method() === 'POST' ? submittedEvent(route.request().postDataJSON()) : undefined;
-    if (event?.kind === 'ak.strand.create' && event.payload.object.tracks.synthesis?.is_primary) {
+    if (event?.kind === 'ak.strand.create' && event.payload.object.tracks.synthesis?.primary) {
       create = event; await gate;
     }
     await route.fallback();
@@ -337,8 +337,8 @@ test('Card creation never discovers its Discussion as a Chat before acceptance, 
   const accepted = await chatReceipt;
   expect(accepted.status()).toBe(200);
   const event = submittedEvent(accepted.request().postDataJSON());
-  expect(event.payload.object.tracks.discussion.is_primary).toBe(true);
-  expect(event.payload.object.tracks.synthesis.is_primary).not.toBe(true);
+  expect(event.payload.object.tracks.discussion.primary).toBe(true);
+  expect(event.payload.object.tracks.synthesis.primary).not.toBe(true);
   await expect(chats.filter({hasText:'A real standalone Chat'})).toBeVisible();
   await page.reload();
   await expect(chats.filter({hasText:'A real standalone Chat'})).toBeVisible();

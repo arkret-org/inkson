@@ -1,7 +1,7 @@
 //! App-level call-signaling hub — the receive side of `ak.call.signal`.
 //!
 //! v1 removed the plaintext ephemeral bucket from Realm sync. Inbound call
-//! signalling arrives on the Signal rail (`GET /_arkret/self/signal/subscribe`)
+//! signalling arrives on the Signal rail (`GET /_arkret/self/signals/subscribe`)
 //! as encrypted `SignalEnvelope`s whose outer header exposes only the scope and
 //! `signal_class`; `call_id`, `signal_kind` and the sender sequence exist only
 //! after decryption.
@@ -495,6 +495,7 @@ mod tests {
 
             domain: arkret_sdk::SignalSequenceDomain::from_verified_envelope(envelope, None)?,
             payload: garth::open_signal_plaintext(&bytes)?,
+            sent_at: envelope.sent_at,
             expires_at: envelope.expires_at,
         })
     }

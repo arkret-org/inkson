@@ -572,7 +572,7 @@ pub(crate) struct SecureMessageAuthoring {
 /// Keeping both in one enum is what stops the message path from quietly growing
 /// a second, locally authored way to send.
 pub(crate) enum SecureWritePlan {
-    Message(SecureMessageAuthoring),
+    Message(Box<SecureMessageAuthoring>),
     Control(SecureControlPlan),
 }
 
@@ -797,7 +797,7 @@ pub(crate) async fn build_secure_send(
     });
 
     Ok(SecureSendBuild {
-        message_plan: SecureWritePlan::Message(SecureMessageAuthoring {
+        message_plan: SecureWritePlan::Message(Box::new(SecureMessageAuthoring {
             sealed_metadata,
             created_at,
             strand_id: strand_id.to_owned(),
@@ -806,7 +806,7 @@ pub(crate) async fn build_secure_send(
                 .filter(|value| !value.trim().is_empty())
                 .map(ToOwned::to_owned),
             plan: message_plan,
-        }),
+        })),
         message_local_operation_id,
         effective_scope,
     })
@@ -1170,7 +1170,7 @@ pub(crate) async fn submit_secure_send(
 
 #[cfg(test)]
 mod readiness_current_tests {
-    use arkret_sdk::{CurrentRevision, CurrentSelector, CurrentState, StreamRef};
+    use arkret_sdk::{CurrentRevision, CurrentSelector, CurrentState};
 
     use super::*;
     use crate::current_projection::RealmCurrentView;
@@ -1218,8 +1218,8 @@ mod readiness_current_tests {
             },
             value: serde_json::json!({
                 "effective_scope": scope,
-                "genesis_event_ref": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
-                "current_mls_commit_event_ref": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
+                "genesis_event_id": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
+                "current_mls_commit_event_id": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
                 "cipher_suite": "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519", "epoch": (epoch).to_string(),
                 "current_key_access_revision": "2", "covered_key_access_revision": "2",
                 "public_tree_ref": "ak:blob:sha256:431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460"

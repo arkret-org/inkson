@@ -26,7 +26,7 @@ for (const [index, install] of MOCK_INSTALLS.entries()) {
       if (id === "ak.self.read_cursor.read.list.v1") expect((response?.body as any).markers).toHaveLength(1);
       if (id === "ak.self.account_data.read.list.v1") expect((response?.body as any).account_data_entries.some((entry: any) => entry.account_data_key === BLOCKLIST_KEY)).toBe(true);
       if (id === "ak.root.identity.log.read.list.v1") expect((response?.body as any).entries[0]).toEqual(remainingFixture().identity.inception_log_entry);
-      if (id === "ak.open.realm_authority.read.bundle.v1") expect((response?.body as any).current_assertion.nonce).toBe((request.postData as any).nonce);
+      if (id === "ak.open.realm_authority_bundle.read.resolve.v1") expect((response?.body as any).current_assertion.nonce).toBe((request.postData as any).nonce);
     });
   }
 }
@@ -145,12 +145,12 @@ test("Agent participation binds the controller receipt and round-trips per-scope
 
 test("HEAD validates representation headers and forbids a body for success and failure", async () => {
   const captured = captureRouteHandler(); await mockArkretApi(captured.page as never);
-  const address = `https://local.host/_arkret/self/blob/get?blob_ref=${encodeURIComponent(AVATAR)}`;
+  const address = `https://local.host/_arkret/self/blobs/${encodeURIComponent(AVATAR)}`;
   const head = await driveOnce(captured.handler(), { method: "HEAD", url: address });
   const get = await driveOnce(captured.handler(), { method: "GET", url: address });
   expect(Number(head?.headers?.["content-length"])).toBe((get?.body as Buffer).length);
   expect(head?.headers?.["content-type"]).toBe(get?.contentType);
-  const absent = await driveOnce(captured.handler(), { method: "HEAD", url: `https://local.host/_arkret/self/blob/get?blob_ref=ak:blob:sha256:${"0".repeat(64)}` });
+  const absent = await driveOnce(captured.handler(), { method: "HEAD", url: `https://local.host/_arkret/self/blobs/ak:blob:sha256:${"0".repeat(64)}` });
   expect(absent?.status).toBe(404); expect(absent?.body).toBeUndefined();
   const operation = mockOperations().find(item => item.operation_id === "ak.self.blob.resource.head.v1")!;
   expect(() => validateMockTransportResponse(operation, { status: 404, json: { old: true } })).toThrow("forbids a body");
@@ -159,7 +159,7 @@ test("HEAD validates representation headers and forbids a body for success and f
 
 test("public bundle binds the exact nonce and never discloses Human PCR authority", async () => {
   const captured = captureRouteHandler(); await mockArkretApi(captured.page as never);
-  const url = "https://local.host/_arkret/open/realm-authority/bundle";
+  const url = "https://local.host/_arkret/open/realm-authority-bundles/resolve";
   for (const byte of [2, 3]) {
     const nonce = Buffer.alloc(32, byte).toString("base64url");
     const response = await driveOnce(captured.handler(), { method: "POST", url, postData: { realm_id: DEMO_REALM, nonce } });
@@ -185,7 +185,7 @@ test("private Account Data Problem extensions are operation-owned and closed", (
 
 test("Blob GET and HEAD agree on known bytes and unknown references", async () => {
   const captured = captureRouteHandler(); await mockArkretApi(captured.page as never);
-  const url = `https://local.host/_arkret/self/blob/get?blob_ref=${AVATAR}`;
+  const url = `https://local.host/_arkret/self/blobs/${AVATAR}`;
   const get = await driveOnce(captured.handler(), { method: "GET", url });
   const head = await driveOnce(captured.handler(), { method: "HEAD", url });
   expect(get?.status).toBe(200); expect(head?.status).toBe(200);

@@ -134,7 +134,6 @@ struct HintBatch {
     positions: BTreeMap<(StreamRef, u64), arkret_sdk::StreamCommitId>,
     streams: BTreeSet<StreamRef>,
     discover: bool,
-    cursor: Option<String>,
     originals: HintOriginals,
     revalidate: bool,
 }
@@ -172,9 +171,6 @@ impl HintBatch {
         }
         self.discover |= matches!(view, CommittedEventView::Full(full) if matches!(full.event.kind,
             arkret_sdk::EventKind::MemberState | arkret_sdk::EventKind::InviteAccept | arkret_sdk::EventKind::RealmInviteLinkAccept | arkret_sdk::EventKind::RealmCreate | arkret_sdk::EventKind::SidecarContextAttach));
-        if let Some(cursor) = &frame.cursor {
-            self.cursor = Some(cursor.clone());
-        }
         Ok(true)
     }
 }
@@ -241,6 +237,113 @@ impl SubscriptionState {
     }
 }
 
+// This subscription selects exactly the Realm stream. Persist its first
+// checkpoint before doing historical reads. Reopening a different transport
+// must not silently replace an unfinished cut with a newer one.
+fn frozen_boundary_key(
+    client: &OwnStationStateClient,
+    realm: &arkret_sdk::RealmId,
+) -> garth::Result<String> {
+    let scope = crate::secure_key_store::active_device_seed_scope()
+        .ok_or_else(|| protocol("no device scope for subscription"))?;
+    if &scope.authority != client.session()?.account_id() {
+        return Err(protocol("subscription account changed"));
+    }
+    let local = crate::secure_key_store::UserLocalStore::new(scope.authority, scope.device_id)
+        .map_err(protocol)?;
+    Ok(local.secret_key(&format!("events-boundary-v1.{realm}")))
+}
+
+fn boundary_hints(frame: &HintFrame, realm: &arkret_sdk::RealmId) -> garth::Result<HintBatch> {
+    frame.validate().map_err(protocol)?;
+    let heads = frame
+        .stream_heads
+        .as_ref()
+        .ok_or_else(|| protocol("missing initial stream heads"))?;
+    let stream = StreamRef::Realm {
+        realm_id: realm.clone(),
+    };
+    let mut hints = HintBatch::default();
+    for head in heads {
+        if head.stream_ref != stream {
+            return Err(protocol("checkpoint includes an unselected stream"));
+        }
+        hints.streams.insert(stream.clone());
+        hints.positions.insert(
+            (stream.clone(), head.stream_position),
+            head.commit_id.clone(),
+        );
+    }
+    Ok(hints)
+}
+
+async fn admit_boundary<F: Fn() -> bool>(
+    client: &OwnStationStateClient,
+    realm: &arkret_sdk::RealmId,
+    projector: &RealmIngestProjector,
+    is_active: &F,
+    current: &mut OwnStationReplica,
+    frame: &HintFrame,
+) -> garth::Result<()> {
+    let hints = boundary_hints(frame, realm)?;
+    let mut coverage = None;
+    drain_hints(
+        client,
+        realm,
+        &hints,
+        projector,
+        is_active,
+        current,
+        &mut coverage,
+    )
+    .await?;
+    for ((stream, position), expected) in hints.positions {
+        let head = projector
+            .state_store
+            .read(|store| store.verified_commit_stream_cursor(&stream))
+            .map_err(protocol)?
+            .ok_or_else(|| protocol("subscription boundary was not durably installed"))?;
+        if head.stream_position < position || current.head(&stream) != Some(&head) {
+            return Err(protocol(
+                "verified stream has not reached the subscription boundary",
+            ));
+        }
+        if head.stream_position == position {
+            if head.commit_id != expected {
+                return Err(protocol("subscription boundary commit mismatch"));
+            }
+        } else {
+            // A later head alone cannot prove identity at the frozen position.
+            let scan = client
+                .scan_commit_stream(&StreamScanRequestBody {
+                    stream_ref: stream.clone(),
+                    direction: arkret_sdk::StreamScanDirection::After(position.checked_sub(1)),
+                    limit: 1,
+                })
+                .await?;
+            let [row] = scan.value()?.committed_events.as_slice() else {
+                return Err(protocol("missing original at subscription boundary"));
+            };
+            let commit = row.commit();
+            if commit.stream_ref != stream
+                || commit.stream_position != position
+                || commit.commit_id != expected
+            {
+                return Err(protocol(
+                    "subscription boundary differs from the admitted original",
+                ));
+            }
+        }
+    }
+    client.check_session()?;
+    if !is_active() {
+        return Err(protocol(
+            "subscription invalidated before boundary promotion",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) async fn subscription<F: Fn() -> bool>(
     client: &OwnStationStateClient,
     http: &arkret_sdk::http_client::Client,
@@ -257,6 +360,24 @@ pub(super) async fn subscription<F: Fn() -> bool>(
         return Ok(None);
     }
     client.check_session()?;
+    let key = frozen_boundary_key(client, realm)?;
+    let secrets = crate::secure_key_store::default_secure_key_store("inkson");
+    let previous = secrets
+        .read_secret_bytes_durable(&key)
+        .await
+        .map_err(protocol)?;
+    if let Some(bytes) = previous.as_deref().filter(|bytes| !bytes.is_empty()) {
+        let frame: HintFrame = serde_json::from_slice(bytes).map_err(protocol)?;
+        admit_boundary(client, realm, projector, is_active, current, &frame).await?;
+        if !secrets
+            .compare_exchange_secret_bytes_durable(&key, Some(bytes), &[])
+            .await
+            .map_err(protocol)?
+        {
+            return Err(protocol("subscription boundary changed during recovery"));
+        }
+        resume.cursor = frame.cursor;
+    }
     let opened = crate::transport::websocket_rail::CommittedRailSource::open(
         http,
         &ctx.websocket_rail,
@@ -266,6 +387,49 @@ pub(super) async fn subscription<F: Fn() -> bool>(
     .await;
     let mut stream = resume.hint_read(opened)?;
     client.check_session()?;
+    if resume.cursor.is_none() {
+        let Some(frame) = resume.hint_read(stream.next_frame().await)? else {
+            return Ok(None);
+        };
+        if frame.kind != Kind::Checkpoint {
+            return match frame.kind {
+                Kind::Unauthorized => Err(garth::Error::Api {
+                    status: 401,
+                    error: Box::new(arkret_wire::Problem::new(
+                        "unauthenticated",
+                        401,
+                        "subscription authorization ended",
+                    )),
+                }),
+                Kind::Quarantined => Err(protocol("subscription stream is quarantined")),
+                Kind::ResyncRequired => Ok(resume.reconnect(&frame)),
+                _ => Err(protocol(
+                    "subscription did not establish its initial boundary",
+                )),
+            };
+        }
+        boundary_hints(&frame, realm)?;
+        let bytes = serde_json::to_vec(&frame).map_err(protocol)?;
+        client.check_session()?;
+        if !secrets
+            .compare_exchange_secret_bytes_durable(&key, previous.as_deref(), &bytes)
+            .await
+            .map_err(protocol)?
+        {
+            return Err(protocol("subscription boundary changed during open"));
+        }
+        admit_boundary(client, realm, projector, is_active, current, &frame).await?;
+        if !secrets
+            .compare_exchange_secret_bytes_durable(&key, Some(&bytes), &[])
+            .await
+            .map_err(protocol)?
+        {
+            return Err(protocol("subscription boundary changed during admission"));
+        }
+        #[cfg(feature = "spec-conformance")]
+        ctx.websocket_rail.record_applied_event_control(&frame);
+        resume.cursor = frame.cursor;
+    }
     // The bounded hint subscription cannot notify every discovered stream.
     // Re-enumerate at rollover and while idle or busy so the first 64 cannot
     // permanently starve another stream. Only verified scans move checkpoints.
@@ -333,7 +497,6 @@ pub(super) async fn subscription<F: Fn() -> bool>(
                 collect_ready_hints(realm, frame, &mut stream, resume, is_active)?;
             drain_hints(
                 client,
-                http,
                 realm,
                 &hints,
                 projector,
@@ -356,9 +519,6 @@ pub(super) async fn subscription<F: Fn() -> bool>(
                 }
             }
             client.check_session()?;
-            if let Some(cursor) = hints.cursor {
-                resume.cursor = Some(cursor);
-            }
             if ended {
                 return Ok(None);
             }
@@ -427,7 +587,6 @@ async fn follow_once<F: Fn() -> bool>(
     }
     drain_from_snapshot(
         client,
-        http,
         realm,
         &realm_stream,
         &snapshot,
@@ -445,7 +604,6 @@ async fn follow_once<F: Fn() -> bool>(
 
 async fn drain_hints<F: Fn() -> bool>(
     client: &OwnStationStateClient,
-    http: &arkret_sdk::http_client::Client,
     realm: &arkret_sdk::RealmId,
     hints: &HintBatch,
     projector: &RealmIngestProjector,
@@ -497,7 +655,6 @@ async fn drain_hints<F: Fn() -> bool>(
         }
         let admitted = drain_from_snapshot(
             client,
-            http,
             realm,
             stream,
             &snapshot,
@@ -557,7 +714,6 @@ async fn replay(
 
 pub(super) async fn drain<F: Fn() -> bool>(
     client: &OwnStationStateClient,
-    http: &arkret_sdk::http_client::Client,
     realm: &arkret_sdk::RealmId,
     stream: &StreamRef,
     projector: &RealmIngestProjector,
@@ -574,7 +730,6 @@ pub(super) async fn drain<F: Fn() -> bool>(
         .await?;
     drain_from_snapshot(
         client,
-        http,
         realm,
         stream,
         &snapshot,
@@ -589,7 +744,6 @@ pub(super) async fn drain<F: Fn() -> bool>(
 
 async fn drain_from_snapshot<F: Fn() -> bool>(
     client: &OwnStationStateClient,
-    http: &arkret_sdk::http_client::Client,
     realm: &arkret_sdk::RealmId,
     stream: &StreamRef,
     snapshot: &CreatorOwnSnapshot,
@@ -633,7 +787,9 @@ async fn drain_from_snapshot<F: Fn() -> bool>(
     )
     .await?;
     let changed = installed.changed;
-    let evidence = resolve_stream_agent_keys(http, &projector.state_store, changed > 0).await?;
+    let evidence =
+        resolve_stream_agent_keys(&client.http_client()?, &projector.state_store, changed > 0)
+            .await?;
     client.check_session()?;
     if !is_active() {
         return Ok(HintAdmission::default());
@@ -1005,15 +1161,7 @@ pub(super) async fn refresh_sidecars<F: Fn() -> bool>(
                     "Private directory returned another project or owner",
                 ));
             }
-            if read_sidecar(
-                client,
-                http,
-                &view.sidecar.id,
-                &projector.state_store,
-                is_active,
-            )
-            .await?
-            {
+            if read_sidecar(client, &view.sidecar.id, &projector.state_store, is_active).await? {
                 projector
                     .realm_live_epoch
                     .update(|v| *v = v.wrapping_add(1));
@@ -1036,7 +1184,6 @@ pub(super) async fn refresh_sidecars<F: Fn() -> bool>(
 
 pub(super) async fn read_sidecar<F: Fn() -> bool>(
     client: &OwnStationStateClient,
-    http: &arkret_sdk::http_client::Client,
     sidecar: &arkret_sdk::RealmId,
     state: &crate::runtime::input::StateStoreHandle,
     is_active: &F,
@@ -1166,7 +1313,7 @@ pub(super) async fn read_sidecar<F: Fn() -> bool>(
             store.retain_sidecar_replica(sidecar.as_str(), replica);
         }
     });
-    let evidence = resolve_stream_agent_keys(http, state, changed > 0).await?;
+    let evidence = resolve_stream_agent_keys(&client.http_client()?, state, changed > 0).await?;
     Ok(changed > 0 || evidence)
 }
 
@@ -1183,10 +1330,9 @@ pub(super) mod tests {
     use super::*;
     use crate::secure_key_store::DeviceSeedScopeTestGuard;
 
-    fn hint(row: CommittedEventView, cursor: usize) -> HintFrame {
+    fn hint(row: CommittedEventView, _index: usize) -> HintFrame {
         serde_json::from_value(serde_json::json!({
-            "kind": "committed_event", "stream_ref":row.commit().stream_ref,
-            "cursor": format!("ak:cursor:batch{cursor}"), "payload": row
+            "kind": "committed_event", "payload": row
         }))
         .unwrap()
     }
@@ -1196,12 +1342,12 @@ pub(super) mod tests {
         frames: Vec<HintFrame>,
     ) -> crate::transport::websocket_rail::CommittedRailSource {
         use arkret_models_collaboration::sync_frames::websocket::*;
-        use arkret_wire::websocket_binding::WebSocketOperationId;
         let connection = SharedConnection::new();
         connection.set_ready(true);
         let channel = connection
             .open(WebSocketOpenParameters::Events(
                 WebSocketEventsOpenParameters {
+                    include_authority_signatures: None,
                     stream_refs: Some(vec![StreamRef::Realm {
                         realm_id: realm.clone(),
                     }]),
@@ -1218,7 +1364,6 @@ pub(super) mod tests {
         connection
             .publish(WebSocketServerFrame::Opened {
                 channel_id: channel_id.clone(),
-                operation_id: WebSocketOperationId::CommittedEventStreamSubscribe,
             })
             .unwrap();
         for frame in frames {
@@ -1229,7 +1374,6 @@ pub(super) mod tests {
                 }
             } else {
                 WebSocketServerFrame::ChannelControl {
-                    frame_scope: WebSocketChannelScope::Channel,
                     channel_id: channel_id.clone(),
                     payload: WebSocketChannelControlPayload::Events(Box::new(frame)),
                 }
@@ -1260,7 +1404,6 @@ pub(super) mod tests {
             collect_ready_hints(&realm, first, &mut stream, &mut resume, &|| true).unwrap();
         assert_eq!(hints.positions.len(), 20);
         assert_eq!(hints.streams.len(), 1);
-        assert_eq!(hints.cursor.as_deref(), Some("ak:cursor:batch19"));
         assert!(control.is_none() && !ended);
         assert!(
             resume.cursor.is_none(),
@@ -1282,12 +1425,11 @@ pub(super) mod tests {
             serde_json::to_value(&snapshot).unwrap(),
             serde_json::json!({"committed_events": rows, "readable_floor": {
                 "oldest_position": 0, "floor_commit_id": rows[0].commit().commit_id,
-                "floor_reason": "stream_start"}, "truncated": false}),
+                "floor_reason_code": "stream_start"}, "truncated": false}),
         ]);
         let mut current = OwnStationReplica::new(realm.clone());
         drain_hints(
             &client,
-            &client.http_client().unwrap(),
             &realm,
             &hints,
             &projector,
@@ -1343,7 +1485,7 @@ pub(super) mod tests {
                 origin,
                 serde_json::json!({
                     "controller_actor_id":bundle.genesis_event.actor_id,"controller_epoch":0,
-                    "authority_generation":"0","authority_event_ref":bundle.realm_id.event_id()
+                    "authority_generation":"0","authority_event_id":bundle.realm_id.event_id()
                 }),
             ),
             (
@@ -1396,7 +1538,10 @@ pub(super) mod tests {
                 .unwrap()
                 .clone(),
             vec![],
-            "alice.example",
+            crate::test_support::committed_event::endpoint_anchor()
+                .resolution
+                .did
+                .as_str(),
             device,
         );
         let mut strand = arkret_models_collaboration::objects::strand::Strand::new_create(
@@ -1418,7 +1563,10 @@ pub(super) mod tests {
             &station,
             origin.genesis_event.clone(),
             vec![entry.clone()],
-            "alice.example",
+            crate::test_support::committed_event::endpoint_anchor()
+                .resolution
+                .did
+                .as_str(),
             device,
         );
         let strand_id = arkret_sdk::StrandId::from_event_id(&first[0].event.event_id);
@@ -1427,7 +1575,7 @@ pub(super) mod tests {
             entries.push((
                 "ak.member.state".to_owned(),
                 serde_json::json!({
-                    "realm_id": origin.realm_id, "member_id": origin.genesis_event.actor_id,
+                    "realm_id": origin.realm_id, "member_actor_id": origin.genesis_event.actor_id,
                     "membership":"join", "reason":"creator_membership"
                 }),
             ));
@@ -1447,12 +1595,20 @@ pub(super) mod tests {
             &station,
             origin.genesis_event,
             entries,
-            "alice.example",
+            crate::test_support::committed_event::endpoint_anchor()
+                .resolution
+                .did
+                .as_str(),
             device,
         );
         let signer = arkret_test_kit::keys::seeded_signer(
-            arkret_sdk::Did::new("did:web:alice.example").unwrap(),
-            arkret_sdk::DidUrl::new(format!("did:web:alice.example#{device}")).unwrap(),
+            crate::test_support::committed_event::endpoint_anchor()
+                .resolution
+                .did
+                .clone(),
+            crate::test_support::committed_event::endpoint_anchor()
+                .device_verification_method
+                .clone(),
         );
         let key = arkret_models_identity::ResolvedSignerKey {
             public_key_base64url: arkret_sdk::Base64UrlString::new(
@@ -1477,6 +1633,7 @@ pub(super) mod tests {
             item.commit.previous_commit_ref = Some(previous);
             if item.event.kind == arkret_sdk::EventKind::MessageCreate {
                 let fact = arkret_models_collaboration::authority_commit::AccountDeviceHistoricalSignerFact {
+ endpoint_auth_bundle_id:crate::test_support::committed_event::endpoint_anchor().endpoint_auth_bundle.endpoint_auth_bundle_id.clone(),
                     event_id: item.event.event_id.clone(), actor: item.event.actual_signer().clone(),
                     device_id: item.event.account_device_producer().unwrap().unwrap().device_id,
                     verification_method: item.event.producer_proof.as_ref().unwrap().verification_method.clone(),
@@ -1514,17 +1671,9 @@ pub(super) mod tests {
         let fixture =
             arkret_schema_conformance::spec_json_artifact("fixtures/content-history-fixture.json")
                 .unwrap();
-        let mut attachment = fixture["attachment_key_receive"]["parent_plaintext"].clone();
-        if let Some(items) = attachment
-            .get_mut("attachments")
-            .and_then(serde_json::Value::as_array_mut)
-        {
-            for item in items {
-                if let Some(object) = item.as_object_mut() {
-                    object.remove("nonce");
-                    object.remove("nonce_prefix");
-                }
-            }
+        let attachment = fixture["attachment_key_receive"]["parent_plaintext"].clone();
+        for item in attachment["attachments"].as_array().unwrap() {
+            assert!(item.get("nonce").is_none() && item.get("nonce_prefix").is_none());
         }
         let (rows, snapshot, key) = content_burst_fixture_with(false, Some(attachment));
         let realm = snapshot.realm_id.clone().unwrap();
@@ -1550,7 +1699,7 @@ pub(super) mod tests {
                     "response": {
                         "committed_events":[original],
                         "readable_floor":{"oldest_position":0,
-                            "floor_commit_id":rows[0].commit().commit_id,"floor_reason":"stream_start"},
+                            "floor_commit_id":rows[0].commit().commit_id,"floor_reason_code":"stream_start"},
                         "truncated":true
                     }
                 }),
@@ -1650,14 +1799,16 @@ pub(super) mod tests {
             serde_json::to_value(&snapshot).unwrap(),
             serde_json::json!({
                 "committed_events":rows,"readable_floor":{"oldest_position":0,
-                "floor_commit_id":rows[0].commit().commit_id,"floor_reason":"stream_start"},"truncated":false
+                "floor_commit_id":rows[0].commit().commit_id,"floor_reason_code":"stream_start"},"truncated":false
             }),
         ];
         bodies.push(serde_json::json!({"__signer_key":key}));
-        let (client, source, server) = http(bodies);
+        let anchor = crate::test_support::committed_event::endpoint_anchor();
+        let (client, source, server) = http_for_account(bodies, anchor.account.clone(), None);
         let directory = tempfile::tempdir().unwrap();
-        let account = crate::test_support::AccountFixture::new("did:web:alice.example")
-            .station("ak:did_core:web:station.example")
+        let account = crate::test_support::AccountFixture::new(anchor.resolution.did.as_str())
+            .station(anchor.account.station_id.as_str())
+            .device(anchor.device_id.as_str())
             .build();
         let mut local = crate::state::LocalStateStore::with_path(
             directory.path().join("separate-batches.json"),
@@ -1672,7 +1823,6 @@ pub(super) mod tests {
             hints.push(&realm, &hint(row.clone(), number)).unwrap();
             drain_hints(
                 &client,
-                &client.http_client().unwrap(),
                 &realm,
                 &hints,
                 &projector,
@@ -1735,14 +1885,16 @@ pub(super) mod tests {
             serde_json::to_value(&snapshot).unwrap(),
             serde_json::json!({
                 "committed_events":rows,"readable_floor":{"oldest_position":0,
-                "floor_commit_id":rows[0].commit().commit_id,"floor_reason":"stream_start"},"truncated":false
+                "floor_commit_id":rows[0].commit().commit_id,"floor_reason_code":"stream_start"},"truncated":false
             }),
         ];
         bodies.push(serde_json::json!({"__signer_key":key}));
-        let (client, _, server) = http(bodies);
+        let anchor = crate::test_support::committed_event::endpoint_anchor();
+        let (client, _, server) = http_for_account(bodies, anchor.account.clone(), None);
         let directory = tempfile::tempdir().unwrap();
-        let account = crate::test_support::AccountFixture::new("did:web:alice.example")
-            .station("ak:did_core:web:station.example")
+        let account = crate::test_support::AccountFixture::new(anchor.resolution.did.as_str())
+            .station(anchor.account.station_id.as_str())
+            .device(anchor.device_id.as_str())
             .build();
         let mut local =
             crate::state::LocalStateStore::with_path(directory.path().join("concurrent-cut.json"));
@@ -1767,7 +1919,6 @@ pub(super) mod tests {
         let mut coverage = None;
         drain_hints(
             &client,
-            &client.http_client().unwrap(),
             &realm,
             &hints,
             &projector,
@@ -1812,7 +1963,6 @@ pub(super) mod tests {
             assert!(
                 drain_hints(
                     &client,
-                    &client.http_client().unwrap(),
                     &realm,
                     &hints,
                     &projector,
@@ -1834,6 +1984,31 @@ pub(super) mod tests {
                     .is_none()
             );
         }
+    }
+
+    #[test]
+    fn initial_boundary_is_bound_to_the_selected_stream() {
+        let snapshot = frozen(&[withheld(0, None)]);
+        let head = &snapshot.visible_stream_heads[0];
+        let realm = head.stream_ref.realm_id().unwrap();
+        let mut frame: HintFrame = serde_json::from_value(serde_json::json!({
+            "kind":"checkpoint", "cursor":"ak:cursor:resume", "stream_heads":[head]
+        }))
+        .unwrap();
+        let hints = boundary_hints(&frame, realm).unwrap();
+        assert_eq!(
+            hints
+                .positions
+                .get(&(head.stream_ref.clone(), head.stream_position)),
+            Some(&head.commit_id)
+        );
+        let other = arkret_sdk::RealmId::from_event_id(&arkret_sdk::EventId::from_digest(
+            arkret_sdk::DigestSuite::Sha256,
+            [17; 32],
+        ));
+        assert!(boundary_hints(&frame, &other).is_err());
+        frame.stream_heads = None;
+        assert!(boundary_hints(&frame, realm).is_err());
     }
 
     #[test]
@@ -2111,10 +2286,15 @@ pub(super) mod tests {
                     use arkret_models_identity::signer_key_operations::{
                         SignerKeyQueryResponseBody, SignerKeyResolution, SignerKeysQueryRequestBody,
                     };
-                    assert!(headers.starts_with("post /_arkret/self/signer-keys/query "));
+                    assert!(headers.starts_with("post /_arkret/self/signer-keys/resolve "));
                     let request: SignerKeysQueryRequestBody =
                         serde_json::from_slice(&bytes[end..end + len]).unwrap();
                     body = serde_json::to_value(SignerKeyQueryResponseBody {
+                        endpoint_auth_bundles: vec![
+                            crate::test_support::committed_event::endpoint_anchor()
+                                .endpoint_auth_bundle
+                                .clone(),
+                        ],
                         request_id: request.request_id,
                         stream_ref: request.stream_ref,
                         recipient_account_id: request.recipient_account_id,
@@ -2123,6 +2303,11 @@ pub(super) mod tests {
                             .queries
                             .into_iter()
                             .map(|selector| SignerKeyResolution::HistoricalResolved {
+                                endpoint_auth_bundle_id:
+                                    crate::test_support::committed_event::endpoint_anchor()
+                                        .endpoint_auth_bundle
+                                        .endpoint_auth_bundle_id
+                                        .clone(),
                                 selector,
                                 key: serde_json::from_value(key.clone()).unwrap(),
                                 accepted_at: crate::test_support::committed_event::fixture_time(1),
@@ -2131,7 +2316,21 @@ pub(super) mod tests {
                     })
                     .unwrap();
                 } else if body.get("visible_stream_heads").is_some() {
-                    assert!(headers.starts_with("get "));
+                    assert!(
+                        headers
+                            .starts_with("post /_arkret/self/realm-state-snapshots/head/resolve ")
+                    );
+                    let request: arkret_wire::SnapshotHeadRequestBody =
+                        serde_json::from_slice(&bytes[end..end + len]).unwrap();
+                    assert_eq!(request.include_authority_signatures, None);
+                    let stream = serde_json::to_value(request.stream_ref).unwrap();
+                    assert!(
+                        body["visible_stream_heads"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|head| head["stream_ref"] == stream)
+                    );
                 } else if index > 0 {
                     assert!(headers.starts_with("post /_arkret/self/streams/scan "));
                     let request: StreamScanRequestBody =
@@ -2287,20 +2486,10 @@ pub(super) mod tests {
         account: &arkret_sdk::AccountId,
         head: &arkret_sdk::StreamCommit,
     ) -> crate::state::LocalStateStore {
-        let fixture_account = crate::test_support::AccountFixture::new(&format!(
-            "did:web:{}",
-            account
-                .principal_id
-                .as_str()
-                .strip_prefix("ak:did_core:web:")
-                .unwrap()
-        ))
-        .station(account.station_id.as_str())
-        .build();
-        let accepted_state = local.load();
-        let accepted_history = accepted_state.verified_sidecar_history.clone();
-        local.switch_active_account(&fixture_account).unwrap();
-        local.save(accepted_state);
+        // This store was reopened under the original WebVH holder. Never
+        // reconstruct a different DID from the account's projected core ID.
+        assert_eq!(local.active_authority().as_ref(), Some(account));
+        let accepted_history = local.load().verified_sidecar_history;
         let expected = arkret_sdk::CommitStreamHead {
             stream_ref: head.stream_ref.clone(),
             commit_id: head.commit_id.clone(),
@@ -2437,7 +2626,7 @@ pub(super) mod tests {
                 serde_json::json!({"committed_events":[row],"readable_floor":null,"truncated":true}),
                 serde_json::json!({"committed_events":[next.clone()],"readable_floor":{
                     "oldest_position":3,"floor_commit_id":arkret_sdk::StreamCommitId::from_digest([43;32]),
-                    "floor_reason":"membership_join"},"truncated":false}),
+                    "floor_reason_code":"membership_join"},"truncated":false}),
             ],
             account,
             Some(head.clone()),
@@ -2522,7 +2711,7 @@ pub(super) mod tests {
                 serde_json::to_value(&snapshot).unwrap(),
                 serde_json::json!({"committed_events":[rows[rows.len()-2]],"readable_floor":null,"truncated":true}),
                 serde_json::json!({"committed_events":[rows.last().unwrap()],"readable_floor":{
-                "oldest_position":0,"floor_commit_id":rows[0].commit().commit_id,"floor_reason":"stream_start"},"truncated":false}),
+                "oldest_position":0,"floor_commit_id":rows[0].commit().commit_id,"floor_reason_code":"stream_start"},"truncated":false}),
             ],
             account.authority,
             Some(old.clone()),
@@ -2717,7 +2906,7 @@ pub(super) mod tests {
                 serde_json::json!({"committed_events":[row],"readable_floor":null,"truncated":true}),
                 serde_json::json!({"committed_events":[next.clone()],"readable_floor":{
                     "oldest_position":3,"floor_commit_id":arkret_sdk::StreamCommitId::from_digest([43;32]),
-                    "floor_reason":"membership_join"},"truncated":false}),
+                    "floor_reason_code":"membership_join"},"truncated":false}),
             ],
             account.authority,
             Some(head.clone()),
@@ -2905,7 +3094,7 @@ pub(super) mod tests {
             serde_json::to_value(&snapshot).unwrap(),
             serde_json::json!({"committed_events":[first.clone()],"readable_floor":{
                 "oldest_position":0,"floor_commit_id":first.commit().commit_id,
-                "floor_reason":"stream_start"},"truncated":false}),
+                "floor_reason_code":"stream_start"},"truncated":false}),
         ]);
         let bound = client
             .snapshot_head(&arkret_sdk::StreamRef::Realm {
@@ -2987,7 +3176,7 @@ pub(super) mod tests {
             serde_json::to_value(&snapshot).unwrap(),
             serde_json::json!({"committed_events": rows, "readable_floor": {
                 "oldest_position": 0, "floor_commit_id": rows[0].commit().commit_id,
-                "floor_reason": "stream_start"}, "truncated": false}),
+                "floor_reason_code": "stream_start"}, "truncated": false}),
         ];
         bodies.push(serde_json::json!({"__signer_key":key}));
         let (client, _, server) = http(bodies);
@@ -3127,7 +3316,7 @@ pub(super) mod tests {
                 serde_json::to_value(&snapshot).unwrap(),
                 serde_json::json!({"committed_events":rows,"readable_floor":{
                     "oldest_position":0,"floor_commit_id":first.commit().commit_id,
-                    "floor_reason":"stream_start"},"truncated":false}),
+                    "floor_reason_code":"stream_start"},"truncated":false}),
             ]);
             let bound = client
                 .snapshot_head(&arkret_sdk::StreamRef::Realm {
@@ -3556,7 +3745,7 @@ pub(super) mod tests {
             serde_json::to_value(&snapshot).unwrap(),
             serde_json::json!({"committed_events":rows,"readable_floor":{
                 "oldest_position":0,"floor_commit_id":first.commit().commit_id,
-                "floor_reason":"stream_start"},"truncated":false}),
+                "floor_reason_code":"stream_start"},"truncated":false}),
         ]);
         let bound = client
             .snapshot_head(&StreamRef::Realm {
@@ -3732,10 +3921,9 @@ pub(super) mod tests {
         private_cut.retention_and_history_floor.stream_floors[0].oldest_position = 3;
         seal_current_snapshot(&mut private_cut);
         own_station::validate_current_product(&snapshot, &realm).unwrap();
-        let account = crate::test_support::authority_at_station(
-            "did:web:alice.example",
-            "ak:did_core:web:station.example",
-        );
+        let account = crate::test_support::committed_event::endpoint_anchor()
+            .account
+            .clone();
         let realm_stream = first.stream_ref.clone();
         for preview in [true, false] {
             let private_window = RealmStreamWindow {
@@ -3778,7 +3966,7 @@ pub(super) mod tests {
                 }, "response":{
                     "committed_events":[],"readable_floor":{"oldest_position":3,
                         "floor_commit_id":arkret_sdk::StreamCommitId::from_digest([45;32]),
-                        "floor_reason":"membership_join"},"truncated":false,
+                        "floor_reason_code":"membership_join"},"truncated":false,
                 }}),
             ];
             bodies.insert(1,
@@ -3787,7 +3975,7 @@ pub(super) mod tests {
                         direction:arkret_sdk::StreamScanDirection::After(None), limit:rows.len() as u16,
                     }, "response":{"committed_events":rows, "readable_floor":{
                     "oldest_position":0,"floor_commit_id":first.commit_id,
-                    "floor_reason":"stream_start"},"truncated":false}}),
+                    "floor_reason_code":"stream_start"},"truncated":false}}),
                 );
             if preview {
                 bodies.truncate(2);
@@ -3852,13 +4040,13 @@ pub(super) mod tests {
                 serde_json::to_value(&snapshot).unwrap(),
                 serde_json::json!({"committed_events":prefix, "readable_floor":{
                 "oldest_position":0,"floor_commit_id":floor_commit_id,
-                "floor_reason":"stream_start"}, "truncated":true}),
+                "floor_reason_code":"stream_start"}, "truncated":true}),
                 serde_json::json!({"__scan_request": StreamScanRequestBody {
                     stream_ref:stream.clone(),
                     direction:arkret_sdk::StreamScanDirection::After(Some(after)), limit:1,
                 }, "response":{"committed_events":[{"commit":fork,"event_disclosure":{"status":"withheld"}}],
                     "readable_floor":{"oldest_position":0,"floor_commit_id":floor_commit_id,
-                    "floor_reason":"stream_start"}, "truncated":false}}),
+                    "floor_reason_code":"stream_start"}, "truncated":false}}),
             ],
             account,
             None,
@@ -3874,13 +4062,8 @@ pub(super) mod tests {
         local.save_sync_cursor("ak:cursor:unchanged-account");
         let store = Arc::new(Mutex::new(local));
         let projector = test_projector(store.clone(), snapshot.realm_id.as_ref().unwrap());
-        let raw = arkret_sdk::http_client::Client::builder("http://127.0.0.1:9/".parse().unwrap())
-            .allow_insecure_localhost()
-            .build()
-            .unwrap();
         let result = drain(
             &client,
-            &raw,
             snapshot.realm_id.as_ref().unwrap(),
             &stream,
             &projector,
@@ -3928,7 +4111,7 @@ pub(super) mod tests {
                 serde_json::to_value(&snapshot).unwrap(),
                 serde_json::json!({
                 "committed_events":[first,second],"readable_floor":{"oldest_position":0,
-                "floor_commit_id":first.commit().commit_id,"floor_reason":"stream_start"},"truncated":false}),
+                "floor_commit_id":first.commit().commit_id,"floor_reason_code":"stream_start"},"truncated":false}),
             ]);
             let bound = client
                 .snapshot_head(&StreamRef::Realm {

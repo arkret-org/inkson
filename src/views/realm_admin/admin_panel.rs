@@ -2264,7 +2264,7 @@ fn repair_view(scope: &Scope, state: &AdminPage) -> View {
                                             .flatten()
                                     })
                                     .unwrap_or_default();
-                                let payload = match build_verified_owner_transfer_payload(
+                                let (realm, payload) = match build_verified_owner_transfer_payload(
                                     &submit_realm,
                                     &root,
                                     &account.authority,
@@ -2292,7 +2292,7 @@ fn repair_view(scope: &Scope, state: &AdminPage) -> View {
                                         ctx.token.get_untracked(),
                                         |submitter| async move {
                                             crate::transport::realm_write::transfer_realm_owner(
-                                                &submitter, &actor, payload,
+                                                &submitter, &realm, &actor, payload,
                                             )
                                             .await
                                         },
@@ -2377,7 +2377,6 @@ fn repair_view(scope: &Scope, state: &AdminPage) -> View {
                                     return;
                                 };
                                 let payload = arkret_sdk::RealmAuthorityResetPayload {
-                                    realm_id,
                                     expected_state_digest: root.expected_state_digest,
                                 };
                                 let ctx = submit_ctx.clone();
@@ -2394,7 +2393,7 @@ fn repair_view(scope: &Scope, state: &AdminPage) -> View {
                                         ctx.token.get_untracked(),
                                         |submitter| async move {
                                             crate::transport::realm_write::reset_realm_authority(
-                                                &submitter, &actor, payload,
+                                                &submitter, &realm_id, &actor, payload,
                                             )
                                             .await
                                         },

@@ -4,15 +4,11 @@ use serde_json::json;
 use crate::mls_api_helpers;
 
 #[test]
-fn keypackage_upload_endpoint_signature_is_raw_signature_tuple() {
-    let signer = crate::event_signer::build_ed25519_signer_with_verification_method(
-        [43u8; 32],
-        "did:web:alice.example",
-        "did:web:alice.example#device",
-    );
+fn keypackage_upload_rejects_retired_batch_signature() {
     let timestamp = Utc.timestamp_opt(1_774_310_400, 0).single().unwrap();
     let principal_id = crate::mls_api_helpers::principal_core_id("did:web:alice.example").unwrap();
-    let unsigned = arkret_sdk::KeyPackagesUploadFields {
+    let request = arkret_models_crypto::KeyPackagesUploadRequestBody {
+        endpoint_auth_bundles: Vec::new(),
         actor_id: arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
             principal_id.clone(),
             arkret_sdk::DidCoreId::new("ak:did_core:web:station.example".to_owned()).unwrap(),
@@ -38,14 +34,13 @@ fn keypackage_upload_endpoint_signature_is_raw_signature_tuple() {
         strand_id: None,
         mls_group_id: None,
     };
-    let signature = mls_api_helpers::sign_keypackage_upload_batch_with_signer(&signer, &unsigned)
-        .expect("KeyPackage upload signature builds");
-
-    assert_eq!(signature.signature_algorithm.as_deref(), Some("Ed25519"));
-    assert_eq!(signature.kid.as_str(), "did:web:alice.example#device");
-    let signature = signature.signature.as_str();
-    assert_eq!(signature.len(), 86);
-    assert!(!signature.contains('='));
+    let mut body = serde_json::to_value(request).unwrap();
+    assert!(body.get("endpoint_signature").is_none());
+    body["endpoint_signature"] =
+        json!({"verification_method":"did:web:alice.example#device","signature":"AA"});
+    assert!(
+        serde_json::from_value::<arkret_models_crypto::KeyPackagesUploadRequestBody>(body).is_err()
+    );
 }
 
 #[test]
@@ -372,12 +367,12 @@ fn ordinary_claim_signs_and_carries_the_complete_private_authority() {
         assert_eq!(on_wire.unsigned_request(), request.unsigned_request());
         assert_eq!(request.leaf_allocation, model.leaf_allocation);
         assert_eq!(
-            request.unsigned_request().leaf_allocation_digest,
-            model.leaf_allocation_digest
+            request.unsigned_request().leaf_allocation,
+            model.leaf_allocation
         );
         assert_eq!(
-            request.unsigned_request().join_admission_receipt_digest,
-            model.join_admission_receipt_digest
+            request.unsigned_request().mls_join_admission_receipt,
+            model.mls_join_admission_receipt
         );
         let bytes = arkret_sdk::keypackage_claim_authorization_signing_bytes(
             &request.unsigned_request(),

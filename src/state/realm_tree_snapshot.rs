@@ -3,6 +3,7 @@ use super::*;
 impl LocalStateStore {
     /// Non-secret trust metadata for the exact active account. Never clone
     /// unrelated replay history to validate one IdentityLink's domain.
+    #[cfg(test)]
     pub(crate) fn server_trust_domain(&self) -> Option<String> {
         self.with_unoverlaid_account_fields(|state| state.server_trust_domain.clone())
     }

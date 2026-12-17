@@ -9,6 +9,17 @@
 use super::*;
 use crate::runtime_helpers::boxed_future;
 
+/// Local projection only. The private introduction and route never enter it.
+#[derive(serde::Serialize)]
+struct PendingInviteReceipt<'a> {
+    kind: arkret_sdk::EventKind,
+    invite_id: arkret_sdk::InviteId,
+    invitee_account_id: &'a arkret_sdk::AccountId,
+    invitee_label: &'a str,
+    state: &'static str,
+    event_id: &'a arkret_sdk::EventId,
+}
+
 fn invite_delivery_summary(outcome: &arkret_sdk::InviteDeliveryResponseBody) -> &'static str {
     use arkret_sdk::{DisclosedInviteDeliveryOutcome, InviteDeliveryOutcomeStatus};
     if outcome.status == InviteDeliveryOutcomeStatus::Deferred {
@@ -949,60 +960,33 @@ impl RealmMembersController {
                 return;
             }
         };
-        // The Invite is named by its own create Event, so its id arrives with
-        // the receipt.
         let op_id = submit_event.local_operation_id().to_string();
         self.status_msg.revise(|value| {
             *value = format!("submitting invite for {invitee_label}");
         });
-        let submitted = match api.event_submitter() {
-            Ok(es) => es.submit_sdk_event(&submit_event).await,
-            Err(err) => Err(err),
-        };
-        match submitted {
-            Ok(submitted) => {
-                let delivery = match api
-                    .dispatch_accepted_invite(&submitted.event_id, &invitee)
-                    .await
-                {
-                    Ok(outcome) => outcome,
-                    Err(error) => {
-                        self.status_msg.revise(|value| {
-                            *value = format!(
-                                "invite fact accepted but private delivery failed: {error}"
-                            );
-                        });
-                        return;
-                    }
-                };
+        match api.dispatch_new_invite(&submit_event, &invitee).await {
+            Ok((event_id, delivery)) => {
                 self.frontier_state.revise(|value| {
-                    *value = submitted.event_id.clone();
+                    *value = event_id.to_string();
                 });
-                // The Invite is `retype(create.event_id)`, so its id is read
-                // from the accepted receipt.
-                let invite_id = match arkret_sdk::EventId::new(submitted.event_id.clone()) {
-                    Ok(event_id) => arkret_sdk::InviteId::from_event_id(&event_id).to_string(),
+                let receipt = PendingInviteReceipt {
+                    kind: arkret_sdk::EventKind::InviteCreate,
+                    invite_id: arkret_sdk::InviteId::from_event_id(&event_id),
+                    invitee_account_id: invitee.account_id(),
+                    invitee_label: &invitee_label,
+                    state: "pending",
+                    event_id: &event_id,
+                };
+                let invite_id = receipt.invite_id.to_string();
+                let record = match serde_json::to_value(&receipt) {
+                    Ok(value) => value,
                     Err(error) => {
-                        self.status_msg.revise(|value| {
-                            *value =
-                                format!("invite accepted but its Event id is invalid: {error}");
-                        });
+                        self.status_msg.revise(|value|*value=format!("invite accepted but its local receipt could not be recorded: {error}"));
                         return;
                     }
                 };
                 self.state_store.write(|store| {
-                    store.append_raw_operation(
-                        op_id.clone(),
-                        Some(realm_id),
-                        json!({
-                            "kind": event_kind_str::INVITE_CREATE,
-                            "invite_id": invite_id.clone(),
-                            "invitee_account_id": invitee.account_id().clone(),
-                            "invitee_label": invitee_label.clone(),
-                            "state": "pending",
-                            "event_id": submitted.event_id,
-                        }),
-                    )
+                    store.append_raw_operation(op_id.clone(), Some(realm_id), record)
                 });
                 let mut next_members = self.members.get();
                 upsert_pending_invite_profile(

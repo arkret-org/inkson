@@ -56,8 +56,17 @@ pub(super) fn requested_scope_matches_content_preset(
         return true;
     }
     scope.constraints.iter().any(|constraint| {
-        constraint.controller_approval_required == Some(true)
-            || constraint.approval_required == Some(true)
+        constraint.constraint_kind == arkret_sdk::GrantConstraintKind::ClaimBased
+            && constraint.constraint_subkind == Some(arkret_sdk::GrantConstraintSubkind::Approval)
+            && constraint.effect == arkret_sdk::GrantConstraintEffect::RequireReview
+            && constraint.approval_required == Some(true)
+            && !constraint.approval_principal_ids.is_empty()
+            && constraint.approval_relation == Some(arkret_sdk::GrantApprovalRelation::Controller)
+            && (constraint.applies_to_actions.is_empty()
+                || constraint
+                    .applies_to_actions
+                    .iter()
+                    .any(|action| action == arkret_sdk::CapabilityActionId::MESSAGE_CREATE))
     })
 }
 
@@ -235,7 +244,6 @@ pub(super) fn agent_empty_state(
 pub(super) struct AgentAdminView {
     pub(super) selected_grants: Vec<serde_json::Value>,
     pub(super) selected_title: String,
-    pub(super) selected_slug: String,
     /// The controller lifecycle intent (key-management.md §3.6.1). Pause,
     /// resume and the list filter key off this axis.
     pub(super) selected_status: String,
@@ -267,10 +275,6 @@ pub(super) fn build_agent_admin_view(
         .as_ref()
         .map(agent_slug_label)
         .unwrap_or_else(|| "No agent selected".to_owned());
-    let selected_slug = selected_agent
-        .as_ref()
-        .map(|agent| agent.agent.slug.clone())
-        .unwrap_or_default();
     let selected_status = selected_agent
         .as_ref()
         .map(|agent| agent_lifecycle_wire(agent.agent.lifecycle).to_owned())
@@ -325,7 +329,6 @@ pub(super) fn build_agent_admin_view(
             .map(|agent| agent.grants.clone())
             .unwrap_or_default(),
         selected_title,
-        selected_slug,
         selected_status,
         selected_runtime_state,
         selected_key_state_owned: selected_key_state.cloned(),

@@ -27,7 +27,7 @@
 //! ## Endpoints
 //!
 //! - `GET /_arkret/self/account/viewer` — implemented (coland)
-//! - `POST /_arkret/gate/account/device-pair` — spec-level device pairing.
+//! - `POST /_arkret/gate/account/device-pairings/approve` — spec-level device pairing.
 
 use std::rc::Rc;
 
@@ -45,10 +45,77 @@ use crate::views::helpers::short_protocol_id;
 #[derive(Clone, Debug, PartialEq)]
 struct DeviceRow {
     device_id: String,
+    reconfirmation_ref: Option<arkret_sdk::EventId>,
     display_name: String,
     verification_state: String,
     verification_source: Option<String>,
     authorized_at: String,
+}
+
+/// Use the verified path rather than the device list to show signing rights.
+fn signing_status(account: &arkret_sdk::AccountId, device: &str) -> String {
+    let lookup = || -> Option<String> {
+        let device = arkret_sdk::DeviceId::new(device).ok()?;
+        let auth = crate::identity::device_directory::cached_device_authorize_event_id(
+            &account.to_string(),
+            device.as_str(),
+        )?;
+        let store = crate::secure_key_store::default_secure_key_store("inkson");
+        let entry = garth::endpoint_auth::retained_directory_device(
+            store.as_ref(),
+            account,
+            &device,
+            &auth,
+            chrono::Utc::now(),
+        )
+        .ok()?;
+        let generation = &entry.bundle.generation_entries.last()?.certificate;
+        let policy = entry
+            .bundle
+            .generation_entries
+            .last()?
+            .policy_updates
+            .last()
+            .map_or(&generation.initial_recovery_policy, |row| &row.policy);
+        let custody = match policy.custody_mode {
+            arkret_wire::EndpointCustodyMode::SelfCustodial => tr("settings.devices.custody_self"),
+            arkret_wire::EndpointCustodyMode::EnterpriseCustodial => {
+                tr("settings.devices.custody_enterprise")
+            }
+        };
+        let mut lines = vec![tr_args(
+            "settings.devices.generation",
+            &[
+                ("number", generation.device_generation.to_string()),
+                ("custody", custody),
+            ],
+        )];
+        match entry.bundle.capability_certificates.last() {
+            None => lines.push(tr("settings.devices.anchor")),
+            Some(leaf) => {
+                lines.push(tr_args(
+                    "settings.devices.certificate",
+                    &[
+                        ("issuer", short_protocol_id(leaf.issuer_device_id.as_str())),
+                        (
+                            "expiry",
+                            leaf.expires_at.format("%Y-%m-%d %H:%M UTC").to_string(),
+                        ),
+                    ],
+                ));
+                if leaf.expires_at <= chrono::Utc::now() + chrono::Duration::days(7) {
+                    lines.push(tr("settings.devices.renew_soon"));
+                }
+            }
+        }
+        lines.push(tr(if entry.bundle.capability_certificates.len() < 2 {
+            "settings.devices.can_approve"
+        } else {
+            "settings.devices.cannot_approve"
+        }));
+        Some(lines.join(" "))
+    };
+    lookup().unwrap_or_else(|| tr("settings.devices.authority_missing"))
 }
 
 fn parse_devices(value: &Value) -> Vec<DeviceRow> {
@@ -79,8 +146,19 @@ fn parse_devices(value: &Value) -> Vec<DeviceRow> {
                         .and_then(Value::as_str)
                         .unwrap_or("")
                         .to_owned();
+                    let reconfirmation_ref = if item.get("status").and_then(Value::as_str)
+                        == Some("generation_fenced")
+                        && verification_state == "stale"
+                    {
+                        item.get("authorized_event_id")
+                            .and_then(Value::as_str)
+                            .and_then(|value| value.parse().ok())
+                    } else {
+                        None
+                    };
                     Some(DeviceRow {
                         device_id,
+                        reconfirmation_ref,
                         display_name,
                         verification_state,
                         verification_source,
@@ -143,7 +221,11 @@ impl PairingApprovalReview {
                 .as_ref()
                 .map(|name| name.as_str().to_owned())
                 .unwrap_or_else(|| unknown.clone()),
-            device_id: bootstrap.new_device_public_key.kid.as_str().to_owned(),
+            device_id: bootstrap
+                .new_device_public_key
+                .device_id
+                .as_str()
+                .to_owned(),
             key_fingerprint: device_key_fingerprint(&bootstrap.new_device_public_key),
             platform: bootstrap
                 .device_metadata
@@ -338,6 +420,26 @@ impl DevicePage {
                                     }
                             let request_payload =
                                 crate::identity::device_pairing::ResolvedPairingApproval {
+                                    proposal:
+                                        match crate::identity::endpoint_issuance::device_subject(
+                                            &claimed.target_proof,
+                                        )
+                                        .and_then(
+                                            |subject| {
+                                                crate::identity::endpoint_issuance::propose(
+                                                    &claimed.target_proof.account_id,
+                                                    subject,
+                                                )
+                                            },
+                                        ) {
+                                            Ok(proposal) => proposal,
+                                            Err(error) => {
+                                                accept_resolved.revise(String::clear);
+                                                accept_status.revise(|v| *v = error.to_string());
+                                                accept_action_busy.revise(|v| *v = false);
+                                                return;
+                                            }
+                                        },
                                     bootstrap: claimed.bootstrap,
                                     target_proof: claimed.target_proof,
                                 };
@@ -467,6 +569,26 @@ impl DevicePage {
                                     }
                             let request_payload =
                                 crate::identity::device_pairing::ResolvedPairingApproval {
+                                    proposal:
+                                        match crate::identity::endpoint_issuance::device_subject(
+                                            &target_proof,
+                                        )
+                                        .and_then(
+                                            |subject| {
+                                                crate::identity::endpoint_issuance::propose(
+                                                    &target_proof.account_id,
+                                                    subject,
+                                                )
+                                            },
+                                        ) {
+                                            Ok(proposal) => proposal,
+                                            Err(error) => {
+                                                accept_resolved.revise(String::clear);
+                                                accept_status.revise(|v| *v = error.to_string());
+                                                accept_action_busy.revise(|v| *v = false);
+                                                return;
+                                            }
+                                        },
                                     bootstrap,
                                     target_proof,
                                 };
@@ -603,6 +725,45 @@ impl DevicePage {
         });
         accept_status.revise(|value| {
             *value = tr("settings.devices.accept_rejected");
+        });
+    }
+
+    fn reconfirm(&self, target: String, original: arkret_sdk::EventId) {
+        let Some(scope) = self.owner.upgrade() else {
+            return;
+        };
+        let Some(account) = self.context.active_account.get() else {
+            return;
+        };
+        let base = self.context.base_url.get();
+        let token = self.context.token.get();
+        let status = self.revoke_status;
+        status.revise(|v| {
+            *v = tr_args(
+                "settings.devices.reconfirm_wait",
+                &[("device", target.clone())],
+            )
+        });
+        super::widgets::spawn(&scope, async move {
+            let outcome = with_authed_api(&base, token, move |api| async move {
+                crate::identity::endpoint_issuance::reconfirm_device(
+                    &api,
+                    &account.authority,
+                    &arkret_sdk::DeviceId::new(target)?,
+                    &original,
+                )
+                .await
+            })
+            .await;
+            status.revise(|v| {
+                *v = match outcome {
+                    Ok(()) => tr("settings.devices.reconfirm_success"),
+                    Err(e) => tr_args(
+                        "settings.devices.reconfirm_failed",
+                        &[("error", e.display())],
+                    ),
+                }
+            });
         });
     }
 
@@ -776,6 +937,9 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, pair_mode: bool) -
             let current = row.device_id == device_id.get();
             let target = row.device_id.clone();
             let revoke = list_state.revoke_target;
+            let renew = list_state.clone();
+            let renew_id = target.clone();
+            let original = row.reconfirmation_ref.clone();
             let has_name = !row.display_name.is_empty();
             let name = if has_name {
                 row.display_name.clone()
@@ -841,6 +1005,17 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, pair_mode: bool) -
                 ),
                 paragraph(badge, format!("{glyph} {}", context.tr(key))),
             ];
+            if current && let Some(active) = context.active_account.get() {
+                verification.push(paragraph(
+                    "muted device-signing-status",
+                    signing_status(&active.authority, &row.device_id),
+                ));
+            } else if original.is_some() {
+                verification.push(paragraph(
+                    "muted device-reconfirmation-pending",
+                    tr("settings.devices.fenced"),
+                ));
+            }
             if let Some(source) =
                 device_verification_source_label(row.verification_source.as_deref())
             {
@@ -883,6 +1058,19 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, pair_mode: bool) -
                             paragraph(
                                 "device-list-cell-label",
                                 context.translated(scope, "settings.devices.column_actions"),
+                            ),
+                            action(
+                                scope,
+                                context.clone(),
+                                "device-reconfirm-button",
+                                "settings.devices.reconfirm",
+                                "secondary",
+                                !current && original.is_some(),
+                                move || {
+                                    if let Some(original) = original.clone() {
+                                        renew.reconfirm(renew_id.clone(), original)
+                                    }
+                                },
                             ),
                             action(
                                 scope,
@@ -1023,6 +1211,13 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, pair_mode: bool) -
                     context.translated(scope, "device_pair.compare_code"),
                 ),
                 heading(2, "device-pair-approval-code mono", review.pairing_code),
+                paragraph(
+                    "muted",
+                    format!(
+                        "Issuing device {}. This permission expires {}. Keep both devices online while the new device signs the request.",
+                        payload.proposal.issuer_device_id, payload.proposal.expires_at
+                    ),
+                ),
             ],
         )
     });
@@ -1267,6 +1462,10 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, pair_mode: bool) -
                                     ],
                                 ),
                                 list,
+                                paragraph(
+                                    "muted device-authority-warning",
+                                    context.translated(scope, "settings.devices.authority_warning"),
+                                ),
                                 status(state.revoke_status),
                                 modal,
                             ],
@@ -1364,6 +1563,7 @@ fn device_verification_source_label(source: Option<&str>) -> Option<String> {
         "genesis" => Some(tr("settings.devices.source_genesis")),
         "pairing_code" => Some(tr("settings.devices.source_pairing_code")),
         "recovery" => Some(tr("settings.devices.source_recovery")),
+        "reconfirmation" => Some(tr("settings.devices.source_reconfirmation")),
         _ => None,
     }
 }
@@ -1384,9 +1584,9 @@ mod tests {
             "device_public_key_did": "did:key:z6MkogKw38hXxUkpMWitoBubBGHZzeGrQJ4oHF36iegUbmpA",
             "hpke_key": "z6LSriWhVBzW9Vz2PvqbieSz7Aa2hPLzTKJuDwXTMKFeomeW",
             "algorithms": ["HPKE-X25519-HKDF-SHA256-CHACHA20POLY1305", "ak.mls.ciphersuite.v1"],
-            "device_key_algorithm": "Ed25519",
-            "authorization_binding_kind": "accepted_device",
-            "pairing_challenge_transcript_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "client_nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+            "gate_audience_uri": "https://account.example",
+            "issued_at": "2026-10-14T08:00:00.000Z",
             "device_signature": "Y2hhbGxlbmdlLXNpZ25hdHVyZQ"
         }))
         .unwrap()
@@ -1427,6 +1627,31 @@ mod tests {
     }
 
     #[test]
+    fn only_fenced_previous_authorizations_offer_reconfirmation() {
+        let mut source = json!({"device_id":"device-1","verification_state":"stale","status":"generation_fenced","authorized_event_id":"ak:event:AfAnsJqSlM9bHVI7P1QBMOEW3p5P1PNQu7BBMpiSnD_e"});
+        assert!(
+            parse_devices(&json!({"devices":[source]}))[0]
+                .reconfirmation_ref
+                .is_some()
+        );
+        for status in ["active", "revoked", "revocation_pending", "expired"] {
+            source["status"] = json!(status);
+            assert!(
+                parse_devices(&json!({"devices":[source]}))[0]
+                    .reconfirmation_ref
+                    .is_none()
+            );
+        }
+        source["status"] = json!("generation_fenced");
+        source["authorized_event_id"] = json!(null);
+        assert!(
+            parse_devices(&json!({"devices":[source]}))[0]
+                .reconfirmation_ref
+                .is_none()
+        );
+    }
+
+    #[test]
     fn verification_source_labels_are_closed_and_do_not_invent_provenance() {
         assert_eq!(
             device_verification_source_label(Some("genesis")),
@@ -1439,6 +1664,10 @@ mod tests {
         assert_eq!(
             device_verification_source_label(Some("recovery")),
             Some(tr("settings.devices.source_recovery"))
+        );
+        assert_eq!(
+            device_verification_source_label(Some("reconfirmation")),
+            Some(tr("settings.devices.source_reconfirmation"))
         );
         assert_eq!(device_verification_source_label(Some("session")), None);
         assert_eq!(device_verification_source_label(None), None);
@@ -1474,7 +1703,7 @@ mod tests {
             arkret_sdk::canonical::canonical_json_bytes(&attestation).unwrap(),
         );
         let link = format!(
-            "https://host.example/_arkret/open/device-pairing/resolve#token=abc123&proof={proof}"
+            "https://host.example/_arkret/open/device-pairings/resolve#token=abc123&proof={proof}"
         );
         assert_eq!(
             extract_device_pairing_token(&link),

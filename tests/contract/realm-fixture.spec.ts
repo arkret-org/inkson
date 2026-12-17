@@ -49,8 +49,8 @@ test("Plaintext-visible service bootstrap retains the signed declaration and exa
     const creatorJoin = fixture.committed_events.findIndex(({ event }) => event.kind === "ak.member.state");
     expect(index).toBeLessThan(creatorJoin);
     expect(full.event.payload).toEqual(payload);
-    expect(full.commit.event_ref).toBe(full.event.event_id);
-    expect(full.commit.previous_commit_ref).toBe(fixture.committed_events[index - 1].commit.commit_id);
+    expect(full.commit.event_id).toBe(full.event.event_id);
+    expect(full.commit.previous_commit_id).toBe(fixture.committed_events[index - 1].commit.commit_id);
     expect(full.event.producer_proof.jws).toMatch(/^[^.]+\.\.[^.]+$/);
     const row = fixture.snapshot.current_state_entries.find((row: any) => row.selector.kind === "realm_plaintext_visible_services");
     expect(row).toEqual({
@@ -131,13 +131,12 @@ function signerRequest(fixture: Fixture) {
   return {
     request_id: "ak:request:01904100-0000-7000-8000-000000000001",
     stream_ref: full.commit.stream_ref,
-    recipient_account_id: fixture.identity.account_id,
     queries: [{
       verification_mode: "historical_event", sender_kind: "account_device",
       actor: fact.actor, device_id: fact.device_id, verification_method: fact.verification_method,
       committed_event_ref: {
         event_id: full.event.event_id, commit_id: full.commit.commit_id,
-        stream_ref: full.commit.stream_ref, stream_position: full.commit.stream_position,
+        stream_position: full.commit.stream_position,
       },
     }],
   };
@@ -152,7 +151,7 @@ test("Native Realm fixture verifies WebVH inception and scans original committed
   expect(outcome.truncated).toBe(false);
   expect(outcome.readable_floor).toMatchObject({
     oldest_position: 0, floor_commit_id: fixture.committed_events[0].commit.commit_id,
-    floor_reason: "stream_start",
+    floor_reason_code: "stream_start",
   });
   const last = fixture.committed_events.at(-1)!;
   expect(fixture.snapshot.visible_stream_heads).toEqual([{
@@ -177,7 +176,7 @@ test("Encrypted native Realm has authenticated public MLS material and exact Gen
     expect(bytes.length).toBeGreaterThan(0);
     expect(reference).toBe(`ak:blob:sha256:${createHash("sha256").update(bytes).digest("hex")}`);
   }
-  expect(payload.creator_leaf_authority.authorization_event_ref).toBe(fixture.source_authorization.event.event_id);
+  expect(payload.creator_leaf_authority.authorization_event_id).toBe(fixture.source_authorization.event.event_id);
   expect(payload.creator_leaf_authority.endpoint).toEqual({
     kind: "device", device_id: fixture.source_authorization.event.payload.device_id,
   });
@@ -188,7 +187,7 @@ test("Encrypted native Realm has authenticated public MLS material and exact Gen
   expect(rows[0].source_stream_ref).toEqual(full.commit.stream_ref);
   expect(rows[0].revision).toEqual({ commit_id: full.commit.commit_id, stream_position: full.commit.stream_position });
   expect(rows[0].value).toMatchObject({
-    genesis_event_ref: full.event.event_id, current_mls_commit_event_ref: full.event.event_id,
+    genesis_event_id: full.event.event_id, current_mls_commit_event_id: full.event.event_id,
     epoch: "0", public_tree_ref: payload.ratchet_tree_ref,
   });
   expect(scan(fixture).committed_events).toEqual(fixture.committed_events);
@@ -210,7 +209,7 @@ test("Encrypted native Realm rejects altered public MLS bytes and Genesis author
       changed.public_blobs![reference] = bytes.toString("base64url");
     }
     if (mutation === "missing tree") delete changed.public_blobs![payload.ratchet_tree_ref];
-    if (mutation === "creator authorization") payload.creator_leaf_authority.authorization_event_ref = fixture.committed_events[0].event.event_id;
+    if (mutation === "creator authorization") payload.creator_leaf_authority.authorization_event_id = fixture.committed_events[0].event.event_id;
     if (mutation === "creator device") payload.creator_leaf_authority.endpoint.device_id = "ak:device:01964137-0000-7000-8000-0000000000a2";
     if (mutation === "creator leaf") payload.creator_leaf_authority.leaf_signature_key_base64url = "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI";
     const current = changed.snapshot.current_state_entries.find((row: any) => row.selector.kind === "mls_group");
@@ -226,27 +225,51 @@ test("Managed Agent native fixture retains its real source chain and full Accoun
   const fixture = build();
   expect(verify(fixture)).toEqual({ verified: true });
   const agent = fixture.managed_agent;
-  expect(agent.did).toMatch(/^did:webvh:/);
+  expect(agent.did).toMatch(/^did:key:/);
+  expect(agent.genesis.event.payload.birth_anchor_assertion.signature_algorithm).toBe("Ed25519");
+  const birthDigest = agent.genesis.event.payload.birth_anchor_assertion.requested_scope_digest;
+  expect(birthDigest).toMatch(/^sha256:[0-9a-f]{64}$/);
+  expect(birthDigest).toBe(agent.provision.event.payload.requested_scope_digest);
+  const provision = {
+    agent_id: agent.account_id.principal_id, did: agent.did,
+    principal_control_realm_id: agent.principal_control_realm_id,
+    slug: agent.provision.event.payload.agent_slug, requested_scope: agent.requested_scope,
+    provision_event: { event: agent.provision.event }, genesis_event: { event: agent.genesis.event },
+  };
+  expect(inksonWire("mock-agent-provision-verify", provision)).toEqual({controller_account_id: fixture.identity.account_id});
+  for (const value of [undefined, "sha256:" + "0".repeat(64)]) {
+    const changed = structuredClone(provision);
+    const assertion = changed.genesis_event.event.payload.birth_anchor_assertion;
+    if (value === undefined) delete assertion.requested_scope_digest;
+    else assertion.requested_scope_digest = value;
+    expect(() => inksonWire("mock-agent-provision-verify", changed)).toThrow();
+  }
+  for (const invalid of [
+    { ...provision, phase: "prepare" },
+    { ...provision, genesis_event: provision.provision_event },
+    { ...provision, provision_event: provision.genesis_event },
+    { ...provision, requested_scope: { ...provision.requested_scope, actions: [] } },
+  ]) expect(() => inksonWire("mock-agent-provision-verify", invalid)).toThrow();
   expect(agent.account_id.station_id).toBe(fixture.identity.account_id.station_id);
   expect(agent.account_id.principal_id).not.toBe(fixture.identity.account_id.principal_id);
   // Root RealmCreate omits realm_id on the wire to avoid a content-ID cycle.
   expect(agent.genesis.commit.stream_ref.realm_id).toBe(agent.principal_control_realm_id);
   expect(agent.genesis.event.event_id.replace(/^ak:event:/, "ak:realm:")).toBe(agent.principal_control_realm_id);
-  expect(agent.genesis.commit.event_ref).toBe(agent.genesis.event.event_id);
+  expect(agent.genesis.commit.event_id).toBe(agent.genesis.event.event_id);
   expect(agent.runtime_authorization.event.scope_ref.realm_id).toBe(agent.principal_control_realm_id);
-  expect(agent.runtime_authorization.commit.previous_commit_ref).toBe(agent.genesis.commit.commit_id);
+  expect(agent.runtime_authorization.commit.previous_commit_id).toBe(agent.genesis.commit.commit_id);
   const actor = { kind: "account", account_id: agent.account_id };
   expect(agent.runtime_authorization.event.actor_id).toEqual(actor);
   expect(agent.runtime_authorization.event.executed_by).toEqual({ kind: "account", account_id: fixture.identity.account_id });
   expect(agent.runtime_authorization.event.authorization_ref).toBe(agent.genesis.event.event_id);
   const joined = fixture.committed_events.find(full => full.event.kind === "ak.member.state"
-    && full.event.payload.member_id?.account_id?.principal_id === agent.account_id.principal_id)!;
+    && full.event.payload.member_actor_id?.account_id?.principal_id === agent.account_id.principal_id)!;
   expect(joined).toBeDefined();
-  expect(joined.event.payload.member_id).toEqual(actor);
+  expect(joined.event.payload.member_actor_id).toEqual(actor);
   expect(joined.event.payload.agent_controller_binding.controller_account_id).toEqual(fixture.identity.account_id);
   const controllerJoin = fixture.committed_events.find(full => full.event.event_id ===
-    joined.event.payload.agent_controller_binding.controller_membership_generation_ref)!;
-  expect(controllerJoin.event.payload.member_id).toEqual({ kind: "account", account_id: fixture.identity.account_id });
+    joined.event.payload.agent_controller_binding.controller_membership_generation_event_id)!;
+  expect(controllerJoin.event.payload.member_actor_id).toEqual({ kind: "account", account_id: fixture.identity.account_id });
   const current = fixture.snapshot.current_state_entries.find((row: any) => row.selector.kind === "member_state"
     && row.selector.actor_id?.account_id?.principal_id === agent.account_id.principal_id);
   expect(current).toBeDefined();
@@ -259,14 +282,14 @@ test("Managed Agent native fixture retains its real source chain and full Accoun
 
 test("Managed Agent native verification rejects altered delegation, possession and member source evidence", () => {
   const fixture = build();
-  for (const mutation of ["inception bytes", "binding bytes", "delegation", "possession signature", "source commit", "runtime commit", "member Account", "member source", "controller generation"] as const) {
+  for (const mutation of ["resolution", "birth signature", "delegation", "possession signature", "source commit", "runtime commit", "member Account", "member source", "controller generation"] as const) {
     const changed = structuredClone(fixture);
     const agent = changed.managed_agent;
-    if (mutation === "inception bytes") agent.inception_log_entry.versionId = "1-forged";
-    if (mutation === "binding bytes") agent.binding_log_entry.versionId = "2-forged";
+    if (mutation === "resolution") agent.genesis.event.payload.object.initial_resolution.version_id = "forged";
+    if (mutation === "birth signature") agent.genesis.event.payload.birth_anchor_assertion.signature = changedSignature(agent.genesis.event.payload.birth_anchor_assertion.signature);
     if (mutation === "delegation") agent.runtime_authorization.event.authorization_ref = `${agent.did}#other-controller`;
     if (mutation === "possession signature") agent.runtime_proof.signature = changedSignature(agent.runtime_proof.signature);
-    if (mutation === "source commit") agent.provision.commit.event_ref = fixture.committed_events[0].event.event_id;
+    if (mutation === "source commit") agent.provision.commit.event_id = fixture.committed_events[0].event.event_id;
     if (mutation === "runtime commit") agent.runtime_authorization.commit.signature.signature = changedSignature(agent.runtime_authorization.commit.signature.signature);
     const current = changed.snapshot.current_state_entries.find((row: any) => row.selector.kind === "member_state"
       && row.selector.actor_id?.account_id?.principal_id === agent.account_id.principal_id);
@@ -274,8 +297,8 @@ test("Managed Agent native verification rejects altered delegation, possession a
     if (mutation === "member source") current.revision = structuredClone(fixture.snapshot.current_state_entries[0].revision);
     if (mutation === "controller generation") {
       const joined = changed.committed_events.find(full => full.event.kind === "ak.member.state"
-        && full.event.payload.member_id?.account_id?.principal_id === agent.account_id.principal_id)!;
-      joined.event.payload.agent_controller_binding.controller_membership_generation_ref = fixture.committed_events[0].event.event_id;
+        && full.event.payload.member_actor_id?.account_id?.principal_id === agent.account_id.principal_id)!;
+      joined.event.payload.agent_controller_binding.controller_membership_generation_event_id = fixture.committed_events[0].event.event_id;
     }
     expect(() => verify(changed), mutation).toThrow();
   }
@@ -288,15 +311,23 @@ test("Historical signer query resolves only the exact accepted Event and Commit"
   const outcome = inksonWire<Record<string, any>>("mock-realm-signer-keys", { fixture, request });
   expect(outcome).toMatchObject({
     request_id: request.request_id, stream_ref: request.stream_ref,
-    recipient_account_id: request.recipient_account_id,
-    resolutions: [{ status: "resolved", selector: request.queries[0],
+    endpoint_auth_bundles: [fixture.identity.endpoint_auth_bundle],
+    resolutions: [{ status: "resolved", principal_kind: "account",
+      endpoint_auth_bundle_id: fixture.identity.endpoint_auth_bundle.endpoint_auth_bundle_id,
       key: fixture.signer_facts[1].key, accepted_at: fixture.signer_facts[1].accepted_at }],
   });
+  expect(outcome).not.toHaveProperty("recipient_account_id");
+  expect(outcome.resolutions[0]).not.toHaveProperty("selector");
+  const cached = inksonWire<Record<string, any>>("mock-realm-signer-keys", {
+    fixture, request: { ...request, known_endpoint_bundle_ids: [fixture.identity.endpoint_auth_bundle.endpoint_auth_bundle_id] },
+  });
+  expect(cached.resolutions).toEqual(outcome.resolutions);
+  expect(cached).not.toHaveProperty("endpoint_auth_bundles");
   const changed = structuredClone(request);
   changed.queries[0].committed_event_ref.commit_id = fixture.committed_events[0].commit.commit_id;
   expect(inksonWire<Record<string, any>>("mock-realm-signer-keys", {
     fixture, request: changed,
-  }).resolutions).toEqual([{ status: "unavailable", selector: changed.queries[0] }]);
+  }).resolutions).toEqual([{ status: "unavailable" }]);
 });
 
 test("Native read entry rejects changed signatures, source authorization and historical key facts", () => {
@@ -311,7 +342,7 @@ test("Native read entry rejects changed signatures, source authorization and his
       parts[2] = changedSignature(parts[2]);
       proof.jws = parts.join(".");
     }
-    if (mutation === "source authorization") changed.source_authorization.commit.event_ref = fixture.committed_events[0].event.event_id;
+    if (mutation === "source authorization") changed.source_authorization.commit.event_id = fixture.committed_events[0].event.event_id;
     if (mutation === "historical key") changed.signer_facts[1].key.public_key_base64url = "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI";
     if (mutation === "inception") changed.identity.inception_log_entry.versionId = "1-forged";
     expect(() => scan(changed), mutation).toThrow();
@@ -326,7 +357,7 @@ test("Native fixture rejects forged producer Events, current rows and stream con
     if (mutation === "original Event") changed.committed_events[1].event.created_at = "2026-09-19T00:00:01.000Z";
     if (mutation === "current value") changed.snapshot.current_state_entries[0].value = { title: "Unsigned replacement" };
     if (mutation === "current revision") changed.snapshot.current_state_entries[0].revision.stream_position += 1;
-    if (mutation === "predecessor") changed.committed_events[1].commit.previous_commit_ref = null;
+    if (mutation === "predecessor") changed.committed_events[1].commit.previous_commit_id = null;
     expect(() => verify(changed), mutation).toThrow();
   }
   expect(scan(fixture).committed_events).toEqual(fixture.committed_events);
@@ -337,8 +368,7 @@ test("Native scan and historical signer query reject a different Realm or recipi
   const other = inksonWire<Fixture>("mock-realm-fixture", { salt: 10, title: "Other Realm" });
   expect(() => scan(fixture, { ...scanRequest(fixture), stream_ref: other.committed_events[0].commit.stream_ref })).toThrow();
   const request = signerRequest(fixture);
-  const wrongRecipient = structuredClone(request);
-  wrongRecipient.recipient_account_id.principal_id = "ak:did_core:web:mallory.example";
+  const wrongRecipient = { ...request, recipient_account_id: fixture.identity.account_id };
   expect(() => inksonWire("mock-realm-signer-keys", { fixture, request: wrongRecipient })).toThrow();
   const wrongRealm = { ...request, stream_ref: other.committed_events[0].commit.stream_ref };
   expect(() => inksonWire("mock-realm-signer-keys", { fixture, request: wrongRealm })).toThrow();
@@ -357,33 +387,33 @@ test("Self Watch current reads the SDK-verified complete cell without advancing 
   const fixture = build();
   const original = structuredClone(fixture);
   const request = {
-    realm_id: fixture.snapshot.realm_id, strand_id: fixture.ids.review,
-    watcher_actor_id: { kind: "account", account_id: fixture.identity.account_id },
+    stream_ref: {kind: "realm", realm_id: fixture.snapshot.realm_id}, selector: { kind: "strand_watch", strand_id: fixture.ids.review,
+    watcher_actor_id: { kind: "account", account_id: fixture.identity.account_id } },
   };
-  const current = inksonWire<Record<string, any>>("mock-strand-watch-current", { fixture, request });
+  const current = inksonWire<Record<string, any>>("mock-exact-current", { fixture, request });
   expect(current).toEqual({
-    status: "never_written", realm_id: request.realm_id,
+    status: "never_written",
     governance_generation: fixture.snapshot.governance_generation,
-    stream_head: fixture.snapshot.visible_stream_heads[0],
-    selector: { kind: "strand_watch", strand_id: request.strand_id, watcher_actor_id: request.watcher_actor_id },
+    effective_stream_head: fixture.snapshot.visible_stream_heads[0],
+    selector: { kind: "strand_watch", strand_id: request.selector.strand_id, watcher_actor_id: request.selector.watcher_actor_id },
   });
-  validateMockSchema("schemas/service-operation-dtos.schema.json#/$defs/StrandWatchCurrentResponseBody", current);
+  validateMockSchema("schemas/exact-current-state-read.schema.json#/$defs/exact_current_state_read_response_body", current);
   expect(fixture).toEqual(original);
   for (const field of ["Realm", "Strand", "Account", "Station"] as const) {
     const changed = structuredClone(request);
-    if (field === "Realm") changed.realm_id = inksonWire<Fixture>("mock-realm-fixture", { salt: 10, title: "Other" }).snapshot.realm_id;
-    if (field === "Strand") changed.strand_id = "ak:strand:AWXzIPVUImfYgHnXgbHa3_vgjelzSn9R639KPlpGif5c";
-    if (field === "Account") changed.watcher_actor_id.account_id.principal_id = "ak:did_core:web:other.example";
-    if (field === "Station") changed.watcher_actor_id.account_id.station_id = "ak:did_core:web:other.example";
-    expect(() => inksonWire("mock-strand-watch-current", { fixture, request: changed }), field).toThrow();
+    if (field === "Realm") changed.stream_ref.realm_id = inksonWire<Fixture>("mock-realm-fixture", { salt: 10, title: "Other" }).snapshot.realm_id;
+    if (field === "Strand") changed.selector.strand_id = "ak:strand:AWXzIPVUImfYgHnXgbHa3_vgjelzSn9R639KPlpGif5c";
+    if (field === "Account") changed.selector.watcher_actor_id.account_id.principal_id = "ak:did_core:web:other.example";
+    if (field === "Station") changed.selector.watcher_actor_id.account_id.station_id = "ak:did_core:web:other.example";
+    expect(() => inksonWire("mock-exact-current", { fixture, request: changed }), field).toThrow();
   }
   const changed = structuredClone(fixture);
   changed.snapshot.current_state_entries.push({
-    selector: current.selector, source_stream_ref: current.stream_head.stream_ref,
-    revision: { commit_id: current.stream_head.commit_id, stream_position: current.stream_head.stream_position },
+    selector: current.selector, source_stream_ref: current.effective_stream_head.stream_ref,
+    revision: { commit_id: current.effective_stream_head.commit_id, stream_position: current.effective_stream_head.stream_position },
     value: { level: "muted" },
   });
-  expect(() => inksonWire("mock-strand-watch-current", { fixture: changed, request })).toThrow();
+  expect(() => inksonWire("mock-exact-current", { fixture: changed, request })).toThrow();
 });
 
 test("Watch read controls delay only the exact response and keep failures and other targets independent", async () => {
@@ -392,12 +422,12 @@ test("Watch read controls delay only the exact response and keep failures and ot
   const fixture = inksonWire<Fixture>("mock-realm-fixture", { salt: 9, title: "Arkret Demo Realm", board: true });
   const target = { realmId: scenario.demoRealm, strandId: scenario.demoStrands.review };
   const request = {
-    realm_id: target.realmId, strand_id: target.strandId,
-    watcher_actor_id: { kind: "account", account_id: fixture.identity.account_id },
+    stream_ref: {kind: "realm", realm_id: target.realmId}, selector: {kind: "strand_watch", strand_id: target.strandId,
+    watcher_actor_id: { kind: "account", account_id: fixture.identity.account_id } },
   };
-  const current = inksonWire("mock-strand-watch-current", { fixture, request });
+  const current = inksonWire("mock-exact-current", { fixture, request });
   const route = captured.handler();
-  const url = "https://local.host/_arkret/self/strands/watch/current";
+  const url = "https://local.host/_arkret/self/current-state/exact";
   const gate = scenario.watchReads.holdNext(target);
   let entered = false;
   void gate.entered.then(() => { entered = true; });
@@ -407,7 +437,7 @@ test("Watch read controls delay only the exact response and keep failures and ot
   try {
     for (const field of ["principal_id", "station_id"] as const) {
       const foreign = structuredClone(request);
-      foreign.watcher_actor_id.account_id[field] = "ak:did_core:web:other.example";
+      foreign.selector.watcher_actor_id.account_id[field] = "ak:did_core:web:other.example";
       const refused = await Promise.race([
         driveOnce(route, { url, method: "POST", postData: foreign }),
         new Promise<never>((_, reject) => {
@@ -426,7 +456,7 @@ test("Watch read controls delay only the exact response and keep failures and ot
     expect(scenario.watchReads.count(target)).toBe(1);
     expect(delivered).toBe(false);
     const otherTarget = { realmId: target.realmId, strandId: scenario.demoStrands.scope };
-    const other = await driveOnce(route, { url, method: "POST", postData: { ...request, strand_id: otherTarget.strandId } });
+    const other = await driveOnce(route, { url, method: "POST", postData: { ...request, selector: { ...request.selector, strand_id: otherTarget.strandId } } });
     expect(other?.status).toBe(200);
     expect(scenario.watchReads.count(otherTarget)).toBe(1);
     expect(delivered).toBe(false);
@@ -445,13 +475,13 @@ test("Watch read controls delay only the exact response and keep failures and ot
   expect(await driveOnce(route, { url, method: "POST", postData: request })).toEqual({ status: 200, contentType: "application/json", body: current });
   expect(scenario.watchReads.count(target)).toBe(3);
   const foreign = structuredClone(request);
-  foreign.watcher_actor_id.account_id.station_id = "ak:did_core:web:other.example";
+  foreign.selector.watcher_actor_id.account_id.station_id = "ak:did_core:web:other.example";
   const refused = await driveOnce(route, { url, method: "POST", postData: foreign });
   expect(refused?.status).toBe(404);
   expect(refused?.body).not.toHaveProperty("result");
   expect(scenario.watchReads.count(target)).toBe(3);
   expect(await driveOnce(route, {
-    url: `https://local.host/_arkret/self/realm-state-snapshot/head?stream_ref=${encodeURIComponent(JSON.stringify({kind: "realm", realm_id: target.realmId}))}`, method: "GET",
+    url: `https://local.host/_arkret/self/realm-state-snapshots/head/resolve`, method: "POST", postData: {stream_ref: {kind: "realm", realm_id: target.realmId}},
   })).toEqual({ status: 200, contentType: "application/json", body: fixture.snapshot });
 });
 
@@ -467,7 +497,7 @@ test("Watch CAS validation preserves other declared conflict responses without t
   };
   const operations = mockOperations();
   const submit = operations.find(operation => operation.operation_id === "ak.self.events.command.submit.v1")!;
-  const generic = operations.find(operation => operation.operation_id === "ak.gate.account.command.pair_device.v1")!;
+  const generic = operations.find(operation => operation.operation_id === "ak.gate.account.device_pairing.command.approve.v1")!;
   expect(submit).toBeDefined();
   expect(generic).toBeDefined();
   const watch = problem("failed_precondition");
@@ -514,7 +544,7 @@ test("New Root bootstrap registers its native Realm before exact historical read
   const realm = outcome.commits[0].stream_ref.realm_id;
   expect(realm).toBe(fixture.snapshot.realm_id);
   const head = await driveOnce(route, {
-    url: `https://local.host/_arkret/self/realm-state-snapshot/head?stream_ref=${encodeURIComponent(JSON.stringify({kind: "realm", realm_id: realm}))}`, method: "GET",
+    url: `https://local.host/_arkret/self/realm-state-snapshots/head/resolve`, method: "POST", postData: {stream_ref: {kind: "realm", realm_id: realm}},
   });
   expect(head?.status).toBe(200);
   const snapshot = head?.body as any;
@@ -536,20 +566,20 @@ test("New Root bootstrap registers its native Realm before exact historical read
   expect(event?.body).toEqual(original[0]);
   const keyRequest = signerRequest(fixture);
   const keys = await driveOnce(route, {
-    url: "https://local.host/_arkret/self/signer-keys/query", method: "POST", postData: keyRequest,
+    url: "https://local.host/_arkret/self/signer-keys/resolve", method: "POST", postData: keyRequest,
   });
   expect(keys?.status).toBe(200);
   expect(keys?.body).toMatchObject({
-    request_id: keyRequest.request_id, stream_ref: keyRequest.stream_ref, recipient_account_id: fixture.identity.account_id,
+    request_id: keyRequest.request_id, stream_ref: keyRequest.stream_ref,
     resolutions: [{ status: "resolved", key: fixture.signer_facts[1].key, accepted_at: fixture.signer_facts[1].accepted_at }],
   });
   const other = inksonWire<Fixture>("mock-realm-fixture", { salt: 11, title: "Unregistered Realm" });
   for (const [bad, status] of [
     [{ ...keyRequest, stream_ref: other.committed_events[0].commit.stream_ref }, 404],
-    [{ ...keyRequest, recipient_account_id: { ...fixture.identity.account_id, station_id: "ak:did_core:web:other.example" } }, 403],
+    [{ ...keyRequest, recipient_account_id: { ...fixture.identity.account_id, station_id: "ak:did_core:web:other.example" } }, 400],
   ] as const) {
     const rejected = await driveOnce(route, {
-      url: "https://local.host/_arkret/self/signer-keys/query", method: "POST", postData: bad,
+      url: "https://local.host/_arkret/self/signer-keys/resolve", method: "POST", postData: bad,
     });
     expect(rejected?.status).toBe(status);
     expect(rejected?.contentType).toBe("application/problem+json");
@@ -618,7 +648,7 @@ test("Mock read routes preserve the native snapshot, original Event and exact si
   const realmQuery = `?stream_ref=${encodeURIComponent(JSON.stringify(fixture.committed_events[0].commit.stream_ref))}`;
   for (const path of ["head", encodeURIComponent(fixture.snapshot.snapshot_id)]) {
     const response = await driveOnce(route, {
-      url: `https://local.host/_arkret/self/realm-state-snapshot/${path}${realmQuery}`, method: "GET",
+      url: `https://local.host/_arkret/self/realm-state-snapshots/${path}${realmQuery}`, method: "GET",
     });
     expect(response?.status).toBe(200);
     expect(response?.body).toEqual(fixture.snapshot);
@@ -635,7 +665,7 @@ test("Mock read routes preserve the native snapshot, original Event and exact si
   expect(event?.status).toBe(200);
   expect(event?.body).toEqual(full);
   const queried = await driveOnce(route, {
-    url: "https://local.host/_arkret/self/signer-keys/query", method: "POST", postData: signerRequest(fixture),
+    url: "https://local.host/_arkret/self/signer-keys/resolve", method: "POST", postData: signerRequest(fixture),
   });
   expect(queried?.status).toBe(200);
   expect((queried?.body as any).resolutions[0]).toMatchObject({ status: "resolved", key: fixture.signer_facts[1].key });
@@ -650,11 +680,20 @@ test("Mock read routes preserve the native snapshot, original Event and exact si
   });
 });
 
+function subscribeEvents(fixture: Fixture, options: Record<string, unknown> = {}) {
+  return {
+    method: "POST", url: "https://local.host/_arkret/self/committed-events/subscribe",
+    postData: { stream_refs: [fixture.committed_events[0].commit.stream_ref], ...options },
+  };
+}
+
+function subscribeAccount(postData: Record<string, unknown> = {}) {
+  return { method: "POST", url: "https://local.host/_arkret/self/account/subscribe", postData };
+}
+
 test("Mock account and committed Event streams retain the native Realm cut without mixing root Events", async () => {
   const { fixture, route } = await mockReadFixture();
-  const account = await driveOnce(route, {
-    url: "https://local.host/_arkret/self/account/subscribe", method: "GET",
-  });
+  const account = await driveOnce(route, subscribeAccount());
   expect(account?.status).toBe(200);
   const accountFrames = decodeStreamFrames(account?.body);
   const delta = accountFrames.find(frame => frame.kind === "delta");
@@ -662,10 +701,7 @@ test("Mock account and committed Event streams retain the native Realm cut witho
   const realm = delta.realms[fixture.snapshot.realm_id];
   expect(realm.committed_events).toEqual(fixture.committed_events);
   expect(realm.current).toEqual(fixture.account_entry.current);
-  const stream = await driveOnce(route, {
-    url: `https://local.host/_arkret/self/committed-events/subscribe?stream_refs=${encodeURIComponent(JSON.stringify(fixture.committed_events[0].commit.stream_ref))}`,
-    method: "GET",
-  });
+  const stream = await driveOnce(route, subscribeEvents(fixture));
   expect(stream?.status).toBe(200);
   const frames = decodeStreamFrames(stream?.body);
   expect(frames).toEqual([{ kind: "checkpoint", cursor: currentCommittedCursor(fixture) }]);
@@ -674,10 +710,11 @@ test("Mock account and committed Event streams retain the native Realm cut witho
 
 test("Mock committed Event live-only subscriptions never replay history or complete catchup", async () => {
   const { fixture, route } = await mockReadFixture();
-  const base = `https://local.host/_arkret/self/committed-events/subscribe?stream_refs=${encodeURIComponent(JSON.stringify(fixture.committed_events[0].commit.stream_ref))}`;
+
   const cursor = currentCommittedCursor(fixture);
-  for (const after of ["", `&after=${encodeURIComponent(cursor)}`]) {
-    const response = await driveOnce(route, { url: `${base}&catchup=false${after}`, method: "GET" });
+  for (const after of [undefined, cursor]) {
+    const response = await driveOnce(route, subscribeEvents(fixture, { catchup_requested: false, after }));
+
     expect(response?.status).toBe(200);
     const frames = decodeStreamFrames(response?.body);
     expect(frames).toEqual([{ kind: "checkpoint", cursor }]);
@@ -687,40 +724,37 @@ test("Mock committed Event live-only subscriptions never replay history or compl
 
 test("Mock empty committed Event continuation defaults to live-only and completes only explicit catchup", async () => {
   const { fixture, route } = await mockReadFixture();
-  const base = `https://local.host/_arkret/self/committed-events/subscribe?stream_refs=${encodeURIComponent(JSON.stringify(fixture.committed_events[0].commit.stream_ref))}`;
-  const initial = await driveOnce(route, { url: base, method: "GET" });
+  const base = subscribeEvents(fixture);
+  const initial = await driveOnce(route, base);
   expect(initial?.status).toBe(200);
   const checkpoint = decodeStreamFrames(initial?.body);
   const cursor = currentCommittedCursor(fixture);
   expect(checkpoint).toEqual([{ kind: "checkpoint", cursor }]);
-  for (const query of ["", "&catchup=true"]) {
-    const response = await driveOnce(route, {
-      url: `${base}&after=${encodeURIComponent(cursor)}${query}`, method: "GET",
-    });
+  for (const catchup_requested of [undefined, true]) {
+    const response = await driveOnce(route, subscribeEvents(fixture, { after: cursor, catchup_requested }));
+
     expect(response?.status).toBe(200);
     const frames = decodeStreamFrames(response?.body);
     expect(frames).toEqual([
       { kind: "checkpoint", cursor },
-      ...(query === "&catchup=true" ? [{ kind: "catchup_complete", cursor }] : []),
+      ...(catchup_requested ? [{ kind: "catchup_complete", cursor }] : []),
     ]);
     for (const frame of frames) validateMockSchema("schemas/committed-event-subscribe-frame.schema.json", frame);
   }
-  for (const query of ["&catchup=true", "&catchup=true&after=ak%3Acursor%3Anot-issued", "&after=ak%3Acursor%3Anot-issued"]) {
-    await expect(driveOnce(route, { url: `${base}${query}`, method: "GET" })).rejects.toThrow();
+  for (const query of [{catchup_requested:true}, {catchup_requested:true, after:"ak:cursor:not-issued"}, {after:"ak:cursor:not-issued"}]) {
+    await expect(driveOnce(route, subscribeEvents(fixture, query))).rejects.toThrow();
+
   }
   const other = inksonWire<Fixture>("mock-realm-fixture", { salt: 11, title: "Other selector Realm" });
-  const otherScope = `https://local.host/_arkret/self/committed-events/subscribe?stream_refs=${encodeURIComponent(JSON.stringify(other.committed_events[0].commit.stream_ref))}`;
-  expect((await driveOnce(route, { url: otherScope, method: "GET" }))?.status).toBe(200);
-  await expect(driveOnce(route, {
-    url: `${otherScope}&catchup=true&after=${encodeURIComponent(cursor)}`, method: "GET",
-  })).rejects.toThrow("replay from this cursor is not implemented");
-  const actorScope = `${base}&actor_ids=${encodeURIComponent(JSON.stringify({ kind: "account", account_id: fixture.identity.account_id }))}`;
-  const actorInitial = await driveOnce(route, { url: actorScope, method: "GET" });
+  const otherScope = subscribeEvents(other);
+  expect((await driveOnce(route, otherScope))?.status).toBe(200);
+  await expect(driveOnce(route, subscribeEvents(other, { catchup_requested: true, after: cursor }))).rejects.toThrow("replay from this cursor is not implemented");
+  const actor_ids = [{ kind: "account", account_id: fixture.identity.account_id }];
+  const actorScope = subscribeEvents(fixture, { actor_ids });
+  const actorInitial = await driveOnce(route, actorScope);
   expect(actorInitial?.status).toBe(200);
   expect(decodeStreamFrames(actorInitial?.body).map(frame => frame.kind)).toEqual(["checkpoint"]);
-  await expect(driveOnce(route, {
-    url: `${actorScope}&catchup=true&after=${encodeURIComponent(cursor)}`, method: "GET",
-  })).rejects.toThrow("replay from this cursor is not implemented");
+  await expect(driveOnce(route, subscribeEvents(fixture, { actor_ids, catchup_requested: true, after: cursor }))).rejects.toThrow("replay from this cursor is not implemented");
   const assertDeniedWithoutFacts = (response: Awaited<ReturnType<typeof driveOnce>>) => {
     expect(response?.status).toBe(403);
     expect(response?.contentType).toBe("application/problem+json");
@@ -730,58 +764,48 @@ test("Mock empty committed Event continuation defaults to live-only and complete
     expect(() => validateMockResponseForOperation(operation, 403, response?.body, "application/problem+json")).not.toThrow();
   };
   const missing = inksonWire<Fixture>("mock-realm-fixture", { salt: 13, title: "Unregistered native Realm" });
-  assertDeniedWithoutFacts(await driveOnce(route, {
-    url: `https://local.host/_arkret/self/committed-events/subscribe?stream_refs=${encodeURIComponent(JSON.stringify(missing.committed_events[0].commit.stream_ref))}&after=${encodeURIComponent(cursor)}&catchup=true`,
-    method: "GET",
-  }));
+  assertDeniedWithoutFacts(await driveOnce(route, subscribeEvents(missing, { after: cursor, catchup_requested: true })));
   const foreignSubject = captureRouteHandler();
   await mockArkretApi(foreignSubject.page as never, { accountPrincipalId: "did:web:bob.example" });
-  assertDeniedWithoutFacts(await driveOnce(foreignSubject.handler(), {
-    url: `${base}&after=${encodeURIComponent(cursor)}&catchup=true`, method: "GET",
-  }));
+  assertDeniedWithoutFacts(await driveOnce(foreignSubject.handler(), subscribeEvents(fixture, { after: cursor, catchup_requested: true })));
   for (const options of [{}, {
     currentDeviceId: "ak:device:01964137-0000-7000-8000-0000000000b2",
   }]) {
     const unissued = captureRouteHandler();
     await mockArkretApi(unissued.page as never, options);
-    await expect(driveOnce(unissued.handler(), {
-      url: `${base}&catchup=true&after=${encodeURIComponent(cursor)}`, method: "GET",
-    })).rejects.toThrow();
+    await expect(driveOnce(unissued.handler(), subscribeEvents(fixture, { after: cursor, catchup_requested: true }))).rejects.toThrow();
   }
   const aborted: Array<string | undefined> = [];
   let fulfilled = 0;
   const pending = driveOnce(route, {
-    url: base, method: "GET", onAbort: code => aborted.push(code), onFulfill: () => { fulfilled += 1; },
+    ...base, onAbort: code => aborted.push(code), onFulfill: () => { fulfilled += 1; },
   });
-  validateMockSchema("schemas/account-operations.schema.json#/$defs/session_revoke_request_body", {});
+  const revoke = { request_id: "ak:request:01904100-0000-7000-8000-000000000001" };
+  validateMockSchema("schemas/account-operations.schema.json#/$defs/session_revoke_request_body", revoke);
   const revoked = await driveOnce(route, {
-    url: "https://local.host/_arkret/gate/account/session-grants/revoke", method: "POST", postData: {},
+    url: "https://local.host/_arkret/gate/account/session-grants/revoke", method: "POST", postData: revoke,
   });
   expect(revoked?.status).toBe(200);
   expect(await pending).toBeNull();
   expect(aborted).toEqual(["aborted"]);
   expect(fulfilled).toBe(0);
-  await expect(driveOnce(route, {
-    url: `${base}&catchup=true&after=${encodeURIComponent(cursor)}`, method: "GET",
-  })).rejects.toThrow("replay from this cursor is not implemented");
+  await expect(driveOnce(route, subscribeEvents(fixture, { after: cursor, catchup_requested: true }))).rejects.toThrow("replay from this cursor is not implemented");
 
   const closing = captureRouteHandler();
   await mockArkretApi(closing.page as never);
   const active = closing.handler();
-  const issued = await driveOnce(active, { url: base, method: "GET" });
+  const issued = await driveOnce(active, base);
   const issuedCursor = decodeStreamFrames(issued?.body)[0].cursor;
   const closeAborted: Array<string | undefined> = [];
   let closeFulfilled = 0;
   const closingPoll = driveOnce(active, {
-    url: base, method: "GET", onAbort: code => closeAborted.push(code), onFulfill: () => { closeFulfilled += 1; },
+    ...base, onAbort: code => closeAborted.push(code), onFulfill: () => { closeFulfilled += 1; },
   });
   closing.close();
   expect(await closingPoll).toBeNull();
   expect(closeAborted).toEqual(["aborted"]);
   expect(closeFulfilled).toBe(0);
-  await expect(driveOnce(active, {
-    url: `${base}&catchup=true&after=${encodeURIComponent(issuedCursor)}`, method: "GET",
-  })).rejects.toThrow("replay from this cursor is not implemented");
+  await expect(driveOnce(active, subscribeEvents(fixture, { after: issuedCursor, catchup_requested: true }))).rejects.toThrow("replay from this cursor is not implemented");
 });
 
 test("Mock committed Event catchup replays only signed facts actually accepted after its issued native cut", async () => {
@@ -803,8 +827,8 @@ test("Mock committed Event catchup replays only signed facts actually accepted a
   });
   expect(bootstrap?.status).toBe(200);
   expect((bootstrap?.body as any).commits).toEqual(prefix.map(full => full.commit));
-  const base = `https://local.host/_arkret/self/committed-events/subscribe?stream_refs=${encodeURIComponent(JSON.stringify(fixture.committed_events[0].commit.stream_ref))}`;
-  const initial = await driveOnce(route, { url: base, method: "GET" });
+  const base = subscribeEvents(fixture);
+  const initial = await driveOnce(route, base);
   expect(initial?.status).toBe(200);
   const initialFrames = decodeStreamFrames(initial?.body);
   expect(initialFrames).toHaveLength(1);
@@ -818,21 +842,19 @@ test("Mock committed Event catchup replays only signed facts actually accepted a
   expect(accepted?.status).toBe(200);
   expect((accepted?.body as any).status).toBe("committed");
   expect((accepted?.body as any).commit).toEqual(next.commit);
-  const live = await driveOnce(route, { url: `${base}&after=${encodeURIComponent(cursor)}&catchup=false`, method: "GET" });
+  const live = await driveOnce(route, subscribeEvents(fixture, { after: cursor, catchup_requested: false }));
   expect(live?.status).toBe(200);
   const checkpoint = decodeStreamFrames(live?.body);
   expect(checkpoint.map(frame => frame.kind)).toEqual(["checkpoint"]);
   expect(checkpoint[0].cursor).not.toBe(cursor);
-  const resumed = await driveOnce(route, { url: `${base}&after=${encodeURIComponent(cursor)}&catchup=true`, method: "GET" });
+  const resumed = await driveOnce(route, subscribeEvents(fixture, { after: cursor, catchup_requested: true }));
   expect(resumed?.status).toBe(200);
   const frames = decodeStreamFrames(resumed?.body);
   expect(frames.map(frame => frame.kind)).toEqual(["committed_event", "checkpoint", "catchup_complete"]);
   expect(frames.filter(frame => frame.kind === "committed_event").map(frame => frame.payload)).toEqual([next]);
   expect(frames.every(frame => frame.cursor === checkpoint[0].cursor)).toBe(true);
   for (const frame of frames) validateMockSchema("schemas/committed-event-subscribe-frame.schema.json", frame);
-  const empty = await driveOnce(route, {
-    url: `${base}&after=${encodeURIComponent(checkpoint[0].cursor)}&catchup=true`, method: "GET",
-  });
+  const empty = await driveOnce(route, subscribeEvents(fixture, { after: checkpoint[0].cursor, catchup_requested: true }));
   expect(empty?.status).toBe(200);
   expect(decodeStreamFrames(empty?.body)).toEqual([
     { kind: "checkpoint", cursor: checkpoint[0].cursor },
@@ -849,19 +871,15 @@ test("Account subscription emits schema-valid delta frames and catchup completio
   const { route } = await mockReadFixture();
   let issuedCursor: string | undefined;
   for (const resume of [false, true]) {
-    for (const catchup of [undefined, "true", "false"]) {
+    for (const catchup of [undefined, true, false]) {
       const after = resume ? issuedCursor : undefined;
       if (resume) expect(after).toBeDefined();
-      const parameters = new URLSearchParams();
-      if (after !== undefined) parameters.set("after", after);
-      if (catchup !== undefined) parameters.set("catchup", catchup);
-      const response = await driveOnce(route, {
-        url: `https://local.host/_arkret/self/account/subscribe?${parameters}`, method: "GET",
-      });
+      const response = await driveOnce(route, subscribeAccount({ after, catchup_requested: catchup }));
+
       expect(response?.status).toBe(200);
       const frames = decodeStreamFrames(response?.body);
       expect(frames.map(frame => frame.kind), `resume=${resume}, catchup=${catchup}`).toEqual(
-        catchup === "true" ? ["delta", "catchup_complete"] : ["delta"],
+        catchup ? ["delta", "catchup_complete"] : ["delta"],
       );
       const roundCursor = frames[0].cursor;
       expect(typeof roundCursor).toBe("string");
@@ -880,29 +898,26 @@ test("Account subscription emits schema-valid delta frames and catchup completio
 
 test("Account continuation rejects unknown and cross-filter handles without advancing its issued cut", async () => {
   const { fixture, route } = await mockReadFixture();
-  const filter = JSON.stringify({ realm_ids: [fixture.snapshot.realm_id] });
-  const parameters = new URLSearchParams({ filter });
-  const initial = await driveOnce(route, {
-    url: `https://local.host/_arkret/self/account/subscribe?${parameters}`, method: "GET",
-  });
+  const filter = { realm_ids: [fixture.snapshot.realm_id] };
+  const initial = await driveOnce(route, subscribeAccount({ filter }));
+
   expect(initial?.status).toBe(200);
   const issuedCursor = decodeStreamFrames(initial?.body)[0].cursor;
   for (const rejected of [
-    new URLSearchParams({ filter, after: "ak:cursor:not-issued" }),
-    new URLSearchParams({ filter: JSON.stringify({ realm_ids: [] }), after: issuedCursor }),
+    { filter, after: "ak:cursor:not-issued" },
+    { filter: { realm_ids: [] }, after: issuedCursor },
+
   ]) {
-    const response = await driveOnce(route, {
-      url: `https://local.host/_arkret/self/account/subscribe?${rejected}`, method: "GET",
-    });
+    const response = await driveOnce(route, subscribeAccount(rejected));
+
     expect(response?.status).toBe(400);
     expect(response?.body).toMatchObject({
       type: "https://arkret.org/problems/cursor_integrity_invalid", status: 400,
     });
     expect(() => validateMockSchema("schemas/http-problem-details.schema.json", response?.body)).not.toThrow();
   }
-  const resumed = await driveOnce(route, {
-    url: `https://local.host/_arkret/self/account/subscribe?${new URLSearchParams({ filter, after: issuedCursor })}`, method: "GET",
-  });
+  const resumed = await driveOnce(route, subscribeAccount({ filter, after: issuedCursor }));
+
   expect(resumed?.status).toBe(200);
   const frames = decodeStreamFrames(resumed?.body);
   expect(frames).toEqual([{ kind: "delta", cursor: issuedCursor }]);

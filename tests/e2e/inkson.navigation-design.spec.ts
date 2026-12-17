@@ -24,7 +24,7 @@ test('settings rows stay readable and the sidebar scrolls at the pane edge', asy
 
 test('Settings sections use the detail pane width and notification switches reflow', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.route('**/_arkret/self/consent/results', route => route.fulfill({ json: { consents: [] } }));
+  await page.route('**/_arkret/self/consents', route => route.fulfill({ json: { consents: [] } }));
   await page.setViewportSize({ width: 1500, height: 900 });
   await gotoAndDismissRecovery(page, '/settings/privacy');
   const links = page.locator('.settings-nav-list a');

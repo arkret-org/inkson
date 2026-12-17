@@ -81,32 +81,13 @@ pub(crate) fn claim_target_device_id(
     })
 }
 
-pub(crate) fn raw_member_actor_id(payload: &Value) -> Option<String> {
-    [
-        payload.pointer("/body/member_id"),
-        payload.pointer("/payload/member_id"),
-        payload.get("actor_id"),
-    ]
-    .into_iter()
-    .flatten()
-    .find_map(|value| {
-        serde_json::from_value::<arkret_sdk::ActorId>(value.clone())
-            .ok()
-            .map(|actor| actor.to_string())
-    })
-}
-
-pub(crate) fn raw_member_membership(payload: &Value) -> Option<String> {
-    raw_operation_path_string(payload, &["body", "membership"])
-        .or_else(|| raw_operation_path_string(payload, &["payload", "membership"]))
-        .or_else(|| {
-            trimmed_string(
-                payload
-                    .get("membership")
-                    .or_else(|| payload.get("state"))
-                    .or_else(|| payload.get("status")),
-            )
-        })
+/// Decode the stored projection through the SDK type selected by its EventKind.
+fn cached_body<T: serde::de::DeserializeOwned>(record: &RawOperationRecord) -> Option<T> {
+    let body = record
+        .payload
+        .get("body")
+        .or_else(|| record.payload.get("payload"))?;
+    serde_json::from_value(body.clone()).ok()
 }
 
 pub(crate) fn raw_invite_create_invitee(payload: &Value) -> Option<String> {
@@ -161,42 +142,58 @@ pub(crate) fn local_membership_fact_from_raw_operation(
     if !raw_operation_is_accepted_fact(payload) {
         return None;
     }
-    match raw_operation_payload_kind(payload).as_deref()? {
-        event_kind_str::MEMBER_STATE => {
-            let actor_id = raw_member_actor_id(payload)?;
-            let membership = raw_member_membership(payload)?;
-            let mut profile = MembershipFact::bare(actor_id);
-            profile.membership = Some(membership);
+    use arkret_sdk::{EventKind, MembershipPayloadState};
+    let kind = EventKind::from(raw_operation_payload_kind(payload)?);
+    match kind {
+        EventKind::MemberState => {
+            let body = cached_body::<arkret_sdk::MembershipPayload>(record)?;
+            if body.strand_id.is_some()
+                || body
+                    .realm_id
+                    .as_ref()
+                    .is_some_and(|id| id.as_str() != realm_id)
+            {
+                return None;
+            }
+            let mut profile = MembershipFact::bare(body.member_id.to_string());
+            profile.membership = Some(
+                match body.membership {
+                    MembershipPayloadState::Join => "join",
+                    MembershipPayloadState::Knock => "knock",
+                    MembershipPayloadState::Leave => "leave",
+                    MembershipPayloadState::Ban => "ban",
+                }
+                .to_owned(),
+            );
             profile.invite_id = raw_operation_invite_ref(payload);
             Some(profile)
         }
-        event_kind_str::REALM_INVITE_LINK_ACCEPT => {
-            if raw_operation_path_string(payload, &["write_state"]).as_deref() != Some("synced") {
-                return None;
+        EventKind::RealmInviteLinkAccept | EventKind::InviteAccept => {
+            #[derive(serde::Deserialize)]
+            struct AcceptedInviteHeader {
+                actor_id: arkret_sdk::ActorId,
             }
-            let _body: arkret_sdk::RealmInviteLinkAcceptPayload = serde_json::from_value(
-                payload
-                    .get("body")
-                    .or_else(|| payload.get("payload"))?
-                    .clone(),
-            )
-            .ok()?;
-            let actor = raw_member_actor_id(payload)?;
-            let mut fact = MembershipFact::bare(actor);
+            use serde::Deserialize;
+            let header = AcceptedInviteHeader::deserialize(payload).ok()?;
+            let mut fact = MembershipFact::bare(header.actor_id.to_string());
+            if kind == EventKind::RealmInviteLinkAccept {
+                if raw_operation_path_string(payload, &["write_state"]).as_deref() != Some("synced")
+                {
+                    return None;
+                }
+                cached_body::<arkret_sdk::RealmInviteLinkAcceptPayload>(record)?;
+            } else {
+                let accept = cached_body::<arkret_sdk::InviteAcceptPayload>(record)?;
+                if invitee_by_invite_id
+                    .get(accept.invite_id.as_str())
+                    .is_some_and(|id| *id != fact.actor_id)
+                {
+                    return None;
+                }
+                fact.invite_id = Some(accept.invite_id.to_string());
+            }
             fact.membership = Some("join".into());
             Some(fact)
-        }
-        event_kind_str::INVITE_ACCEPT => {
-            let invite_id = raw_operation_invite_ref(payload);
-            let actor_id = raw_member_actor_id(payload).or_else(|| {
-                invite_id
-                    .as_ref()
-                    .and_then(|invite_id| invitee_by_invite_id.get(invite_id).cloned())
-            })?;
-            let mut profile = MembershipFact::bare(actor_id);
-            profile.membership = Some("join".to_owned());
-            profile.invite_id = invite_id;
-            Some(profile)
         }
         _ => None,
     }

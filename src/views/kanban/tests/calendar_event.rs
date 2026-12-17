@@ -366,7 +366,7 @@ fn calendar_rsvp_operation_carries_the_complete_entry_and_effect() {
 
     assert_eq!(event.kind().as_str(), "ak.rsvp.set");
     assert_eq!(event.local_target_ref(), None);
-    assert_eq!(event.payload()["event_ref"], TEST_CALENDAR_STRAND_ID);
+    assert_eq!(event.payload()["event_strand_id"], TEST_CALENDAR_STRAND_ID);
     assert_eq!(
         event.payload()["occurrence"],
         "2026-06-20T09:00:00[Asia/Shanghai]"
@@ -374,7 +374,7 @@ fn calendar_rsvp_operation_carries_the_complete_entry_and_effect() {
     // The response lives inside the complete entry together with the basis.
     assert_eq!(event.payload()["entry"]["response"]["status"], "accepted");
     assert_eq!(
-        event.payload()["entry"]["schedule_basis_refs"],
+        event.payload()["entry"]["schedule_basis_event_ids"],
         json!([basis_event.as_str()])
     );
     let envelope = serde_json::to_value(crate::operation::author_for_test(&event).event()).unwrap();
@@ -409,7 +409,7 @@ fn calendar_rsvp_update_carries_only_the_typed_schedule_basis() {
     .unwrap();
 
     assert_eq!(
-        event.payload()["entry"]["schedule_basis_refs"],
+        event.payload()["entry"]["schedule_basis_event_ids"],
         json!([schedule_event])
     );
 }
@@ -664,9 +664,9 @@ fn locally_accepted_rsvp_does_not_supply_missing_schedule_current() {
             "actor_id": "ak:did_core:web:alice.example",
             "write_state": "synced",
             "body": {
-                "event_ref": TEST_CALENDAR_STRAND_ID,
+                "event_strand_id": TEST_CALENDAR_STRAND_ID,
                 "entry": {
-                    "schedule_basis_refs": [schedule_event(SCHEDULE_SOURCE)],
+                    "schedule_basis_event_ids": [schedule_event(SCHEDULE_SOURCE)],
                     "response": {"status": "accepted"}
                 }
             }
@@ -822,7 +822,7 @@ fn rsvp_winner(digest_byte: u8, basis: &str, status: &str) -> RsvpWinnerProjecti
         source_event_id: source_event_id.to_string(),
         source_event_digest: format!("sha256:{}", format!("{digest_byte:02x}").repeat(32)),
         entry: json!({
-            "schedule_basis_refs": [schedule_event(basis)],
+            "schedule_basis_event_ids": [schedule_event(basis)],
             "response": {"status": status}
         }),
     }
@@ -878,7 +878,7 @@ fn strand_current_retains_the_independently_folded_rsvp_cells() {
         },
         value: json!({
             "id":id,"schema":"ak.schema.strand.v1","realm_id":TEST_REALM_ID,
-            "metadata":{"title":"Current title"},"tracks":{"synthesis":{"enabled":true,"is_primary":true}},
+            "metadata":{"title":"Current title"},"tracks":{"synthesis":{"enabled":true,"primary":true}},
             "created_by":{"kind":"account","account_id":{"principal_id":actor,
                 "station_id":"ak:did_core:web:station.example"}},
             "created_at":"2026-10-07T00:00:00.000Z"

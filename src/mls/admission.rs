@@ -277,10 +277,10 @@ fn validate_claim_receipt_for_admission(
 ) -> Result<(), String> {
     // The receipt names the requester as a complete account; it is compared as
     // one value, never by principal alone.
-    if receipt.request.requester_account_id.as_ref() != Some(authority)
-        || receipt.request.target_principal_id().as_ref() != Some(&claim.principal_id)
-        || &receipt.request.intended_scope != effective_scope
-        || receipt.request.claim_request_id.as_str() != claim_request_id
+    if claim.claim_attestation.requester_actor_id.as_account_id() != Some(authority)
+        || claim.claim_attestation.actor_id.signing_principal_id() != &claim.principal_id
+        || &claim.claim_attestation.intended_scope != effective_scope
+        || claim.claim_attestation.claim_request_id.as_str() != claim_request_id
     {
         return Err(
             "KeyPackage claim receipt does not match the exact requester, target, scope, MLS group, and claim request id"
@@ -291,10 +291,15 @@ fn validate_claim_receipt_for_admission(
         .mls_checkpoint_for_scope(effective_scope)
         .map(|snapshot| snapshot.group_id)
         .ok_or_else(|| "MLS admission requires a current local group checkpoint".to_owned())?;
-    if receipt.request.mls_group_id.as_str() != expected_group {
+    if claim.claim_attestation.mls_group_id.as_str() != expected_group {
         return Err("KeyPackage claim receipt MLS group does not match local state".to_owned());
     }
-    arkret_sdk::validate_target_claim_evidence(claim, receipt).map_err(|error| {
+    arkret_models_crypto::validate_claim_attestation_record(
+        &claim.claim_attestation,
+        claim,
+        receipt,
+    )
+    .map_err(|error| {
         format!("KeyPackage claim did not satisfy its exact target selector: {error}")
     })?;
     Ok(())
@@ -397,10 +402,10 @@ impl UnsignedWelcomeDelivery {
         serde_json::json!({
             "welcome_id": self.welcome_id,
             "effective_scope": self.effective_scope,
-            "commit_event_ref": self.commit_event_ref,
+            "commit_event_id": self.commit_event_ref,
             "recipient_actor_id": self.recipient_actor_id,
             "recipient_endpoint": self.recipient_endpoint,
-            "keypackage_claim_ref": self.keypackage_claim_ref,
+            "keypackage_claim_id": self.keypackage_claim_ref,
             "ciphertext_base64url": self.ciphertext_base64url,
         })
     }
@@ -482,7 +487,7 @@ mod tests {
             }
         });
         if let Some(authorized_event_ref) = authorized_event_ref {
-            value["authorized_event_ref"] = authorized_event_ref;
+            value["authorized_event_id"] = authorized_event_ref;
         }
         serde_json::from_value(value).unwrap()
     }
@@ -558,7 +563,7 @@ mod tests {
     }
 
     fn self_claim_receipt(
-        claim: &arkret_sdk::KeyPackageClaimRecord,
+        claim: &mut arkret_sdk::KeyPackageClaimRecord,
         realm_id: &str,
         requester: &str,
         claim_request_id: &str,
@@ -567,8 +572,8 @@ mod tests {
         let mls_group_id = garth::mls::mls_group_id_for_realm(&intended_realm_id)
             .expect("test Realm scope must derive a canonical MLS group id");
         let request = arkret_sdk::PeerKeyPackagesClaimFields {
-            leaf_allocation_digest: None,
-            join_admission_receipt_digest: None,
+            leaf_allocation: None,
+            mls_join_admission_receipt: None,
             target_membership_commit_id: None,
             target_actor_id: None,
             requester_actor_id: None,
@@ -606,11 +611,26 @@ mod tests {
                 .unwrap(),
         )
         .unwrap();
+        let authority = arkret_sdk::DidCoreId::new("ak:did_core:web:ps.example").unwrap();
+        let proof = &mut claim.claim_attestation;
+        proof.claim_request_id = request.claim_request_id.clone();
+        proof.request_digest = request_digest.clone();
+        proof.requester_actor_id =
+            arkret_sdk::ActorId::account(request.requester_account_id.clone().unwrap());
+        proof.source_station_id = authority.clone();
+        proof.claim_authority_ref = None;
+        proof.intended_scope = request.intended_scope.clone();
+        proof.mls_group_id = request.mls_group_id.clone();
+        proof.signature = arkret_signatures::keypackages::sign_keypackage_signing_input(
+            &[29; 32],
+            proof.signature.kid.as_str(),
+            &proof.signing_bytes().unwrap(),
+        )
+        .unwrap();
         let claims_digest = arkret_sdk::Hash::new(
             arkret_sdk::canonical::canonical_sha256(&vec![claim.clone()]).unwrap(),
         )
         .unwrap();
-        let authority = arkret_sdk::DidCoreId::new("ak:did_core:web:ps.example").unwrap();
         arkret_sdk::PeerKeyPackageClaimReceipt {
             claim_authority_ref: None,
             claim_request_id: request.claim_request_id.clone(),
@@ -618,8 +638,7 @@ mod tests {
             claims_digest,
             source_id: authority.clone(),
             destination_id: claim.actor_id.as_account_id().unwrap().station_id.clone(),
-            request,
-            claimed_at: crate::clock::now_utc(),
+            claimed_at: claim.claim_attestation.claimed_at,
             expires_at: claim.expires_at,
             signature: arkret_sdk::KeyOperationSignature {
                 kid: arkret_sdk::NonEmptyString::new("did:web:ps.example#assertion").unwrap(),
@@ -636,12 +655,12 @@ mod tests {
             arkret_sdk::DeviceId::new("ak:device:01904100-0000-7000-8000-0000000000b1").unwrap(),
         )
         .unwrap();
-        let claim = claim_from_key_package(
+        let mut claim = claim_from_key_package(
             &bob.key_package_record().unwrap(),
             "ak:event:ASeIBHNVQyeIcU4aBIt2t2BF_ikuVMH0kNru_HgO_gG1",
         );
         let mut receipt = self_claim_receipt(
-            &claim,
+            &mut claim,
             REALM,
             "did:web:alice.example",
             "Y2xhaW0tcmVxdWVzdC0wMTIzNDU2Nzg5",
@@ -726,9 +745,9 @@ mod tests {
             fields,
             [
                 "ciphertext_base64url",
-                "commit_event_ref",
+                "commit_event_id",
                 "effective_scope",
-                "keypackage_claim_ref",
+                "keypackage_claim_id",
                 "recipient_actor_id",
                 "recipient_endpoint",
                 "welcome_id",
@@ -816,16 +835,17 @@ mod tests {
             arkret_sdk::DeviceId::new(bob_device.to_owned()).unwrap(),
         )
         .unwrap();
-        let claim = claim_from_key_package(
+        let mut claim = claim_from_key_package(
             &bob_identity.key_package_record().unwrap(),
             "ak:event:ASeIBHNVQyeIcU4aBIt2t2BF_ikuVMH0kNru_HgO_gG1",
         );
         let claim_request_id = "Y2xhaW0tcmVxdWVzdC0wMTIzNDU2Nzg5";
-        let mut claim_receipt = self_claim_receipt(&claim, REALM, alice, claim_request_id);
-        claim_receipt.request.target_account_id = Some(arkret_sdk::AccountId::new(
-            crate::mls_api_helpers::principal_core_id(alice).unwrap(),
-            arkret_sdk::DidCoreId::new("ak:did_core:web:ps.example").unwrap(),
-        ));
+        let claim_receipt = self_claim_receipt(&mut claim, REALM, alice, claim_request_id);
+        claim.claim_attestation.actor_id =
+            arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
+                crate::mls_api_helpers::principal_core_id(alice).unwrap(),
+                arkret_sdk::DidCoreId::new("ak:did_core:web:ps.example").unwrap(),
+            ));
         let authority = arkret_sdk::AccountId::new(
             crate::mls_api_helpers::principal_core_id(alice).unwrap(),
             arkret_sdk::DidCoreId::new("ak:did_core:web:principal.example".to_owned()).unwrap(),

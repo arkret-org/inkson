@@ -884,8 +884,10 @@ fn encrypted_write_uses_accepted_mls_group_without_legacy_scheme_projection() {
 
     assert_eq!(encrypted_values.len(), 1);
     assert_eq!(
-        encrypted_values[0]["scheme"],
-        "ak.encryption.epoch_content_aead.v1"
+        serde_json::from_value::<arkret_sdk::EncryptedPayload>(encrypted_values[0].clone())
+            .unwrap()
+            .scheme,
+        arkret_sdk::EncryptedPayloadScheme::EpochContentAead
     );
     assert_eq!(state.mls_checkpoint_for(realm).unwrap().epoch, 0);
 }
@@ -1173,7 +1175,6 @@ async fn replaced_device_incarnation_still_needs_its_welcome_at_the_installed_ep
         },
         recipient_id: account.station_id.clone(),
         effective_scope: delivery.effective_scope.clone(),
-        mls_group_id: garth::mls::mls_group_id_for_scope(&scope).unwrap(),
         mls_epoch: joined.epoch(),
         welcome_ref: delivery.welcome_id.clone(),
         welcome_digest: delivery.durable_receipt_digest().unwrap(),
@@ -2515,7 +2516,7 @@ fn rsvp_original_survives_a_cold_empty_tail_and_rejects_header_rebinding() {
     let plaintext = json!({"status":"accepted"});
     let mut unsigned = arkret_test_kit::signed_event::SignedEventFixtureBuilder::new(
         "ak.rsvp.set", scope.clone(), fixture::account_actor("did:web:alice.example"),
-        json!({"event_ref":strand,"occurrence":null,"entry":{"schedule_basis_refs":[reference(93)],"response":plaintext}}),
+        json!({"event_strand_id":strand,"occurrence":null,"entry":{"schedule_basis_event_ids":[reference(93)],"response":plaintext}}),
     ).build_unsigned().unwrap();
     let mut material = fixture::content::material(&alice, "ak.rsvp.set", &group_ref);
     material.outer_event =
@@ -2547,8 +2548,8 @@ fn rsvp_original_survives_a_cold_empty_tail_and_rejects_header_rebinding() {
         )
         .unwrap();
     let envelope = arkret_sdk::mls::encrypted_envelope_from_payload(&encrypted).unwrap();
-    unsigned.payload = serde_json::from_value(json!({"event_ref":strand,"occurrence":null,
-        "entry":{"schedule_basis_refs":[reference(93)],"encrypted_response":envelope}}))
+    unsigned.payload = serde_json::from_value(json!({"event_strand_id":strand,"occurrence":null,
+        "entry":{"schedule_basis_event_ids":[reference(93)],"encrypted_response":envelope}}))
     .unwrap();
     let signer = arkret_test_kit::keys::seeded_signer(
         "did:web:alice.example".parse().unwrap(),
@@ -2726,7 +2727,7 @@ fn rsvp_original_survives_a_cold_empty_tail_and_rejects_header_rebinding() {
     );
     assert!(open(&cold, &MemorySecureKeyStore::new(), &cell, &winner).is_none());
     let mut wrong = winner.clone();
-    wrong.entry["schedule_basis_refs"] = json!([reference(95)]);
+    wrong.entry["schedule_basis_event_ids"] = json!([reference(95)]);
     assert!(open(&cold, &secure, &cell, &wrong).is_none());
     let mut wrong_cell = cell.clone();
     wrong_cell.occurrence = Some("2026-11-10".into());
@@ -2909,7 +2910,7 @@ fn calendar_current_projection_cannot_replace_missing_original_encryption_header
     };
     let mut bad = rows.clone();
     let arkret_wire::CurrentState::Value { value, .. } = &mut bad[1];
-    value["metadata_context"]["signer_id"] =
+    value["metadata_context"]["signer_actor_id"] =
         json!(fixture::account_actor("did:web:mallory.example"));
     fixture::install_current_entries(&mut state, realm, bad);
     assert!(open(&state, &secure).is_none());

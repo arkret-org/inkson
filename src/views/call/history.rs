@@ -347,7 +347,7 @@ fn presentation(transcript: bool, mime: &str, clear: &[u8]) -> anyhow::Result<Ou
 enum Selection {
     Closed,
     Index,
-    Open(CurrentState),
+    Open(Box<CurrentState>),
     Revoked,
 }
 
@@ -416,7 +416,7 @@ pub(crate) fn panel(scope: &Scope, context: Rc<InksonContext>, parent: ScopeRef)
                 );
             }
             Selection::Index => None,
-            Selection::Open(row) => Some(row),
+            Selection::Open(row) => Some(*row),
         };
         let back = selected.is_some();
         let context = context.clone();
@@ -472,8 +472,9 @@ pub(crate) fn panel(scope: &Scope, context: Rc<InksonContext>, parent: ScopeRef)
                                     button(
                                         format!("{action} · {created} · {segment}"),
                                         move || {
-                                            selection
-                                                .revise(|next| *next = Selection::Open(row.clone()))
+                                            selection.revise(|next| {
+                                                *next = Selection::Open(Box::new(row.clone()))
+                                            })
                                         },
                                     )
                                 }

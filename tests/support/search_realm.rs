@@ -9,6 +9,17 @@ pub fn at(seconds: i64) -> chrono::DateTime<Utc> {
     Utc.timestamp_opt(1_800_000_000 + seconds, 0).unwrap()
 }
 
+// Only used before computing the content address. Both seals replace it
+// with an Ed25519 signature over the final ID and check the resulting object.
+fn unsigned_placeholder() -> DetachedObjectSignature {
+    DetachedObjectSignature {
+        verification_method: DidUrl::new("did:web:station.example#realm-authority").unwrap(),
+        created_at: at(50),
+        signature: arkret_wire::Base64UrlString::new(arkret_sdk::base64url_encode([0u8; 64]))
+            .unwrap(),
+    }
+}
+
 fn signature(value: &Value, context: DetachedSignatureContext) -> DetachedObjectSignature {
     arkret_signatures::detached_object::sign_detached_object(
         value,
@@ -55,7 +66,7 @@ fn accepted(event: Event, previous: Option<&CommittedEventFullView>) -> Committe
         authority_ref: StreamCommitAuthorityRef::GenesisOrChangeEvent(event.event_id.clone()),
         committed_at: at(50),
         producer_signer_fact_digest: None,
-        signature: signature(&json!({}), DetachedSignatureContext::StreamCommit),
+        signature: unsigned_placeholder(),
     };
     let identity =
         canonical::canonical::unsigned_value(&commit, &["commit_id", "signature"]).unwrap();
@@ -718,7 +729,7 @@ impl Fixture {
                     .into(),
             },
             created_at: at(10),
-            signature: signature(&json!({}), DetachedSignatureContext::RealmSnapshot),
+            signature: unsigned_placeholder(),
         };
         seal(&mut snapshot);
         Self {

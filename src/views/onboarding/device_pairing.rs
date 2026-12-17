@@ -4,15 +4,8 @@
 //! reads the authorized pairing status back. Both are network commands the
 //! device-setup screen calls, not view state.
 //!
-//! Staging is two server calls, in this order and no other. The anonymous
-//! stage mints an account-less record and the challenge inputs; only then can
-//! the candidate sign a target proof, because the proof commits to the request
-//! id, code, expiry, gate audience and server nonce that call produced — and,
-//! since the two-phase pairing contract, to the `AccountId` its pending
-//! account handoff is bound to. The authenticated finalize is what attaches
-//! that proof and moves the record from `staged` to `ready_for_claim`. Nothing
-//! may be shown to the user before finalize returns: a code, QR or link handed
-//! out against a `staged` record points at something no sibling can claim.
+//! The authenticated candidate signs its exact device material before creation.
+//! Only a verified ready-for-claim receipt may be handed to an approving device.
 
 #[derive(Clone, Debug)]
 pub(super) struct DeviceSetupPairingRequest {
@@ -21,6 +14,7 @@ pub(super) struct DeviceSetupPairingRequest {
     pub(super) device_id: arkret_sdk::DeviceId,
     pub(super) deep_link: String,
     pub(super) target_proof: arkret_sdk::DevicePairingTargetProof,
+    pub(super) expires_at: chrono::DateTime<chrono::Utc>,
 }
 
 pub(super) fn device_pairing_handoff_token(
@@ -43,7 +37,7 @@ pub(super) fn device_pairing_deep_link(
     let proof =
         arkret_sdk::base64url_encode(arkret_sdk::canonical::canonical_json_bytes(target_proof)?);
     Ok(format!(
-        "{}/_arkret/open/device-pairing/resolve#token={token}&proof={proof}",
+        "{}/_arkret/open/device-pairings/resolve#token={token}&proof={proof}",
         base_url.trim_end_matches('/'),
     ))
 }
@@ -90,11 +84,26 @@ pub(super) async fn stage_device_setup_pairing(
     let client_nonce =
         arkret_sdk::DevicePairingNonce::new(arkret_sdk::base64url_encode(client_nonce_bytes))
             .map_err(anyhow::Error::msg)?;
-    let stage_body = arkret_sdk::DevicePairingStageRequestBody {
+    let http = crate::identity::account_auth::account_handoff_client(handoff)?;
+    let target_proof = crate::identity::device_pairing::sign_target_proof(
+        &signer,
+        &authority,
+        &target_device,
+        arkret_sdk::PairingProofContext {
+            gate_audience_uri: http.base_url().origin().ascii_serialization(),
+            client_nonce: client_nonce.clone(),
+            issued_at: arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+        },
+    )
+    .await?;
+    let stage_body = arkret_sdk::DevicePairingCreateRequestBody {
+        device_id: target_device.clone(),
+        hpke_key: target_proof.hpke_key.clone(),
+        algorithms: target_proof.algorithms.clone(),
+        target_proof: target_proof.clone(),
         new_device_public_key: arkret_sdk::PublicKey {
             kty: arkret_sdk::NonEmptyString::new("OKP".to_owned()).map_err(anyhow::Error::msg)?,
-            kid: arkret_sdk::NonEmptyString::new(target_device.to_string())
-                .map_err(anyhow::Error::msg)?,
+            device_id: target_device.clone(),
             algorithm: arkret_sdk::NonEmptyString::new("Ed25519".to_owned())
                 .map_err(anyhow::Error::msg)?,
             key: arkret_sdk::Base64UrlString::new(public_key.to_owned())
@@ -114,11 +123,13 @@ pub(super) async fn stage_device_setup_pairing(
             ..Default::default()
         }),
     };
-    let http = crate::transport::TransportClient::unauthenticated(&handoff.station_url)?
-        .sdk_http_client()?;
-    let stage = http.device_pairing_stage(&stage_body).await?;
+    let stage = http.device_pairing_create(&stage_body).await?;
+    anyhow::ensure!(
+        stage.state == arkret_sdk::DevicePairingState::ReadyForClaim,
+        "pairing is not ready for claim"
+    );
     let challenge =
-        arkret_sdk::signatures::device_pairing::ServerDevicePairingChallenge::from_stage(
+        arkret_sdk::signatures::device_pairing::ServerDevicePairingChallenge::from_create(
             &stage_body,
             &stage,
         );
@@ -127,20 +138,13 @@ pub(super) async fn stage_device_setup_pairing(
             &stage_body.new_device_public_key,
             &challenge,
         )?;
-    let target_proof = crate::identity::device_pairing::sign_target_proof(
-        &signer,
+    arkret_sdk::signatures::device_pairing::verify_server_device_pairing_target_proof(
+        &stage_body.new_device_public_key,
+        &challenge,
         &authority,
-        &target_device,
-        transcript_digest,
-    )
-    .await?;
-    finalize_device_setup_pairing(
-        handoff,
-        &stage.device_pairing_request_id,
-        &stage.pairing_code,
         &target_proof,
-    )
-    .await?;
+        chrono::Utc::now(),
+    )?;
     let token =
         device_pairing_handoff_token(&stage.device_pairing_request_id, &stage.pairing_code)?;
     let deep_link = device_pairing_deep_link(&handoff.station_url, &token, &target_proof)?;
@@ -154,6 +158,8 @@ pub(super) async fn stage_device_setup_pairing(
         secure_store.as_ref(),
         &crate::identity::device_pairing::PendingDevicePairingVerification {
             principal_did,
+            confirmation: None,
+            transcript_digest,
             account_id: authority,
             request_id: stage.device_pairing_request_id.clone(),
             pairing_code: stage.pairing_code.clone(),
@@ -164,39 +170,12 @@ pub(super) async fn stage_device_setup_pairing(
     .await?;
     Ok(DeviceSetupPairingRequest {
         request_id: stage.device_pairing_request_id,
+        expires_at: stage.expires_at,
         pairing_code: stage.pairing_code,
         device_id: target_device,
         deep_link,
         target_proof,
     })
-}
-
-/// Attach the signed target proof to the staged record under the candidate's
-/// own pending account handoff.
-///
-/// The handoff is the only thing that tells the service which account the
-/// record belongs to, so this call is authenticated while the stage before it
-/// is not. It is one way and idempotent for an identical intent, which is why
-/// a retried staging screen must not mint a second request.
-async fn finalize_device_setup_pairing(
-    handoff: &crate::state::PendingAccountHandoff,
-    request_id: &arkret_sdk::DevicePairingRequestId,
-    pairing_code: &arkret_sdk::DevicePairingCode,
-    target_proof: &arkret_sdk::DevicePairingTargetProof,
-) -> anyhow::Result<()> {
-    let outcome = crate::identity::account_auth::account_handoff_client(handoff)?
-        .auth_finalize_device_pairing(&arkret_sdk::DevicePairingFinalizeRequestBody {
-            device_pairing_request_id: request_id.clone(),
-            pairing_code: pairing_code.clone(),
-            target_proof: target_proof.clone(),
-        })
-        .await?;
-    if outcome.device_pairing_request_id != *request_id
-        || outcome.state != arkret_sdk::DevicePairingState::ReadyForClaim
-    {
-        anyhow::bail!("device pairing finalize did not report this request ready for claim");
-    }
-    Ok(())
 }
 
 pub(super) async fn check_device_setup_pairing(
@@ -211,6 +190,51 @@ pub(super) async fn check_device_setup_pairing(
             pairing_code: request.pairing_code.clone(),
         })
         .await?;
+    if outcome.state == arkret_sdk::DevicePairingState::CandidatePending {
+        anyhow::ensure!(
+            chrono::Utc::now() < request.expires_at,
+            "pairing request expired"
+        );
+        let candidate = outcome
+            .candidate
+            .ok_or_else(|| anyhow::anyhow!("Station omitted the pending candidate"))?;
+        let proof =
+            crate::identity::endpoint_issuance::answer(&request.target_proof, candidate.into())
+                .await?;
+        crate::identity::device_pairing::freeze_target_confirmation(
+            handoff,
+            &request.request_id,
+            &request.pairing_code,
+            &request.target_proof,
+            &proof,
+        )
+        .await?;
+        let confirm = arkret_sdk::DevicePairingConfirmRequestBody {
+            device_pairing_request_id: request.request_id.clone(),
+            pairing_code: request.pairing_code.clone(),
+            candidate_digest: proof.candidate_digest,
+            candidate_pop_signature: proof.candidate_pop_signature,
+        };
+        // Confirm is a holder-only command on the Coauth gate. Never forward
+        // the pending handoff grant or the Station's session credentials.
+        let gate = crate::identity::session_refresh::sdk_base_url_from_gate_account_base_url(
+            &handoff.gate_account_base_url,
+        )?;
+        anyhow::ensure!(
+            gate.origin().ascii_serialization() == request.target_proof.context().gate_audience_uri,
+            "pairing gate changed after the target signed its proof"
+        );
+        let confirm_http = arkret_sdk::http_client::ClientBuilder::new(gate)
+            .allow_insecure_localhost()
+            .build()?;
+        return Ok(confirm_http
+            .device_pairing_confirm(
+                &confirm,
+                &crate::identity::device_pairing::exchange_key(&confirm)?,
+            )
+            .await?
+            .state);
+    }
     if outcome.state != arkret_sdk::DevicePairingState::Authorized {
         return Ok(outcome.state);
     }

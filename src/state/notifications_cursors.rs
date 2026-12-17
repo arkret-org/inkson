@@ -75,9 +75,15 @@ impl LocalStateStore {
 
     pub fn apply_read_cursor_outcome(
         &mut self,
-        outcome: arkret_sdk::ReadCursorMarker,
+        (actor, outcome): (arkret_sdk::ActorId, arkret_sdk::ReadCursorMarker),
     ) -> anyhow::Result<ReadMarkerRecord> {
         self.ensure_cached_loaded();
+        if let Some(account) = self.active_authority() {
+            anyhow::ensure!(
+                actor.as_account_id() == Some(&account),
+                "read cursor belongs to another account"
+            );
+        }
         let marker = ReadMarkerRecord {
             body: ReadMarkerBody {
                 schema: SchemaId::READ_CURSOR_V1.to_owned(),
@@ -85,7 +91,7 @@ impl LocalStateStore {
                 read_scope: outcome.read_scope,
                 position: outcome.position,
             },
-            actor: outcome.actor_id.to_string(),
+            actor: actor.to_string(),
             device_id: outcome.device_id.to_string(),
             updated_at: outcome.updated_at,
         };

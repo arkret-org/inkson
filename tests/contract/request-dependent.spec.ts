@@ -29,8 +29,8 @@ test("invite locator revoke preserves the actual locator in the closed current o
 
 test("effective grants accept the actual subject_actor_id query and expose closed empty current rows", async () => {
   const handler = await fixture();
-  const query = new URLSearchParams({ realm_id: DEMO_REALM, subject_actor_id: JSON.stringify(CURRENT_ACCOUNT_ACTOR_ID) });
-  const result = await driveOnce(handler, { method: "GET", url: `https://local.host/_arkret/self/authz/effective-grants?${query}` });
+  const result = await driveOnce(handler, { method: "POST", url: "https://local.host/_arkret/self/authz/effective-grants/resolve",
+    postData: { realm_id: DEMO_REALM, subject_actor_id: CURRENT_ACCOUNT_ACTOR_ID } });
   expect(result?.status).toBe(200);
   expect(result?.body).toMatchObject({ grants: [], state_digest: expect.stringMatching(/^sha256:[a-f0-9]{64}$/) });
 });
@@ -40,7 +40,7 @@ test("ICE response preserves the typed Account actor from the actual request", a
   const body = { realm_id: DEMO_REALM, call_id: "ak:call:AbhvODyrIRCskAIoS9IXLjMfD-Zsr8lwDpiCU_zLR4it", actor_id: CURRENT_ACCOUNT_ACTOR_ID,
     device_id: "ak:device:01964137-0000-7000-8000-0000000000a1", mode: "p2p" };
   validateMockSchema("schemas/media-operations.schema.json#/$defs/media_ice_configuration_request_body", body);
-  const result = await driveOnce(handler, { method: "POST", url: "https://local.host/_arkret/self/rtc/ice-config", postData: body });
+  const result = await driveOnce(handler, { method: "POST", url: "https://local.host/_arkret/self/rtc/ice-configurations/resolve", postData: body });
   expect(result?.status).toBe(200);
   expect(result?.body).toMatchObject({ realm_id: body.realm_id, call_id: body.call_id, actor_id: body.actor_id, device_id: body.device_id });
   // The shared builder verifies the real signature. This is not TURN admission.

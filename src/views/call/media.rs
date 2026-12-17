@@ -1160,7 +1160,7 @@ pub(super) async fn bind_media_lease(
 ) -> Result<(), String> {
     let realm = join.realm_id.clone();
     let call = join.call_id.clone();
-    let requested = join.desired_media.clone();
+    let requested = join.desired_media;
     let store = store.clone();
     let initial = |grant: &arkret_sdk::CallInvitationMedia| {
         (!requested.audio || grant.audio)
@@ -1227,24 +1227,24 @@ fn collect_roster_endpoint_exclusions(
     let active_endpoints = |roster: &arkret_sdk::CallRosterCurrentValue| {
         let mut set = std::collections::BTreeSet::<(String, String)>::new();
         for entry in &roster.entries {
-            if let arkret_sdk::CallRosterDelta::Join { participant } = &entry.value {
-                if let arkret_sdk::EndpointId::Device { device_id } = &participant.endpoint {
-                    set.insert((participant.actor_id.to_string(), device_id.to_string()));
-                }
+            if let arkret_sdk::CallRosterDelta::Join { participant } = &entry.value
+                && let arkret_sdk::EndpointId::Device { device_id } = &participant.endpoint
+            {
+                set.insert((participant.actor_id.to_string(), device_id.to_string()));
             }
         }
         set
     };
     let next_set = active_endpoints(next_roster);
     for entry in &old_roster.entries {
-        if let arkret_sdk::CallRosterDelta::Join { participant } = &entry.value {
-            if let arkret_sdk::EndpointId::Device { device_id } = &participant.endpoint {
-                let key = (participant.actor_id.to_string(), device_id.to_string());
-                if !next_set.contains(&key) {
-                    let target = (participant.actor_id.clone(), Some(device_id.to_string()));
-                    if !exclusions.contains(&target) {
-                        exclusions.push(target);
-                    }
+        if let arkret_sdk::CallRosterDelta::Join { participant } = &entry.value
+            && let arkret_sdk::EndpointId::Device { device_id } = &participant.endpoint
+        {
+            let key = (participant.actor_id.to_string(), device_id.to_string());
+            if !next_set.contains(&key) {
+                let target = (participant.actor_id.clone(), Some(device_id.to_string()));
+                if !exclusions.contains(&target) {
+                    exclusions.push(target);
                 }
             }
         }

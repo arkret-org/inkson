@@ -1,12 +1,22 @@
+use arkret_models_identity::ServiceResolutionCarrier;
 use serde_json::Value;
 use url::Url;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct InviteeResolution {
+    discovery: ServiceResolutionCarrier,
     pub invite_address: arkret_sdk::InviteAddress,
     pub handle: Option<String>,
     pub introduction_evidence: arkret_sdk::IntroductionEvidence,
     pub introduction_evidence_digest: String,
+}
+
+impl std::fmt::Debug for InviteeResolution {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InviteeResolution")
+            .field("account_id", self.account_id())
+            .finish_non_exhaustive()
+    }
 }
 
 impl InviteeResolution {
@@ -21,6 +31,7 @@ pub(crate) struct ContactRequestAddressing {
 }
 
 fn invitee_resolution(
+    discovery: ServiceResolutionCarrier,
     invite_address: arkret_sdk::InviteAddress,
     handle: Option<String>,
     introduction_evidence: arkret_sdk::IntroductionEvidence,
@@ -28,10 +39,10 @@ fn invitee_resolution(
     invite_address
         .validate()
         .map_err(|err| anyhow::anyhow!("invalid invite_address: {err}"))?;
-    let introduction_evidence_value = serde_json::to_value(&introduction_evidence)?;
-    let introduction_evidence_digest =
-        crate::canonical::canonical_sha256(&introduction_evidence_value)?;
+    discovery.validate_shape(&invite_address.account_id.station_id)?;
+    let introduction_evidence_digest = introduction_evidence.delivery_digest()?.to_string();
     Ok(InviteeResolution {
+        discovery,
         invite_address,
         handle,
         introduction_evidence,
@@ -39,41 +50,133 @@ fn invitee_resolution(
     })
 }
 
-fn explicit_invitee_resolution(
-    invite_address: arkret_sdk::InviteAddress,
-    handle: Option<String>,
+/// Host input carries the discovery material independently of the
+/// account-only address sent on the delivery operation.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExplicitInviteTarget {
+    account_id: arkret_sdk::AccountId,
+    service_resolution: ServiceResolutionCarrier,
+}
+
+fn validate_invite_endpoint(endpoint: &Url) -> anyhow::Result<()> {
+    arkret_models_discovery::validate_connection_url(endpoint, false)?;
+    anyhow::ensure!(
+        endpoint
+            .host_str()
+            .is_some_and(arkret_identity::host_is_safe_for_outbound),
+        "invalid public invite endpoint"
+    );
+    Ok(())
+}
+
+async fn public_invite_client(endpoint: Url) -> anyhow::Result<arkret_sdk::http_client::Client> {
+    validate_invite_endpoint(&endpoint)?;
+    let builder = arkret_sdk::http_client::ClientBuilder::new(endpoint.clone());
+    #[cfg(not(target_arch = "wasm32"))]
+    let builder = {
+        let guard = arkret_egress_reqwest::EgressGuard::public_https();
+        let target = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            guard.lock_url_async(&endpoint, "invitation discovery"),
+        )
+        .await??;
+        let client = target
+            .apply_to_client_builder(
+                reqwest::Client::builder()
+                    .timeout(std::time::Duration::from_secs(15))
+                    .no_proxy()
+                    .redirect(reqwest::redirect::Policy::none()),
+            )
+            .build()?;
+        builder.http_client_without_redirects(client)
+    };
+    Ok(builder.build()?)
+}
+
+async fn verify_invite_station(
+    discovery: &arkret_sdk::http_client::Client,
+    invitee: InviteeResolution,
+    scan: Option<(&str, &str)>,
 ) -> anyhow::Result<InviteeResolution> {
-    invitee_resolution(
-        invite_address,
-        handle,
-        arkret_sdk::IntroductionEvidence::ExplicitAddress,
+    let station = &invitee.account_id().station_id;
+    let resolution = match &invitee.discovery {
+        ServiceResolutionCarrier::Inline { inline } => inline.clone(),
+        ServiceResolutionCarrier::ResolutionUrl { resolution_url } => {
+            let url = Url::parse(resolution_url)?;
+            let resolver = public_invite_client(url.join("/")?).await?;
+            resolver.open_service_resolution(station).await?
+        }
+    };
+    let now = crate::clock::now_utc();
+    resolution.validate_shape(station, now)?;
+    anyhow::ensure!(
+        resolution.service_kind == "station",
+        "invite target is not a Station"
+    );
+    let document = &resolution.normalized_did_document;
+    let current = discovery
+        .resolve_service_from_did(&document.id, arkret_sdk::ServiceKind::Station)
+        .await?;
+    bind_invite_resolution(
+        invitee,
+        &resolution,
+        &current,
+        scan,
+        crate::clock::now_utc(),
     )
 }
 
-fn invite_address(
-    subject_id: &str,
-    recipient_id: &str,
-) -> anyhow::Result<arkret_sdk::InviteAddress> {
-    let _subject = arkret_sdk::DidCoreId::new(subject_id.trim().to_owned())
-        .map_err(|err| anyhow::anyhow!("invalid invite subject core_id `{subject_id}`: {err}"))?;
-    let _recipient_service =
-        arkret_sdk::DidCoreId::new(recipient_id.trim().to_owned()).map_err(|err| {
-            anyhow::anyhow!("invalid invite recipient service core_id `{recipient_id}`: {err}")
-        })?;
-    anyhow::bail!(
-        "DID + server invite addressing omits service_resolution; use a principal locator or invite address carrying current resolution evidence"
-    )
-}
-
-/// The direct-DID Contact path uses explicit-address introduction evidence
-/// and the independent directional `invite` gate. Invite `consent_grant_ref`
-/// instead names the invitee's accepted `ak.consent.replace` for the complete
-/// inviter peer with an `invite` permission; reception still checks that peer's
-/// current permission set, window and constraints.
-fn contact_explicit_address_evidence_digest() -> anyhow::Result<String> {
-    crate::canonical::canonical_sha256(&serde_json::json!({
-        "kind": "explicit_address",
-    }))
+fn bind_invite_resolution(
+    invitee: InviteeResolution,
+    resolution: &arkret_models_identity::AuthenticatedServiceResolution,
+    current: &arkret_models_identity::AuthenticatedServiceResolution,
+    scan: Option<(&str, &str)>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> anyhow::Result<InviteeResolution> {
+    let station = &invitee.account_id().station_id;
+    let document = &resolution.normalized_did_document;
+    current.validate_shape(station, now)?;
+    anyhow::ensure!(
+        current.normalized_did_document == *document
+            && current.method_history_evidence.boundary().to_version_id
+                == resolution.method_history_evidence.boundary().to_version_id,
+        "invite discovery evidence differs from current Station authority"
+    );
+    if document.id.method() == "webvh" {
+        arkret_identity::verify_authenticated_service_resolution_history(resolution, station, now)?;
+    }
+    let endpoint = Url::parse(&current.projection()?.base_url)?;
+    validate_invite_endpoint(&endpoint)?;
+    if let ServiceResolutionCarrier::ResolutionUrl { resolution_url } = &invitee.discovery {
+        anyhow::ensure!(
+            Url::parse(resolution_url)?.origin() == endpoint.origin(),
+            "invite discovery origin differs from Station"
+        );
+    }
+    if let Some((origin, _)) = scan {
+        anyhow::ensure!(
+            Url::parse(origin)? == endpoint,
+            "locator origin differs from Station"
+        );
+    }
+    if let arkret_sdk::IntroductionEvidence::LocatorRef { principal_locator } =
+        &invitee.introduction_evidence
+    {
+        arkret_identity::verify_principal_locator(
+            principal_locator,
+            invitee.account_id(),
+            resolution,
+            scan.map(|(_, token)| token),
+            now,
+        )?;
+    }
+    anyhow::ensure!(
+        invitee.introduction_evidence.delivery_digest()?.as_str()
+            == invitee.introduction_evidence_digest,
+        "invitation evidence changed"
+    );
+    Ok(invitee)
 }
 
 fn invitee_from_principal_locator(
@@ -84,6 +187,7 @@ fn invitee_from_principal_locator(
         .map_err(|err| anyhow::anyhow!("principal locator validation failed: {err}"))?;
     let address = locator.invite_address();
     invitee_resolution(
+        locator.service_resolution.clone(),
         address,
         None,
         arkret_sdk::IntroductionEvidence::LocatorRef {
@@ -93,19 +197,39 @@ fn invitee_from_principal_locator(
 }
 
 fn invitee_from_target_json(target: &str) -> anyhow::Result<Option<InviteeResolution>> {
-    let value = match serde_json::from_str::<Value>(target) {
-        Ok(value) => value,
-        Err(_) => return Ok(None),
+    use arkret_sdk::canonical::canonical::{
+        MAX_CANONICAL_JSON_BODY_INGRESS_BYTES, parse_json_rejecting_duplicate_keys_within,
     };
+    if !target.trim_start().starts_with('{') {
+        return Ok(None);
+    }
+    let invalid = || anyhow::anyhow!("invalid invite target representation");
+    let value = parse_json_rejecting_duplicate_keys_within(
+        target.as_bytes(),
+        MAX_CANONICAL_JSON_BODY_INGRESS_BYTES,
+    )
+    .map_err(|_| invalid())?;
     if value.get("schema").and_then(Value::as_str)
         == Some(arkret_sdk::SchemaId::PRINCIPAL_LOCATOR_V1)
     {
-        let locator: arkret_sdk::PrincipalLocator = serde_json::from_value(value)?;
+        let locator: arkret_sdk::PrincipalLocator =
+            serde_json::from_value(value.clone()).map_err(|_| invalid())?;
+        if serde_json::to_value(&locator)? != value {
+            return Err(invalid());
+        }
         return invitee_from_principal_locator(locator).map(Some);
     }
     if value.get("account_id").is_some() {
-        let address: arkret_sdk::InviteAddress = serde_json::from_value(value)?;
-        return explicit_invitee_resolution(address, None).map(Some);
+        let target: ExplicitInviteTarget = serde_json::from_value(value)?;
+        return invitee_resolution(
+            target.service_resolution,
+            arkret_sdk::InviteAddress {
+                account_id: target.account_id,
+            },
+            None,
+            arkret_sdk::IntroductionEvidence::ExplicitAddress,
+        )
+        .map(Some);
     }
     anyhow::bail!("invite target JSON must be a principal locator or invite address")
 }
@@ -122,13 +246,16 @@ fn locator_url_token(url: &Url) -> anyhow::Result<String> {
         .map(str::trim)
         .filter(|fragment| !fragment.is_empty())
         .ok_or_else(|| anyhow::anyhow!("invite locator URL must include a #token fragment"))?;
-    url::form_urlencoded::parse(fragment.as_bytes())
-        .find(|(key, _)| key == "token" || key == "locator_token")
-        .map(|(_, value)| value.into_owned())
-        .filter(|token| !token.trim().is_empty())
-        .ok_or_else(|| {
-            anyhow::anyhow!("invite locator URL must include a non-empty #token fragment")
-        })
+    let mut tokens = url::form_urlencoded::parse(fragment.as_bytes())
+        .filter(|(key, _)| key == "token" || key == "locator_token");
+    let Some((_, token)) = tokens.next() else {
+        anyhow::bail!("invite locator URL must include a #token fragment")
+    };
+    anyhow::ensure!(
+        tokens.next().is_none() && !token.trim().is_empty(),
+        "invite locator URL requires exactly one non-empty token"
+    );
+    Ok(token.into_owned())
 }
 
 fn locator_url_origin(url: &Url) -> anyhow::Result<String> {
@@ -154,6 +281,10 @@ fn parse_invite_locator_url(target: &str) -> anyhow::Result<Option<(String, Stri
     if url.path() != "/_arkret/open/invite-locators/resolve" {
         anyhow::bail!("invite locator URL path must be /_arkret/open/invite-locators/resolve");
     }
+    anyhow::ensure!(
+        url.username().is_empty() && url.password().is_none(),
+        "invite locator URL credentials are forbidden"
+    );
     let token = locator_url_token(&url)?;
     Ok(Some((locator_url_origin(&url)?, token)))
 }
@@ -169,6 +300,13 @@ async fn resolve_principal_locator_url(
     let resolver = arkret_sdk::http_client::ClientBuilder::new(Url::parse(&origin)?)
         .allow_insecure_localhost()
         .build()?;
+    Ok(Some(request_principal_locator(&resolver, token).await?))
+}
+
+async fn request_principal_locator(
+    resolver: &arkret_sdk::http_client::Client,
+    token: String,
+) -> anyhow::Result<arkret_sdk::PrincipalLocator> {
     let body = arkret_sdk::InviteLocatorResolveRequestBody::new(token);
     body.validate_minimal()
         .map_err(|err| anyhow::anyhow!("invalid invite locator token: {err}"))?;
@@ -189,7 +327,7 @@ async fn resolve_principal_locator_url(
             }
         })?;
     locator.validate_minimal()?;
-    Ok(Some(locator))
+    Ok(locator)
 }
 
 fn token_value<'a>(token: &'a str, names: &[&str]) -> Option<&'a str> {
@@ -217,8 +355,8 @@ fn parse_explicit_invite_target(target: &str) -> anyhow::Result<Option<InviteeRe
             server = Some(value);
         }
     }
-    if let (Some(subject), Some(server)) = (subject, server) {
-        return explicit_invitee_resolution(invite_address(subject, server)?, None).map(Some);
+    if subject.is_some() && server.is_some() {
+        anyhow::bail!("DID + server invite addressing omits service_resolution");
     }
     let core_ids: Vec<&str> = tokens
         .iter()
@@ -226,13 +364,7 @@ fn parse_explicit_invite_target(target: &str) -> anyhow::Result<Option<InviteeRe
         .filter(|token| arkret_sdk::DidCoreId::new((*token).to_owned()).is_ok())
         .collect();
     if core_ids.len() == 2 {
-        let (subject, server) =
-            if core_ids[1].contains(":users:") && !core_ids[0].contains(":users:") {
-                (core_ids[1], core_ids[0])
-            } else {
-                (core_ids[0], core_ids[1])
-            };
-        return explicit_invitee_resolution(invite_address(subject, server)?, None).map(Some);
+        anyhow::bail!("DID + server invite addressing omits service_resolution");
     }
     Ok(None)
 }
@@ -240,31 +372,76 @@ fn parse_explicit_invite_target(target: &str) -> anyhow::Result<Option<InviteeRe
 impl crate::transport::TransportClient {
     // ── Identity & Directory ────────────────────────────────────────
 
+    pub(crate) async fn dispatch_new_invite(
+        &self,
+        operation: &crate::operation::LocalOperation,
+        invitee: &InviteeResolution,
+    ) -> anyhow::Result<(arkret_sdk::EventId, arkret_sdk::InviteDeliveryResponseBody)> {
+        let authored = self
+            .event_submitter()?
+            .author_independent_events(vec![operation.intent().clone()])
+            .await?;
+        let [authored] = <[_; 1]>::try_from(authored)
+            .map_err(|_| anyhow::anyhow!("invitation requires one signed Event"))?;
+        let event = authored.into_event();
+        let id = event.event_id.clone();
+        let outcome = self
+            .dispatch_invite_material(
+                invitee,
+                None,
+                Some(event),
+                operation.local_operation_id().to_string(),
+            )
+            .await?;
+        Ok((id, outcome))
+    }
+
     pub(crate) async fn dispatch_accepted_invite(
         &self,
         accepted_event_id: &str,
         invitee: &InviteeResolution,
     ) -> anyhow::Result<arkret_sdk::InviteDeliveryResponseBody> {
-        let event_id = arkret_sdk::EventId::new(accepted_event_id.to_owned())
-            .map_err(|error| anyhow::anyhow!("accepted invite event id is invalid: {error}"))?;
-        let idempotency_key = arkret_sdk::InviteId::from_event_id(&event_id).to_string();
-        // The self dispatch endpoint resolves the already accepted Event from
-        // durable local storage.  Carrying the full Event here would be the
-        // peer-delivery wire shape and is rejected by the closed self schema.
+        let event_id = arkret_sdk::EventId::new(accepted_event_id.to_owned())?;
+        self.dispatch_invite_material(
+            invitee,
+            Some(arkret_sdk::InviteId::from_event_id(&event_id)),
+            None,
+            arkret_sdk::InviteId::from_event_id(&event_id).to_string(),
+        )
+        .await
+    }
+
+    async fn dispatch_invite_material(
+        &self,
+        invitee: &InviteeResolution,
+        invite_id: Option<arkret_sdk::InviteId>,
+        signed_invite_event: Option<arkret_sdk::Event>,
+        idempotency_key: String,
+    ) -> anyhow::Result<arkret_sdk::InviteDeliveryResponseBody> {
+        let http = self.sdk_http_client()?;
+        let invitee = verify_invite_station(&http, invitee.clone(), None).await?;
         let delivery = arkret_sdk::SelfInviteDispatchRequestBody {
             schema: arkret_sdk::SchemaId::INVITE_DELIVERY_REQUEST_V1.to_owned(),
-            invite_event_id: event_id,
-            invite_address: invitee.invite_address.clone(),
-            introduction_evidence: invitee.introduction_evidence.clone(),
-            idempotency_key,
+            invite_id,
+            signed_invite_event,
+            invite_address: invitee.invite_address,
+            service_resolution: (!matches!(
+                invitee.introduction_evidence,
+                arkret_sdk::IntroductionEvidence::LocatorRef { .. }
+            ))
+            .then_some(invitee.discovery),
+            introduction_evidence: invitee.introduction_evidence,
         };
-        delivery
-            .validate_minimal()
-            .map_err(|error| anyhow::anyhow!("invite delivery request is invalid: {error}"))?;
-        self.sdk_http_client()?
-            .dispatch_invite(&delivery)
-            .await
-            .map_err(Into::into)
+        delivery.validate_minimal()?;
+        // The reply can be lost after admission. Keep both the exact signed
+        // request and the key fixed for an in-memory retry.
+        match http.dispatch_invite(&delivery, &idempotency_key).await {
+            Err(
+                arkret_sdk::http_client::Error::Http(_)
+                | arkret_sdk::http_client::Error::Api { status: 503, .. },
+            ) => Ok(http.dispatch_invite(&delivery, &idempotency_key).await?),
+            result => Ok(result?),
+        }
     }
 
     pub(crate) async fn contact_request_addressing(
@@ -312,15 +489,37 @@ impl crate::transport::TransportClient {
         actor_id: &str,
         contact_account: &arkret_sdk::AccountId,
     ) -> anyhow::Result<(String, String)> {
-        let _ = (
+        let http = self.sdk_http_client()?;
+        let station = self.describe_cached().await?;
+        anyhow::ensure!(
+            station.service_id == contact_account.station_id,
+            "a remote contact requires service_resolution; refresh through a principal locator"
+        );
+        let inline = http
+            .open_service_resolution(&contact_account.station_id)
+            .await?;
+        let candidate = invitee_resolution(
+            ServiceResolutionCarrier::Inline { inline },
+            arkret_sdk::InviteAddress {
+                account_id: contact_account.clone(),
+            },
+            None,
+            arkret_sdk::IntroductionEvidence::ExplicitAddress,
+        )?;
+        let invitee = verify_invite_station(&http, candidate, None).await?;
+        let event = crate::operation::ak_ops::invite_create_structured(
             realm_id,
             actor_id,
-            contact_account,
-            contact_explicit_address_evidence_digest()?,
-        );
-        anyhow::bail!(
-            "the contact AccountId identifies its Station but carries no authenticated service_resolution; refresh the contact through a principal locator before inviting"
-        )
+            contact_account.clone(),
+            None,
+            &invitee.introduction_evidence_digest,
+        )?
+        .build_sdk_event("inkson")?;
+        let (id, _) = self.dispatch_new_invite(&event, &invitee).await?;
+        Ok((
+            id.to_string(),
+            arkret_sdk::InviteId::from_event_id(&id).to_string(),
+        ))
     }
 
     pub async fn resolve_invitee_for_invite(
@@ -334,15 +533,22 @@ impl crate::transport::TransportClient {
             anyhow::bail!("invite target is required");
         }
         if let Some(invitee) = invitee_from_target_json(target)? {
-            return Ok(invitee);
+            return verify_invite_station(&self.sdk_http_client()?, invitee, None).await;
         }
-        if let Some(locator) = resolve_principal_locator_url(target).await? {
-            return invitee_from_principal_locator(locator);
+        if let Some((origin, token)) = parse_invite_locator_url(target)? {
+            let resolver = public_invite_client(Url::parse(&origin)?).await?;
+            let locator = request_principal_locator(&resolver, token.clone()).await?;
+            return verify_invite_station(
+                &self.sdk_http_client()?,
+                invitee_from_principal_locator(locator)?,
+                Some((&origin, &token)),
+            )
+            .await;
         }
 
         let _ = (realm_id, actor_id);
         if let Some(invitee) = parse_explicit_invite_target(target)? {
-            return Ok(invitee);
+            return verify_invite_station(&self.sdk_http_client()?, invitee, None).await;
         }
         anyhow::bail!(crate::i18n::tr("realm_admin.invite_invalid_target"))
     }
@@ -374,43 +580,158 @@ mod invite_addressing_tests {
         assert!(err.to_string().contains("fragment"));
     }
 
-    fn principal_locator_fixture() -> Value {
-        json!({
-            "schema": arkret_sdk::SchemaId::PRINCIPAL_LOCATOR_V1,
-            "account_id": {"principal_id": "ak:did_core:web:bob.example", "station_id": "ak:did_core:web:ps.bob.example"},
-            "service_resolution": {
-                "resolution_url": "https://ps.bob.example/_arkret/open/services/ak%3Adid_core%3Aweb%3Aps.bob.example/resolution"
+    #[test]
+    fn locator_scan_rejects_ambiguous_or_private_routes() {
+        for target in [
+            "https://user@ps.example/_arkret/open/invite-locators/resolve#token=1",
+            "https://ps.example/_arkret/open/invite-locators/resolve#token=1&locator_token=2",
+        ] {
+            assert!(parse_invite_locator_url(target).is_err());
+        }
+        for url in [
+            "http://ps.example/",
+            "https://127.0.0.1/",
+            "https://[::1]/",
+            "https://169.254.169.254/",
+        ] {
+            assert!(validate_invite_endpoint(&Url::parse(url).unwrap()).is_err());
+        }
+    }
+
+    fn signed_locator(
+        origin: &str,
+        token: &str,
+    ) -> (
+        arkret_sdk::PrincipalLocator,
+        arkret_models_identity::AuthenticatedServiceResolution,
+    ) {
+        use ed25519_dalek::Signer as _;
+        let now = crate::clock::now_utc_canonical();
+        let service = arkret_test_kit::service_identity::ServiceIdentityFixture::webvh(
+            &Url::parse(origin).unwrap(),
+            31,
+            [31; 32],
+            "signing-1",
+            now - chrono::Duration::minutes(15),
+            now,
+        )
+        .unwrap();
+        let resolution = &service.resolution;
+        let mut locator = arkret_sdk::PrincipalLocator {
+            schema: arkret_sdk::PrincipalLocator::SCHEMA.to_owned(),
+            account_id: arkret_sdk::AccountId::new(
+                arkret_sdk::DidCoreId::new("ak:did_core:web:bob.example").unwrap(),
+                service.service_id,
+            ),
+            service_resolution: ServiceResolutionCarrier::Inline {
+                inline: resolution.clone(),
             },
-            "issued_at": "2026-06-07T00:00:00.000Z",
-            "expires_at": "2026-06-07T00:15:00.000Z",
-            "locator_ref_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
-            "proofs": [{
-                "proof_purpose": "recipient_service_acceptance",
-                "proof": {
-                    "kind": "detached_jws",
-                    "verification_method": "did:web:ps.bob.example#server-key-1",
-                    "payload_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
-                    "created_at": "2026-06-07T00:00:00.000Z",
-                    "jws": "header..signature"
-                }
-            }],
-        })
+            route_assistance: None,
+            issued_at: now,
+            expires_at: now + chrono::Duration::minutes(15),
+            locator_ref_digest: arkret_sdk::Hash::new(arkret_sdk::canonical::sha256_digest(
+                token.as_bytes(),
+            ))
+            .unwrap(),
+            display_hint: None,
+            proofs: Vec::new(),
+        };
+        let mut proof = arkret_sdk::DetachedPayloadProof {
+            verification_method: service.verification_method,
+            payload_digest: Some(locator.payload_digest().unwrap()),
+            created_at: now,
+            domain: None,
+            audience: None,
+            proof_purpose: None,
+            jws: None,
+            signature: None,
+        };
+        let signature = service
+            .signing_key
+            .sign(&locator.proof_signing_bytes(&proof).unwrap());
+        proof.signature = Some(arkret_sdk::base64url_encode(signature.to_bytes()));
+        locator.proofs.push(arkret_sdk::PrincipalLocatorProof {
+            proof_purpose: arkret_sdk::PrincipalLocatorProofPurpose::RecipientServiceAcceptance,
+            proof,
+        });
+        arkret_identity::verify_principal_locator(
+            &locator,
+            &locator.account_id,
+            resolution,
+            Some(token),
+            now,
+        )
+        .unwrap();
+        (locator, service.resolution)
+    }
+
+    fn principal_locator_fixture() -> Value {
+        let (locator, _) = signed_locator(
+            "https://ps.bob.example/",
+            "bG9jYXRvci1zZWNyZXQtMTIzNDU2Nzg5",
+        );
+        serde_json::to_value(locator).unwrap()
     }
 
     #[test]
     fn principal_locator_builds_locator_ref_evidence() {
         let locator = principal_locator_fixture();
+        let d = crate::canonical::canonical_sha256(&locator).unwrap();
+        let raw = locator.to_string();
+        assert!(invitee_from_target_json(&raw).unwrap().is_some());
+        let duplicate = raw.replacen('{', r#"{"schema":"bad","#, 1);
+        assert!(invitee_from_target_json(&duplicate).is_err());
+        let null = raw.replacen('{', r#"{"display_hint":null,"#, 1);
+        assert!(invitee_from_target_json(&null).is_err());
+        let station = locator["account_id"]["station_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
         let locator = serde_json::from_value(locator).expect("typed principal locator");
         let invitee = invitee_from_principal_locator(locator).expect("principal locator");
         assert_eq!(
             invitee.account_id().principal_id.as_str(),
             "ak:did_core:web:bob.example"
         );
-        assert_eq!(
-            invitee.account_id().station_id.as_str(),
-            "ak:did_core:web:ps.bob.example"
-        );
+        assert_eq!(invitee.account_id().station_id.as_str(), station);
         assert_eq!(invitee.introduction_evidence.kind(), "locator_ref");
+        let expected = crate::canonical::canonical_sha256(
+            &json!({"kind":"locator_ref","principal_locator_digest":d}),
+        )
+        .unwrap();
+        assert_eq!(invitee.introduction_evidence_digest, expected);
+        assert!(!format!("{invitee:?}").contains(&d));
+    }
+
+    #[test]
+    fn scanned_invitation_requires_the_issued_token_route_account_and_station_signature() {
+        let origin = "https://invite.example/";
+        let token = "a-second-invitation-has-a-different-token";
+        let (mut locator, service_resolution) = signed_locator(origin, token);
+        let now = locator.issued_at;
+        let resolution = &service_resolution;
+        let bind = |subject, route, code, at| {
+            bind_invite_resolution(subject, resolution, resolution, Some((route, code)), at)
+        };
+        let valid = invitee_from_principal_locator(locator.clone()).unwrap();
+        bind(valid.clone(), origin, token, now).unwrap();
+        assert!(bind(valid.clone(), origin, "wrong-token", now).is_err());
+        assert!(bind(valid.clone(), "https://other.example/", token, now).is_err());
+        assert!(bind(valid.clone(), origin, token, locator.expires_at).is_err());
+        let mut altered = valid;
+        altered.invite_address.account_id.principal_id =
+            arkret_sdk::DidCoreId::new("ak:did_core:web:substitute.example").unwrap();
+        assert!(bind(altered, origin, token, now).is_err());
+        locator.proofs[0].proof.signature = Some(arkret_sdk::base64url_encode([0u8; 64]));
+        assert!(
+            bind(
+                invitee_from_principal_locator(locator).unwrap(),
+                origin,
+                token,
+                now
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -508,6 +829,12 @@ mod invite_addressing_tests {
             "ak:did_core:web:bob.example"
         );
         assert_eq!(invitee.introduction_evidence.kind(), "explicit_address");
+        let wire = serde_json::to_value(&invitee.invite_address).unwrap();
+        assert_eq!(wire, json!({"account_id": invitee.account_id()}));
+        assert!(invitee_from_target_json(&wire.to_string()).is_err());
+        assert!(
+            invitee_from_target_json(&raw_invite_address.replace("3Aps.bob", "3Awrong")).is_err()
+        );
     }
 
     #[test]

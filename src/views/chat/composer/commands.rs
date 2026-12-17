@@ -266,7 +266,7 @@ pub(super) fn upload_dropped_attachments(
                 .await?;
                 anyhow::ensure!(active(), "attachment session or target changed");
                 let salt = arkret_crypto::blob_aead::fresh_content_key_salt()?;
-                let (context, checkpoint, state_tree_ref, nonce_prefix) = match gate {
+                let (context, checkpoint, state_tree_ref) = match gate {
                     crate::mls::send_gate::MlsSendGate::Plaintext => {
                         let private_scope = matches!(
                             &scope,
@@ -274,7 +274,7 @@ pub(super) fn upload_dropped_attachments(
                                 if store.read(|s| s.verified_sidecar_inputs(realm_id.as_str()).is_ok())
                         );
                         anyhow::ensure!(!private_scope, "private attachments require MLS");
-                        (None, None, None, None)
+                        (None, None, None)
                     }
                     crate::mls::send_gate::MlsSendGate::Encrypted(current) => {
                         let checkpoint = crate::mls::read_durable_checkpoint(&store,&scope).await?
@@ -303,7 +303,6 @@ pub(super) fn upload_dropped_attachments(
                             }),
                             Some(checkpoint),
                             Some(current.public_tree_ref),
-                            Some(arkret_sdk::Base64UrlString::new(arkret_sdk::canonical::base64url_encode(arkret_crypto::blob_aead::fresh_stream_nonce_prefix()?)).map_err(anyhow::Error::msg)?),
                         )
                     }
                 };
@@ -332,7 +331,7 @@ pub(super) fn upload_dropped_attachments(
                         digest_suite: suite,
                         context,
                         checkpoint,
-                        state_tree_ref, nonce_prefix,
+                        state_tree_ref,
                         prepared: None,
                         uploaded: false,
                         submitted_operation: None,

@@ -155,7 +155,10 @@ fn actual_blitz_theme_radios_publish_checked_state_and_real_persist_callbacks() 
         .prefix("native-theme-")
         .tempdir()
         .unwrap();
-    let app = glory::App::new(glory::apace::Renderer::new);
+    let app = glory::App::with_host(
+        Rc::new(glory::core::executor::Executor::new(32)),
+        glory::apace::Renderer::new,
+    );
     let context = context(&app, directory.path());
     let theme = app.scope().cage("system".to_owned());
     let changes = app.scope().cage(Vec::<String>::new());

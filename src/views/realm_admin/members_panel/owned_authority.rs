@@ -299,17 +299,18 @@ async fn exact_grant(
         }),
     };
     let result = client
-        .exact_current_state(&request, before.current_generation)
+        .exact_current_state(&request, before.current_assertion.current_generation)
         .await?;
     let after = current_authority(http, realm).await?;
     result
         .value()?
-        .validate_for_request(&request, before.current_generation)?;
-    let head = &before.realm_stream_head;
+        .validate_for_request(&request, before.current_assertion.current_generation)?;
+    let head = &before.current_assertion.realm_stream_head;
     anyhow::ensure!(
-        before.current_generation == after.current_generation
-            && before.current_service_id == after.current_service_id
-            && after.realm_stream_head == *head,
+        before.current_assertion.current_generation == after.current_assertion.current_generation
+            && before.current_assertion.current_service_id
+                == after.current_assertion.current_service_id
+            && after.current_assertion.realm_stream_head == *head,
         "Grant read crossed a current cut; refresh and confirm again"
     );
     match result.into_value()? {

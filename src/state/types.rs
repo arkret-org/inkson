@@ -782,7 +782,7 @@ pub(crate) struct StoredClientDelivery {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct LocallyAuthenticatedIdentityLink {
-    pub(crate) identity_link: arkret_sdk::IdentityLink,
+    pub(crate) identity_link: super::archived_identity_link::IdentityLink,
     pub(crate) identity_link_canonical_bytes_b64u: arkret_sdk::Base64UrlString,
     pub(crate) identity_link_digest: arkret_sdk::Hash,
     pub(crate) leaf_node_canonical_bytes_b64u: arkret_sdk::Base64UrlString,

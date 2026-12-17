@@ -616,7 +616,7 @@ impl crate::state::LocalStateStore {
             .find(|full| full.event.kind == arkret_sdk::EventKind::SidecarAudienceConfirm)?;
         let confirmed:arkret_models_collaboration::events_payloads::sidecar::SidecarAudienceConfirmPayload=serde_json::from_value(serde_json::to_value(&full.event.payload).ok()?).ok()?;
         confirmed.validate().ok()?;
-        if confirmed.participant_authority_digest != audience.participant_authority_digest
+        if confirmed.participant_authority.digest().ok()? != audience.participant_authority_digest
             || confirmed.encryption_mode != audience.encryption_mode
         {
             return None;
@@ -805,8 +805,8 @@ mod tests {
             let mut result = json!({"tag_id":format!("{event}:7"),"value":value,"source_commit":{
                 "commit_id":rev.commit_id,
                 "stream_ref":{"kind":"realm","realm_id":REALM},
-                "stream_position":position,"previous_commit_ref":previous,
-                "event_ref":event,"governance_generation":"0","authority_ref":event,
+                "stream_position":position,"previous_commit_id":previous,
+                "event_id":event,"governance_generation":"0","authority_ref":event,
                 "committed_at":"2026-10-15T00:00:00.000Z",
                 "signature":{
                     "verification_method":"did:web:authority.example#key-1",
@@ -944,9 +944,9 @@ mod tests {
     fn mls_group_value() -> Value {
         serde_json::json!({
             "effective_scope": {"kind": "realm", "realm_id": REALM},
-            "genesis_event_ref": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
+            "genesis_event_id": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
             "cipher_suite": "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519",
-            "current_mls_commit_event_ref":
+            "current_mls_commit_event_id":
                 "ak:event:AQM8rE4gp8l4axkSbbb9_dkqwWE8ZPYHwFsC24o2mrIL",
             "epoch": "4",
             "current_key_access_revision": "2",

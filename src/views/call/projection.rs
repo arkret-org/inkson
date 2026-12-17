@@ -698,7 +698,7 @@ mod tests {
                 "ak:device:alice-2".to_owned(),
             ]),
         );
-        let roster = build_roster(&alice, &[bob.clone()], &devices).unwrap();
+        let roster = build_roster(&alice, std::slice::from_ref(&bob), &devices).unwrap();
         assert_eq!(roster.len(), 3);
         let alice_devices: Vec<_> = roster
             .iter()

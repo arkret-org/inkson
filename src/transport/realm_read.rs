@@ -72,11 +72,7 @@ async fn list_realm_spaces_pages(
         )?;
         let page: arkret_sdk::SpacePage = http.get(&path).await?;
         bound.check_session()?;
-        page.validate()?;
-        anyhow::ensure!(
-            &page.realm_id == realm_id,
-            "Space page belongs to another Realm"
-        );
+        page.validate(realm_id)?;
         rows.extend(page.spaces);
         if !page.has_more {
             return Ok(rows);
@@ -130,11 +126,7 @@ async fn list_realm_strands_pages(
         )?;
         let page: arkret_sdk::StrandPage = http.get(&path).await?;
         bound.check_session()?;
-        page.validate()?;
-        anyhow::ensure!(
-            &page.realm_id == realm_id,
-            "Strand page belongs to another Realm"
-        );
+        page.validate(realm_id)?;
         rows.extend(page.strands);
         if !page.has_more {
             return Ok(rows);

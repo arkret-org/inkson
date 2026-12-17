@@ -380,7 +380,6 @@ pub(super) fn sidecar_restore(
                     fence.check()?;
                     anyhow::ensure!(
                         view.sidecar.id == candidate.id
-                            && view.sidecar.id == candidate.id
                             && view.sidecar.source_realm_id.as_str() == realm_id
                             && view.sidecar.controller_account_id == authority,
                         "Sidecar restore read changed its controller or native identity"

@@ -341,9 +341,9 @@ mod tests {
                     "revision":{"commit_id":commit,"stream_position":1},
                     "value":{
                         "effective_scope":scope,
-                        "genesis_event_ref":arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256,[1;32]),
+                        "genesis_event_id":arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256,[1;32]),
                         "cipher_suite":"MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519",
-                        "current_mls_commit_event_ref":arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256,[2;32]),
+                        "current_mls_commit_event_id":arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256,[2;32]),
                         "epoch":"2","current_key_access_revision":"2",
                         "covered_key_access_revision":if covered {"2"} else {"1"},
                         "public_tree_ref":format!("ak:blob:sha256:{}","33".repeat(32))

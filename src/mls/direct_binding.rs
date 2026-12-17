@@ -145,10 +145,10 @@ pub(crate) fn participant_authoring_intent(
         "Direct intent is not a participant action"
     );
     if intent.kind() == &arkret_sdk::EventKind::StrandWatchSet {
-        let payload = intent.typed_payload::<arkret_sdk::event_spec::StrandWatchSet>()?;
+        intent.typed_payload::<arkret_sdk::event_spec::StrandWatchSet>()?;
         anyhow::ensure!(
             source == arkret_wire::AuthoritySourceId::DirectConversationParticipantV1
-                && &payload.watcher_actor_id == intent.actor_id(),
+                && intent.actor_id().as_account_id().is_some(),
             "Direct watch requires a stable participant writing its own cell"
         );
     }
@@ -751,12 +751,10 @@ pub(crate) async fn ensure_binding(
     let payload = arkret_sdk::DirectConversationBoundPayload {
         pair_key: coordinates.pair_key,
         unordered_participant_ids: participants,
-        realm_id: plan.realm_id,
         main_strand_id: plan.main_strand_id,
         founding_unit_digest: plan.founding_unit_digest,
         authorization_basis,
         initial_exact_pair_group_state_ref: initial_state_ref,
-        created_at: crate::clock::now_utc_millis(),
     };
     let operation = crate::operation::TypedOperationBuilder::new::<
         arkret_sdk::event_spec::DirectConversationBound,
@@ -1077,6 +1075,7 @@ mod tests {
             bundle.current_assertion.nonce.clone(),
         );
         let backfill = crate::models::BackfillView(arkret_wire::StreamScanResponseBody {
+            endpoint_auth_bundles: vec![],
             committed_events: items
                 .into_iter()
                 .map(arkret_wire::CommittedEventView::Full)
@@ -1421,6 +1420,7 @@ mod tests {
     fn direct_binding_never_invents_a_missing_founding_prefix() {
         let (bundle, keys, freshness, _) = founding_fixture();
         let empty = crate::models::BackfillView(arkret_wire::StreamScanResponseBody {
+            endpoint_auth_bundles: vec![],
             committed_events: Vec::new(),
             readable_floor: None,
             truncated: false,

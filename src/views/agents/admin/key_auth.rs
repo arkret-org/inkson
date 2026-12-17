@@ -6,7 +6,6 @@ use arkret_models_collaboration::events_payloads::agent::{
     AgentKeyAuthorizePayload, AgentKeyAuthorizePayloadRuntimeAttestation, AgentKeyRevokePayload,
     AgentKeyRuntimeAttestationKind, AgentKeySupersession,
 };
-use arkret_models_collaboration::governance::agent_artifacts::PublicKey;
 use arkret_wire::{
     AccountId, AgentRuntimeAttestationKind, AgentRuntimeKeyClaim, AuditReasonText, DidUrl, Hash,
     NonEmptyString,
@@ -100,14 +99,29 @@ fn resolve_agent_did(key_state: &KeyState) -> anyhow::Result<String> {
     anyhow::bail!("Owned Agent DID could not be derived from agent_id")
 }
 
+pub(super) fn runtime_subject(
+    verified: &VerifiedAgentKeyClaim,
+    state: &KeyState,
+    key_id: &str,
+) -> anyhow::Result<arkret_wire::EndpointSubject> {
+    let did = resolve_agent_did(state)?;
+    Ok(arkret_wire::EndpointSubject::OwnedAgentRuntime {
+        agent_id: state.agent_id.clone(),
+        verification_method: DidUrl::new(format!("{did}#{key_id}")).map_err(anyhow::Error::msg)?,
+        key_id: arkret_wire::AgentKeyId::new(key_id)?,
+        signing_key: verified.claim.public_key.key.clone(),
+        agent_key_scope_digest: Hash::new(arkret_sdk::canonical::canonical_sha256(
+            &state.requested_scope,
+        )?)?,
+    })
+}
 /// Build a schema-valid `ak.agent.key.authorize` payload from a verified claim
 /// and the selected Agent's authoritative `KeyState`.
 pub(super) fn build_direct_authorize_payload(
     verified: &VerifiedAgentKeyClaim,
     key_state: &KeyState,
     key_id: NonEmptyString,
-    issued_at: DateTime<Utc>,
-    expires_at: Option<DateTime<Utc>>,
+    certificate: arkret_wire::EndpointCapabilityCert,
 ) -> anyhow::Result<AgentKeyAuthorizePayload> {
     let agent_did = resolve_agent_did(key_state)?;
     let verification_method = DidUrl::new(format!("{agent_did}#{}", key_id.as_str()))
@@ -151,15 +165,23 @@ pub(super) fn build_direct_authorize_payload(
         }
     });
 
-    let public_key = PublicKey {
+    let public_key = arkret_models_identity::agent_authority_evidence::AgentRuntimePublicKey {
         kty: NonEmptyString::new("OKP").map_err(anyhow::Error::msg)?,
-        kid: NonEmptyString::new(verification_method.as_str()).map_err(anyhow::Error::msg)?,
+        verification_method: verification_method.clone(),
         algorithm: NonEmptyString::new("Ed25519").map_err(anyhow::Error::msg)?,
         key: verified.claim.public_key.key.clone(),
-        key_digest: None,
     };
 
+    anyhow::ensure!(
+        certificate.account_id == key_state.controller_account_id
+            && certificate.endpoint_subject
+                == runtime_subject(verified, key_state, key_id.as_str())?,
+        "candidate proof does not match controller, Agent identity or key scope"
+    );
+    let issued_at = certificate.not_before;
+    let expires_at = Some(certificate.expires_at);
     let payload = AgentKeyAuthorizePayload {
+        endpoint_capability_cert: Some(certificate),
         agent_id: key_state.agent_id.clone(),
         key_id,
         verification_method,
@@ -191,6 +213,83 @@ pub(super) fn build_direct_revoke_payload(
         revoked_at,
         reason: Some(AuditReasonText::new("controller_revoked").map_err(anyhow::Error::msg)?),
     };
+    payload.validate()?;
+    Ok(payload)
+}
+
+/// Only an existing authorization with the same key and scope may be
+/// reconfirmed. A replacement key must use the separate fresh claim ceremony.
+pub(super) async fn reconfirm_authorization(
+    http: &arkret_sdk::http_client::Client,
+    state: &KeyState,
+    selected: &str,
+) -> anyhow::Result<AgentKeyAuthorizePayload> {
+    state.validate_signer_evidence_delivery()?;
+    let event = state
+        .current_key_authorization
+        .as_ref()
+        .and_then(|row| row.reducer_input())
+        .ok_or_else(|| anyhow::anyhow!("Missing original Agent authorization"))?;
+    let mut payload =
+        AgentKeyAuthorizePayload::try_from(event).map_err(|e| anyhow::anyhow!(e.to_string()))?;
+    let prior = payload
+        .endpoint_capability_cert
+        .take()
+        .ok_or_else(|| anyhow::anyhow!("Missing previous endpoint certificate"))?;
+    let subject = arkret_wire::EndpointSubject::OwnedAgentRuntime {
+        agent_id: state.agent_id.clone(),
+        key_id: arkret_wire::AgentKeyId::new(selected)?,
+        verification_method: payload.verification_method.clone(),
+        signing_key: payload.public_key.key.clone(),
+        agent_key_scope_digest: Hash::new(arkret_sdk::canonical::canonical_sha256(
+            &state.requested_scope,
+        )?)?,
+    };
+    anyhow::ensure!(
+        payload.agent_id == state.agent_id
+            && payload.key_id.as_str() == selected
+            && prior.account_id == state.controller_account_id
+            && prior.endpoint_subject == subject
+            && payload.agent_key_scope == state.requested_scope
+            && state
+                .active_authorizations
+                .iter()
+                .any(|a| a.key_id == payload.key_id
+                    && a.verification_method == payload.verification_method
+                    && a.authorized_event_ref == event.event_id),
+        "Agent signing key, controller or requested permissions changed"
+    );
+    let (frozen, proof) = crate::identity::endpoint_issuance::gather_reconfirmation(
+        http,
+        &state.controller_account_id,
+        subject.clone(),
+        prior.device_generation,
+    )
+    .await?;
+    let cert = crate::identity::endpoint_issuance::issue(
+        http,
+        &state.controller_account_id,
+        subject,
+        &frozen,
+        proof,
+    )
+    .await?;
+    payload.issued_at = cert.not_before;
+    payload.expires_at = Some(cert.expires_at);
+    payload.endpoint_capability_cert = Some(cert);
+    payload.expected_control_commit_id = state.control_commit_id.clone();
+    payload.supersedes = state
+        .active_authorizations
+        .iter()
+        .map(|key| AgentKeySupersession {
+            key_id: key.key_id.clone(),
+            authorized_event_ref: key.authorized_event_ref.clone(),
+        })
+        .collect();
+    payload.supersedes.sort_by(|a, b| {
+        (a.key_id.as_str(), a.authorized_event_ref.as_str())
+            .cmp(&(b.key_id.as_str(), b.authorized_event_ref.as_str()))
+    });
     payload.validate()?;
     Ok(payload)
 }
@@ -265,8 +364,37 @@ mod tests {
         assert_eq!(verified.replaces_keys, vec!["agent-key-old"]);
 
         let key_id = NonEmptyString::new("agent-key-new").unwrap();
-        let payload =
-            build_direct_authorize_payload(&verified, &key_state, key_id, now, None).unwrap();
+        use arkret_signatures::endpoint_auth::candidate::EndpointCapabilityProposal;
+        use arkret_signatures::endpoint_auth::sign_endpoint_input;
+        let proposal = EndpointCapabilityProposal {
+            account_id: controller,
+            device_generation: 1,
+            delegation_depth: 1,
+            issuer_device_id: "ak:device:01964137-0000-7000-8000-000000000001"
+                .parse()
+                .unwrap(),
+            endpoint_subject: runtime_subject(&verified, &key_state, key_id.as_str()).unwrap(),
+            not_before: now,
+            expires_at: now + TimeDelta::days(30),
+        };
+        let proof = proposal
+            .clone()
+            .with_candidate_pop(
+                sign_endpoint_input(&proposal.signing_input().unwrap(), &[7; 32]).unwrap(),
+            )
+            .unwrap();
+        let issuer = SigningKey::from_bytes(&[9; 32]);
+        let issuer_key = arkret_wire::Base64UrlString::new(arkret_sdk::base64url_encode(
+            issuer.verifying_key().to_bytes(),
+        ))
+        .unwrap();
+        let sig = sign_endpoint_input(
+            &proof.issuer_signing_input(&proposal, now).unwrap(),
+            &issuer.to_bytes(),
+        )
+        .unwrap();
+        let cert = proof.finish(&proposal, now, &issuer_key, sig).unwrap();
+        let payload = build_direct_authorize_payload(&verified, &key_state, key_id, cert).unwrap();
         assert_eq!(
             payload.expected_control_commit_id,
             key_state.control_commit_id
@@ -274,7 +402,7 @@ mod tests {
         assert_eq!(payload.supersedes.len(), 1);
         assert_eq!(payload.supersedes[0].key_id.as_str(), "agent-key-old");
         assert_eq!(
-            payload.public_key.kid.as_str(),
+            payload.public_key.verification_method.as_str(),
             payload.verification_method.as_str()
         );
     }

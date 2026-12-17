@@ -10,7 +10,7 @@
 use crate::operation::TypedOperationBuilder;
 
 // NOTE: `ak.call.signal` MUST route through the encrypted Signal rail
-// (`crate::signal::SignalPayload::CallSignal` -> `POST /_arkret/self/signal`),
+// (`crate::signal::SignalPayload::CallSignal` -> `POST /_arkret/self/signals`),
 // NOT through `ak.self.events.command.submit.v1`. The signal kind is one of the
 // canonical values represented by `arkret_sdk::CallSignalData` and lives in
 // the ciphertext. Do NOT re-introduce a durable `OperationBuilder`-based
@@ -219,7 +219,7 @@ mod tests {
         );
         assert!(op.intent().authorization_ref().is_some());
         assert_eq!(op.payload()["capture_kind"], "recording");
-        assert_eq!(op.payload()["mode"], "audio_video");
+        assert_eq!(op.payload()["recording_media_kind"], "audio_video");
         assert_eq!(op.payload()["visible_notice"], true);
         assert_eq!(
             op.payload()["capture_metadata"]["key_ref"]["algorithm"],
@@ -261,7 +261,7 @@ mod tests {
         );
         assert_eq!(op.kind(), "ak.call.recording.start");
         assert_eq!(op.payload()["capture_kind"], "transcript");
-        assert_eq!(op.payload()["mode"], "audio");
+        assert_eq!(op.payload()["recording_media_kind"], "audio");
         assert_eq!(
             op.payload()["capture_metadata"]["key_ref"]["group_state_ref"],
             arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [72; 32]).as_str()

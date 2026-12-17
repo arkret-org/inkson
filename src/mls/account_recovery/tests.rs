@@ -153,7 +153,9 @@ fn payload_with_current_series(backups: Vec<Value>) -> Value {
             backups
                 .iter()
                 .find(|body| {
-                    body.get("backup_kind").and_then(Value::as_str) == Some(backup_kind)
+                    (serde_json::from_value::<arkret_sdk::KeyBackup>((*body).clone())
+                        .is_ok_and(|b| b.backup_kind.as_str() == backup_kind)
+                        || body.get("backup_kind").and_then(Value::as_str) == Some(backup_kind))
                         && body.get("series_id").and_then(Value::as_str).is_some()
                 })
                 .map(|body| active_series_pointer(backup_kind, backup_series_id(body)))
@@ -200,7 +202,6 @@ fn account_secret_without_plaintext_generation_fails_closed() {
         &kek,
         ACCOUNT_SECRET.as_bytes(),
         BackupKind::SecretStorage,
-        "recovery_vault",
         &arkret_models_crypto::SecretStorageContentIndex {
             item_kind: super::backup_body::MLS_ACCOUNT_SECRET_ITEM_KIND,
             capture_segment: None,
@@ -237,7 +238,7 @@ fn put_body_has_expected_item_identifiers() {
         body["contents"][0]["secret_id"].as_str(),
         Some(MLS_ACCOUNT_SECRET_SECRET_ID)
     );
-    assert_eq!(body["backup_kind"], "secret_storage");
+    assert!(body.get("backup_kind").is_none());
     // item_kind must be one both validators' allowlists accept.
     assert_eq!(body["contents"][0].as_object().unwrap().len(), 2);
     let (_, generation) = decrypt_mls_account_secret_backup(PASSPHRASE, &body).unwrap();
@@ -394,7 +395,7 @@ fn preferred_account_secret_requires_recovery_public_key() {
     let found = select_preferred_mls_account_secret_backup(&payload)
         .expect("preferred account secret present");
     assert_eq!(
-        found["encryption"]["recipient_method"],
+        found["encryption"]["recipient_kind"],
         serde_json::json!("recovery_public_key")
     );
 
@@ -691,7 +692,6 @@ fn complete_account_only_recovery_material_allows_the_first_mls_backup() {
         &pk,
         "did:web:alice.example#recovery",
         arkret_sdk::BackupKind::SecretStorage,
-        "recovery_vault",
         &arkret_sdk::SecretStorageContentIndex {
             item_kind: arkret_sdk::SecretStorageItemKind::PrivateAccountState,
             capture_segment: None,

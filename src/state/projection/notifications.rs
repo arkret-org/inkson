@@ -6,36 +6,18 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use arkret_models_collaboration::account_subscribe_projections::MemberRosterMembership;
 use arkret_models_collaboration::governance::invite_addressing::InviteDeliveryEntry;
 #[cfg(test)]
 use arkret_models_collaboration::governance::operation_wire::Invite;
 #[cfg(test)]
 use arkret_sdk::Notification;
 use arkret_sdk::sync::{NotificationData, NotificationDelta, RealmSyncEntry};
-use arkret_sdk::{MembershipState, NotificationKind, RealmId};
-use serde::Deserialize;
+use arkret_sdk::{NotificationKind, RealmId};
 #[cfg(test)]
 use serde_json::Value;
 
 use crate::state::{StoredInviteNotification, StoredNotification};
-
-/// Host view of one member-roster row of a Realm sync entry.
-///
-/// The wire roster is carried as an opaque projection value, so this is the
-/// closed shape the client is willing to read out of it. Anything that does not
-/// parse leaves the Realm out of the joined set rather than granting membership
-/// the client cannot prove.
-#[derive(Clone, Debug, Deserialize)]
-pub(crate) struct MemberRosterEntry {
-    pub actor_id: arkret_sdk::ActorId,
-    pub membership: MembershipState,
-}
-
-#[derive(Clone, Debug, Default, Deserialize)]
-struct MemberRosterView {
-    #[serde(default)]
-    entries: Vec<MemberRosterEntry>,
-}
 
 /// Realms whose typed roster records this actor's membership as exactly
 /// `join`.
@@ -79,15 +61,11 @@ impl JoinedRealmIds {
 }
 
 pub(crate) fn actor_is_joined_member(entry: &RealmSyncEntry, actor: &arkret_sdk::ActorId) -> bool {
-    entry
-        .member_roster
-        .as_ref()
-        .and_then(|roster| serde_json::from_value::<MemberRosterView>(roster.clone()).ok())
-        .is_some_and(|roster| {
-            roster.entries.iter().any(|member| {
-                member.actor_id == *actor && member.membership == MembershipState::Join
-            })
+    entry.member_roster.as_ref().is_some_and(|roster| {
+        roster.entries.iter().any(|member| {
+            member.actor_id == *actor && member.membership == MemberRosterMembership::Join
         })
+    })
 }
 
 pub(crate) fn notification_kind_wire(kind: &NotificationKind) -> &'static str {

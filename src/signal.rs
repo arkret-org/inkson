@@ -917,24 +917,25 @@ fn seal_signal_envelope_with_signer(
         expires_at: header.expires_at,
         encrypted_payload,
         proof: arkret_wire::SignalProof {
-            kind: arkret_sdk::proof_kind::DETACHED_JWS.to_owned(),
             verification_method: verification_method.clone(),
-            envelope_digest: arkret_sdk::Hash::new(format!("sha256:{}", "0".repeat(64)))?,
             // `signal.md` §1: proof created_at MUST equal the outer sent_at.
             domain: None,
             audience: None,
-            jws: String::new(),
+            signature: None,
+            jws: None,
         },
     };
-    envelope.proof.envelope_digest = envelope
-        .envelope_digest()
-        .map_err(|error| anyhow::anyhow!("signal envelope digest failed: {error}"))?;
     let binding_bytes = envelope
         .proof_binding_bytes()
         .map_err(|error| anyhow::anyhow!("signal proof transcript failed: {error}"))?;
-    envelope.proof.jws = signer
-        .detached_jws_over(&binding_bytes)
-        .map_err(|error| anyhow::anyhow!("signal proof signing failed: {error}"))?;
+    use base64::Engine as _;
+    envelope.proof.signature = Some(
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
+            signer
+                .sign_raw(&binding_bytes)
+                .map_err(|error| anyhow::anyhow!("signal proof signing failed: {error}"))?,
+        ),
+    );
     envelope
         .validate_structural()
         .map_err(|error| anyhow::anyhow!("assembled signal envelope is invalid: {error}"))?;

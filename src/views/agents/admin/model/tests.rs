@@ -196,6 +196,7 @@ fn keyed_authorizations()
 #[test]
 fn requested_scope_restores_configured_content_capabilities() {
     let scope = requested_scope_for_presets(
+        &arkret_wire::DidCoreId::new("ak:did_core:web:alice.example").unwrap(),
         &[AgentGrantPreset::Read, AgentGrantPreset::ReplyAsAgent],
         &[AgentServiceScopePreset::SubscribeEvents],
     )
@@ -246,6 +247,7 @@ fn test_agent_view(status: AgentLifecycleState, runtime_state: AgentRuntimeState
         arkret_sdk::project_did_to_core_id(&arkret_sdk::Did::new("did:web:alice.example").unwrap())
             .unwrap();
     let scope = requested_scope_for_presets(
+        &controller_principal_id,
         &[AgentGrantPreset::Read],
         &AgentServiceScopePreset::DEFAULTS,
     )

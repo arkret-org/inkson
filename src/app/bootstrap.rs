@@ -433,6 +433,23 @@ async fn run_local_mls_key_package_maintenance_cycle(
     device_id: &arkret_sdk::DeviceId,
 ) -> Result<LocalMlsKeyPackageMaintenanceOutcome, String> {
     let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
+    let epoch = crate::identity::device_directory::cache_epoch();
+    let directory = crate::transport::auth::with_authed_sdk_client(
+        base_url,
+        session_credential.to_owned(),
+        |http| async move {
+            crate::transport::keys::query_keys(&http, authority, device_id.as_str()).await
+        },
+    )
+    .await
+    .map_err(|error| error.display())?;
+    crate::identity::device_directory::cache_accepted_device_evidence_from_outcome(
+        epoch,
+        &directory,
+        authority,
+        device_id.as_str(),
+    )
+    .ok_or_else(|| "MLS device authorization unavailable or superseded".to_string())?;
     let mut inventory = crate::mls::runtime::load_mls_key_package_inventory(
         secure_store.as_ref(),
         authority,
@@ -1023,7 +1040,7 @@ mod tests {
                 "status": "active",
                 "verification_state": "verified",
                 "verification_source": "genesis",
-                "authorized_event_ref": "ak:event:AXBcp13trH3bPXvj0eHppCpGqJZWL9yqE3cf2Tl43vyk"
+                "authorized_event_id": "ak:event:AXBcp13trH3bPXvj0eHppCpGqJZWL9yqE3cf2Tl43vyk"
             }),
         );
         assert!(device_authorization_from_record(&authorized));

@@ -71,37 +71,23 @@ pub(super) fn test_signer() -> crate::event_signer::InksonEventSigner {
 async fn accepted_setup_policy_uses_promoted_account_before_runtime_commit() {
     use std::sync::Arc;
 
-    let account = test_authority();
-    let device = arkret_sdk::DeviceId::new(DEVICE).unwrap();
+    let fixture = crate::test_support::committed_event::endpoint_anchor();
+    let account = fixture.account.clone();
+    let device = fixture.device_id.clone();
+    let principal = fixture.anchor.did().clone();
     let _scope =
         crate::secure_key_store::DeviceSeedScopeTestGuard::replace(Some((&account, &device)));
-    let signer = Arc::new(test_signer());
+    let signer = Arc::new(crate::event_signer::build_ed25519_device_signer(
+        fixture.device_signing_key.to_bytes(),
+        principal.as_str(),
+        device.as_str(),
+    ));
     let _signer = crate::event_signer::ActiveSignerTestGuard::replace(Some(signer.clone()));
     let previous_proof_mode = crate::operation::current_proof_mode();
     crate::operation::set_proof_mode(crate::operation::ProofMode::RealEd25519);
     crate::identity::device_directory::reset_session_cache();
     let now = arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now());
-    let persisted: crate::state::PersistedDeviceAuthoringAuthority =
-        serde_json::from_value(json!({
-            "account_id": account,
-            "device_id": device,
-            "device_projection": {
-                "device_signing_key_did": format!("did:key:{}", signer.public_key_multibase().unwrap()),
-                "hpke_key": "hpke-test",
-                "device_authorize_event_id": arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [12; 32]),
-                "authorized_generation_ref": 7,
-                "device_status": "active",
-                "authorization_window": {"not_before": arkret_sdk::canonical::format_timestamp_canonical(now), "expires_at": null},
-                "attested_at": arkret_sdk::canonical::format_timestamp_canonical(now),
-                "expires_at": arkret_sdk::canonical::format_timestamp_canonical(now + chrono::Duration::minutes(5))
-            },
-            "authoring_generation": {
-                "authority_model": "accepted_device",
-                "authority_principal_id": account.principal_id,
-                "generation_ref": "7"
-            }
-        }))
-        .unwrap();
+    let (_guard, persisted) = crate::test_support::retain_anchor(now).await;
     assert!(
         crate::identity::device_directory::restore_persisted_device_authoring_authority(
             crate::identity::device_directory::cache_epoch(),
@@ -111,7 +97,6 @@ async fn accepted_setup_policy_uses_promoted_account_before_runtime_commit() {
         )
     );
 
-    let principal = arkret_sdk::Did::new(PRINCIPAL).unwrap();
     let key_material = arkret_sdk::identity_root::derive_identity_recovery_key_material_from_bip39(
         &crate::recovery_crypto::format_recovery_key(&[7; 32]),
         "",
@@ -144,7 +129,7 @@ async fn accepted_setup_policy_uses_promoted_account_before_runtime_commit() {
     .build_sdk_event("inkson-recovery-policy")
     .unwrap();
 
-    for previous_principal in ["did:web:previous-account.example", PRINCIPAL] {
+    for previous_principal in ["did:web:previous-account.example", principal.as_str()] {
         let previous_did = arkret_sdk::Did::new(previous_principal).unwrap();
         let previous_authority = arkret_sdk::AccountId::new(
             arkret_sdk::project_did_to_core_id(&previous_did).unwrap(),
@@ -188,7 +173,7 @@ async fn accepted_setup_policy_uses_promoted_account_before_runtime_commit() {
             .unwrap()
             .activate();
         crate::event_signer::activate_device_signer_from_seed_for_device(
-            [73; 32],
+            fixture.device_signing_key.to_bytes(),
             None,
             Some(device.as_str()),
         )
@@ -284,40 +269,29 @@ async fn device_authoring_requeries_only_across_a_same_session_device_refresh() 
         ("revoked", 1),
         ("continuous-refresh", 3),
     ] {
-        let account = test_authority();
-        let device = arkret_sdk::DeviceId::new(DEVICE).unwrap();
+        let fixture = crate::test_support::committed_event::endpoint_anchor();
+        let account = fixture.account.clone();
+        let device = fixture.device_id.clone();
+        let principal = fixture.anchor.did().clone();
         let _scope =
             crate::secure_key_store::DeviceSeedScopeTestGuard::replace(Some((&account, &device)));
-        let signer = Arc::new(test_signer());
+        let signer = Arc::new(crate::event_signer::build_ed25519_device_signer(
+            fixture.device_signing_key.to_bytes(),
+            principal.as_str(),
+            device.as_str(),
+        ));
         let _signer = crate::event_signer::ActiveSignerTestGuard::replace(Some(signer.clone()));
         crate::identity::device_directory::reset_session_cache();
         crate::identity::authoring_generation::reset_verified_authoring_generations();
         let now = arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now());
-        let outcome: arkret_models_crypto::KeysQueryResponseBody = serde_json::from_value(json!({
-            "device_keys": [{"account_id": account, "device_keys": {
-                DEVICE: {
-                    "signer_evidence_ref": "ak:signer_evidence:sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                    "trust_algorithms": [],
-                    "device_projection": {
-                        "device_signing_key_did": format!("did:key:{}", signer.public_key_multibase().unwrap()),
-                        "hpke_key": "hpke-test",
-                        "device_authorize_event_id": "ak:event:AfAnsJqSlM9bHVI7P1QBMOEW3p5P1PNQu7BBMpiSnD_e",
-                        "authorized_generation_ref": 7,
-                        "device_status": "active",
-                        "authorization_window": { "not_before": arkret_sdk::canonical::format_timestamp_canonical(now), "expires_at": null },
-                        "attested_at": arkret_sdk::canonical::format_timestamp_canonical(now),
-                        "expires_at": arkret_sdk::canonical::format_timestamp_canonical(now + chrono::Duration::minutes(5))
-                    }
-                }
-            }}],
-            "failures": [],
-            "device_generations": [{"account_id": account, "generation_state": {
-                "current_device_generation_ref": 7
-            }}]
-        })).unwrap();
+        let _guard = crate::secure_key_store::DefaultSecureKeyStoreTestGuard::replace(Arc::new(
+            garth::MemorySecureKeyStore::default(),
+        ));
+        let outcome = crate::test_support::committed_event::anchor_directory(now);
         let body = serde_json::to_vec(&outcome).unwrap();
         let mut unavailable = outcome.clone();
         unavailable.device_keys.clear();
+        unavailable.endpoint_auth_bundles.clear();
         unavailable
             .failures
             .push(arkret_models_crypto::QueryFailure {
@@ -367,7 +341,7 @@ async fn device_authoring_requeries_only_across_a_same_session_device_refresh() 
                     request.extend_from_slice(&chunk[..read]);
                     if let Some(end) = request.windows(4).position(|bytes| bytes == b"\r\n\r\n") {
                         let headers = std::str::from_utf8(&request[..end]).unwrap();
-                        assert!(headers.starts_with("POST /_arkret/self/keys/query HTTP/1.1"));
+                        assert!(headers.starts_with("POST /_arkret/self/keys/lookup HTTP/1.1"));
                         let length = headers
                             .lines()
                             .find_map(|line| {
@@ -417,7 +391,9 @@ async fn device_authoring_requeries_only_across_a_same_session_device_refresh() 
                 } else if fault == "signer-change" {
                     crate::event_signer::replace_active_signer(Some(Arc::new(
                         crate::event_signer::build_ed25519_device_signer(
-                            [74; 32], PRINCIPAL, DEVICE,
+                            [74; 32],
+                            principal.as_str(),
+                            query_device.as_str(),
                         ),
                     )));
                 }
@@ -447,7 +423,7 @@ async fn device_authoring_requeries_only_across_a_same_session_device_refresh() 
             );
         assert_eq!(generation.is_some(), expects_success, "{fault}");
         if let Some(generation) = generation {
-            assert_eq!(generation.generation_ref, "7");
+            assert_eq!(generation.generation_ref, "1");
             let authorization = result.unwrap();
             let realm = realm_id(REALM);
             let create =
@@ -819,8 +795,7 @@ fn the_genesis_lane_projection_counts_committed_and_unsettled_attempts() {
             "group_info_ref": format!("ak:blob:sha256:{}", "11".repeat(32)),
             "ratchet_tree_ref": format!("ak:blob:sha256:{}", "22".repeat(32)),
             "governance_binding": binding,
-            "creator_leaf_authority": creator,
-            "created_at": "2026-05-19T00:00:00.000Z"
+            "creator_leaf_authority": creator
         }
     }))
     .unwrap();
@@ -2460,6 +2435,34 @@ async fn direct_founding_queue_restores_all_events_and_binds_every_receipt() {
             .unwrap(),
         OutboundEngineOutcome::Idle
     ));
+    let frozen_key = queued.request.http_idempotency_key().unwrap();
+    let body = serde_json::to_value(queued.request.http_body()).unwrap();
+    assert!(body.get("idempotency_key").is_none());
+    assert_eq!(body["events"].as_array().unwrap().len(), 4);
+    assert_eq!(
+        record
+            .intent()
+            .signed_scope_create_unit()
+            .http_idempotency_key(),
+        Some(frozen_key)
+    );
+    let mut changed = outcome.clone();
+    changed.status = AggregateAcceptanceStatus::Duplicate;
+    changed.commits[3].committed_at += chrono::Duration::seconds(1);
+    candidate
+        .apply_self_outcome(SelfAuthoritySubmitResponseBody::DirectConversationFounding(
+            outcome.clone(),
+        ))
+        .unwrap();
+    let first = candidate.state.clone();
+    assert!(
+        candidate
+            .apply_self_outcome(SelfAuthoritySubmitResponseBody::DirectConversationFounding(
+                changed
+            ))
+            .is_err()
+    );
+    assert_eq!(candidate.state, first);
     let mut duplicate = outcome;
     duplicate.status = AggregateAcceptanceStatus::Duplicate;
     candidate

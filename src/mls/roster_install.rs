@@ -29,7 +29,6 @@ pub(crate) async fn install_welcome_roster_from_service(
         installation_nonce: None,
         full_manifest_digest: None,
         effective_scope: scope.clone(),
-        mls_group_id: transition.mls_group_id,
         target_commit_event_ref: accepted_commit.event.event_id.clone(),
         target_epoch: transition.next_epoch,
         caller_actor_id: arkret_sdk::ActorId::account(authority.clone()),
@@ -86,6 +85,11 @@ pub(crate) async fn install_welcome_roster_from_service(
     }) {
         return Err("MLS roster account changed during material read".into());
     }
+    let store = crate::secure_key_store::default_secure_key_store("inkson");
+    garth::endpoint_auth::check_roster_prefixes(&pages, |owner| {
+        garth::endpoint_auth::retained_pins(store.as_ref(), owner)
+    })
+    .map_err(|error| error.to_string())?;
     arkret_sdk::install_verified_mls_self_roster_bindings_with_recovery(
         group,
         &pages,

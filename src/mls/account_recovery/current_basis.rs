@@ -192,12 +192,7 @@ pub(super) async fn verify_envelope_source(
         .device_authorize_event_id
         .as_ref()
         .ok_or_else(|| anyhow!("Human backup has no original Device authorization"))?;
-    let principal = source
-        .current_principal(&arkret_sdk::CurrentPrincipalRequestBody {
-            request_id: arkret_sdk::RequestId::new_v7_at(crate::clock::now_unix_ms()),
-            account_id: authority.clone(),
-        })
-        .await?;
+    let principal = source.current_principal(authority).await?;
     let pcr =
         garth::own_station_results::read_own_station_human_pcr_genesis(source, principal).await?;
     anyhow::ensure!(
@@ -608,9 +603,10 @@ mod tests {
                 .unwrap();
             let source = OwnStationStateClient::new(raw.clone(), binding, holder.clone()).unwrap();
             let replies = vec![
-                json!(fixture.current_principal(arkret_sdk::RequestId::new_v7_at(1))),
+                json!(fixture.current_principal()),
                 json!(arkret_sdk::CommittedEventView::Full(create.clone())),
                 json!(arkret_sdk::StreamScanResponseBody {
+                    endpoint_auth_bundles: vec![],
                     committed_events: vec![
                         arkret_sdk::CommittedEventView::Full(create.clone()),
                         arkret_sdk::CommittedEventView::Full(authorize.clone()),
@@ -630,7 +626,7 @@ mod tests {
             let server = std::thread::spawn(move || {
                 let mut observed = Vec::new();
                 let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
-                for (index, mut reply) in replies.into_iter().enumerate() {
+                for (index, reply) in replies.into_iter().enumerate() {
                     let mut socket = loop {
                         match listener.accept() {
                             Ok((socket, _)) => break socket,
@@ -675,11 +671,8 @@ mod tests {
                     }
                     let route = headers.lines().next().unwrap().to_owned();
                     if index == 0 {
-                        assert!(route.starts_with("post /_arkret/self/account/current-principal "));
-                        let request: arkret_sdk::CurrentPrincipalRequestBody =
-                            serde_json::from_slice(&bytes[header_end..header_end + length])
-                                .unwrap();
-                        reply["request_id"] = json!(request.request_id);
+                        assert!(route.starts_with("get /_arkret/self/account/current-principal "));
+                        assert_eq!(length, 0);
                     }
                     assert!(!route.contains("signer-keys") && !route.contains("snapshot"));
                     observed.push(route);

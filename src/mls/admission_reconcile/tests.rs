@@ -19,7 +19,7 @@ fn self_authored_membership_join_selects_its_exact_device() {
     let device = crate::test_support::device_id("ak:device:01964137-0000-7000-8000-000000000001");
     let payload: arkret_models_collaboration::governance::membership_invite::MembershipPayload =
         serde_json::from_value(json!({
-            "member_id": actor, "membership": "join",
+            "member_actor_id": actor, "membership": "join",
         }))
         .unwrap();
     let event = arkret_wire::test_support::raw_event_for_actor_at(
@@ -65,6 +65,7 @@ fn self_authored_membership_join_selects_its_exact_device() {
         stream_position: 701,
     };
     let page = crate::models::BackfillView(arkret_wire::StreamScanResponseBody {
+        endpoint_auth_bundles: vec![],
         committed_events: vec![arkret_wire::CommittedEventView::Full(
             arkret_wire::CommittedEventFullView {
                 commit,
@@ -108,7 +109,7 @@ fn self_authored_membership_join_selects_its_exact_device() {
             }
             "other_member" => {
                 row.event.payload.insert(
-                    "member_id".into(),
+                    "member_actor_id".into(),
                     json!(arkret_sdk::ActorId::account(other)),
                 );
             }
@@ -244,7 +245,6 @@ fn admission_endpoint_requires_exact_current_join_original() {
     let payload = arkret_sdk::InviteAcceptPayload::directed(
         arkret_sdk::InviteId::new("ak:invite:AY6DJbBwavsGTQuBZZiqqw9MVcqPZ8QX8invQ3i2kpi7")
             .unwrap(),
-        account.clone(),
         arkret_sdk::InviteExpectedState::Pending,
     );
     let event = arkret_wire::test_support::raw_event_for_actor_at(
@@ -291,6 +291,7 @@ fn admission_endpoint_requires_exact_current_join_original() {
         stream_position: 701,
     };
     let page = crate::models::BackfillView(arkret_wire::StreamScanResponseBody {
+        endpoint_auth_bundles: vec![],
         committed_events: vec![arkret_wire::CommittedEventView::Full(
             arkret_wire::CommittedEventFullView {
                 commit,

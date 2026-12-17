@@ -133,14 +133,14 @@ fn raw_operation_upsert_keeps_the_verified_envelope_under_a_later_holder_receipt
         "op-rsvp-local",
         realm.clone(),
         serde_json::json!({"kind": "ak.rsvp.set", "operation_id": "op-rsvp-local",
-            "write_state": "queued", "body": {"event_ref": "s"}}),
+            "write_state": "queued", "body": {"event_strand_id": "s"}}),
     );
     store.upsert_raw_operation(
         event_id,
         realm.clone(),
         serde_json::json!({"kind": "ak.rsvp.set", "operation_id": event_id,
             "event_id": event_id, "local_operation_idempotency_alias": "op-rsvp-local",
-            "write_state": "synced", "body": {"event_ref": "s"},
+            "write_state": "synced", "body": {"event_strand_id": "s"},
             "event": {"event_id": event_id, "kind": "ak.rsvp.set"}}),
     );
     store.upsert_raw_operation(
@@ -148,7 +148,7 @@ fn raw_operation_upsert_keeps_the_verified_envelope_under_a_later_holder_receipt
         realm,
         serde_json::json!({"kind": "ak.rsvp.set", "operation_id": event_id,
             "event_id": event_id, "local_operation_idempotency_alias": "op-rsvp-local",
-            "write_state": "synced", "body": {"event_ref": "s"}}),
+            "write_state": "synced", "body": {"event_strand_id": "s"}}),
     );
     let state = store.load();
     assert_eq!(state.raw_operations.len(), 1);
@@ -369,7 +369,6 @@ fn local_state_store_persists_canonical_read_cursor_outcome() {
     let outcome = arkret_sdk::ReadCursorMarker {
         realm_id: arkret_sdk::RealmId::new("ak:realm:AV56KkeEaMSR4caEiVYFp1MtJk3sQ_Zn0VETrzEWQlU3")
             .unwrap(),
-        actor_id: crate::mls_api_helpers::local_account_actor_id("did:web:alice.example").unwrap(),
         device_id: arkret_sdk::DeviceId::new("ak:device:01964137-0000-7000-8000-000000000001")
             .unwrap(),
         read_scope: read_scope_for_cursor(
@@ -388,7 +387,12 @@ fn local_state_store_persists_canonical_read_cursor_outcome() {
             .with_timezone(&chrono::Utc),
     };
 
-    store.apply_read_cursor_outcome(outcome).unwrap();
+    store
+        .apply_read_cursor_outcome((
+            crate::mls_api_helpers::local_account_actor_id("did:web:alice.example").unwrap(),
+            outcome,
+        ))
+        .unwrap();
 
     let reader = LocalStateStore::with_path(path);
     let persisted = read_cursor_for(
@@ -795,6 +799,7 @@ fn local_state_store_persists_push_registration_state() {
     let path = temp_state_path("push-registration");
     let mut store = LocalStateStore::with_path(path.clone());
     store.save_push_registration(PushRegistrationState {
+        revision: 1,
         account_id: None,
         registration_id: Some(arkret_wire::OpaqueLocalId::new("push:local").unwrap()),
         device_id: "dev_inkson".to_owned(),

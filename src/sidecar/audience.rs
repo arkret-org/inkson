@@ -1,11 +1,10 @@
-//! The selected private stream has a separate signed authority clock.
+//! The selected private stream has a separate authenticated authority clock.
 //! A replayable history head alone cannot enable new collaboration.
 use arkret_models_collaboration::sidecar::SidecarAudienceState;
 use arkret_sdk::{AccountId, StreamRef};
 
 pub(crate) fn same_audience(left: &SidecarAudienceState, right: &SidecarAudienceState) -> bool {
     left.realm_id == right.realm_id
-        && left.governance_station_id == right.governance_station_id
         && left.audience_revision == right.audience_revision
         && left.participant_authority_digest == right.participant_authority_digest
         && left.confirmation_pending == right.confirmation_pending
@@ -88,13 +87,12 @@ mod tests {
     use crate::state::LocalStateStore;
 
     #[test]
-    fn audience_only_window_is_signed_home_bound_and_revocable_across_restart() {
+    fn audience_only_window_is_authenticated_home_bound_and_revocable_across_restart() {
         let key = ed25519_dalek::SigningKey::from_bytes(&[77; 32]);
         let multibase =
             arkret_sdk::ed25519_pubkey_to_did_key_multibase(key.verifying_key().as_bytes());
         let did = arkret_wire::Did::new(format!("did:key:{multibase}")).unwrap();
         let home = arkret_wire::project_did_to_core_id(&did).unwrap();
-        let method = format!("{did}#{multibase}");
         let now = crate::clock::now_utc_millis();
         let resolution = arkret_identity::build_authenticated_did_key_service_resolution(
             home.clone(),
@@ -113,7 +111,7 @@ mod tests {
         let stream = StreamRef::Realm {
             realm_id: realm.clone(),
         };
-        let sign = |revision, pending| {
+        let project = |revision, pending| {
             let unsigned = SidecarAudienceUnsigned {
                 realm_id: realm.clone(),
                 participant_authority_digest: arkret_sdk::Hash::new(
@@ -126,22 +124,16 @@ mod tests {
                 governance_station_id: home.clone(),
                 issued_at: now,
             };
-            let signature = arkret_signatures::keypackages::sign_keypackage_signing_input(
-                &[77; 32],
-                &method,
-                &unsigned.signing_bytes().unwrap(),
-            )
-            .unwrap();
-            unsigned.signed(signature)
+            unsigned.into_authenticated_view(&home).unwrap()
         };
         let verify = |state: &SidecarAudienceState| {
             VerifiedAudience::authenticate(&account.authority, &stream, state, &resolution)
         };
-        let first = sign(1, false);
+        let first = project(1, false);
         let frame: arkret_sdk::sync::AccountSubscribeFrame = serde_json::from_value(serde_json::json!({
             "kind": "delta", "cursor": "ak:cursor:Yg",
             "sidecar_windows":[{"window":{
-                "stream_ref": stream, "head_commit_ref": arkret_wire::StreamCommitId::from_digest([42;32]),
+                "stream_ref": stream, "head_commit_id": arkret_wire::StreamCommitId::from_digest([42;32]),
                 "next_position": 8, "limited": true, "max_window_event_count": 2,
                 "complete": true, "preview_only": true
             },"committed_events":[],"audience_state":first}]
@@ -175,11 +167,11 @@ mod tests {
             payload.metadata.unwrap().sidecar_exchange_binding.as_ref(),
             Some(&binding)
         );
-        assert!(message(&sign(2, true)).is_err());
+        assert!(message(&project(2, true)).is_err());
 
         let mut tampered = first.clone();
-        tampered.audience_revision += 1;
-        assert!(verify(&tampered).is_err());
+        tampered.audience_revision += 2;
+        assert!(verify(&tampered).unwrap().check_previous(&first).is_err());
         let other = crate::test_support::authority("did:web:alice.example");
         assert!(VerifiedAudience::authenticate(&other, &stream, &first, &resolution).is_err());
         assert!(
@@ -218,20 +210,20 @@ mod tests {
         assert_eq!(store.observed_sidecar_audience(id), Some(first.clone()));
         assert!(store.live_sidecar_audience(id).is_none());
         let subscription = std::sync::Arc::new(());
-        let pending = verify(&sign(2, true)).unwrap();
+        let pending = verify(&project(2, true)).unwrap();
         install(&mut store, &pending).unwrap();
         store.publish_sidecar_audience(&pending, &account.authority, &subscription);
         assert!(store.live_sidecar_audience(id).is_none());
-        let confirmed = verify(&sign(2, false)).unwrap();
+        let confirmed = verify(&project(2, false)).unwrap();
         install(&mut store, &confirmed).unwrap();
         store.publish_sidecar_audience(&confirmed, &account.authority, &subscription);
         assert_eq!(store.live_sidecar_audience(id), Some(confirmed.state()));
         store.suspend_sidecar_audience(Some(id));
         assert!(store.live_sidecar_audience(id).is_none());
-        let restored = verify(&sign(3, false)).unwrap();
+        let restored = verify(&project(3, false)).unwrap();
         assert!(install(&mut store, &pending).is_err());
         assert!(install(&mut store, &first_proof).is_err());
-        assert!(install(&mut store, &verify(&sign(4, false)).unwrap()).is_err());
+        assert!(install(&mut store, &verify(&project(4, false)).unwrap()).is_err());
         assert_eq!(
             store.observed_sidecar_audience(id).as_ref(),
             Some(confirmed.state())

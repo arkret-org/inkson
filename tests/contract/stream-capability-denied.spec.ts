@@ -87,11 +87,11 @@ test("Unapproved stream scans emit a registered closed capability Problem while 
     expect(row.commit.stream_ref.realm_id).toBe(DEMO_REALM);
     expect(row.commit.stream_ref).toEqual(knownRequest.stream_ref);
     expect(row.commit.signature.signature).toEqual(expect.any(String));
-    expect(row.event.event_id).toBe(row.commit.event_ref);
+    expect(row.event.event_id).toBe(row.commit.event_id);
     if (index > 0) {
       const previous = accepted.body.committed_events[index - 1].commit;
       expect(row.commit.stream_position).toBe(previous.stream_position + 1);
-      expect(row.commit.previous_commit_ref).toBe(previous.commit_id);
+      expect(row.commit.previous_commit_id).toBe(previous.commit_id);
     }
   }
   expect(await driveScan(route, knownRequest)).toEqual(accepted);

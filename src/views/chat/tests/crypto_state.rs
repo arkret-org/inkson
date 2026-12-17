@@ -85,7 +85,7 @@ fn chat_message_from_event_keeps_bodyless_encrypted_payload_visible() {
             "strand_id": "ak:strand:AI5OKPo7cL4WAh-kQD_G9aUudPNU0xGaEiCVn1F1nFGA",
             "content": {
                 "encrypted_content": {
-                    "scheme": "mls_rfc9420",
+                    "encryption_profile": "mls_rfc9420",
                     "version": "1.0",
                     "group_id": "ak:mls:test",
                     "epoch": "1",
@@ -127,7 +127,7 @@ fn chat_message_from_event_marks_failed_local_decrypt_as_key_missing() {
             "strand_id": "ak:strand:AI5OKPo7cL4WAh-kQD_G9aUudPNU0xGaEiCVn1F1nFGA",
             "content": {
                 "encrypted_content": {
-                    "scheme": "mls_rfc9420",
+                    "encryption_profile": "mls_rfc9420",
                     "version": "1.0",
                     "group_id": "ak:mls:test",
                     "epoch": "1",

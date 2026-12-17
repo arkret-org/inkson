@@ -31,7 +31,7 @@
 //!     floria_gateway_url: "https://push.example/_arkret/edge/push/notify".into(),
 //!     device_id: "dev-inkson".into(),
 //!     account_id: Some(active_account.authority.clone()),
-//! }, persisted_grant, holder).await?;
+//! }, persisted_grant, holder, evidence).await?;
 //! ```
 
 use arkret_models_integration::{PushRegisterDeviceResponseBody, PushUnregisterDeviceResponseBody};
@@ -117,7 +117,7 @@ pub struct UnregisterContext {
 pub struct RegisterOutcome {
     pub state: PushRegistrationState,
     pub response: PushRegisterDeviceResponseBody,
-    pending: (String, Vec<u8>),
+    pending: PendingWrite,
 }
 
 #[derive(Clone)]
@@ -143,6 +143,7 @@ pub async fn register_via_chime(
     mut ctx: RegisterContext,
     persisted_grant: Option<PersistedSessionGrant>,
     holder: Option<DpopHandle>,
+    evidence: Option<crate::state::RecoveryMaterialEvidence>,
 ) -> Result<RegisterOutcome, PushRegistrationError> {
     let session_grant = resolve_chime_session_grant(&mut ctx, persisted_grant.as_ref())?;
     let token = resolve_real_token(&ctx).await?;
@@ -152,14 +153,41 @@ pub async fn register_via_chime(
 
     let client = chime_client(&ctx.station_url, holder, &session_grant)?;
 
-    let pending = prepare_intent(&mut request)
+    let mut pending = PendingWrite::load(&ctx, evidence.as_ref())
         .await
         .map_err(PushRegistrationError::Other)?;
+    request.request_id = Some(
+        pending
+            .route
+            .request_id
+            .clone()
+            .unwrap_or_else(|| format!("ak:request:{}", crate::operation::uuid_v7())),
+    );
+    let digest = request
+        .registration_intent_digest()
+        .map_err(|e| PushRegistrationError::Other(e.into()))?;
+    request.event = Some(
+        pending
+            .prepare(
+                &ctx,
+                &session_grant,
+                digest,
+                request.request_id.clone(),
+                Some(&request),
+            )
+            .await
+            .map_err(PushRegistrationError::Other)?,
+    );
     let response = client
         .register_device_with_request(&request)
         .await
         .map_err(|err| PushRegistrationError::Transport(err.to_string()))?;
 
+    if pending.route.revision.checked_add(1) != Some(response.body.revision) {
+        return Err(PushRegistrationError::Other(anyhow::anyhow!(
+            "unexpected push route revision"
+        )));
+    }
     let state = registration_state_from_response(&request, &response.body);
 
     Ok(RegisterOutcome {
@@ -174,6 +202,7 @@ pub async fn unregister_via_chime(
     persisted_grant: Option<PersistedSessionGrant>,
     holder: Option<DpopHandle>,
     registration: Option<chime::PushRegistrationState>,
+    evidence: Option<crate::state::RecoveryMaterialEvidence>,
 ) -> Result<PushUnregisterDeviceResponseBody, PushRegistrationError> {
     let mut grant_ctx = RegisterContext {
         station_url: ctx.station_url.clone(),
@@ -184,63 +213,233 @@ pub async fn unregister_via_chime(
             .and_then(|state| state.account_id.clone()),
     };
     let session_grant = resolve_chime_session_grant(&mut grant_ctx, persisted_grant.as_ref())?;
-    let request = crate::push::build_unregister_request(&ctx.device_id, registration.as_ref())
+    let mut request = crate::push::build_unregister_request(&ctx.device_id, registration.as_ref())
         .map_err(PushRegistrationError::BuildRequest)?;
     let client = chime_client(&ctx.station_url, holder, &session_grant)?;
+    let mut pending = PendingWrite::load(&grant_ctx, evidence.as_ref())
+        .await
+        .map_err(PushRegistrationError::Other)?;
+    if registration.as_ref().map(|state| state.revision) != Some(pending.route.revision) {
+        return Err(PushRegistrationError::Other(anyhow::anyhow!(
+            "registration revision no longer current"
+        )));
+    }
+    let digest = request
+        .registration_intent_digest()
+        .map_err(|e| PushRegistrationError::Other(e.into()))?;
+    request.event = Some(
+        pending
+            .prepare(&grant_ctx, &session_grant, digest, None, None)
+            .await
+            .map_err(PushRegistrationError::Other)?,
+    );
     let response = client
         .unregister_device_with_request(&request)
         .await
         .map_err(|err| PushRegistrationError::Transport(err.to_string()))?;
+    pending
+        .commit()
+        .await
+        .map_err(PushRegistrationError::Other)?;
     Ok(response.body)
 }
 
-// The protected slot holds only a request ID and digest, never a provider token.
-// A changed request cannot silently replace an unresolved operation.
-async fn prepare_intent(
-    request: &mut ChimePushRegisterDeviceRequest,
-) -> anyhow::Result<(String, Vec<u8>)> {
-    let local = UserLocalStore::new(
-        request
+// Persist the signed Event before sending. An interrupted write must retry
+// the same timestamp, signature, request ID and CAS expectation. The provider
+// token stays outside this slot and outside the signed Event.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RouteState {
+    id: String,
+    revision: u64,
+    request_id: Option<String>,
+    event: Option<arkret_wire::Event>,
+}
+
+#[derive(Clone)]
+struct PendingWrite {
+    key: String,
+    previous: Option<Vec<u8>>,
+    realm: arkret_sdk::RealmId,
+    route: RouteState,
+}
+
+impl std::fmt::Debug for PendingWrite {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PendingWrite([REDACTED])")
+    }
+}
+
+impl PendingWrite {
+    async fn load(
+        ctx: &RegisterContext,
+        evidence: Option<&crate::state::RecoveryMaterialEvidence>,
+    ) -> anyhow::Result<Self> {
+        let evidence =
+            evidence.ok_or_else(|| anyhow::anyhow!("missing signed device authority"))?;
+        anyhow::ensure!(
+            ctx.account_id.as_ref() == Some(&evidence.account_id)
+                && ctx.device_id == evidence.device_id.as_str(),
+            "push authority changed"
+        );
+        let local = UserLocalStore::new(evidence.account_id.clone(), evidence.device_id.clone())?;
+        let key = local.secret_key("push.register.inkson");
+        let previous = default_secure_key_store("inkson")
+            .read_secret_bytes_durable(&key)
+            .await?;
+        let route = match previous.as_deref().filter(|v| !v.is_empty()) {
+            Some(bytes) => serde_json::from_slice(bytes)?,
+            None => RouteState {
+                id: String::new(),
+                revision: 0,
+                request_id: None,
+                event: None,
+            },
+        };
+        Ok(Self {
+            key,
+            previous: previous.map(|bytes| bytes.to_vec()),
+            realm: evidence.principal_control_realm_id.clone(),
+            route,
+        })
+    }
+
+    async fn save(&mut self) -> anyhow::Result<()> {
+        let bytes = serde_json::to_vec(&self.route)?;
+        anyhow::ensure!(
+            default_secure_key_store("inkson")
+                .compare_exchange_secret_bytes_durable(&self.key, self.previous.as_deref(), &bytes)
+                .await?,
+            "concurrent push route update"
+        );
+        self.previous = Some(bytes);
+        Ok(())
+    }
+
+    async fn prepare(
+        &mut self,
+        ctx: &RegisterContext,
+        session: &ChimeSessionGrantHeaders,
+        digest: arkret_wire::Hash,
+        request_id: Option<String>,
+        gateway: Option<&chime::ChimePushRegisterDeviceRequest>,
+    ) -> anyhow::Result<arkret_wire::Event> {
+        let account_id = ctx
             .account_id
             .clone()
-            .ok_or_else(|| anyhow::anyhow!("missing push account"))?,
-        arkret_sdk::DeviceId::new(request.device_id.clone())?,
-    )?;
-    let key = local.secret_key("push.register.inkson");
-    let store = default_secure_key_store("inkson");
-    let digest = arkret_sdk::canonical::canonical_sha256(request)?;
-    let old = store.read_secret_bytes_durable(&key).await?;
-    let bytes = if let Some(bytes) = old.as_deref().filter(|v| !v.is_empty()) {
-        bytes.to_vec()
-    } else {
-        let bytes = serde_json::to_vec(&(
-            format!("ak:request:{}", crate::operation::uuid_v7()),
-            &digest,
-        ))?;
-        anyhow::ensure!(
-            store
-                .compare_exchange_secret_bytes_durable(&key, old.as_deref(), &bytes)
-                .await?,
-            "concurrent push registration"
-        );
-        bytes
-    };
-    let (request_id, saved_digest): (String, String) = serde_json::from_slice(&bytes)?;
-    anyhow::ensure!(
-        saved_digest == digest,
-        "another push registration is unresolved"
-    );
-    request.request_id = Some(request_id);
-    Ok((key, bytes))
+            .ok_or_else(|| anyhow::anyhow!("missing push account"))?;
+        let device_id = arkret_sdk::DeviceId::new(ctx.device_id.clone())?;
+        let gateway_id = if let Some(request) = gateway {
+            anyhow::ensure!(
+                request.push_gateway == floria_gateway_url(),
+                "unapproved push gateway URL"
+            );
+            let configured = std::env::var("INKSON_FLORIA_ID")
+                .ok()
+                .or_else(|| option_env!("INKSON_FLORIA_ID").map(str::to_owned))
+                .ok_or_else(|| anyhow::anyhow!("missing approved INKSON_FLORIA_ID"))?;
+            let id = arkret_sdk::DidCoreId::new(configured)?;
+            let route = request.intent()?.push_route_id(&id)?;
+            anyhow::ensure!(
+                self.route.id.is_empty() || self.route.id == route,
+                "another gateway is bound to this registration"
+            );
+            self.route.id = route;
+            Some(id)
+        } else {
+            anyhow::ensure!(!self.route.id.is_empty(), "no persisted push route");
+            None
+        };
+        if let Some(event) = &self.route.event {
+            anyhow::ensure!(
+                self.route.request_id == request_id
+                    && event
+                        .payload
+                        .get("registration_intent_digest")
+                        .and_then(|v| v.as_str())
+                        == Some(digest.as_str()),
+                "another push route write is unresolved"
+            );
+            return Ok(event.clone());
+        }
+        let push_route = self.route.id.clone();
+        let expected_server_revision = self.route.revision;
+        let payload = if let Some(push_gateway_id) = gateway_id {
+            let (_, public) = crate::mls::runtime::load_or_create_device_hpke_keypair_durable(
+                default_secure_key_store("inkson").as_ref(),
+                &account_id,
+                &device_id,
+            )
+            .await?;
+            arkret_sdk::DevicePushRoutePayload::Active(arkret_sdk::DevicePushRouteActivePayload {
+                account_id: account_id.clone(),
+                device_id,
+                push_route,
+                expected_server_revision,
+                registration_intent_digest: digest,
+                push_gateway_id,
+                encryption_key: crate::identity::did_key::encode_x25519_multibase(&public),
+                capabilities: vec!["blind_wakeup".to_owned()],
+                expires_at: None,
+                updated_at: None,
+            })
+        } else {
+            arkret_sdk::DevicePushRoutePayload::Revoked(arkret_sdk::DevicePushRouteRevokedPayload {
+                account_id: account_id.clone(),
+                device_id,
+                push_route,
+                expected_server_revision,
+                registration_intent_digest: digest,
+                revoked: arkret_sdk::PushRouteRevokedMarker,
+                updated_at: None,
+            })
+        };
+        let op = crate::operation::TypedOperationBuilder::new_for_station::<
+            arkret_sdk::event_spec::DevicePushRoute,
+        >(
+            self.realm.as_str(),
+            account_id.principal_id.as_str(),
+            account_id.station_id.clone(),
+            payload,
+        )
+        .build_sdk_event("inkson")?;
+        let event = crate::transport::auth::with_event_submitter(
+            &ctx.station_url,
+            session.session_grant.clone(),
+            move |submitter| async move {
+                anyhow::ensure!(
+                    submitter.authority()? == &account_id,
+                    "push account changed"
+                );
+                Ok(submitter
+                    .author_for_direct_submission(&op)
+                    .await?
+                    .into_event())
+            },
+        )
+        .await
+        .map_err(|e| anyhow::anyhow!(e.display()))?;
+        self.route.event = Some(event.clone());
+        self.route.request_id = request_id;
+        self.save().await?;
+        Ok(event)
+    }
+
+    async fn commit(&mut self) -> anyhow::Result<()> {
+        self.route.revision = self
+            .route
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| anyhow::anyhow!("push revision exhausted"))?;
+        self.route.event = None;
+        self.route.request_id = None;
+        self.save().await
+    }
 }
 
 impl RegisterOutcome {
-    pub(crate) async fn acknowledge_persisted(&self) -> anyhow::Result<()> {
-        let (key, bytes) = &self.pending;
-        default_secure_key_store("inkson")
-            .compare_exchange_secret_bytes_durable(key, Some(bytes), b"")
-            .await?;
-        Ok(())
+    pub(crate) async fn acknowledge_persisted(mut self) -> anyhow::Result<()> {
+        self.pending.commit().await
     }
 }
 

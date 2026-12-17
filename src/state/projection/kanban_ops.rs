@@ -347,10 +347,10 @@ mod tests {
             arkret_sdk::DidCoreId::new("ak:did_core:web:alice.example").unwrap(),
             arkret_sdk::DidCoreId::new("ak:did_core:web:station.example").unwrap(),
             serde_json::json!({
-                "event_ref": "ak:strand:ASeIBHNVQyeIcU4aBIt2t2BF_ikuVMH0kNru_HgO_gG1",
+                "event_strand_id": "ak:strand:ASeIBHNVQyeIcU4aBIt2t2BF_ikuVMH0kNru_HgO_gG1",
                 "occurrence": null,
                 "entry": {
-                    "schedule_basis_refs": [basis_event_id.to_string()],
+                    "schedule_basis_event_ids": [basis_event_id.to_string()],
                     "response": {"status": "accepted"}
                 }
             }),
@@ -361,7 +361,7 @@ mod tests {
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].payload["kind"], "ak.rsvp.set");
         assert_eq!(
-            records[0].payload["body"]["entry"]["schedule_basis_refs"][0],
+            records[0].payload["body"]["entry"]["schedule_basis_event_ids"][0],
             basis_event_id.to_string()
         );
     }

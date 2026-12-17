@@ -74,7 +74,7 @@ for (const [name, build] of invalid) test(`live profile lookup rejects ${name} b
 });
 
 const OPERATION = "ak.self.actor_profile.read.resolve.v1";
-const ENDPOINT = "https://local.host/_arkret/self/actor-profiles/query";
+const ENDPOINT = "https://local.host/_arkret/self/actor-profiles/resolve";
 
 test("ordinary Actor Profile reads refuse without borrowing archival profile authority", async () => {
   const captured = captureRouteHandler();

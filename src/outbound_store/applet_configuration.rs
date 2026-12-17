@@ -81,7 +81,6 @@ mod tests {
             intent_digest: format!("sha256:{}", "7".repeat(64)).parse().unwrap(),
             source_response_body: None,
             admission_status: Status::Cancelled,
-            review_request_id: None,
         };
         let final_record = store
             .retain_applet_configuration_outcome(&frozen, outcome.clone())
@@ -124,6 +123,52 @@ impl ConfigurationRecord {
             intent: self.intent.clone(),
             approval_signatures: None,
         }
+    }
+
+    /// The signed source response travels with the Station outcome. Retain
+    /// the exact candidate Event and frozen intent digest for the approver.
+    pub(crate) fn approval_material(&self) -> anyhow::Result<&AppletConfigurationResponseBody> {
+        self.validate()?;
+        let outcome = self
+            .outcome
+            .as_ref()
+            .filter(|outcome| outcome.admission_status == Status::Pending)
+            .ok_or_else(|| anyhow::anyhow!("no pending configuration"))?;
+        let source = outcome
+            .source_response_body
+            .as_ref()
+            .filter(|source| {
+                source.status
+                    == arkret_models_integration::AppletConfigurationExecutionStatus::Candidate
+            })
+            .ok_or_else(|| anyhow::anyhow!("missing candidate response"))?;
+        let event = source
+            .create_event
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("missing signed candidate"))?;
+        let suite = event.event_id.digest_suite_code().digest_suite();
+        event.verify_event_id_matches_content_with_digest_suite(suite)?;
+        event.verify_producer_proof_self_consistency(suite)?;
+        let candidate: arkret_models_integration::RealmActorCreatePayload =
+            serde_json::from_value(serde_json::to_value(&event.payload)?)?;
+        candidate.validate()?;
+        anyhow::ensure!(
+            event.kind == arkret_sdk::EventKind::RealmActorCreate
+                && event.actor_id == arkret_sdk::ActorId::service(self.intent.service_id.clone())
+                && event.applet_id.as_ref() == Some(&self.applet_id)
+                && matches!(&event.scope_ref, arkret_sdk::ScopeRef::RealmControl { realm_id }
+                if self.intent.effective_scope.realm_id() == Some(realm_id))
+                && matches!(
+                    self.intent.selection,
+                    arkret_models_integration::AppletConfigurationSelection::NewBot { .. }
+                )
+                && candidate.applet_id == self.applet_id
+                && candidate.creation_scope == self.intent.effective_scope
+                && candidate.actor_role
+                    == arkret_models_integration::RealmActorCreatePayloadActorRole::Bot,
+            "candidate differs from frozen Applet configuration"
+        );
+        Ok(outcome)
     }
 
     pub(super) fn validate(&self) -> garth::Result<()> {

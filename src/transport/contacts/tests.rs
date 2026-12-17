@@ -24,14 +24,37 @@ fn receipt_for(
     event: &arkret_sdk::Event,
     producer: ContactProducerSigner,
 ) -> RequestAcceptanceReceipt {
-    RequestAcceptanceReceipt::sign_with(RequestAcceptanceReceiptCore {
-        trust_domain_id:domain(),holder:ContactPeer::Human{account_id:event.actor_id.as_account_id().unwrap().clone()},
-        peer:serde_json::from_value(event.payload["peer"].clone()).unwrap(),version:1,predecessor_event_ref:None,initial_contact_round_id:None,
-        request_event_ref:event.event_id.clone(),producer_signer:producer,
-        source_checkpoint:arkret_sdk::Hash::new(arkret_sdk::canonical::domain_prefixed_canonical_sha256(arkret_wire::DomainSeparationId::CONTACT_REQUEST_SOURCE_CHECKPOINT_V1,
-            &json!({"event_ref":event.event_id,"event_digest":event.event_id.event_digest()})).unwrap()).unwrap(),
-        accepted_at:signature().created_at,issuer_id:event.actor_id.as_account_id().unwrap().station_id.clone(),
-    }, |_|Ok(signature())).unwrap()
+    RequestAcceptanceReceipt::sign_with(
+        RequestAcceptanceReceiptCore {
+            trust_domain_id: domain(),
+            holder: ContactPeer::Human {
+                account_id: event.actor_id.as_account_id().unwrap().clone(),
+            },
+            peer: serde_json::from_value(event.payload["peer"].clone()).unwrap(),
+            version: 1,
+            predecessor_event_ref: None,
+            initial_contact_round_id: None,
+            request_event_ref: event.event_id.clone(),
+            producer_signer: producer,
+            accepted_at: event.created_at,
+            issuer_id: event.actor_id.as_account_id().unwrap().station_id.clone(),
+        },
+        |bytes| {
+            use ed25519_dalek::Signer as _;
+            Ok(arkret_wire::DetachedObjectSignature {
+                verification_method: arkret_sdk::DidUrl::new("did:web:principal.example#key")
+                    .unwrap(),
+                created_at: event.created_at,
+                signature: arkret_wire::Base64UrlString::new(arkret_sdk::base64url_encode(
+                    ed25519_dalek::SigningKey::from_bytes(&[31; 32])
+                        .sign(bytes)
+                        .to_bytes(),
+                ))
+                .map_err(|err| arkret_wire::WireError::Protocol(err.to_string()))?,
+            })
+        },
+    )
+    .unwrap()
 }
 pub(super) fn event(kind: &str) -> arkret_sdk::Event {
     let actor = crate::test_support::account_actor("did:web:alice.example");
@@ -51,7 +74,7 @@ pub(super) fn event(kind: &str) -> arkret_sdk::Event {
     {
         let (request, producer) = peer_request();
         let receipt = receipt_for(&request, producer);
-        payload["request_event_ref"] = json!(request.event_id);
+        payload["request_event_id"] = json!(request.event_id);
         payload["request_acceptance_receipt_digest"] =
             json!(receipt.computed_receipt_digest().unwrap());
         if kind == arkret_wire::event_kind_str::CONTACT_ACCEPTED {
@@ -69,7 +92,7 @@ pub(super) fn event(kind: &str) -> arkret_sdk::Event {
         payload["contact_round_id"] = json!(round_id());
         payload["initial_contact_round_id"] = json!(round_id());
         payload["version"] = json!(2);
-        payload["predecessor_event_ref"] =
+        payload["predecessor_event_id"] =
             json!(event(arkret_wire::event_kind_str::CONTACT_REQUESTED).event_id);
     }
     let event: arkret_sdk::Event = serde_json::from_value(json!({
@@ -137,19 +160,40 @@ fn peer_request() -> (arkret_sdk::Event, ContactProducerSigner) {
     (event, producer)
 }
 
-pub(super) fn operation_id() -> ProtocolOperationId {
-    ProtocolOperationId::new("ak:operation:01964137-0000-7000-8000-0000000000f2").unwrap()
+#[test]
+fn first_contact_write_requires_explicit_absence_and_later_versions_preserve_the_head() {
+    let mut state = json!({
+        "trust_domain": domain(),
+        "peer": {"kind":"human","account_id":{"principal_id":"ak:did_core:web:bob.example","station_id":"ak:did_core:web:station.example"}},
+        "state":"never_written"
+    });
+    let make =
+        |value: &serde_json::Value| direction(&serde_json::from_value(value.clone()).unwrap());
+    let first = make(&state).unwrap();
+    assert_eq!(first.version, 1);
+    assert!(first.predecessor.is_none());
+    state["state"] = json!("written_pending");
+    assert!(make(&state).is_err());
+    let predecessor = event(arkret_wire::event_kind_str::CONTACT_REJECTED).event_id;
+    state["own_direction_head"] = json!({"version":6,"head_event_id":predecessor});
+    let next = make(&state).unwrap();
+    assert_eq!(next.version, 7);
+    assert_eq!(next.predecessor, Some(predecessor));
+    state["state"] = json!("never_written");
+    assert!(make(&state).is_err());
 }
 
 #[test]
-fn contact_operation_binding_uses_the_registered_uuidv7_identifier() {
-    let (operation, idempotency) = new_contact_operation_binding().unwrap();
-    assert!(arkret_sdk::OperationId::new(operation.as_str()).is_ok());
-    assert_eq!(operation.as_str(), format!("ak:operation:{idempotency}"));
-    assert!(
-        arkret_sdk::OperationId::new(format!("ak:operation:contact.request.{idempotency}"))
-            .is_err()
+fn scope_replacements_are_canonical_and_may_be_empty() {
+    assert_eq!(
+        canonical_scopes(vec![
+            ContactScope::Presence,
+            ContactScope::Invite,
+            ContactScope::Presence
+        ]),
+        vec![ContactScope::Invite, ContactScope::Presence]
     );
+    assert!(canonical_scopes(vec![]).is_empty());
 }
 
 #[test]
@@ -159,8 +203,7 @@ fn request_success_exit_rejects_terminal_failure_and_another_preparation() {
     let failed = ContactOperationResponseBody::Failed {
         outcome: ContactFailedResponseBody {
             operation_kind: ContactOperationKind::Request,
-            operation_id: operation_id(),
-            reason: ContactOperationRejectReason::ContactRoundConflict,
+            reason_code: ContactOperationRejectReason::ContactRoundConflict,
         },
     };
     assert!(
@@ -169,163 +212,38 @@ fn request_success_exit_rejects_terminal_failure_and_another_preparation() {
             .to_string()
             .contains("ContactRoundConflict")
     );
-    let prepared = ContactOperationResponseBody::Prepared {
-        outcome: ContactPreparedResponseBody::Request {
-            operation_id: operation_id(),
-            reservation_handle: ReservationHandle::new("contact-fixture-reservation").unwrap(),
-            expires_at: request.created_at,
-            event_draft: PreparedEventDraft {
-                unsigned_event_base64url: arkret_sdk::Base64UrlString::new(
-                    arkret_sdk::base64url_encode(
-                        arkret_sdk::canonical::canonical_json_bytes(
-                            &request.digest_payload().unwrap(),
-                        )
-                        .unwrap(),
-                    ),
-                )
-                .unwrap(),
-                event_digest: arkret_sdk::Hash::new(
-                    request
-                        .event_digest_with_digest_suite(arkret_sdk::DigestSuite::Sha256)
-                        .unwrap(),
-                )
-                .unwrap(),
-            },
-        },
-    };
-    assert!(successful_contact_request(prepared).is_err());
-}
-
-// Source signatures remain structural placeholders: these tests exercise an
-// authenticated own-Station response, not remote Station/DID authentication.
-fn signature() -> arkret_sdk::ProtocolSignature {
-    serde_json::from_value(
-        json!({"verification_method":"did:web:principal.example#key",
-        "created_at":"2026-09-12T12:00:00.000Z","jws":"eyJhbGciOiJFZERTQSJ9..c2ln"}),
-    )
-    .unwrap()
+    assert!(
+        serde_json::from_value::<ContactOperationResponseBody>(json!({"status":"prepared"}))
+            .is_err()
+    );
 }
 
 fn accepted(event: &arkret_sdk::Event) -> ContactOperationResponseBody {
-    let peer: ContactPeer = serde_json::from_value(event.payload["peer"].clone()).unwrap();
-    let holder = ContactPeer::Human {
-        account_id: event.actor_id.as_account_id().unwrap().clone(),
-    };
-    let digest = event
-        .payload
-        .get("contact_round_id")
-        .map(|round| serde_json::from_value(round.clone()).unwrap())
-        .unwrap_or_else(round_id);
-    let incoming = peer_request();
-    let is_request = event.kind.as_str() == arkret_wire::event_kind_str::CONTACT_REQUESTED;
-    let request = if is_request {
-        receipt_for(event, direct_producer(event, &local_signer()))
-    } else {
-        receipt_for(&incoming.0, incoming.1.clone())
-    };
+    use ContactAcceptedResponseBody as Accepted;
+    let head_event_id = event.event_id.clone();
     let version = event.payload["version"].as_u64().unwrap();
-    let predecessor = event
-        .payload
-        .get("predecessor_event_ref")
-        .cloned()
-        .map(serde_json::from_value)
-        .transpose()
-        .unwrap();
-    let initial = event
-        .payload
-        .get("initial_contact_round_id")
-        .cloned()
-        .map(serde_json::from_value)
-        .transpose()
-        .unwrap();
-    let lineage = ContactLineage {
-        trust_domain_id: domain(),
-        initial_contact_round_id: initial.clone(),
-        contact_round_id: Some(digest.clone()),
-        issuer: holder.clone(),
-        peer: peer.clone(),
-        version,
-        predecessor_event_ref: predecessor.clone(),
-        event_ref: event.event_id.clone(),
-        producer_signer: direct_producer(event, &local_signer()),
-        granted_to_peer_scopes: if event.kind.as_str()
-            == arkret_wire::event_kind_str::CONTACT_TOMBSTONE
-        {
-            vec![]
-        } else {
-            vec![ContactScope::DirectMessage]
+    let acceptance_receipt_digest = round_id();
+    let outcome = match event.kind {
+        arkret_sdk::EventKind::ContactRequested => Accepted::Request {
+            acceptance_receipt_digest,
         },
-        accepted_at: signature().created_at,
-        signature: signature(),
-    };
-    let current_proof = ContactCurrentProof {
-        trust_domain_id: domain(),
-        holder,
-        peer,
-        initial_contact_round_id: Some(digest.clone()),
-        contact_round_id: Some(digest.clone()),
-        issuer_id: request.core.issuer_id.clone(),
-        head_event_ref: event.event_id.clone(),
-        version,
-        scope_instances: vec![],
-        closed_round: None,
-        issued_at: signature().created_at,
-        cache_expires_at: signature().created_at + chrono::Duration::minutes(15),
-        signature: signature(),
-    };
-    let operation_id = operation_id();
-    let outcome = match event.kind.as_str() {
-        arkret_wire::event_kind_str::CONTACT_REQUESTED => ContactAcceptedResponseBody::Request {
-            operation_id,
-            request_acceptance_receipt: request,
+        arkret_sdk::EventKind::ContactAccepted => Accepted::Response {
+            acceptance_receipt_digest,
+            head_event_id,
+            version,
         },
-        arkret_wire::event_kind_str::CONTACT_ACCEPTED => ContactAcceptedResponseBody::Response {
-            operation_id,
-            normal_response_acceptance_receipt: NormalResponseAcceptanceReceipt {
-                trust_domain_id: domain(),
-                initial_contact_round_id: initial.clone(),
-                version,
-                predecessor_event_ref: predecessor.clone(),
-                contact_round_id: digest.clone(),
-                request_receipt: request,
-                response_event_ref: event.event_id.clone(),
-                producer_signer: direct_producer(event, &local_signer()),
-                outgoing_slot_absence_digest: digest,
-                accepted_at: signature().created_at,
-                issuer_id: current_proof.issuer_id.clone(),
-                signature: signature(),
-            },
-            lineage,
-            current_proof,
+        arkret_sdk::EventKind::ContactRejected => Accepted::Reject {
+            acceptance_receipt_digest,
         },
-        arkret_wire::event_kind_str::CONTACT_REJECTED => ContactAcceptedResponseBody::Reject {
-            operation_id,
-            reject_acceptance_receipt: RejectAcceptanceReceipt {
-                trust_domain_id: domain(),
-                initial_contact_round_id: initial,
-                version,
-                predecessor_event_ref: predecessor,
-                request_receipt: request,
-                reject_event_ref: event.event_id.clone(),
-                producer_signer: direct_producer(event, &local_signer()),
-                accepted_at: signature().created_at,
-                issuer_id: current_proof.issuer_id,
-                signature: signature(),
-            },
+        arkret_sdk::EventKind::ContactScopeUpdate => Accepted::ScopeUpdate {
+            head_event_id,
+            version,
         },
-        arkret_wire::event_kind_str::CONTACT_SCOPE_UPDATE => {
-            ContactAcceptedResponseBody::ScopeUpdate {
-                operation_id,
-                lineage,
-                current_proof,
-            }
-        }
-        arkret_wire::event_kind_str::CONTACT_TOMBSTONE => ContactAcceptedResponseBody::Tombstone {
-            operation_id,
-            lineage,
-            current_proof,
+        arkret_sdk::EventKind::ContactTombstone => Accepted::Tombstone {
+            head_event_id,
+            version,
         },
-        _ => unreachable!(),
+        _ => panic!("invalid test event"),
     };
     ContactOperationResponseBody::Accepted { outcome }
 }
@@ -358,9 +276,7 @@ async fn all_five_contacts_retry_only_the_exact_commit() {
                 calls.borrow_mut().push("same_commit");
                 std::future::ready(responses.borrow_mut().pop_front().unwrap())
             },
-            |outcome| {
-                validate_contact_commit_outcome(outcome, &event, &operation_id(), &local_signer())
-            },
+            |outcome| validate_contact_commit_outcome(outcome, &event, &local_signer()),
         )
         .await
         .unwrap();
@@ -373,9 +289,8 @@ async fn terminal_success_failure_and_permission_denial_are_not_retried() {
     let event = event(arkret_wire::event_kind_str::CONTACT_REQUESTED);
     let failed = ContactOperationResponseBody::Failed {
         outcome: ContactFailedResponseBody {
-            operation_id: operation_id(),
             operation_kind: ContactOperationKind::Request,
-            reason: ContactOperationRejectReason::ContactTerminal,
+            reason_code: ContactOperationRejectReason::ContactTerminal,
         },
     };
     for response in [
@@ -388,9 +303,7 @@ async fn terminal_success_failure_and_permission_denial_are_not_retried() {
         let _ = drive_contact_commit(
             || Ok(()),
             || std::future::ready(response.borrow_mut().take().unwrap()),
-            |outcome| {
-                validate_contact_commit_outcome(outcome, &event, &operation_id(), &local_signer())
-            },
+            |outcome| validate_contact_commit_outcome(outcome, &event, &local_signer()),
         )
         .await;
     }
@@ -435,45 +348,8 @@ async fn lost_commit_response_retries_original_and_session_switch_aborts() {
 }
 
 #[test]
-fn exact_branch_operation_and_event_are_required_but_later_current_head_is_valid() {
-    let event = event(arkret_wire::event_kind_str::CONTACT_SCOPE_UPDATE);
-    let mut outcome = accepted(&event);
-    let other = self::event(arkret_wire::event_kind_str::CONTACT_TOMBSTONE);
-    if let ContactOperationResponseBody::Accepted {
-        outcome: ContactAcceptedResponseBody::ScopeUpdate { current_proof, .. },
-    } = &mut outcome
-    {
-        current_proof.head_event_ref = other.event_id.clone();
-        current_proof.version = 3;
-    }
-    validate_contact_commit_outcome(&outcome, &event, &operation_id(), &local_signer()).unwrap();
-    assert!(
-        validate_contact_commit_outcome(&outcome, &other, &operation_id(), &local_signer())
-            .is_err()
-    );
-    assert!(
-        validate_contact_commit_outcome(
-            &outcome,
-            &event,
-            &ProtocolOperationId::new("ak:operation:01964137-0000-7000-8000-0000000000f3").unwrap(),
-            &local_signer()
-        )
-        .is_err()
-    );
-    if let ContactOperationResponseBody::Accepted {
-        outcome: ContactAcceptedResponseBody::ScopeUpdate { lineage, .. },
-    } = &mut outcome
-    {
-        lineage.event_ref = other.event_id;
-    }
-    assert!(
-        validate_contact_commit_outcome(&outcome, &event, &operation_id(), &local_signer())
-            .is_err()
-    );
-}
-
-#[test]
-fn every_contact_result_binds_original_producer_method_and_local_key() {
+fn compact_contact_result_requires_matching_branch_head_version_and_local_signature() {
+    let signer = local_signer();
     for kind in [
         arkret_wire::event_kind_str::CONTACT_REQUESTED,
         arkret_wire::event_kind_str::CONTACT_ACCEPTED,
@@ -481,164 +357,50 @@ fn every_contact_result_binds_original_producer_method_and_local_key() {
         arkret_wire::event_kind_str::CONTACT_SCOPE_UPDATE,
         arkret_wire::event_kind_str::CONTACT_TOMBSTONE,
     ] {
-        let event = event(kind);
-        let result = accepted(&event);
-        validate_contact_commit_outcome(&result, &event, &operation_id(), &local_signer()).unwrap();
+        let original = event(kind);
+        let result = accepted(&original);
+        validate_contact_commit_outcome(&result, &original, &signer).unwrap();
         let other_key = crate::event_signer::build_ed25519_device_signer(
-            [18; 32],
+            [23; 32],
             "did:web:alice.example",
             "ak:device:01964137-0000-7000-8000-0000000000a1",
         );
-        assert!(
-            validate_contact_commit_outcome(&result, &event, &operation_id(), &other_key).is_err()
-        );
-        for method_mutation in [false, true] {
-            let count = if kind == arkret_wire::event_kind_str::CONTACT_ACCEPTED {
-                2
-            } else {
-                1
-            };
-            for index in 0..count {
-                let mut changed = result.clone();
-                let ContactOperationResponseBody::Accepted { outcome } = &mut changed else {
-                    unreachable!()
-                };
-                let descriptor = match outcome {
-                    ContactAcceptedResponseBody::Request {
-                        request_acceptance_receipt,
-                        ..
-                    } => &mut request_acceptance_receipt.core.producer_signer,
-                    ContactAcceptedResponseBody::Response {
-                        normal_response_acceptance_receipt,
-                        lineage,
-                        ..
-                    } => {
-                        if index == 0 {
-                            &mut normal_response_acceptance_receipt.producer_signer
-                        } else {
-                            &mut lineage.producer_signer
-                        }
-                    }
-                    ContactAcceptedResponseBody::Reject {
-                        reject_acceptance_receipt,
-                        ..
-                    } => &mut reject_acceptance_receipt.producer_signer,
-                    ContactAcceptedResponseBody::ScopeUpdate { lineage, .. }
-                    | ContactAcceptedResponseBody::Tombstone { lineage, .. } => {
-                        &mut lineage.producer_signer
-                    }
-                };
-                *descriptor = ContactProducerSigner::direct(
-                    if method_mutation {
-                        arkret_sdk::DidUrl::new("did:web:alice.example#other-device").unwrap()
-                    } else {
-                        descriptor.verification_method().clone()
-                    },
-                    if method_mutation {
-                        descriptor.public_key_base64url().clone()
-                    } else {
-                        arkret_sdk::Base64UrlString::new(other_key.public_key_base64url().unwrap())
-                            .unwrap()
-                    },
-                )
-                .unwrap();
-                assert!(
-                    validate_contact_commit_outcome(
-                        &changed,
-                        &event,
-                        &operation_id(),
-                        &local_signer()
-                    )
-                    .is_err(),
-                    "{kind} descriptor {index} must bind the original producer"
-                );
-            }
-        }
-        let mut no_proof = event.clone();
+        assert!(validate_contact_commit_outcome(&result, &original, &other_key).is_err());
+        let mut no_proof = original.clone();
         no_proof.producer_proof = None;
-        assert!(
-            validate_contact_commit_outcome(&result, &no_proof, &operation_id(), &local_signer())
+        assert!(validate_contact_commit_outcome(&result, &no_proof, &signer).is_err());
+        let mut changed = original.clone();
+        changed.payload.insert("version".into(), json!(42));
+        assert!(validate_contact_commit_outcome(&result, &changed, &signer).is_err());
+        let other = if kind == arkret_wire::event_kind_str::CONTACT_REQUESTED {
+            event(arkret_wire::event_kind_str::CONTACT_REJECTED)
+        } else {
+            event(arkret_wire::event_kind_str::CONTACT_REQUESTED)
+        };
+        assert!(validate_contact_commit_outcome(&accepted(&other), &original, &signer).is_err());
+        let mut wire = serde_json::to_value(&result).unwrap();
+        if wire.get("head_event_id").is_some() {
+            wire["version"] = json!(777);
+            assert!(
+                validate_contact_commit_outcome(
+                    &serde_json::from_value(wire.clone()).unwrap(),
+                    &original,
+                    &signer
+                )
                 .is_err()
-        );
+            );
+            wire["version"] = original.payload["version"].clone();
+            wire["head_event_id"] = json!(other.event_id);
+            assert!(
+                validate_contact_commit_outcome(
+                    &serde_json::from_value(wire).unwrap(),
+                    &original,
+                    &signer
+                )
+                .is_err()
+            );
+        }
     }
-}
-
-#[test]
-fn nested_peer_request_keeps_its_own_producer_and_original_event_signature_is_real() {
-    use arkret_sdk::signatures::proof::{
-        Ed25519DetachedJwsVerifier, EventVerifier, PublicKeyMaterial,
-    };
-    use base64::Engine;
-
-    let event = event(arkret_wire::event_kind_str::CONTACT_ACCEPTED);
-    let descriptor = direct_producer(&event, &local_signer());
-    let proof = event.producer_proof.as_ref().expect("producer proof");
-    let event_digest = arkret_sdk::Hash::new(
-        event
-            .event_digest_with_digest_suite(arkret_sdk::DigestSuite::Sha256)
-            .unwrap(),
-    )
-    .unwrap();
-    let sig_b64 = proof
-        .signature
-        .as_deref()
-        .or_else(|| proof.jws.as_deref().and_then(|jws| jws.split('.').nth(2)))
-        .expect("producer proof signature");
-    let signature = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(sig_b64)
-        .unwrap();
-    Ed25519DetachedJwsVerifier::new()
-        .verify(
-            &proof
-                .canonical_binding_bytes(&event_digest, &event.actor_id)
-                .unwrap(),
-            &signature,
-            &PublicKeyMaterial::Ed25519Raw {
-                bytes: descriptor.public_key_bytes().unwrap().to_vec(),
-            },
-        )
-        .expect("the fixture original Event is signed by the bound local device");
-    let mut result = accepted(&event);
-    validate_contact_commit_outcome(&result, &event, &operation_id(), &local_signer()).unwrap();
-    if let ContactOperationResponseBody::Accepted {
-        outcome:
-            ContactAcceptedResponseBody::Response {
-                normal_response_acceptance_receipt,
-                ..
-            },
-    } = &mut result
-    {
-        let producer = &mut normal_response_acceptance_receipt
-            .request_receipt
-            .core
-            .producer_signer;
-        *producer = ContactProducerSigner::direct(
-            arkret_sdk::DidUrl::new("did:web:bob.example#peer-device").unwrap(),
-            producer.public_key_base64url().clone(),
-        )
-        .unwrap();
-    }
-    assert!(
-        validate_contact_commit_outcome(&result, &event, &operation_id(), &local_signer()).is_err(),
-        "the response Event binds the exact peer receipt, including its independent producer"
-    );
-    if let ContactOperationResponseBody::Accepted {
-        outcome:
-            ContactAcceptedResponseBody::Response {
-                normal_response_acceptance_receipt,
-                ..
-            },
-    } = &mut result
-    {
-        normal_response_acceptance_receipt
-            .request_receipt
-            .core
-            .request_event_ref = event.event_id.clone();
-    }
-    assert!(
-        validate_contact_commit_outcome(&result, &event, &operation_id(), &local_signer()).is_err(),
-        "any descriptor claiming the exact local Event must agree, even when nested"
-    );
 }
 
 #[test]

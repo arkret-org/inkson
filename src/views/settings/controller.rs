@@ -651,7 +651,7 @@ impl SettingsController {
             return;
         }
         let session = self.settings_session;
-        self.run_invite_locator(revoke, move |old| async move {
+        self.run_invite_locator(revoke, move |old, keys| async move {
             with_authed_sdk_client(&base, token, |client| async move {
                 // Authentication preparation may await a different active account.
                 if !session.is_current(&started) {
@@ -665,9 +665,9 @@ impl SettingsController {
                         .await?;
                     Ok(None)
                 } else if old.is_empty() {
-                    issue_invite_locator(client).await.map(Some)
+                    issue_invite_locator(client, &keys.issue).await.map(Some)
                 } else {
-                    rotate_invite_locator(client, old).await.map(Some)
+                    rotate_invite_locator(client, old, &keys).await.map(Some)
                 }
             })
             .await
@@ -677,7 +677,7 @@ impl SettingsController {
 
     pub(super) fn run_invite_locator<F, Fut>(self, revoke: bool, operation: F)
     where
-        F: FnOnce(String) -> Fut + 'static,
+        F: FnOnce(String, super::invite_locator::LocatorIssueKeys) -> Fut + 'static,
         Fut: std::future::Future<
                 Output = std::result::Result<
                     Option<arkret_sdk::InviteLocatorIssueResponseBody>,
@@ -705,6 +705,11 @@ impl SettingsController {
         } else {
             "settings.invite_locator.rotating"
         });
+        let keys = if revoke {
+            Default::default()
+        } else {
+            state.pending_issue.get_or_insert_default().clone()
+        };
         let old = state.id.clone();
         self.invite_locator.revise(|value| {
             *value = state;
@@ -716,12 +721,15 @@ impl SettingsController {
             if !self.settings_session.is_current(&started) {
                 return;
             }
-            let result = operation(old).await;
+            let result = operation(old, keys).await;
             if !self.settings_session.is_current(&started) {
                 return;
             }
             self.invite_locator.revise(|state| {
                 state.busy = false;
+                if result.is_ok() {
+                    state.pending_issue = None;
+                }
                 match result {
                     Ok(Some(outcome)) => {
                         state.id = outcome.locator_id.to_string();
@@ -869,7 +877,6 @@ impl SettingsController {
                                 arkret_sdk::NonEmptyString::new("private_identifier_query")
                                     .map_err(anyhow::Error::msg)?,
                             ),
-                            proofs: Vec::new(),
                         };
                         http.mimi_identifier_query(&request)
                             .await
@@ -1033,6 +1040,7 @@ impl SettingsController {
                         context,
                         persisted_grant,
                         holder,
+                        state_store.read(|store| store.recovery_material_evidence()),
                     )
                     .await
                     {
@@ -1043,6 +1051,7 @@ impl SettingsController {
                             {
                                 return;
                             }
+                            let label = outcome.response.registration_id.to_string();
                             let saved = state_store.write(|store| {
                                 store.save_push_registration(outcome.state.clone());
                                 store.begin_durable_flush()
@@ -1059,7 +1068,6 @@ impl SettingsController {
                                 });
                                 return;
                             }
-                            let label = outcome.response.registration_id.into_string();
                             push_state.revise(|value| {
                                 *value = label.clone();
                             });
@@ -1122,6 +1130,7 @@ impl SettingsController {
                         persisted_grant,
                         holder,
                         registration.clone(),
+                        state_store.read(|store| store.recovery_material_evidence()),
                     )
                     .await
                     {

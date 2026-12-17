@@ -70,6 +70,7 @@ mod agent_tests {
     fn encrypted_runtime_candidate_requests_metadata_without_widening_read_preset() {
         assert_eq!(AgentGrantPreset::Read.actions(), &["ak.event.read"]);
         let encrypted = requested_scope_for_presets(
+            &crate::test_support::authority("did:web:alice.example").principal_id,
             &[AgentGrantPreset::Read],
             &[AgentServiceScopePreset::SecureMessaging],
         )
@@ -89,6 +90,7 @@ mod agent_tests {
                 })
         }));
         let stream_only = requested_scope_for_presets(
+            &crate::test_support::authority("did:web:alice.example").principal_id,
             &[AgentGrantPreset::Read],
             &[AgentServiceScopePreset::SubscribeEvents],
         )
@@ -119,10 +121,25 @@ mod agent_tests {
 
     #[test]
     fn initial_key_candidate_has_its_runtime_floor_without_realm_grants() {
-        assert!(requested_scope_for_presets(&[], &[]).is_none());
-        assert!(requested_scope_for_presets(&[AgentGrantPreset::Read], &[]).is_none());
+        assert!(
+            requested_scope_for_presets(
+                &crate::test_support::authority("did:web:alice.example").principal_id,
+                &[],
+                &[]
+            )
+            .is_none()
+        );
+        assert!(
+            requested_scope_for_presets(
+                &crate::test_support::authority("did:web:alice.example").principal_id,
+                &[AgentGrantPreset::Read],
+                &[]
+            )
+            .is_none()
+        );
 
         let scope = requested_scope_for_presets(
+            &crate::test_support::authority("did:web:alice.example").principal_id,
             &[AgentGrantPreset::Read, AgentGrantPreset::ReplyAsAgent],
             &AgentServiceScopePreset::DEFAULTS,
         )
@@ -137,10 +154,10 @@ mod agent_tests {
                 "ak.self.committed_event.read.scan.v1",
                 "ak.self.committed_event.stream.subscribe.v1",
                 "ak.self.events.command.submit.v1",
+                "ak.self.keys.keypackage_claim.read.resolve.v1",
+                "ak.self.keys.keypackage_disposal.read.resolve.v1",
                 "ak.self.keys.keypackages.command.consume.v1",
-                "ak.self.keys.keypackages.read.claim.v1",
-                "ak.self.keys.keypackages.read.disposal.v1",
-                "ak.self.keys.keypackages.upload.create.v1",
+                "ak.self.keys.keypackages.command.upload.v1",
                 "ak.self.direct_conversation.read.resolve.v1",
                 "ak.self.account.stream.subscribe.v1",
                 "ak.self.signer_keys.read.resolve.v1",
@@ -149,9 +166,9 @@ mod agent_tests {
                 "ak.self.keys.backups.resource.replace.v1",
                 "ak.self.mls.content_recovery.resource.get.v1",
                 "ak.self.blob.resource.get.v1",
-                "ak.self.mls.read.group_state_material.v1",
-                "ak.self.mls.read.roster_authority.v1",
-                "ak.self.realm_state_snapshot.read.manifest_head.v1",
+                "ak.self.mls.group_state_material.read.resolve.v1",
+                "ak.self.mls.roster_authority.read.resolve.v1",
+                "ak.self.realm_state_snapshot.head.read.resolve.v1",
                 "ak.self.device_messages.read.list.v1",
                 "ak.self.device_messages.command.ack.v1",
                 "ak.self.signal.command.send.v1",
@@ -174,6 +191,7 @@ mod agent_tests {
     #[test]
     fn content_presets_expand_the_provision_scope() {
         let scope = requested_scope_for_presets(
+            &crate::test_support::authority("did:web:alice.example").principal_id,
             &[AgentGrantPreset::Read, AgentGrantPreset::Draft],
             &[AgentServiceScopePreset::SubscribeEvents],
         )
@@ -197,6 +215,7 @@ mod agent_tests {
     #[test]
     fn requested_scope_can_include_service_surface_without_content_grant() {
         let scope = requested_scope_for_presets(
+            &crate::test_support::authority("did:web:alice.example").principal_id,
             &[],
             &[
                 AgentServiceScopePreset::ScanCatchUp,
@@ -220,6 +239,7 @@ mod agent_tests {
     #[test]
     fn act_on_behalf_scope_requires_controller_review_for_message_create() {
         let scope = requested_scope_for_presets(
+            &crate::test_support::authority("did:web:alice.example").principal_id,
             &[AgentGrantPreset::ActOnBehalf],
             &[AgentServiceScopePreset::SubmitEvents],
         )
@@ -229,9 +249,15 @@ mod agent_tests {
         let constraint = &wire["constraints"][0];
         assert_eq!(constraint["constraint_kind"], "claim_based");
         assert_eq!(constraint["effect"], "require_review");
-        assert_eq!(constraint["constraint_subkind"], "accountability");
+        assert_eq!(constraint["constraint_subkind"], "approval");
         assert_eq!(constraint["applies_to_actions"][0], "ak.message.create");
-        assert_eq!(constraint["controller_approval_required"], true);
+        assert_eq!(constraint["approval_required"], true);
+        assert_eq!(
+            constraint["approval_principal_ids"],
+            serde_json::json!(["ak:did_core:web:alice.example"])
+        );
+        assert_eq!(constraint["approval_relation"], "controller");
+        assert!(constraint.get("controller_approval_required").is_none());
     }
 
     #[test]

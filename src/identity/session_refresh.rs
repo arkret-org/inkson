@@ -181,6 +181,16 @@ impl InksonAuthenticatedTransportFactory {
 }
 
 impl AuthenticatedTransportFactory for InksonAuthenticatedTransportFactory {
+    fn endpoint_auth_pins(
+        &self,
+        owner: &arkret_wire::AccountId,
+    ) -> garth::Result<arkret_wire::EndpointAuthPins> {
+        garth::endpoint_auth::retained_pins(
+            crate::secure_key_store::default_secure_key_store("inkson").as_ref(),
+            owner,
+        )
+    }
+
     type Transport = arkret_sdk::http_client::Client;
 
     fn build(&self, state: &SessionGrantState) -> garth::Result<Self::Transport> {
@@ -555,6 +565,13 @@ struct HostOwnStationSessionSource {
 impl arkret_sdk::http_client::own_station_results::OwnStationSessionSource
     for HostOwnStationSessionSource
 {
+    fn endpoint_auth_pins(
+        &self,
+        owner: &arkret_wire::AccountId,
+    ) -> arkret_sdk::http_client::Result<arkret_wire::EndpointAuthPins> {
+        self.provider_client.endpoint_auth_pins(owner)
+    }
+
     fn snapshot(
         &self,
     ) -> arkret_sdk::http_client::Result<
@@ -1500,7 +1517,7 @@ mod tests {
         let outcome_bytes = arkret_sdk::canonical::canonical_json_bytes(&outcome).unwrap();
         let refresh_url = base
             .join(crate::wire_helpers::operation_http_path(
-                arkret_sdk::ServiceOperationId::GateAccountCommandRefreshSessionGrantV1,
+                arkret_sdk::ServiceOperationId::GateAccountSessionGrantCommandRefreshV1,
             ))
             .unwrap();
         let captured_secret = grant.session_grant.clone();

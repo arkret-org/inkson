@@ -9,6 +9,24 @@ pub(super) struct InviteLocatorState {
     pub token: String,
     pub status: String,
     pub busy: bool,
+    // A rotation and its definitive not-found fallback are distinct writes.
+    // Retain both keys across a lost response and a user-triggered retry.
+    pub pending_issue: Option<LocatorIssueKeys>,
+}
+
+#[derive(Clone, PartialEq)]
+pub(super) struct LocatorIssueKeys {
+    pub issue: String,
+    rotate: String,
+}
+
+impl Default for LocatorIssueKeys {
+    fn default() -> Self {
+        Self {
+            issue: crate::operation::uuid_v7(),
+            rotate: crate::operation::uuid_v7(),
+        }
+    }
 }
 
 pub(super) fn build_invite_locator_url(base_url: &str, locator_token: &str) -> String {
@@ -18,13 +36,18 @@ pub(super) fn build_invite_locator_url(base_url: &str, locator_token: &str) -> S
 
 pub(super) async fn issue_invite_locator(
     client: arkret_sdk::http_client::Client,
+    key: &str,
 ) -> anyhow::Result<arkret_sdk::InviteLocatorIssueResponseBody> {
     client
-        .issue_invite_locator(&arkret_sdk::InviteLocatorIssueRequestBody {
-            ttl_ms: Some(arkret_sdk::INVITE_LOCATOR_DEFAULT_TTL_MS),
-            one_time_use: Some(false),
-            display_hint: None,
-        })
+        .issue_invite_locator(
+            &arkret_sdk::InviteLocatorIssueRequestBody {
+                replaces_locator_id: None,
+                ttl_ms: Some(arkret_sdk::INVITE_LOCATOR_DEFAULT_TTL_MS),
+                one_time_use: Some(false),
+                display_hint: None,
+            },
+            key,
+        )
         .await
         .map_err(anyhow::Error::from)
 }
@@ -32,14 +55,18 @@ pub(super) async fn issue_invite_locator(
 pub(super) async fn rotate_invite_locator(
     client: arkret_sdk::http_client::Client,
     locator_id: String,
+    keys: &LocatorIssueKeys,
 ) -> anyhow::Result<arkret_sdk::InviteLocatorIssueResponseBody> {
     let result = client
-        .rotate_invite_locator(&arkret_sdk::InviteLocatorRotateRequestBody {
-            locator_id: arkret_identifiers::InviteLocatorId::new(locator_id)?,
-            ttl_ms: None,
-            one_time_use: None,
-            display_hint: None,
-        })
+        .issue_invite_locator(
+            &arkret_sdk::InviteLocatorIssueRequestBody {
+                replaces_locator_id: Some(arkret_identifiers::InviteLocatorId::new(locator_id)?),
+                ttl_ms: None,
+                one_time_use: None,
+                display_hint: None,
+            },
+            &keys.rotate,
+        )
         .await;
     match result {
         // Expired/revoked locators cannot be rotated. Issue a fresh one only
@@ -47,7 +74,7 @@ pub(super) async fn rotate_invite_locator(
         Err(arkret_sdk::http_client::Error::Api { status: 404, error })
             if error.code() == arkret_sdk::error_codes::ErrorCode::NOT_FOUND =>
         {
-            issue_invite_locator(client).await
+            issue_invite_locator(client, &keys.issue).await
         }
         other => other.map_err(anyhow::Error::from),
     }
@@ -79,11 +106,14 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let locator_id = "ak:invite_locator:0196419b-0000-7000-8000-000000000000";
         let server = std::thread::spawn(move || {
+            let mut rotation_key = None;
             for (path, status, response) in [
-                (arkret_sdk::INVITE_LOCATOR_ROTATE_PATH, "404 Not Found",
+                (arkret_sdk::INVITE_LOCATOR_ISSUE_PATH, "503 Service Unavailable",
+                    serde_json::to_string(&arkret_sdk::Problem::from_code("temporarily_unavailable","retry locator issue")).unwrap()),
+                (arkret_sdk::INVITE_LOCATOR_ISSUE_PATH, "404 Not Found",
                  serde_json::to_string(&arkret_sdk::Problem::from_code("not_found", "invite locator not found")).unwrap()),
                 (arkret_sdk::INVITE_LOCATOR_ISSUE_PATH, "200 OK",
-                 serde_json::json!({"locator_id": locator_id, "locator_token": "fresh-token", "expires_at": "2026-09-07T07:00:00.000Z", "one_time_use": false}).to_string()),
+                 serde_json::json!({"locator_id": locator_id, "locator_token": "fresh-token", "expires_at": "2026-09-07T07:00:00.000Z", "single_use": false}).to_string()),
             ] {
                 let (mut socket, _) = listener.accept().unwrap();
                 socket.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
@@ -98,13 +128,22 @@ mod tests {
                         let length: usize = headers.lines().find_map(|line| line.strip_prefix("content-length:")).unwrap().trim().parse().unwrap();
                         if request.len() >= end + 4 + length {
                             assert!(headers.starts_with(&format!("post /{path} http/1.1")));
+                            let key = headers.lines().find_map(|line|line.strip_prefix("idempotency-key:")).unwrap().trim().to_owned();
+                            assert!(!key.is_empty());
+                            match status {
+                                "503 Service Unavailable" => rotation_key=Some(key),
+                                "404 Not Found" => assert_eq!(rotation_key.as_ref(),Some(&key)),
+                                _=>assert_ne!(rotation_key.as_ref(),Some(&key)),
+                            }
                             let body: serde_json::Value = serde_json::from_slice(&request[end + 4..]).unwrap();
-                            if path == arkret_sdk::INVITE_LOCATOR_ISSUE_PATH {
+                            if status == "200 OK" {
+                                assert!(body.get("replaces_locator_id").is_none());
                                 assert_eq!(body["ttl_ms"], 900_000);
-                                assert_eq!(body["one_time_use"], false);
+                                assert_eq!(body["single_use"], false);
                             } else {
+                                assert_eq!(body["replaces_locator_id"], locator_id);
                                 assert!(body.get("ttl_ms").is_none());
-                                assert!(body.get("one_time_use").is_none());
+                                assert!(body.get("single_use").is_none());
                             }
                             break;
                         }
@@ -119,7 +158,13 @@ mod tests {
         .allow_insecure_localhost()
         .build()
         .unwrap();
-        let outcome = rotate_invite_locator(client, locator_id.to_owned())
+        let keys = LocatorIssueKeys::default();
+        assert!(
+            rotate_invite_locator(client.clone(), locator_id.to_owned(), &keys)
+                .await
+                .is_err()
+        );
+        let outcome = rotate_invite_locator(client, locator_id.to_owned(), &keys)
             .await
             .unwrap();
         server.join().unwrap();

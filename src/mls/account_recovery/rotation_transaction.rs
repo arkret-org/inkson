@@ -2,8 +2,8 @@ use anyhow::{Context, Result, anyhow};
 pub(super) use arkret_models_collaboration::events_payloads::key_backup::ControllerBackupTrustAnchor;
 use arkret_models_collaboration::events_payloads::key_backup::resolve_controller_backup_trust_anchor;
 use arkret_models_crypto::{BackupKind, SecurityTransactionTerminalOutcome};
-use arkret_sdk::{BackupObjectRef, BackupRotationKind, SecurityTransactionStep};
-use arkret_wire::{BackupSeriesId, Base64UrlString, Did, Hash, SchemaId, TransactionId};
+use arkret_sdk::{BackupObjectRef, BackupRotationKind};
+use arkret_wire::{BackupSeriesId, Base64UrlString, Did, Hash, TransactionId};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use garth::mls::backup_series::fresh_backup_id;
@@ -85,6 +85,16 @@ pub(crate) fn prepare_rotation_backup_material(
         &sign,
         None,
     )?;
+    // Open the exact replacement envelope before admitting any irreversible effect.
+    let (restored, version) = super::backup_body::decrypt_mls_account_secret_backup(
+        normalized.as_bytes(),
+        &serde_json::to_value(&account_body)?,
+    )?;
+    let restored = Zeroizing::new(restored);
+    anyhow::ensure!(
+        restored.as_slice() == rotation.new_secret.as_bytes() && version == rotation.new_version,
+        "replacement backup cannot recover staged MLS material"
+    );
     let secret_storage = prepare_class(
         list_payload,
         BackupRotationKind::SecretStorage,
@@ -92,18 +102,33 @@ pub(crate) fn prepare_rotation_backup_material(
         vec![account_body],
     )?;
 
-    let commitment = Hash::new(arkret_sdk::canonical::sha256_digest(
-        &arkret_sdk::canonical::canonical_json_bytes(&serde_json::json!({
-            "domain": "org.arkret.inkson.account_mls_secret_commitment.v1",
-            "secret": rotation.new_secret,
-        }))?,
-    ))?;
+    let commitment = rotation_commitment(&rotation.new_secret)?;
 
     Ok(PreparedRotationBackupMaterial {
         rotation,
         new_secret_commitment: commitment,
         classes: vec![secret_storage],
     })
+}
+
+fn rotation_commitment(secret: &str) -> Result<Hash> {
+    Ok(Hash::new(arkret_sdk::canonical::sha256_digest(
+        &arkret_sdk::canonical::canonical_json_bytes(&serde_json::json!({
+            "domain": "org.arkret.inkson.account_mls_secret_commitment.v1",
+            "secret": secret,
+        }))?,
+    ))?)
+}
+
+async fn approval_client(
+    api: &crate::transport::TransportClient,
+) -> Result<arkret_sdk::http_client::Client> {
+    let gate = crate::identity::account_auth::resolve_principal_gate_account_base_url(
+        api.base_url().as_str(),
+    )
+    .await?;
+    let base = crate::identity::session_refresh::sdk_base_url_from_gate_account_base_url(&gate)?;
+    Ok(api.sdk_http_client()?.with_base_url(base)?)
 }
 
 fn rotation_key_backup_authorization_binding(
@@ -265,12 +290,24 @@ pub(crate) async fn execute_device_revoke_security_rotation(
         .stage_secret(&transaction_id, staged)
         .await
         .map_err(anyhow::Error::from)?;
-    if let Err(error) = basis.check() {
-        let _ =
-            garth::SecurityTransactionStore::clear_staged_secret(&transaction_store, &staged_ref);
-        return Err(error);
-    }
-    if let Err(error) = save_pending_rotation(
+    let engine = crate::security_transaction::security_transaction_engine(
+        http.clone(),
+        secure_store.clone(),
+    );
+    let workflow = crate::fresh_device_recovery::DeviceRevokeSecurityRotation::new(engine);
+    basis.check()?;
+    let context = signer.publication_context(&arkret_sdk::ActorId::account(authority.clone()))?;
+    let target = create.approval_request(trust_anchor.generation_ref)?;
+    let approval = approval_client(api)
+        .await?
+        .issue_security_rotation_approval(&target)
+        .await?;
+    let create = create.with_aa_rotation_approval(approval)?;
+    basis.check()?;
+    workflow
+        .freeze_create(create.clone(), staged_ref.clone(), &context)
+        .await?;
+    save_pending_rotation(
         secure_store.as_ref(),
         target_device_id,
         &PendingRotation {
@@ -279,20 +316,7 @@ pub(crate) async fn execute_device_revoke_security_rotation(
             current_device_id: current_device_id.to_owned(),
         },
     )
-    .await
-    {
-        let _ =
-            garth::SecurityTransactionStore::clear_staged_secret(&transaction_store, &staged_ref);
-        return Err(error);
-    }
-
-    let engine = crate::security_transaction::security_transaction_engine(
-        http.clone(),
-        secure_store.clone(),
-    );
-    let workflow = crate::fresh_device_recovery::DeviceRevokeSecurityRotation::new(engine);
-    basis.check()?;
-    let context = signer.publication_context(&arkret_sdk::ActorId::account(authority.clone()))?;
+    .await?;
     let mut transaction = workflow
         .create_or_resume(create, staged_ref, &context)
         .await
@@ -325,16 +349,42 @@ async fn resume_device_revoke_security_rotation(
     let engine =
         crate::security_transaction::security_transaction_engine(http, secure_store.clone());
     let workflow = crate::fresh_device_recovery::DeviceRevokeSecurityRotation::new(engine);
-    let mut transaction = match workflow
+    let store =
+        crate::security_transaction::InksonSecurityTransactionStore::new(secure_store.clone());
+    let local = garth::SecurityTransactionStore::load(&store, &transaction_id)?
+        .ok_or_else(|| anyhow!("missing frozen security rotation request"))?;
+    let mut transaction = if local.last_observed_resource.is_none() {
+        let arkret_models_crypto::SecurityTransactionCreateRequestBody::SecurityRotation(create) =
+            serde_json::from_slice(&local.canonical_create_request)?
+        else {
+            anyhow::bail!("wrong transaction kind for pending rotation")
+        };
+        anyhow::ensure!(
+            &create.account_id == authority
+                && create.authorizing_device_id.as_str() == current_device_id
+                && create.transaction_id == transaction_id,
+            "rotation principal mismatch"
+        );
+        let signer =
+            crate::event_signer::active_signer().ok_or_else(|| anyhow!("missing active signer"))?;
+        let context =
+            signer.publication_context(&arkret_sdk::ActorId::account(authority.clone()))?;
+        workflow
+            .create_or_resume(
+                create,
+                local
+                    .staged_secret_ref
+                    .ok_or_else(|| anyhow!("missing staged secret"))?,
+                &context,
+            )
+            .await?
+    } else if let Some(transaction) = workflow
         .retry_byte_identical_pending(&transaction_id)
-        .await
-        .map_err(anyhow::Error::from)?
+        .await?
     {
-        Some(transaction) => transaction,
-        None => workflow
-            .refresh(&transaction_id)
-            .await
-            .map_err(anyhow::Error::from)?,
+        transaction
+    } else {
+        workflow.refresh(&transaction_id).await?
     };
     drive_security_rotation(
         api,
@@ -375,117 +425,107 @@ async fn drive_security_rotation(
         secure_store.clone(),
     );
     let workflow = crate::fresh_device_recovery::DeviceRevokeSecurityRotation::new(engine);
-    if security_rotation_is_completed(transaction) {
-        clear_pending_rotation(secure_store.as_ref(), target_device_id)?;
-        let version =
-            crate::mls::runtime::load_account_mls_secret(secure_store.as_ref(), authority)?
-                .map(|secret| secret.version)
-                .ok_or_else(|| {
-                    anyhow!("completed security rotation has no committed local MLS secret")
-                })?;
-        return Ok(CompletedSecurityRotation {
-            transaction_id,
-            new_secret_version: version,
-            replacement_backup_count: rotation_backup_count(transaction)?,
-        });
-    }
-    while matches!(
-        rotation_resource(transaction)?.next_required_step()?,
-        Some(
-            SecurityTransactionStep::Revoke
-                | SecurityTransactionStep::UploadNewMaterial
-                | SecurityTransactionStep::SwitchAuthoritativePointer
-                | SecurityTransactionStep::EraseOldMaterial
-        )
-    ) {
-        *transaction = workflow
-            .continue_server_step(transaction)
-            .await
-            .map_err(anyhow::Error::from)?;
-    }
-    let plan = rotation_resource(transaction)?.prepared_plan.clone();
-    if rotation_resource(transaction)?.next_required_step()?
-        != Some(SecurityTransactionStep::LocalCommit)
-    {
-        return Err(anyhow!("security rotation did not reach local commit"));
-    }
-
-    let transaction_store =
-        crate::security_transaction::InksonSecurityTransactionStore::new(secure_store.clone());
-    let staged = transaction_store
-        .load_staged_secret(transaction.transaction_id())
-        .map_err(anyhow::Error::from)?
-        .ok_or_else(|| anyhow!("staged MLS rotation material is unavailable; refusing commit"))?;
-    let staged: StagedRotationSecret =
-        serde_json::from_slice(staged.as_slice()).context("decode staged MLS rotation material")?;
-    let rotation = staged.into_rotation();
-    state_store
-        .write(|store| {
-            crate::mls::runtime::commit_account_mls_secret_rotation(
-                store,
+    // A server rotation closes after exactly four accepted steps. Continue
+    // only a paused irreversible prefix, never an ordinary pending worker.
+    let mut renewed = false;
+    let mut fenced = false;
+    for _ in 0..8 {
+        let rotation = rotation_resource(transaction)?;
+        anyhow::ensure!(
+            &rotation.account_id == authority
+                && rotation.authorizing_device_id.as_str() == current_device_id,
+            "security rotation belongs to another account or device"
+        );
+        if !fenced && !rotation.accepted_steps.is_empty() {
+            let revoke: arkret_sdk::DeviceRevokePayload = serde_json::from_value(
+                serde_json::to_value(&rotation.prepared_plan.revoke_unit.request.event.payload)?,
+            )?;
+            anyhow::ensure!(
+                revoke.device_id.as_str() == target_device_id,
+                "rotation revocation target mismatch"
+            );
+            garth::endpoint_auth::record_revocation(
                 secure_store.as_ref(),
                 authority,
-                &rotation,
+                &revoke.device_id,
             )
-        })
-        .map_err(|error| anyhow!(error.to_string()))?;
-    let local_commit = arkret_models_crypto::SecurityRotationLocalCommit {
-        schema: "ak.schema.security_rotation_local_commit.v1".to_owned(),
-        transaction_id: transaction.transaction_id().clone(),
-        transaction_request_digest: rotation_resource(transaction)?.request_digest.clone(),
-        prepared_plan_digest: rotation_resource(transaction)?.prepared_plan_digest.clone(),
-        local_commit_digest: plan.local_commit_digest.clone(),
-        device_id: arkret_sdk::DeviceId::new(current_device_id.to_owned())?,
-        committed_at: crate::clock::now_utc(),
-    };
-    let artifact = local_commit;
-    let signer = crate::event_signer::active_signer()
-        .ok_or_else(|| anyhow!("active device signer is required for local commit"))?;
-    let mut attestation = arkret_models_crypto::ClientStepAttestation {
-        step: SecurityTransactionStep::LocalCommit,
-        output_ref: plan.local_commit_digest.as_str().to_owned(),
-        transaction_id: transaction.transaction_id().clone(),
-        transaction_request_digest: rotation_resource(transaction)?.request_digest.clone(),
-        prepared_plan_digest: rotation_resource(transaction)?.prepared_plan_digest.clone(),
-        artifact,
-        signature_proof: arkret_models_crypto::ClientStepAttestationSignatureProof {
-            verification_method: arkret_sdk::DidUrl::new(signer.verification_method().to_owned())
-                .map_err(anyhow::Error::msg)?,
-            signature_algorithm: "Ed25519".to_owned(),
-            signature: Base64UrlString::new("AA".to_owned()).map_err(anyhow::Error::msg)?,
-        },
-    };
-    attestation.signature_proof.signature = Base64UrlString::new(
-        URL_SAFE_NO_PAD.encode(signer.sign_raw(&attestation.signing_bytes()?)?),
-    )
-    .map_err(anyhow::Error::msg)?;
-    let completed = workflow
-        .continue_with_signed_local_commit(
-            transaction.transaction_id(),
-            &arkret_models_crypto::SecurityTransactionContinueRequestBody {
-                request_digest: rotation_resource(transaction)?.request_digest.clone(),
-                prepared_plan_digest: rotation_resource(transaction)?.prepared_plan_digest.clone(),
-                expected_accepted_step_count: rotation_resource(transaction)?
-                    .accepted_steps
-                    .len()
-                    .try_into()?,
-                client_attestation: attestation,
-            },
-        )
-        .await
-        .map_err(anyhow::Error::from)?;
-    if !security_rotation_is_completed(&completed) {
-        return Err(anyhow!("security rotation local commit was not accepted"));
+            .await?;
+            crate::identity::device_directory::invalidate_actor(&authority.to_string());
+            fenced = true;
+        }
+        if rotation.terminal_outcome.is_some() {
+            break;
+        }
+        if rotation.continuation_basis.is_some() {
+            anyhow::ensure!(!renewed, "rotation paused again; fresh approval required");
+            let anchor =
+                current_controller_backup_trust_anchor(&http, authority, current_device_id).await?;
+            let target = rotation.approval_request(
+                anchor.generation_ref,
+                crate::clock::now_utc() + chrono::Duration::minutes(10),
+            )?;
+            let aa_rotation_approval = approval_client(api)
+                .await?
+                .issue_security_rotation_approval(&target)
+                .await?;
+            *transaction = workflow
+                .continue_with_approval(
+                    &transaction_id,
+                    &arkret_models_crypto::SecurityTransactionContinueRequestBody {
+                        aa_rotation_approval,
+                    },
+                )
+                .await?;
+            renewed = true;
+        } else {
+            *transaction = workflow.refresh(&transaction_id).await?;
+        }
     }
+    let resource = rotation_resource(transaction)?;
+    if resource.terminal_outcome.is_some() && resource.accepted_steps.is_empty() {
+        clear_pending_rotation(secure_store.as_ref(), target_device_id)?;
+        anyhow::bail!("security rotation ended before revocation");
+    }
+    anyhow::ensure!(
+        security_rotation_is_completed(transaction) && resource.accepted_steps.len() == 4,
+        "security rotation still pending; resume the original transaction"
+    );
+    let expected = &resource.prepared_plan.new_secret_commitment;
+    let transaction_store =
+        crate::security_transaction::InksonSecurityTransactionStore::new(secure_store.clone());
+    let version = if let Some(staged) = transaction_store.load_staged_secret(&transaction_id)? {
+        let staged: StagedRotationSecret = serde_json::from_slice(staged.as_slice())
+            .context("decode staged MLS rotation material")?;
+        let rotation = staged.into_rotation();
+        anyhow::ensure!(
+            &rotation_commitment(&rotation.new_secret)? == expected,
+            "staged rotation commitment mismatch"
+        );
+        crate::mls::runtime::commit_account_mls_secret_rotation(
+            state_store,
+            secure_store.as_ref(),
+            authority,
+            &rotation,
+        )
+        .await?;
+        rotation.new_version
+    } else {
+        // Crash after durable activation and before removal of the local pointer.
+        let current =
+            crate::mls::runtime::load_account_mls_secret(secure_store.as_ref(), authority)?
+                .ok_or_else(|| anyhow!("missing staged and active secret; recovery required"))?;
+        anyhow::ensure!(
+            &rotation_commitment(&current.secret)? == expected,
+            "missing staged MLS material; recovery required"
+        );
+        current.version
+    };
+    workflow.finish_local_rotation(&transaction_id).await?;
     clear_pending_rotation(secure_store.as_ref(), target_device_id)?;
     Ok(CompletedSecurityRotation {
         transaction_id,
-        new_secret_version: rotation.new_version,
-        replacement_backup_count: plan
-            .backup_rotations
-            .iter()
-            .map(|rotation| rotation.binding.new_backups.len())
-            .sum(),
+        new_secret_version: version,
+        replacement_backup_count: rotation_backup_count(transaction)?,
     })
 }
 
@@ -731,7 +771,6 @@ fn prepare_class(
         ));
     }
     let mut old_backups = iter_backup_bodies(list_payload)
-        .filter(|body| body.get("backup_kind").and_then(Value::as_str) == Some(wire_kind))
         .filter(|body| {
             body.get("series_id").and_then(Value::as_str) == Some(previous_series_id.as_str())
         })
@@ -753,17 +792,16 @@ fn prepare_class(
 }
 
 fn backup_ref(body: &Value) -> Result<BackupObjectRef> {
-    let backup_id = body
-        .get("backup_id")
-        .and_then(Value::as_str)
-        .ok_or_else(|| anyhow!("old backup omits backup_id"))?;
-    let ciphertext_digest = body
-        .get("ciphertext_digest")
-        .and_then(Value::as_str)
-        .ok_or_else(|| anyhow!("old backup omits ciphertext_digest"))?;
+    let (backup_id, ciphertext_digest) = if body.get("ciphertext").is_some() {
+        let full = serde_json::from_value::<arkret_sdk::KeyBackup>(body.clone())?;
+        (full.backup_id, full.ciphertext_digest)
+    } else {
+        let summary = serde_json::from_value::<arkret_sdk::KeyBackupSummary>(body.clone())?;
+        (summary.backup_id, summary.ciphertext_digest)
+    };
     Ok(BackupObjectRef {
-        backup_id: arkret_sdk::BackupId::new(backup_id.to_owned())?,
-        ciphertext_digest: Hash::new(ciphertext_digest.to_owned())?,
+        backup_id,
+        ciphertext_digest,
     })
 }
 
@@ -866,7 +904,7 @@ mod rotation_resume_tests {
             source_stream_commit_id.as_str()
         );
         assert_eq!(
-            operation.payload()["source_commit_ref"]["device_generation_ref"],
+            operation.payload()["source_commit_ref"]["device_generation"],
             1
         );
         assert!(operation.payload().get("source_ref").is_none());

@@ -220,13 +220,12 @@ fn ordered_active_summaries(
         );
         if index == 0 {
             anyhow::ensure!(
-                row.supersedes_id.clone().flatten().is_none() && row.supersedes_digest.is_none(),
+                row.supersedes_id.is_none() && row.supersedes_digest.is_none(),
                 "backup series root has a predecessor"
             );
         } else {
             anyhow::ensure!(
-                row.supersedes_id.clone().flatten().as_ref()
-                    == Some(&summaries[index - 1].backup_id)
+                row.supersedes_id.as_ref() == Some(&summaries[index - 1].backup_id)
                     && row.supersedes_digest.is_some(),
                 "backup predecessor chain has a broken link"
             );
@@ -616,32 +615,7 @@ mod tests {
     use super::active_recovery_backup_recipient;
 
     fn summary(body: &arkret_sdk::KeyBackup) -> arkret_sdk::KeyBackupSummary {
-        let mut wire = serde_json::to_value(body).unwrap();
-        wire.as_object_mut().unwrap().retain(|key, _| {
-            matches!(
-                key.as_str(),
-                "backup_id"
-                    | "actor_id"
-                    | "device_id"
-                    | "backup_kind"
-                    | "backup_version"
-                    | "series_id"
-                    | "series_sequence"
-                    | "supersedes_id"
-                    | "supersedes_digest"
-                    | "expires_at"
-                    | "created_at"
-                    | "updated_at"
-                    | "ciphertext_digest"
-                    | "retention"
-            )
-        });
-        wire["encryption"] = serde_json::to_value(arkret_sdk::KeyBackupSummaryEncryption {
-            recipient_method: body.encryption.recipient_method,
-            recipient_key_ref: body.encryption.recipient_key_ref.clone(),
-        })
-        .unwrap();
-        serde_json::from_value(wire).expect("closed summary of the actual sealed envelope")
+        crate::test_support::key_backup_summary_fixture(&serde_json::to_value(body).unwrap())
     }
 
     pub(super) fn sealed_chain() -> (Vec<arkret_sdk::KeyBackup>, arkret_sdk::KeysBackupsPage) {
@@ -723,7 +697,22 @@ mod tests {
                 "did:web:alice.example",
                 "did:web:alice.example#device",
             );
+            let root = arkret_sdk::ed25519_pubkey_to_did_key_multibase(
+                &ed25519_dalek::SigningKey::from_bytes(&[11; 32])
+                    .verifying_key()
+                    .to_bytes(),
+            );
             let mut payload = crate::identity::principal_genesis::build_founding_authorize_payload(
+                arkret_test_kit::endpoint_auth::generation_cert_with_hpke(
+                    account.clone(),
+                    bodies[0].signature_proof.device_id.clone().unwrap(),
+                    arkret_wire::DidUrl::new(format!("did:key:{root}#{root}")).unwrap(),
+                    [11; 32],
+                    [seed; 32],
+                    bodies[0].created_at - chrono::Duration::hours(1),
+                    [12; 32],
+                )
+                .unwrap(),
                 arkret_sdk::Did::new("did:web:alice.example").unwrap(),
                 account.station_id.clone(),
                 bodies[0].signature_proof.device_id.clone().unwrap(),
@@ -733,7 +722,7 @@ mod tests {
                         &key.verifying_key().to_bytes()
                     )
                 ),
-                "fixture-hpke-key".into(),
+                crate::identity::did_key::encode_x25519_multibase(&[12; 32]),
                 bodies[0].created_at - chrono::Duration::hours(1),
                 &signer,
             )
@@ -804,9 +793,7 @@ mod tests {
                 .contains("authorization window")
         );
         let mut wrong = authorization.clone();
-        wrong.device_public_key_did =
-            arkret_sdk::NonEmptyString::new(original(43).device_public_key_did.to_string())
-                .unwrap();
+        wrong.device_public_key_did = original(43).device_public_key_did;
         assert!(
             verify(&bodies[0], &wrong)
                 .unwrap_err()
@@ -883,9 +870,9 @@ mod tests {
             );
         }
         let mut bad = list.clone();
-        bad.backups[1].supersedes_id = Some(Some(
+        bad.backups[1].supersedes_id = Some(
             arkret_sdk::BackupId::new("ak:backup:01964137-0000-7000-8000-00000000ffff").unwrap(),
-        ));
+        );
         assert!(
             super::ordered_active_summaries(&bad, arkret_sdk::BackupKind::SecretStorage)
                 .unwrap_err()
@@ -921,7 +908,7 @@ mod tests {
         .unwrap();
         let wire = serde_json::json!({"source_commit_ref": source});
         assert!(wire.get("source_ref").is_none());
-        assert_eq!(wire["source_commit_ref"]["device_generation_ref"], 4);
+        assert_eq!(wire["source_commit_ref"]["device_generation"], 4);
         assert!(
             wire["source_commit_ref"]
                 .get("committed_event_ref")
@@ -931,7 +918,7 @@ mod tests {
         assert!(
             serde_json::from_value::<arkret_sdk::KeyBackupSourceCommitRef>(serde_json::json!({
                 "stream_commit_id": arkret_sdk::StreamCommitId::from_digest([7; 32]),
-                "device_generation_ref": "4"
+                "device_generation": "4"
             }))
             .is_err()
         );
@@ -940,7 +927,7 @@ mod tests {
                 "committed_event_ref": {
                     "event_id": "ak:event:AcIMom-0qqAXx_hmDJfxxaUJb_oJ64S3ARW1-WKFDCoD"
                 },
-                "device_generation_ref": 4
+                "device_generation": 4
             }))
             .is_err()
         );

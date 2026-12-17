@@ -170,12 +170,10 @@ pub(crate) fn merge_verified_removal_targets(
     response: &arkret_sdk::MlsRemovalTargetsReadResponseBody,
     request: &arkret_sdk::MlsRemovalTargetsReadRequestBody,
     expected: &arkret_sdk::MlsRemovalTargetsContext<'_>,
-    resolution: &arkret_sdk::AuthenticatedServiceResolution,
     leaves: &[arkret_sdk::MlsVerifiedLeafBinding],
     local_leaf_index: u32,
-    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<Vec<u32>> {
-    arkret_sdk::verify_mls_removal_targets(response, request, expected, resolution, now)
+    arkret_sdk::verify_mls_removal_targets(response, request, expected)
         .map_err(anyhow::Error::from)?;
     let occupied: BTreeSet<u32> = leaves.iter().map(|leaf| leaf.leaf_index).collect();
     ensure!(
@@ -304,7 +302,7 @@ impl CallRotation {
                 .mls()
                 .unverified_removal_targets(&request)
                 .await?;
-            let (station_id, generation, resolution) =
+            let (station_id, generation) =
                 resolve_call_governance_station(&api, &scope, account).await?;
             let ctx = arkret_sdk::MlsRemovalTargetsContext {
                 station_id: &station_id,
@@ -319,10 +317,8 @@ impl CallRotation {
                 &response,
                 &request,
                 &ctx,
-                &resolution,
                 &leaves,
                 plan.local_leaf_index,
-                crate::clock::now_utc(),
             )?;
         }
         if removed_leaves.is_empty() {
@@ -391,11 +387,7 @@ async fn resolve_call_governance_station(
     api: &crate::transport::TransportClient,
     scope: &arkret_sdk::ScopeRef,
     account: &AccountId,
-) -> Result<(
-    arkret_sdk::DidCoreId,
-    u64,
-    arkret_sdk::AuthenticatedServiceResolution,
-)> {
+) -> Result<(arkret_sdk::DidCoreId, u64)> {
     let http = api.http();
     match scope.authority_scope() {
         arkret_sdk::ScopeRef::Realm { realm_id } => {
@@ -411,7 +403,7 @@ async fn resolve_call_governance_station(
             if is_sidecar {
                 let route = http.open_service_resolution(&account.station_id).await?;
                 route.validate_shape(&account.station_id, crate::clock::now_utc())?;
-                return Ok((account.station_id.clone(), 0, route));
+                return Ok((account.station_id.clone(), 0));
             }
             let request = arkret_sdk::RealmAuthorityBundleRequestBody {
                 realm_id: realm_id.clone(),
@@ -436,12 +428,9 @@ async fn resolve_call_governance_station(
             );
             let verified =
                 arkret_identity::verify_realm_authority_bundle(&bundle, &freshness, &keys)?;
-            let route: arkret_sdk::AuthenticatedServiceResolution =
-                serde_json::from_value(bundle.current_route_record)?;
             Ok((
                 verified.current_service_id().clone(),
                 verified.current_generation(),
-                route,
             ))
         }
         _ => anyhow::bail!("Unsupported Call authority scope"),
@@ -506,22 +495,7 @@ mod tests {
     #[test]
     fn precise_0332_removal_targets_evicts_single_device_without_touching_sibling_device()
     -> Result<()> {
-        use ed25519_dalek::{Signer, SigningKey};
-
-        let now = chrono::Utc::now();
-        let key = SigningKey::from_bytes(&[77u8; 32]);
-        let multibase =
-            arkret_sdk::ed25519_pubkey_to_did_key_multibase(key.verifying_key().as_bytes());
-        let did =
-            arkret_wire::Did::new(format!("did:key:{multibase}")).map_err(anyhow::Error::msg)?;
-        let station = arkret_wire::project_did_to_core_id(&did).map_err(anyhow::Error::msg)?;
-        let method_str = format!("{did}#{multibase}");
-        let resolution = arkret_identity::build_authenticated_did_key_service_resolution(
-            station.clone(),
-            "station".to_owned(),
-            did,
-            now,
-        )?;
+        let station = crate::mls_api_helpers::principal_core_id("did:web:station.example")?;
         let alice_core = crate::mls_api_helpers::principal_core_id("did:web:alice.example")?;
         let bob_core = crate::mls_api_helpers::principal_core_id("did:web:bob.example")?;
         let alice = ActorId::account(AccountId::new(alice_core.clone(), station.clone()));
@@ -590,7 +564,7 @@ mod tests {
             authorization_event_ref: leaves[0].device_authorize_event_id.clone().unwrap(),
             recovery_authorization_event_ref: None,
         };
-        let mut response = arkret_sdk::MlsRemovalTargetsReadResponseBody {
+        let response = arkret_sdk::MlsRemovalTargetsReadResponseBody {
             effective_scope: scope,
             genesis_event_ref: genesis,
             current_mls_commit_event_ref: commit_ref,
@@ -614,31 +588,21 @@ mod tests {
             current_key_access_revision: 3,
             covered_key_access_revision: 2,
         };
-        let merged = merge_verified_removal_targets(
-            &[],
-            &response,
-            &request,
-            &ctx,
-            &resolution,
-            &leaves,
-            0,
-            now,
-        )?;
+        let merged = merge_verified_removal_targets(&[], &response, &request, &ctx, &leaves, 0)?;
         for (local, planned) in [(2, &[][..]), (0, &[1][..])] {
             assert!(
-                merge_verified_removal_targets(
-                    planned,
-                    &response,
-                    &request,
-                    &ctx,
-                    &resolution,
-                    &leaves,
-                    local,
-                    now
-                )
-                .is_err()
+                merge_verified_removal_targets(planned, &response, &request, &ctx, &leaves, local,)
+                    .is_err()
             );
         }
+        let mut stale = response.clone();
+        stale.governance_generation += 1;
+        assert!(merge_verified_removal_targets(&[], &stale, &request, &ctx, &leaves, 0).is_err());
+        let mut wrong_tree = response.clone();
+        wrong_tree.public_tree_ref = arkret_sdk::BlobRef::from_bytes(b"another-call-tree");
+        assert!(
+            merge_verified_removal_targets(&[], &wrong_tree, &request, &ctx, &leaves, 0).is_err()
+        );
         assert_eq!(merged, vec![2]);
         assert!(!merged.contains(&1));
         assert!(!merged.contains(&0));

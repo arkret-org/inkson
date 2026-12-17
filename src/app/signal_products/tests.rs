@@ -57,6 +57,7 @@ fn admitted() -> crate::runtime::projection::AdmittedSignal {
             3, reader(), EVENT.parse().unwrap(),
             serde_json::from_value(serde_json::json!({"kind":"strand", "object_ref":STRAND, "track_name":"discussion"})).unwrap(),
         ).unwrap()),
+        sent_at: chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap(),
         expires_at: chrono::DateTime::from_timestamp(1_800_000_030, 0).unwrap(),
     }
 }

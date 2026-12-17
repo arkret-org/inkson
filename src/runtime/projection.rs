@@ -80,6 +80,8 @@ type LocalBoxFuture<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = ()>
 /// need, and the original governance basis required by product authorization.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AdmittedSignal {
+    /// Authenticated envelope time for historical policy evaluation only.
+    pub sent_at: chrono::DateTime<chrono::Utc>,
     /// The verified sender actor, endpoint and scope the sequence high-water
     /// was enforced against.
     pub domain: arkret_sdk::SignalSequenceDomain,

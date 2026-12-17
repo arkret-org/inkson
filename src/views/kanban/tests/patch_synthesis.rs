@@ -1437,7 +1437,7 @@ fn card_current_keeps_value_and_revision_together_across_remote_replacement() {
             revision: revision.clone(),
             value: json!({
                 "id":id,"schema":"ak.schema.strand.v1","realm_id":TEST_REALM_ID,
-                "metadata":{"title":title},"tracks":{"synthesis":{"enabled":true,"is_primary":true}},
+                "metadata":{"title":title},"tracks":{"synthesis":{"enabled":true,"primary":true}},
                 "created_by":{"kind":"account","account_id":{"principal_id":"ak:did_core:web:alice.example",
                     "station_id":"ak:did_core:web:station.example"}},
                 "created_at":"2026-09-11T00:00:00.000Z"

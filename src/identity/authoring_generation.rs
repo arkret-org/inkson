@@ -288,14 +288,14 @@ mod tests {
         // account nor device.
         let record: arkret_models_crypto::DeviceKeyView = serde_json::from_value(
             serde_json::json!({
-                "signer_evidence_ref":
+                "endpoint_auth_bundle_id":crate::test_support::committed_event::endpoint_anchor().endpoint_auth_bundle.endpoint_auth_bundle_id, "signer_evidence_id":
                     "ak:signer_evidence:sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
                 "trust_algorithms": [],
                 "device_projection": {
                     "device_signing_key_did": "did:key:z6MkpTHR8VNsBxYAAWHut2Geadd9jSwuVkhY7g94pVQyG98x",
                     "hpke_key": "hpke-1",
                     "device_authorize_event_id": "ak:event:AfAnsJqSlM9bHVI7P1QBMOEW3p5P1PNQu7BBMpiSnD_e",
-                    "authorized_generation_ref": 7,
+                    "authorized_device_generation": 7,
                     "device_status": "active",
                     "authorization_window": {
                         "not_before": "2026-08-15T00:00:00.000Z",
@@ -308,6 +308,7 @@ mod tests {
         )
         .unwrap();
         let outcome = arkret_models_crypto::KeysQueryResponseBody {
+            endpoint_auth_bundles: vec![],
             device_keys: vec![arkret_models_crypto::QueryAccountDeviceEntry {
                 account_id: account_id.clone(),
                 device_keys: BTreeMap::from([(device.clone(), record)]),

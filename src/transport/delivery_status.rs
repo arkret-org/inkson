@@ -47,7 +47,7 @@ pub fn summarize_delivery_status(body: &EventDeliveryStatusResponseBody) -> Deli
 
 impl TransportClient {
     /// Fetch authoritative cross-station fanout delivery status for one
-    /// committed Event (`ak.self.events.read.delivery_status.v1`).
+    /// committed Event (`ak.self.committed_event.delivery_status.resource.get.v1`).
     pub async fn get_event_delivery_status(
         &self,
         event_id: &arkret_sdk::EventId,
@@ -76,11 +76,7 @@ mod tests {
 
     #[test]
     fn pending_remote_is_never_classified_as_all_delivered() {
-        let event_id =
-            arkret_sdk::EventId::new("ak:event:AfAnsJqSlM9bHVI7P1QBMOEW3p5P1PNQu7BBMpiSnD_e")
-                .unwrap();
         let pending = EventDeliveryStatusResponseBody {
-            event_id: event_id.clone(),
             targets: vec![
                 target("A_frozen_target_0001", "delivered"),
                 target("B_frozen_target_0002", "pending_delivery"),
@@ -92,7 +88,6 @@ mod tests {
         );
 
         let delivered = EventDeliveryStatusResponseBody {
-            event_id,
             targets: vec![
                 target("A_frozen_target_0001", "delivered"),
                 target("B_frozen_target_0002", "delivered"),

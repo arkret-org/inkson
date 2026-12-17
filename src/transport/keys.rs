@@ -28,11 +28,26 @@ pub async fn query_keys(
     let body = arkret_models_crypto::KeysQueryRequestBody {
         device_keys: vec![arkret_models_crypto::QueryAccountDeviceSelector {
             account_id: account_id.clone(),
-            device_ids: vec![device_id],
+            device_ids: vec![device_id.clone()],
         }],
         timeout_ms: None,
     };
-    http.keys_query(&body).await.map_err(anyhow::Error::from)
+    let outcome = http.keys_query(&body).await?;
+    if outcome
+        .device_keys
+        .iter()
+        .any(|row| !row.device_keys.is_empty())
+    {
+        garth::endpoint_auth::verified_directory_device(
+            crate::secure_key_store::default_secure_key_store("inkson").as_ref(),
+            account_id,
+            &device_id,
+            &outcome,
+            chrono::Utc::now(),
+        )
+        .await?;
+    }
+    Ok(outcome)
 }
 
 /// List the principal's active devices from the spec account viewer

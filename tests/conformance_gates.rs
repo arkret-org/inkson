@@ -587,18 +587,28 @@ fn realm_bootstrap_carries_alias_as_a_facet_event_not_on_the_closed_realm_object
 #[test]
 fn agent_pcr_prepare_builds_an_exact_ref_free_create() {
     select_authoring_station();
-    let agent_did = arkret_sdk::Did::new("did:web:agent.example").unwrap();
+    let key = ed25519_dalek::SigningKey::from_bytes(&[57; 32]);
+    let public =
+        arkret_sdk::canonical::ed25519_pubkey_to_did_key_multibase(key.verifying_key().as_bytes());
+    let did = arkret_sdk::Did::new(format!("did:key:{public}")).unwrap();
+    let head = arkret_sdk::canonical::sha256_digest(did.as_str().as_bytes());
+    let resolution = arkret_sdk::ResolutionCommitment {
+        did,
+        version_id: format!("synthetic-did-{head}"),
+        method_history_head: head,
+    };
+    let digest = arkret_wire::Hash::new(format!("sha256:{}", "8".repeat(64))).unwrap();
+    let controller = arkret_wire::AccountId::new(
+        arkret_wire::DidCoreId::new(TEST_ACTOR_ID).unwrap(),
+        arkret_wire::DidCoreId::new("ak:did_core:web:principal.example").unwrap(),
+    );
     let events = common::author_unit(
         event_builders::build_agent_pcr_bootstrap_steps(
-            agent_did.as_str(),
-            arkret_sdk::ResolutionCommitment {
-                did: agent_did.clone(),
-                method_history_head: format!("sha256:{}", "8".repeat(64)),
-                version_id: "1-Qmfixture".to_owned(),
-            },
-            arkret_sdk::DidCoreId::new("ak:did_core:web:principal.example".to_owned()).unwrap(),
-            TEST_ACTOR_ID,
-            "ak:trust_domain:server.example",
+            resolution,
+            &controller,
+            arkret_wire::TrustDomainId::new("ak:trust_domain:server.example").unwrap(),
+            &digest,
+            &key,
         )
         .expect("Agent provision can freeze an event-derived PCR create"),
     );

@@ -134,7 +134,7 @@ test("Realm row menu lists the available Realm actions", async ({ page }) => {
     { kind: "catchup_complete", cursor: "ak:cursor:realm-menu" },
   ];
   for (const frame of frames) validateMockSchema("schemas/account-subscribe-frame.schema.json", frame);
-  await page.route("**/_arkret/self/account/subscribe?**", async route => {
+  await page.route("**/_arkret/self/account/subscribe", async route => {
     await route.fulfill({ status: 200, contentType: "application/x-ndjson", body: frames.map(frame => JSON.stringify(frame)).join("\n") + "\n" });
   });
   await page.reload();
@@ -210,13 +210,13 @@ test("Realm menu invites directly over the current Board or Chat without losing 
   await openInvite();
   await page.screenshot({ path: info.outputPath("realm-direct-invitation.png") });
   await inputByClass(dialog, "invite-target-input").fill(
-    "http://127.0.0.1:8787/_arkret/open/invite-locators/resolve#token=e2e-invite-locator-token-00000001",
+    "https://server.local/_arkret/open/invite-locators/resolve#token=e2e-invite-locator-token-00000001",
   );
   const request = page.waitForRequest(request => request.method() === "POST"
-    && new URL(request.url()).pathname === "/_arkret/self/events"
+    && new URL(request.url()).pathname === "/_arkret/self/invites/dispatch"
     && (request.postData() ?? "").includes("ak.invite.create"));
   await dialog.locator(".send-invite-button").click();
-  const invite = submittedEvent((await request).postDataJSON());
+  const invite = (await request).postDataJSON().signed_invite_event;
   expect(invite.kind).toBe("ak.invite.create");
   expect(invite.payload.invitee_account_id).toEqual({
     principal_id: "ak:did_core:web:carol.example", station_id: CURRENT_STATION_ID,
@@ -406,7 +406,7 @@ for (const kind of ["Board", "Chat"] as const) {
     if (board) {
       expect(event.payload.object.kind).toBe("board");
     } else {
-      expect(event.payload.object.tracks.discussion.is_primary).toBe(true);
+      expect(event.payload.object.tracks.discussion.primary).toBe(true);
       expect(event.payload.object.topic).toBeUndefined();
     }
     await expect(dialog).toBeHidden();
@@ -457,13 +457,13 @@ test("dashboard summarizes unread notifications from sync projection", async ({
   // missing after; filtering by the expected cursor would hide a fresh baseline.
   const resumedSubscription = refreshDescribe.then(() =>
     page.waitForRequest(request =>
-      request.method() === "GET" &&
+      request.method() === "POST" &&
       new URL(request.url()).pathname === "/_arkret/self/account/subscribe"
     )
   );
   await refreshServer(page);
   const request = await resumedSubscription;
-  expect(new URL(request.url()).searchParams.get("after")).toBe(savedCursor);
+  expect(request.postDataJSON().after).toBe(savedCursor);
 
   await expect(page.locator("[class~=\"dashboard-unread-notifications\"].val")).toHaveText(
     "2",

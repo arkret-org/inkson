@@ -13,13 +13,13 @@ let fixture: any;
 export const remainingFixture = () => fixture ??= inksonWire<any>("mock-realm-fixture", { salt: 9, title: "Arkret Demo Realm", board: true });
 export const IMPLEMENTED_REMAINING_OPERATIONS = new Set([
   "ak.gate.account.command.logout.v1",
-  "ak.edge.applet.read.ping.v1", "ak.edge.applet.read.describe.v1", "ak.edge.applet.read.protocol_metadata.v1",
-  "ak.edge.applet.realm.read.resolve.v1", "ak.edge.applet.third_party_locations.read.list.v1",
-  "ak.peer.committed_event.read.scan.v1", "ak.peer.strand.watch.read.current.v1",
-  "ak.open.realm_authority.read.bundle.v1", "ak.root.identity.document.resource.get.v1",
-  "ak.root.identity.log.read.list.v1", "ak.root.identity.receipts.read.list.v1",
+  "ak.edge.applet.read.ping.v1", "ak.edge.applet.read.describe.v1", "ak.edge.applet.protocol.resource.get.v1",
+  "ak.edge.applet.realm.read.resolve.v1", "ak.edge.applet.third_party_location.read.resolve.v1",
+  "ak.peer.committed_event.read.scan.v1", "ak.peer.current_state.read.exact.v1",
+  "ak.open.realm_authority_bundle.read.resolve.v1", "ak.root.identity.document.read.resolve.v1",
+  "ak.root.identity.log.read.list.v1", "ak.root.identity.receipt.read.list.v1",
   "ak.self.account_data.read.list.v1", "ak.self.actor_private_events.command.submit.v1",
-  "ak.self.blob.resource.head.v1", "ak.self.events.read.delivery_status.v1",
+  "ak.self.blob.resource.head.v1", "ak.self.committed_event.delivery_status.resource.get.v1",
   "ak.self.realm_link.read.list.v1",
   "ak.self.realm_organization.read.list.v1",
   "ak.self.read_cursor.read.list.v1", "ak.self.agent.participation.resource.get.v1",
@@ -50,8 +50,7 @@ export function readCursorRequest(position?: any): any {
   const current = remainingFixture();
   return inksonWire("mock-operation-request", { operation: "read_cursor",
     controller_account_id: CURRENT_ACCOUNT_ID, controller_did: CURRENT_PRINCIPAL_DID,
-    payload: { schema: "ak.schema.read_cursor.v1", actor_id: CURRENT_ACCOUNT_ACTOR_ID, device_id: DEVICE_ID,
-      realm_id: DEMO_REALM, read_scope: { kind: "realm" },
+    realm_id: DEMO_REALM, payload: { read_scope: { kind: "realm" },
       position: position ?? { event_id: current.committed_events[0].event.event_id, hlc: "01970e589d21-0001-a13f9c2e" } },
   });
 }
@@ -66,15 +65,15 @@ export async function additionalOperationProbe(operation: MockOperation, handler
   if (id.startsWith("ak.edge.applet.")) {
     request.headers = {};
     request.url = request.url.replace("{protocol}", "contract").replace("{realm_id_or_alias}", "contract-room");
-    if (id === "ak.edge.applet.third_party_locations.read.list.v1") request.url += "?protocol=contract&external_id=contract-room";
+    if (id === "ak.edge.applet.third_party_location.read.resolve.v1") request.url += "?protocol=contract&external_id=contract-room";
     return request;
   }
-  if (id === "ak.peer.committed_event.read.scan.v1" || id === "ak.peer.strand.watch.read.current.v1") {
+  if (id === "ak.peer.committed_event.read.scan.v1" || id === "ak.peer.current_state.read.exact.v1") {
     request.headers = { "source-service-id": CURRENT_ACCOUNT_ID.station_id, "destination-service-id": CURRENT_ACCOUNT_ID.station_id };
-    request.postData = id === "ak.peer.strand.watch.read.current.v1" ? { realm_id: DEMO_REALM,
-      strand_id: remainingFixture().ids.review, watcher_actor_id: CURRENT_ACCOUNT_ACTOR_ID }
+    request.postData = id === "ak.peer.current_state.read.exact.v1" ? { realm_id: DEMO_REALM,
+      requester_account_id: CURRENT_ACCOUNT_ID, selector: { kind: "strand_watch", strand_id: remainingFixture().ids.review, watcher_actor_id: CURRENT_ACCOUNT_ACTOR_ID } }
       : { realm_id: DEMO_REALM, stream_ref: remainingFixture().committed_events[0].commit.stream_ref, after_position: null, limit: 100 };
-    validateMockSchema(id === "ak.peer.strand.watch.read.current.v1" ? "schemas/service-operation-dtos.schema.json#/$defs/StrandWatchCurrentRequestBody"
+    validateMockSchema(id === "ak.peer.current_state.read.exact.v1" ? "schemas/exact-current-state-read.schema.json#/$defs/peer_exact_current_state_read_request_body"
       : "schemas/authority-commit-operations.schema.json#/$defs/stream_scan_request_body", request.postData);
     return request;
   }
@@ -98,7 +97,7 @@ export async function additionalOperationProbe(operation: MockOperation, handler
     return request;
   }
   if (id === "ak.self.blob.resource.head.v1") { request.url += `?blob_ref=${encodeURIComponent(AVATAR)}`; return request; }
-  if (id === "ak.self.events.read.delivery_status.v1") {
+  if (id === "ak.self.committed_event.delivery_status.resource.get.v1") {
     const eventId = remainingFixture().committed_events[0].event.event_id;
     validateMockSchema("schemas/common-ids.schema.json#/$defs/event_id", eventId);
     request.url = request.url.replace("{event_id}", encodeURIComponent(eventId));
@@ -113,7 +112,7 @@ export async function additionalOperationProbe(operation: MockOperation, handler
     request.url = request.url.replace("{agent_id}", encodeURIComponent(CURRENT_ASSISTANT_CORE_ID));
     return request;
   }
-  if (id === "ak.open.realm_authority.read.bundle.v1") {
+  if (id === "ak.open.realm_authority_bundle.read.resolve.v1") {
     request.postData = { realm_id: DEMO_REALM, nonce: Buffer.alloc(32, 2).toString("base64url") }; return request;
   }
   request.url = request.url.replace("{realm_id}", encodeURIComponent(DEMO_REALM));

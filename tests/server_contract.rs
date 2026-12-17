@@ -95,7 +95,9 @@ fn inkson_accepts_server_contract_payloads() {
     describe.validate().expect("formal Station ServiceDescribe");
     assert_eq!(describe.service_kind, arkret_sdk::ServiceKind::Station);
     assert!(
-        describe.supports_operation(arkret_sdk::ServiceOperationId::SelfAuthzGrantsReadEffectiveV1)
+        describe.supports_operation(
+            arkret_sdk::ServiceOperationId::SelfAuthzEffectiveGrantReadResolveV1
+        )
     );
     assert_eq!(
         describe.transport_bindings[0].base_url(),
@@ -400,13 +402,12 @@ fn current_to_device_outcome_retains_exact_delivery_coordinates() {
         acknowledgement_token: None,
         next_cursor: Some("ak:cursor:device-messages".to_owned()),
         has_more: false,
-        limited: Some(false),
         lost: None,
     };
     let device_receive: inkson::models::DeviceMessagesGetResponseBody =
         serde_json::from_value(serde_json::to_value(received).unwrap()).unwrap();
     assert!(device_receive.deliveries.is_empty());
-    assert_eq!(device_receive.limited, Some(false));
+    assert_eq!(device_receive.lost, None);
     assert!(!device_receive.has_more);
 }
 

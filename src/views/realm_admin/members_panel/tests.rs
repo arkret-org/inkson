@@ -403,7 +403,7 @@ fn projected_roster_current_join_wins_old_leave_and_omits_departed_history() {
         let actor: arkret_sdk::ActorId = serde_json::from_str(&actor_key(id)).unwrap();
         store.append_raw_operation(format!("historical-{membership}"), Some(realm.to_owned()),
             serde_json::json!({ "kind": "ak.member.state", "write_state": "synced", "actor_id": actor,
-                "body": { "member_id": actor, "membership": membership } }));
+                "body": { "member_actor_id": actor, "membership": membership } }));
     }
     let alice =
         serde_json::from_str::<arkret_sdk::ActorId>(&actor_key("ak:did_core:web:alice.example"))
@@ -580,7 +580,7 @@ fn joined_member_signature_reads_raw_member_state_join() {
             "kind": "ak.member.state",
             "write_state": "synced",
             "payload": {
-                "member_id": {"kind":"account","account_id":{"principal_id":"ak:did_core:web:bob.example","station_id":"ak:did_core:web:principal.example"}},
+                "member_actor_id": {"kind":"account","account_id":{"principal_id":"ak:did_core:web:bob.example","station_id":"ak:did_core:web:principal.example"}},
                 "membership": "join"
             }
         }),
@@ -712,8 +712,10 @@ fn projected_member_profiles_promote_invite_accept_to_join_from_raw_operations()
         serde_json::json!({
             "kind": "ak.invite.accept",
             "write_state": "synced",
+            "actor_id": serde_json::from_str::<arkret_sdk::ActorId>(&actor_key("ak:did_core:web:bob.example")).unwrap(),
             "body": {
-                "invite_ref": invite_id
+                "invite_id": invite_id,
+                "expected_state": "pending"
             }
         }),
     );
@@ -771,8 +773,10 @@ fn queued_invite_accept_does_not_promote_join_but_realm_remains_reconcilable() {
         serde_json::json!({
             "kind": "ak.invite.accept",
             "write_state": "queued",
+            "actor_id": serde_json::from_str::<arkret_sdk::ActorId>(&actor_key("ak:did_core:web:bob.example")).unwrap(),
             "body": {
-                "invite_ref": invite_id
+                "invite_id": invite_id,
+                "expected_state": "pending"
             }
         }),
     );
@@ -1097,7 +1101,7 @@ fn reinvitation_survives_hydration_from_departure_and_new_invite_history() {
         Some(realm.to_owned()),
         serde_json::json!({
             "kind": "ak.member.state", "write_state": "synced", "actor_id": actor,
-            "body": { "member_id": actor, "membership": "leave", "invite_ref": "old-invite" }
+            "body": { "member_actor_id": actor, "membership": "leave", "invite_ref": "old-invite" }
         }),
     );
     store.append_raw_operation(

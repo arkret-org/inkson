@@ -41,7 +41,7 @@ fn decode<T: serde::de::DeserializeOwned + serde::Serialize>(input: &str) -> Res
 fn challenge() -> Result<Base64UrlString> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(|_| anyhow::anyhow!("challenge unavailable"))?;
-    Ok(Base64UrlString::new(arkret_sdk::base64url_encode(bytes)).map_err(anyhow::Error::msg)?)
+    Base64UrlString::new(arkret_sdk::base64url_encode(bytes)).map_err(anyhow::Error::msg)
 }
 
 async fn check_device(http: &arkret_sdk::http_client::Client, device: &Device) -> Result<()> {
@@ -183,10 +183,8 @@ impl Exchange {
     }
 
     fn sign(&self, bytes: Vec<u8>) -> Result<Base64UrlString> {
-        Ok(
-            Base64UrlString::new(arkret_sdk::base64url_encode(self.signer.sign_raw(&bytes)?))
-                .map_err(anyhow::Error::msg)?,
-        )
+        Base64UrlString::new(arkret_sdk::base64url_encode(self.signer.sign_raw(&bytes)?))
+            .map_err(anyhow::Error::msg)
     }
 }
 

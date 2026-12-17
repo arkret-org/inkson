@@ -32,8 +32,8 @@ fn signed_link() -> LocallyAuthenticatedIdentityLink {
     let did = arkret_sdk::Did::new(format!("did:key:{key_id}")).unwrap();
     let method = format!("{did}#{key_id}");
     let placeholder = arkret_sdk::canonical::sha256_digest(b"placeholder");
-    let mut link: arkret_sdk::IdentityLink = serde_json::from_value(serde_json::json!({
-        "schema": arkret_sdk::IdentityLink::SCHEMA,
+    let mut link: super::archived_identity_link::IdentityLink = serde_json::from_value(serde_json::json!({
+        "schema": super::archived_identity_link::IdentityLink::SCHEMA,
         "status": "active",
         "pairwise_id": arkret_sdk::project_did_to_core_id(&did).unwrap(),
         "principal_id": "ak:did_core:web:alice.example",
@@ -50,10 +50,21 @@ fn signed_link() -> LocallyAuthenticatedIdentityLink {
             "payload_digest": placeholder, "signature": "pending"}
     }))
     .unwrap();
-    link.proof.payload_digest = link.canonical_payload_digest().unwrap();
+    link.proof.payload_digest = arkret_sdk::Hash::new(arkret_sdk::canonical::sha256_digest(
+        link.canonical_proof_input().unwrap(),
+    ))
+    .unwrap();
     link.proof.signature =
         arkret_sdk::base64url_encode(key.sign(&link.canonical_proof_input().unwrap()).to_bytes());
-    link.validate_minimal().unwrap();
+    key.verifying_key()
+        .verify_strict(
+            &link.canonical_proof_input().unwrap(),
+            &ed25519_dalek::Signature::from_slice(
+                &arkret_sdk::base64url_decode(&link.proof.signature).unwrap(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
     let bytes = arkret_sdk::canonical::canonical_json_bytes(&link).unwrap();
     LocallyAuthenticatedIdentityLink {
         identity_link: link,

@@ -65,7 +65,7 @@ pub(crate) fn kanban_inventory_from_current(
     view: &crate::current_projection::RealmCurrentView,
     preferred_board: Option<&arkret_sdk::SpaceId>,
 ) -> anyhow::Result<Option<KanbanCurrentInventory>> {
-    use arkret_wire::{CurrentSelector, CurrentState, StreamRef};
+    use arkret_wire::{CurrentSelector, CurrentState};
 
     use crate::state::projection_views::{AssignedToRelationProjectionView, StrandProjectionView};
 
@@ -154,9 +154,11 @@ pub(crate) fn kanban_inventory_from_current(
             CurrentSelector::Relation {
                 primary_conflict_domain,
             } => {
-                let relation: arkret_wire::relation::Relation =
-                    serde_json::from_value(value.clone())?;
-                relation.validate_current_for_domain(&realm, primary_conflict_domain)?;
+                let relation = arkret_wire::relation::Relation::from_current_value(
+                    value,
+                    &realm,
+                    primary_conflict_domain,
+                )?;
                 if relation.relation_kind != arkret_sdk::RelationKind::AssignedTo
                     || relation.state != Some(arkret_sdk::RelationState::Active)
                 {
@@ -1005,6 +1007,9 @@ mod tests {
                 target,
             )
             .unwrap();
+            let relation = relation
+                .to_current_value(&relation.realm_id, &domain)
+                .unwrap();
             view.entries.push(row(
                 CurrentSelector::Relation {
                     primary_conflict_domain: domain,

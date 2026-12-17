@@ -94,14 +94,6 @@ impl crate::transport::TransportClient {
         if prepared.authority_bundle.current_assertion.expires_at <= crate::clock::now_utc() {
             anyhow::bail!("join preparation returned an expired authority assertion");
         }
-        if prepared.authority_bundle.realm_stream_head
-            != prepared
-                .authority_bundle
-                .current_assertion
-                .realm_stream_head
-        {
-            anyhow::bail!("join preparation stream head contradicts the authority assertion");
-        }
         let operation = crate::operation::ak_ops::invite_accept(
             realm_id,
             actor_id,

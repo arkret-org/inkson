@@ -162,6 +162,7 @@ pub mod telemetry;
 #[cfg(test)]
 pub(crate) mod test_support;
 pub(crate) mod transport;
+mod watch_observation;
 pub use transport::realm_write::{
     relinquish_capability, reset_realm_authority, transfer_realm_owner,
 };

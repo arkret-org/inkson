@@ -12,8 +12,7 @@ use arkret_models_crypto::{
     RecoveryReceiptOutcome, RecoveryReceiptSignatureProof, RecoveryTransactionCreateRequestBody,
     RecoveryUnit, RecoveryWelcomeRealmSummary, SecurityRotationTransactionCreateRequestBody,
     SecurityTransaction, SecurityTransactionContinueRequestBody,
-    SecurityTransactionCreateRequestBody, SecurityTransactionStep,
-    SecurityTransactionTerminalOutcome,
+    SecurityTransactionCreateRequestBody, SecurityTransactionTerminalOutcome,
 };
 use arkret_models_identity::RecoveryCompletionGrantRequestBody;
 use arkret_wire::{
@@ -393,6 +392,23 @@ where
         Self { engine }
     }
 
+    pub async fn freeze_create(
+        &self,
+        request: SecurityRotationTransactionCreateRequestBody,
+        staged_ref: String,
+        context: &arkret_sdk::ProducerVerificationContext,
+    ) -> garth::Result<()> {
+        let verified = arkret_sdk::VerifiedSubmission::verify(
+            SecurityTransactionCreateRequestBody::SecurityRotation(request),
+            |_| Ok(context.clone()),
+        )
+        .map_err(|e| garth::Error::Protocol(e.to_string()))?;
+        self.engine
+            .freeze_create(&verified, Some(staged_ref))
+            .await?;
+        Ok(())
+    }
+
     pub async fn create_or_resume(
         &self,
         request: SecurityRotationTransactionCreateRequestBody,
@@ -416,27 +432,11 @@ where
         self.engine.refresh(transaction_id).await
     }
 
-    pub async fn continue_server_step(
-        &self,
-        transaction: &SecurityTransaction,
-    ) -> garth::Result<SecurityTransaction> {
-        let SecurityTransaction::SecurityRotation(rotation) = transaction else {
-            return Err(garth::Error::Protocol(
-                "Recovery has no Rotation continuation".into(),
-            ));
-        };
-        let step = rotation.next_required_step()?.ok_or_else(|| {
-            garth::Error::Protocol("security rotation has no next server step".to_owned())
-        })?;
-        if step == SecurityTransactionStep::LocalCommit {
-            return Err(garth::Error::Protocol(
-                "local commit requires its signed client attestation".to_owned(),
-            ));
-        }
-        self.engine.refresh(transaction.transaction_id()).await
+    pub async fn finish_local_rotation(&self, transaction_id: &TransactionId) -> garth::Result<()> {
+        self.engine.finish_local_rotation(transaction_id).await
     }
 
-    pub async fn continue_with_signed_local_commit(
+    pub async fn continue_with_approval(
         &self,
         transaction_id: &TransactionId,
         request: &SecurityTransactionContinueRequestBody,

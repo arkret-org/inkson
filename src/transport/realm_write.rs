@@ -719,11 +719,12 @@ pub async fn reorder_pin(
 /// embedded in the typed payload and is never synthesized by the service.
 pub async fn transfer_realm_owner(
     submitter: &EventSubmitter,
+    realm: &arkret_sdk::RealmId,
     actor_id: &str,
     payload: arkret_sdk::RealmOwnerTransferPayload,
 ) -> anyhow::Result<EventSubmissionProgress> {
     let event = LocalOperation::new(build_realm_owner_transfer_control_intent(
-        actor_id, payload,
+        realm, actor_id, payload,
     )?);
     submitter.submit_sdk_event(&event).await
 }
@@ -731,11 +732,12 @@ pub async fn transfer_realm_owner(
 /// Submit an independently confirmed authority-generation reset.
 pub async fn reset_realm_authority(
     submitter: &EventSubmitter,
+    realm: &arkret_sdk::RealmId,
     actor_id: &str,
     payload: arkret_sdk::RealmAuthorityResetPayload,
 ) -> anyhow::Result<EventSubmissionProgress> {
     let event = LocalOperation::new(build_realm_authority_reset_control_intent(
-        actor_id, payload,
+        realm, actor_id, payload,
     )?);
     submitter.submit_sdk_event(&event).await
 }

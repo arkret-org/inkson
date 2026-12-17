@@ -146,6 +146,8 @@ async fn prepare_pcr_policy_recovery(
     session: &arkret_sdk::RecoverySession,
     proof: &arkret_sdk::RecoverySessionProof,
     proof_outcome: &arkret_sdk::RecoverySessionProofSubmitResponseBody,
+    policy: &arkret_models_crypto::RecoveryPolicySummary,
+    words: &str,
 ) -> anyhow::Result<PreparedPcrPolicyRecovery> {
     // The successful reply authenticates the original frozen Session. A GET is
     // needed only when the outcome was lost.
@@ -155,7 +157,31 @@ async fn prepare_pcr_policy_recovery(
     let device_signer = crate::event_signer::active_signer()
         .ok_or_else(|| anyhow::anyhow!("replacement device signer is unavailable"))?;
     let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
+    let core = crate::recovery_flow::endpoint_policy_core(
+        policy
+            .policy
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("signed recovery policy required"))?,
+    )?;
+    let prior = garth::endpoint_auth::recovery_generation(
+        secure_store.as_ref(),
+        &session.account_id,
+        session.current_device_generation_ref,
+        &core,
+        &session.current_endpoint_auth_bundle,
+        crate::clock::now_utc(),
+    )
+    .await?;
+    let normalized = crate::recovery_crypto::normalize_recovery_key_input(words)
+        .ok_or_else(|| anyhow::anyhow!("invalid recovery words"))?;
+    let material = arkret_sdk::identity_root::derive_identity_recovery_key_material_from_bip39(
+        &normalized,
+        "",
+        0,
+    )?;
     prepare_verified_pcr_policy_recovery(
+        &prior,
+        &material,
         principal_did,
         session,
         proof,
@@ -168,6 +194,8 @@ async fn prepare_pcr_policy_recovery(
 }
 
 async fn prepare_verified_pcr_policy_recovery(
+    prior: &arkret_wire::EndpointGenerationEntry,
+    material: &arkret_sdk::identity_root::IdentityRecoveryKeyMaterial,
     principal_did: &arkret_sdk::Did,
     session: &arkret_sdk::RecoverySession,
     proof: &arkret_sdk::RecoverySessionProof,
@@ -264,9 +292,46 @@ async fn prepare_verified_pcr_policy_recovery(
         .iter()
         .map(|value| non_empty((*value).to_owned()))
         .collect::<anyhow::Result<Vec<_>>>()?;
+    let prior_cert = &prior.certificate;
+    let active = prior
+        .policy_updates
+        .last()
+        .map_or(&prior_cert.initial_recovery_policy, |u| &u.policy);
+    anyhow::ensure!(prior_cert.account_id==verified_session.account_id && prior_cert.device_generation==previous_device_generation && active.policy_revision==verified_session.policy_revision && active.not_before<=created_at && active.expires_at.is_none_or(|expiry|created_at<expiry) && active.methods.iter().any(|m|matches!(m,arkret_sdk::RecoveryMethod::RecoveryUnlock{keys} if keys.iter().any(|k|k.verification_method==recovery_verification_method && k.public_key_multibase==material.recovery_proof_public_key_multikey && k.not_before<=created_at && created_at<k.expires_at && k.revoked_at.is_none_or(|t|created_at<t)))),"the active previous policy does not authorize this recovery key");
+    anyhow::ensure!(
+        verified_session
+            .current_endpoint_auth_bundle
+            .generation_entries
+            .last()
+            == Some(prior),
+        "recovery prefix changed after session verification"
+    );
+    let cert = garth::endpoint_auth::issue_recovery_generation(
+        &verified_session.current_endpoint_auth_bundle,
+        garth::endpoint_auth::ReplacementAnchor {
+            device_id: verified_session.requesting_device_id.clone(),
+            signing_key: arkret_sdk::decode_ed25519_multibase(&device_public_key_multibase)?,
+            hpke_key: hpke_public_key
+                .try_into()
+                .map_err(|_| anyhow::anyhow!("recovery requires a 32-byte X25519 public key"))?,
+            algorithms: algorithms.iter().map(ToString::to_string).collect(),
+        },
+        created_at,
+        arkret_wire::EndpointAuthorityMethod::RecoveryUnlock,
+        recovery_verification_method,
+        &material.recovery_proof_seed,
+        |input| {
+            device_signer
+                .sign_raw(input)
+                .map_err(|error| garth::Error::Protocol(error.to_string()))
+        },
+    )?;
     let mut authorize_payload = DeviceAuthorizePayload {
+        account_generation_cert: Some(cert.clone()),
+        endpoint_capability_cert: None,
         device_id: verified_session.requesting_device_id.clone(),
-        device_public_key_did: non_empty(device_public_key)?,
+        device_public_key_did: arkret_wire::DidKey::new(device_public_key)
+            .map_err(anyhow::Error::msg)?,
         hpke_key: non_empty(hpke_key)?,
         algorithms,
         device_key_algorithm: non_empty("Ed25519".to_owned())?,
@@ -281,6 +346,7 @@ async fn prepare_verified_pcr_policy_recovery(
         device_signature: SignatureMaterial::NonEmptyString(non_empty("AA".to_owned())?),
         recovery_session_id: Some(verified_session.recovery_session_id.clone()),
         pairing_challenge_transcript_digest: None,
+        pairing_proof_context: None,
         applet_id: None,
         expected_control_commit_id: None,
         expected_device_commit_id: None,
@@ -295,6 +361,7 @@ async fn prepare_verified_pcr_policy_recovery(
     )?);
     let digest_suite = arkret_sdk::canonical::DigestSuite::Sha256;
     let reanchor_payload = exact_device_reanchor_payload(
+        cert,
         &verified_session,
         previous_device_generation,
         result_device_generation,
@@ -351,13 +418,14 @@ async fn prepare_verified_pcr_policy_recovery(
 }
 
 fn exact_device_reanchor_payload(
+    cert: arkret_wire::AccountGenerationCert,
     session: &arkret_sdk::RecoverySession,
     previous_device_generation: u64,
     new_device_generation: u64,
     replacement_authorize_payload_digest: Hash,
 ) -> anyhow::Result<DeviceReanchorPayload> {
     let payload = DeviceReanchorPayload {
-        account_id: session.account_id.clone(),
+        account_generation_cert: Some(cert),
         recovery_authority_kind: RecoveryAuthorityKind::PcrPolicy,
         recovery_policy_id: session.policy_id.clone(),
         recovery_policy_revision: session.policy_revision,
@@ -395,9 +463,12 @@ pub(crate) async fn execute_pcr_policy_recovery(
     session: &arkret_sdk::RecoverySession,
     proof: &arkret_sdk::RecoverySessionProof,
     proof_outcome: &arkret_sdk::RecoverySessionProofSubmitResponseBody,
+    policy: &arkret_models_crypto::RecoveryPolicySummary,
+    words: &str,
 ) -> anyhow::Result<CompletedFreshDeviceRecovery> {
     let prepared =
-        prepare_pcr_policy_recovery(principal_did, session, proof, proof_outcome).await?;
+        prepare_pcr_policy_recovery(principal_did, session, proof, proof_outcome, policy, words)
+            .await?;
     let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
     // The verified identity proof authorizes only the replacement unit. Old
     // checkpoint secrets are neither needed nor imported before the fence;
@@ -502,10 +573,8 @@ mod tests {
 
     #[tokio::test]
     async fn identity_unit_and_terminal_sign_without_any_old_checkpoint_secret() {
-        let (words, _, policy, session) =
-            crate::recovery_flow::recovery_unlock_fixture_for_principal(
-                "did:webvh:zRecoveryUnit:principal.example",
-            );
+        let (words, material, policy, session, principal) =
+            crate::recovery_flow::verified_recovery_fixture();
         let proof =
             crate::recovery_flow::build_recovery_unlock_proof_from_words(&session, &policy, &words)
                 .unwrap();
@@ -531,8 +600,6 @@ mod tests {
         let mut verified = session.clone();
         verified.state = arkret_sdk::RecoverySessionState::Verified;
         verified.proof_summary = Some(summary);
-        let principal =
-            arkret_sdk::Did::new("did:webvh:zRecoveryUnit:principal.example".to_owned()).unwrap();
         let signer = crate::event_signer::build_ed25519_device_signer(
             [41; 32],
             principal.as_str(),
@@ -544,7 +611,36 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+        let core =
+            crate::recovery_flow::endpoint_policy_core(policy.policy.as_ref().unwrap()).unwrap();
+        let prior = garth::endpoint_auth::recovery_generation(
+            &store,
+            &session.account_id,
+            session.current_device_generation_ref,
+            &core,
+            &session.current_endpoint_auth_bundle,
+            session.created_at,
+        )
+        .await
+        .unwrap();
+        let mut forged = session.current_endpoint_auth_bundle.clone();
+        forged.generation_entries[0].certificate.anchor_signing_key =
+            arkret_wire::Base64UrlString::new(arkret_sdk::base64url_encode([99; 32])).unwrap();
+        assert!(
+            garth::endpoint_auth::recovery_generation(
+                &store,
+                &session.account_id,
+                session.current_device_generation_ref,
+                &core,
+                &forged,
+                session.created_at
+            )
+            .await
+            .is_err()
+        );
         let prepared = prepare_verified_pcr_policy_recovery(
+            &prior,
+            &material,
             &principal,
             &session,
             &proof,
@@ -564,8 +660,14 @@ mod tests {
         let receipt = &create.recovery_receipt;
         assert!(receipt.unlocked_backups.is_empty());
         assert_eq!(receipt.welcome_count, 0);
-        assert_eq!(receipt.previous_model_generation_ref, 3);
-        assert_eq!(receipt.new_model_generation_ref, 4);
+        assert_eq!(
+            receipt.previous_model_generation_ref,
+            session.current_device_generation_ref
+        );
+        assert_eq!(
+            receipt.new_model_generation_ref,
+            session.current_device_generation_ref + 1
+        );
         assert_eq!(receipt.account_id, session.account_id);
         assert_eq!(receipt.new_device_id, session.requesting_device_id);
         let key = ed25519_dalek::SigningKey::from_bytes(&[41; 32]).verifying_key();
@@ -627,7 +729,8 @@ mod tests {
             let empty = crate::secure_key_store::MemorySecureKeyStore::default();
             assert!(
                 prepare_verified_pcr_policy_recovery(
-                    &principal, &session, &proof, &outcome, changed, &signer, &empty,
+                    &prior, &material, &principal, &session, &proof, &outcome, changed, &signer,
+                    &empty,
                 )
                 .await
                 .is_err(),

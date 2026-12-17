@@ -882,7 +882,7 @@ fn chat_messages_do_not_render_standalone_proofless_redacted_revision() {
             "message_id": "ak:message:AQLmz4zWkDYecrEZnVupSWR2EqdHzYP-bSwUXf4qQ82E",
             "redacted": true,
             "redacted_at": "2026-05-22T10:05:00.000Z",
-            "redaction_ref": "ak:event:ASDsFwzGYsHL_LWmOT3j7ExtCtCKAbGiXAZDrawyms2Y",
+            "redaction_event_id": "ak:event:ASDsFwzGYsHL_LWmOT3j7ExtCtCKAbGiXAZDrawyms2Y",
             "state": "redacted"
         },
         "unsigned": {
@@ -917,7 +917,7 @@ fn chat_messages_fold_nested_server_redacted_revision_tombstone_into_root_tombst
                 "content": {"kind": "ak.content.text", "body": "[redacted]"},
                 "redacted": true,
                 "redacted_at": "2026-05-22T10:05:00.000Z",
-                "redaction_ref": "ak:event:AVDqt89EJm8Vurg41PAsnseqxyxB0Gg-Xr0WywWjcia0",
+                "redaction_event_id": "ak:event:AVDqt89EJm8Vurg41PAsnseqxyxB0Gg-Xr0WywWjcia0",
                 "state": "redacted",
                 "strand_id": "ak:strand:ARJxD7BSUwmnyinQVd_KxLCG7gwfyIFlTzeJk7F_phHE"
             },
@@ -933,7 +933,7 @@ fn chat_messages_fold_nested_server_redacted_revision_tombstone_into_root_tombst
                 "content": {"kind": "ak.content.text", "body": "[redacted]"},
                 "redacted": true,
                 "redacted_at": "2026-05-22T10:05:00.000Z",
-                "redaction_ref": "ak:event:AVDqt89EJm8Vurg41PAsnseqxyxB0Gg-Xr0WywWjcia0",
+                "redaction_event_id": "ak:event:AVDqt89EJm8Vurg41PAsnseqxyxB0Gg-Xr0WywWjcia0",
                 "state": "redacted",
                 "message_id": "ak:message:AXLf0mAo4UUC50gymplf5Oowi6lfIjnA1pl45rHyZXXs"
             },
@@ -1418,7 +1418,7 @@ fn local_redaction_tombstone_without_signed_scope_cannot_render_row() {
     assert_eq!(tombstone["redacted"], true);
     assert_eq!(tombstone["state"], "redacted");
     assert_eq!(
-        tombstone["redaction_ref"],
+        tombstone["redaction_event_id"],
         "ak:event:AeRSupDyayuw4R7tIwZPpZWnF36wsoZuXYPDzQJ-jmhk"
     );
     assert_eq!(

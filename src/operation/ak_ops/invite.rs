@@ -38,13 +38,7 @@ pub fn invite_create_structured(
     >(realm_id, actor, payload))
 }
 
-/// Build `ak.invite.accept`.
-///
-/// `invitee_account_id` is required for every directed invite. It is
-/// the only signed source the live-target release write can derive its subject
-/// from — the projection grammar cannot turn the envelope ActorId into an
-/// AccountId. It MUST equal the accepting actor's own account and never widens
-/// who may accept.
+/// The accepting account is bound by the original event actor.
 pub fn invite_accept(
     realm_id: &str,
     actor: &str,
@@ -59,13 +53,19 @@ pub fn invite_accept(
         invite_id: invite_id_typed,
         expected_state,
         gate_proofs,
-        invitee_account_id,
         extensions: Default::default(),
     };
     payload.validate()?;
+    anyhow::ensure!(
+        actor == invitee_account_id.principal_id.as_str(),
+        "invite accepting principal mismatch"
+    );
     Ok(
-        TypedOperationBuilder::new::<arkret_sdk::event_spec::InviteAccept>(
-            realm_id, actor, payload,
+        TypedOperationBuilder::new_for_station::<arkret_sdk::event_spec::InviteAccept>(
+            realm_id,
+            actor,
+            invitee_account_id.station_id,
+            payload,
         )
         .target_ref(invite_id.to_string()),
     )

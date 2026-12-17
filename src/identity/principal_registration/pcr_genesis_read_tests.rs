@@ -2,8 +2,8 @@
 //! real HTTP, without claiming native Station admission or a complete archive.
 
 use arkret_sdk::{
-    ActorId, CommittedEventFullView, CurrentPrincipalRequestBody, PcrGenesisUnit,
-    PrincipalRegistrationAnchor, StreamCommit, StreamCommitId,
+    ActorId, CommittedEventFullView, PcrGenesisUnit, PrincipalRegistrationAnchor, StreamCommit,
+    StreamCommitId,
 };
 use serde_json::json;
 
@@ -28,8 +28,8 @@ fn committed(unit: &PcrGenesisUnit) -> Vec<CommittedEventFullView> {
         .map(|(position, event)| {
             let mut body = json!({
                 "stream_ref":arkret_sdk::StreamRef::Realm { realm_id:event.require_realm_id().unwrap().clone() },
-                "stream_position":position, "previous_commit_ref":previous,
-                "event_ref":event.event_id, "governance_generation":"0",
+                "stream_position":position, "previous_commit_id":previous,
+                "event_id":event.event_id, "governance_generation":"0",
                 "authority_ref":unit.create().event_id,
                 "committed_at":arkret_sdk::canonical::format_timestamp_canonical(event.created_at),
             });
@@ -64,13 +64,10 @@ pub(super) async fn assert_original_read(
     let payload: arkret_sdk::RealmCreatePayload =
         serde_json::from_value(serde_json::to_value(&unit.create().payload).unwrap()).unwrap();
     let resolution = payload.object.initial_resolution.unwrap();
-    let request = CurrentPrincipalRequestBody {
-        request_id: arkret_sdk::RequestId::new_v7_at(1_790_000_000_001),
-        account_id: account.clone(),
-    };
+    let request = account.clone();
     let rows = committed(unit);
     let current = json!({
-        "request_id":request.request_id,"account_id":account,"principal_control_realm_id":unit.create().require_realm_id().unwrap(),
+        "principal_control_realm_id":unit.create().require_realm_id().unwrap(),
         "resolution_projection": {
             "did":resolution.did,"method_history_head":resolution.method_history_head,"version_id":resolution.version_id,
             "resolution_event_ref":unit.create().event_id,"updated_at":arkret_sdk::canonical::format_timestamp_canonical(unit.create().created_at),
@@ -79,7 +76,7 @@ pub(super) async fn assert_original_read(
     let first = serde_json::to_value(&rows[0]).unwrap();
     let founding = json!({
         "committed_events":rows,
-        "readable_floor":{"oldest_position":0,"floor_commit_id":rows[0].commit.commit_id,"floor_reason":"stream_start"},
+        "readable_floor":{"oldest_position":0,"floor_commit_id":rows[0].commit.commit_id,"floor_reason_code":"stream_start"},
         "truncated":true,
     });
     let PrincipalRegistrationAnchor::WebvhRegistration {
@@ -88,7 +85,7 @@ pub(super) async fn assert_original_read(
         ..
     } = anchor;
     let document = json!({"did_document":normalized_did_document});
-    let logs = json!({"did":anchor.did(),"method":arkret_sdk::DidMethodUri::Webvh,"native_history":true,"entries":log_entries,"has_more":false});
+    let logs = json!({"did":anchor.did(),"method":arkret_sdk::DidMethodUri::Webvh,"native_history_supported":true,"entries":log_entries,"has_more":false});
     for case in [
         "valid",
         "other_pcr",

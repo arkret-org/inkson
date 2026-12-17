@@ -1095,7 +1095,7 @@ pub(crate) async fn recover_remote_tail(
 }
 
 /// The claim record a Welcome names, read through
-/// `ak.self.keys.keypackages.read.claim.v1` from this device's own Station
+/// `ak.self.keys.keypackage_claim.read.resolve.v1` from this device's own Station
 /// with its receipt verified, and bound to the delivery, this endpoint's
 /// current device authorization and the accepted Commit's inline Add.
 async fn verified_welcome_claim(
@@ -1587,7 +1587,6 @@ mod tests {
             effective_scope: arkret_sdk::ScopeRef::Realm {
                 realm_id: realm_id(),
             },
-            mls_group_id: garth::mls::mls_group_id_for_realm(&realm_id()).unwrap(),
             mls_epoch: 1,
             welcome_ref: delivery.welcome_id.clone(),
             welcome_digest: delivery.durable_receipt_digest().unwrap(),
@@ -1949,7 +1948,10 @@ mod tests {
         crate::test_support::committed_event::verified_realm_fixture_as(
             realm_id(),
             Vec::new(),
-            "alice.example",
+            crate::test_support::committed_event::endpoint_anchor()
+                .resolution
+                .did
+                .as_str(),
             "ak:device:0196419b-0000-7000-8000-000000000001",
         )
         .0
@@ -2046,7 +2048,10 @@ mod tests {
         source.previous_commit_ref = Some(genesis.commit_id);
         let source = recovery_seal_commit(source);
         let signer = arkret_test_kit::keys::seeded_signer(
-            arkret_sdk::Did::new("did:web:alice.example").unwrap(),
+            crate::test_support::committed_event::endpoint_anchor()
+                .resolution
+                .did
+                .clone(),
             event
                 .producer_proof
                 .as_ref()
@@ -2083,7 +2088,10 @@ mod tests {
         let (bundle, _, mut rows) = crate::test_support::committed_event::verified_realm_fixture_as(
             realm_id(),
             entries,
-            "alice.example",
+            crate::test_support::committed_event::endpoint_anchor()
+                .resolution
+                .did
+                .as_str(),
             "ak:device:0196419b-0000-7000-8000-000000000001",
         );
         let mut previous = recovery_seal_commit(bundle.genesis_commit).commit_id;
@@ -2094,6 +2102,11 @@ mod tests {
             assert_eq!(human.account_id.station_id, authority().station_id);
             let fact =
                 arkret_models_collaboration::authority_commit::AccountDeviceHistoricalSignerFact {
+                    endpoint_auth_bundle_id: crate::test_support::committed_event::endpoint_anchor(
+                    )
+                    .endpoint_auth_bundle
+                    .endpoint_auth_bundle_id
+                    .clone(),
                     event_id: row.event.event_id.clone(),
                     actor: row.event.actual_signer().clone(),
                     device_id: human.device_id,
@@ -2304,11 +2317,21 @@ mod tests {
                     assert_eq!(request.queries.len(), 1);
                     assert!(request.queries[0].committed_event_ref().is_some());
                     serde_json::to_value(arkret_sdk::SignerKeyQueryResponseBody {
+                        endpoint_auth_bundles: vec![
+                            crate::test_support::committed_event::endpoint_anchor()
+                                .endpoint_auth_bundle
+                                .clone(),
+                        ],
                         recipient_actor_id: None,
                         request_id: request.request_id,
                         stream_ref: request.stream_ref,
                         recipient_account_id: request.recipient_account_id,
                         resolutions: vec![arkret_sdk::SignerKeyResolution::HistoricalResolved {
+                            endpoint_auth_bundle_id:
+                                crate::test_support::committed_event::endpoint_anchor()
+                                    .endpoint_auth_bundle
+                                    .endpoint_auth_bundle_id
+                                    .clone(),
                             selector: request.queries[0].clone(),
                             accepted_at: original_accepted_at,
                             key: original_key.clone(),

@@ -1087,7 +1087,7 @@ pub(crate) mod tests {
         )
     }
     fn agent(name: &str, seed: u8) -> ArkretMlsIdentity {
-        ArkretMlsIdentity::new_agent(
+        ArkretMlsIdentity::new_test_agent(
             ActorId::account(account(name)),
             arkret_sdk::DidUrl::new(format!("did:web:{name}.example#runtime-{seed}")).unwrap(),
             event(seed),

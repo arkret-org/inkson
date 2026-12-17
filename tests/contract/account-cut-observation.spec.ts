@@ -6,8 +6,8 @@ test("Account cut observation binds actual fulfilled bytes to one request withou
   const captured = captureRouteHandler();
   await mockArkretApi(captured.page as any);
   const request = {
-    method: () => "GET",
-    url: () => "https://server.local/_arkret/self/account/subscribe?catchup=false",
+    method: () => "POST",
+    url: () => "https://server.local/_arkret/self/account/subscribe",
     headers: () => ({ authorization: "DPoP sx:e2e-token" }),
     postDataJSON: () => ({}),
   };
@@ -49,7 +49,7 @@ test("Account cut observation binds actual fulfilled bytes to one request withou
   for (const changed of [
     { status: () => 503 },
     { headers: () => ({ "content-type": "application/json" }) },
-    { request: () => ({ ...request, method: () => "POST" }) },
+    { request: () => ({ ...request, method: () => "GET" }) },
     { request: () => ({ ...request, url: () => "https://server.local/_arkret/self/contacts" }) },
   ]) {
     await expect(deliveredMockAccountBody({ ...response, ...changed } as any))
@@ -60,7 +60,7 @@ test("Account cut observation binds actual fulfilled bytes to one request withou
 test("signer query observation retains early exact HTTP responses without accepting other requests", () => {
   let receive!: (response: any) => void;
   const seen = observeSuccessfulSignerQueries({ on: (_event: string, listener: any) => { receive = listener; } } as any);
-  const response = (eventId: string, method = "POST", status = 200, path = "/_arkret/self/signer-keys/query") => ({
+  const response = (eventId: string, method = "POST", status = 200, path = "/_arkret/self/signer-keys/resolve") => ({
     request: () => ({ method: () => method, postDataJSON: () => ({ queries: [{ committed_event_ref: { event_id: eventId } }] }) }),
     status: () => status,
     url: () => `https://server.local${path}`,
@@ -71,7 +71,7 @@ test("signer query observation retains early exact HTTP responses without accept
   expect(seen("different-event")).toBe(false);
   receive(response("failed-event", "POST", 503));
   receive(response("wrong-method", "GET"));
-  receive(response("wrong-path", "POST", 200, "/_arkret/self/keys/query"));
+  receive(response("wrong-path", "POST", 200, "/_arkret/self/keys/lookup"));
   expect(seen("failed-event")).toBe(false);
   expect(seen("wrong-method")).toBe(false);
   expect(seen("wrong-path")).toBe(false);

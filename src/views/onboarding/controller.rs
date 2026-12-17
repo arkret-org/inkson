@@ -43,9 +43,22 @@ impl DevicePairingController {
             let _=scope.owner().spawn(async move {
             match stage_device_setup_pairing(&handoff).await {
                 Ok(staged) => {
-                    request.revise(|value|{let next=Some(staged);*value=next;});
-                    status.revise(|value|{let next="Pairing QR code created. Nothing was sent automatically: scan or open it on an authorized device, then compare the code before approving."
-                            .to_owned();*value=next;});
+                    request.revise(|value|{let next=Some(staged.clone());*value=next;});
+                    busy.revise(|value|*value=false);
+                    status.revise(|value|*value="Scan the QR on an authorized device, compare the code and approve. Keep this page open.".to_owned());
+                    while request.get_untracked().as_ref().is_some_and(|current|current.request_id==staged.request_id){
+                        crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(2)).await;
+                        if request.get_untracked().as_ref().is_none_or(|current|current.request_id!=staged.request_id){return;}
+                        use arkret_sdk::DevicePairingState as State;
+                        match check_device_setup_pairing(&handoff,&staged).await {
+                            Ok(State::ReadyForClaim)=>{},
+                            Ok(State::CandidatePending | State::CandidateSigned)=>status.revise(|v|*v="Waiting for your approved device to complete the authorization.".to_owned()),
+                            Ok(State::Authorized)=>{status.revise(|v|*v="Device authorized. Sign in again to verify the accepted authorization.".to_owned());return;}
+                            Ok(State::Expired)=>{request.revise(|v|*v=None);status.revise(|v|*v="Pairing expired. Generate a new QR code.".to_owned());return;}
+                            Err(error)=>{status.revise(|v|*v=format!("Could not verify device pairing: {error}"));return;}
+                        };
+                    }
+                    return;
                 }
                 Err(error) => {
                     status.revise(|value|{let next=format!("Could not generate the device pairing QR: {error}");*value=next;})
@@ -81,17 +94,9 @@ impl DevicePairingController {
                     status.revise(|value|{let next="Device authorization is accepted. Sign in again to verify the accepted authorization Event before this device is installed."
                             .to_owned();*value=next;});
                 }
+                Ok(arkret_sdk::DevicePairingState::CandidatePending|arkret_sdk::DevicePairingState::CandidateSigned)=>status.revise(|v|*v="Waiting for your approved device to complete the authorization.".to_owned()),
                 Ok(arkret_sdk::DevicePairingState::ReadyForClaim) => {
                     status.revise(|value|{let next="Still waiting. Scan the QR, open the link, or type the code on an authorized device; this flow does not send an automatic prompt."
-                            .to_owned();*value=next;});
-                }
-                Ok(arkret_sdk::DevicePairingState::Staged) => {
-                    // The record exists but carries no target proof yet, so no
-                    // sibling can claim it. Showing "waiting for approval" here
-                    // would send the user to look at a request that is not
-                    // reachable from any of the three entry points.
-                    request.revise(|value|{let next=None;*value=next;});
-                    status.revise(|value|{let next="This pairing request was never completed on this device. Generate a new pairing QR."
                             .to_owned();*value=next;});
                 }
                 Ok(arkret_sdk::DevicePairingState::Expired) => {

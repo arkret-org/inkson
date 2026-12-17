@@ -472,7 +472,7 @@ pub(super) fn chat_effects(
                         .any(|channel| channel.strand_id == strand && !channel.is_private_sidecar);
                     let request = readable_realm_strand
                         .then(|| {
-                            Some(arkret_sdk::StrandWatchCurrentRequestBody {
+                            Some(crate::watch_observation::StrandWatchTarget {
                                 realm_id: arkret_sdk::RealmId::new(watch_realm_id.clone()).ok()?,
                                 strand_id: arkret_sdk::StrandId::new(strand).ok()?,
                                 watcher_actor_id: arkret_sdk::ActorId::account(

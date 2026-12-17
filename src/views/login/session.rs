@@ -1219,6 +1219,17 @@ pub(crate) async fn issue_bound_handoff_session(
         .await
     {
         let first_error = classify_returning_session_exchange_error(first_error);
+        if matches!(
+            first_error,
+            ReturningSessionExchangeError::Blocked(ReturningDeviceBlockReason::GenerationFenced, _)
+        ) && durable_signing_seed.is_some()
+        {
+            return Err(ReturningSessionExchangeError::Blocked(ReturningDeviceBlockReason::GenerationFenced,
+                match crate::identity::endpoint_issuance::reconfirm_holder(station_url,&authority,&device_id,&signing_seed).await{
+                    Ok(())=>"This device has proved key possession. Wait for your new device to finish approval and sign in again.".into(),
+                    Err(error)=>format!("This device needs approval on a current device before sign-in. {error}"),
+                }));
+        }
         if !matches!(first_error, ReturningSessionExchangeError::Retryable(_)) {
             return Err(first_error);
         }
@@ -1281,13 +1292,45 @@ pub(crate) async fn issue_bound_handoff_session(
                     .to_owned(),
             ));
         }
+        // Returning login has a freshly issued grant, but it cannot become
+        // the application's active provider until its original is verified.
+        use arkret_sdk::http_client::own_station_results::{
+            OwnStationSessionSnapshot, OwnStationSessionSource, OwnStationStateClient,
+        };
+        struct ReturningPairingSource {
+            engine: SessionEngine<arkret_sdk::http_client::Client>,
+            binding: arkret_sdk::StationConnectionBinding,
+            epoch: u64,
+        }
+        impl OwnStationSessionSource for ReturningPairingSource {
+            fn snapshot(&self) -> arkret_sdk::http_client::Result<OwnStationSessionSnapshot> {
+                if crate::identity::device_directory::session_cache_epoch() != self.epoch {
+                    return Err(arkret_sdk::http_client::Error::OwnStationSessionChanged);
+                }
+                self.engine
+                    .own_station_snapshot(&self.binding)
+                    .map_err(|_| arkret_sdk::http_client::Error::OwnStationSessionChanged)
+            }
+        }
+        let binding = crate::station_connection::load_accepted(station_url)
+            .await
+            .map_err(|error| format!("Load accepted pairing Station: {error}"))?;
+        let pairing_http = OwnStationStateClient::new(
+            principal_http.clone(),
+            binding.clone(),
+            std::sync::Arc::new(ReturningPairingSource {
+                engine: session_engine.clone(),
+                binding,
+                epoch: pairing_epoch,
+            }),
+        )
+        .and_then(|own| own.http_client())
+        .map_err(|error| format!("Bind returning pairing grant: {error}"))?;
         let verified =
             crate::identity::device_pairing::verify_authorized_pairing_event_for_authority(
-                &principal_http,
-                &pairing.principal_did,
-                &pairing.account_id,
+                &pairing_http,
+                pairing,
                 &status,
-                &pairing.target_proof,
             )
             .await
             .map_err(|error| {
@@ -1305,22 +1348,64 @@ pub(crate) async fn issue_bound_handoff_session(
         .map_err(|error| {
             classify_returning_verification_error("Station rejected the returning session", error)
         })?;
-    if let Some(expected) = verified_pairing {
-        if pairing_epoch != crate::identity::device_directory::session_cache_epoch()
+    if let Some(expected) = verified_pairing
+        && (pairing_epoch != crate::identity::device_directory::session_cache_epoch()
             || !crate::identity::device_pairing::current_pairing_authorization(
                 &account.devices,
                 &device_id,
                 &expected,
-            )
-        {
-            return Err(ReturningSessionExchangeError::Fatal(
-                "Paired device lacks a unique current authorization in this session.".into(),
-            ));
-        }
+            ))
+    {
+        return Err(ReturningSessionExchangeError::Fatal(
+            "Paired device lacks a unique current authorization in this session.".into(),
+        ));
     }
     if account.principal_id != principal_id {
         return Err(ReturningSessionExchangeError::Fatal(
             "Station account does not match the authenticated handoff.".to_owned(),
+        ));
+    }
+    // Session issuance authenticates the Station grant, not the endpoint.
+    // Bind the live WebVH chain to the exact device we proved possession of
+    // before promoting a pending key or exposing a returning session.
+    let directory =
+        crate::transport::keys::query_keys(&principal_http, &authority, device_id.as_str())
+            .await
+            .map_err(|error| {
+                classify_returning_verification_error("Verify returning endpoint authority", error)
+            })?;
+    let projection = directory
+        .device_keys
+        .first()
+        .and_then(|group| group.device_keys.get(&device_id))
+        .map(|row| &row.device_projection)
+        .ok_or_else(|| {
+            ReturningSessionExchangeError::Fatal("Returning endpoint authority unavailable.".into())
+        })?;
+    let public = ed25519_dalek::SigningKey::from_bytes(&signing_seed).verifying_key();
+    let did_key = format!(
+        "did:key:{}",
+        arkret_sdk::ed25519_pubkey_to_did_key_multibase(public.as_bytes())
+    );
+    let mut summaries = account
+        .devices
+        .iter()
+        .filter(|summary| summary.device_id == device_id);
+    if projection.device_signing_key_did.as_str() != did_key
+        || projection.device_status != arkret_models_crypto::DeviceStatus::Active
+        || !summaries.next().is_some_and(|summary| {
+            summary.status == arkret_models_identity::DeviceSummaryStatus::Active
+                && summary.verification_state
+                    == arkret_models_identity::DeviceSummaryVerificationState::Verified
+                && summary.revoked_at.is_none()
+                && summary.authorized_event_ref.as_ref()
+                    == Some(&projection.device_authorize_event_id)
+        })
+        || summaries.next().is_some()
+        || pairing_epoch != crate::identity::device_directory::session_cache_epoch()
+    {
+        return Err(ReturningSessionExchangeError::Fatal(
+            "Returning endpoint does not match the session's current account authorization.".into(),
         ));
     }
     let account = crate::transport::account::current_account_from_viewer(account);

@@ -851,7 +851,7 @@ fn build_account_data_set_emits_canonical_kind() {
     assert!(op.payload().get("holder_principal_id").is_none());
     assert_eq!(op.payload()["encrypted_payload"]["ciphertext"], "opaque");
     assert!(!op.payload().contains_key("body"));
-    assert!(op.payload()["updated_at"].is_string());
+    assert!(!op.payload().contains_key("updated_at"));
 }
 
 #[test]
@@ -1179,5 +1179,5 @@ fn build_account_data_tombstone_emits_canonical_payload() {
     assert!(!op.payload().contains_key("expected_revision"));
     assert!(!op.payload().contains_key("source_pending_event_id"));
     assert_eq!(op.payload()["tombstone"], true);
-    assert!(op.payload()["updated_at"].is_string());
+    assert!(!op.payload().contains_key("updated_at"));
 }

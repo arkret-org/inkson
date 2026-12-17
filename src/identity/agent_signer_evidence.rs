@@ -9,9 +9,9 @@ use arkret_sdk::signatures::PublicKeyMaterial;
 #[cfg(test)]
 use arkret_sdk::{DidCoreId, SignerKeyResolution, SignerKeysQueryRequestBody};
 #[cfg(test)]
-use garth::historical_agent_keys::{EventAgentSelector, query_selector};
+use garth::historical_agent_keys::query_selector;
 use garth::historical_agent_keys::{
-    did_from_method_for_actor, event_agent_identity, historical_key, selector_from_candidate,
+    EventAgentSelector, did_from_method_for_actor, event_agent_identity, selector_from_candidate,
     selector_from_committed_event, verify_event_producer,
 };
 use serde_json::Value;
@@ -37,7 +37,27 @@ pub(crate) struct OrdinaryAgentMlsBinding<'a> {
 
 struct HistoricalKeyPort<'a>(&'a crate::runtime::input::StateStoreHandle);
 
+fn endpoint_pins(owner: &arkret_wire::AccountId) -> Option<arkret_wire::EndpointAuthPins> {
+    garth::endpoint_auth::retained_pins(
+        crate::secure_key_store::default_secure_key_store("inkson").as_ref(),
+        owner,
+    )
+    .ok()
+}
+
+fn historical_key(
+    entry: &CachedHistoricalAgentSignerKey,
+    selector: &EventAgentSelector,
+    recipient: &arkret_wire::AccountId,
+) -> Option<[u8; 32]> {
+    garth::historical_agent_keys::historical_key(entry, selector, recipient, endpoint_pins)
+}
+
 impl garth::historical_agent_keys::HistoricalAgentKeyPort for HistoricalKeyPort<'_> {
+    fn owner_pins(&self, owner: &arkret_wire::AccountId) -> Option<arkret_wire::EndpointAuthPins> {
+        endpoint_pins(owner)
+    }
+
     fn recipient(&self) -> Option<arkret_sdk::AccountId> {
         self.0.read(LocalStateStore::active_authority)
     }
@@ -60,7 +80,7 @@ impl garth::historical_agent_keys::HistoricalAgentKeyPort for HistoricalKeyPort<
         &self,
         recipient: &arkret_sdk::AccountId,
         generation: u64,
-        entry: CachedHistoricalAgentSignerKey,
+        entries: Vec<CachedHistoricalAgentSignerKey>,
     ) -> Result<bool, String> {
         self.0.write(|store| {
             if generation != crate::identity::device_directory::cache_epoch()
@@ -68,7 +88,13 @@ impl garth::historical_agent_keys::HistoricalAgentKeyPort for HistoricalKeyPort<
             {
                 return Err("historical signer response arrived after account changed".into());
             }
-            store.store_historical_agent_signer_key(entry)
+            store.verified_projection_transaction(|store| {
+                let mut changed = false;
+                for entry in entries {
+                    changed |= store.store_historical_agent_signer_key(entry)?;
+                }
+                Ok(changed)
+            })
         })
     }
 }
@@ -113,13 +139,19 @@ fn index_verified_committed_event(
         stream_ref: commit.stream_ref.clone(),
         stream_position: commit.stream_position,
     };
-    let Some(selector) =
-        selector_from_committed_event(event.clone(), target_ref.clone(), &recipient.station_id)
-    else {
+    let Some(selector) = selector_from_committed_event(
+        commit.producer_signer_fact_digest.clone(),
+        commit.committed_at,
+        event.clone(),
+        target_ref.clone(),
+        &recipient.station_id,
+    ) else {
         return Ok(false);
     };
     store.index_historical_agent_event_candidate(HistoricalAgentEventCandidate {
         authority_chain_verified: true,
+        committed_at: Some(commit.committed_at),
+        producer_signer_fact_digest: commit.producer_signer_fact_digest.clone(),
         recipient_account_id: recipient,
         stream_ref: selector.stream_ref,
         target_ref,
@@ -326,6 +358,8 @@ mod historical_result_tests {
         );
         let target_ref = committed_ref(event.event_id.clone(), 7, 7);
         let selector = EventAgentSelector {
+            producer_signer_fact_digest: None,
+            committed_at: event.producer_proof.as_ref().unwrap().created_at,
             stream_ref: event.stream_ref().unwrap(),
             agent_actor_id: event.actor_id.clone(),
             agent_id: event.actor_id.signing_principal_id().clone(),
@@ -335,6 +369,12 @@ mod historical_result_tests {
             accepted_event: event,
         };
         let entry = CachedHistoricalAgentSignerKey {
+            endpoint_auth_bundle: Some(crate::test_support::committed_event::agent_endpoint(
+                selector.agent_id.clone(),
+                selector.verification_method.clone(),
+                [31; 32],
+                selector.committed_at,
+            )),
             recipient_account_id: recipient,
             stream_ref: selector.stream_ref.clone(),
             target_ref: selector.target_ref.clone(),
@@ -452,6 +492,14 @@ mod historical_result_tests {
     #[test]
     fn same_event_id_at_a_different_commit_coordinate_does_not_hit_the_cache() {
         let (mut selector, entry, _) = fixture();
+        selector.producer_signer_fact_digest = Some(
+            arkret_sdk::Hash::new(arkret_sdk::canonical::sha256_digest(
+                b"another producer fact",
+            ))
+            .unwrap(),
+        );
+        assert!(historical_key(&entry, &selector, &entry.recipient_account_id).is_none());
+        selector = fixture().0;
         selector.target_ref.commit_id = arkret_sdk::StreamCommitId::from_digest([42; 32]);
         assert!(historical_key(&entry, &selector, &entry.recipient_account_id).is_none());
 
@@ -607,14 +655,15 @@ mod historical_result_tests {
                 .set_read_timeout(Some(std::time::Duration::from_secs(5)))
                 .unwrap();
             let mut bytes = Vec::new();
-            let request = loop {
+            let mut request = loop {
                 let mut chunk = [0u8; 4096];
                 let count = socket.read(&mut chunk).unwrap();
                 assert!(count > 0);
                 bytes.extend_from_slice(&chunk[..count]);
                 if let Some(end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") {
                     let headers = String::from_utf8_lossy(&bytes[..end]).to_ascii_lowercase();
-                    assert!(headers.starts_with("post /_arkret/self/signer-keys/query http/1.1"));
+                    assert!(headers.starts_with("post /_arkret/self/signer-keys/resolve http/1.1"));
+                    assert!(headers.contains("authorization: bearer reader-grant"));
                     let length = headers
                         .lines()
                         .find_map(|line| line.strip_prefix("content-length:"))
@@ -630,14 +679,19 @@ mod historical_result_tests {
                     }
                 }
             };
-            assert_eq!(request.recipient_account_id, Some(recipient));
+            assert!(request.recipient_account_id.is_none());
+            assert!(request.recipient_actor_id.is_none());
+            request.recipient_account_id = Some(recipient);
             assert_eq!(request.queries, vec![expected_selector.clone()]);
+            let bundle = entry.endpoint_auth_bundle.unwrap();
             let outcome = arkret_sdk::SignerKeyQueryResponseBody {
+                endpoint_auth_bundles: vec![bundle.clone()],
                 recipient_actor_id: None,
                 request_id: request.request_id.clone(),
                 stream_ref: request.stream_ref.clone(),
                 recipient_account_id: request.recipient_account_id.clone(),
                 resolutions: vec![SignerKeyResolution::HistoricalResolved {
+                    endpoint_auth_bundle_id: bundle.endpoint_auth_bundle_id,
                     selector: expected_selector,
                     key: arkret_sdk::ResolvedSignerKey {
                         public_key_base64url: entry.public_key_base64url,
@@ -652,11 +706,60 @@ mod historical_result_tests {
             let response = serde_json::to_string(&outcome).unwrap();
             write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", response.len(), response).unwrap();
         });
-        let http =
-            arkret_sdk::http_client::Client::builder(format!("http://{address}/").parse().unwrap())
-                .allow_insecure_localhost()
-                .build()
-                .unwrap();
+        use arkret_sdk::http_client::own_station_results::{
+            OwnStationSessionSnapshot, OwnStationSessionSource, OwnStationStateClient,
+        };
+        struct Source(OwnStationSessionSnapshot);
+        impl OwnStationSessionSource for Source {
+            fn snapshot(&self) -> arkret_sdk::http_client::Result<OwnStationSessionSnapshot> {
+                Ok(self.0.clone())
+            }
+        }
+        let account = handle.read(LocalStateStore::active_authority).unwrap();
+        let station = account.station_id.clone();
+        let base_url = format!("http://{address}/");
+        let binding = arkret_sdk::StationConnectionBinding {
+            service_id: station.clone(),
+            base_url: base_url.clone(),
+            trust_domain: arkret_sdk::TrustDomainId::new("ak:trust_domain:station.example")
+                .unwrap(),
+            authentication_metadata: arkret_sdk::AuthenticationMetadata::minimal(),
+        };
+        let session = OwnStationSessionSnapshot::new(
+            binding.clone(),
+            account,
+            station.clone(),
+            arkret_wire::SessionGrantRef::new(
+                station,
+                arkret_wire::SessionGrantId::new(
+                    "ak:session_grant:01904100-0000-7000-8000-000000000003",
+                )
+                .unwrap(),
+            ),
+            0,
+            "reader-grant".into(),
+        )
+        .unwrap()
+        .with_provider_identity(Default::default());
+        let raw = arkret_sdk::http_client::Client::builder(base_url.parse().unwrap())
+            .allow_insecure_localhost()
+            .auth(arkret_sdk::http_client::Auth::Bearer("reader-grant".into()))
+            .build()
+            .unwrap();
+        // Credential possession alone does not identify a live caller session.
+        let refused = garth::historical_agent_keys::resolve_historical_agent_keys(
+            &raw,
+            &HistoricalKeyPort(&handle),
+            &crate::event_submit::InksonHostClock,
+        )
+        .await;
+        assert!(!refused.changed);
+        assert_eq!(refused.errors.len(), 1);
+        assert!(refused.errors[0].contains("authenticated own-Station session"));
+        let http = OwnStationStateClient::new(raw, binding, std::sync::Arc::new(Source(session)))
+            .unwrap()
+            .http_client()
+            .unwrap();
         let envelope = serde_json::to_value(&selector.accepted_event).unwrap();
         assert_eq!(
             handle.read(|store| verify_cached_event(&envelope, store, None)),

@@ -73,15 +73,13 @@ impl FixtureStation {
         &self.service_id
     }
 
-    fn initial_signature(&self, context: DetachedSignatureContext) -> DetachedObjectSignature {
-        sign_detached_object(
-            &json!({}),
-            context,
-            self.method.clone(),
-            time(50),
-            &self.key,
-        )
-        .unwrap()
+    fn pending_signature(&self) -> DetachedObjectSignature {
+        // Replaced by the real signature once all unsigned fields are frozen.
+        DetachedObjectSignature {
+            verification_method: self.method.clone(),
+            created_at: time(50),
+            signature: arkret_wire::Base64UrlString::new("AA").unwrap(),
+        }
     }
 
     pub(crate) fn seal_commit(&self, mut commit: StreamCommit) -> StreamCommit {
@@ -113,7 +111,6 @@ impl FixtureStation {
         nonce: Base64UrlString,
         issued_at: chrono::DateTime<Utc>,
     ) {
-        bundle.bundle_issued_at = issued_at;
         bundle.current_assertion.nonce = nonce;
         bundle.current_assertion.expires_at = issued_at + Duration::seconds(300);
         let unsigned = arkret_sdk::canonical::canonical::unsigned_value(
@@ -249,12 +246,18 @@ pub(crate) fn verified_realm_fixture_signed_by(
     RealmAuthorityKeyMap,
     Vec<CommittedEventFullView>,
 ) {
+    let did = Did::new(if principal.starts_with("did:") {
+        principal.to_owned()
+    } else {
+        format!("did:web:{principal}")
+    })
+    .unwrap();
     let event_signer = arkret_test_kit::keys::seeded_signer(
-        Did::new(format!("did:web:{principal}")).unwrap(),
-        DidUrl::new(format!("did:web:{principal}#{device_id}")).unwrap(),
+        did.clone(),
+        DidUrl::new(format!("{did}#{device_id}")).unwrap(),
     );
     let actor = ActorId::account(arkret_sdk::AccountId::new(
-        DidCoreId::new(format!("ak:did_core:web:{principal}")).unwrap(),
+        arkret_sdk::project_did_to_core_id(&did).unwrap(),
         DidCoreId::new("ak:did_core:web:station.example").unwrap(),
     ));
     let realm_seed = realm_id;
@@ -319,12 +322,18 @@ pub(crate) fn verified_realm_fixture_from_genesis(
     RealmAuthorityKeyMap,
     Vec<CommittedEventFullView>,
 ) {
+    let did = Did::new(if principal.starts_with("did:") {
+        principal.to_owned()
+    } else {
+        format!("did:web:{principal}")
+    })
+    .unwrap();
     let event_signer = arkret_test_kit::keys::seeded_signer(
-        Did::new(format!("did:web:{principal}")).unwrap(),
-        DidUrl::new(format!("did:web:{principal}#{device_id}")).unwrap(),
+        did.clone(),
+        DidUrl::new(format!("{did}#{device_id}")).unwrap(),
     );
     let actor = ActorId::account(arkret_sdk::AccountId::new(
-        DidCoreId::new(format!("ak:did_core:web:{principal}")).unwrap(),
+        arkret_sdk::project_did_to_core_id(&did).unwrap(),
         DidCoreId::new("ak:did_core:web:station.example").unwrap(),
     ));
     let realm_id = genesis.require_realm_id().unwrap().clone();
@@ -373,7 +382,7 @@ pub(crate) fn verified_realm_fixture_from_genesis(
         authority_ref: StreamCommitAuthorityRef::GenesisOrChangeEvent(genesis.event_id.clone()),
         committed_at: time(50),
         producer_signer_fact_digest: None,
-        signature: station.initial_signature(DetachedSignatureContext::StreamCommit),
+        signature: station.pending_signature(),
     });
     let mut previous = genesis_commit.commit_id.clone();
     let items = events
@@ -396,7 +405,7 @@ pub(crate) fn verified_realm_fixture_from_genesis(
                 ),
                 committed_at: time(50 + position as i64),
                 producer_signer_fact_digest: None,
-                signature: station.initial_signature(DetachedSignatureContext::StreamCommit),
+                signature: station.pending_signature(),
             });
             previous = commit.commit_id.clone();
             CommittedEventFullView { commit, event }
@@ -415,8 +424,7 @@ pub(crate) fn verified_realm_fixture_from_genesis(
         realm_stream_head: head.clone(),
         nonce: Base64UrlString::new(NONCE.to_owned()).unwrap(),
         expires_at: time(400),
-        signature: station
-            .initial_signature(DetachedSignatureContext::RealmAuthorityCurrentAssertion),
+        signature: station.pending_signature(),
     };
     let unsigned =
         arkret_sdk::canonical::canonical::unsigned_value(&assertion, &["signature"]).unwrap();
@@ -434,11 +442,7 @@ pub(crate) fn verified_realm_fixture_from_genesis(
         genesis_commit,
         producer_signer_fact: None,
         authority_transitions: vec![],
-        current_generation: 0,
-        current_service_id: station.service_id.clone(),
         current_route_record: station.route.clone(),
-        realm_stream_head: head,
-        bundle_issued_at: time(50),
         current_assertion: assertion,
     };
     arkret_sdk::RealmAuthorityBundleRequestBody {
@@ -463,4 +467,115 @@ pub(crate) fn verified_realm_fixture_from_genesis(
         assert!(verified.verify_committed_item(&altered, &keys).is_err());
     }
     (bundle, keys, items)
+}
+
+pub(crate) fn endpoint_anchor() -> &'static arkret_test_kit::pcr_genesis::HumanPcrOriginalsFixture {
+    use arkret_test_kit::pcr_genesis::{HumanPcrFixtureInput, HumanPcrOriginalsFixture};
+    static ANCHOR: std::sync::LazyLock<HumanPcrOriginalsFixture> = std::sync::LazyLock::new(|| {
+        let build = |device_seed| {
+            HumanPcrOriginalsFixture::webvh(HumanPcrFixtureInput {
+                station_id: &"ak:did_core:web:station.example".parse().unwrap(),
+                endpoint: &url::Url::parse("https://principal.example/").unwrap(),
+                root_seed: [1; 32],
+                next_root_seed: [2; 32],
+                device_seed,
+                device_hpke_private_key: [8; 32],
+                device_id: "ak:device:0196419b-0000-7000-8000-000000000001"
+                    .parse()
+                    .unwrap(),
+                genesis_salt: arkret_wire::GenesisSalt::new(arkret_sdk::base64url_encode([3; 32]))
+                    .unwrap(),
+                created_at: "2026-01-01T00:00:00Z".parse().unwrap(),
+            })
+            .unwrap()
+        };
+        build(arkret_test_kit::keys::development_signing_key_seed(
+            build([4; 32]).device_verification_method.as_str(),
+        ))
+    });
+    &ANCHOR
+}
+
+/// Real WebVH authority for tests that exercise a live or persisted directory.
+pub(crate) fn anchor_directory(
+    observed: chrono::DateTime<chrono::Utc>,
+) -> arkret_models_crypto::KeysQueryResponseBody {
+    let f = endpoint_anchor();
+    let entry = &f.endpoint_auth_bundle;
+    let cert = &entry.bundle.generation_entries[0].certificate;
+    let mut key = vec![0xec, 1];
+    key.extend(arkret_sdk::canonical::base64url_decode(cert.anchor_hpke_key.as_str()).unwrap());
+    serde_json::from_value(serde_json::json!({
+        "endpoint_auth_bundles":[entry],
+        "device_keys":[{"account_id":f.account,"device_keys":{f.device_id.as_str():{
+            "signer_evidence_id":"ak:signer_evidence:sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "endpoint_auth_bundle_id":entry.endpoint_auth_bundle_id,
+            "trust_algorithms":cert.anchor_algorithms,
+            "device_projection":{
+                "device_signing_key_did":format!("did:key:{}",arkret_sdk::ed25519_pubkey_to_did_key_multibase(f.device_signing_key.verifying_key().as_bytes())),
+                "hpke_key":arkret_sdk::canonical::encode_multibase_base58btc(key),
+                "device_authorize_event_id":f.unit.founding_authorize().event_id,
+                "authorized_device_generation":cert.device_generation,
+                "device_status":"active",
+                "attested_at":arkret_sdk::canonical::format_timestamp_canonical(observed),
+                "expires_at":arkret_sdk::canonical::format_timestamp_canonical(observed+chrono::Duration::minutes(5)),
+                "authorization_window":{"not_before":arkret_sdk::canonical::format_timestamp_canonical(cert.issued_at),"expires_at": null}
+            }
+        }}}],
+        "device_generations":[{"account_id":f.account,"generation_state":{"current_device_generation":cert.device_generation}}]
+    })).unwrap()
+}
+
+pub(crate) fn agent_endpoint(
+    agent_id: arkret_wire::DidCoreId,
+    method: arkret_wire::DidUrl,
+    seed: [u8; 32],
+    at: chrono::DateTime<chrono::Utc>,
+) -> arkret_wire::EndpointAuthBundleEntry {
+    use arkret_signatures::endpoint_auth::candidate::EndpointCapabilityProposal;
+    use arkret_signatures::endpoint_auth::sign_endpoint_input;
+    let f = endpoint_anchor();
+    let mut bundle = f.endpoint_auth_bundle.bundle.clone();
+    let proposal = EndpointCapabilityProposal {
+        account_id: f.account.clone(),
+        device_generation: 1,
+        issuer_device_id: f.device_id.clone(),
+        delegation_depth: 1,
+        endpoint_subject: arkret_wire::EndpointSubject::OwnedAgentRuntime {
+            agent_id,
+            key_id: arkret_wire::AgentKeyId::new(method.as_str().split_once('#').unwrap().1)
+                .unwrap(),
+            verification_method: method.clone(),
+            signing_key: arkret_sdk::Base64UrlString::new(arkret_sdk::base64url_encode(
+                ed25519_dalek::SigningKey::from_bytes(&seed)
+                    .verifying_key()
+                    .to_bytes(),
+            ))
+            .unwrap(),
+            agent_key_scope_digest: arkret_wire::Hash::new(
+                arkret_sdk::canonical::canonical_sha256(&["read"]).unwrap(),
+            )
+            .unwrap(),
+        },
+        not_before: at - chrono::Duration::minutes(1),
+        expires_at: at + chrono::Duration::days(1),
+    };
+    let proof = proposal
+        .clone()
+        .with_candidate_pop(sign_endpoint_input(&proposal.signing_input().unwrap(), &seed).unwrap())
+        .unwrap();
+    let input = proof.issuer_signing_input(&proposal, at).unwrap();
+    let cert = proof
+        .finish(
+            &proposal,
+            at,
+            &bundle.generation_entries[0].certificate.anchor_signing_key,
+            sign_endpoint_input(&input, &f.device_signing_key.to_bytes()).unwrap(),
+        )
+        .unwrap();
+    bundle.capability_certificates.push(cert);
+    arkret_wire::EndpointAuthBundleEntry {
+        endpoint_auth_bundle_id: bundle.content_id().unwrap(),
+        bundle,
+    }
 }

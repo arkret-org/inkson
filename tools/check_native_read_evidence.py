@@ -38,7 +38,7 @@ def operation_ids():
 def validate_error_surface():
     rows = read(SPEC_ARTIFACTS / "registry/operations-error-mapping.json")["operations"]
     mapping = {row["operation_id"]: row for row in rows}
-    for identifier in ("ak.edge.applet.ghost.read.resolve.v1", "ak.self.realm_actor.read.material.v1"):
+    for identifier in ("ak.edge.applet.ghost.read.resolve.v1", "ak.self.realm_actor.material.read.resolve.v1"):
         assert "not_found" in mapping[identifier]["operation_specific"], f"native non-enumerating error missing: {identifier}"
     assert "not_found" not in mapping["ak.self.consent.read.list.v1"]["operation_specific"], "an unavailable archive is not an absent Consent collection"
 
@@ -121,7 +121,8 @@ def validate(corpus, manifest, fixture_digest=None):
     rows = corpus["operations"]
     archived_ids = {row["operation_id"] for row in rows}
     assert len(rows) == len(archived_ids), "duplicate native read transcript"
-    assert archived_ids - RETIRED_ARCHIVAL_OPERATIONS == operation_ids(), "current native read transcript coverage changed"
+    assert not archived_ids.intersection(RETIRED_ARCHIVAL_OPERATIONS), "retired archival read in current corpus"
+    assert archived_ids == operation_ids(), "current native read transcript coverage changed"
     assert manifest["producer_test"] == PRODUCER_TEST
     assert manifest["native_result"] == {"passed": 1, "failed": 0, "ignored": 0}
     assert fixture_digest is None or fixture_digest == manifest["corpus_sha256"], "archival response bytes changed; rerun the native producer"
@@ -129,15 +130,6 @@ def validate(corpus, manifest, fixture_digest=None):
     inventory, registry = current_contract()
     for row in rows:
         identifier = row["operation_id"]
-        if identifier == RETIRED_CONSENT_GET:
-            assert identifier not in inventory, "retired Consent read returned to the live inventory"
-            assert row["method"] == "GET" and urlsplit(row["path"]).path == "/_arkret/self/consent/result"
-            assert row["request_body"] is None
-            validate_schema(registry, "schemas/consent-operations.schema.json#/$defs/consent_view", row["response_body"], identifier)
-            continue
-        if identifier == RETIRED_THIRD_PARTY_USERS:
-            assert identifier not in inventory, "retired third-party users read returned to the live inventory"
-            continue
         operation = inventory[identifier]
         assert row["method"] == operation["method"]
         validate_request_target(registry, operation, row["path"])
@@ -153,35 +145,34 @@ def validate(corpus, manifest, fixture_digest=None):
         assert response_schema, f"{identifier}: no registered JSON success schema"
         validate_schema(registry, response_schema, row["response_body"], f"{identifier}: response body")
         originals = list(walk(row["accepted_originals"]))
-        assert any("event" in item and "commit" in item for item in originals) or identifier == "ak.self.identity.read.resolution_audit.v1", identifier
+        assert any("event" in item and "commit" in item for item in originals) or identifier == "ak.self.identity.resolution_audit.read.list.v1", identifier
         for item in originals:
             if "event" in item and "commit" in item:
                 validate_schema(registry, "schemas/event-envelope.schema.json", item["event"], f"{identifier}: original Event")
                 validate_schema(registry, "schemas/stream-commit.schema.json", item["commit"], f"{identifier}: original StreamCommit")
-                assert item["event"]["event_id"] == item["commit"]["event_ref"], identifier
+                assert item["event"]["event_id"] == item["commit"]["event_id"], identifier
                 assert item["event"].get("producer_proof") and item["commit"].get("signature"), identifier
         body = row["response_body"]
         observed = datetime.fromisoformat(row["verified_at"].replace("Z", "+00:00"))
         expiry = body.get("expires_at")
-        if identifier == "ak.open.identity.read.resolution.v1":
+        if identifier == "ak.open.principal.resolution.resource.get.v1":
             expiry = body["projection_attestation"]["attestation"]["expires_at"]
         if expiry:
             assert observed < datetime.fromisoformat(expiry.replace("Z", "+00:00")), identifier
         if identifier.startswith("ak.edge.applet."):
             assert body["exists"] is True and body["actor_id"]["kind"] == "realm", identifier
-        if identifier == "ak.edge.applet.third_party_users.read.list.v1": assert body["external_ref"]
         if identifier == "ak.self.actor_profile.read.resolve.v1":
             assert body["profiles"] and all(profile["profile_event"] and profile["profile_commit"] for profile in body["profiles"])
         if identifier == "ak.self.consent.read.list.v1": assert body["consents"] and body["consents"][0]["permission_scopes"]
         if identifier == "ak.self.media_service_binding.read.resolve.v1": assert body["signing_keys"] and body["route"]["service_kind"] == "station"
-        if ".mls.read.group_state_material." in identifier: assert body["group_info_base64url"] and body["ratchet_tree_base64url"]
-        if ".mls.read.roster_authority." in identifier:
+        if ".mls.group_state_material.read.resolve." in identifier: assert body["group_info_base64url"] and body["ratchet_tree_base64url"]
+        if ".mls.roster_authority.read.resolve." in identifier:
             roster = body.get("roster", body)
             assert roster["records"] and roster["manifest"]["signature"]
-        if identifier == "ak.self.identity.read.resolution_audit.v1": assert body["principal_genesis_event"] and len(body["genesis_commits"]) == 2
-        if ".realm_actor.read.material." in identifier:
+        if identifier == "ak.self.identity.resolution_audit.read.list.v1": assert body["principal_genesis_event"] and len(body["genesis_commits"]) == 2
+        if ".realm_actor.material.read.resolve." in identifier:
             assert any(item.get("status") == "present" and item.get("source_ref") for item in walk(body)), identifier
-    return {"native_read_operations": len(archived_ids - {RETIRED_CONSENT_GET}), "archival_replay_is_live_authorization": False}
+    return {"native_read_operations": len(archived_ids), "archival_replay_is_live_authorization": False}
 
 def accept(output: Path, log: Path, result: Path):
     run = read(result)

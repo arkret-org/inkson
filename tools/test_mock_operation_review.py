@@ -13,6 +13,18 @@ class ReviewGateTests(unittest.TestCase):
     def test_current_bindings_need_no_revision_or_copied_contract_members(self):
         gate.verify_contract_bindings(self.document)
 
+    def test_pairing_and_current_reads_cannot_replace_native_authority_with_mocks(self):
+        rows = {row["operation_id"]: row for row in self.document["operations"]}
+        for identifier in gate.NATIVE_AUTHORITY_REQUIRED:
+            with self.subTest(operation=identifier):
+                row = rows[identifier]
+                self.assertEqual(row["verification_need"], "native_authority")
+                self.assertIsNone(row["mock_test"])
+                row["verification_need"] = "mock_behavior"
+                with self.assertRaises(AssertionError):
+                    gate.verify_contract_bindings(self.document)
+                row["verification_need"] = "native_authority"
+
     def test_logout_mock_probe_preserves_its_native_authority_obligation(self):
         identifier = "ak.gate.account.command.logout.v1"
         row = next(row for row in self.document["operations"] if row["operation_id"] == identifier)

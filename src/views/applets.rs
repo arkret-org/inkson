@@ -5,9 +5,10 @@ use std::rc::Rc;
 
 use arkret_models_integration::{
     AppletActorPolicy, AppletApprovalRequest, AppletGhostActorMode,
-    AppletInstallAuthoringRequestBasis, AppletInstallPlan, AppletInstallPrepareRequestBody,
-    AppletInstallPrepareResponseBody, AppletInstallRequestBody, AppletManagedActorPurpose,
+    AppletInstallAuthoringRequestBasis, AppletInstallIntent, AppletInstallPlan,
+    AppletInstallPrepareRequestBody, AppletInstallPrepareResponseBody, AppletInstallRequestBody,
     AppletPackage, AppletRegistrationEpochEvidence, AppletRevokeRequestBody,
+    InstallCapabilityGrantIntent,
 };
 use arkret_wire::{AppletRevokeMode, DidCoreId, ScopeRef, event_kind_str};
 use glory::{Cage, Scope};
@@ -19,22 +20,25 @@ use crate::transport::auth::{with_authed_sdk_client, with_event_submitter};
 use crate::views::helpers::short_protocol_id;
 use crate::views::settings::widgets::*;
 
-/// Parse the standard preview request and obtain epoch evidence exclusively
-/// from its formal registration Event manifest.
+/// Local disclosure material only. The authenticated installer constructs
+/// the unsigned intent from their own selections and fresh Realm evidence.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AppletInstallMaterial {
+    applet_package: AppletPackage,
+    registration_epoch_evidence: AppletRegistrationEpochEvidence,
+}
+
 pub fn applet_install_material_from_manifest(
     kind: &ManifestInputKind,
 ) -> Option<(AppletPackage, AppletRegistrationEpochEvidence)> {
     let ManifestInputKind::Json(raw) = kind else {
         return None;
     };
-    let preview = serde_json::from_str::<AppletInstallPrepareRequestBody>(raw).ok()?;
-    let registration_payload =
-        serde_json::to_value(&preview.authoring_request_basis.registration_event.payload).ok()?;
-    let registration: arkret_sdk::AppletRegistrationPayload =
-        serde_json::from_value(registration_payload).ok()?;
+    let material = serde_json::from_str::<AppletInstallMaterial>(raw).ok()?;
     Some((
-        preview.applet_package,
-        registration.manifest.registration_epoch_evidence,
+        material.applet_package,
+        material.registration_epoch_evidence,
     ))
 }
 
@@ -85,7 +89,9 @@ pub fn parse_applet_approval_actions(raw: &str) -> Vec<String> {
 #[derive(Clone)]
 struct AppletInstallPreviewSnapshot {
     package: AppletPackage,
-    basis: AppletInstallAuthoringRequestBasis,
+    intent: AppletInstallIntent,
+    epoch_evidence: AppletRegistrationEpochEvidence,
+    issuer: crate::operation::ak_ops::IssuerRealmAuthorityBasis,
     preview: AppletInstallPrepareResponseBody,
 }
 
@@ -113,8 +119,12 @@ fn approved_actions_from_plan(
     if plan.compute_plan_digest()? != plan.plan_digest {
         anyhow::bail!("preview plan_digest does not cover the returned plan");
     }
-    if plan.registration_epoch != package.registration_epoch {
-        anyhow::bail!("preview registration_epoch does not match the Applet package");
+    if plan.applet_id != package.applet_id
+        || plan.service_id != package.service_id
+        || Some(&plan.package_digest) != package.package_digest.as_ref()
+        || plan.registration_epoch != package.registration_epoch
+    {
+        anyhow::bail!("preview identity does not match the Applet package");
     }
     let requested = package
         .requested_scopes
@@ -575,7 +585,7 @@ impl AppletPage {
                     });
                     return;
                 };
-                let actor_id = account.principal_id().clone();
+
                 let install_actor_id = arkret_sdk::ActorId::account(account.authority.clone());
                 let target_station_id = account.authority.station_id.clone();
                 let realm_typed = match arkret_sdk::RealmId::new(realm.clone()) {
@@ -644,8 +654,8 @@ impl AppletPage {
                                                    };
                                                    let issuer_authority_basis = applet_capability_issuer_basis(Some(crate::state::PersistedRealmAuthorityBasis {
                                                        realm_id: authority.realm_id.clone(),
-                                                       current_service_id: authority.current_service_id.clone(),
-                                                       current_generation: authority.current_generation,
+                                                       current_service_id: authority.current_assertion.current_service_id.clone(),
+                                                       current_generation: authority.current_assertion.current_generation,
                                                        genesis_ref: committed_ref(&authority.genesis_event, &authority.genesis_commit),
                                                        last_authority_change_ref: authority.authority_transitions.last().map(|transition| committed_ref(&transition.change_event, &transition.change_commit)),
                                                        validated_at: crate::clock::now_utc_millis(),
@@ -669,71 +679,58 @@ impl AppletPage {
                                                        ExactCurrentStateReadResponseBody::NeverWritten { selector: NeverWrittenExactCurrentSelector::AppletRegistration(_), .. } => None,
                                                        _ => anyhow::bail!("registration current returned a different selector"),
                                                    };
-                                                   let (registration, grants) =
-                                                       build_formal_applet_install_events(
-                                                           &authored_package,
-                                                           &registration_epoch_evidence,
-                                                           expected_commit_id,
-                                                           &authored_scope,
-                                                           &approve_actions,
-                                                           actor_id.as_str(),
-                                                           &target_station_id,
-                                                           &issuer_authority_basis,
-                                                           requested_at,
-                                                       )?;
-                                                   let mut events = Vec::with_capacity(1 + grants.len());
-                                                   events.push(registration.into_intent());
-                                                   events.extend(grants.into_iter().map(
-                                                       crate::operation::LocalOperation::into_intent,
-                                                   ));
-                                                   let mut events = submitter
-                                                       .author_independent_events(events)
-                                                       .await?
-                                                       .into_iter()
-                                                       .map(arkret_sdk::AuthoredEvent::into_event)
-                                                       .collect::<Vec<_>>();
-                                                   let registration_event = events.remove(0);
+                                                   anyhow::ensure!(install_actor_id.as_account_id() == Some(submitter.authority()?), "active account changed before preview");
+                                                   authored_package.validate_with_epoch_evidence(&registration_epoch_evidence)?;
+                                                   anyhow::ensure!(!approve_actions.is_empty() && approve_actions.iter().all(|action| authored_package.requested_scopes.contains(action)), "invalid requested Applet actions");
+                                                   let capability_grants = approve_actions.iter().map(|action| InstallCapabilityGrantIntent {
+                                                       actions: vec![action.clone()],
+                                                       constraints: vec![arkret_sdk::GrantConstraint::applet_authority(
+                                                           authored_package.applet_id.clone(),
+                                                           arkret_sdk::ActorId::service(authored_package.service_id.clone()),
+                                                           authored_package.registration_epoch.clone(),
+                                                       )],
+                                                   }).collect();
                                                    let body = AppletInstallPrepareRequestBody {
                                                        applet_package: authored_package.clone(),
-                                                       authoring_request_basis:
-                                                           AppletInstallAuthoringRequestBasis {
-                                                               schema: AppletInstallAuthoringRequestBasis::SCHEMA.to_owned(),
-                                                               purpose: AppletManagedActorPurpose::InstallService,
-                                                               target_station_id,
-                                                               install_actor_id,
-                                                               applet_id: authored_package.applet_id.clone(),
-                                                               service_id: authored_package.service_id.clone(),
-                                                               package_digest,
-                                                               effective_scope: authored_scope.clone(),
-                                                               approval_request,
-                                                               actor_policy: Some(actor_policy),
-                                                               e2ee_policy: e2ee.then_some(arkret_models_integration::artifacts_applet::E2eePolicy { mls_join_allowed: Some(true) }),
-                                                               widget_policy: widget.then_some(arkret_models_integration::AppletWidgetPolicy { widget_allowed: Some(true) }),
-                                                               registration_event,
-                                                               capability_grant_events: events,
-                                                           },
+                                                       install_intent: AppletInstallIntent {
+                                                           schema: "ak.schema.applet_install_intent.v1".to_owned(),
+                                                           target_station_id,
+                                                           install_actor_id,
+                                                           applet_id: authored_package.applet_id.clone(),
+                                                           service_id: authored_package.service_id.clone(),
+                                                           package_digest,
+                                                           effective_scope: authored_scope,
+                                                           approval_request,
+                                                           actor_policy: Some(actor_policy),
+                                                           e2ee_policy: e2ee.then_some(arkret_models_integration::artifacts_applet::E2eePolicy { mls_join_allowed: Some(true) }),
+                                                           widget_policy: widget.then_some(arkret_models_integration::AppletWidgetPolicy { widget_allowed: Some(true) }),
+                                                           expected_registration_epoch: authored_package.registration_epoch.clone(),
+                                                           expected_commit_id,
+                                                           issued_at: requested_at,
+                                                           authority_ref: issuer_authority_basis.authority_event_ref.clone(),
+                                                           capability_grants,
+                                                       },
                                                    };
-                                                   let requested_basis = body.authoring_request_basis.clone();
                                                    let preview = submitter
                                                        .http()
                                                        .applet_install_prepare(&body)
                                                        .await
                                                        .map_err(anyhow::Error::from)?;
-                                                   Ok((preview, requested_basis))
+                                                   Ok((preview, body.install_intent, issuer_authority_basis, registration_epoch_evidence))
                                                })
                                                .await;
                                                if revision.get_untracked() != started { return; }
                                                match result {
-                                                   Ok((preview, requested_basis)) => match approved_actions_from_plan(&preview.plan, &package) {
+                                                   Ok((preview, intent, issuer, epoch_evidence)) => match approved_actions_from_plan(&preview.plan, &package) {
                                                        Ok(actions)
-                                                           if preview.plan.effective_scope == effective_scope
+                                                           if preview.plan.effective_scope == effective_scope && actions == intent.approval_request.approve_actions
     =>
                                                        {
                                                            let scope_count = preview.plan.approved_scopes.len();
                                                            let digest = preview.plan.plan_digest.to_string();
                                                            install_preview.revise(|value|{*value=Some(AppletInstallPreviewSnapshot {
                                                                package,
-                                                               basis: requested_basis,
+                                                               intent, issuer, epoch_evidence,
                                                                preview,
                                                            });});
                                                            install_status.revise(|value|{*value=Some(AppletInstallFeedback::PlanReady {
@@ -790,8 +787,8 @@ impl AppletPage {
                 else {
                     return;
                 };
-                if snapshot.basis.install_actor_id.as_account_id() != Some(&account)
-                    || snapshot.basis.effective_scope.realm_id().is_none_or(|id| {
+                if snapshot.intent.install_actor_id.as_account_id() != Some(&account)
+                    || snapshot.intent.effective_scope.realm_id().is_none_or(|id| {
                         id.as_str() != crate::operation::trim_realm_id(&self.realm)
                     })
                 {
@@ -809,12 +806,44 @@ impl AppletPage {
                     let task_owner = context.clone();
                     let _ = task_owner.spawn(async move {
                                                let result = with_event_submitter(&base, api_token, |submitter| async move {
+                                                   anyhow::ensure!(submitter.authority()? == &account, "active Account changed before Applet installation");
+                                                   let intent = snapshot.intent;
+                                                   let (registration, grants) = build_formal_applet_install_events(
+                                                       &snapshot.package,
+                                                       &snapshot.epoch_evidence,
+                                                       intent.expected_commit_id.clone(),
+                                                       &intent.effective_scope,
+                                                       &intent.approval_request.approve_actions,
+                                                       account.principal_id.as_str(),
+                                                       &intent.target_station_id,
+                                                       &snapshot.issuer,
+                                                       intent.issued_at,
+                                                   )?;
+                                                   let drafts = std::iter::once(registration).chain(grants)
+                                                       .map(crate::operation::LocalOperation::into_intent).collect();
+                                                   let mut events = submitter.author_independent_events(drafts).await?
+                                                       .into_iter().map(arkret_sdk::AuthoredEvent::into_event);
+                                                   let basis = AppletInstallAuthoringRequestBasis {
+                                                       schema: AppletInstallAuthoringRequestBasis::SCHEMA.to_owned(),
+                                                       target_station_id: intent.target_station_id.clone(),
+                                                       install_actor_id: intent.install_actor_id.clone(),
+                                                       applet_id: intent.applet_id.clone(),
+                                                       service_id: intent.service_id.clone(),
+                                                       package_digest: intent.package_digest.clone(),
+                                                       effective_scope: intent.effective_scope.clone(),
+                                                       approval_request: intent.approval_request.clone(),
+                                                       actor_policy: intent.actor_policy.clone(),
+                                                       e2ee_policy: intent.e2ee_policy.clone(),
+                                                       widget_policy: intent.widget_policy.clone(),
+                                                       registration_event: events.next().ok_or_else(|| anyhow::anyhow!("missing signed registration"))?,
+                                                       capability_grant_events: events.collect(),
+                                                   };
+                                                   anyhow::ensure!(serde_json::to_value(basis.install_intent()?)? == serde_json::to_value(&intent)?, "signed installation differs from preview");
                                                    let body = AppletInstallRequestBody {
                                                        applet_package: snapshot.package,
-                                                       authoring_request_basis: snapshot.basis,
+                                                       authoring_request_basis: basis,
                                                        plan_digest: snapshot.preview.plan.plan_digest,
                                                    };
-                                                   anyhow::ensure!(submitter.authority()? == &account, "active Account changed before Applet installation");
                                                    let record = audit::freeze(crate::outbound_store::applet_audit::AuditRecord {
                                                        authority: account, applet_id: body.applet_package.applet_id.clone(), service_id: body.applet_package.service_id.clone(),
                                                        effective_scope: body.authoring_request_basis.effective_scope.clone(),
@@ -1580,7 +1609,7 @@ fn management_page(scope: &Scope, state: AppletPage) -> View {
                     state.install_status.revise(|v| *v = None);
                 }
             };
-            let import = update.clone();
+            let import = update;
             let ctx = state.context.clone();
             let owner = scope.downgrade();
             let feedback = state.install_status;
@@ -1593,7 +1622,7 @@ fn management_page(scope: &Scope, state: AppletPage) -> View {
                 true,
                 move || {
                     let owner = owner.clone();
-                    let import = import.clone();
+                    let import = import;
                     let start = revision.get_untracked();
                     let _ = ctx.spawn(async move {
                         let result = crate::components::platform_io::choose_json().await;
@@ -1627,7 +1656,7 @@ fn management_page(scope: &Scope, state: AppletPage) -> View {
                                 .field(field)
                                 .value(value)
                                 .multiline(true)
-                                .on_value_change(update.clone())
+                                .on_value_change(update)
                         }),
                 );
                 fields.push(stack(
@@ -2117,13 +2146,28 @@ mod tests {
     }
 
     #[test]
-    fn applet_permission_proposal_fixture_uses_the_closed_sdk_request() {
+    fn applet_permission_proposal_accepts_only_local_disclosure_material() {
         let raw = include_str!("../../tests/e2e/fixtures/applet-permission-proposal.json");
-        let _: super::AppletInstallPrepareRequestBody =
-            serde_json::from_str(raw).expect("closed request disclosure fixture");
-        let (package, _) =
+        let _: super::AppletInstallMaterial =
+            serde_json::from_str(raw).expect("closed local disclosure fixture");
+        let (package, evidence) =
             applet_install_material_from_manifest(&super::ManifestInputKind::Json(raw.to_owned()))
                 .expect("package proposal is readable without granting access");
+        package.validate_with_epoch_evidence(&evidence).unwrap();
+        // This fixture key authenticates only the test transcript. The UI
+        // cannot grant access on the basis of local disclosure material.
+        let proof = package.proof.as_ref().unwrap();
+        let signature = ed25519_dalek::Signature::from_slice(
+            &arkret_sdk::canonical::base64url_decode(&proof.signature).unwrap(),
+        )
+        .unwrap();
+        ed25519_dalek::SigningKey::from_bytes(&[71; 32])
+            .verifying_key()
+            .verify_strict(
+                &package.package_proof_transcript(proof).unwrap(),
+                &signature,
+            )
+            .unwrap();
         assert_eq!(
             package.requested_scopes,
             ["ak.message.create", "ak.reaction.add"]

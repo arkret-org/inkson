@@ -74,9 +74,9 @@ fn current() -> Vec<CurrentState> {
             },
             6,
             json!({"effective_scope":{"kind":"call","parent_scope":{"kind":"realm","realm_id":realm()},"call_id":call()},
-                "genesis_event_ref":event_id(11),
+                "genesis_event_id":event_id(11),
                 "cipher_suite":"MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519",
-                "current_mls_commit_event_ref":event_id(12),"epoch":"3",
+                "current_mls_commit_event_id":event_id(12),"epoch":"3",
                 "current_key_access_revision":"2","covered_key_access_revision":"2",
                 "public_tree_ref":format!("ak:blob:sha256:{}", "11".repeat(32))}),
         ),
@@ -398,9 +398,9 @@ fn recording_current_winner_and_revision_are_fenced_between_real_snapshot_reads(
             ..
         } = &mut after[3];
         match axis {
-            0 => value["current_mls_commit_event_ref"] = json!(event_id(13)),
+            0 => value["current_mls_commit_event_id"] = json!(event_id(13)),
             1 => value["epoch"] = json!("4"),
-            2 => value["genesis_event_ref"] = json!(event_id(14)),
+            2 => value["genesis_event_id"] = json!(event_id(14)),
             3 => value["public_tree_ref"] = json!(format!("ak:blob:sha256:{}", "22".repeat(32))),
             4 => *source_revision = revision(9),
             _ => unreachable!(),
@@ -418,7 +418,7 @@ fn recording_current_winner_and_revision_are_fenced_between_real_snapshot_reads(
     .unwrap();
     let mut after = current();
     let CurrentState::Value { value, .. } = &mut after[3];
-    value["current_mls_commit_event_ref"] = json!(event_id(13));
+    value["current_mls_commit_event_id"] = json!(event_id(13));
     let next_transcript =
         call_capture_source(&realm(), &call(), &after, RecordingCaptureKind::Transcript).unwrap();
     assert!(

@@ -85,10 +85,7 @@ pub(crate) async fn current_principal_for_authority(
     }
     let generation = crate::identity::device_directory::session_cache_epoch();
     let active_scope = crate::secure_key_store::active_device_seed_scope();
-    let request = arkret_sdk::CurrentPrincipalRequestBody {
-        request_id: arkret_sdk::RequestId::new_v7_at(crate::clock::now_unix_ms()),
-        account_id: authority.clone(),
-    };
+    let request = authority.clone();
     let result = if let Some(own) = &own {
         own.current_principal(&request).await?.into_value()?
     } else {
@@ -221,12 +218,7 @@ pub async fn update_profile(
             account.principal_id == principal_id,
             "profile viewer and current session identify different principals"
         );
-        let principal = source
-            .current_principal(&arkret_sdk::CurrentPrincipalRequestBody {
-                request_id: arkret_sdk::RequestId::new_v7_at(crate::clock::now_unix_ms()),
-                account_id: account.clone(),
-            })
-            .await?;
+        let principal = source.current_principal(&account).await?;
         let pcr =
             garth::own_station_results::read_own_station_human_pcr_genesis(&source, principal)
                 .await?;
@@ -409,166 +401,24 @@ async fn submit_contact_response(
     action: &str,
     pending: &crate::transport::contacts::pending::PendingOperation,
 ) -> anyhow::Result<()> {
-    let session = crate::transport::auth::AuthoringSessionFence::capture()?;
-    use arkret_sdk::contact_operations::{
-        ContactAcceptPrepareRequestBody, ContactAcceptRequestBody, ContactCommitPhase,
-        ContactCommitRequestBody, ContactOperationResponseBody, ContactPreparePhase,
-        ContactPreparedResponseBody, ContactRejectAction, ContactRejectPrepareRequestBody,
-        ContactRejectRequestBody,
+    use super::contacts::{ContactCommand, require_contact_success, submit_command};
+    let accept = match action {
+        "accept" => true,
+        "reject" => false,
+        _ => anyhow::bail!("unsupported Contact response action {action}"),
     };
-
-    let (operation_id, idempotency_key) =
-        crate::transport::contacts::new_contact_operation_binding()?;
-
-    if action == "accept" {
-        let prepare = ContactAcceptRequestBody::Prepare(ContactAcceptPrepareRequestBody {
-            phase: ContactPreparePhase::Prepare,
-            operation_id: operation_id.clone(),
-            idempotency_key: idempotency_key.clone(),
-            peer: peer.clone(),
-            request_event_ref: request_event_ref.clone(),
-            granted_to_peer_scopes: crate::transport::contacts::default_contact_scopes(),
-        });
-        let prepared = http
-            .contacts_respond(&arkret_sdk::VerifiedSubmission::from_verified_events(
-                prepare,
-                &[],
-            )?)
-            .await?;
-        let (returned_operation_id, reservation_handle, event_draft) = match prepared {
-            ContactOperationResponseBody::Prepared {
-                outcome:
-                    ContactPreparedResponseBody::Response {
-                        operation_id,
-                        reservation_handle,
-                        event_draft,
-                        ..
-                    },
-            } => (operation_id, reservation_handle, event_draft),
-            ContactOperationResponseBody::Failed { outcome } => {
-                anyhow::bail!("Contact accept prepare failed: {:?}", outcome.reason)
-            }
-            _ => anyhow::bail!("Contact accept prepare returned the wrong result kind"),
-        };
-        if returned_operation_id != operation_id {
-            anyhow::bail!("Contact accept prepare changed operation_id");
-        }
-        let draft_event =
-            event_draft.unsigned_event_for_kind(arkret_wire::event_kind_str::CONTACT_ACCEPTED)?;
-        let draft_payload: arkret_sdk::ContactAcceptedPayload =
-            serde_json::from_value(serde_json::to_value(&draft_event.payload)?)?;
-        if draft_payload.peer != peer
-            || draft_payload.request_event_ref != request_event_ref
-            || draft_payload.granted_to_peer_scopes
-                != crate::transport::contacts::default_contact_scopes()
-        {
-            anyhow::bail!("Contact prepare changed the selected proposal or response intent");
-        }
-        session.check()?;
-        let signed_event = crate::transport::contacts::sign_prepared_contact_event(
+    require_contact_success(
+        submit_command(
             http,
-            &event_draft,
-            arkret_wire::event_kind_str::CONTACT_ACCEPTED,
-        )
-        .await?;
-        let commit_context =
-            crate::transport::contacts::freeze_contact_commit_context(&signed_event)?;
-        let commit = ContactAcceptRequestBody::Commit(ContactCommitRequestBody {
-            phase: ContactCommitPhase::Commit,
-            operation_id: operation_id.clone(),
-            idempotency_key: ContactCommitRequestBody::idempotency_key_for(&operation_id)?,
-            reservation_handle,
-            signed_event: signed_event.event().clone(),
-        });
-        session.check()?;
-        match crate::transport::contacts::finish_contact_commit(
-            http,
-            commit_context,
             pending,
-            &commit,
+            peer,
+            ContactCommand::Respond {
+                request: request_event_ref,
+                accept,
+            },
         )
-        .await?
-        {
-            ContactOperationResponseBody::Accepted { .. } => Ok(()),
-            ContactOperationResponseBody::Failed { outcome } => {
-                anyhow::bail!("Contact accept commit failed: {:?}", outcome.reason)
-            }
-            _ => anyhow::bail!("Contact accept commit returned the wrong result kind"),
-        }
-    } else if action == "reject" {
-        let prepare = ContactRejectRequestBody::Prepare(ContactRejectPrepareRequestBody {
-            phase: ContactPreparePhase::Prepare,
-            operation_id: operation_id.clone(),
-            idempotency_key: idempotency_key.clone(),
-            peer: peer.clone(),
-            request_event_ref: request_event_ref.clone(),
-            action: ContactRejectAction::Reject,
-        });
-        let prepared: ContactOperationResponseBody = http
-            .contacts_reject(&arkret_sdk::VerifiedSubmission::from_verified_events(
-                prepare,
-                &[],
-            )?)
-            .await?;
-        let (returned_operation_id, reservation_handle, event_draft) = match prepared {
-            ContactOperationResponseBody::Prepared {
-                outcome:
-                    ContactPreparedResponseBody::Reject {
-                        operation_id,
-                        reservation_handle,
-                        event_draft,
-                        ..
-                    },
-            } => (operation_id, reservation_handle, event_draft),
-            ContactOperationResponseBody::Failed { outcome } => {
-                anyhow::bail!("Contact reject prepare failed: {:?}", outcome.reason)
-            }
-            _ => anyhow::bail!("Contact reject prepare returned the wrong result kind"),
-        };
-        if returned_operation_id != operation_id {
-            anyhow::bail!("Contact reject prepare changed operation_id");
-        }
-        let draft_event =
-            event_draft.unsigned_event_for_kind(arkret_wire::event_kind_str::CONTACT_REJECTED)?;
-        let draft_payload: arkret_sdk::ContactRejectedPayload =
-            serde_json::from_value(serde_json::to_value(&draft_event.payload)?)?;
-        if draft_payload.peer != peer || draft_payload.request_event_ref != request_event_ref {
-            anyhow::bail!("Contact prepare changed the selected proposal or response intent");
-        }
-        session.check()?;
-        let signed_event = crate::transport::contacts::sign_prepared_contact_event(
-            http,
-            &event_draft,
-            arkret_wire::event_kind_str::CONTACT_REJECTED,
-        )
-        .await?;
-        let commit_context =
-            crate::transport::contacts::freeze_contact_commit_context(&signed_event)?;
-        let commit = ContactRejectRequestBody::Commit(ContactCommitRequestBody {
-            phase: ContactCommitPhase::Commit,
-            operation_id: operation_id.clone(),
-            idempotency_key: ContactCommitRequestBody::idempotency_key_for(&operation_id)?,
-            reservation_handle,
-            signed_event: signed_event.event().clone(),
-        });
-        session.check()?;
-        match crate::transport::contacts::finish_contact_commit(
-            http,
-            commit_context,
-            pending,
-            &commit,
-        )
-        .await?
-        {
-            ContactOperationResponseBody::Accepted { .. } => Ok(()),
-            ContactOperationResponseBody::Failed { outcome } => {
-                anyhow::bail!("Contact reject commit failed: {:?}", outcome.reason)
-            }
-            _ => anyhow::bail!("Contact reject commit returned the wrong result kind"),
-        }
-    } else {
-        anyhow::bail!("unsupported Contact response action `{action}`")
-    }
+        .await?,
+    )
 }
 
 pub async fn contacts(http: &arkret_sdk::http_client::Client) -> anyhow::Result<ContactPage> {
@@ -621,10 +471,8 @@ pub async fn set_invite_receive_policy(
 
 /// Resolve the pair's stable Direct Conversation coordinates.
 ///
-/// This is query-only and never authors anything. Creation is founder-only: only the participant
-/// derived from the pair's root Contact round may author the founding unit, which is what removes
-/// the cross-server creation race. Callers that turn out to be the founder submit separately via
-/// [`direct_conversation_found`].
+/// Both Contact participants may submit the atomic unit when given creation
+/// authority. The root Contact round fixes the only governance Station.
 pub async fn direct_conversation_resolve(
     api: &crate::transport::TransportClient,
     state_store: &crate::runtime::input::StateStoreHandle,
@@ -685,12 +533,8 @@ pub async fn direct_conversation_resolve(
 /// Submit the caller-authored founding Events for a pair the resolver granted
 /// creation authority over.
 ///
-/// A StreamCommit covers exactly one Event, so the founding "unit" is submitted
-/// as an ordered sequence of ordinary Event commits rather than one atomic
-/// multi-Event carrier: `ak.realm.create` first, then the members that name it.
-/// Ambiguous network failures are retried by passing the same authored Events
-/// again; the authority is idempotent on a repeated `event_id`. This helper
-/// never authors or substitutes coordinates.
+/// Persist the four signed Events with one idempotency key before sending.
+/// Retries reuse this journal and must return the same chain of four commits.
 pub async fn direct_conversation_found(
     submitter: &crate::event_submit::EventSubmitter,
     resolve: &arkret_sdk::direct_conversation::DirectConversationResolveResponseBody,
@@ -1127,55 +971,14 @@ pub(crate) fn primary_handle_from_viewer(
         .to_owned()
 }
 
-fn contact_scope_update_prepare(
-    row: arkret_sdk::ContactView,
-    mut granted_to_peer_scopes: Vec<arkret_sdk::contact_operations::ContactScope>,
-    operation_id: arkret_sdk::ProtocolOperationId,
-    idempotency_key: arkret_sdk::IdempotencyKey,
-) -> anyhow::Result<arkret_sdk::contact_operations::ContactScopeUpdateRequestBody> {
-    use arkret_sdk::contact_operations::{
-        ContactPreparePhase, ContactScopeUpdatePrepareRequestBody, ContactScopeUpdateRequestBody,
-    };
-
-    if row.state != arkret_sdk::ContactState::Accepted {
-        anyhow::bail!("Contact scope update requires an accepted Contact row");
-    }
-    let next = row.next_prepare_input.ok_or_else(|| {
-        anyhow::anyhow!("accepted Contact row omitted its exact next_prepare_input")
-    })?;
-    next.validate_shape()?;
-    granted_to_peer_scopes.sort();
-    granted_to_peer_scopes.dedup();
-    Ok(ContactScopeUpdateRequestBody::Prepare(
-        ContactScopeUpdatePrepareRequestBody {
-            phase: ContactPreparePhase::Prepare,
-            operation_id,
-            idempotency_key,
-            peer: row.peer,
-            contact_round_id: next.contact_round_id,
-            version: next.version,
-            predecessor_event_ref: next.predecessor_event_ref,
-            granted_to_peer_scopes,
-        },
-    ))
-}
-
-/// Replace the holder-signed directional scope set for one accepted Contact.
-///
-/// The fresh list projection is the only source of the lineage CAS cursor. An
-/// empty scope set is intentional and suspends the round without tombstoning
-/// it; callers must therefore pass the complete desired set, not a delta.
+/// The list identifies the selected peer. The authenticated prestate
+/// supplies the single cut used to author the replacement.
 pub async fn update_contact_scopes(
     http: &arkret_sdk::http_client::Client,
     peer: &str,
     granted_to_peer_scopes: Vec<arkret_sdk::contact_operations::ContactScope>,
 ) -> anyhow::Result<()> {
-    let session = crate::transport::auth::AuthoringSessionFence::capture()?;
-    use arkret_sdk::contact_operations::{
-        ContactCommitPhase, ContactCommitRequestBody, ContactOperationResponseBody,
-        ContactPreparedResponseBody, ContactScopeUpdateRequestBody,
-    };
-
+    use super::contacts::{ContactCommand, require_contact_success, submit_command};
     let peer_actor: arkret_sdk::ActorId = serde_json::from_str(peer)?;
     let pending =
         crate::transport::contacts::pending::PendingOperation::begin(Some(serde_json::json!([
@@ -1198,84 +1001,25 @@ pub async fn update_contact_scopes(
         .ok_or_else(|| {
             anyhow::anyhow!("Contact scope update for `{peer}` requires a fresh accepted list row")
         })?;
-    let (operation_id, idempotency_key) =
-        crate::transport::contacts::new_contact_operation_binding()?;
-    let prepare = contact_scope_update_prepare(
-        row,
-        granted_to_peer_scopes,
-        operation_id.clone(),
-        idempotency_key.clone(),
-    )?;
-    let prepared: ContactOperationResponseBody = http
-        .contacts_scope_update(&arkret_sdk::VerifiedSubmission::from_verified_events(
-            prepare,
-            &[],
-        )?)
-        .await?;
-    let (returned_operation_id, reservation_handle, event_draft) = match prepared {
-        ContactOperationResponseBody::Prepared {
-            outcome:
-                ContactPreparedResponseBody::ScopeUpdate {
-                    operation_id,
-                    reservation_handle,
-                    event_draft,
-                    ..
-                },
-        } => (operation_id, reservation_handle, event_draft),
-        ContactOperationResponseBody::Failed { outcome } => {
-            anyhow::bail!("Contact scope update prepare failed: {:?}", outcome.reason)
-        }
-        _ => anyhow::bail!("Contact scope update prepare returned the wrong result kind"),
-    };
-    if returned_operation_id != operation_id {
-        anyhow::bail!("Contact scope update prepare changed operation_id");
-    }
-    session.check()?;
-    let signed_event = crate::transport::contacts::sign_prepared_contact_event(
-        http,
-        &event_draft,
-        arkret_wire::event_kind_str::CONTACT_SCOPE_UPDATE,
+    require_contact_success(
+        submit_command(
+            http,
+            &pending,
+            row.peer,
+            ContactCommand::Update(granted_to_peer_scopes),
+        )
+        .await?,
     )
-    .await?;
-    let commit_context = crate::transport::contacts::freeze_contact_commit_context(&signed_event)?;
-    let commit = ContactScopeUpdateRequestBody::Commit(ContactCommitRequestBody {
-        phase: ContactCommitPhase::Commit,
-        operation_id: operation_id.clone(),
-        idempotency_key: ContactCommitRequestBody::idempotency_key_for(&operation_id)?,
-        reservation_handle,
-        signed_event: signed_event.event().clone(),
-    });
-    session.check()?;
-    let committed =
-        crate::transport::contacts::finish_contact_commit(http, commit_context, &pending, &commit)
-            .await?;
-    match committed {
-        ContactOperationResponseBody::Accepted { .. } => Ok(()),
-        ContactOperationResponseBody::Failed { outcome } => {
-            anyhow::bail!("Contact scope update commit failed: {:?}", outcome.reason)
-        }
-        _ => anyhow::bail!("Contact scope update commit returned the wrong result kind"),
-    }
 }
 
-/// Tombstone a contact relationship via `contacts/tombstone`. When
-/// `block_peer` is true the protocol additionally records a block so the
-/// peer can no longer re-request; this is the block path (U5).
-///
-/// Protocol contract: the prepare request binds `block_peer`; the service
-/// applies that holder-private policy side effect with the Contact commit.
+/// The holder-private blocklist, if requested, is committed separately
+/// before this Contact tombstone. No local privacy flag goes on the wire.
 pub async fn tombstone_contact(
     http: &arkret_sdk::http_client::Client,
     peer: &str,
     block_peer: bool,
 ) -> anyhow::Result<()> {
-    let session = crate::transport::auth::AuthoringSessionFence::capture()?;
-    use arkret_sdk::contact_operations::{
-        ContactCommitPhase, ContactCommitRequestBody, ContactOperationResponseBody,
-        ContactPreparePhase, ContactPreparedResponseBody, ContactTombstonePrepareRequestBody,
-        ContactTombstoneRequestBody,
-    };
-
+    use super::contacts::{ContactCommand, require_contact_success, submit_command};
     let peer_actor: arkret_sdk::ActorId = serde_json::from_str(peer)?;
     let pending =
         crate::transport::contacts::pending::PendingOperation::begin(Some(serde_json::json!([
@@ -1298,71 +1042,9 @@ pub async fn tombstone_contact(
         .ok_or_else(|| {
             anyhow::anyhow!("Contact tombstone for `{peer}` requires a fresh accepted list row")
         })?;
-    let next = row.next_prepare_input.ok_or_else(|| {
-        anyhow::anyhow!("accepted Contact row omitted its exact next_prepare_input")
-    })?;
-    next.validate_shape()?;
-    let (operation_id, idempotency_key) =
-        crate::transport::contacts::new_contact_operation_binding()?;
-    let prepare = ContactTombstoneRequestBody::Prepare(ContactTombstonePrepareRequestBody {
-        phase: ContactPreparePhase::Prepare,
-        operation_id: operation_id.clone(),
-        idempotency_key: idempotency_key.clone(),
-        peer: row.peer,
-        contact_round_id: next.contact_round_id,
-        version: next.version,
-        predecessor_event_ref: next.predecessor_event_ref,
-        block_peer,
-    });
-    let prepared = http
-        .contacts_tombstone(&arkret_sdk::VerifiedSubmission::from_verified_events(
-            prepare,
-            &[],
-        )?)
-        .await?;
-    let (returned_operation_id, reservation_handle, event_draft) = match prepared {
-        ContactOperationResponseBody::Prepared {
-            outcome:
-                ContactPreparedResponseBody::Tombstone {
-                    operation_id,
-                    reservation_handle,
-                    event_draft,
-                    ..
-                },
-        } => (operation_id, reservation_handle, event_draft),
-        ContactOperationResponseBody::Failed { outcome } => {
-            anyhow::bail!("Contact tombstone prepare failed: {:?}", outcome.reason)
-        }
-        _ => anyhow::bail!("Contact tombstone prepare returned the wrong result kind"),
-    };
-    if returned_operation_id != operation_id {
-        anyhow::bail!("Contact tombstone prepare changed operation_id");
-    }
-    session.check()?;
-    let signed_event = crate::transport::contacts::sign_prepared_contact_event(
-        http,
-        &event_draft,
-        arkret_wire::event_kind_str::CONTACT_TOMBSTONE,
+    require_contact_success(
+        submit_command(http, &pending, row.peer, ContactCommand::Tombstone).await?,
     )
-    .await?;
-    let commit_context = crate::transport::contacts::freeze_contact_commit_context(&signed_event)?;
-    let commit = ContactTombstoneRequestBody::Commit(ContactCommitRequestBody {
-        phase: ContactCommitPhase::Commit,
-        operation_id: operation_id.clone(),
-        idempotency_key: ContactCommitRequestBody::idempotency_key_for(&operation_id)?,
-        reservation_handle,
-        signed_event: signed_event.event().clone(),
-    });
-    session.check()?;
-    match crate::transport::contacts::finish_contact_commit(http, commit_context, &pending, &commit)
-        .await?
-    {
-        ContactOperationResponseBody::Accepted { .. } => Ok(()),
-        ContactOperationResponseBody::Failed { outcome } => {
-            anyhow::bail!("Contact tombstone commit failed: {:?}", outcome.reason)
-        }
-        _ => anyhow::bail!("Contact tombstone commit returned the wrong result kind"),
-    }
 }
 
 /// One authenticated complete editing cut. Display summaries cannot construct it.
@@ -1410,8 +1092,7 @@ impl ConsentEdit {
         };
         payload.validate()?;
         anyhow::ensure!(
-            matches!(payload.expected_commit_id, None)
-                || payload.permissions != self.permissions()?,
+            payload.expected_commit_id.is_none() || payload.permissions != self.permissions()?,
             "Consent replacement has no change"
         );
         Ok(payload)
@@ -1544,8 +1225,8 @@ pub async fn request_consent(
 
 /// Submit a `did:webvh` DID operation (inception / rotation) to coland's
 /// embedded identity provider. Spec op
-/// `ak.root.identity.command.submit_did_operation.v1`
-/// (`POST /_arkret/root/identity/submit-did-operation`). The body is the
+/// `ak.root.identity.did_operation.command.submit.v1`
+/// (`POST /_arkret/root/identity/did-operations`). The body is the
 /// SDK-built `submit_body` from `arkret_sdk::webvh::prepare_inception`.
 pub async fn submit_did_operation(
     http: &arkret_sdk::http_client::Client,
@@ -1802,17 +1483,17 @@ pub(crate) async fn persist_personal_block_saga(
         submitter,
         arkret_wire::AccountDataKey::ACCOUNT_BLOCKLIST,
         |snapshot| {
-            if let Some(current) = snapshot.entry.as_ref()
-                && let Ok(plaintext) = crate::account_data::decrypt_account_data_entry(
+            if let Some(current) = snapshot.entry.as_ref() {
+                let plaintext = crate::account_data::decrypt_account_data_entry(
                     authority,
                     arkret_wire::AccountDataKey::ACCOUNT_BLOCKLIST,
                     current,
-                )
-                && let Ok(payload) =
-                    crate::account_data::blocklist_payload_from_account_data(&plaintext)
-                && payload.entries == entries
-            {
-                return Ok(AccountDataMergeDecision::KeepCurrent);
+                )?;
+                let payload = crate::account_data::blocklist_payload_from_account_data(&plaintext)
+                    .map_err(anyhow::Error::msg)?;
+                if payload.entries == entries {
+                    return Ok(AccountDataMergeDecision::KeepCurrent);
+                }
             }
             let plaintext = crate::account_data::build_blocklist_account_data_body(entries)
                 .map_err(anyhow::Error::msg)?;
@@ -1968,7 +1649,7 @@ pub async fn cancel_scheduled_send_plan(
 pub async fn submit_read_cursor_advance(
     submitter: &EventSubmitter,
     marker: &crate::state::ReadMarkerRecord,
-) -> anyhow::Result<arkret_sdk::ReadCursorMarker> {
+) -> anyhow::Result<(arkret_sdk::ActorId, arkret_sdk::ReadCursorMarker)> {
     let authority = submitter.authority()?;
     if crate::mls_api_helpers::principal_core_id(&marker.actor)? != authority.principal_id {
         anyhow::bail!("read marker actor does not belong to the authenticated account");
@@ -1977,10 +1658,6 @@ pub async fn submit_read_cursor_advance(
     // authoring selects the digest suite from the typed Realm identity; the
     // removed Seal frontier is not a signing or acceptance authority.
     let payload = arkret_sdk::ReadCursor {
-        schema: marker.body.schema.clone(),
-        actor_id: arkret_sdk::ActorId::account(authority.clone()),
-        device_id: arkret_sdk::DeviceId::new(marker.device_id.clone())?,
-        realm_id: arkret_sdk::RealmId::new(marker.body.realm_id.clone())?,
         read_scope: marker.body.read_scope.clone(),
         position: marker.body.position.clone(),
     };
@@ -2000,14 +1677,33 @@ pub async fn submit_read_cursor_advance(
         .next()
         .map(arkret_sdk::AuthoredEvent::into_event)
         .ok_or_else(|| anyhow::anyhow!("read cursor submission was not authored"))?;
+    anyhow::ensure!(
+        event.actor_id.as_account_id() == Some(authority),
+        "read cursor author changed"
+    );
+    let actor_id = event.actor_id.clone();
+    let expected_id = event.event_id.clone();
+    let expected_device = marker.device_id.clone();
+    let expected_scope = marker.body.read_scope.clone();
+    let expected_realm = marker.body.realm_id.clone();
     let body = arkret_wire::ActorPrivateEventSubmitRequestBody::new(event);
     match submitter
         .http()
         .submit_actor_private_event(&submitter.verify_publication(body)?)
         .await?
     {
-        arkret_wire::ActorPrivateEventSubmitResponseBody::ReadCursorAdvance { marker, .. } => {
-            Ok(*marker)
+        arkret_wire::ActorPrivateEventSubmitResponseBody::ReadCursorAdvance {
+            marker,
+            accepted_event_id,
+        } => {
+            anyhow::ensure!(
+                accepted_event_id == expected_id
+                    && marker.device_id.as_str() == expected_device
+                    && marker.realm_id.as_str() == expected_realm
+                    && marker.read_scope == expected_scope,
+                "read cursor acknowledgement differs from submitted Event"
+            );
+            Ok((actor_id, *marker))
         }
         _ => anyhow::bail!("read cursor submit returned a different Event kind"),
     }
@@ -2042,88 +1738,6 @@ mod tests {
             blockers: Vec::new(),
         };
         assert!(founding_evidence_for_resolve(&blocked).is_err());
-    }
-
-    fn accepted_contact_row_for_scope_update() -> arkret_sdk::ContactView {
-        serde_json::from_value(json!({
-            "peer": {"kind": "human", "account_id": {
-                "principal_id": "ak:did_core:web:bob.example",
-                "station_id": "ak:did_core:web:station.example"
-            }},
-            "state": "accepted",
-            "next_prepare_input": {
-                "contact_round_id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                "version": 7,
-                "predecessor_event_ref": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19"
-            },
-            "granted_to_peer_scopes": ["direct_message"],
-            "granted_by_peer_scopes": ["direct_message"],
-            "bidirectional_scopes": ["direct_message"]
-        }))
-        .expect("accepted Contact row")
-    }
-
-    #[test]
-    fn scope_update_prepare_copies_fresh_lineage_cursor_and_full_set() {
-        let request = contact_scope_update_prepare(
-            accepted_contact_row_for_scope_update(),
-            vec![
-                arkret_sdk::contact_operations::ContactScope::Presence,
-                arkret_sdk::contact_operations::ContactScope::Invite,
-                arkret_sdk::contact_operations::ContactScope::Presence,
-            ],
-            arkret_sdk::ProtocolOperationId::new(
-                "ak:operation:0198f254-30c1-7f32-a1ab-4e52f4e14d9d",
-            )
-            .expect("operation id"),
-            arkret_sdk::IdempotencyKey::new("0198f254-30c1-7f32-a1ab-4e52f4e14d9d")
-                .expect("idempotency key"),
-        )
-        .expect("scope-update prepare");
-
-        let arkret_sdk::contact_operations::ContactScopeUpdateRequestBody::Prepare(prepare) =
-            request
-        else {
-            panic!("builder must return the prepare branch");
-        };
-        assert_eq!(prepare.version, 7);
-        assert_eq!(
-            prepare.contact_round_id.as_str(),
-            "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-        );
-        assert_eq!(
-            prepare.predecessor_event_ref.as_str(),
-            "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19"
-        );
-        assert_eq!(
-            prepare.granted_to_peer_scopes,
-            vec![
-                arkret_sdk::contact_operations::ContactScope::Invite,
-                arkret_sdk::contact_operations::ContactScope::Presence,
-            ]
-        );
-    }
-
-    #[test]
-    fn scope_update_prepare_allows_explicit_empty_replacement() {
-        let request = contact_scope_update_prepare(
-            accepted_contact_row_for_scope_update(),
-            Vec::new(),
-            arkret_sdk::ProtocolOperationId::new(
-                "ak:operation:0198f254-30c1-7f32-a1ab-4e52f4e14d9e",
-            )
-            .expect("operation id"),
-            arkret_sdk::IdempotencyKey::new("0198f254-30c1-7f32-a1ab-4e52f4e14d9e")
-                .expect("idempotency key"),
-        )
-        .expect("empty scope-update prepare");
-
-        let arkret_sdk::contact_operations::ContactScopeUpdateRequestBody::Prepare(prepare) =
-            request
-        else {
-            panic!("builder must return the prepare branch");
-        };
-        assert!(prepare.granted_to_peer_scopes.is_empty());
     }
 
     #[test]
@@ -2317,9 +1931,9 @@ mod tests {
                     "pair_key": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                     "realm_id": "ak:realm:ASZ8VNF9qzH4Hcjd-1qOOKONYlZmfQOIRvMYdkQ0XXBH",
                     "main_strand_id": "ak:strand:AcsXlJSItqSzy43Swu0nFz2ijj4Yaf0RgjmoTeivRt8M",
-                    "binding_event_ref": "ak:event:AZ6GqZWWvnQ2KFwbBD-MenomzWNz-31MUAuKzBXIP0zv"
+                    "binding_event_id": "ak:event:AZ6GqZWWvnQ2KFwbBD-MenomzWNz-31MUAuKzBXIP0zv"
                 },
-                "group_state_ref": "ak:event:AfR_M7E56E86OkxTne77vQ9fmdFkzpnxO_TBqB4ymjKV",
+                "group_state_event_id": "ak:event:AfR_M7E56E86OkxTne77vQ9fmdFkzpnxO_TBqB4ymjKV",
                 "send_blockers": []
             }))
             .expect("found Direct Conversation outcome");
@@ -2363,7 +1977,7 @@ mod tests {
                     "pair_key": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                     "realm_id": "ak:realm:ASZ8VNF9qzH4Hcjd-1qOOKONYlZmfQOIRvMYdkQ0XXBH",
                     "main_strand_id": "ak:strand:AcsXlJSItqSzy43Swu0nFz2ijj4Yaf0RgjmoTeivRt8M",
-                    "binding_event_ref": "ak:event:AZ6GqZWWvnQ2KFwbBD-MenomzWNz-31MUAuKzBXIP0zv"
+                    "binding_event_id": "ak:event:AZ6GqZWWvnQ2KFwbBD-MenomzWNz-31MUAuKzBXIP0zv"
                 },
                 "blockers": ["mls_reconcile_required"]
             }))

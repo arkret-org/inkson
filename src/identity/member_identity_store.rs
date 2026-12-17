@@ -75,15 +75,13 @@ impl MemberIdentityStore {
         };
         let candidates = stored
             .values()
-            .filter(|event| {
-                event.payload.realm_id.as_str() == realm_id && &event.payload.member_id == actor_id
-            })
+            .filter(|event| &event.payload.member_id == actor_id)
             .collect::<Vec<_>>();
         let mut issues = Vec::new();
         for event in &candidates {
             if let IdentityPayloadCarrier::MemberIdentity { member_identity } =
                 &event.payload.identity_payload
-                && (member_identity.realm_id != event.payload.realm_id
+                && (member_identity.realm_id.as_str() != realm_id
                     || member_identity.actor_id != event.payload.member_id
                     || !verify_member_identity_proof(member_identity))
             {
@@ -162,6 +160,16 @@ impl MemberIdentityStore {
             else {
                 continue;
             };
+            if &payload.member_id != actor_id
+                || actor_id
+                    .as_realm_actor_id()
+                    .is_some_and(|actor| actor.realm_id.as_str() != realm_id)
+                || event.get("scope_ref").is_some_and(|scope| {
+                    scope.get("realm_id").and_then(Value::as_str) != Some(realm_id)
+                })
+            {
+                continue;
+            }
             let decryption_pending = matches!(
                 payload.identity_payload,
                 IdentityPayloadCarrier::EncryptedPayload { .. },
@@ -199,8 +207,7 @@ impl MemberIdentityStore {
             if let Ok(event_id) = EventId::new(event_id_str.to_owned()) {
                 // Filter by (realm, actor, segment) per the helper's
                 // contract.
-                if stored_event.payload.realm_id != sdk_realm_id
-                    || &stored_event.payload.member_id != actor_id
+                if &stored_event.payload.member_id != actor_id
                     || !matches!(
                         stored_event.payload.segment,
                         MemberIdentitySegment::MemberIdentity
@@ -244,7 +251,7 @@ impl MemberIdentityStore {
                 &payload.identity_payload
             {
                 if member_identity.actor_id != payload.member_id
-                    || member_identity.realm_id != payload.realm_id
+                    || member_identity.realm_id != sdk_realm_id
                 {
                     continue;
                 }
@@ -452,8 +459,7 @@ mod tests {
         let signature = signer.sign(&canonical_bytes);
         identity.proof.signature = arkret_sdk::base64url_encode(signature.to_bytes());
         json!({
-            "realm_id": TEST_REALM,
-            "member_id": actor_id,
+            "member_actor_id": actor_id,
             "segment": "member_identity",
             "identity_payload": { "member_identity": identity },
         })
@@ -636,8 +642,7 @@ mod tests {
             "event_id": "ak:event:ASyFf0qTUQ55a2qZp5fuTXRnIgf3ovKChQZ_XSkxdIPK",
             "kind": "ak.member.identity.update",
             "payload": {
-                "realm_id": realm,
-                "member_id": actor_id,
+                "member_actor_id": actor_id,
                 "segment": "member_identity",
                 "identity_payload": {
                     "encrypted_payload": encrypted

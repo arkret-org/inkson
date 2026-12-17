@@ -2900,7 +2900,7 @@ pub fn english_translations() -> TranslationDict {
     dict.set("applets.existing", "Existing Realm actor");
     dict.set("applets.actor_did", "Actor principal DID");
     dict.set("applets.configure_actor", "Configure actor");
-    dict.set("applets.review_id", "Review request");
+    dict.set("applets.configuration_request_id", "Configuration request");
     dict.set("applets.signatures", "Approval signatures (JSON)");
     dict.set("applets.export_review", "Export review request");
     dict.set("applets.registration_event", "Registration event JSON");
@@ -5086,6 +5086,54 @@ fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("settings.devices.source_title", "Verified via {source}");
     dict.set("settings.devices.source_genesis", "account creation");
     dict.set("settings.devices.source_pairing_code", "pairing code");
+    dict.set("settings.devices.custody_self", "Self-custody");
+    dict.set("settings.devices.custody_enterprise", "Enterprise custody");
+    dict.set(
+        "settings.devices.generation",
+        "Generation {number} · {custody}.",
+    );
+    dict.set(
+        "settings.devices.anchor",
+        "This device is the anchor. Its authorization has no 90-day limit.",
+    );
+    dict.set(
+        "settings.devices.certificate",
+        "Approved by {issuer}. Expires {expiry}.",
+    );
+    dict.set(
+        "settings.devices.renew_soon",
+        "Renew within a week using an eligible device.",
+    );
+    dict.set(
+        "settings.devices.can_approve",
+        "This device can approve other endpoints.",
+    );
+    dict.set(
+        "settings.devices.cannot_approve",
+        "Approval requires the anchor or a first-level device.",
+    );
+    dict.set(
+        "settings.devices.authority_missing",
+        "Signing authority unavailable. Refresh the device list or use account recovery.",
+    );
+    dict.set(
+        "settings.devices.fenced",
+        "Previous generation. Only approve a device you still control.",
+    );
+    dict.set("settings.devices.authority_warning", "A service may hide a revocation on first contact. Revoking access cannot recover information already shared. Recover the account if no eligible device is online.");
+    dict.set(
+        "settings.devices.reconfirm_wait",
+        "Sign in on device {device} within 15 minutes to complete approval.",
+    );
+    dict.set("settings.devices.reconfirm_success", "Device approved.");
+    dict.set(
+        "settings.devices.reconfirm_failed",
+        "Device approval failed. {error}",
+    );
+    dict.set(
+        "settings.devices.source_reconfirmation",
+        "confirmed again after generation change",
+    );
     dict.set("settings.devices.source_recovery", "account recovery");
     dict.set(
         "settings.devices.state_title",
@@ -5112,6 +5160,8 @@ fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
     );
     dict.set("settings.devices.session_active", "Signed in");
     dict.set("settings.devices.session_inactive", "Not signed in");
+    dict.set("agents.key.reconfirm", "Reapprove this runtime key");
+    dict.set("settings.devices.reconfirm", "Approve rejoining");
     dict.set("settings.devices.revoke_self_blocked", "Cannot self-revoke");
     dict.set("settings.devices.revoke", "Revoke");
     dict.set("settings.devices.revoke_body_before", "This will write ");

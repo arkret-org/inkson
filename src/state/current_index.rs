@@ -1594,9 +1594,6 @@ impl CurrentIndex {
             progress_is_complete_cut(&progress, realm),
             "MLS admission requires a complete verified Realm current cut"
         );
-        let stream = arkret_wire::StreamRef::Realm {
-            realm_id: realm.clone(),
-        };
         let prefix = format!("{}target/{}/", self.prefix, hash(&realm.as_str())?);
         let mut after = None::<String>;
         let mut joined = std::collections::BTreeMap::new();
@@ -1643,9 +1640,7 @@ impl CurrentIndex {
                             serde_json::from_value(value)?;
                         binding.validate_shape()?;
                         anyhow::ensure!(
-                            binding.binding.realm_id == *realm
-                                && binding.binding.pair_key == pair_key
-                                && direct_binding.is_none(),
+                            binding.binding.pair_key == pair_key && direct_binding.is_none(),
                             "MLS admission Direct binding differs from its current selector"
                         );
                         direct_binding = Some(binding);
@@ -1972,9 +1967,6 @@ impl CurrentIndex {
         let arkret_sdk::ScopeRef::Realm { realm_id: realm } = scope else {
             anyhow::bail!("Call current requires an ordinary Realm scope");
         };
-        let expected_stream = arkret_sdk::StreamRef::Realm {
-            realm_id: realm.clone(),
-        };
         let _lease = self.acquire_lease().await?;
         anyhow::ensure!(
             !self.is_poisoned(),
@@ -2099,31 +2091,21 @@ impl CurrentIndex {
         let Some(installed) = installed else {
             return Ok(false);
         };
-        if ![&material.current_realm_head, &material.current_scope_head]
-            .into_iter()
-            .all(|head| installed.contains(head))
-        {
+        let head = &material.current_realm_head;
+        if !installed.contains(head) {
             return Ok(false);
         }
         for known in installed.iter().chain(&progress.observed_heads) {
-            for head in [&material.current_realm_head, &material.current_scope_head] {
-                require_compatible_stream_coordinates(known, head)?;
+            require_compatible_stream_coordinates(known, head)?;
+            if known.stream_ref == head.stream_ref
+                && (known.stream_position > head.stream_position
+                    || (known.stream_position == head.stream_position
+                        && known.commit_id != head.commit_id))
+            {
+                return Ok(false);
             }
         }
-        Ok(Some(installed)
-            .into_iter()
-            .flatten()
-            .chain(&progress.observed_heads)
-            .all(|known| {
-                [&material.current_realm_head, &material.current_scope_head]
-                    .into_iter()
-                    .all(|head| {
-                        head.stream_ref != known.stream_ref
-                            || known.stream_position < head.stream_position
-                            || (known.stream_position == head.stream_position
-                                && known.commit_id == head.commit_id)
-                    })
-            }))
+        Ok(true)
     }
 
     pub(crate) async fn read_progress(&self, realm: &str) -> anyhow::Result<CurrentRealmProgress> {
@@ -3897,15 +3879,13 @@ mod tests {
             stream_position: 1,
         };
         let material = arkret_models_collaboration::RealmSignalProductAuthority {
-            authority_commit_id: head.commit_id.clone(),
+            current_matches_historical: None,
 
             current_realm_head: head.clone(),
-            current_scope_head: head,
-            sent_at: chrono::Utc::now(),
             grants: vec![],
-            current_grants: vec![],
+            current_grants: Some(vec![]),
             historical_product_policies: vec![],
-            current_product_policies: vec![],
+            current_product_policies: Some(vec![]),
             owner_actions: vec![],
             profile_actions: vec![],
             agent: None,
@@ -4189,9 +4169,9 @@ mod tests {
             "revision":{"commit_id":commit_at(revision),"stream_position":revision},
             "value":{
                 "effective_scope":{"kind":"realm","realm_id":realm},
-                "genesis_event_ref":arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [1; 32]),
+                "genesis_event_id":arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [1; 32]),
                 "cipher_suite": "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519",
-                "current_mls_commit_event_ref":arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [2; 32]),
+                "current_mls_commit_event_id":arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [2; 32]),
                 "epoch":"1",
                 "current_key_access_revision":"1",
                 "covered_key_access_revision":"1",
@@ -4437,7 +4417,7 @@ mod tests {
         let index = index(&path, 0).await;
         let preview_window = json!({
             "stream_ref":{"kind":"realm","realm_id":REALM},
-            "head_commit_ref":COMMIT,
+            "head_commit_id":COMMIT,
             "next_position":2,
             "limited":true,
             "max_window_event_count":1,
@@ -4496,7 +4476,7 @@ mod tests {
         let window = |realm: &str, preview: bool| {
             let mut window = json!({
                 "stream_ref":{"kind":"realm","realm_id":realm},
-                "head_commit_ref":COMMIT,
+                "head_commit_id":COMMIT,
                 "next_position":2,
                 "limited":preview,
                 "max_window_event_count":1,
@@ -5944,7 +5924,7 @@ mod tests {
                 .is_some()
         );
     }
-    fn membership_row(realm: &str, actor: &str, revision: u64, membership: &str) -> CurrentState {
+    fn membership_row(_realm: &str, actor: &str, revision: u64, membership: &str) -> CurrentState {
         serde_json::from_value(json!({
             "selector":{"kind":"member_state","actor_id":{"kind":"service","service_id":actor}},
             "revision":{"commit_id":commit_at(revision),"stream_position":revision},
@@ -6221,7 +6201,7 @@ mod tests {
             let path = path();
             let store = index(&path, 0).await;
             let mut entry: CurrentState = serde_json::from_value(json!({
-                "selector":{"kind":"consent","peer_id":{
+                "selector":{"kind":"consent","peer_actor_id":{
                     "kind":"account","account_id":{
                         "principal_id":"ak:did_core:web:peer.example",
                         "station_id":"ak:did_core:web:peer-station.example"

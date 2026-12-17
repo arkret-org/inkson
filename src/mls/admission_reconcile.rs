@@ -432,7 +432,11 @@ fn member_join_route_from_current_original(
             let payload: arkret_sdk::InviteAcceptPayload =
                 serde_json::from_value(serde_json::to_value(&event.payload)?)?;
             payload.validate_actor(&event.actor_id)?;
-            payload.invitee_account_id
+            event
+                .actor_id
+                .as_account_id()
+                .cloned()
+                .context("invite acceptance requires a human Account")?
         }
         arkret_sdk::EventKind::RealmInviteLinkAccept => {
             let _payload: arkret_sdk::RealmInviteLinkAcceptPayload =

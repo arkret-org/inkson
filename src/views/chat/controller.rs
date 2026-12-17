@@ -7,7 +7,7 @@ pub(super) struct WatchRefreshTarget {
     base_url: String,
     credential: String,
     session: crate::transport::auth::AuthoringSessionFence,
-    request: arkret_sdk::StrandWatchCurrentRequestBody,
+    request: crate::watch_observation::StrandWatchTarget,
 }
 
 impl PartialEq for WatchRefreshTarget {
@@ -23,7 +23,7 @@ impl WatchRefreshTarget {
     fn capture(
         base_url: String,
         credential: String,
-        request: arkret_sdk::StrandWatchCurrentRequestBody,
+        request: crate::watch_observation::StrandWatchTarget,
     ) -> Option<Self> {
         let session = crate::transport::auth::AuthoringSessionFence::capture().ok()?;
         let account = request.watcher_actor_id.as_account_id()?;
@@ -389,7 +389,7 @@ pub(super) struct ChatController {
     pub new_channel_create_card: Cage<bool>,
     pub create_dialog_open: Cage<bool>,
     pub strand_watch_level: Cage<WatchLevel>,
-    pub strand_watch_current: Cage<Option<arkret_sdk::StrandWatchCurrentResponseBody>>,
+    pub strand_watch_current: Cage<Option<crate::watch_observation::StrandWatchObservation>>,
     pub strand_watch_pending: Cage<bool>,
     pub strand_watch_queued: Cage<bool>,
     pub strand_watch_request: Cage<u64>,
@@ -2131,7 +2131,7 @@ impl ChatController {
         &self,
         base_url: &str,
         credential: &str,
-        request: &arkret_sdk::StrandWatchCurrentRequestBody,
+        request: &crate::watch_observation::StrandWatchTarget,
     ) -> bool {
         self.strand_watch_refresh
             .get()
@@ -2151,7 +2151,7 @@ impl ChatController {
         mut self,
         base_url: String,
         api_token: String,
-        request: Option<arkret_sdk::StrandWatchCurrentRequestBody>,
+        request: Option<crate::watch_observation::StrandWatchTarget>,
     ) {
         let sequence = self.strand_watch_request.get_untracked().wrapping_add(1);
         let target =
@@ -2309,7 +2309,7 @@ impl ChatController {
         mut self,
         base_url: String,
         api_token: String,
-        request: arkret_sdk::StrandWatchCurrentRequestBody,
+        request: crate::watch_observation::StrandWatchTarget,
         level: Option<arkret_sdk::StrandWatchLevel>,
     ) {
         if self.strand_watch_pending.get_untracked()
@@ -2368,7 +2368,7 @@ impl ChatController {
         ticket: u64,
         target: WatchRefreshTarget,
         result: std::result::Result<
-            arkret_sdk::StrandWatchCurrentResponseBody,
+            crate::watch_observation::StrandWatchObservation,
             crate::transport::auth::ApiCallError,
         >,
     ) {
@@ -2442,7 +2442,7 @@ impl ChatController {
         mut self,
         base_url: String,
         credential: String,
-        request: arkret_sdk::StrandWatchCurrentRequestBody,
+        request: crate::watch_observation::StrandWatchTarget,
     ) {
         if self.strand_watch_pending.get_untracked() || !self.strand_watch_queued.get_untracked() {
             return;
@@ -3169,7 +3169,7 @@ mod composer_target_tests {
             device.as_str(),
         ));
         let _signer = crate::event_signer::ActiveSignerTestGuard::replace(Some(signer.clone()));
-        let request = arkret_sdk::StrandWatchCurrentRequestBody {
+        let request = crate::watch_observation::StrandWatchTarget {
             realm_id: arkret_sdk::RealmId::new(
                 "ak:realm:ATwcYH9whQqNBoigPl_CUBVI-Uq5clybecpwS8awgc1Q",
             )

@@ -59,7 +59,7 @@ async fn personal_sidecar_preview_has_no_full_current_or_pcr_reads() {
     let frame = serde_json::from_value(json!({
         "kind": "delta", "cursor": "ak:cursor:Yg",
         "sidecar_windows":[{"window":{
-            "stream_ref": target, "head_commit_ref": arkret_wire::StreamCommitId::from_digest([42;32]),
+            "stream_ref": target, "head_commit_id": arkret_wire::StreamCommitId::from_digest([42;32]),
             "next_position": 8, "limited": true, "max_window_event_count": 2,
             "complete": true, "preview_only": true
         },"committed_events":[]}]

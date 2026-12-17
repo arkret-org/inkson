@@ -1,5 +1,5 @@
 //! Account security transport helpers (`G-09`):
-//! - SessionGrant revocation (`ak.gate.account.command.revoke_session.v1`)
+//! - SessionGrant revocation (`ak.gate.account.session_grant.command.revoke.v1`)
 
 /// Build a validated `SessionRevokeRequestBody` targeting either one
 /// `SessionGrantId`, one `DeviceId`, or all sessions.
@@ -12,7 +12,7 @@ pub fn build_session_revoke_request(
         target_session_grant_id,
         target_device_id,
         all_sessions: all_sessions.then_some(true),
-        proof: None,
+        request_id: arkret_sdk::RequestId::new_v7_at(crate::clock::now_unix_ms()),
     };
     request.validate_shape()?;
     Ok(request)

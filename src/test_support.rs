@@ -78,6 +78,8 @@ pub(crate) fn device_claim_attestation(
     };
     let bytes = arkret_sdk::base64url_decode(package.keypackage.as_bytes()).unwrap();
     let leaf = arkret_sdk::mls::author_leaf_from_key_package_bytes(&bytes, 0).unwrap();
+    proof.endpoint_auth_bundle_id =
+        arkret_sdk::mls::endpoint_auth_bundle_id_from_key_package_bytes(&bytes).unwrap();
     proof.actor_id = package.actor_id.clone();
     let station = &package.actor_id.as_account_id().unwrap().station_id;
     proof.issuer_station_id = station.clone();
@@ -245,6 +247,41 @@ pub(crate) fn realm_id(value: &str) -> arkret_sdk::RealmId {
 #[cfg(test)]
 pub(crate) mod committed_event;
 
+pub(crate) async fn retain_anchor(
+    observed: chrono::DateTime<chrono::Utc>,
+) -> (
+    crate::secure_key_store::DefaultSecureKeyStoreTestGuard,
+    crate::state::PersistedDeviceAuthoringAuthority,
+) {
+    let f = committed_event::endpoint_anchor();
+    let outcome = committed_event::anchor_directory(observed);
+    let store = std::sync::Arc::new(garth::MemorySecureKeyStore::default());
+    garth::endpoint_auth::verified_directory_device(
+        store.as_ref(),
+        &f.account,
+        &f.device_id,
+        &outcome,
+        observed,
+    )
+    .await
+    .unwrap();
+    let guard = crate::secure_key_store::DefaultSecureKeyStoreTestGuard::replace(store);
+    let persisted = crate::state::PersistedDeviceAuthoringAuthority {
+        account_id: f.account.clone(),
+        device_id: f.device_id.clone(),
+        device_projection: outcome.device_keys[0].device_keys[&f.device_id]
+            .device_projection
+            .clone(),
+        authoring_generation: crate::identity::authoring_generation::AuthoringGeneration {
+            authority_model:
+                crate::identity::authoring_generation::AuthoringAuthorityModel::AcceptedDevice,
+            authority_principal_id: f.account.principal_id.clone(),
+            generation_ref: "1".into(),
+        },
+    };
+    (guard, persisted)
+}
+
 /// Resolvable DID for a principal given in either accepted form.
 ///
 /// `ActiveAccountContext::new` re-projects this DID and rejects the context
@@ -388,9 +425,9 @@ pub(crate) fn install_accepted_mls_group_at_epoch(
         },
         "value": {
             "effective_scope": effective_scope,
-            "genesis_event_ref": genesis_ref,
+            "genesis_event_id": genesis_ref,
             "cipher_suite": "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519",
-            "current_mls_commit_event_ref": genesis_ref,
+            "current_mls_commit_event_id": genesis_ref,
             "epoch": (epoch).to_string(),
             "current_key_access_revision": (key_access_revision).to_string(),
             "covered_key_access_revision": (key_access_revision).to_string(),
@@ -475,9 +512,9 @@ pub(crate) fn key_backup_summary_fixture(body: &serde_json::Value) -> arkret_sdk
         backup_version: arkret_sdk::NonEmptyString::new(backup.backup_version).unwrap(),
         series_id: backup.series_id,
         series_sequence: backup.series_sequence,
-        supersedes_id: backup.supersedes_id.map(Some),
+        supersedes_id: backup.supersedes_id,
         supersedes_digest: backup.supersedes_digest,
-        expires_at: backup.expires_at,
+        expires_at: backup.expires_at.flatten(),
         created_at: backup.created_at,
         updated_at: backup.updated_at,
         ciphertext_digest: backup.ciphertext_digest,
@@ -485,7 +522,13 @@ pub(crate) fn key_backup_summary_fixture(body: &serde_json::Value) -> arkret_sdk
             recipient_method: backup.encryption.recipient_method,
             recipient_key_ref: backup.encryption.recipient_key_ref,
         },
-        retention: None,
+        retention: backup.retention.map(|retention| {
+            serde_json::to_value(retention)
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .clone()
+        }),
         contents: backup.contents,
         replaced_by_backup_id: None,
     }
@@ -506,19 +549,16 @@ pub(crate) fn key_backup_envelope_fixture(
                 "station_id": "ak:did_core:web:station.example"
             }
         },
-        "backup_kind": "secret_storage",
         "backup_version": "kb_test_v1",
         "series_id": series,
         "series_sequence": sequence,
         "created_at": format!("2026-05-{:02}T00:00:00.000Z", sequence + 1),
         "encryption": {
-            "recipient_method": recipient_method,
+            "recipient_kind": recipient_method,
             "aead": {"name": "chacha20_poly1305", "nonce": "AAAAAAAAAAAAAAAA"}
         },
-        "domain_separation": {"subdomain": "key_backup"},
         "contents": [{"item_kind": item_kind, "secret_id": "test_secret"}],
         "ciphertext": "AA",
-        "ciphertext_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "signature_proof": {
             "device_id": "ak:device:0196419b-0000-7000-8000-000000000001",
             "verification_method": "did:web:alice.example#device",

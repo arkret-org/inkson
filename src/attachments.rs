@@ -41,7 +41,6 @@ pub(crate) struct AttachmentObject {
     pub context: Option<AttachmentContentKeyContext>,
     pub checkpoint: Option<garth::mls::checkpoint::MlsLocalCheckpointEnvelope>,
     pub state_tree_ref: Option<arkret_sdk::BlobRef>,
-    pub nonce_prefix: Option<arkret_sdk::Base64UrlString>,
     pub prepared: Option<PreparedAttachment>,
     pub uploaded: bool,
     pub submitted_operation: Option<String>,
@@ -276,9 +275,7 @@ impl AttachmentObject {
         );
         let encrypted = self.context.is_some();
         anyhow::ensure!(
-            encrypted == self.checkpoint.is_some()
-                && encrypted == self.state_tree_ref.is_some()
-                && encrypted == self.nonce_prefix.is_some(),
+            encrypted == self.checkpoint.is_some() && encrypted == self.state_tree_ref.is_some(),
             "attachment frozen state is incomplete"
         );
         if let Some(context) = &self.context {
@@ -297,13 +294,6 @@ impl AttachmentObject {
                     && context.encryption_algorithm == arkret_crypto::blob_aead::ALG_STREAM_XCHACHA,
                 "attachment intent binding differs"
             );
-            let prefix = arkret_sdk::canonical::base64url_decode(
-                self.nonce_prefix
-                    .as_ref()
-                    .ok_or_else(|| anyhow::anyhow!("missing nonce prefix"))?
-                    .as_str(),
-            )?;
-            anyhow::ensure!(prefix.len() == 19, "attachment nonce prefix differs");
         }
         anyhow::ensure!(
             self.long_text == self.text_prefix.is_some()
@@ -374,6 +364,9 @@ impl AttachmentObject {
         let count = arkret_models_crypto::stream_segment_count(self.input_size, SEGMENT_BYTES)?;
         let expected = self.input_digest.as_ref().ok_or_else(||anyhow::anyhow!("attachment source is incomplete; select the file again or remove the interrupted object"))?;
         // Verify the durable source before restoring a secret or encrypting.
+        // Bind the second pass to the verified bytes, including across awaits.
+        // A frozen content-key salt may never encrypt a changed segment.
+        let mut part_digests = Vec::new();
         let mut input_hasher = arkret_sdk::canonical::ContentHasher::new(self.digest_suite);
         for index in 0..count {
             let input = chunks.read_part("input", index).await?;
@@ -385,6 +378,7 @@ impl AttachmentObject {
                 input.len() as u64 == length,
                 "frozen attachment source geometry differs"
             );
+            part_digests.push(arkret_sdk::canonical::sha256_digest(&input));
             input_hasher.update(&input);
         }
         anyhow::ensure!(
@@ -461,14 +455,6 @@ impl AttachmentObject {
                 media_type: self.media_type.clone(),
                 segment_bytes: SEGMENT_BYTES,
             };
-            let prefix: [u8; 19] = arkret_sdk::canonical::base64url_decode(
-                self.nonce_prefix
-                    .as_ref()
-                    .ok_or_else(|| anyhow::anyhow!("missing prefix"))?
-                    .as_str(),
-            )?
-            .try_into()
-            .map_err(|_| anyhow::anyhow!("invalid prefix"))?;
             let resolver = |r: &EncryptedAttachmentGroupStateRef| {
                 r.event_id().ok().filter(|id| id == &reference).map(|_| {
                     arkret_crypto::blob_aead::ResolvedAttachmentGroupState {
@@ -482,11 +468,14 @@ impl AttachmentObject {
                 self.input_size,
                 &key,
                 &parameters,
-                prefix,
                 &resolver,
             )?;
             for index in 0..count {
                 let input = chunks.read_part("input", index).await?;
+                anyhow::ensure!(
+                    arkret_sdk::canonical::sha256_digest(&input) == part_digests[index as usize],
+                    "attachment source changed after validation"
+                );
                 let ciphertext = encoder.push_segment(&input)?;
                 chunks.write_part("ciphertext", index, &ciphertext).await?;
             }
@@ -494,6 +483,10 @@ impl AttachmentObject {
         } else {
             for index in 0..count {
                 let input = chunks.read_part("input", index).await?;
+                anyhow::ensure!(
+                    arkret_sdk::canonical::sha256_digest(&input) == part_digests[index as usize],
+                    "attachment source changed after validation"
+                );
                 chunks.write_part("ciphertext", index, &input).await?;
             }
             None
@@ -652,12 +645,6 @@ pub(crate) async fn private_message_body(
                     context: Some(context),
                     checkpoint: Some(checkpoint),
                     state_tree_ref: Some(current.public_tree_ref),
-                    nonce_prefix: Some(
-                        arkret_sdk::Base64UrlString::new(arkret_sdk::canonical::base64url_encode(
-                            arkret_crypto::blob_aead::fresh_stream_nonce_prefix()?,
-                        ))
-                        .map_err(anyhow::Error::msg)?,
-                    ),
                     prepared: None,
                     uploaded: false,
                     submitted_operation: None,

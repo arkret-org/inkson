@@ -2310,11 +2310,7 @@ mod tests {
             genesis_commit: commit.clone(),
             producer_signer_fact: None,
             authority_transitions: vec![],
-            current_generation: 0,
-            current_service_id: fixture::core_id(fixture::STATION_ID),
             current_route_record: serde_json::json!({}),
-            realm_stream_head: head.clone(),
-            bundle_issued_at: time,
             current_assertion: RealmAuthorityCurrentAssertion {
                 realm_id: event.require_realm_id().unwrap().clone(),
                 current_generation: 0,
@@ -3049,20 +3045,25 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        let now = accepted.authority_root().unwrap().bundle_issued_at;
+        let now = accepted
+            .authority_root()
+            .unwrap()
+            .current_assertion
+            .signature
+            .created_at;
         // These fixtures check atomic storage, not authenticated source evidence.
         let outcome: arkret_models_crypto::KeysQueryResponseBody = serde_json::from_value(serde_json::json!({
             "device_keys": [{"account_id": intent.owner_actor_id().as_account_id().unwrap(), "device_keys": {
-                CREATOR_DEVICE: {"signer_evidence_ref": "ak:signer_evidence:sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                CREATOR_DEVICE: {"endpoint_auth_bundle_id":crate::test_support::committed_event::endpoint_anchor().endpoint_auth_bundle.endpoint_auth_bundle_id, "signer_evidence_id": "ak:signer_evidence:sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                     "trust_algorithms": [], "device_projection": {
                         "device_signing_key_did": format!("did:key:{}", arkret_sdk::ed25519_pubkey_to_did_key_multibase(ed25519_dalek::SigningKey::from_bytes(&[11; 32]).verifying_key().as_bytes())),
                         "hpke_key": "hpke-test", "device_authorize_event_id": intent.scope_create_event_id(),
-                        "authorized_generation_ref": 7, "device_status": "active",
+                        "authorized_device_generation": 7, "device_status": "active",
                         "attested_at": arkret_sdk::canonical::format_timestamp_canonical(now), "expires_at": arkret_sdk::canonical::format_timestamp_canonical(now + chrono::TimeDelta::minutes(5)),
                         "authorization_window": {"not_before": arkret_sdk::canonical::format_timestamp_canonical(now), "expires_at": null}
                     }}
             }}], "device_generations": [{"account_id": intent.owner_actor_id().as_account_id().unwrap(),
-                "generation_state": {"current_device_generation_ref": 7}}]
+                "generation_state": {"current_device_generation": 7}}]
         })).unwrap();
         let device =
             MlsCreatorBootstrapDeviceAuthority::from_self_keys_query(&intent, &outcome, now)

@@ -38,7 +38,7 @@ for (const boundary of ["session", "projection", "authorization"] as const) {
 
       // Freeze the already admitted holder cut. Background refreshes cannot
       // replace it while the browser clock passes the selected boundary.
-      await page.route("**/_arkret/self/keys/query", (route) => route.abort());
+      await page.route("**/_arkret/self/keys/lookup", (route) => route.abort());
       await page.route("**/_arkret/self/auth/**", (route) => route.abort());
       // Change wall time while keeping existing Wasm timers at normal speed.
       // The search task rechecks wall time at least every 60 seconds.

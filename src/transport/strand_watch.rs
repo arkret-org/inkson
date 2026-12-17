@@ -1,13 +1,12 @@
 //! Self watch writes use the Station's exact current value as their CAS preimage.
 
-use arkret_sdk::{
-    StrandWatchCurrentRequestBody, StrandWatchCurrentResponseBody, StrandWatchLevel,
-    StrandWatchSetPayload, StrandWatchValue,
-};
+use arkret_sdk::{StrandWatchLevel, StrandWatchSetPayload, StrandWatchValue};
+
+use crate::watch_observation::{StrandWatchObservation, StrandWatchTarget};
 
 pub(crate) fn payload_from_current(
-    request: &StrandWatchCurrentRequestBody,
-    current: &StrandWatchCurrentResponseBody,
+    request: &StrandWatchTarget,
+    current: &StrandWatchObservation,
     level: Option<StrandWatchLevel>,
 ) -> anyhow::Result<StrandWatchSetPayload> {
     anyhow::ensure!(
@@ -18,8 +17,8 @@ pub(crate) fn payload_from_current(
         .validate_for_request(request)
         .map_err(anyhow::Error::msg)?;
     let head = match current {
-        StrandWatchCurrentResponseBody::NeverWritten { stream_head, .. }
-        | StrandWatchCurrentResponseBody::Current { stream_head, .. } => stream_head,
+        StrandWatchObservation::NeverWritten { stream_head, .. }
+        | StrandWatchObservation::Current { stream_head, .. } => stream_head,
     };
     anyhow::ensure!(
         matches!(&head.stream_ref,
@@ -27,29 +26,21 @@ pub(crate) fn payload_from_current(
         "self watch requires a current Realm-stream cut"
     );
     let publication = match current {
-        StrandWatchCurrentResponseBody::Current {
+        StrandWatchObservation::Current {
             current_state: result,
             ..
         } => match result.value {
             StrandWatchValue::Set(value) => value.level_public,
             StrandWatchValue::Cleared(()) => None,
         },
-        StrandWatchCurrentResponseBody::NeverWritten { .. } => None,
+        StrandWatchObservation::NeverWritten { .. } => None,
     };
     let mut payload = match level {
-        Some(level) => StrandWatchSetPayload::set(
-            request.strand_id.clone(),
-            request.watcher_actor_id.clone(),
-            level,
-            publication,
-        ),
-        None => StrandWatchSetPayload::clear(
-            request.strand_id.clone(),
-            request.watcher_actor_id.clone(),
-        ),
+        Some(level) => StrandWatchSetPayload::set(request.strand_id.clone(), level, publication),
+        None => StrandWatchSetPayload::clear(request.strand_id.clone()),
     };
     // A written null is a CAS value; it must never become an omitted guard.
-    if let StrandWatchCurrentResponseBody::Current {
+    if let StrandWatchObservation::Current {
         current_state: result,
         ..
     } = current
@@ -59,16 +50,16 @@ pub(crate) fn payload_from_current(
     Ok(payload)
 }
 
-pub(crate) fn current_level(current: &StrandWatchCurrentResponseBody) -> StrandWatchLevel {
+pub(crate) fn current_level(current: &StrandWatchObservation) -> StrandWatchLevel {
     match current {
-        StrandWatchCurrentResponseBody::Current {
+        StrandWatchObservation::Current {
             current_state: result,
             ..
         } => match result.value {
             StrandWatchValue::Set(value) => value.level,
             StrandWatchValue::Cleared(()) => StrandWatchLevel::MentionsOnly,
         },
-        StrandWatchCurrentResponseBody::NeverWritten { .. } => StrandWatchLevel::MentionsOnly,
+        StrandWatchObservation::NeverWritten { .. } => StrandWatchLevel::MentionsOnly,
     }
 }
 
@@ -77,18 +68,18 @@ pub(crate) fn current_level(current: &StrandWatchCurrentResponseBody) -> StrandW
 struct WatchCutChanging;
 
 fn validate_own_observation(
-    current: &StrandWatchCurrentResponseBody,
+    current: &StrandWatchObservation,
     before: &arkret_sdk::RealmStateSnapshot,
     after: &arkret_sdk::RealmStateSnapshot,
 ) -> anyhow::Result<()> {
     let (realm, generation, head) = match current {
-        StrandWatchCurrentResponseBody::NeverWritten {
+        StrandWatchObservation::NeverWritten {
             realm_id,
             governance_generation,
             stream_head,
             ..
         }
-        | StrandWatchCurrentResponseBody::Current {
+        | StrandWatchObservation::Current {
             realm_id,
             governance_generation,
             stream_head,
@@ -115,7 +106,7 @@ fn validate_own_observation(
     if before_head != after_head || head != after_head {
         return Err(WatchCutChanging.into());
     }
-    if let StrandWatchCurrentResponseBody::Current {
+    if let StrandWatchObservation::Current {
         current_state: result,
         ..
     } = current
@@ -134,8 +125,8 @@ fn validate_own_observation(
 
 pub(crate) async fn read(
     http: &arkret_sdk::http_client::Client,
-    request: &StrandWatchCurrentRequestBody,
-) -> anyhow::Result<StrandWatchCurrentResponseBody> {
+    request: &StrandWatchTarget,
+) -> anyhow::Result<StrandWatchObservation> {
     // Only reobserve a changing read cut. No Event has been authored here;
     // submission refusal, unknown outcome and whole-value CAS are never retried.
     for attempt in 0..3 {
@@ -154,8 +145,8 @@ pub(crate) async fn read(
 
 async fn read_once(
     http: &arkret_sdk::http_client::Client,
-    request: &StrandWatchCurrentRequestBody,
-) -> anyhow::Result<StrandWatchCurrentResponseBody> {
+    request: &StrandWatchTarget,
+) -> anyhow::Result<StrandWatchObservation> {
     let client = crate::transport::own_station_results::client_for_http(http).await?;
     anyhow::ensure!(
         request.watcher_actor_id.as_account_id() == Some(client.session()?.account_id()),
@@ -171,7 +162,48 @@ async fn read_once(
         .await?;
     garth::own_station_results::consume_bound_snapshot(&before, before.request())?;
     client.check_session()?;
-    let current = http.strand_watch_current(request).await?;
+    use arkret_models_collaboration::strand_watch_operations::{
+        StrandWatchCurrentSelector, StrandWatchSelectorKind,
+    };
+    use arkret_sdk::exact_current_state::{
+        ExactCurrentState, ExactCurrentStateReadRequestBody, ExactCurrentStateReadResponseBody,
+        ExactCurrentStateSelector, NeverWrittenExactCurrentSelector,
+    };
+    let exact = ExactCurrentStateReadRequestBody {
+        stream_ref: before.request().clone(),
+        selector: ExactCurrentStateSelector::StrandWatch(StrandWatchCurrentSelector {
+            kind: StrandWatchSelectorKind::StrandWatch,
+            strand_id: request.strand_id.clone(),
+            watcher_actor_id: request.watcher_actor_id.clone(),
+        }),
+    };
+    let read = client
+        .exact_current_state(&exact, before.value()?.governance_generation)
+        .await?;
+    let current = match read.into_value()? {
+        ExactCurrentStateReadResponseBody::Present {
+            governance_generation,
+            effective_stream_head,
+            current_state: ExactCurrentState::StrandWatch(current_state),
+            attribution: None,
+        } => StrandWatchObservation::Current {
+            realm_id: request.realm_id.clone(),
+            governance_generation,
+            stream_head: effective_stream_head,
+            current_state,
+        },
+        ExactCurrentStateReadResponseBody::NeverWritten {
+            governance_generation,
+            effective_stream_head,
+            selector: NeverWrittenExactCurrentSelector::StrandWatch(selector),
+        } => StrandWatchObservation::NeverWritten {
+            realm_id: request.realm_id.clone(),
+            governance_generation,
+            stream_head: effective_stream_head,
+            selector,
+        },
+        _ => anyhow::bail!("exact current result did not identify the requested watch cell"),
+    };
     client.check_session()?;
     payload_from_current(request, &current, None)?;
     let after = client
@@ -189,9 +221,9 @@ async fn read_once(
 
 pub(crate) async fn write(
     http: &arkret_sdk::http_client::Client,
-    request: &StrandWatchCurrentRequestBody,
+    request: &StrandWatchTarget,
     level: Option<StrandWatchLevel>,
-) -> anyhow::Result<StrandWatchCurrentResponseBody> {
+) -> anyhow::Result<StrandWatchObservation> {
     let before = read(http, request).await?;
     let payload = payload_from_current(request, &before, level)?;
     let operation =
@@ -219,7 +251,7 @@ pub(crate) async fn write(
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("watch submission omits Commit"))?;
     let after = read(http, request).await?;
-    let StrandWatchCurrentResponseBody::Current {
+    let StrandWatchObservation::Current {
         governance_generation,
         stream_head,
         current_state: result,
@@ -229,11 +261,11 @@ pub(crate) async fn write(
         anyhow::bail!("accepted watch write has no durable current result");
     };
     let before_generation = match before {
-        StrandWatchCurrentResponseBody::NeverWritten {
+        StrandWatchObservation::NeverWritten {
             governance_generation,
             ..
         }
-        | StrandWatchCurrentResponseBody::Current {
+        | StrandWatchObservation::Current {
             governance_generation,
             ..
         } => governance_generation,
@@ -262,8 +294,8 @@ mod tests {
     fn observation(
         value: Option<serde_json::Value>,
     ) -> (
-        StrandWatchCurrentRequestBody,
-        StrandWatchCurrentResponseBody,
+        StrandWatchTarget,
+        StrandWatchObservation,
         arkret_sdk::RealmAuthorityBundle,
     ) {
         let realm =
@@ -282,7 +314,7 @@ mod tests {
             "ak:device:0196419b-0000-7000-8000-000000000001",
         );
         let realm = bundle.realm_id.clone();
-        let request = StrandWatchCurrentRequestBody {
+        let request = StrandWatchTarget {
             realm_id: realm.clone(),
             strand_id: strand.clone(),
             watcher_actor_id: rows[0].event.actor_id.clone(),
@@ -290,10 +322,10 @@ mod tests {
         let selector = json!({"kind":"strand_watch","strand_id":strand,"watcher_actor_id":request.watcher_actor_id});
         let current = match value {
             None => {
-                json!({"status":"never_written","realm_id":realm,"governance_generation":bundle.current_generation.to_string(),"stream_head":bundle.realm_stream_head,"selector":selector})
+                json!({"status":"never_written","realm_id":realm,"governance_generation":bundle.current_assertion.current_generation.to_string(),"stream_head":bundle.current_assertion.realm_stream_head,"selector":selector})
             }
             Some(value) => {
-                json!({"status":"current","realm_id":realm,"governance_generation":bundle.current_generation.to_string(),"stream_head":bundle.realm_stream_head,"current_state":{
+                json!({"status":"current","realm_id":realm,"governance_generation":bundle.current_assertion.current_generation.to_string(),"stream_head":bundle.current_assertion.realm_stream_head,"current_state":{
                 "selector":selector,
                 "revision":{"commit_id":rows[0].commit.commit_id,"stream_position":rows[0].commit.stream_position},"value":value}})
             }
@@ -357,7 +389,7 @@ mod tests {
         let (request, current, _) = observation(None);
         let mut wire = serde_json::to_value(current).unwrap();
         wire["stream_head"]["stream_ref"] = json!({"kind":"realm","realm_id":"ak:realm:AQJmSg1s9QyzppFeJL40dN92YVHZeLdBBt3UWHa9XNOD"});
-        let foreign: StrandWatchCurrentResponseBody = serde_json::from_value(wire).unwrap();
+        let foreign: StrandWatchObservation = serde_json::from_value(wire).unwrap();
         assert!(payload_from_current(&request, &foreign, None).is_err());
     }
 
@@ -369,17 +401,21 @@ mod tests {
             history_basis: None,
             snapshot_id: arkret_sdk::RealmSnapshotId::from_digest([3; 32]),
             realm_id: Some(bundle.realm_id.clone()),
-            governance_generation: bundle.current_generation,
-            visible_stream_heads: vec![bundle.realm_stream_head.clone()],
+            governance_generation: bundle.current_assertion.current_generation,
+            visible_stream_heads: vec![bundle.current_assertion.realm_stream_head.clone()],
             current_state_entries: vec![],
             retention_and_history_floor: arkret_sdk::RetentionAndHistoryFloor {
                 history_access: arkret_sdk::HistoryAccess::SinceJoin,
                 stream_floors: vec![arkret_sdk::StreamHistoryFloor {
-                    stream_ref: bundle.realm_stream_head.stream_ref.clone(),
+                    stream_ref: bundle
+                        .current_assertion
+                        .realm_stream_head
+                        .stream_ref
+                        .clone(),
                     oldest_position: 0,
                 }],
             },
-            created_at: bundle.bundle_issued_at,
+            created_at: bundle.current_assertion.signature.created_at,
             signature,
         }
     }
@@ -411,7 +447,7 @@ mod tests {
     fn same_cut_watch_value_requires_the_original_signed_row() {
         let (_, current, bundle) = observation(Some(json!({"level":"all","level_public":false})));
         let mut original = cut(&bundle);
-        let StrandWatchCurrentResponseBody::Current {
+        let StrandWatchObservation::Current {
             current_state: result,
             ..
         } = &current

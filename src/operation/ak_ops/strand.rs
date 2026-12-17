@@ -134,8 +134,8 @@ pub fn strand_tracks_update_disable(
     );
     let patch = json!({
         (format!("tracks.{track}.enabled")): { "$op": "set", "value": false },
-        (format!("tracks.{track}.is_primary")): { "$op": "set", "value": false },
-        (format!("tracks.{other}.is_primary")): { "$op": "set", "value": true }
+        (format!("tracks.{track}.primary")): { "$op": "set", "value": false },
+        (format!("tracks.{other}.primary")): { "$op": "set", "value": true }
     });
     strand_tracks_update(realm_id, actor, strand_id, patch)
 }
@@ -152,8 +152,8 @@ pub fn strand_tracks_update_set_primary(
         "unknown Strand track: {track}"
     );
     let patch = json!({
-        "tracks.discussion.is_primary": { "$op": "set", "value": track == "discussion" },
-        "tracks.synthesis.is_primary": { "$op": "set", "value": track == "synthesis" }
+        "tracks.discussion.primary": { "$op": "set", "value": track == "discussion" },
+        "tracks.synthesis.primary": { "$op": "set", "value": track == "synthesis" }
     });
     strand_tracks_update(realm_id, actor, strand_id, patch)
 }

@@ -75,7 +75,7 @@ fn accepted_encrypted_poll_is_counted_only_after_receiver_aead() {
             definition.clone()
         } else {
             json!({"kind":"ak.content.poll.response","body":"Vote","poll_response":{
-                "poll_ref":arkret_sdk::MessageId::from_event_id(definition_id.as_ref().unwrap()),"selections":["yes"]}})
+                "poll_message_id":arkret_sdk::MessageId::from_event_id(definition_id.as_ref().unwrap()),"selections":["yes"]}})
         };
         let event = arkret_test_kit::signed_event::SignedEventFixtureBuilder::new(
             "ak.message.create",
@@ -129,7 +129,7 @@ fn accepted_encrypted_poll_is_counted_only_after_receiver_aead() {
             definition_id = Some(row.event.event_id.clone());
         }
         row.commit.event_ref = row.event.event_id.clone();
-        assert!(row.event.payload.get("poll_response_heads").is_none());
+        assert!(!row.event.payload.contains_key("poll_response_heads"));
     }
     let station = FixtureStation::did_web();
     let mut previous = bundle.genesis_commit.commit_id.clone();
@@ -138,8 +138,8 @@ fn accepted_encrypted_poll_is_counted_only_after_receiver_aead() {
         row.commit = station.seal_commit(row.commit.clone());
         previous = row.commit.commit_id.clone();
     }
-    bundle.realm_stream_head.commit_id = previous;
-    bundle.current_assertion.realm_stream_head = bundle.realm_stream_head.clone();
+    bundle.current_assertion.realm_stream_head.commit_id = previous;
+
     let nonce = bundle.current_assertion.nonce.clone();
     station.reassert_for_nonce(&mut bundle, nonce.clone(), fixture_time(50));
     let freshness = arkret_identity::RealmAuthorityFreshness::new(fixture_time(100), nonce.clone());
@@ -165,11 +165,16 @@ fn accepted_encrypted_poll_is_counted_only_after_receiver_aead() {
     let page = replica
         .apply_verified_scan(
             &StreamScanRequestBody {
-                stream_ref: bundle.realm_stream_head.stream_ref.clone(),
+                stream_ref: bundle
+                    .current_assertion
+                    .realm_stream_head
+                    .stream_ref
+                    .clone(),
                 direction: StreamScanDirection::After(None),
                 limit: 100,
             },
             StreamScanResponseBody {
+                endpoint_auth_bundles: vec![],
                 committed_events: committed,
                 readable_floor: Some(ReadableFloor {
                     oldest_position: 0,

@@ -527,15 +527,13 @@ mod tests {
             ContentRecoveryScopeCleanupResponseBody::Pending(_) => unreachable!(),
         };
         if let ContentRecoveryScopeCleanupResponseBody::Retired(ref mut retired) = response.delivery
-        {
-            if let ContentScopeRetirementProof::Removed { signature, .. } =
+            && let ContentScopeRetirementProof::Removed { signature, .. } =
                 &mut retired.cleanup.retirement_proof
-            {
-                signature.signature = arkret_sdk::Base64UrlString::new(
-                    arkret_sdk::canonical::base64url_encode([0x11u8; 64]),
-                )
-                .unwrap();
-            }
+        {
+            signature.signature = arkret_sdk::Base64UrlString::new(
+                arkret_sdk::canonical::base64url_encode([0x11u8; 64]),
+            )
+            .unwrap();
         }
         assert!(
             verify_retired_response(

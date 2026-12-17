@@ -72,8 +72,8 @@ export function remainingOperationMock(context: Context) {
     const knownRealm = (id: string) => context.nativeFixtures.get(id);
 
     if (operation === "ak.edge.applet.read.ping.v1" || operation === "ak.edge.applet.read.describe.v1"
-        || operation === "ak.edge.applet.read.protocol_metadata.v1"
-        || operation === "ak.edge.applet.realm.read.resolve.v1" || operation === "ak.edge.applet.third_party_locations.read.list.v1"
+        || operation === "ak.edge.applet.protocol.resource.get.v1"
+        || operation === "ak.edge.applet.realm.read.resolve.v1" || operation === "ak.edge.applet.third_party_location.read.resolve.v1"
         || (operation === "ak.server.read.describe.v1" && url.hostname === "applet.example")) {
       if (url.hostname !== "applet.example") return fail("not_found", "Applet metadata belongs to its own Service");
       const resolution = context.appletResolution();
@@ -82,9 +82,9 @@ export function remainingOperationMock(context: Context) {
         return respond({ protocol: "contract", display_name: "Contract protocol",
           field_definitions: { external_id: { field_required: true, value_kind: "string" } } });
       }
-      if (operation === "ak.edge.applet.realm.read.resolve.v1" || operation === "ak.edge.applet.third_party_locations.read.list.v1") {
+      if (operation === "ak.edge.applet.realm.read.resolve.v1" || operation === "ak.edge.applet.third_party_location.read.resolve.v1") {
         let external = decodeURIComponent(url.pathname.split("/").at(-1)!);
-        if (operation === "ak.edge.applet.third_party_locations.read.list.v1") {
+        if (operation === "ak.edge.applet.third_party_location.read.resolve.v1") {
           const request = Object.fromEntries(url.searchParams);
           context.validate("schemas/applet-edge-operations.schema.json#/$defs/third_party_query", request);
           if (request.protocol !== "contract") return respond({ exists: false });
@@ -154,19 +154,19 @@ export function remainingOperationMock(context: Context) {
       return respond(outcome);
     }
 
-    if (["ak.peer.committed_event.read.scan.v1", "ak.peer.strand.watch.read.current.v1"].includes(operation)) {
+    if (["ak.peer.committed_event.read.scan.v1", "ak.peer.current_state.read.exact.v1"].includes(operation)) {
       const headers = route.request().headers();
       if (["authorization", "dpop", "cookie"].some(key => headers[key] !== undefined)) return fail("capability_denied", "participant credentials must not be forwarded to peer operations");
       if (headers["source-service-id"] !== context.accountId.station_id || headers["destination-service-id"] !== context.accountId.station_id) return fail("not_found", "peer fixture has no authenticated relation to that Station");
       const request = body();
-      const watch = operation === "ak.peer.strand.watch.read.current.v1";
-      context.validate(watch ? "schemas/service-operation-dtos.schema.json#/$defs/StrandWatchCurrentRequestBody"
+      const watch = operation === "ak.peer.current_state.read.exact.v1";
+      context.validate(watch ? "schemas/exact-current-state-read.schema.json#/$defs/peer_exact_current_state_read_request_body"
         : "schemas/authority-commit-operations.schema.json#/$defs/stream_scan_request_body", request);
       const fixture = knownRealm(request.realm_id);
       if (!fixture) return fail("not_found", "Realm not found");
       if (watch) {
-        if (canonical(request.watcher_actor_id) !== canonical(context.actor)) return fail("not_found", "watcher not found");
-        return respond(context.native("mock-strand-watch-current", { fixture, request }));
+        if (canonical(request.requester_account_id) !== canonical(context.accountId) || request.selector.kind !== "strand_watch" || canonical(request.selector.watcher_actor_id) !== canonical(context.actor)) return fail("not_found", "watcher not found");
+        return respond(context.native("mock-exact-current", { fixture, request: {stream_ref: {kind: "realm", realm_id: request.realm_id}, selector: request.selector} }));
       }
       const scan = context.native("mock-realm-scan", { fixture, request });
       const producer_signer_facts = scan.committed_events.filter((full: any) => full.commit.producer_signer_fact_digest != null).map((full: any) => {
@@ -179,7 +179,7 @@ export function remainingOperationMock(context: Context) {
     }
 
     if (operation === "ak.self.blob.resource.head.v1") {
-      const reference = url.searchParams.get("blob_ref");
+      const reference = decodeURIComponent(url.pathname.split("/").at(-1) ?? "");
       const encoded = reference ? context.demo.public_blobs?.[reference] : undefined;
       const avatar = "ak:blob:sha256:431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460";
       if (!reference || (!encoded && reference !== avatar)) {
@@ -207,14 +207,14 @@ export function remainingOperationMock(context: Context) {
       }
       if (operation === "ak.self.realm_organization.read.list.v1") return respond({ realm_id: realmId, relationships: [], declared_organization_hint_ids: [], has_more: false });
     }
-    if (operation === "ak.self.events.read.delivery_status.v1") {
+    if (operation === "ak.self.committed_event.delivery_status.resource.get.v1") {
       const eventId = decodeURIComponent(url.pathname.split("/").at(-2)!);
       context.validate("schemas/common-ids.schema.json#/$defs/event_id", eventId);
       const owned = [...context.nativeFixtures.values()].some(fixture => fixture.committed_events.some((full: any) =>
         full.event.event_id === eventId && canonical(full.event.actual_signer ?? full.event.executed_by ?? full.event.actor_id) === canonical(context.actor)));
       if (!owned) return fail("not_found", "Event not found");
       // This local-only fixture has no frozen remote fanout targets.
-      return respond({ event_id: eventId, targets: [] });
+      return respond({ targets: [] });
     }
 
     if (operation === "ak.self.read_cursor.read.list.v1") {
@@ -225,19 +225,19 @@ export function remainingOperationMock(context: Context) {
     if (operation === PRIVATE_SUBMIT && body()?.event?.kind === "ak.read_cursor.advance") {
       const request = body(); context.validate(PRIVATE_REQUEST, request);
       const event = request.event; verify(event); const cursor = event.payload;
-      if (canonical(event.actor_id) !== canonical(context.actor) || canonical(cursor.actor_id) !== canonical(context.actor)
-          || cursor.device_id !== context.deviceId || event.scope_ref.realm_id !== cursor.realm_id) return fail("param_invalid", "read cursor owner or scope mismatch");
-      if (canonical(event.scope_ref) !== canonical({ kind: "realm", realm_id: cursor.realm_id })) return fail("param_invalid", "read cursor envelope scope mismatch");
+      context.validate("schemas/read-cursor.schema.json", cursor);
+      if (canonical(event.actor_id) !== canonical(context.actor)
+          || event.scope_ref.kind !== "realm") return fail("param_invalid", "read cursor owner or scope mismatch");
       const prior = acceptedPrivateEvents.get(event.event_id);
       if (prior) {
         if (prior.bytes !== canonical(event)) return fail("duplicate_conflict", "Event identity has different bytes");
         return respond(prior.outcome);
       }
-      const fixture = knownRealm(cursor.realm_id);
+      const fixture = knownRealm(event.scope_ref.realm_id);
       const point = fixture?.committed_events.find((full: any) => full.event.event_id === cursor.position.event_id);
       if (!point) return fail("temporarily_unavailable", "read cursor position is not in the verified fixture history");
       if (cursor.read_scope.kind !== "realm") return fail("temporarily_unavailable", "fixture lacks the scoped causal closure");
-      const key = canonical([cursor.actor_id, cursor.realm_id, cursor.read_scope]);
+      const key = canonical([event.actor_id, event.scope_ref.realm_id, cursor.read_scope]);
       const current = markers.get(key);
       const currentPoint = current && fixture.committed_events.find((full: any) => full.event.event_id === current.position.event_id);
       if (current && !currentPoint) return fail("temporarily_unavailable", "current cursor coordinate is unavailable");
@@ -247,9 +247,9 @@ export function remainingOperationMock(context: Context) {
         const oldPosition = BigInt(currentPoint.commit.stream_position);
         const newPosition = BigInt(point.commit.stream_position);
         wins = sameStream && oldPosition !== newPosition ? newPosition > oldPosition
-          : cursor.position.hlc > current.position.hlc || (cursor.position.hlc === current.position.hlc && cursor.device_id > current.device_id);
+          : cursor.position.hlc > current.position.hlc || (cursor.position.hlc === current.position.hlc && context.deviceId > current.device_id);
       }
-      const winner = wins ? { realm_id: cursor.realm_id, actor_id: cursor.actor_id, device_id: cursor.device_id,
+      const winner = wins ? { realm_id: event.scope_ref.realm_id, device_id: context.deviceId,
         read_scope: cursor.read_scope, position: cursor.position, updated_at: event.created_at } : current;
       const outcome = { event_kind: event.kind, accepted_event_id: event.event_id, marker: winner };
       if (wins) markers.set(key, winner);
@@ -293,14 +293,14 @@ export function remainingOperationMock(context: Context) {
       return respond({ agent_id: agentId, participation_entries: [...(participation.get(agentId)?.values() ?? [])] });
     }
 
-    if (["ak.root.identity.document.resource.get.v1", "ak.root.identity.log.read.list.v1", "ak.root.identity.receipts.read.list.v1"].includes(operation)) {
+    if (["ak.root.identity.document.read.resolve.v1", "ak.root.identity.log.read.list.v1", "ak.root.identity.receipt.read.list.v1"].includes(operation)) {
       if (url.searchParams.get("did") !== context.demo.identity.did) return fail("not_found", "DID not found");
-      if (operation === "ak.root.identity.document.resource.get.v1") return respond({ did_document: context.demo.identity.document });
+      if (operation === "ak.root.identity.document.read.resolve.v1") return respond({ did_document: context.demo.identity.document });
       if (operation === "ak.root.identity.log.read.list.v1") return respond({ did: context.demo.identity.did, method: "did:webvh",
-        native_history: true, entries: [context.demo.identity.inception_log_entry], has_more: false });
+        native_history_supported: true, entries: [context.demo.identity.inception_log_entry], has_more: false });
       return respond({ receipts: [], has_more: false });
     }
-    if (operation === "ak.open.realm_authority.read.bundle.v1") {
+    if (operation === "ak.open.realm_authority_bundle.read.resolve.v1") {
       const request = body();
       context.validate("schemas/authority-commit-operations.schema.json#/$defs/realm_authority_bundle_request_body", request);
       const fixture = knownRealm(request.realm_id);

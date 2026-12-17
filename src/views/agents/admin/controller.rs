@@ -9,6 +9,17 @@
 
 use super::*;
 
+pub(super) enum RuntimeAuthorization {
+    Claim(
+        Box<(
+            VerifiedAgentKeyClaim,
+            arkret_signatures::endpoint_auth::candidate::EndpointCapabilityProposal,
+            String,
+        )>,
+    ),
+    Reconfirm(String),
+}
+
 async fn trusted_runtime_target(
     base: &str,
     receipt: Option<&arkret_sdk::AgentProvisionComplete>,
@@ -37,11 +48,16 @@ async fn submit_lifecycle_event(
 async fn submit_agent_key_authorize_event(
     submitter: &crate::event_submit::EventSubmitter,
     operation: &crate::operation::LocalOperation,
-    claim: arkret_wire::AgentRuntimeKeyClaim,
+    claim: Option<arkret_wire::AgentRuntimeKeyClaim>,
 ) -> anyhow::Result<arkret_sdk::EventId> {
-    let progress = submitter
-        .submit_runtime_authorization(operation, claim)
-        .await?;
+    let progress = match claim {
+        Some(claim) => {
+            submitter
+                .submit_runtime_authorization(operation, claim)
+                .await?
+        }
+        None => submitter.submit_sdk_event(operation).await?,
+    };
     let commit = progress
         .commit
         .ok_or_else(|| anyhow::anyhow!("Agent authorization has no covering commit"))?;
@@ -627,7 +643,7 @@ impl AgentAdminController {
                         }
                     };
                     let Some(requested_scope) =
-                        requested_scope_for_presets(&content_presets, &service_scopes)
+                        requested_scope_for_presets(&account.authority.principal_id, &content_presets, &service_scopes)
                     else {
                         last_op_status.revise(|value|{let next="Select at least one runtime service surface.".to_owned();*value=next;});
                         return;
@@ -757,7 +773,6 @@ impl AgentAdminController {
                             requested_scope,
                             inception,
                             keys,
-                            preparation: None,
                             authored: None,
                             outcome: None,
                             profile_event: None,
@@ -983,7 +998,7 @@ impl AgentAdminController {
         api_token: String,
         id: String,
         key_state: KeyState,
-        verified: VerifiedAgentKeyClaim,
+        command: RuntimeAuthorization,
     ) {
         let context = self.context.clone();
         let owner = self.owner.clone();
@@ -1005,20 +1020,49 @@ impl AgentAdminController {
         key_auth_state.revise(|value| *value = RuntimeKeyOpState::Submitting);
         let refresh = self.clone();
         let _ = scope.owner().spawn(async move {
-            let issued_at = crate::clock::now_utc_millis();
-            let key_id = match arkret_wire::NonEmptyString::new(format!(
-                "agent-key-{}",
-                crate::operation::uuid_v7()
-            )) {
-                Ok(key_id) => key_id,
-                Err(error) => {
-                    key_auth_state.revise(|v| *v = RuntimeKeyOpState::Rejected(error.to_string()));
-                    return;
+            let (claim, fingerprint) = match &command {
+                RuntimeAuthorization::Claim(data) => {
+                    (Some(data.0.claim.clone()), data.0.short_fingerprint.clone())
                 }
+                RuntimeAuthorization::Reconfirm(key) => (None, short_protocol_id(key)),
             };
-            let payload = match build_direct_authorize_payload(
-                &verified, &key_state, key_id, issued_at, None,
-            ) {
+            let submitted =
+                crate::transport::auth::with_authed_sdk_client(&base, api_token.clone(), {
+                    let key_state = key_state.clone();
+                    move |http| async move {
+                        let (verified, proposal, response) = match command {
+                            RuntimeAuthorization::Claim(data) => *data,
+                            RuntimeAuthorization::Reconfirm(key) => {
+                                return reconfirm_authorization(&http, &key_state, &key).await;
+                            }
+                        };
+                        let arkret_wire::EndpointSubject::OwnedAgentRuntime { key_id, .. } =
+                            &proposal.endpoint_subject
+                        else {
+                            anyhow::bail!("invalid runtime candidate")
+                        };
+                        let key_id = arkret_wire::NonEmptyString::new(key_id.as_str())
+                            .map_err(anyhow::Error::msg)?;
+                        arkret_signatures::agent::verify_agent_runtime_key_claim(
+                            &verified.claim,
+                            crate::clock::now_utc_millis(),
+                        )
+                        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+                        let subject = runtime_subject(&verified, &key_state, key_id.as_str())?;
+                        let certificate = crate::identity::endpoint_issuance::issue(
+                            &http,
+                            &key_state.controller_account_id,
+                            subject,
+                            &proposal,
+                            serde_json::from_str(response.trim())?,
+                        )
+                        .await?;
+                        build_direct_authorize_payload(&verified, &key_state, key_id, certificate)
+                    }
+                })
+                .await
+                .map_err(|error| error.display());
+            let payload = match submitted {
                 Ok(payload) => payload,
                 Err(error) => {
                     key_auth_state.revise(|v| *v = RuntimeKeyOpState::Rejected(error.to_string()));
@@ -1031,6 +1075,7 @@ impl AgentAdminController {
                 key_state.controller_account_id.station_id.clone(),
             ));
             let controller_actor_id = arkret_sdk::ActorId::account(controller_account_id.clone());
+            let issued_at = payload.issued_at;
             let intent = match arkret_event_draft::build_agent_key_authorize_intent(
                 &payload,
                 arkret_sdk::ScopeRef::Realm {
@@ -1048,7 +1093,7 @@ impl AgentAdminController {
                 }
             };
             let operation = crate::operation::LocalOperation::new(intent);
-            let claim = verified.claim.clone();
+
             let result =
                 with_event_submitter(&base, api_token.clone(), move |submitter| async move {
                     let account = context.active_account.get().ok_or_else(|| {
@@ -1067,7 +1112,7 @@ impl AgentAdminController {
                         *v = RuntimeKeyOpState::Accepted(short_protocol_id(event_id.as_str()));
                     });
                     last_op_status.revise(|v| {
-                        *v = format!("Authorized runtime key ({}).", verified.short_fingerprint);
+                        *v = format!("Authorized runtime key ({fingerprint}).");
                     });
                     bump_owned_agents_rev(owned_agents_rev);
                     refresh.load_agent_details(base, api_token, id);

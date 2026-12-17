@@ -87,8 +87,7 @@ pub(crate) fn local_mls_welcome_hint_for_realm(
 mod tests {
     use arkret_sdk::{Event, EventId, Hash};
     use arkret_wire::{
-        DetachedObjectSignature, DetachedSignatureAlgorithm, DetachedSignatureContext, EndpointId,
-        KeypackageClaimId, MlsWelcomeDeliveryId,
+        DetachedObjectSignature, EndpointId, KeypackageClaimId, MlsWelcomeDeliveryId,
     };
 
     use super::*;

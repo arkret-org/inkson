@@ -4,7 +4,7 @@ use super::*;
 
 fn validate_watch_request(
     authority: &arkret_sdk::AccountId,
-    request: &arkret_sdk::StrandWatchCurrentRequestBody,
+    request: &crate::watch_observation::StrandWatchTarget,
 ) -> anyhow::Result<()> {
     anyhow::ensure!(
         request.watcher_actor_id.as_account_id() == Some(authority),
@@ -16,7 +16,7 @@ fn validate_watch_request(
 fn matches_watch_cell(
     submission: &QueuedSubmission,
     authority: &arkret_sdk::AccountId,
-    request: &arkret_sdk::StrandWatchCurrentRequestBody,
+    request: &crate::watch_observation::StrandWatchTarget,
 ) -> anyhow::Result<bool> {
     validate_watch_request(authority, request)?;
     let event = submission.primary_event();
@@ -28,9 +28,7 @@ fn matches_watch_cell(
     }
     let payload: arkret_sdk::StrandWatchSetPayload =
         serde_json::from_value(serde_json::to_value(&event.payload)?)?;
-    if payload.strand_id != request.strand_id
-        || payload.watcher_actor_id != request.watcher_actor_id
-    {
+    if payload.strand_id != request.strand_id || event.actor_id != request.watcher_actor_id {
         return Ok(false);
     }
     submission.validate_queued_request()?;
@@ -76,7 +74,7 @@ fn authority_settled_watch(item: &garth::SendQueueItem) -> anyhow::Result<bool> 
 fn pending_watch_from_snapshot(
     snapshot: &garth::SendQueueSnapshot,
     authority: &arkret_sdk::AccountId,
-    request: &arkret_sdk::StrandWatchCurrentRequestBody,
+    request: &crate::watch_observation::StrandWatchTarget,
 ) -> anyhow::Result<Option<garth::SendQueueItem>> {
     validate_watch_request(authority, request)?;
     let mut pending = None;
@@ -99,7 +97,7 @@ fn pending_watch_from_snapshot(
 /// before authoring. Current-value reads cannot settle an unknown original.
 pub(crate) async fn ensure_strand_watch_settled(
     authority: &arkret_sdk::AccountId,
-    request: &arkret_sdk::StrandWatchCurrentRequestBody,
+    request: &crate::watch_observation::StrandWatchTarget,
 ) -> anyhow::Result<()> {
     validate_watch_request(authority, request)?;
     let outbound = OutboundEngine::new(
@@ -121,7 +119,7 @@ pub(crate) async fn ensure_strand_watch_settled(
 fn requeue_original_watch(
     queue: &mut garth::SendQueue,
     authority: &arkret_sdk::AccountId,
-    request: &arkret_sdk::StrandWatchCurrentRequestBody,
+    request: &crate::watch_observation::StrandWatchTarget,
     original: &QueuedSubmission,
     now: chrono::DateTime<chrono::Utc>,
     check: impl Fn() -> anyhow::Result<()>,
@@ -146,7 +144,7 @@ impl EventSubmitter {
     /// Event identity, authoring timestamp or producer proof is constructed.
     pub(crate) async fn recover_pending_strand_watch(
         &self,
-        request: &arkret_sdk::StrandWatchCurrentRequestBody,
+        request: &crate::watch_observation::StrandWatchTarget,
     ) -> anyhow::Result<Option<EventSubmissionProgress>> {
         let authority = self.authority()?.clone();
         validate_watch_request(&authority, request)?;
@@ -247,12 +245,12 @@ mod tests {
         level: arkret_sdk::StrandWatchLevel,
     ) -> (
         arkret_sdk::AccountId,
-        arkret_sdk::StrandWatchCurrentRequestBody,
+        crate::watch_observation::StrandWatchTarget,
         QueuedSubmission,
     ) {
         let actor = crate::event_submit::tests::account_actor();
         let authority = actor.as_account_id().unwrap().clone();
-        let request = arkret_sdk::StrandWatchCurrentRequestBody {
+        let request = crate::watch_observation::StrandWatchTarget {
             realm_id: arkret_sdk::RealmId::new(crate::event_submit::tests::REALM).unwrap(),
             strand_id: arkret_sdk::StrandId::new(
                 "ak:strand:AT3p9polsnQ_WOix32QZimMdE2zPe62HptJu2PaO3V1h",
@@ -260,13 +258,9 @@ mod tests {
             .unwrap(),
             watcher_actor_id: actor.clone(),
         };
-        let payload = arkret_sdk::StrandWatchSetPayload::set(
-            request.strand_id.clone(),
-            actor.clone(),
-            level,
-            None,
-        )
-        .with_expected_value(arkret_sdk::StrandWatchValue::Cleared(()));
+        let payload =
+            arkret_sdk::StrandWatchSetPayload::set(request.strand_id.clone(), level, None)
+                .with_expected_value(arkret_sdk::StrandWatchValue::Cleared(()));
         let intent = arkret_sdk::TypedEventDraft::<arkret_sdk::event_spec::StrandWatchSet>::new(
             arkret_sdk::ScopeRef::Realm {
                 realm_id: request.realm_id.clone(),

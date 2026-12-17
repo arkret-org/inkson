@@ -107,7 +107,7 @@ pub(super) fn build_verified_owner_transfer_payload(
     successor_raw: &str,
     joined_members: &std::collections::BTreeSet<arkret_sdk::ActorId>,
     acceptance_proof_json: &str,
-) -> Result<arkret_sdk::RealmOwnerTransferPayload, String> {
+) -> Result<(arkret_sdk::RealmId, arkret_sdk::RealmOwnerTransferPayload), String> {
     let realm = arkret_sdk::RealmId::new(realm_id.to_owned()).map_err(|e| e.to_string())?;
     let successor: arkret_sdk::ActorId = serde_json::from_str(successor_raw.trim())
         .or_else(|_| {
@@ -129,14 +129,16 @@ pub(super) fn build_verified_owner_transfer_payload(
     let successor_acceptance: arkret_sdk::DetachedObjectSignature =
         serde_json::from_str(trimmed_proof)
             .map_err(|_| "Invalid successor acceptance proof JSON.".to_owned())?;
-    Ok(arkret_sdk::RealmOwnerTransferPayload {
-        realm_id: realm,
-        expected_state_digest: root.expected_state_digest.clone(),
-        patch: arkret_sdk::RealmOwnerTransferPatch {
-            controller_actor_id: successor,
+    Ok((
+        realm,
+        arkret_sdk::RealmOwnerTransferPayload {
+            expected_state_digest: root.expected_state_digest.clone(),
+            patch: arkret_sdk::RealmOwnerTransferPatch {
+                controller_actor_id: successor,
+            },
+            successor_acceptance,
         },
-        successor_acceptance,
-    })
+    ))
 }
 
 /// Validate §8.1–8.2 governance-station handoff eligibility before freezing:

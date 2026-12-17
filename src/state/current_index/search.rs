@@ -348,7 +348,6 @@ impl CurrentIndex {
             if let Some(create) = &record.create {
                 anyhow::ensure!(
                     create.event.scope_ref == full.event.scope_ref
-                        && create.event.scope_ref == full.event.scope_ref
                         && create.commit.stream_ref == full.commit.stream_ref,
                     "search control crosses the target security scope"
                 );
@@ -356,7 +355,7 @@ impl CurrentIndex {
             if let Some(revision) = &record.revision {
                 anyhow::ensure!(
                     revision.event.scope_ref == full.event.scope_ref
-                        && revision.event.scope_ref == full.event.scope_ref,
+                        && revision.commit.stream_ref == full.commit.stream_ref,
                     "search original crosses a retained revision scope"
                 );
             }
@@ -1995,9 +1994,9 @@ pub(crate) mod tests {
             panic!("fixture must have a genesis authority")
         };
         let root = json!({"kind":"realm_root","realm_id":snapshot.realm_id,
-            "authority_event_ref":root_event,"authority_generation":"0"});
+            "authority_event_id":root_event,"authority_generation":"0"});
         let mut grant = json!({"schema":"ak.schema.capability.v1","realm_id":snapshot.realm_id,
-            "issuer_id":actor,"subject":actor,"actions":["ak.object.read_content"],
+            "issuer_actor_id":actor,"subject":actor,"actions":["ak.object.read_content"],
             "resources":[{"kind":"realm","realm_id":snapshot.realm_id}],
             "constraints":[{"constraint_kind":"field_access","effect":"allow","sensitive_fields":["content.body"],"sensitive_handling":handling}],
             "issuer_authority_refs":[root],"issued_at":arkret_sdk::canonical::format_timestamp_canonical(original.event.created_at)});
@@ -2049,7 +2048,7 @@ pub(crate) mod tests {
             .current_state_entries
             .retain(|r| !matches!(selector_of(r), CurrentSelector::RealmAuthorityRoot));
         snapshot.current_state_entries.extend([
-            row(CurrentSelector::RealmAuthorityRoot,json!({"controller_actor_id":actor,"controller_epoch":0,"authority_generation":"0","authority_event_ref":root_event})),
+            row(CurrentSelector::RealmAuthorityRoot,json!({"controller_actor_id":actor,"controller_epoch":0,"authority_generation":"0","authority_event_id":root_event})),
             row(CurrentSelector::CapabilityGrant {grant_id:id}, grant)
         ]);
         snapshot.visible_stream_heads[0].stream_position = full.commit.stream_position;

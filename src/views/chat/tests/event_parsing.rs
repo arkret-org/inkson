@@ -170,7 +170,7 @@ fn folds_received_redaction_tombstone_onto_message() {
             "redacted": true,
             "state": "redacted",
             "redacted_at": "2026-05-14T02:00:00.000Z",
-            "redaction_ref": "ak:event:A-RSupDyayuw4R7tIwZPpZWnF36wsoZuXYPDzQJ-jmhk",
+            "redaction_event_id": "ak:event:A-RSupDyayuw4R7tIwZPpZWnF36wsoZuXYPDzQJ-jmhk",
             "content": {"kind": "ak.content.text", "body": "[redacted]"}
         }
     });

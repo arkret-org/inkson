@@ -166,8 +166,6 @@ pub(crate) fn claimed_actor_id(
     claim: &arkret_sdk::KeyPackageClaimRecord,
     receipt: &arkret_sdk::PeerKeyPackageClaimReceipt,
 ) -> Result<arkret_sdk::ActorId, String> {
-    arkret_sdk::validate_target_claim_evidence(claim, receipt)
-        .map_err(|error| format!("invalid target claim evidence: {error}"))?;
     let account = claim
         .actor_id
         .as_account_id()
@@ -175,6 +173,12 @@ pub(crate) fn claimed_actor_id(
     if account.station_id != receipt.destination_id {
         return Err("claimed KeyPackage actor_id differs from receipt destination".to_owned());
     }
+    arkret_models_crypto::validate_claim_attestation_record(
+        &claim.claim_attestation,
+        claim,
+        receipt,
+    )
+    .map_err(|error| format!("invalid target claim evidence: {error}"))?;
     Ok(claim.actor_id.clone())
 }
 

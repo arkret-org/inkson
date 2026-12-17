@@ -9,6 +9,7 @@ pub(crate) mod device_directory;
 pub(crate) mod device_name;
 pub(crate) mod device_pairing;
 pub(crate) mod did_key;
+pub(crate) mod endpoint_issuance;
 pub(crate) mod handle;
 pub(crate) mod identity_abandonment;
 pub(crate) mod member_identity_store;

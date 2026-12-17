@@ -86,19 +86,19 @@ fn response_variant(
     response_receipt.response_event_ref = id.clone();
     response_receipt.signature = responder
         .authority
-        .sign(&response_receipt.canonical_signing_bytes()?, at)?;
+        .sign_contact(&response_receipt.canonical_signing_bytes()?, at)?;
     let mut lineage = fixture.response_lineage.clone();
     lineage.event_ref = id.clone();
     lineage.granted_to_peer_scopes = scopes.clone();
     lineage.signature = responder
         .authority
-        .sign(&lineage.canonical_signing_bytes()?, at)?;
+        .sign_contact(&lineage.canonical_signing_bytes()?, at)?;
     *current_proof = Some(
-        responder.current(
+        responder.current_in_domain(
+            &fixture.round.initial_identity.trust_domain_id,
             lineage.peer.clone(),
             fixture.round.contact_round_id.clone(),
-            id.clone(),
-            1,
+            (id.clone(), 1),
             scopes
                 .into_iter()
                 .map(|contact_scope| ContactScopeInstance {
@@ -135,7 +135,12 @@ pub fn build(input: Value) -> Result<Value> {
     let authority = authority(at)?;
     let requester = input.requester.participant(&authority)?;
     let responder = input.responder.participant(&authority)?;
-    let ceremony = ContactCeremonyFixture::normal(&requester, &responder, at)?;
+    let ceremony = ContactCeremonyFixture::normal_in_domain(
+        &arkret_sdk::TrustDomainId::new("ak:trust_domain:server.local")?,
+        &requester,
+        &responder,
+        at,
+    )?;
     let response_variant = input
         .response_scopes
         .map(|scopes| response_variant(&ceremony, &responder, scopes, at))
@@ -287,13 +292,20 @@ fn verify_material(material: &Material) -> Result<Value> {
         signature.created_at,
     )?;
     let document = serde_json::from_value(point.document)?;
-    arkret_identity::verify_jws_with_document_relationship(
-        &f.response_lineage.canonical_signing_bytes()?,
-        &signature.jws,
+    arkret_identity::validate_verification_method_relationship(
+        &document,
         &signature.verification_method,
         &material.history.did,
-        &document,
         arkret_identity::DidVerificationRelationship::AssertionMethod,
+    )?;
+    let key = arkret_identity::public_key_material_from_document(
+        &document,
+        &signature.verification_method,
+    )?;
+    arkret_signatures::proof::verify_ed25519_raw_transcript_signature(
+        &f.response_lineage.canonical_signing_bytes()?,
+        signature.signature.as_str(),
+        &key,
     )?;
     Ok(
         json!({"verified": true, "response": true, "reject": true, "scope_update": true, "tombstone": true}),
@@ -311,7 +323,7 @@ struct OperationInput {
     material: Material,
     operation_kind: ContactOperationKind,
     body: Value,
-    prepared: Option<ContactOperationResponseBody>,
+    previous: Option<arkret_sdk::EventId>,
 }
 
 pub fn operation(input: Value) -> Result<Value> {
@@ -327,7 +339,7 @@ pub fn operation(input: Value) -> Result<Value> {
         ContactOperationKind::Reject => &f.reject,
         ContactOperationKind::ScopeUpdate => &f.scope_update,
         ContactOperationKind::Tombstone => &f.tombstone,
-        _ => anyhow::bail!("request uses its independent prepare/commit path"),
+        _ => anyhow::bail!("request uses its independent signed command"),
     };
     let original = match carrier {
         PeerContactSubmitRequestBody::Response { signed_event, .. }
@@ -336,164 +348,26 @@ pub fn operation(input: Value) -> Result<Value> {
         | PeerContactSubmitRequestBody::Tombstone { signed_event, .. } => signed_event,
         _ => unreachable!(),
     };
-    let event_draft = arkret_sdk::PreparedEventDraft {
-        unsigned_event_base64url: arkret_sdk::Base64UrlString::new(arkret_sdk::base64url_encode(
-            arkret_sdk::canonical::canonical_json_bytes(&original.digest_payload()?)?,
-        ))
-        .map_err(anyhow::Error::msg)?,
-        event_digest: original.event_id.event_digest(),
-    };
-    let operation_id;
-    let reservation_handle =
-        arkret_sdk::ReservationHandle::new(format!("e2e-contact-{}", original.event_id))
-            .map_err(anyhow::Error::msg)?;
-    let expires_at = m.observed_at + chrono::Duration::minutes(15);
-    ensure!(Utc::now() < expires_at, "Contact reservation expired");
-    if input.body["phase"] == "prepare" {
-        let request_ref = match &f.request {
-            PeerContactSubmitRequestBody::Request { signed_event, .. } => &signed_event.event_id,
-            _ => unreachable!(),
-        };
-        let (peer, request, round, version, predecessor, scopes) = match input.operation_kind {
-            ContactOperationKind::Response => {
-                let body: ContactAcceptPrepareRequestBody = serde_json::from_value(input.body)?;
-                operation_id = body.operation_id;
-                (
-                    body.peer,
-                    Some(body.request_event_ref),
-                    None,
-                    None,
-                    None,
-                    Some(body.granted_to_peer_scopes),
-                )
-            }
-            ContactOperationKind::Reject => {
-                let body: ContactRejectPrepareRequestBody = serde_json::from_value(input.body)?;
-                operation_id = body.operation_id;
-                (
-                    body.peer,
-                    Some(body.request_event_ref),
-                    None,
-                    None,
-                    None,
-                    None,
-                )
-            }
-            ContactOperationKind::ScopeUpdate => {
-                let body: ContactScopeUpdatePrepareRequestBody =
-                    serde_json::from_value(input.body)?;
-                operation_id = body.operation_id;
-                (
-                    body.peer,
-                    None,
-                    Some(body.contact_round_id),
-                    Some(body.version),
-                    Some(body.predecessor_event_ref),
-                    Some(body.granted_to_peer_scopes),
-                )
-            }
-            ContactOperationKind::Tombstone => {
-                let body: ContactTombstonePrepareRequestBody = serde_json::from_value(input.body)?;
-                ensure!(
-                    !body.block_peer,
-                    "fixture does not supply a blocklist transaction"
-                );
-                operation_id = body.operation_id;
-                (
-                    body.peer,
-                    None,
-                    Some(body.contact_round_id),
-                    Some(body.version),
-                    Some(body.predecessor_event_ref),
-                    None,
-                )
-            }
-            _ => unreachable!(),
-        };
-        ensure!(peer == m.requester, "Contact prepare changed peer");
-        if let Some(request) = request {
-            ensure!(
-                request == *request_ref,
-                "Contact prepare changed incoming request"
-            );
-        }
-        if let Some(round) = round {
-            ensure!(
-                round == f.round.contact_round_id,
-                "Contact prepare changed round"
-            );
-        }
-        if let Some(version) = version {
-            ensure!(
-                original.payload["version"] == version,
-                "Contact prepare changed version"
-            );
-        }
-        if let Some(predecessor) = predecessor {
-            ensure!(
-                original.payload["predecessor_event_ref"] == predecessor.as_str(),
-                "Contact prepare changed predecessor"
-            );
-        }
-        if let Some(scopes) = scopes {
-            ensure!(
-                original.payload["granted_to_peer_scopes"] == serde_json::to_value(scopes)?,
-                "Contact prepare changed scopes"
-            );
-        }
-        let outcome = match input.operation_kind {
-            ContactOperationKind::Response => ContactPreparedResponseBody::Response {
-                operation_id,
-                reservation_handle,
-                expires_at,
-                event_draft,
-            },
-            ContactOperationKind::Reject => ContactPreparedResponseBody::Reject {
-                operation_id,
-                reservation_handle,
-                expires_at,
-                event_draft,
-            },
-            ContactOperationKind::ScopeUpdate => ContactPreparedResponseBody::ScopeUpdate {
-                operation_id,
-                reservation_handle,
-                expires_at,
-                event_draft,
-            },
-            ContactOperationKind::Tombstone => ContactPreparedResponseBody::Tombstone {
-                operation_id,
-                reservation_handle,
-                expires_at,
-                event_draft,
-            },
-            _ => unreachable!(),
-        };
-        return Ok(serde_json::to_value(
-            ContactOperationResponseBody::Prepared { outcome },
-        )?);
+    let body: ContactAcceptRequestBody = serde_json::from_value(input.body)?;
+    body.signed_event
+        .verify_event_id_matches_content_with_digest_suite(arkret_sdk::DigestSuite::Sha256)?;
+    let mut expected = original.payload.clone();
+    let body_predecessor = input.previous.clone();
+    if let Some(previous) = input.previous {
+        ensure!(
+            expected.contains_key("predecessor_event_id"),
+            "unexpected Contact predecessor"
+        );
+        expected.insert("predecessor_event_id".into(), serde_json::json!(previous));
     }
-    let body: ContactCommitRequestBody = serde_json::from_value(input.body)?;
-    let prepared = input
-        .prepared
-        .context("Contact commit has no reservation")?;
-    let prepared_value = serde_json::to_value(&prepared)?;
     ensure!(
-        prepared_value["contact_operation_id"] == body.operation_id.as_str()
-            && prepared_value["operation_kind"] == serde_json::to_value(input.operation_kind)?
-            && prepared_value["reservation_handle"] == body.reservation_handle.as_str()
-            && body.reservation_handle == reservation_handle,
-        "Contact commit changed its reservation"
+        body.signed_event.payload == expected
+            && original.kind == body.signed_event.kind
+            && original.actor_id == body.signed_event.actor_id
+            && original.scope_ref == body.signed_event.scope_ref,
+        "Contact command changed exact prestate or signer"
     );
-    let ContactOperationResponseBody::Prepared { outcome } = prepared else {
-        anyhow::bail!("Contact commit needs prepared outcome")
-    };
-    ensure!(
-        outcome.event_draft()?.unsigned_event()?.digest_payload()?
-            == body.signed_event.digest_payload()?
-            && original.digest_payload()? == body.signed_event.digest_payload()?
-            && original.event_id == body.signed_event.event_id,
-        "Contact commit changed its reserved Event"
-    );
+    let event_id = body.signed_event.event_id.clone();
     let mut signed_carrier = carrier.clone();
     let accepted_at = DateTime::from_timestamp_millis(Utc::now().timestamp_millis())
         .context("acceptance time")?;
@@ -537,13 +411,18 @@ pub fn operation(input: Value) -> Result<Value> {
         }
         _ => unreachable!(),
     }
-    // Draft templates do not pre-accept a client signature. Issue the source
-    // receipt only after verifying the actual holder proof, at this commit.
+    // Sign only after verifying the original holder proof.
     let authority = authority(accepted_at)?;
     let refresh_current = |proof: &mut ContactCurrentProof| -> Result<()> {
+        for instance in &mut proof.scope_instances {
+            if instance.grant_event_ref == original.event_id {
+                instance.grant_event_ref = event_id.clone();
+            }
+        }
+        proof.head_event_ref = event_id.clone();
         proof.issued_at = accepted_at;
         proof.cache_expires_at = accepted_at + chrono::Duration::minutes(15);
-        proof.signature = authority.sign(&proof.canonical_signing_bytes()?, accepted_at)?;
+        proof.signature = authority.sign_contact(&proof.canonical_signing_bytes()?, accepted_at)?;
         Ok(())
     };
     match &mut signed_carrier {
@@ -552,15 +431,17 @@ pub fn operation(input: Value) -> Result<Value> {
             current_proof,
             ..
         } => {
+            response_receipt.response_event_ref = event_id.clone();
             response_receipt.accepted_at = accepted_at;
-            response_receipt.signature =
-                authority.sign(&response_receipt.canonical_signing_bytes()?, accepted_at)?;
+            response_receipt.signature = authority
+                .sign_contact(&response_receipt.canonical_signing_bytes()?, accepted_at)?;
             refresh_current(current_proof.as_mut().context("response current")?)?;
         }
         PeerContactSubmitRequestBody::Reject { reject_receipt, .. } => {
+            reject_receipt.reject_event_ref = event_id.clone();
             reject_receipt.accepted_at = accepted_at;
             reject_receipt.signature =
-                authority.sign(&reject_receipt.canonical_signing_bytes()?, accepted_at)?;
+                authority.sign_contact(&reject_receipt.canonical_signing_bytes()?, accepted_at)?;
         }
         PeerContactSubmitRequestBody::ScopeUpdate {
             lineage,
@@ -572,8 +453,11 @@ pub fn operation(input: Value) -> Result<Value> {
             current_proof,
             ..
         } => {
+            lineage.event_ref = event_id.clone();
+            lineage.predecessor_event_ref = body_predecessor;
             lineage.accepted_at = accepted_at;
-            lineage.signature = authority.sign(&lineage.canonical_signing_bytes()?, accepted_at)?;
+            lineage.signature =
+                authority.sign_contact(&lineage.canonical_signing_bytes()?, accepted_at)?;
             refresh_current(current_proof)?;
         }
         _ => unreachable!(),
@@ -585,50 +469,35 @@ pub fn operation(input: Value) -> Result<Value> {
         Utc::now(),
         m,
     )?;
-    operation_id = body.operation_id;
-    let mut response_lineage = m
-        .response_variant
-        .as_ref()
-        .map_or(&f.response_lineage, |variant| &variant.lineage)
-        .clone();
-    response_lineage.accepted_at = accepted_at;
-    response_lineage.signature =
-        authority.sign(&response_lineage.canonical_signing_bytes()?, accepted_at)?;
     let outcome = match signed_carrier {
         PeerContactSubmitRequestBody::Response {
-            response_receipt,
-            current_proof,
-            ..
+            response_receipt, ..
         } => ContactAcceptedResponseBody::Response {
-            operation_id,
-            normal_response_acceptance_receipt: response_receipt,
-            lineage: response_lineage,
-            current_proof: current_proof.context("response current")?,
+            version: response_receipt.version,
+            head_event_id: event_id,
+            acceptance_receipt_digest: arkret_sdk::Hash::new(
+                arkret_sdk::canonical::canonical_sha256(&response_receipt)?,
+            )?,
         },
         PeerContactSubmitRequestBody::Reject { reject_receipt, .. } => {
             ContactAcceptedResponseBody::Reject {
-                operation_id,
-                reject_acceptance_receipt: reject_receipt,
+                acceptance_receipt_digest: arkret_sdk::Hash::new(
+                    arkret_sdk::canonical::canonical_sha256(&reject_receipt)?,
+                )?,
             }
         }
-        PeerContactSubmitRequestBody::ScopeUpdate {
-            lineage,
-            current_proof,
-            ..
-        } => ContactAcceptedResponseBody::ScopeUpdate {
-            operation_id,
-            lineage,
-            current_proof,
-        },
-        PeerContactSubmitRequestBody::Tombstone {
-            lineage,
-            current_proof,
-            ..
-        } => ContactAcceptedResponseBody::Tombstone {
-            operation_id,
-            lineage,
-            current_proof,
-        },
+        PeerContactSubmitRequestBody::ScopeUpdate { lineage, .. } => {
+            ContactAcceptedResponseBody::ScopeUpdate {
+                version: lineage.version,
+                head_event_id: event_id,
+            }
+        }
+        PeerContactSubmitRequestBody::Tombstone { lineage, .. } => {
+            ContactAcceptedResponseBody::Tombstone {
+                version: lineage.version,
+                head_event_id: event_id,
+            }
+        }
         _ => unreachable!(),
     };
     Ok(serde_json::to_value(

@@ -21,11 +21,10 @@ fn parse_backup_summary_extracts_visible_metadata() {
         "created_at": "2026-05-15T00:00:00.000Z",
         "ciphertext_digest": "sha256:abc",
         "encryption": {
-            "recipient_method": "passphrase_kdf",
+            "recipient_kind": "passphrase_kdf",
             "kdf": { "name": "argon2id", "salt": "U0FMVA" },
             "aead": { "name": "xchacha20_poly1305", "nonce": "Tk9OQ0U" }
         },
-        "ciphertext": "Q1Q"
     }))
     .unwrap();
     assert_eq!(
@@ -38,7 +37,8 @@ fn parse_backup_summary_extracts_visible_metadata() {
 
 #[test]
 fn parse_backup_list_handles_envelope() {
-    let enveloped = json!({"backups": [{"backup_id": "ak:backup:x"}]});
+    let enveloped =
+        json!({"backups": [{"backup_id": "ak:backup:x","backup_kind":"secret_storage"}]});
     assert_eq!(parse_backup_list(&enveloped).len(), 1);
     assert!(parse_backup_list(&json!([{"backup_id": "ak:backup:y"}])).is_empty());
 }
@@ -61,13 +61,13 @@ fn backup_inventory_status_reports_count_and_latest() {
                 "backup_id": "ak:backup:b",
                 "backup_kind": "secret_storage",
                 "created_at": "2026-05-15T00:00:00.000Z",
-                "encryption": {"recipient_method": "recovery_public_key"}
+                "encryption": {"recipient_kind": "recovery_public_key"}
             },
             {
                 "backup_id": "ak:backup:c",
-                "backup_kind": "mls_history",
+                "backup_kind": "secret_storage",
                 "created_at": "2026-05-16T00:00:00.000Z",
-                "encryption": {"recipient_method": "secret_storage_key"}
+                "encryption": {"recipient_kind": "secret_storage_key"}
             }
         ]
     }));
@@ -86,14 +86,17 @@ fn sorted_backups_latest_first_orders_by_created_at() {
         "backups": [
             {
                 "backup_id": "ak:backup:older",
+                "backup_kind": "secret_storage",
                 "created_at": "2026-05-15T00:00:00.000Z"
             },
             {
                 "backup_id": "ak:backup:newer",
+                "backup_kind": "secret_storage",
                 "created_at": "2026-05-16T00:00:00.000Z"
             }
         ]
     }));
+    assert_eq!(rows.len(), 2);
     let sorted = sorted_backups_latest_first(&rows);
     assert_eq!(sorted.first().unwrap().backup_id, "ak:backup:newer");
 }

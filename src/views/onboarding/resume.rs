@@ -145,6 +145,7 @@ pub(super) async fn recover_bound_principal_device(
     };
     let signature = signer.sign_raw(&possession.signing_bytes()?)?;
     let create = arkret_models_crypto::RecoverySessionCreateRequestBody {
+        recovery_proof: None,
         request_id: possession.request_id.clone(),
         account_id: possession.account_id.clone(),
         requesting_device_id: possession.requesting_device_id.clone(),
@@ -198,6 +199,8 @@ pub(super) async fn recover_bound_principal_device(
         &session,
         &request.proof,
         &proof_outcome,
+        &policy,
+        recovery_words,
     )
     .await?;
     let account =

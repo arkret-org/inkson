@@ -475,34 +475,21 @@ where
 mod tests {
     use super::*;
 
-    #[test]
-    fn local_encrypted_authoring_reuses_retained_native_identity_without_a_new_lookup() {
-        let account = crate::test_support::authority_at_station(
-            "ak:did_core:web:offline-author.example",
-            "ak:did_core:web:offline-station.example",
-        );
-        let device =
-            arkret_sdk::DeviceId::new("ak:device:01904100-0000-7000-8000-000000000093").unwrap();
+    #[tokio::test]
+    async fn local_encrypted_authoring_reuses_retained_native_identity_without_a_new_lookup() {
+        let fixture = crate::test_support::committed_event::endpoint_anchor();
+        let account = fixture.account.clone();
+        let device = fixture.device_id.clone();
         let _scope =
             crate::secure_key_store::DeviceSeedScopeTestGuard::replace(Some((&account, &device)));
         let signer = crate::event_signer::build_ed25519_device_signer(
-            [93; 32],
-            "did:web:offline-author.example",
+            fixture.device_signing_key.to_bytes(),
+            fixture.anchor.did().as_str(),
             device.as_str(),
         );
         let now = arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now());
-        let native: crate::state::PersistedDeviceAuthoringAuthority = serde_json::from_value(serde_json::json!({
-            "account_id":account,"device_id":device,
-            "device_projection":{
-                "device_signing_key_did":format!("did:key:{}",signer.public_key_multibase().unwrap()),
-                "hpke_key":"hpke-test",
-                "device_authorize_event_id":arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256,[93;32]),
-                "authorized_generation_ref":9,"device_status":"active",
-                "authorization_window":{"not_before":now-chrono::Duration::hours(1),"expires_at":null},
-                "attested_at":now-chrono::Duration::minutes(10),"expires_at":now-chrono::Duration::minutes(5)
-            },
-            "authoring_generation":{"authority_model":"accepted_device","authority_principal_id":account.principal_id,"generation_ref":"9"}
-        })).unwrap();
+        let (_guard, native) =
+            crate::test_support::retain_anchor(now - chrono::Duration::minutes(10)).await;
         let epoch = crate::identity::device_directory::cache_epoch();
         assert!(
             restore_retained_message_authority(&account, &device, &signer, epoch, &native),
@@ -510,7 +497,7 @@ mod tests {
         );
         let wrong_key = crate::event_signer::build_ed25519_device_signer(
             [94; 32],
-            "did:web:offline-author.example",
+            fixture.anchor.did().as_str(),
             device.as_str(),
         );
         assert!(!restore_retained_message_authority(
@@ -530,11 +517,27 @@ mod tests {
             Some(now - chrono::Duration::seconds(1));
         let mut replaced = native.clone();
         replaced.device_projection.authorized_generation_ref += 1;
-        for invalid in [revoked, expired, replaced] {
+        let mut substituted = native.clone();
+        substituted.device_projection.hpke_key = arkret_sdk::NonEmptyString::new(
+            crate::identity::did_key::encode_x25519_multibase(&[62; 32]),
+        )
+        .unwrap();
+        let mut rebound = native.clone();
+        rebound.device_projection.device_authorize_event_id =
+            arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [71; 32]);
+        for invalid in [revoked, expired, replaced, substituted, rebound] {
             assert!(!restore_retained_message_authority(
                 &account, &device, &signer, epoch, &invalid
             ));
         }
+        // The local backup can still look active after a newer durable revocation.
+        let store = crate::secure_key_store::default_secure_key_store("inkson");
+        garth::endpoint_auth::record_revocation(store.as_ref(), &account, &device)
+            .await
+            .unwrap();
+        assert!(!restore_retained_message_authority(
+            &account, &device, &signer, epoch, &native
+        ));
     }
 
     fn problem_failure(problem: arkret_sdk::Problem) -> MessageAuthoringFailure {

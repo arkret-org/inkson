@@ -28,18 +28,18 @@ The agent surface lives under **Settings → Agents**.
 
 ## 2. Provision an Agent
 
-Use `AgentAdminPanel` for an Agent
-with a Private Sidecar.
-
-1. Click **+ Provision Agent**.
-2. Walk through the provision wizard:
-   - **Identity** — agent DID + handle.
-   - **Controller** — confirm the owning controller account.
-   - **Sidecar** — `sidecar_home_policy` defaults to
-     `context_realm_preferred`.
-   - **Capabilities** — pick from the 14-action set.
-3. Confirm via the **DangerousActionDialog**. Type `DEACTIVATE` to enable
-   later destructive paths.
+1. Sign in on the device you want to use as the controller and set up
+   account recovery.
+2. Open **Agents** and choose **Create Agent**. Enter a slug, select the
+   services the Agent can use and optionally add an avatar.
+3. Choose **Create Agent** to submit. Inkson creates the Agent’s `did:key`
+   locally. Your device signs the controller authorization and the Agent’s
+   first control event, then sends them together to your Station.
+4. If the connection drops, reopen Inkson with the same account on the
+   same device. Inkson can retry the original signed request. The avatar
+   is published separately once the Station confirms creation.
+5. Open the Agent’s details to get its runtime target. Check the runtime
+   key and its permissions before approving it.
 
 <!-- TODO(screenshot): agent-provision-wizard.png -->
 

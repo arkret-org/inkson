@@ -1,5 +1,5 @@
 use anyhow::{Result, bail, ensure};
-use arkret_sdk::{AccountId, ActorId, Did, DidUrl, EventAdmissionSubmission, RealmId, ScopeRef};
+use arkret_sdk::{AccountId, ActorId, Did, EventAdmissionSubmission, RealmId, ScopeRef};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -15,6 +15,7 @@ enum Input {
         delete: bool,
     },
     ReadCursor {
+        realm_id: arkret_wire::RealmId,
         controller_account_id: AccountId,
         controller_did: Did,
         payload: arkret_models_collaboration::objects::read_receipts::ReadCursor,
@@ -71,20 +72,15 @@ pub(super) fn build(value: Value) -> Result<Value> {
             )
         }
         Input::ReadCursor {
+            realm_id,
             controller_account_id,
             controller_did,
             payload,
         } => {
-            ensure!(
-                payload.actor_id == ActorId::account(controller_account_id.clone()),
-                "read cursor actor mismatch"
-            );
             let event = arkret_event_draft::TypedEventDraft::<
                 arkret_sdk::event_spec::ReadCursorAdvance,
             >::new(
-                ScopeRef::Realm {
-                    realm_id: payload.realm_id.clone(),
-                },
+                ScopeRef::Realm { realm_id },
                 ActorId::account(controller_account_id.clone()),
                 payload,
             )?

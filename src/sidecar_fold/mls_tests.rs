@@ -10,6 +10,17 @@ const AGENT_DID: &str = "did:web:fold-agent.example";
 const AGENT_METHOD: &str = "did:web:fold-agent.example#runtime";
 const AGENT_SEED: [u8; 32] = [31; 32];
 
+fn agent_time() -> chrono::DateTime<chrono::Utc> {
+    "2026-05-19T00:00:00.000Z".parse().unwrap()
+}
+fn agent_bundle() -> arkret_wire::EndpointAuthBundleEntry {
+    fixture::committed_event::agent_endpoint(
+        fixture::core_id(AGENT_DID),
+        arkret_sdk::DidUrl::new(AGENT_METHOD).unwrap(),
+        AGENT_SEED,
+        agent_time(),
+    )
+}
 fn id(byte: u8) -> EventId {
     EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [byte; 32])
 }
@@ -30,7 +41,14 @@ impl MlsFixture {
     fn new() -> Self {
         let directory = tempfile::tempdir().unwrap();
         let mut store = LocalStateStore::with_path(directory.path().join("state.json"));
-        store.switch_test_account("did:web:fold-controller.example");
+        let holder = fixture::committed_event::endpoint_anchor();
+        store
+            .switch_active_account(
+                &fixture::AccountFixture::new(holder.resolution.did.as_str())
+                    .station(holder.account.station_id.as_str())
+                    .build(),
+            )
+            .unwrap();
         let controller = store.active_authority().unwrap();
         let device = fixture::device_id("ak:device:01904100-0000-7000-8000-0000000000c1");
         let agent = arkret_sdk::ActorId::account(AccountId::new(
@@ -49,6 +67,8 @@ impl MlsFixture {
                 ed25519_dalek::SigningKey::from_bytes(&AGENT_SEED),
             ),
         )
+        .unwrap()
+        .with_endpoint_auth_bundle(agent_bundle())
         .unwrap();
         let reader = arkret_sdk::ArkretMlsIdentity::new_test_human_device(
             arkret_sdk::ActorId::account(controller.clone()),
@@ -203,16 +223,18 @@ impl MlsFixture {
             EventKind::MessageCreate.as_str(),
             &self.state_ref,
         );
-        let outer = arkret_test_kit::signed_event::SignedEventFixtureBuilder::new(
+        let mut unsigned = arkret_test_kit::signed_event::SignedEventFixtureBuilder::new(
             EventKind::MessageCreate.as_str(),
             self.scope.clone(),
             self.agent.clone(),
-            serde_json::json!({}),
+            serde_json::json!({"strand_id": arkret_sdk::StrandId::from_event_id(&id(10)),
+                "track_name": "discussion"}),
         )
+        .with_created_at(agent_time())
         .build_unsigned()
         .unwrap();
         material.outer_event =
-            arkret_models_crypto::EventContentMaterial::outer_event_for(&outer).unwrap();
+            arkret_models_crypto::EventContentMaterial::outer_event_for(&unsigned).unwrap();
         crate::test_support::content::retain_root(
             &self.secure,
             &self.controller,
@@ -235,15 +257,12 @@ impl MlsFixture {
         .unwrap();
         let payload = self.sender.encrypt_payload(header, body).unwrap();
         let envelope = arkret_sdk::mls::encrypted_envelope_from_payload(&payload).unwrap();
-        let unsigned = arkret_test_kit::signed_event::SignedEventFixtureBuilder::new(
-            EventKind::MessageCreate.as_str(),
-            self.scope.clone(),
-            self.agent.clone(),
-            serde_json::json!({"strand_id":arkret_sdk::StrandId::from_event_id(&id(10)),
-                "track_name":"discussion", "encrypted_content":envelope}),
-        )
-        .build_unsigned()
-        .unwrap();
+        // The final sender, scope and timestamp are authenticated by the
+        // content AAD. Populate only the encrypted slot after sealing.
+        unsigned.payload.insert(
+            "encrypted_content".to_owned(),
+            serde_json::to_value(&envelope).unwrap(),
+        );
         let mut authored = arkret_sdk::AuthoredEvent::finalize_with_digest_suite(
             unsigned,
             arkret_sdk::DigestSuite::Sha256,
@@ -264,7 +283,11 @@ impl MlsFixture {
                     .to_vec(),
             },
         );
-        signer.sign_envelope(&mut authored).unwrap();
+        let context = crate::event_signer::ProducerProofContext::new()
+            .with_digest_suite(authored.digest_suite());
+        signer
+            .sign_sdk_event_with_context_at(&mut authored, context, agent_time())
+            .unwrap();
         let event = authored.into_event();
         self.index_signer(&event, position);
         (event, envelope)
@@ -283,6 +306,8 @@ impl MlsFixture {
         self.store
             .index_historical_agent_event_candidate(crate::state::HistoricalAgentEventCandidate {
                 authority_chain_verified: true,
+                committed_at: Some(accepted_at),
+                producer_signer_fact_digest: None,
                 recipient_account_id: self.controller.clone(),
                 stream_ref: event.stream_ref().unwrap(),
                 target_ref: target_ref.clone(),
@@ -296,6 +321,7 @@ impl MlsFixture {
             .unwrap();
         self.store
             .store_historical_agent_signer_key(crate::state::CachedHistoricalAgentSignerKey {
+                endpoint_auth_bundle: Some(agent_bundle()),
                 recipient_account_id: self.controller.clone(),
                 stream_ref: event.stream_ref().unwrap(),
                 target_ref,
@@ -459,7 +485,7 @@ fn warm_mls_cache_does_not_borrow_another_epoch_state_reference_or_scope() {
             .is_err()
     );
     let mut wrong_ref = serde_json::to_value(&envelope).unwrap();
-    wrong_ref["encryption_context"]["group_state_ref"] = serde_json::json!(id(91));
+    wrong_ref["encryption_context"]["group_state_event_id"] = serde_json::json!(id(91));
     let wrong_ref: EncryptedEnvelope = serde_json::from_value(wrong_ref).unwrap();
     assert!(
         fixture

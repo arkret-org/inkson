@@ -7,7 +7,7 @@ pub(crate) fn ordinary_mls_identity(
     authority: arkret_sdk::AccountId,
     device_id: arkret_sdk::DeviceId,
 ) -> Result<arkret_sdk::ArkretMlsIdentity, String> {
-    let actor_id = arkret_sdk::ActorId::account(authority);
+    let actor_id = arkret_sdk::ActorId::account(authority.clone());
     #[cfg(test)]
     {
         arkret_sdk::ArkretMlsIdentity::new_test_human_device(actor_id, device_id)
@@ -21,6 +21,19 @@ pub(crate) fn ordinary_mls_identity(
         if signer.device_id() != Some(device_id.as_str()) {
             return Err("active signer device differs from MLS endpoint".to_owned());
         }
+        let authorization = crate::identity::device_directory::cached_device_authorize_event_id(
+            &authority.to_string(),
+            device_id.as_str(),
+        )
+        .ok_or_else(|| "missing live MLS device authorization".to_string())?;
+        let entry = garth::endpoint_auth::retained_directory_device(
+            crate::secure_key_store::default_secure_key_store("inkson").as_ref(),
+            &authority,
+            &device_id,
+            &authorization,
+            chrono::Utc::now(),
+        )
+        .map_err(|e| e.to_string())?;
         let signing_key = signer
             .clone_raw_signing_key()
             .map_err(|error| error.to_string())?;
@@ -29,6 +42,7 @@ pub(crate) fn ordinary_mls_identity(
             device_id,
             arkret_sdk::ArkretMlsSigner::from_ed25519_signing_key(signing_key),
         )
+        .and_then(|identity| identity.with_endpoint_auth_bundle(entry))
         .map_err(|error| error.to_string())
     }
 }
@@ -148,48 +162,6 @@ mod principal_id_tests {
         );
     }
 }
-pub(crate) fn sign_keypackage_upload_batch_with_signer(
-    signer: &crate::event_signer::InksonEventSigner,
-    unsigned: &arkret_sdk::KeyPackagesUploadFields,
-) -> anyhow::Result<arkret_sdk::KeyOperationSignature> {
-    let input = arkret_sdk::keypackages_upload_signing_input(unsigned)?;
-    let signature = signer.sign_raw(&input).map_err(|err| {
-        anyhow::anyhow!("keypackages/upload endpoint_signature sign failed: {err}")
-    })?;
-    Ok(arkret_sdk::KeyOperationSignature {
-        kid: arkret_sdk::NonEmptyString::new(signer.verification_method())
-            .map_err(anyhow::Error::msg)?,
-        signature_algorithm: Some(
-            arkret_sdk::NonEmptyString::new(signer.algorithm()).map_err(anyhow::Error::msg)?,
-        ),
-        signature: arkret_sdk::Base64UrlString::new(URL_SAFE_NO_PAD.encode(signature))
-            .map_err(anyhow::Error::msg)?,
-    })
-}
-
-pub(crate) fn sign_keypackage_revoke_batch(
-    unsigned: &arkret_sdk::KeyPackagesRevokeFields,
-) -> anyhow::Result<arkret_sdk::KeyOperationSignature> {
-    let signer = crate::event_signer::active_signer().ok_or_else(|| {
-        anyhow::anyhow!(
-            "keypackages/revoke signature requires an active event-signer (fail-closed)"
-        )
-    })?;
-    let input = arkret_sdk::keypackages_revoke_signing_input(unsigned)?;
-    let signature = signer
-        .sign_raw(&input)
-        .map_err(|error| anyhow::anyhow!("keypackages/revoke signature failed: {error}"))?;
-    Ok(arkret_sdk::KeyOperationSignature {
-        kid: arkret_sdk::NonEmptyString::new(signer.verification_method())
-            .map_err(anyhow::Error::msg)?,
-        signature_algorithm: Some(
-            arkret_sdk::NonEmptyString::new(signer.algorithm()).map_err(anyhow::Error::msg)?,
-        ),
-        signature: arkret_sdk::Base64UrlString::new(URL_SAFE_NO_PAD.encode(signature))
-            .map_err(anyhow::Error::msg)?,
-    })
-}
-
 /// Convert a local `MlsKeyPackageRecord` into the typed wire entry for
 /// `keypackages/upload`
 /// (`keypackage-operations.schema.json#/$defs/keypackage_upload_entry`).
@@ -344,18 +316,8 @@ fn build_mls_keypackage_claim_request_with_requester(
         None => (None, None),
     };
     let unsigned = arkret_sdk::PeerKeyPackagesClaimFields {
-        leaf_allocation_digest: allocation
-            .as_deref()
-            .map(arkret_sdk::canonical::canonical_sha256)
-            .transpose()?
-            .map(arkret_sdk::Hash::new)
-            .transpose()?,
-        join_admission_receipt_digest: receipt
-            .as_deref()
-            .map(arkret_sdk::canonical::canonical_sha256)
-            .transpose()?
-            .map(arkret_sdk::Hash::new)
-            .transpose()?,
+        leaf_allocation: allocation.clone(),
+        mls_join_admission_receipt: receipt.clone(),
         target_membership_commit_id: target_membership_commit_id.cloned(),
         target_actor_id: None,
         requester_actor_id: None,
@@ -434,10 +396,8 @@ fn build_mls_keypackage_claim_request_with_requester(
         }
     }
     let body = arkret_sdk::KeyPackagesClaimRequestBody {
-        leaf_allocation_digest: unsigned.leaf_allocation_digest,
         leaf_allocation: allocation,
         mls_join_admission_receipt: receipt,
-        join_admission_receipt_digest: unsigned.join_admission_receipt_digest,
         target_membership_commit_id: unsigned.target_membership_commit_id,
         target_actor_id: unsigned.target_actor_id,
         requester_actor_id: unsigned.requester_actor_id,

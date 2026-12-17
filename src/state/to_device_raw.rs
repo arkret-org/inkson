@@ -1096,7 +1096,7 @@ fn merge_synced_raw_operation_payload(existing: &Value, mut incoming: Value) -> 
         && incoming_object.get("event").is_some()
         && incoming_object.get("event") == existing_object.get("event")
         && let Some(commit) = existing_object.get("accepted_commit")
-        && commit.get("event_ref")
+        && commit.get("event_id")
             == incoming_object
                 .get("event")
                 .and_then(|event| event.get("event_id"))
@@ -1183,7 +1183,7 @@ mod durable_inbox_tests {
             existing["card_display_commit"]
         );
         for incoming in [
-            json!({"kind":"ak.strand.update", "producer_proof":{"kid":"k"}}),
+            json!({"kind":"ak.strand.update", "producer_proof":{"verification_method":"did:web:fixture.example#k"}}),
             json!({"kind":"ak.strand.update", "redacted":true}),
         ] {
             assert_eq!(
@@ -1208,7 +1208,7 @@ mod durable_inbox_tests {
             "effect": {"title": "Private card", "list_space_id": "local-list"}
         });
         for incoming in [
-            json!({"kind": "ak.strand.create", "producer_proof": {"kid": "k"}}),
+            json!({"kind": "ak.strand.create", "producer_proof": {"verification_method":"did:web:fixture.example#k"}}),
             json!({"kind": "ak.strand.create", "redacted": true}),
         ] {
             assert_eq!(
@@ -1345,7 +1345,7 @@ mod durable_inbox_tests {
             "kind": "ak.message.create",
             "realm_id": realm_id,
             "payload": { "strand_id": "ak:strand:ASeIBHNVQyeIcU4aBIt2t2BF_ikuVMH0kNru_HgO_gG1" },
-            "producer_proof": { "kid": "k" },
+            "producer_proof": { "verification_method":"did:web:fixture.example#k" },
         });
         let mut store = LocalStateStore::with_path(&path);
 

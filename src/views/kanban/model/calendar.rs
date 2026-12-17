@@ -1383,7 +1383,7 @@ pub(crate) fn decrypt_rsvp_winner_with_secure_store(
         || event.event_id.as_str() != winner.source_event_id
         || event.event_id.event_digest().as_str() != winner.source_event_digest
         || event.actor_id.signing_principal_id().as_str() != cell_actor
-        || event.payload.get("event_ref")?.as_str()? != strand_id
+        || event.payload.get("event_strand_id")?.as_str()? != strand_id
         || occurrence != cell.occurrence.as_deref()
         || event.payload.get("entry")? != &winner.entry
     {

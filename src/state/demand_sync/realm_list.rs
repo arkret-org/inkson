@@ -301,7 +301,7 @@ mod tests {
         let complete = apply(
             &newer.next,
             json!({"kind":"delta","cursor":"ak:cursor:Yw",
-            "realm_list":{"snapshot_cursor":"ak:cursor:Yg","snapshot_revision":10,"items":[]}}),
+            "realm_list":{"snapshot_cursor":"ak:cursor:Yg","snapshot_revision":10,"has_more": false, "realms":[]}}),
         );
         assert_eq!(complete.resets, BTreeSet::from([REALM.to_owned()]));
         assert!(complete.next.summaries.contains_key(OTHER));

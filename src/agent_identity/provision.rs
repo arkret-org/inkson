@@ -1,9 +1,8 @@
 //! Holder-private recovery of one immutable Agent provisioning ceremony.
 
 use arkret_sdk::{
-    AccountId, AgentKeyScope, AgentProvisionAwaitingControllerEvent,
-    AgentProvisionCommitRequestBody, AgentProvisionComplete, DeviceId, Did, IdempotencyKey,
-    ProtocolOperationId,
+    AccountId, AgentKeyScope, AgentProvisionComplete, AgentProvisionRequestBody, DeviceId, Did,
+    IdempotencyKey, ProtocolOperationId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -15,8 +14,8 @@ pub(crate) use resume::resume_ceremony;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AuthoredProvision {
-    pub(crate) commit: AgentProvisionCommitRequestBody,
-    pub(crate) genesis: arkret_sdk::AuthoredEvent,
+    pub(crate) commit: AgentProvisionRequestBody,
+    pub(crate) controller_realm_id: arkret_sdk::RealmId,
 }
 
 /// A local encrypted journal, never a protocol carrier or authorization source.
@@ -35,11 +34,19 @@ pub(crate) struct ProvisionCeremony {
     pub(crate) requested_scope: AgentKeyScope,
     pub(crate) inception: AgentBirth,
     pub(crate) keys: AgentDidKeys,
-    pub(crate) preparation: Option<AgentProvisionAwaitingControllerEvent>,
     pub(crate) authored: Option<AuthoredProvision>,
     pub(crate) outcome: Option<AgentProvisionComplete>,
     pub(crate) profile_event: Option<arkret_sdk::AuthoredEvent>,
     pub(crate) profile_commit: Option<arkret_sdk::StreamCommit>,
+}
+
+fn initial_resolution(did: &Did) -> arkret_models_identity::ResolutionCommitment {
+    let head = crate::canonical::sha256_digest(did.as_str().as_bytes());
+    arkret_models_identity::ResolutionCommitment {
+        did: did.clone(),
+        version_id: format!("synthetic-did-{head}"),
+        method_history_head: head,
+    }
 }
 
 impl ProvisionCeremony {
@@ -110,53 +117,34 @@ impl ProvisionCeremony {
             url::Url::parse(&self.principal_endpoint)?.scheme() == "https",
             "Agent ceremony requires the authenticated HTTPS endpoint"
         );
-        if let Some(prepared) = &self.preparation {
-            let head = crate::canonical::sha256_digest(did.as_str().as_bytes());
-            anyhow::ensure!(
-                prepared.did == did
-                    && arkret_sdk::project_did_to_core_id(&did)? == prepared.agent_id
-                    && prepared.initial_resolution.did == did
-                    && prepared.initial_resolution.version_id == format!("synthetic-did-{head}")
-                    && prepared.initial_resolution.method_history_head == head,
-                "ceremony preparation replaced its accepted inception"
-            );
-        }
         if let Some(authored) = &self.authored {
-            let prepared = self
-                .preparation
-                .as_ref()
-                .ok_or_else(|| anyhow::anyhow!("authored provision lost its allocation"))?;
             let commit = &authored.commit;
+            // The SDK binds both original Events to each other and verifies the
+            // Agent birth proof. The journal also binds them to local intent.
+            arkret_signatures::agent::verify_agent_provision(commit)?;
             let provision = &commit.provision_event.event;
-            let genesis = authored.genesis.event();
-            let payload: arkret_models_collaboration::events_payloads::agent::AgentProvisionPayload =
-                serde_json::from_value(serde_json::to_value(&provision.payload)?)?;
-            let digest = arkret_signatures::agent::agent_requested_scope_digest(
-                &prepared.agent_id,
+            let genesis = &commit.genesis_event.event;
+            let birth: arkret_models_collaboration::events_payloads::RealmCreatePayload =
+                serde_json::from_value(serde_json::to_value(&genesis.payload)?)?;
+            let initial_scope = arkret_signatures::agent::agent_requested_scope_digest(
+                &commit.agent_id,
                 &self.authority.principal_id,
                 &self.requested_scope,
             )?;
             anyhow::ensure!(
-                commit.operation_id == self.operation_id
-                    && commit.idempotency_key == self.idempotency_key
-                    && commit.agent_id == prepared.agent_id
-                    && commit.did == did
+                birth
+                    .birth_anchor_assertion
+                    .as_ref()
+                    .is_some_and(|assertion| assertion.requested_scope_digest == initial_scope)
+                    && commit.did.as_str() == did.as_str()
                     && commit.slug == self.slug
                     && crate::canonical::canonical_json_bytes(&commit.requested_scope)?
                         == crate::canonical::canonical_json_bytes(&self.requested_scope)?
-                    && commit.allocation_handle == prepared.allocation_handle
                     && provision.actor_id.as_account_id() == Some(&self.authority)
-                    && provision.require_realm_id()? == prepared.controller_realm_id
-                    && payload.agent_id == prepared.agent_id
-                    && payload.controller_principal_id == self.authority.principal_id
-                    && payload.requested_scope_digest == digest
-                    && payload.principal_control_realm_id == commit.principal_control_realm_id
-                    && genesis.require_realm_id()? == commit.principal_control_realm_id
-                    && genesis.actor_id.as_account_id()
-                        == Some(&AccountId::new(
-                            prepared.agent_id.clone(),
-                            self.authority.station_id.clone()
-                        )),
+                    && provision.require_realm_id()? == authored.controller_realm_id
+                    && provision.producer_proof.is_some()
+                    && birth.object.initial_resolution == Some(initial_resolution(&did))
+                    && genesis.producer_proof.is_some(),
                 "ceremony lost its exact authored Agent/PCR/provision binding"
             );
         }
@@ -169,7 +157,8 @@ impl ProvisionCeremony {
                 outcome.controller_account_id == self.authority
                     && outcome.agent_account_id.principal_id == outcome.agent_id
                     && outcome.agent_account_id.station_id == self.authority.station_id
-                    && outcome.did == did
+                    && outcome.did.as_str() == did.as_str()
+                    && outcome.initial_resolution == initial_resolution(&did)
                     && outcome.agent_id == authored.commit.agent_id
                     && outcome.principal_control_realm_id
                         == authored.commit.principal_control_realm_id,
@@ -256,7 +245,6 @@ impl ProvisionCeremony {
                 }
             };
         }
-        preserve!(preparation);
         preserve!(authored);
         preserve!(outcome);
         preserve!(profile_event);

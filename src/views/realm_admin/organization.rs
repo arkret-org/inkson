@@ -989,8 +989,8 @@ mod tests {
             assert_eq!(operation.payload()["revokes_statement_id"], literal);
             let built: RealmOrganizationPayload =
                 serde_json::from_value(serde_json::to_value(operation.payload()).unwrap()).unwrap();
-            let signing_bytes = arkret_models_collaboration::events_payloads::realm_organization_statement_signing_bytes(&built).unwrap();
-            assert_eq!(signing_bytes, arkret_models_collaboration::events_payloads::realm_organization_statement_signing_bytes(&signed).unwrap());
+            let signing_bytes = arkret_models_collaboration::events_payloads::realm_organization_statement_signing_bytes(&arkret_sdk::RealmId::new(realm_id.to_owned()).unwrap(),&built).unwrap();
+            assert_eq!(signing_bytes, arkret_models_collaboration::events_payloads::realm_organization_statement_signing_bytes(&arkret_sdk::RealmId::new(realm_id.to_owned()).unwrap(),&signed).unwrap());
             let SignatureMaterial::NonEmptyString(proof) = &built.authorization.proof else {
                 panic!("detached organization signature")
             };

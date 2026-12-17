@@ -35,7 +35,7 @@ use crate::views::helpers::short_protocol_id;
 /// being the subject (capability held) or the issuer (capability
 /// granted to someone else). Mapped from the authoritative SDK
 /// [`EffectiveCapabilityGrantView`] values that
-/// `ak.self.authz.grants.read.effective.v1` returns. The row revision is the
+/// `ak.self.authz.effective_grant.read.resolve.v1` returns. The row revision is the
 /// only valid authoring basis for a subject-signed relinquish.
 #[derive(Clone, Debug, PartialEq)]
 struct CapabilityRow {
@@ -697,7 +697,7 @@ mod tests {
                 "id": "ak:grant:AfpU2UOijpNUdGOoAgQdaqV0xwreLXwLE3yXXHvB6n7X",
                 "schema": "ak.schema.capability.v1",
                 "realm_id": "ak:realm:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-",
-                "issuer_id": {"kind": "account", "account_id": {
+                "issuer_actor_id": {"kind": "account", "account_id": {
                     "principal_id": "ak:did_core:web:alice.example",
                     "station_id": "ak:did_core:web:principal.example"
                 }},
@@ -717,14 +717,14 @@ mod tests {
                     "kind": "realm_root",
                     "realm_id": "ak:realm:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-",
                     "authority_generation": "0",
-                    "authority_event_ref": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19"
+                    "authority_event_id": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19"
                 }],
                 "authority_depth": 1,
                 "authority_root_ref": {
                     "kind": "realm_root",
                     "realm_id": "ak:realm:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-",
                     "authority_generation": "0",
-                    "authority_event_ref": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19"
+                    "authority_event_id": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19"
                 }
             },
             "revision": {

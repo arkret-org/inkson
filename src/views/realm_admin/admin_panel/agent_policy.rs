@@ -8,7 +8,7 @@ use arkret_sdk::exact_current_state::{
     ExactCurrentState, ExactCurrentStateReadRequestBody, ExactCurrentStateReadResponseBody,
     ExactCurrentStateSelector, PolicyExactCurrentSelector, PolicyExactCurrentSelectorKind,
 };
-use arkret_sdk::{AccountId, CurrentRevision, PolicyId, RealmId, ScopeRef, StreamRef};
+use arkret_sdk::{AccountId, CurrentRevision, PolicyId, RealmId, ScopeRef};
 use glory::{Cage, Scope};
 
 use crate::presentation::{InksonContext, View};

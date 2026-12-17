@@ -642,7 +642,7 @@ fn shell(
                             pin.target_ref.clone(),
                             pin.rank.clone(),
                             SharedPinScope {
-                                kind: pin.pin_scope_kind.clone(),
+                                kind: pin.pin_scope_kind,
                                 id: pin.pin_scope_id.clone(),
                             },
                         )
@@ -1125,7 +1125,7 @@ fn watch_picker(
                 .ok()
                 .zip(arkret_sdk::StrandId::new(selected).ok())
                 .map(
-                    |(realm_id, strand_id)| arkret_sdk::StrandWatchCurrentRequestBody {
+                    |(realm_id, strand_id)| crate::watch_observation::StrandWatchTarget {
                         realm_id,
                         strand_id,
                         watcher_actor_id: arkret_sdk::ActorId::account(authority.clone()),
@@ -1149,13 +1149,13 @@ fn watch_picker(
             && target_matches
             && !controller.strand_watch_pending.get();
         let level = observed.as_ref().and_then(|current| match current {
-            arkret_sdk::StrandWatchCurrentResponseBody::Current { current_state, .. } => {
+            crate::watch_observation::StrandWatchObservation::Current { current_state, .. } => {
                 match current_state.value {
                     arkret_sdk::StrandWatchValue::Set(value) => Some(value.level),
                     arkret_sdk::StrandWatchValue::Cleared(()) => None,
                 }
             }
-            arkret_sdk::StrandWatchCurrentResponseBody::NeverWritten { .. } => None,
+            crate::watch_observation::StrandWatchObservation::NeverWritten { .. } => None,
         });
         (
             request,

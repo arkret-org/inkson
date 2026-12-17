@@ -809,7 +809,7 @@ mod blocklist_freshness_tests {
             "scope_ref": {"kind": "realm", "realm_id": realm},
             "actor_id": arkret_sdk::ActorId::account(authority.clone()),
             "created_at": "2026-09-27T00:00:00.000Z",
-            "payload": {"key": "ak.account.blocklist", "expected_server_revision": 7, "body": {}}
+            "payload": {"key": "ak.account.blocklist", "expected_server_revision": 7, "encrypted_payload": {}}
         }))
         .unwrap();
         for repaired in [false, false, true] {
@@ -827,9 +827,10 @@ mod blocklist_freshness_tests {
                 filter: None,
                 realm_list_parameters: None,
                 replace_filter: None,
+                include_authority_signatures: None,
             };
             if repaired {
-                *entry.payload.get_mut("body").unwrap() =
+                *entry.payload.get_mut("encrypted_payload").unwrap() =
                     crate::account_data::encrypt_account_data_value(
                         &authority,
                         "ak.account.blocklist",
@@ -838,7 +839,7 @@ mod blocklist_freshness_tests {
                     .unwrap();
             }
             let mut folder = arkret_sdk::AccountSubscribeFolder::for_request(&request);
-            folder.push(serde_json::from_value(serde_json::json!({"kind":"delta","cursor":"ak:cursor:repair-delta","partial":false,"account_data":{"events":[entry.clone()]}})).unwrap()).unwrap();
+            folder.push(serde_json::from_value(serde_json::json!({"kind":"delta","cursor":"ak:cursor:repair-delta","account_data":{"events":[entry.clone()]}})).unwrap()).unwrap();
             folder.push(serde_json::from_value(serde_json::json!({"kind":"catchup_complete","cursor":"ak:cursor:repair-complete"})).unwrap()).unwrap();
             let AccountSubscribeReadAction::Batch(batch) = folder.finish().unwrap() else {
                 panic!("validated batch required")

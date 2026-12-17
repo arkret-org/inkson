@@ -224,15 +224,15 @@ impl AgentServiceScopePreset {
                 ServiceOperationId::SELF_SIGNER_KEYS_READ_RESOLVE_V1,
                 ServiceOperationId::SELF_COMMITTED_EVENT_RESOURCE_GET_V1,
                 ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_CONSUME_V1,
-                ServiceOperationId::SELF_KEYS_KEYPACKAGES_READ_CLAIM_V1,
-                ServiceOperationId::SELF_KEYS_KEYPACKAGES_READ_DISPOSAL_V1,
+                ServiceOperationId::SELF_KEYS_KEYPACKAGE_CLAIM_READ_RESOLVE_V1,
+                ServiceOperationId::SELF_KEYS_KEYPACKAGE_DISPOSAL_READ_RESOLVE_V1,
                 ServiceOperationId::SELF_KEYS_BACKUPS_READ_LIST_V1,
                 ServiceOperationId::SELF_KEYS_BACKUPS_RESOURCE_REPLACE_V1,
                 ServiceOperationId::SELF_MLS_CONTENT_RECOVERY_RESOURCE_GET_V1,
                 ServiceOperationId::SELF_BLOB_RESOURCE_GET_V1,
-                ServiceOperationId::SELF_MLS_READ_GROUP_STATE_MATERIAL_V1,
-                ServiceOperationId::SELF_MLS_READ_ROSTER_AUTHORITY_V1,
-                ServiceOperationId::SELF_REALM_STATE_SNAPSHOT_READ_MANIFEST_HEAD_V1,
+                ServiceOperationId::SELF_MLS_GROUP_STATE_MATERIAL_READ_RESOLVE_V1,
+                ServiceOperationId::SELF_MLS_ROSTER_AUTHORITY_READ_RESOLVE_V1,
+                ServiceOperationId::SELF_REALM_STATE_SNAPSHOT_HEAD_READ_RESOLVE_V1,
                 ServiceOperationId::SELF_DEVICE_MESSAGES_READ_LIST_V1,
                 ServiceOperationId::SELF_DEVICE_MESSAGES_COMMAND_ACK_V1,
                 ServiceOperationId::SELF_SIGNAL_COMMAND_SEND_V1,
@@ -240,20 +240,6 @@ impl AgentServiceScopePreset {
             Self::ResolveResources => &[ServiceOperationId::SELF_COMMITTED_EVENT_RESOURCE_GET_V1],
         }
     }
-}
-
-pub fn is_pairing_request_expired(expires_at: &str, now: &str) -> bool {
-    let Ok(expires_at) =
-        chrono::DateTime::parse_from_rfc3339(expires_at).map(|dt| dt.with_timezone(&chrono::Utc))
-    else {
-        return false;
-    };
-    let Ok(now) =
-        chrono::DateTime::parse_from_rfc3339(now).map(|dt| dt.with_timezone(&chrono::Utc))
-    else {
-        return false;
-    };
-    now > expires_at
 }
 
 fn push_unique_action(actions: &mut Vec<String>, action: &str) {
@@ -300,6 +286,7 @@ pub fn service_actions_for_presets(
 /// has its own ceiling; grants and sessions remain bounded by that key.
 /// Service actions carry operation selectors; content resources come from grants.
 pub fn requested_scope_for_presets(
+    controller: &arkret_wire::DidCoreId,
     content_presets: &[AgentGrantPreset],
     service_presets: &[AgentServiceScopePreset],
 ) -> Option<AgentKeyScope> {
@@ -346,9 +333,11 @@ pub fn requested_scope_for_presets(
             GrantConstraintKind::ClaimBased,
             GrantConstraintEffect::RequireReview,
         );
-        constraint.constraint_subkind = Some(GrantConstraintSubkind::Accountability);
+        constraint.constraint_subkind = Some(GrantConstraintSubkind::Approval);
         constraint.applies_to_actions = vec![CapabilityActionId::MESSAGE_CREATE.to_owned()];
-        constraint.controller_approval_required = Some(true);
+        constraint.approval_required = Some(true);
+        constraint.approval_principal_ids = vec![controller.clone()];
+        constraint.approval_relation = Some(arkret_sdk::GrantApprovalRelation::Controller);
         vec![constraint]
     } else {
         Vec::new()

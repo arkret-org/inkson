@@ -31,12 +31,11 @@ fn response_payload(
 ) -> Value {
     let mut payload = json!({"strand_id":STRAND,"track_name":"discussion","content":{
         "kind":"ak.content.poll.response","body":"Vote","poll_response":{
-            "poll_ref":arkret_sdk::MessageId::from_event_id(poll),"selections":[choice]
+            "poll_message_id":arkret_sdk::MessageId::from_event_id(poll),"selections":[choice]
         }
     }});
     if let Some(prior) = prior {
-        payload["poll_response_heads"] =
-            json!([{"poll_event_ref":poll,"response_event_ref":prior}]);
+        payload["poll_response_heads"] = json!([{"poll_event_id":poll,"response_event_id":prior}]);
     }
     payload
 }
@@ -85,8 +84,8 @@ fn verified_page_with_edit(
         response_payload(&poll, "no", (!foreign_last_station).then_some(&prior));
     if invalid_last_head {
         last_response["poll_response_heads"] = json!([{
-            "poll_event_ref": arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [9;32]),
-            "response_event_ref": prior,
+            "poll_event_id": arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [9;32]),
+            "response_event_id": prior,
         }]);
     }
     let mut entries = vec![
@@ -105,7 +104,7 @@ fn verified_page_with_edit(
         let (kind, payload) = match edit {
             "close" | "close_pending_target" | "close_nonpoll" => (
                 "ak.poll.close",
-                json!({"strand_id":STRAND,"poll_ref":target}),
+                json!({"strand_id":STRAND,"poll_message_id":target}),
             ),
             "revise" => (
                 "ak.message.revise",
@@ -145,8 +144,8 @@ fn verified_page_with_edit(
         .expect_verifiable();
         rows[2].commit.event_ref = rows[2].event.event_id.clone();
         rows[2].commit = FixtureStation::did_web().seal_commit(rows[2].commit.clone());
-        bundle.realm_stream_head.commit_id = rows[2].commit.commit_id.clone();
-        bundle.current_assertion.realm_stream_head = bundle.realm_stream_head.clone();
+        bundle.current_assertion.realm_stream_head.commit_id = rows[2].commit.commit_id.clone();
+
         FixtureStation::did_web().reassert_for_nonce(
             &mut bundle,
             arkret_sdk::Base64UrlString::new("AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE")
@@ -186,7 +185,11 @@ fn verified_page_with_edit(
             },
         });
     }
-    let stream = bundle.realm_stream_head.stream_ref.clone();
+    let stream = bundle
+        .current_assertion
+        .realm_stream_head
+        .stream_ref
+        .clone();
     let nonce = bundle.current_assertion.nonce.clone();
     let freshness = RealmAuthorityFreshness::new(fixture_time(100), nonce.clone());
     let mut replica = garth::RealmReplica::new(realm.clone());
@@ -220,6 +223,7 @@ fn verified_page_with_edit(
         .apply_verified_scan(
             &request,
             StreamScanResponseBody {
+                endpoint_auth_bundles: vec![],
                 committed_events: committed,
                 readable_floor: Some(floor),
                 truncated: false,
@@ -516,7 +520,11 @@ fn closes_at_auto_closes_on_first_strictly_later_stream_commit_and_blocks_expire
         )];
         committed.extend(rows.into_iter().map(CommittedEventView::Full));
         let first_commit = committed[0].commit().clone();
-        let stream = bundle.realm_stream_head.stream_ref.clone();
+        let stream = bundle
+            .current_assertion
+            .realm_stream_head
+            .stream_ref
+            .clone();
         let nonce = bundle.current_assertion.nonce.clone();
         let freshness = RealmAuthorityFreshness::new(fixture_time(100), nonce.clone());
         let mut replica = garth::RealmReplica::new(realm.clone());
@@ -539,6 +547,7 @@ fn closes_at_auto_closes_on_first_strictly_later_stream_commit_and_blocks_expire
                     limit: 100,
                 },
                 StreamScanResponseBody {
+                    endpoint_auth_bundles: vec![],
                     committed_events: committed,
                     readable_floor: Some(ReadableFloor {
                         oldest_position: first_commit.stream_position,
@@ -597,7 +606,11 @@ fn closes_at_auto_closes_on_first_strictly_later_stream_commit_and_blocks_expire
             },
         });
         let first_commit = committed[0].commit().clone();
-        let stream = bundle.realm_stream_head.stream_ref.clone();
+        let stream = bundle
+            .current_assertion
+            .realm_stream_head
+            .stream_ref
+            .clone();
         let nonce = bundle.current_assertion.nonce.clone();
         let freshness = RealmAuthorityFreshness::new(fixture_time(100), nonce.clone());
         let mut replica = garth::RealmReplica::new(realm.clone());
@@ -620,6 +633,7 @@ fn closes_at_auto_closes_on_first_strictly_later_stream_commit_and_blocks_expire
                     limit: 100,
                 },
                 StreamScanResponseBody {
+                    endpoint_auth_bundles: vec![],
                     committed_events: committed,
                     readable_floor: Some(ReadableFloor {
                         oldest_position: first_commit.stream_position,
@@ -658,8 +672,8 @@ fn closes_at_auto_closes_on_first_strictly_later_stream_commit_and_blocks_expire
         rows[0].commit.previous_commit_ref = Some(bundle.genesis_commit.commit_id.clone());
         rows[0].commit.committed_at = past_closes_at;
         rows[0].commit = station.seal_commit(rows[0].commit.clone());
-        bundle.realm_stream_head.commit_id = rows[0].commit.commit_id.clone();
-        bundle.current_assertion.realm_stream_head = bundle.realm_stream_head.clone();
+        bundle.current_assertion.realm_stream_head.commit_id = rows[0].commit.commit_id.clone();
+
         let nonce = bundle.current_assertion.nonce.clone();
         station.reassert_for_nonce(&mut bundle, nonce.clone(), fixture_time(100));
 
@@ -674,7 +688,11 @@ fn closes_at_auto_closes_on_first_strictly_later_stream_commit_and_blocks_expire
             CommittedEventView::Full(rows.into_iter().next().unwrap()),
         ];
         let first_commit = committed[0].commit().clone();
-        let stream = bundle.realm_stream_head.stream_ref.clone();
+        let stream = bundle
+            .current_assertion
+            .realm_stream_head
+            .stream_ref
+            .clone();
         let freshness = RealmAuthorityFreshness::new(fixture_time(100), nonce.clone());
         let mut replica = garth::RealmReplica::new(realm.clone());
         replica
@@ -696,6 +714,7 @@ fn closes_at_auto_closes_on_first_strictly_later_stream_commit_and_blocks_expire
                     limit: 100,
                 },
                 StreamScanResponseBody {
+                    endpoint_auth_bundles: vec![],
                     committed_events: committed,
                     readable_floor: Some(ReadableFloor {
                         oldest_position: first_commit.stream_position,

@@ -2,7 +2,7 @@
 //! a successful backup PUT, original read access or a recoverable server cut.
 
 use arkret_models_crypto::{
-    ContentContext, ContentEncryptionAlgorithm, ContentProtection, ContentPurpose,
+    ContentEncryptionAlgorithm, ContentKdfContext, ContentProtection, ContentPurpose,
     ContentRootContext, EventContentMaterial,
 };
 
@@ -46,15 +46,16 @@ pub(crate) fn material(
     };
     let root = group.export_content_root(&root_context).unwrap();
     let root_ref = arkret_crypto::content_history::content_root_ref(&root, &root_context).unwrap();
-    let content_context = ContentContext {
-        root_context,
+    let content_context = ContentKdfContext {
         root_ref: root_ref.clone(),
         purpose: ContentPurpose::EventBody,
         encryption_scheme: arkret_sdk::EncryptedPayloadScheme::EpochContentAead,
         encryption_algorithm: ContentEncryptionAlgorithm::Aes128Gcm,
         producer,
         content_key_salt: arkret_crypto::content_history::fresh_content_key_salt().unwrap(),
-    };
+    }
+    .resolve(root_context)
+    .unwrap();
     let intent: arkret_sdk::EventIntent = serde_json::from_value(serde_json::json!({
         "kind":kind,"scope_ref":group.scope(),"actor_id":group.local_actor_id(),
         "created_at":"2026-09-22T00:00:00.000Z","payload":{},
@@ -108,7 +109,7 @@ pub(crate) fn checkpoint_material(
         arkret_schema_conformance::spec_json_artifact("fixtures/content-history-fixture.json")
             .unwrap();
     serde_json::from_value(serde_json::json!({
-        "content_context":fixture["kat"]["content_context"],"outer_event":fixture["kat"]["outer_event"],
+        "content_context":{"root_context":fixture["kat"]["root_context"],"compact":fixture["kat"]["content_context"]},"outer_event":fixture["kat"]["outer_event"],
         "protection":fixture["kat"]["envelope"]["encryption_context"]["protection"],
         "key_commitment":fixture["kat"]["envelope"]["encryption_context"]["key_commitment"],
     })).unwrap()

@@ -2556,7 +2556,7 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("applets.existing", "配置已有主体");
     dict.set("applets.actor_did", "主体 DID");
     dict.set("applets.configure_actor", "配置主体");
-    dict.set("applets.review_id", "审批请求");
+    dict.set("applets.configuration_request_id", "配置请求");
     dict.set("applets.signatures", "审批签名（JSON）");
     dict.set("applets.export_review", "导出审批请求");
     dict.set("applets.registration_event", "注册事件 JSON");
@@ -4288,6 +4288,45 @@ fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("settings.devices.source_title", "验证来源：{source}");
     dict.set("settings.devices.source_genesis", "账户创建");
     dict.set("settings.devices.source_pairing_code", "配对码");
+    dict.set("settings.devices.custody_self", "自行保管");
+    dict.set("settings.devices.custody_enterprise", "企业托管");
+    dict.set(
+        "settings.devices.generation",
+        "第 {number} 代 · {custody}。",
+    );
+    dict.set(
+        "settings.devices.anchor",
+        "本机是锚点设备，授权不受 90 天限制。",
+    );
+    dict.set(
+        "settings.devices.certificate",
+        "由 {issuer} 批准，到期时间为 {expiry}。",
+    );
+    dict.set(
+        "settings.devices.renew_soon",
+        "请在一周内使用可批准设备续签。",
+    );
+    dict.set("settings.devices.can_approve", "本机可以批准其他端点。");
+    dict.set(
+        "settings.devices.cannot_approve",
+        "仅锚点或一级设备可批准其他端点。",
+    );
+    dict.set(
+        "settings.devices.authority_missing",
+        "无法确认本机签发权限。请刷新设备列表，必要时恢复账号。",
+    );
+    dict.set(
+        "settings.devices.fenced",
+        "此设备属于上一代，仅在确认仍由你控制时批准。",
+    );
+    dict.set("settings.devices.authority_warning", "首次联系时，服务端可能隐瞒撤销记录。撤销权限无法收回已共享的内容。若没有可批准的设备在线，请恢复账号。");
+    dict.set(
+        "settings.devices.reconfirm_wait",
+        "请在 15 分钟内登录设备 {device}，以完成重新确认。",
+    );
+    dict.set("settings.devices.reconfirm_success", "设备已获批准。");
+    dict.set("settings.devices.reconfirm_failed", "设备批准失败。{error}");
+    dict.set("settings.devices.source_reconfirmation", "换代后重新确认");
     dict.set("settings.devices.source_recovery", "账户恢复");
     dict.set("settings.devices.state_title", "设备验证状态:{state}");
     dict.set("settings.devices.revoke_title", "吊销设备");
@@ -4311,6 +4350,8 @@ fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
     );
     dict.set("settings.devices.session_active", "已登录");
     dict.set("settings.devices.session_inactive", "未登录");
+    dict.set("agents.key.reconfirm", "重新批准原运行钥");
+    dict.set("settings.devices.reconfirm", "批准此设备重新加入");
     dict.set("settings.devices.revoke_self_blocked", "不能吊销当前设备");
     dict.set("settings.devices.revoke", "吊销");
     dict.set("settings.devices.revoke_body_before", "这会写入 ");

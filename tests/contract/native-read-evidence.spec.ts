@@ -33,7 +33,7 @@ for (const [index, install] of MOCK_INSTALLS.entries()) {
 test("archival authority responses cannot be rebound to a fresh valid challenge", async () => {
   const captured = captureRouteHandler();
   await mockArkretApi(captured.page as never, { nativeReadEvidence: true });
-  for (const id of ["ak.self.realm_actor.read.material.v1", "ak.peer.realm_actor.read.material.v1"]) {
+  for (const id of ["ak.self.realm_actor.material.read.resolve.v1", "ak.peer.realm_actor.material.read.resolve.v1"]) {
     const operation = mockOperations().find(row => row.operation_id === id)!;
     const request = nativeReadProbe(operation)!;
     const body = structuredClone(request.postData) as Record<string, any>;

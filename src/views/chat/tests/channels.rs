@@ -77,7 +77,7 @@ fn chat_discovery_resolves_primary_instead_of_exposing_card_discussion() {
     let mut current = current_strand(CHANNEL_REALM, "Card with a discussion", false);
     let arkret_wire::CurrentState::Value { value, .. } = &mut current;
     value["tracks"] = json!({
-        "synthesis": {"is_primary": true, "profile": "kanban_card"},
+        "synthesis": {"primary": true, "profile": "kanban_card"},
         "discussion": {"profile": "discussion"}
     });
     assert!(
@@ -93,7 +93,7 @@ fn chat_discovery_resolves_primary_instead_of_exposing_card_discussion() {
     value["tracks"]["synthesis"]
         .as_object_mut()
         .unwrap()
-        .remove("is_primary");
+        .remove("primary");
     assert!(
         channels_from_current_view(
             Some(&view(CHANNEL_REALM, vec![current.clone()])),
@@ -104,7 +104,7 @@ fn chat_discovery_resolves_primary_instead_of_exposing_card_discussion() {
 
     // An explicit conversion preserves both surfaces while changing discovery.
     let arkret_wire::CurrentState::Value { value, .. } = &mut current;
-    value["tracks"]["discussion"]["is_primary"] = json!(true);
+    value["tracks"]["discussion"]["primary"] = json!(true);
     assert_eq!(
         channels_from_current_view(
             Some(&view(CHANNEL_REALM, vec![current.clone()])),
@@ -124,8 +124,8 @@ fn chat_discovery_resolves_primary_instead_of_exposing_card_discussion() {
 #[test]
 fn disabled_or_ambiguous_primary_never_discovers_a_chat() {
     for tracks in [
-        json!({"discussion": {"is_primary":true,"enabled":false}}),
-        json!({"discussion": {"is_primary":true},"synthesis":{"is_primary":true}}),
+        json!({"discussion": {"primary":true,"enabled":false}}),
+        json!({"discussion": {"primary":true},"synthesis":{"primary":true}}),
     ] {
         let mut current = current_strand(CHANNEL_REALM, "Not a Chat", false);
         let arkret_wire::CurrentState::Value { value, .. } = &mut current;

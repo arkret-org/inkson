@@ -68,7 +68,12 @@ mod tests {
             arkret_schema_conformance::spec_json_artifact("fixtures/content-history-fixture.json")
                 .unwrap();
         let source: arkret_models_crypto::ContentContext =
-            serde_json::from_value(fixture["kat"]["content_context"].clone()).unwrap();
+            serde_json::from_value::<arkret_models_crypto::ContentKdfContext>(
+                fixture["kat"]["content_context"].clone(),
+            )
+            .unwrap()
+            .resolve(serde_json::from_value(fixture["kat"]["root_context"].clone()).unwrap())
+            .unwrap();
         let context = AttachmentContentKeyContext {
             effective_scope: source.root_context.effective_scope.clone(),
             genesis_event_ref: source.root_context.genesis_event_ref.clone(),
@@ -76,7 +81,7 @@ mod tests {
             scheme: arkret_crypto::blob_aead::SCHEME_STREAM.into(),
             encryption_algorithm: arkret_crypto::blob_aead::ALG_STREAM_XCHACHA.into(),
             content_key_salt: arkret_models_crypto::AttachmentContentKeySalt::from_bytes([81; 32]),
-            producer: source.producer,
+            producer: source.producer.clone(),
         };
         let reference = source.root_context.group_state_ref;
         let parameters = arkret_crypto::blob_aead::StreamEncryptParams {

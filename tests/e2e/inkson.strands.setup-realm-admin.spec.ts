@@ -12,7 +12,6 @@ import {
   dismissMlsBackupModal,
   CURRENT_STATION_ID,
   DEMO_REALM,
-  submittedEvent,
   readLocalConfig,
 } from "./strandsHarness";
 
@@ -510,18 +509,16 @@ test("realm admin page handles metadata, modal member invite, epoch rotation and
   await expect(byClass(page, "invite-member-modal")).toBeVisible();
   await inputByClass(page, "invite-target-input")
     .fill(
-      "http://127.0.0.1:8787/_arkret/open/invite-locators/resolve#token=e2e-invite-locator-token-00000001",
+      "https://server.local/_arkret/open/invite-locators/resolve#token=e2e-invite-locator-token-00000001",
     );
   const inviteCommit = page.waitForRequest(
     (request) =>
-      request.url().endsWith("/_arkret/self/events") &&
+      request.url().endsWith("/_arkret/self/invites/dispatch") &&
       request.method() === "POST" &&
       (request.postData() ?? "").includes("ak.invite.create"),
   );
   await byClass(page, "send-invite-button").click();
-  const inviteBody = submittedEvent(
-    await inviteCommit.then((request) => request.postDataJSON()),
-  );
+  const inviteBody = (await inviteCommit).postDataJSON().signed_invite_event;
   expect(inviteBody.kind).toBe("ak.invite.create");
   expect(inviteBody.payload.invite_id).toBeUndefined();
   expect(inviteBody.payload.invitee_account_id).toEqual({

@@ -1,11 +1,10 @@
 //! Durable, client-authored identity creation with atomic PCR genesis.
 
 use std::collections::BTreeMap;
-use std::time::Duration;
 
 use anyhow::{Context as _, anyhow};
 use arkret_sdk::EventPayloadExt as _;
-use chrono::{DateTime, Timelike as _, Utc};
+use chrono::{Timelike as _, Utc};
 use url::Url;
 
 use crate::state::{
@@ -279,7 +278,7 @@ pub fn checkpoint_belongs_to_handoff(
 }
 
 /// Finish all local key generation and signatures before the first identity
-/// challenge or register network side effect. Re-entry validates and reuses the
+/// registration network side effect. Re-entry validates and reuses the
 /// byte-identical unit.
 #[allow(clippy::too_many_arguments)]
 pub fn prepare_genesis_draft(
@@ -341,7 +340,7 @@ pub fn prepare_genesis_draft(
         checkpoint.version_id.clone(),
         validated_anchor.method_history_head.to_string(),
         created_at,
-        &key_material.root_seed,
+        &key_material,
         &checkpoint.root_public_key_multibase,
         arkret_sdk::DeviceId::new(checkpoint.device_id.clone())?,
         device_public_key,
@@ -377,7 +376,6 @@ pub async fn complete_account_handoff_binding(
     recovery_key: &str,
     dpop: &crate::identity::account_auth::grant_dpop::DpopHandle,
     state_store: &crate::runtime::input::StateStoreHandle,
-    mut on_challenge_rate_limit: impl FnMut(Duration),
 ) -> anyhow::Result<IdentityBindingCompletion> {
     let expected_account_subject = handoff
         .account_subject
@@ -422,6 +420,7 @@ pub async fn complete_account_handoff_binding(
         ))
         .build()?;
     let binding_context = garth::IdentityCreationBindingContext {
+        evidence_created_at: crate::clock::now_utc(),
         account_subject: expected_account_subject.clone(),
         dpop_jkt: handoff.holder_jkt.clone(),
         audience_id: handoff.audience_id.clone(),
@@ -455,10 +454,6 @@ pub async fn complete_account_handoff_binding(
         storage_principal_id = %expected_principal_id,
         "identity registration continuation state classified"
     );
-    let mut replaying_prepared_request = false;
-    let mut lease = None::<arkret_sdk::IdentityCreationLease>;
-    let mut challenge_retry_deadline = None::<DateTime<Utc>>;
-
     let register_request = if let Some(prepared) = prepared {
         prepared.validate()?;
         let registration = prepared
@@ -474,23 +469,6 @@ pub async fn complete_account_handoff_binding(
             anyhow::bail!("prepared identity creation request belongs to another lease or draft");
         }
         persist_register_request_prepared_checkpoint(checkpoint, state_store).await?;
-        replaying_prepared_request = true;
-        if handoff.bound_principal_id.is_none() {
-            let current_lease = arkret_sdk::IdentityCreationLease {
-                identity_creation_lease_id: checkpoint.lease_id.clone(),
-                fence: checkpoint.lease_fence,
-                state: handoff
-                    .identity_creation_state
-                    .context("account handoff omits the server identity-creation state")?,
-                expires_at: handoff
-                    .lease_expires_at
-                    .ok_or_else(|| anyhow!("identity-creation lease expiry is unavailable"))?,
-                reserved_identity: handoff.reserved_identity.clone(),
-            };
-            challenge_retry_deadline =
-                Some(std::cmp::min(handoff.expires_at, current_lease.expires_at));
-            lease = Some(current_lease);
-        }
         prepared
     } else {
         let current_lease = arkret_sdk::IdentityCreationLease {
@@ -504,20 +482,16 @@ pub async fn complete_account_handoff_binding(
                 .ok_or_else(|| anyhow!("identity-creation lease expiry is unavailable"))?,
             reserved_identity: handoff.reserved_identity.clone(),
         };
-        let retry_deadline = std::cmp::min(handoff.expires_at, current_lease.expires_at);
-        let challenge_request = garth::identity_binding_challenge_request(
-            arkret_sdk::RequestId::new_v7_at(crate::clock::now_unix_ms()),
-            &current_lease,
-            principal_registration_anchor.clone(),
-            &unit,
-            &initial,
-        )?;
-        let challenge = local_identity_binding_challenge(&challenge_request, retry_deadline)?;
+        let now = crate::clock::now_utc();
+        anyhow::ensure!(
+            now < handoff.expires_at,
+            "account handoff expired before registration"
+        );
         let request = garth::identity_creation_register_request(
-            &challenge,
-            &challenge_request,
+            &current_lease,
+            &principal_registration_anchor,
             &binding_context,
-            unit.clone(),
+            unit,
             initial.clone(),
             &key_material.root_seed,
             None,
@@ -527,74 +501,14 @@ pub async fn complete_account_handoff_binding(
         )
         .await?;
         persist_register_request_prepared_checkpoint(checkpoint, state_store).await?;
-        challenge_retry_deadline = Some(retry_deadline);
-        lease = Some(current_lease);
         request
     };
-    let (register_request, register_outcome) = match account_client
+    let register_outcome = account_client
         .account_register(&arkret_sdk::VerifiedSubmission::from_verified_events(
             register_request.clone(),
             &verified_genesis,
         )?)
-        .await
-    {
-        Ok(outcome) => (register_request, outcome),
-        Err(error) => {
-            let error = anyhow::Error::new(error);
-            if !crate::api_error::is_identity_creation_challenge_expired_error(&error) {
-                return Err(error);
-            }
-            if replaying_prepared_request && handoff.bound_principal_id.is_some() {
-                return Err(error.context(
-                    "Account Authority did not replay the already-bound canonical registration outcome",
-                ));
-            }
-            // A challenge is the sole ephemeral field in the prepared
-            // request. Keep the lease, DID operation, genesis unit and
-            // user-confirmed Recovery Key; replace only this terminal
-            // server-authored challenge, and retry once.
-            crate::identity::account_auth::clear_prepared_identity_creation_request_for_checkpoint(
-                checkpoint,
-            )?;
-            let lease = lease
-                .as_ref()
-                .context("identity-creation lease is unavailable for challenge renewal")?;
-            let challenge_retry_deadline = challenge_retry_deadline
-                .context("identity-creation retry deadline is unavailable")?;
-            let renewed_challenge_request = garth::identity_binding_challenge_request(
-                arkret_sdk::RequestId::new_v7_at(crate::clock::now_unix_ms()),
-                lease,
-                checkpoint.principal_registration_anchor.clone(),
-                &unit,
-                &initial,
-            )?;
-            let challenge = local_identity_binding_challenge(
-                &renewed_challenge_request,
-                challenge_retry_deadline,
-            )?;
-            let request = garth::identity_creation_register_request(
-                &challenge,
-                &renewed_challenge_request,
-                &binding_context,
-                unit.clone(),
-                initial.clone(),
-                &key_material.root_seed,
-                None,
-            )?;
-            crate::identity::account_auth::persist_prepared_identity_creation_request(
-                handoff, &request,
-            )
-            .await?;
-            persist_register_request_prepared_checkpoint(checkpoint, state_store).await?;
-            let outcome = account_client
-                .account_register(&arkret_sdk::VerifiedSubmission::from_verified_events(
-                    request.clone(),
-                    &verified_genesis,
-                )?)
-                .await?;
-            (request, outcome)
-        }
-    };
+        .await?;
     garth::validate_identity_creation_outcome(&register_outcome, &register_request)?;
     let binding_receipt = register_outcome.binding_receipt.clone();
     if &binding_receipt.account_subject != expected_account_subject
@@ -661,29 +575,6 @@ async fn persist_register_request_prepared_checkpoint(
         store.begin_durable_flush()
     })?;
     barrier.wait().await
-}
-
-fn local_identity_binding_challenge(
-    request: &arkret_sdk::IdentityBindingChallengeRequestBody,
-    retry_deadline: DateTime<Utc>,
-) -> anyhow::Result<arkret_sdk::IdentityBindingChallengeResponseBody> {
-    let issued_at = crate::clock::now_utc();
-    let expires_at = std::cmp::min(retry_deadline, issued_at + chrono::Duration::seconds(300));
-    anyhow::ensure!(
-        expires_at > issued_at,
-        "identity-creation lease expired before registration"
-    );
-    Ok(arkret_sdk::IdentityBindingChallengeResponseBody {
-        request_id: request.request_id.clone(),
-        challenge_id: crate::random::base64url_token(
-            24,
-            "identity binding challenge id unavailable",
-        )?,
-        challenge: crate::random::base64url_token(32, "identity binding challenge unavailable")?,
-        purpose: arkret_sdk::IdentityBindingPurpose::AccountBindingAndPcrGenesis,
-        issued_at,
-        expires_at,
-    })
 }
 
 fn check_registration_result_binding(
@@ -756,7 +647,7 @@ mod tests {
             .method_history_head
             .to_string(),
             checkpoint.genesis_created_at.parse().unwrap(),
-            &material.root_seed,
+            &material,
             &checkpoint.root_public_key_multibase,
             arkret_sdk::DeviceId::new(device_id).unwrap(),
             format!("did:key:{}", signer.public_key_multibase().unwrap()),

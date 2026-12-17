@@ -291,12 +291,6 @@ async fn prepare_identity_binding_impl(
                 recovery_key,
                 &dpop,
                 &state_store.handle(),
-                |delay| {
-                    let seconds = delay.as_millis().div_ceil(1_000).max(1);
-                    status.revise(|value|{*value=format!(
-                        "The Account Authority asked this device to wait {seconds} seconds. Retrying automatically…"
-                    );});
-                },
             )
             .await
             {
@@ -309,7 +303,12 @@ async fn prepare_identity_binding_impl(
                     recovery_handoff.bound_principal_id =
                         Some(arkret_sdk::project_did_to_core_id(&checkpoint.did)?);
                     recovery_handoff.bound_principal_did = Some(checkpoint.did.clone());
-                    let barrier=state_store.write(|store|->anyhow::Result<_>{store.set_pending_account_handoff(Some(recovery_handoff.clone()))?;store.set_pending_principal_registration(None)?;store.begin_durable_flush()})?;barrier.wait().await?;
+                    let barrier = state_store.write(|store| -> anyhow::Result<_> {
+                        store.set_pending_account_handoff(Some(recovery_handoff.clone()))?;
+                        store.set_pending_principal_registration(None)?;
+                        store.begin_durable_flush()
+                    })?;
+                    barrier.wait().await?;
                     crate::identity::account_auth::clear_prepared_identity_creation_request_for_checkpoint(
                         &checkpoint,
                     )?;
@@ -321,7 +320,9 @@ async fn prepare_identity_binding_impl(
                         state_store.clone(),
                     )
                     .await?;
-                    return Ok(PreparedIdentityBinding::Finished(IdentityCreationCommandOutcome::Completed(Box::new(completed))));
+                    return Ok(PreparedIdentityBinding::Finished(
+                        IdentityCreationCommandOutcome::Completed(Box::new(completed)),
+                    ));
                 }
                 Err(error) => return Err(error),
             };

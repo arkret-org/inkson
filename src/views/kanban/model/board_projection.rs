@@ -326,7 +326,7 @@ fn apply_rsvp_set_to_view(
     let Some(body) = op_body(record) else {
         return;
     };
-    if body.get("event_ref").and_then(Value::as_str) != Some(view.strand_id.as_str()) {
+    if body.get("event_strand_id").and_then(Value::as_str) != Some(view.strand_id.as_str()) {
         return;
     }
     let occurrence = match body.get("occurrence") {
@@ -559,7 +559,7 @@ fn strand_views_with_aliases(
             }
             event_kind_str::RSVP_SET => {
                 if let Some(id) = op_body(record)
-                    .and_then(|body| json_path_string(Some(body), &["event_ref"]))
+                    .and_then(|body| json_path_string(Some(body), &["event_strand_id"]))
                     .map(|id| resolve_event_derived_target_alias(aliases, &id))
                     && let Some(view) = by_id.get_mut(&id)
                 {

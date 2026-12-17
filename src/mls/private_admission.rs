@@ -37,7 +37,7 @@ pub(crate) struct PrivateClaim {
 impl PrivateClaim {
     pub(crate) fn target(&self) -> &MlsJoinSigner {
         match &self.authority {
-            ClaimAuthority::Join(receipt) => &receipt.commitment.reservation.target,
+            ClaimAuthority::Join(receipt) => &receipt.reservation.target,
             ClaimAuthority::Leaf(grant) => &grant.target,
         }
     }
@@ -238,7 +238,6 @@ pub async fn sign_reservation(
         join_event_envelope_digest: digest.clone(),
         realm_id: event.require_realm_id()?,
         effective_scope: event.scope_ref.clone(),
-        mls_group_id: event.scope_ref.canonical_mls_group_id()?,
         governance_generation: settings.governance_generation,
         base_group_state_ref: settings.group.current_mls_commit_event_ref,
         previous_epoch: settings.group.epoch,
@@ -295,21 +294,16 @@ pub async fn issue(
             anyhow::bail!("missing saved receipt")
         };
         ensure!(
-            receipt.commitment.reservation == *reservation,
+            receipt.reservation == *reservation,
             "a different reservation owns this membership original"
         );
         return Ok(serde_json::to_string_pretty(&receipt)?);
     }
     let id = request_id(&local, &slot("request", &reservation)?).await?;
-    let request = Request::Reserve {
-        event: event.clone(),
-        reservation: reservation.clone(),
-        claim_request_id: Base64UrlString::new(id.clone()).map_err(anyhow::Error::msg)?,
-    };
-    save(&local, &slot("reserve", &reservation)?, &request).await?;
-    http.self_mls_issue_join_receipt(&request).await?;
     let mut commitment = MlsJoinCommitment {
-        reservation: *reservation,
+        reservation_digest: arkret_wire::Hash::new(arkret_sdk::canonical::canonical_sha256(
+            &reservation,
+        )?)?,
         claim_attestation: None,
         signature: crate::mls_api_helpers::placeholder_key_operation_signature(
             &committer.verification_method,
@@ -320,12 +314,14 @@ pub async fn issue(
         signer.sign_raw(&commitment.signing_bytes()?)?,
     ))
     .map_err(anyhow::Error::msg)?;
-    let response = http
-        .self_mls_issue_join_receipt(&Request::Issue {
-            event: event.clone(),
-            commitment: Box::new(commitment),
-        })
-        .await?;
+    let request = Request {
+        event: event.clone(),
+        reservation,
+        commitment: Box::new(commitment),
+        claim_request_id: Base64UrlString::new(id.clone()).map_err(anyhow::Error::msg)?,
+    };
+    save(&local, &slot("reserve", &request.reservation)?, &request).await?;
+    let response = http.self_mls_issue_join_receipt(&request).await?;
     let Response::Issued { admission_receipt } = response else {
         anyhow::bail!("missing issued receipt")
     };
@@ -373,7 +369,7 @@ pub(crate) async fn renew_join_claim(
     let ClaimAuthority::Join(receipt) = &claim.authority else {
         anyhow::bail!("missing join receipt")
     };
-    let reservation = &receipt.commitment.reservation;
+    let reservation = &receipt.reservation;
     reservation.verify_member_event(&event)?;
     ensure!(
         reservation.committer == me && reservation.issuer_station_id == scope.authority.station_id,
@@ -384,12 +380,21 @@ pub(crate) async fn renew_join_claim(
         &slot("next-request", &(reservation, &claim.request_id))?,
     )
     .await?;
-    let command = Request::Reserve {
+    let command = Request {
+        commitment: Box::new(receipt.commitment.clone()),
         event,
         reservation: Box::new(reservation.clone()),
         claim_request_id: Base64UrlString::new(id.clone()).map_err(anyhow::Error::msg)?,
     };
-    http.self_mls_issue_join_receipt(&command).await?;
+    let Response::Issued { admission_receipt } = http.self_mls_issue_join_receipt(&command).await?
+    else {
+        anyhow::bail!("claim renewal did not issue a signed receipt")
+    };
+    let resolution = http
+        .open_service_resolution(&scope.authority.station_id)
+        .await?;
+    arkret_sdk::verify_mls_join_receipt_signature(&admission_receipt, &resolution)?;
+    claim.authority = ClaimAuthority::Join(admission_receipt);
     claim.request_id = id;
     let updated = serde_json::to_vec(&claim)?;
     if !store
@@ -458,7 +463,6 @@ pub(crate) async fn sign_leaf(
         .map_err(anyhow::Error::msg)?,
         genesis_event_ref: group.genesis_event_ref,
         target_membership_commit_id: revision.commit_id.clone(),
-        mls_group_id: group.effective_scope.canonical_mls_group_id()?,
         effective_scope: group.effective_scope,
         signature: Some(crate::mls_api_helpers::placeholder_key_operation_signature(
             &target.verification_method,
@@ -825,7 +829,7 @@ mod tests {
             fixture["post_join_allocation"]["claim"]["mls_join_admission_receipt"].clone(),
         )
         .unwrap();
-        let reservation = receipt.commitment.reservation;
+        let reservation = receipt.reservation;
         let alternate = reservation.target;
         let committer = reservation.committer;
         assert_ne!(alternate, committer);

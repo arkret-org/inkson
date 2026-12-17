@@ -31,7 +31,6 @@ fn object(suite: arkret_sdk::DigestSuite) -> AttachmentObject {
         context: None,
         checkpoint: None,
         state_tree_ref: None,
-        nonce_prefix: None,
         prepared: None,
         uploaded: false,
         submitted_operation: None,

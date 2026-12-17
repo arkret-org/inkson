@@ -236,7 +236,7 @@ fn cold_reload_restores_private_contact_labels_without_redelivering_the_cursor()
             "scope_ref": {"kind": "realm", "realm_id": realm},
             "actor_id": arkret_sdk::ActorId::account(authority.clone()),
             "created_at": "2026-10-02T00:00:00.000Z",
-            "payload": {"key": key, "expected_server_revision": 0, "body": body}
+            "payload": {"key": key, "expected_server_revision": 0, "encrypted_payload": body}
         }))
         .unwrap();
         match variant {
@@ -260,7 +260,7 @@ fn cold_reload_restores_private_contact_labels_without_redelivering_the_cursor()
             "bad-envelope" => {
                 event
                     .payload
-                    .insert("body".to_owned(), serde_json::json!({}));
+                    .insert("encrypted_payload".to_owned(), serde_json::json!({}));
             }
             "missing-secret" => {
                 secure
@@ -273,7 +273,7 @@ fn cold_reload_restores_private_contact_labels_without_redelivering_the_cursor()
         }
         let frame: arkret_sdk::sync::AccountSubscribeFrame =
             serde_json::from_value(serde_json::json!({
-                "kind": "delta", "cursor": checkpoint.cursor, "partial": false,
+                "kind": "delta", "cursor": checkpoint.cursor,
                 "account_data": {"events": [event]}
             }))
             .unwrap();

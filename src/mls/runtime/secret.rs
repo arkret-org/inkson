@@ -666,27 +666,55 @@ pub async fn load_or_create_device_hpke_keypair_durable(
     create_device_hpke_keypair_durable(store, authority, device_id).await
 }
 
-/// Commit a prepared rotation to local state and the secure store.
-pub fn commit_account_mls_secret_rotation(
-    state_store: &mut crate::state::LocalStateStore,
+/// Persist checkpoints before publishing the new account key. Replaying
+/// an interrupted activation must never replace a newer local generation.
+pub async fn commit_account_mls_secret_rotation(
+    state_store: &crate::runtime::input::StateStoreHandle,
     secure_store: &dyn SecureKeyStore,
     authority: &AccountId,
     rotation: &AccountMlsSecretRotation,
-) -> Result<(), SecureKeyStoreError> {
-    for (realm_id, envelope) in &rotation.rewrapped_checkpoints {
-        state_store
-            .save_mls_checkpoint(realm_id.clone(), envelope.clone())
-            .map_err(SecureKeyStoreError::Backend)?;
+) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        rotation.previous_version.checked_add(1) == Some(rotation.new_version)
+            && rotation.new_version <= ACCOUNT_MLS_SECRET_MAX_SCAN_VERSION,
+        "invalid rotation version"
+    );
+    validate_account_secret(&rotation.new_secret)?;
+    let current = load_account_mls_secret(secure_store, authority)?
+        .ok_or_else(|| anyhow::anyhow!("missing local MLS secret; recovery required"))?;
+    if current.version == rotation.previous_version {
+        let barrier = state_store.write(|store| -> anyhow::Result<_> {
+            for (realm_id, envelope) in &rotation.rewrapped_checkpoints {
+                store
+                    .save_mls_checkpoint(realm_id.clone(), envelope.clone())
+                    .map_err(anyhow::Error::msg)?;
+            }
+            store.begin_durable_flush()
+        })?;
+        barrier.wait().await?;
+        let key = account_mls_secret_key_for_version(authority, rotation.new_version)?;
+        if !secure_store
+            .compare_exchange_secret_bytes_durable(&key, None, rotation.new_secret.as_bytes())
+            .await?
+        {
+            let stored = secure_store.read_secret_bytes_durable(&key).await?;
+            anyhow::ensure!(
+                stored.as_deref() == Some(rotation.new_secret.as_bytes()),
+                "a different rotation already activated the target generation"
+            );
+        }
+    } else {
+        anyhow::ensure!(
+            current.version == rotation.new_version && current.secret == rotation.new_secret,
+            "rotation staged secret conflicts with the active generation"
+        );
     }
-    store_account_mls_secret_version(
-        secure_store,
-        authority,
-        rotation.new_version,
-        &rotation.new_secret,
-    )?;
     for version in 1..rotation.new_version {
         let key = account_mls_secret_key_for_version(authority, version)?;
-        let _ = secure_store.delete_secret(&key);
+        match secure_store.delete_secret_durable(&key).await {
+            Ok(()) | Err(SecureKeyStoreError::NotFound) => (),
+            Err(e) => return Err(e.into()),
+        }
     }
     Ok(())
 }
@@ -708,6 +736,57 @@ mod tests {
 
     fn device(number: u8) -> DeviceId {
         DeviceId::new(format!("ak:device:01904100-0000-7000-8000-{number:012}")).unwrap()
+    }
+
+    #[tokio::test]
+    async fn rotation_resume_preserves_newer_keys_and_never_rewrites_activated_checkpoints() {
+        let store = MemorySecureKeyStore::new();
+        let account = authority(
+            "did:webvh:z6mkalice:alice.example",
+            "ak:did_core:web:server.example",
+        );
+        let state = crate::runtime::input::StateStoreHandle::new(
+            |_| panic!("activation replay must not read mutable checkpoints"),
+            |_| panic!("activation replay must not overwrite checkpoints"),
+        );
+        let rotation = AccountMlsSecretRotation {
+            previous_version: 1,
+            new_version: 2,
+            new_secret: "activated".into(),
+            rewrapped_checkpoints: BTreeMap::new(),
+            failed_realms: Vec::new(),
+        };
+        store_account_mls_secret_version(&store, &account, 1, "old").unwrap();
+        store_account_mls_secret_version(&store, &account, 2, "activated").unwrap();
+        commit_account_mls_secret_rotation(&state, &store, &account, &rotation)
+            .await
+            .unwrap();
+        assert!(
+            store
+                .get_secret(&account_mls_secret_key_for_version(&account, 1).unwrap())
+                .unwrap()
+                .is_none()
+        );
+        let mut conflicting = rotation.clone();
+        conflicting.new_secret = "foreign".into();
+        assert!(
+            commit_account_mls_secret_rotation(&state, &store, &account, &conflicting)
+                .await
+                .is_err()
+        );
+        store_account_mls_secret_version(&store, &account, 3, "newer").unwrap();
+        assert!(
+            commit_account_mls_secret_rotation(&state, &store, &account, &rotation)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            load_account_mls_secret(&store, &account)
+                .unwrap()
+                .unwrap()
+                .secret,
+            "newer"
+        );
     }
 
     #[test]

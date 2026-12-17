@@ -404,67 +404,65 @@ const PCR_INITIAL_HISTORY_ACCESS: arkret_sdk::HistoryAccess = arkret_sdk::Histor
 const PCR_INITIAL_DISCOVERABILITY: arkret_sdk::Discoverability =
     arkret_sdk::Discoverability::Secret;
 
-/// Build the create-locked Principal Control Realm genesis for a managed
-/// Agent. The control facts belong to `agent_id`; the active controller only
-/// executes the Event under the DID delegation returned by provisioning.
-///
-/// `governance_station_id` is the generation-0 governance Station the genesis
-/// names (`identity/key-management.md` §4.1). It is passed in rather than read
-/// from the process-global selection so a reconnect between UI readiness and
-/// Event construction cannot move the frozen genesis to another Station.
+/// Bind the immutable initial scope digest to the Agent DID and its controller
+/// before deriving the PCR identity. The controller signs the finished Event.
 pub fn build_agent_pcr_create_event(
-    agent_id: &str,
     initial_resolution: arkret_sdk::ResolutionCommitment,
-    governance_station_id: arkret_sdk::DidCoreId,
-    controller_principal_id: &str,
-    trust_domain: &str,
-) -> anyhow::Result<crate::operation::LocalOperation> {
-    let created_at = event_timestamp();
-    let payload = arkret_bootstrap::build_agent_pcr_create_payload(
-        arkret_bootstrap::AgentPcrCreatePayloadInput {
-            agent_id: crate::mls_api_helpers::principal_core_id(agent_id)?,
-            governance_station_id: governance_station_id.clone(),
-            initial_resolution,
-            genesis_salt: arkret_sdk::GenesisSalt::generate()?,
-            trust_domain: arkret_sdk::TrustDomainId::new(trust_domain.to_owned())?,
-            initial_join_rule: PCR_INITIAL_JOIN_RULE,
-            initial_history_access: PCR_INITIAL_HISTORY_ACCESS,
-            initial_discoverability: PCR_INITIAL_DISCOVERABILITY,
-        },
+    controller: &arkret_wire::AccountId,
+    trust_domain: arkret_wire::TrustDomainId,
+    scope_digest: &arkret_wire::Hash,
+    birth_key: &ed25519_dalek::SigningKey,
+) -> anyhow::Result<arkret_wire::AuthoredEvent> {
+    let agent_id = arkret_wire::project_did_to_core_id(&initial_resolution.did)?;
+    let genesis_salt = arkret_wire::GenesisSalt::generate()?;
+    let proof = arkret_signatures::agent::sign_agent_birth_anchor(
+        birth_key,
+        &agent_id,
+        controller,
+        &genesis_salt,
+        scope_digest,
     )?;
-    TypedOperationBuilder::new_for_station::<arkret_sdk::event_spec::RealmCreate>(
-        // `RealmCreate` serializes `realm_genesis`; this placeholder is never
-        // carried and is replaced by retype(the finalized EventId).
-        "ak:realm:ASyOHakrqmsRPkLKvhTD20V-YWCl-X7zYrlca5tdQLaR",
-        agent_id,
-        governance_station_id,
-        payload,
-    )
-    .executed_by(controller_principal_id)
-    .authorization_ref(arkret_wire::OWNED_AGENT_BIRTH_ANCHOR_AUTHORITY_REF)
-    .created_at(created_at)
-    .build_sdk_event("inkson")
+    arkret_signatures::agent::verify_agent_birth_anchor(
+        &proof,
+        &agent_id,
+        controller,
+        &genesis_salt,
+        scope_digest,
+    )?;
+    Ok(arkret_bootstrap::build_owned_agent_genesis(
+        arkret_bootstrap::AgentPcrCreateEventInput {
+            payload: arkret_bootstrap::AgentPcrCreatePayloadInput {
+                agent_id,
+                governance_station_id: controller.station_id.clone(),
+                initial_resolution,
+                genesis_salt,
+                trust_domain,
+                initial_join_rule: PCR_INITIAL_JOIN_RULE,
+                initial_history_access: PCR_INITIAL_HISTORY_ACCESS,
+                initial_discoverability: PCR_INITIAL_DISCOVERABILITY,
+            },
+            executed_by: arkret_wire::ActorId::account(controller.clone()),
+            created_at: event_timestamp(),
+        },
+        proof,
+    )?)
 }
 
-/// The Agent PCR genesis unit: exactly one create Event.
-///
-/// The unit shape is proven on the authored result, because
-/// `materialize_agent_pcr_control` reads the Realm the create derives.
 pub fn build_agent_pcr_bootstrap_steps(
-    agent_id: &str,
     initial_resolution: arkret_sdk::ResolutionCommitment,
-    governance_station_id: arkret_sdk::DidCoreId,
-    controller_principal_id: &str,
-    trust_domain: &str,
+    controller: &arkret_wire::AccountId,
+    trust_domain: arkret_wire::TrustDomainId,
+    scope_digest: &arkret_wire::Hash,
+    birth_key: &ed25519_dalek::SigningKey,
 ) -> anyhow::Result<Vec<crate::event_submit::EventUnitStep>> {
     let create = build_agent_pcr_create_event(
-        agent_id,
         initial_resolution,
-        governance_station_id,
-        controller_principal_id,
+        controller,
         trust_domain,
-    )?
-    .into_intent();
+        scope_digest,
+        birth_key,
+    )?;
+    let create = arkret_event_draft::EventIntent::from_authored(&create);
     Ok(vec![Box::new(move |_authored| Ok(vec![create]))])
 }
 
@@ -493,13 +491,16 @@ pub fn build_direct_conversation_founding_steps(
     );
     let founder_actor = founder_actor.clone();
     let peer_actor = peer_actor.clone();
-    // The genesis names the governance Station the founder is authenticated
-    // to: it is the Station that will commit every Event of this unit, and the
-    // create Event below is routed through that same Station.
+    let governance = garth::direct_conversation::founding_governance_station(
+        &founder_actor,
+        &peer_actor,
+        &trust_domain,
+        evidence,
+    )?;
     let create_payload = arkret_sdk::direct_conversation_realm_create_payload(
         arkret_sdk::GenesisSalt::generate()?,
         trust_domain,
-        founder_actor.station_id.clone(),
+        governance,
         created_at,
     )?;
 
@@ -872,10 +873,11 @@ fn realm_authority_builder_context(
 /// Build the current-controller half of a Realm owner transfer. The payload
 /// already contains the successor's independent acceptance proof.
 pub fn build_realm_owner_transfer_control_intent(
+    realm_id: &arkret_sdk::RealmId,
     actor_id: &str,
     payload: arkret_sdk::RealmOwnerTransferPayload,
 ) -> anyhow::Result<crate::operation::EventIntent> {
-    let (scope_ref, actor_id) = realm_authority_builder_context(&payload.realm_id, actor_id)?;
+    let (scope_ref, actor_id) = realm_authority_builder_context(realm_id, actor_id)?;
     arkret_policy::realm_bootstrap::build_realm_owner_transfer_intent(
         scope_ref,
         actor_id,
@@ -889,10 +891,11 @@ pub fn build_realm_owner_transfer_control_intent(
 /// exact-phrase confirmation. The governing Station checks the typed current
 /// `expected_state_digest`; the Event carries no retired root-cell reference.
 pub fn build_realm_authority_reset_control_intent(
+    realm: &arkret_sdk::RealmId,
     actor_id: &str,
     payload: arkret_sdk::RealmAuthorityResetPayload,
 ) -> anyhow::Result<crate::operation::EventIntent> {
-    let (scope_ref, actor_id) = realm_authority_builder_context(&payload.realm_id, actor_id)?;
+    let (scope_ref, actor_id) = realm_authority_builder_context(realm, actor_id)?;
     arkret_event_draft::TypedEventDraft::<arkret_sdk::event_spec::RealmAuthorityReset>::new(
         scope_ref, actor_id, payload,
     )?
@@ -1251,48 +1254,73 @@ mod genesis_authority_tests {
         );
     }
 
-    fn agent_resolution() -> arkret_sdk::ResolutionCommitment {
-        arkret_sdk::ResolutionCommitment {
-            did: arkret_sdk::Did::new("did:web:agent.example").unwrap(),
-            method_history_head: format!("sha256:{}", "8".repeat(64)),
-            version_id: "1-Qmfixture".to_owned(),
-        }
-    }
+    fn agent_fixture() -> (
+        arkret_sdk::ResolutionCommitment,
+        arkret_wire::AccountId,
+        arkret_wire::TrustDomainId,
+        arkret_wire::Hash,
+        ed25519_dalek::SigningKey,
+    ) {
+        let key = ed25519_dalek::SigningKey::from_bytes(&[57; 32]);
+        let public = arkret_sdk::canonical::ed25519_pubkey_to_did_key_multibase(
+            key.verifying_key().as_bytes(),
+        );
+        let did = arkret_sdk::Did::new(format!("did:key:{public}")).unwrap();
+        let head = arkret_sdk::canonical::sha256_digest(did.as_str().as_bytes());
+        let resolution = arkret_sdk::ResolutionCommitment {
+            did,
+            version_id: format!("synthetic-did-{head}"),
+            method_history_head: head,
+        };
+        let digest = arkret_wire::Hash::new(format!("sha256:{}", "8".repeat(64))).unwrap();
 
-    /// The governance Station an Agent PCR genesis names. It is the Station
-    /// the controller is authenticated to, not anything derived from the
-    /// Agent's own keys.
-    fn agent_governance_station() -> arkret_sdk::DidCoreId {
-        crate::operation::authoring_station_id().unwrap()
-    }
-
-    #[test]
-    fn agent_pcr_prepare_freezes_an_exact_create_draft() {
-        let event = build_agent_pcr_create_event(
-            "did:web:agent.example",
-            agent_resolution(),
-            agent_governance_station(),
-            "did:web:alice.example",
-            "ak:trust_domain:did.web.example",
+        (
+            resolution,
+            arkret_wire::AccountId::new(
+                arkret_wire::DidCoreId::new("ak:did_core:web:alice.example").unwrap(),
+                crate::operation::authoring_station_id().unwrap(),
+            ),
+            arkret_wire::TrustDomainId::new("ak:trust_domain:did.web.example").unwrap(),
+            digest,
+            key,
         )
-        .expect("controller must freeze an exact event-derived PCR create");
-        assert_eq!(event.kind(), &arkret_sdk::EventKind::RealmCreate);
-        assert!(event.intent().semantic_refs().is_empty());
     }
-
+    #[test]
+    fn agent_pcr_genesis_freezes_and_verifies_the_initial_scope() {
+        let (resolution, controller, domain, digest, key) = agent_fixture();
+        let event = build_agent_pcr_create_event(
+            resolution.clone(),
+            &controller,
+            domain.clone(),
+            &digest,
+            &key,
+        )
+        .unwrap();
+        assert_eq!(event.event().kind, arkret_sdk::EventKind::RealmCreate);
+        assert_eq!(
+            event.event().payload["birth_anchor_assertion"]["requested_scope_digest"],
+            serde_json::json!(digest)
+        );
+        assert!(event.event().semantic_refs.is_empty());
+        assert!(
+            build_agent_pcr_create_event(
+                resolution,
+                &controller,
+                domain,
+                &digest,
+                &ed25519_dalek::SigningKey::from_bytes(&[58; 32])
+            )
+            .is_err()
+        );
+    }
     #[test]
     fn agent_pcr_bootstrap_contains_only_the_ref_free_create() {
+        let (resolution, controller, domain, digest, key) = agent_fixture();
         let events = crate::event_submit::author_event_unit_for_test(
-            build_agent_pcr_bootstrap_steps(
-                "did:web:agent.example",
-                agent_resolution(),
-                agent_governance_station(),
-                "did:web:alice.example",
-                "ak:trust_domain:did.web.example",
-            )
-            .expect("bootstrap create is locally authorable before provision commit"),
+            build_agent_pcr_bootstrap_steps(resolution, &controller, domain, &digest, &key)
+                .unwrap(),
         )
-        .expect("the PCR bootstrap unit authors");
+        .unwrap();
         assert_eq!(events.len(), 1);
         assert!(events[0].semantic_refs.is_empty());
     }
@@ -1443,22 +1471,14 @@ mod genesis_authority_tests {
 
     #[test]
     fn agent_pcr_create_candidate_is_event_derived_and_ref_free() {
-        let event = build_agent_pcr_create_event(
-            "did:web:agent.example",
-            agent_resolution(),
-            agent_governance_station(),
-            "did:web:alice.example",
-            "ak:trust_domain:did.web.example",
-        )
-        .expect("Agent create is authorable from closed protocol inputs");
-        // A PCR Realm is named by its own create Event, so the binding only
-        // exists once that Event is finalized.
-        let authored = crate::operation::author_for_test(&event);
+        let (resolution, controller, domain, digest, key) = agent_fixture();
+        let authored =
+            build_agent_pcr_create_event(resolution, &controller, domain, &digest, &key).unwrap();
         assert_eq!(
             authored.require_realm_id().unwrap(),
             arkret_sdk::derive_genesis_realm_id(authored.event_id())
         );
-        assert!(event.intent().semantic_refs().is_empty());
+        assert!(authored.event().semantic_refs.is_empty());
     }
 
     #[test]
@@ -1473,7 +1493,6 @@ mod genesis_authority_tests {
                 actor_id,
                 payload_without_successor_acceptance:
                     arkret_models_crypto::realm_owner_transfer::RealmOwnerTransferUnsignedPayload {
-                        realm_id,
                         expected_state_digest: arkret_sdk::Hash::new(format!(
                             "sha256:{}",
                             "1".repeat(64)
@@ -1509,9 +1528,6 @@ mod genesis_authority_tests {
         )
         .unwrap();
         let transfer = arkret_sdk::RealmOwnerTransferPayload {
-            realm_id: acceptance_intent
-                .payload_without_successor_acceptance
-                .realm_id,
             expected_state_digest: acceptance_intent
                 .payload_without_successor_acceptance
                 .expected_state_digest,
@@ -1519,7 +1535,8 @@ mod genesis_authority_tests {
             successor_acceptance,
         };
         let intent =
-            build_realm_owner_transfer_control_intent("did:web:alice.example", transfer).unwrap();
+            build_realm_owner_transfer_control_intent(&realm_id, "did:web:alice.example", transfer)
+                .unwrap();
         assert_eq!(intent.kind().as_str(), "ak.realm.owner.transfer");
         // Neither builder embeds an authorization reference any more: a
         // producer Event never names the projection state it is authorized
@@ -1560,14 +1577,18 @@ mod genesis_authority_tests {
     #[test]
     fn realm_authority_reset_authors_only_the_formal_current_digest() {
         let payload: arkret_sdk::RealmAuthorityResetPayload = serde_json::from_value(json!({
-            "realm_id": "ak:realm:ASxFeEp6tO9V7cjI3A4hL2nyI_lMtmbnR6TzaYTi-EgH",
             "expected_state_digest": format!("sha256:{}", "1".repeat(64)),
         }))
         .unwrap();
-        let intent =
-            build_realm_authority_reset_control_intent("did:web:alice.example", payload).unwrap();
+        let intent = build_realm_authority_reset_control_intent(
+            &arkret_sdk::RealmId::new("ak:realm:ASxFeEp6tO9V7cjI3A4hL2nyI_lMtmbnR6TzaYTi-EgH")
+                .unwrap(),
+            "did:web:alice.example",
+            payload,
+        )
+        .unwrap();
         assert_eq!(intent.kind().as_str(), "ak.realm.authority.reset");
-        assert_eq!(intent.payload().len(), 2);
+        assert_eq!(intent.payload().len(), 1);
         assert!(intent.payload().contains_key("expected_state_digest"));
         assert!(intent.authorization_ref().is_none());
     }

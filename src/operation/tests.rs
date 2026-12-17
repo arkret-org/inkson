@@ -438,7 +438,7 @@ fn discussion_strand_create_emits_discussion_track() {
         "discussion"
     );
     assert_eq!(
-        op.payload()["object"]["tracks"]["discussion"]["is_primary"],
+        op.payload()["object"]["tracks"]["discussion"]["primary"],
         true
     );
     assert_eq!(op.payload()["object"]["metadata"]["title"], "Ops");
@@ -486,7 +486,7 @@ fn chat_with_card_surface_still_has_one_discussion_primary() {
 }
 
 #[test]
-fn strand_tracks_update_primary_uses_is_primary_patch_key() {
+fn strand_tracks_update_primary_uses_primary_patch_key() {
     let strand_id = "ak:strand:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-";
     let op = ak_ops::strand_tracks_update_set_primary(
         "ak:realm:AVFSR4O2uTcP6zGsyewp0OdaGeDZBXQAUZ9VIEKLSXYo",
@@ -498,12 +498,12 @@ fn strand_tracks_update_primary_uses_is_primary_patch_key() {
     .build("node");
     assert_eq!(op.kind().as_str(), "ak.strand.tracks.update");
     assert_eq!(
-        op.payload()["patch"]["tracks.discussion.is_primary"]["value"],
+        op.payload()["patch"]["tracks.discussion.primary"]["value"],
         true
     );
     assert!(
         op.payload()["patch"]
-            .get("tracks.discussion.primary")
+            .get("tracks.discussion.is_primary")
             .is_none()
     );
 }
@@ -970,10 +970,10 @@ fn invite_helpers_emit_canonical_kinds() {
     assert!(!create.payload().contains_key("state"));
     assert_registered_payload_valid(&create);
 
-    // Directed form carries the complete invitee account in the signed payload.
+    // The signed actor binds the complete invitee account, including the station.
     let directed_accept = ak_ops::invite_accept(
         "ak:realm:AT3p9polsnQ_WOix32QZimMdE2zPe62HptJu2PaO3V1h",
-        "did:web:bob.example",
+        invitee_account_id.principal_id.as_str(),
         invite_id,
         invitee_account_id.clone(),
         arkret_sdk::InviteExpectedState::Pending,
@@ -984,12 +984,10 @@ fn invite_helpers_emit_canonical_kinds() {
     assert_eq!(directed_accept.payload()["invite_id"], invite_id);
     assert_eq!(directed_accept.payload()["expected_state"], "pending");
     assert_eq!(
-        directed_accept.payload()["invitee_account_id"],
-        json!({
-            "principal_id": "ak:did_core:web:bob.example",
-            "station_id": "ak:did_core:web:server.example"
-        })
+        directed_accept.actor_id().as_account_id(),
+        Some(&invitee_account_id)
     );
+    assert!(!directed_accept.payload().contains_key("invitee_account_id"));
     assert_registered_payload_valid(&directed_accept);
 
     let bob = crate::test_support::authority("ak:did_core:web:bob.example");

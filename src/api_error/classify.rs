@@ -158,23 +158,6 @@ pub fn is_pcr_genesis_already_accepted_error(error: &anyhow::Error) -> bool {
     })
 }
 
-/// The identity-binding challenge is short lived and belongs to one lease
-/// fence. A prepared register request that carries this terminal reason can
-/// never succeed again; the client must discard only that prepared request and
-/// obtain a fresh challenge from the same authoritative lease.
-pub fn is_identity_creation_challenge_expired_error(error: &anyhow::Error) -> bool {
-    api_error_status_and_envelope(error).is_some_and(|(status, envelope)| {
-        let reason = envelope
-            .extensions
-            .get("reason_code")
-            .and_then(serde_json::Value::as_str);
-        status == StatusCode::CONFLICT
-            && envelope.code() == arkret_sdk::error_codes::ErrorCode::FAILED_PRECONDITION
-            && reason
-                == Some(arkret_sdk::error_codes::ReasonCode::IDENTITY_CREATION_CHALLENGE_EXPIRED)
-    })
-}
-
 /// The closed `invite_live_target_occupied` details, when this is that error.
 ///
 /// `governance-objects.md` section 5.3: the Realm already holds a live directed

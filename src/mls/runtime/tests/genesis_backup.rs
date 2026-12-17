@@ -272,8 +272,8 @@ fn build_mls_genesis_payload_has_required_fields() {
     let payload = serde_json::to_value(&typed_payload).unwrap();
 
     typed_payload.validate().unwrap();
-    assert!(payload.get("encryption_backup_strategy").is_none());
-    assert!(payload.get("backup_strategy_ref").is_none());
+    assert!(payload.get("encryption_backup_policy").is_none());
+    assert!(payload.get("backup_strategy_event_id").is_none());
     assert_eq!(
         typed_payload.mls_group_id().unwrap().as_str(),
         summary.group_id
@@ -343,8 +343,7 @@ fn build_mls_genesis_payload_has_required_fields() {
             .as_str()
             .is_some_and(|value| value.starts_with("ak:blob:sha256:"))
     );
-    // created_at present.
-    assert!(payload["created_at"].as_str().unwrap_or("").contains('T'));
+    assert!(payload.get("created_at").is_none());
 
     // Validate against the registered canonical `mls_genesis_payload`
     // schema so the full payload passes strict client/server validation.
@@ -442,7 +441,7 @@ fn sidecar_withdrawal_keeps_the_other_agent_and_recovers_the_pending_commit() {
             authority.station_id.clone(),
         ));
         agent_actors.push(actor.clone());
-        let identity = arkret_sdk::ArkretMlsIdentity::new_agent(
+        let identity = arkret_sdk::ArkretMlsIdentity::new_test_agent(
             actor,
             arkret_sdk::DidUrl::new(format!(
                 "did:web:{}#runtime",

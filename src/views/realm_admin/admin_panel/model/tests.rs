@@ -123,7 +123,7 @@ fn capability_basis_requires_the_exact_verified_root_controller_and_generation()
                 "controller_actor_id": arkret_sdk::ActorId::account(controller),
                 "controller_epoch": 2,
                 "authority_generation": (generation).to_string(),
-                "authority_event_ref": arkret_sdk::EventId::from_token_bytes(realm.token_bytes()).unwrap(),
+                "authority_event_id": arkret_sdk::EventId::from_token_bytes(realm.token_bytes()).unwrap(),
             }),
         }
     };
@@ -139,7 +139,7 @@ fn capability_basis_requires_the_exact_verified_root_controller_and_generation()
     let reset_anchor = arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [73; 32]);
     let mut reset = row(issuer.clone(), 1);
     let arkret_wire::CurrentState::Value { value, .. } = &mut reset;
-    value["authority_event_ref"] = serde_json::json!(reset_anchor);
+    value["authority_event_id"] = serde_json::json!(reset_anchor);
     let reset_basis = capability_issuer_basis(REALM, &[reset], &issuer).unwrap();
     assert_eq!(reset_basis.authority_generation, 1);
     assert_eq!(reset_basis.authority_event_ref, reset_anchor);

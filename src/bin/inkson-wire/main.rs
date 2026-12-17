@@ -5,6 +5,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 mod realm_fixture;
+#[path = "../../watch_observation.rs"]
+mod watch_observation;
 
 mod operation_fixture;
 
@@ -20,6 +22,7 @@ struct DidKeyFromSeedInput {
 
 #[derive(Debug, Deserialize)]
 struct PrincipalLocatorInput {
+    locator_ref_digest: arkret_sdk::Hash,
     subject_id: arkret_sdk::DidCoreId,
 }
 
@@ -35,12 +38,7 @@ struct ServiceResolutionInput {
     service_kind: Option<arkret_wire::ServiceKind>,
 }
 
-struct MockServiceAuthority {
-    resolution: arkret_sdk::AuthenticatedServiceResolution,
-    signing_key: ed25519_dalek::SigningKey,
-    service_id: arkret_sdk::DidCoreId,
-    verification_method: arkret_sdk::DidUrl,
-}
+use arkret_test_kit::service_identity::ServiceIdentityFixture;
 
 mod contact_fixture;
 
@@ -108,13 +106,16 @@ fn run() -> Result<()> {
         "did-key-from-seed" => did_key_from_seed(input)?,
         "demo-realm-genesis" => demo_realm_genesis()?,
         "validate-mock-response" => validate_mock_response(input)?,
-        "contact-request-prepare" => contact_request_prepare(input)?,
         "contact-request-commit" => contact_request_commit(input)?,
         "contact-request-sign" => contact_request_sign(input)?,
         "contact-request-verify" => contact_request_verify(input)?,
         "contact-ceremony-fixture" => contact_fixture::build(input)?,
         "contact-ceremony-verify" => contact_fixture::verify(input)?,
         "contact-ceremony-operation" => contact_fixture::operation(input)?,
+        "mock-push-register" => realm_fixture::push_command(false)?,
+        "mock-push-unregister" => realm_fixture::push_command(true)?,
+        "mock-agent-provision-verify" => realm_fixture::verify_agent_provision(input)?,
+        "mock-pairing-create" => realm_fixture::pairing_create(input)?,
         "mock-realm-fixture" => realm_fixture::build(input)?,
         "mock-realm-list" => realm_fixture::realm_list(input)?,
         "mock-realm-verify" => realm_fixture::verify(input)?,
@@ -126,7 +127,6 @@ fn run() -> Result<()> {
         "mock-realm-scan" => realm_fixture::scan(input)?,
         "mock-realm-streams" => realm_fixture::streams(input)?,
         "mock-exact-current" => realm_fixture::exact_current(input)?,
-        "mock-strand-watch-current" => realm_fixture::strand_watch_current(input)?,
         "mock-realm-submit" => realm_fixture::submit(input)?,
         "mock-realm-signer-keys" => realm_fixture::signer_keys(input)?,
         #[cfg(not(target_arch = "wasm32"))]
@@ -175,49 +175,53 @@ fn direct_conversation_pair_key(input: Value) -> Result<Value> {
 }
 
 #[derive(Deserialize)]
-struct ContactRequestPrepareInput {
+#[serde(deny_unknown_fields)]
+struct ContactRequestSignInput {
     holder: arkret_sdk::AccountId,
     realm_id: arkret_sdk::RealmId,
-    body: arkret_sdk::contact_operations::ContactPrepareRequestBody,
+    peer: arkret_sdk::contact_operations::ContactPeer,
+    granted_to_peer_scopes: Vec<arkret_sdk::contact_operations::ContactScope>,
+    introduction_evidence: arkret_sdk::ContactIntroductionEvidence,
+    message: Option<String>,
+    seed_b64url: String,
+    holder_did: String,
+    device_id: String,
 }
-
-fn contact_request_prepare(input: Value) -> Result<Value> {
-    use arkret_sdk::contact_operations::{
-        ContactOperationResponseBody, ContactPeer, ContactPreparedResponseBody,
-    };
-    let input: ContactRequestPrepareInput = serde_json::from_value(input)?;
+fn contact_request_sign(input: Value) -> Result<Value> {
+    use arkret_sdk::contact_operations::ContactPeer;
+    let input: ContactRequestSignInput = serde_json::from_value(input)?;
     let holder = ContactPeer::Human {
         account_id: input.holder.clone(),
     };
     anyhow::ensure!(
-        holder.contact_actor_id() != input.body.peer.contact_actor_id(),
+        holder.contact_actor_id() != input.peer.contact_actor_id(),
         "Contact peer must differ from holder"
     );
     anyhow::ensure!(
-        !input.body.granted_to_peer_scopes.is_empty(),
+        !input.granted_to_peer_scopes.is_empty(),
         "Contact scopes must not be empty"
     );
     let payload = arkret_sdk::ContactRequestedPayload {
-        trust_domain_id: arkret_sdk::TrustDomainId::new("ak:trust_domain:mock.test")?,
+        trust_domain_id: arkret_sdk::TrustDomainId::new("ak:trust_domain:server.local")?,
         version: 1,
         predecessor_event_ref: None,
-        peer: input.body.peer,
-        granted_to_peer_scopes: input.body.granted_to_peer_scopes,
+        peer: input.peer,
+        granted_to_peer_scopes: input.granted_to_peer_scopes,
         introduction_evidence_digest: arkret_sdk::Hash::new(
             arkret_sdk::canonical::domain_prefixed_canonical_sha256(
                 "ak.contact.introduction-evidence.v1",
-                &input.body.introduction_evidence,
+                &input.introduction_evidence,
             )?,
         )?,
         initial_contact_round_id: None,
         message: input
-            .body
             .message
             .map(|message| message.trim().to_owned())
             .filter(|message| !message.is_empty()),
     };
-    let created_at = chrono::Utc::now();
-    let event =
+    let created_at = chrono::DateTime::from_timestamp_millis(chrono::Utc::now().timestamp_millis())
+        .context("fixture time")?;
+    let mut event =
         arkret_event_draft::TypedEventDraft::<arkret_sdk::event_spec::ContactRequested>::new(
             arkret_sdk::ScopeRef::Realm {
                 realm_id: input.realm_id,
@@ -226,35 +230,37 @@ fn contact_request_prepare(input: Value) -> Result<Value> {
             payload,
         )?
         .author_with_digest_suite(created_at, arkret_sdk::DigestSuite::Sha256)?;
-    let draft = arkret_sdk::PreparedEventDraft {
-        unsigned_event_base64url: arkret_sdk::Base64UrlString::new(arkret_sdk::base64url_encode(
-            arkret_sdk::canonical::canonical_json_bytes(&event.digest_payload()?)?,
-        ))
-        .map_err(anyhow::Error::msg)?,
-        event_digest: arkret_sdk::Hash::new(
-            event.event_digest_with_digest_suite(arkret_sdk::DigestSuite::Sha256)?,
-        )?,
-    };
-    draft.unsigned_event_for_kind(arkret_wire::event_kind_str::CONTACT_REQUESTED)?;
-    serde_json::to_value(ContactOperationResponseBody::Prepared {
-        outcome: ContactPreparedResponseBody::Request {
-            operation_id: input.body.operation_id,
-            reservation_handle: arkret_sdk::ReservationHandle::new(format!(
-                "e2e-contact-{}",
-                draft.event_id()?
-            ))
-            .map_err(anyhow::Error::msg)?,
-            expires_at: created_at + chrono::Duration::minutes(15),
-            event_draft: draft,
-        },
-    })
-    .map_err(Into::into)
+    let seed: [u8; 32] = arkret_sdk::base64url_decode(&input.seed_b64url)?
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("Contact fixture seed must have 32 bytes"))?;
+    let signer = inkson::event_signer::build_ed25519_device_signer(
+        seed,
+        &input.holder_did,
+        &input.device_id,
+    );
+    anyhow::ensure!(
+        event
+            .actor_id
+            .as_account_id()
+            .context("Contact actor must be an account")?
+            .principal_id
+            == arkret_sdk::project_did_to_core_id(&arkret_sdk::Did::new(input.holder_did)?)?,
+        "Contact draft holder differs from signer"
+    );
+    signer.sign_sdk_event_with_context(
+        &mut event,
+        inkson::event_signer::ProducerProofContext::for_native_unit(
+            arkret_sdk::DigestSuite::Sha256,
+        ),
+    )?;
+    serde_json::to_value(event.into_event()).map_err(Into::into)
 }
 
 #[derive(Deserialize)]
 struct ContactRequestCommitInput {
-    prepared: arkret_sdk::contact_operations::ContactOperationResponseBody,
-    body: arkret_sdk::contact_operations::ContactCommitRequestBody,
+    holder: arkret_sdk::AccountId,
+    realm_id: arkret_sdk::RealmId,
+    body: arkret_sdk::contact_operations::ContactOperationRequestBody,
     producer_verification_method: arkret_sdk::DidUrl,
     producer_public_key_b64url: arkret_sdk::Base64UrlString,
 }
@@ -262,36 +268,13 @@ struct ContactRequestCommitInput {
 fn contact_request_commit(input: Value) -> Result<Value> {
     use arkret_sdk::contact_operations::*;
     let input: ContactRequestCommitInput = serde_json::from_value(input)?;
-    let ContactOperationResponseBody::Prepared {
-        outcome:
-            ContactPreparedResponseBody::Request {
-                operation_id,
-                reservation_handle,
-                event_draft,
-                expires_at,
-            },
-    } = input.prepared
-    else {
-        bail!("Contact commit requires its exact request reservation")
-    };
-    // The mock replays an existing terminal outcome before reaching this helper.
-    // Expiration refuses only a first acceptance, never a previously frozen result.
-    anyhow::ensure!(
-        chrono::Utc::now() < expires_at,
-        "Contact request reservation expired"
-    );
-    anyhow::ensure!(
-        input.body.operation_id == operation_id
-            && input.body.reservation_handle == reservation_handle,
-        "Contact commit changed its operation or reservation"
-    );
     let event = input.body.signed_event;
-    let unsigned =
-        event_draft.unsigned_event_for_kind(arkret_wire::event_kind_str::CONTACT_REQUESTED)?;
+    event.verify_event_id_matches_content_with_digest_suite(arkret_sdk::DigestSuite::Sha256)?;
     anyhow::ensure!(
-        event.digest_payload()? == unsigned.digest_payload()?
-            && event.event_id == *unsigned.event_id(),
-        "Contact commit changed its reserved Event"
+        event.kind == arkret_sdk::EventKind::ContactRequested
+            && event.actor_id.as_account_id() == Some(&input.holder)
+            && event.realm_id().as_ref() == Some(&input.realm_id),
+        "incorrect request holder or authoring Realm"
     );
     let proof = event
         .producer_proof
@@ -330,37 +313,44 @@ fn contact_request_commit(input: Value) -> Result<Value> {
     );
     let payload: arkret_sdk::ContactRequestedPayload =
         serde_json::from_value(serde_json::to_value(&event.payload)?)?;
-    let accepted_at = chrono::Utc::now();
+    let introduction = input
+        .body
+        .introduction_evidence
+        .context("first request needs introduction evidence")?;
+    anyhow::ensure!(
+        payload.version == 1
+            && payload.predecessor_event_ref.is_none()
+            && payload.initial_contact_round_id.is_none()
+            && payload.trust_domain_id.as_str() == "ak:trust_domain:server.local"
+            && !payload.granted_to_peer_scopes.is_empty(),
+        "invalid initial Contact direction"
+    );
+    anyhow::ensure!(
+        payload.introduction_evidence_digest.as_str()
+            == arkret_sdk::canonical::domain_prefixed_canonical_sha256(
+                "ak.contact.introduction-evidence.v1",
+                &introduction
+            )?,
+        "introduction evidence mismatch"
+    );
+    let accepted_at =
+        chrono::DateTime::from_timestamp_millis(chrono::Utc::now().timestamp_millis())
+            .context("acceptance time")?;
+    anyhow::ensure!(proof.created_at <= accepted_at, "future Contact proof");
     let receipt = RequestAcceptanceReceipt::sign_with(
         RequestAcceptanceReceiptCore {
             holder,
             peer: payload.peer,
-            trust_domain_id: arkret_sdk::TrustDomainId::new("ak:trust_domain:mock.test")?,
+            trust_domain_id: arkret_sdk::TrustDomainId::new("ak:trust_domain:server.local")?,
             version: 1,
             predecessor_event_ref: None,
             initial_contact_round_id: None,
             request_event_ref: event.event_id.clone(),
             producer_signer: producer,
-            source_checkpoint: arkret_sdk::Hash::new(
-                arkret_sdk::canonical::domain_prefixed_canonical_sha256(
-                    arkret_wire::DomainSeparationId::CONTACT_REQUEST_SOURCE_CHECKPOINT_V1,
-                    &json!({"event_ref":event.event_id,"event_digest":event.event_id.event_digest()}),
-                )?,
-            )?,
             accepted_at,
-            issuer_id: authority.service_id,
+            issuer_id: authority.service_id.clone(),
         },
-        |bytes| {
-            Ok(arkret_sdk::ProtocolSignature {
-                verification_method: authority.verification_method,
-                created_at: accepted_at,
-                jws: arkret_sdk::signatures::sign_ed25519_detached_jws(
-                    &authority.signing_key,
-                    bytes,
-                )
-                .map_err(|error| arkret_wire::WireError::Protocol(error.to_string()))?,
-            })
-        },
+        |bytes| authority.sign_contact(bytes, accepted_at),
     )?;
     arkret_sdk::verify_contact_request_acceptance_receipt(
         &receipt,
@@ -385,57 +375,15 @@ fn contact_request_commit(input: Value) -> Result<Value> {
     contact_view.validate_shape()?;
     let outcome = ContactOperationResponseBody::Accepted {
         outcome: ContactAcceptedResponseBody::Request {
-            operation_id,
-            request_acceptance_receipt: receipt,
+            acceptance_receipt_digest: receipt.computed_receipt_digest()?,
         },
     };
-    Ok(json!({"outcome": outcome, "contact_view": contact_view}))
-}
-
-#[derive(Deserialize)]
-struct ContactRequestSignInput {
-    prepared: arkret_sdk::contact_operations::ContactOperationResponseBody,
-    seed_b64url: String,
-    holder_did: String,
-    device_id: String,
-}
-
-fn contact_request_sign(input: Value) -> Result<Value> {
-    let input: ContactRequestSignInput = serde_json::from_value(input)?;
-    let arkret_sdk::contact_operations::ContactOperationResponseBody::Prepared { outcome } =
-        input.prepared
-    else {
-        bail!("Contact signer requires prepared outcome")
-    };
-    let mut event = outcome.event_draft()?.unsigned_event()?;
-    let seed: [u8; 32] = arkret_sdk::base64url_decode(&input.seed_b64url)?
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("Contact fixture seed must have 32 bytes"))?;
-    let signer = inkson::event_signer::build_ed25519_device_signer(
-        seed,
-        &input.holder_did,
-        &input.device_id,
-    );
-    anyhow::ensure!(
-        event
-            .actor_id
-            .as_account_id()
-            .context("Contact actor must be an account")?
-            .principal_id
-            == arkret_sdk::project_did_to_core_id(&arkret_sdk::Did::new(input.holder_did)?)?,
-        "Contact draft holder differs from signer"
-    );
-    signer.sign_sdk_event_with_context(
-        &mut event,
-        inkson::event_signer::ProducerProofContext::for_native_unit(
-            arkret_sdk::DigestSuite::Sha256,
-        ),
-    )?;
-    serde_json::to_value(event.into_event()).map_err(Into::into)
+    Ok(json!({"outcome": outcome, "contact_view": contact_view, "receipt":receipt}))
 }
 
 #[derive(Deserialize)]
 struct ContactRequestVerifyInput {
+    receipt: arkret_sdk::contact_operations::RequestAcceptanceReceipt,
     outcome: arkret_sdk::contact_operations::ContactOperationResponseBody,
     event: arkret_sdk::Event,
 }
@@ -448,14 +396,21 @@ fn contact_request_verify(input: Value) -> Result<Value> {
     let ContactOperationResponseBody::Accepted {
         outcome:
             ContactAcceptedResponseBody::Request {
-                request_acceptance_receipt,
-                ..
+                acceptance_receipt_digest,
             },
     } = input.outcome
     else {
         bail!("Contact verifier requires accepted request")
     };
     let authority = mock_service_authority()?;
+    let request_acceptance_receipt = input.receipt;
+    anyhow::ensure!(
+        request_acceptance_receipt.computed_receipt_digest()? == acceptance_receipt_digest,
+        "wrong accepted receipt digest"
+    );
+    input
+        .event
+        .verify_event_id_matches_content_with_digest_suite(arkret_sdk::DigestSuite::Sha256)?;
     request_acceptance_receipt
         .core
         .producer_signer
@@ -499,11 +454,11 @@ fn demo_realm_genesis() -> Result<Value> {
     }))
 }
 
-fn mock_service_authority() -> Result<MockServiceAuthority> {
+fn mock_service_authority() -> Result<ServiceIdentityFixture> {
     let endpoint = url::Url::parse("https://server.local/")?;
     let at =
         chrono::DateTime::parse_from_rfc3339("2026-06-01T00:00:00Z")?.with_timezone(&chrono::Utc);
-    let fixture = arkret_test_kit::service_identity::ServiceIdentityFixture::webvh(
+    let fixture = ServiceIdentityFixture::webvh(
         &endpoint,
         31,
         [31; 32],
@@ -511,12 +466,7 @@ fn mock_service_authority() -> Result<MockServiceAuthority> {
         at,
         chrono::Utc::now(),
     )?;
-    Ok(MockServiceAuthority {
-        resolution: fixture.resolution,
-        signing_key: fixture.signing_key,
-        service_id: fixture.service_id,
-        verification_method: fixture.verification_method,
-    })
+    Ok(fixture)
 }
 
 fn service_resolution(input: Value) -> Result<arkret_sdk::AuthenticatedServiceResolution> {
@@ -562,21 +512,23 @@ fn mimi_provider_directory(mut input: Value) -> Result<Value> {
     let authority = mock_service_authority()?;
     input["service_id"] = serde_json::to_value(&authority.service_id)?;
     input["proof"] = serde_json::to_value(arkret_wire::PayloadProof {
-        kind: arkret_sdk::proof_kind::DETACHED_JWS.to_owned(),
+        signature: None,
         verification_method: authority.verification_method,
-        payload_digest: arkret_wire::Hash::new(arkret_sdk::canonical::sha256_digest(b""))?,
+        payload_digest: None,
         created_at: chrono::Utc::now(),
         domain: None,
         audience: None,
         proof_purpose: None,
-        jws: String::new(),
+        jws: None,
     })?;
     let mut directory: arkret_models_collaboration::objects::interop::ProviderDirectory =
         serde_json::from_value(input)?;
-    directory.proof.0.payload_digest = directory.payload_digest()?;
+    directory.proof.0.payload_digest = Some(directory.payload_digest()?);
     let bytes = directory.proof_binding_bytes()?;
-    directory.proof.0.jws =
-        arkret_sdk::signatures::sign_ed25519_detached_jws(&authority.signing_key, &bytes)?;
+    directory.proof.0.jws = Some(arkret_sdk::signatures::sign_ed25519_detached_jws(
+        &authority.signing_key,
+        &bytes,
+    )?);
     directory.validate()?;
     arkret_sdk::signatures::service_resolution::verify_service_payload_proof(
         &authority.service_id,
@@ -591,17 +543,11 @@ fn principal_locator(input: Value) -> Result<Value> {
     let input: PrincipalLocatorInput =
         serde_json::from_value(input).context("parse principal-locator fixture input")?;
     let authority = mock_service_authority()?;
-    let issued_at = chrono::DateTime::parse_from_rfc3339("2026-06-07T00:00:00.000Z")?
-        .with_timezone(&chrono::Utc);
+    let issued_at = arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now());
     let expires_at = issued_at + chrono::Duration::minutes(15);
-    let locator_ref_digest = arkret_sdk::Hash::new(arkret_sdk::canonical::sha256_digest(
-        b"inkson-e2e-invite-locator",
-    ))?;
-    let service_resolution = arkret_sdk::ServiceResolutionCarrier::ResolutionUrl {
-        resolution_url: format!(
-            "https://server.local{}",
-            arkret_sdk::canonical_service_resolution_path(&authority.service_id)
-        ),
+    let locator_ref_digest = input.locator_ref_digest;
+    let service_resolution = arkret_sdk::ServiceResolutionCarrier::Inline {
+        inline: authority.resolution,
     };
     let mut locator = arkret_sdk::PrincipalLocator {
         schema: arkret_sdk::PrincipalLocator::SCHEMA.to_owned(),
@@ -615,23 +561,35 @@ fn principal_locator(input: Value) -> Result<Value> {
         proofs: Vec::new(),
     };
     let mut proof = arkret_sdk::DetachedPayloadProof {
-        kind: arkret_sdk::proof_kind::DETACHED_JWS.to_owned(),
+        proof_purpose: None,
+        signature: None,
         verification_method: authority.verification_method,
-        payload_digest: locator.payload_digest()?,
+        payload_digest: Some(locator.payload_digest()?),
         created_at: issued_at,
         domain: None,
         audience: None,
-        jws: String::new(),
+        jws: None,
     };
-    proof.jws = arkret_sdk::signatures::sign_ed25519_detached_jws(
-        &authority.signing_key,
-        &locator.proof_signing_bytes(&proof)?,
-    )?;
+    use ed25519_dalek::Signer;
+    let signature = authority
+        .signing_key
+        .sign(&locator.proof_signing_bytes(&proof)?);
+    proof.signature = Some(arkret_sdk::base64url_encode(signature.to_bytes()));
     locator.proofs.push(arkret_sdk::PrincipalLocatorProof {
         proof_purpose: arkret_sdk::PrincipalLocatorProofPurpose::RecipientServiceAcceptance,
         proof,
     });
-    locator.validate_minimal()?;
+    let arkret_sdk::ServiceResolutionCarrier::Inline { inline } = &locator.service_resolution
+    else {
+        anyhow::bail!("fixture must provide its verified Station");
+    };
+    arkret_identity::verify_principal_locator(
+        &locator,
+        &locator.account_id,
+        inline,
+        None,
+        issued_at,
+    )?;
     serde_json::to_value(locator).context("serialize principal-locator fixture")
 }
 

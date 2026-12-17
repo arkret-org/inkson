@@ -49,12 +49,7 @@ pub(crate) async fn restore_replacement_pcr(
         device.as_str(),
     )
     .await?;
-    let principal = source
-        .current_principal(&arkret_sdk::CurrentPrincipalRequestBody {
-            request_id: arkret_sdk::RequestId::new_v7_at(crate::clock::now_unix_ms()),
-            account_id: account.clone(),
-        })
-        .await?;
+    let principal = source.current_principal(account).await?;
     let pcr =
         garth::own_station_results::read_own_station_human_pcr_genesis(&source, principal).await?;
     let Some(coverage) = pcr
@@ -609,7 +604,7 @@ pub(crate) async fn ensure_content_root_backup(
                     policy_revision: policy.policy_revision,
                 },
                 domain_separation: arkret_sdk::KeyBackupDomainSeparation {
-                    subdomain: "content_epoch_root".into(),
+                    subdomain: "key_backup".into(),
                     aead_aad_extensions: Default::default(),
                 },
                 series_id,

@@ -69,7 +69,6 @@ fn build_recovery_vault_backup_body_signed(
         root,
         plaintext,
         BackupKind::SecretStorage,
-        "recovery_vault",
         &SecretStorageContentIndex {
             item_kind: SecretStorageItemKind::PrivateAccountState,
             capture_segment: None,
@@ -115,14 +114,14 @@ fn build_recovery_vault_backup_body_seals_per_spec() {
     let body = build_recovery_vault_backup_body(BACKUP_ID, ACTOR, DEVICE, &root, b"vault payload")
         .unwrap();
     let body = wire(&body);
-    assert_eq!(body["backup_kind"], "secret_storage");
+    assert!(body.get("backup_kind").is_none());
     assert!(
         arkret_sdk::BackupSeriesId::new(body["series_id"].as_str().unwrap().to_owned()).is_ok()
     );
     assert_eq!(body["series_sequence"], 0);
     assert!(body.get("supersedes_id").is_none());
     assert!(body.get("supersedes_digest").is_none());
-    assert_eq!(body["encryption"]["recipient_method"], "passphrase_kdf");
+    assert_eq!(body["encryption"]["recipient_kind"], "passphrase_kdf");
     assert_eq!(body["encryption"]["kdf"]["name"], "argon2id");
     // Argon2id parameters come from the root KEK; salt/nonce/nonce_salt are real.
     assert_eq!(
@@ -151,9 +150,8 @@ fn build_recovery_vault_backup_body_seals_per_spec() {
     assert_eq!(body["contents"][0]["item_kind"], "private_account_state");
     assert!(B64.decode(body["ciphertext"].as_str().unwrap()).is_ok());
     assert_eq!(body["device_id"], DEVICE);
-    assert_eq!(body["domain_separation"]["subdomain"], "recovery_vault");
-    assert!(body["domain_separation"].get("hkdf_info").is_none());
-    assert!(body["domain_separation"].get("aead_aad").is_none());
+    assert!(body.get("domain_separation").is_none());
+    assert!(body.get("ciphertext_digest").is_none());
     let envelope = validate_wire_envelope(&body, BackupKind::SecretStorage)
         .expect("secret_storage recovery vault envelope should validate");
     assert_eq!(envelope.backup_id.as_str(), BACKUP_ID);
@@ -379,11 +377,7 @@ fn recovery_vault_round_trips_through_open() {
 }
 
 #[test]
-fn open_refuses_tampered_ciphertext_via_digest_mismatch() {
-    // key-management.md §7.2: `ciphertext_digest` covers the ciphertext bytes.
-    // A client opening a downloaded backup MUST refuse to decrypt when the
-    // recomputed digest does not match the envelope's `ciphertext_digest`,
-    // catching a substituted / tampered ciphertext locally (no server GET).
+fn open_refuses_tampered_ciphertext() {
     let root = test_root();
     let body = build_recovery_vault_backup_body(BACKUP_ID, ACTOR, DEVICE, &root, b"secret payload")
         .unwrap();
@@ -396,21 +390,14 @@ fn open_refuses_tampered_ciphertext_via_digest_mismatch() {
         b"secret payload"
     );
 
-    // Re-seal a DIFFERENT plaintext under a fresh context to get a valid but
-    // unrelated ciphertext, then splice it in WITHOUT updating the envelope's
-    // `ciphertext_digest`. This models an attacker substituting the ciphertext
-    // while leaving the signed/declared digest intact.
+    // A substituted ciphertext must fail authenticated decryption.
     let other =
         build_recovery_vault_backup_body(BACKUP_ID, ACTOR, DEVICE, &root, b"attacker payload")
             .unwrap();
     let other = wire(&other);
     body["ciphertext"] = other["ciphertext"].clone();
-    let err = open_passphrase_kdf_backup_body(b"correct horse battery staple", &body)
-        .expect_err("digest mismatch must refuse decryption");
-    assert!(
-        err.to_string().contains("ciphertext_digest mismatch"),
-        "unexpected error: {err}"
-    );
+    open_passphrase_kdf_backup_body(b"correct horse battery staple", &body)
+        .expect_err("tampered ciphertext must be rejected");
 }
 
 #[test]
@@ -419,7 +406,6 @@ fn key_backup_validator_rejects_cross_domain_item_mix() {
     let body = build_recovery_vault_backup_body(BACKUP_ID, ACTOR, DEVICE, &root, b"x").unwrap();
     let mut body = wire(&body);
     body["contents"][0]["item_kind"] = json!("history_secret_ranges");
-    attach_key_backup_domain_separation(&mut body, BackupKind::SecretStorage, "recovery_vault");
 
     validate_wire_envelope(&body, BackupKind::SecretStorage)
         .expect_err("secret_storage must not index history secret ranges");
@@ -432,22 +418,22 @@ fn key_backup_validator_rejects_active_mls_state_item_kinds() {
     let mut body = wire(&body);
     for forbidden in ["mls_group_state", "mls_epoch_secret", "pending_welcome"] {
         body["contents"][0]["item_kind"] = json!(forbidden);
-        attach_key_backup_domain_separation(&mut body, BackupKind::SecretStorage, "recovery_vault");
         validate_wire_envelope(&body, BackupKind::SecretStorage)
             .expect_err("active MLS state item kinds are not on the wire");
     }
 }
 
 #[test]
-fn key_backup_validator_rejects_missing_domain_separation() {
+fn key_backup_validator_rejects_redundant_domain_separation() {
     let root = test_root();
     let body = build_recovery_vault_backup_body(BACKUP_ID, ACTOR, DEVICE, &root, b"x").unwrap();
     let mut body = wire(&body);
-    body.as_object_mut().unwrap().remove("domain_separation");
+    validate_wire_envelope(&body, BackupKind::SecretStorage).expect("valid unmodified envelope");
+    body["domain_separation"] = json!({"subdomain":"key_backup"});
 
     let err = validate_wire_envelope(&body, BackupKind::SecretStorage)
-        .expect_err("domain separation metadata is required");
-    assert!(err.contains("domain_separation"));
+        .expect_err("domain separation must be derived locally");
+    assert!(err.contains("extension keys must match"), "{err}");
 }
 
 #[test]
@@ -475,7 +461,6 @@ fn recovery_public_key_backup_round_trips_and_validates() {
         &pk,
         "did:web:alice.example#recovery",
         BackupKind::SecretStorage,
-        "recovery_vault",
         &SecretStorageContentIndex {
             item_kind: SecretStorageItemKind::MlsAccountSecret,
             capture_segment: None,

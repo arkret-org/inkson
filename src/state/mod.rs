@@ -71,6 +71,8 @@ pub use types::*;
 
 mod mls_sidecar;
 
+pub(crate) mod archived_identity_link;
+#[cfg(test)]
 mod identity_links;
 
 mod agent_evidence;

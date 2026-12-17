@@ -269,6 +269,17 @@ fn root_vault_keys_require_strong_storage_and_never_enter_the_test_downgrade() {
 
 #[test]
 fn wasm_indexeddb_required_key_classifier_covers_high_value_secrets() {
+    for key in [
+        "endpoint-authority/v1/account-digest",
+        "endpoint-reconfirmation.subject-digest",
+        "recovery-policy.account-digest",
+        "pending-device-pairing-verification.v1",
+    ] {
+        assert!(is_wasm_indexeddb_required_secret_key(key));
+        assert!(is_wasm_indexeddb_required_secret_key(&format!(
+            "inkson.account.device.{key}"
+        )));
+    }
     assert!(is_wasm_indexeddb_required_secret_key(
         "agent.did.keys.fixture"
     ));

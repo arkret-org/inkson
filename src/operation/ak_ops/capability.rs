@@ -121,7 +121,7 @@ fn capability_revoke_exact(
 }
 
 /// Select exactly one active Grant row returned by
-/// `ak.self.authz.grants.read.effective.v1`.
+/// `ak.self.authz.effective_grant.read.resolve.v1`.
 ///
 /// The surrounding list digest, local projection and historical Event ids are
 /// deliberately not accepted as authoring inputs.
@@ -560,7 +560,7 @@ mod tests {
                 "kind": "realm_root",
                 "realm_id": "ak:realm:AV1bzsPGpTD74Cq12d9EOrCkieTddiSndS0kDtK1W2hM",
                 "authority_generation": "1",
-                "authority_event_ref": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19"
+                "authority_event_id": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19"
             }])
         );
     }

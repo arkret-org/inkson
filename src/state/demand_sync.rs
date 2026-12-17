@@ -1052,7 +1052,7 @@ mod tests {
                 "kind":"delta","cursor":"ak:cursor:Yg","notifications":{"deltas":items}
             }))
         };
-        let remove = json!({"id":id,"action":"remove","data":{"reason":"source_removed"}});
+        let remove = json!({"id":id,"action":"remove","data":{"reason_code":"source_removed"}});
         assert!(
             reopened
                 .apply_notification_frame(&live(vec![remove.clone(), wrong]), &actor, &joined)
@@ -1368,7 +1368,7 @@ mod tests {
     fn older_list_page_cannot_resurrect_live_removal() {
         let mut store = store();
         let first = frame(
-            json!({"kind":"delta","cursor":"ak:cursor:YQ","realm_list":{"snapshot_cursor":"ak:cursor:cw","snapshot_revision":10,"items":[{"realm_id":REALM,"revision":9,"activity_position":1,"membership":"join"}],"next_cursor":"ak:cursor:cA"}}),
+            json!({"kind":"delta","cursor":"ak:cursor:YQ","realm_list":{"snapshot_cursor":"ak:cursor:cw","snapshot_revision":10,"has_more": true, "realms":[{"realm_id":REALM,"revision":9,"activity_position":1,"membership":"join"}],"next_cursor":"ak:cursor:cA"}}),
         );
         apply(&mut store, &first);
         assert_eq!(
@@ -1384,7 +1384,7 @@ mod tests {
         apply(
             &mut store,
             &frame(
-                json!({"kind":"delta","cursor":"ak:cursor:Yw","realm_list":{"snapshot_cursor":"ak:cursor:cw","snapshot_revision":10,"items":[{"realm_id":REALM,"revision":10,"activity_position":1,"membership":"join","title":"old"}]}}),
+                json!({"kind":"delta","cursor":"ak:cursor:Yw","realm_list":{"snapshot_cursor":"ak:cursor:cw","snapshot_revision":10,"has_more": false, "realms":[{"realm_id":REALM,"revision":10,"activity_position":1,"membership":"join","title":"old"}]}}),
             ),
         );
         assert!(!store.cached.realm_tree_projections.contains_key(REALM));

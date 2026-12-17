@@ -329,11 +329,11 @@ where
                 }
             }
             WebSocketServerFrame::ReauthRequired {
-                connection_id,
-                nonce,
-                expires_at,
-                ..
+                nonce, expires_at, ..
             } => {
+                let Some(connection_id) = state.connection_id() else {
+                    return (WebSocketCloseCode::ProtocolError, reconnect);
+                };
                 connection.set_ready(false);
                 let refreshed = crate::identity::session_refresh::refresh_authenticated_session_after_unauthorized(&ctx.base_url.get()).await;
                 if refreshed.is_err() || *expires_at <= crate::clock::now_utc() {

@@ -2,10 +2,10 @@
 
 use std::sync::{Arc, LazyLock, Mutex, Weak};
 
-use arkret_sdk::contact_operations::{ContactCommitRequestBody, ContactOperationResponseBody};
+use arkret_sdk::contact_operations::ContactOperationResponseBody;
 use serde::{Deserialize, Serialize};
 
-use super::{AuthoringSessionFence, ContactCommitContext};
+use super::{AuthoringSessionFence, ContactCommitContext, FrozenContact};
 use crate::secure_key_store::{SecureKeyStore, UserLocalStore};
 
 pub(crate) const SECRET_KEY: &str = "contact.pending_commit";
@@ -35,7 +35,7 @@ struct PendingRecord {
     verification_method: String,
     signer_key: String,
     intent_digest: String,
-    request: Box<ContactCommitRequestBody>,
+    request: Box<FrozenContact>,
 }
 
 impl PendingRecord {
@@ -181,7 +181,7 @@ impl PendingOperation {
     pub(super) async fn stage(
         &self,
         context: &mut ContactCommitContext,
-        commit: &ContactCommitRequestBody,
+        commit: &FrozenContact,
     ) -> anyhow::Result<Journal> {
         self.fence.check()?;
         anyhow::ensure!(
@@ -193,10 +193,7 @@ impl PendingOperation {
         context.journal = Some(journal.clone());
         Ok(journal)
     }
-    async fn stage_request(
-        &self,
-        request: Box<ContactCommitRequestBody>,
-    ) -> anyhow::Result<Journal> {
+    async fn stage_request(&self, request: Box<FrozenContact>) -> anyhow::Result<Journal> {
         let journal =
             Journal {
                 scope: self.scope.clone(),
@@ -256,12 +253,10 @@ mod tests {
             verification_method: signer.verification_method().to_owned(),
             signer_key: signer.public_key_base64url().unwrap(),
             intent_digest: "original-user-intent".into(),
-            request: Box::new(ContactCommitRequestBody {
-                phase: arkret_sdk::contact_operations::ContactCommitPhase::Commit,
-                operation_id: super::super::tests::operation_id(),
-                idempotency_key: arkret_sdk::IdempotencyKey::new("same-exact-attempt").unwrap(),
-                reservation_handle: arkret_sdk::ReservationHandle::new("opaque-reservation")
-                    .unwrap(),
+            request: Box::new(FrozenContact {
+                introduction_evidence: Some(
+                    arkret_sdk::ContactIntroductionEvidence::ExplicitAddress,
+                ),
                 signed_event: event,
             }),
         };

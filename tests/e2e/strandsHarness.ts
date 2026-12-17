@@ -645,14 +645,14 @@ export function registerStrandsBeforeEach(apiOptions: Parameters<typeof mockArkr
         };
         observations.push(observation);
         requestObservations.set(request, observation);
-        if (url.pathname === "/_arkret/self/signer-keys/query" && signerCaptures.length < 64) {
+        if (url.pathname === "/_arkret/self/signer-keys/resolve" && signerCaptures.length < 64) {
           const capture: SignerKeyDiagnostic = { startedAtMs: observation.startedAtMs };
           try {
             const body = request.postDataJSON();
             // Only public selectors of this typed query are collected, never headers.
             capture.request = {
-              request_id: body.request_id, realm_id: body.realm_id,
-              recipient_account_id: body.recipient_account_id, queries: body.queries,
+              request_id: body.request_id, stream_ref: body.stream_ref,
+              queries: body.queries,
             };
           } catch (error) {
             capture.captureError = diagnosticText(String(error));

@@ -442,6 +442,10 @@ impl PendingLocalStore {
         load_signing_seed_at(store, &self.key(GRANT_BINDING_SEED_ENTRY))
     }
 
+    pub(crate) fn secret_key(&self, logical_key: &str) -> String {
+        self.key(logical_key)
+    }
+
     pub(crate) fn load_secret(
         &self,
         store: &dyn SecureKeyStore,
