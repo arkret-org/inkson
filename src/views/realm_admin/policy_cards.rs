@@ -17,21 +17,18 @@ use crate::views::settings::widgets::{action, card, choice, input, status, switc
 fn editable_policy(value: &serde_json::Value, selector: &arkret_sdk::CurrentSelector) -> bool {
     use arkret_sdk::CurrentSelector;
     match selector {
-        CurrentSelector::RealmPreviewPolicy => {
-            serde_json::from_value::<arkret_sdk::PreviewPolicyPayloadValue>(value.clone())
-                .is_ok_and(|v| {
-                    v.history.is_none()
-                        && v.token.is_none()
-                        && v.audiences == ["invited"]
-                        && matches!(
-                            v.mode.as_str(),
-                            "none" | "directory_card" | "stripped_state"
-                        )
-                        && v.fields.iter().all(|field| {
-                            matches!(field.as_str(), "title" | "avatar_blob_ref" | "summary")
-                        })
-                })
-        }
+        CurrentSelector::RealmPreviewPolicy => serde_json::from_value::<
+            arkret_sdk::PreviewPolicyPayloadValue,
+        >(value.clone())
+        .is_ok_and(|v| {
+            v.history.is_none()
+                && v.token.is_none()
+                && v.audiences == ["invited"]
+                && crate::operation::ak_ops::PREVIEW_POLICY_MODES.contains(&v.preview_kind.as_str())
+                && v.fields
+                    .iter()
+                    .all(|field| matches!(field.as_str(), "title" | "avatar_blob_ref" | "summary"))
+        }),
         CurrentSelector::RealmAssetPrivacyPolicy => serde_json::from_value::<
             arkret_sdk::RealmAssetPrivacyPolicyValue,
         >(value.clone())
@@ -107,6 +104,13 @@ fn can_replace_policy(
     })
 }
 
+fn parsed_preview_kind(value: serde_json::Value) -> Option<String> {
+    let policy: arkret_sdk::PreviewPolicyPayloadValue = serde_json::from_value(value).ok()?;
+    crate::operation::ak_ops::PREVIEW_POLICY_MODES
+        .contains(&policy.preview_kind.as_str())
+        .then_some(policy.preview_kind)
+}
+
 fn read_preview_mode(store: &LocalStateStore, realm_id: &str) -> String {
     store
         .current_product_view()
@@ -117,10 +121,7 @@ fn read_preview_mode(store: &LocalStateStore, realm_id: &str) -> String {
                     selector: arkret_sdk::CurrentSelector::RealmPreviewPolicy,
                     value,
                     ..
-                } => value
-                    .get("mode")
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::to_owned),
+                } => parsed_preview_kind(value),
                 _ => None,
             })
         })
@@ -874,7 +875,19 @@ mod tests {
 
     #[test]
     fn compact_editor_protects_custom_preview_and_asset_rules() {
-        let preview = serde_json::json!({"mode": "directory_card", "fields": ["title"], "audiences": ["invited"]});
+        let preview = serde_json::json!({"preview_kind": "directory_card", "fields": ["title"], "audiences": ["invited"]});
+        assert_eq!(
+            parsed_preview_kind(preview.clone()).as_deref(),
+            Some("directory_card")
+        );
+        let mut both = preview.clone();
+        both["mode"] = serde_json::json!("directory_card");
+        assert!(parsed_preview_kind(both.clone()).is_none());
+        both.as_object_mut().unwrap().remove("preview_kind");
+        assert!(parsed_preview_kind(both).is_none());
+        let mut unknown = preview.clone();
+        unknown["preview_kind"] = serde_json::json!("unknown");
+        assert!(parsed_preview_kind(unknown).is_none());
         assert!(editable_policy(
             &preview,
             &arkret_sdk::CurrentSelector::RealmPreviewPolicy
