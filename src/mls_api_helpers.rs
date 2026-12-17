@@ -431,12 +431,16 @@ pub(crate) fn placeholder_key_operation_signature(
     verification_method: &arkret_sdk::DidUrl,
     signer: &crate::event_signer::InksonEventSigner,
 ) -> anyhow::Result<arkret_sdk::KeyOperationSignature> {
+    // The Station echoes these originals. Keep them identical across the
+    // wire round trip, which carries no local algorithm metadata.
+    anyhow::ensure!(
+        signer.algorithm() == "Ed25519",
+        "MLS key operations require Ed25519"
+    );
     Ok(arkret_sdk::KeyOperationSignature {
         kid: arkret_sdk::NonEmptyString::new(verification_method.as_str())
             .map_err(anyhow::Error::msg)?,
-        signature_algorithm: Some(
-            arkret_sdk::NonEmptyString::new(signer.algorithm()).map_err(anyhow::Error::msg)?,
-        ),
+        signature_algorithm: None,
         signature: arkret_sdk::Base64UrlString::new("YQ").map_err(anyhow::Error::msg)?,
     })
 }
@@ -444,6 +448,20 @@ pub(crate) fn placeholder_key_operation_signature(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn key_operation_signature_matches_exact_station_echo() {
+        let signer = crate::event_signer::build_ed25519_signer([7; 32], "did:web:alice.example");
+        let method = arkret_sdk::DidUrl::new(signer.verification_method().to_owned()).unwrap();
+        let mut original = placeholder_key_operation_signature(&method, &signer).unwrap();
+        original.signature = arkret_sdk::Base64UrlString::new(
+            arkret_sdk::canonical::base64url_encode(signer.sign_raw(b"join commitment").unwrap()),
+        )
+        .unwrap();
+        let wire = serde_json::to_vec(&original).unwrap();
+        let echoed: arkret_sdk::KeyOperationSignature = serde_json::from_slice(&wire).unwrap();
+        assert_eq!(original, echoed);
+    }
 
     fn claim_for(
         record: &arkret_sdk::MlsKeyPackageRecord,
