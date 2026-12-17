@@ -33,7 +33,12 @@ pub(crate) fn backup_matches_summary(
         && backup.series_id == summary.series_id
         && backup.series_sequence == summary.series_sequence
         && backup.ciphertext_digest == summary.ciphertext_digest
-        && backup.contents == summary.contents
+        // §7.6.1 ordinary device metadata may withhold the item index.
+        // Private Agent deposits still require their disclosed exact item.
+        && (backup.contents == summary.contents
+            || (summary.contents.is_empty()
+                && backup.signature_proof.device_id.is_some()
+                && backup.signature_proof.agent_authorization_event_ref.is_none()))
         && match (&backup.retention, &summary.retention) {
             (None, None) => true,
             (Some(expected), Some(actual)) => {
@@ -589,6 +594,12 @@ mod tests {
         assert!(!backup_matches_summary(&body, &changed));
         let mut changed = summary.clone();
         changed.contents.clear();
+        assert!(backup_matches_summary(&body, &changed));
+        changed.ciphertext_digest =
+            arkret_sdk::Hash::new(format!("sha256:{}", "b".repeat(64))).unwrap();
+        assert!(!backup_matches_summary(&body, &changed));
+        let mut changed = summary.clone();
+        changed.contents[0].secret_id = Some("different_secret".into());
         assert!(!backup_matches_summary(&body, &changed));
         let mut changed = summary.clone();
         changed.retention = Some(serde_json::Map::new());
