@@ -10,11 +10,10 @@
 //! exposed here as a direct HTTP side effect.
 
 use arkret_models_crypto::{
-    GenericRecoveryTranscript, RecoveryBackupHpkeSuite, RecoveryKeyAgreementAlgorithm,
-    RecoveryKeyAgreementEntry, RecoveryKeyAgreementUse, RecoveryKeyEntry, RecoveryPolicy,
-    RecoveryPolicySignatureProof, RecoveryPolicyStatusView, RecoveryPolicySummary,
-    RecoveryProofKind, RecoverySignatureAlgorithm, RecoveryTranscriptProofBody,
-    RecoveryUnlockProofBody, RecoveryUnlockProofBodyWithSignature, RecoveryUnlockProofKind,
+    GenericRecoveryTranscript, RecoveryBackupHpkeSuite, RecoveryPolicy, RecoveryPolicyStatusView,
+    RecoveryPolicySummary, RecoveryProofKind, RecoverySignatureAlgorithm,
+    RecoveryTranscriptProofBody, RecoveryUnlockProofBody, RecoveryUnlockProofBodyWithSignature,
+    RecoveryUnlockProofKind,
 };
 use arkret_sdk::{DidUrl, PolicyId, TrustDomainId};
 use base64::Engine as _;
@@ -337,76 +336,22 @@ fn build_signed_genesis_recovery_policy_with_raw_signer(
             crate::operation::uuid_v7().to_string(),
         ),
     };
-    let key_expires_at = issued_at + chrono::Duration::days(3650);
-    let recovery_proof_ref = DidUrl::new(format!("{principal_did}#recovery-proof-0"))
-        .map_err(|error| anyhow::anyhow!(error))?;
-    let backup_hpke_ref = DidUrl::new(format!("{principal_did}#backup-hpke-0"))
-        .map_err(|error| anyhow::anyhow!(error))?;
-    let mut typed_policy = RecoveryPolicy {
-        schema: arkret_sdk::SchemaId::RECOVERY_POLICY_V1.to_owned(),
-        policy_id: PolicyId::new(format!("ak:policy:{policy_nonce}"))?,
-        account_id: account_id.clone(),
-        policy_revision: 1,
-        supersedes_id: None,
-        trust_domain: TrustDomainId::new(trust_domain.to_owned())?,
-        methods: vec![arkret_sdk::RecoveryMethod::RecoveryUnlock {
-            keys: vec![RecoveryKeyEntry {
-                verification_method: recovery_proof_ref,
-                public_key_multibase: key_material.recovery_proof_public_key_multikey.clone(),
-                signature_algorithm: RecoverySignatureAlgorithm::Ed25519,
-                not_before: issued_at,
-                expires_at: key_expires_at,
-                revoked_at: None,
-                backup_hpke: RecoveryKeyAgreementEntry {
-                    key_agreement_ref: backup_hpke_ref,
-                    key_agreement_algorithm: RecoveryKeyAgreementAlgorithm::X25519,
-                    public_key_multibase: key_material.backup_hpke_public_key_multikey.clone(),
-                    hpke_suites: vec![RecoveryBackupHpkeSuite::X25519AeadChacha20Poly1305V1],
-                    r#use: RecoveryKeyAgreementUse::BackupHpke,
-                    not_before: issued_at,
-                    expires_at: key_expires_at,
-                    revoked_at: None,
-                },
-            }],
-        }],
-        cooldown_ms: None,
+    let mut typed_policy = arkret_sdk::identity_root::initial_recovery_policy_draft(
+        principal_did,
+        account_id,
+        TrustDomainId::new(trust_domain.to_owned())?,
+        key_material,
+        verification_method,
+        PolicyId::new(format!("ak:policy:{policy_nonce}"))?,
         issued_at,
-        not_before: None,
-        expires_at: None,
-        signature_proof: RecoveryPolicySignatureProof {
-            verification_method: arkret_sdk::DidUrl::new(verification_method.to_owned()).map_err(
-                |error| anyhow::anyhow!("recovery policy verification method is invalid: {error}"),
-            )?,
-            signature_algorithm: RecoverySignatureAlgorithm::Ed25519,
-            signature: arkret_sdk::Base64UrlString::new("AA".to_owned())
-                .map_err(anyhow::Error::msg)?,
-        },
-        extra: Default::default(),
-    };
-    typed_policy.validate_shape()?;
-    let bytes = recovery_policy_signing_payload(&typed_policy)?;
+    )?;
+    let bytes = arkret_models_crypto::recovery_policy_signature_transcript_bytes(&typed_policy)?;
     let signature =
         sign_raw(&bytes).map_err(|err| anyhow::anyhow!("recovery policy sign: {err:?}"))?;
     typed_policy.signature_proof.signature =
         arkret_sdk::Base64UrlString::new(B64.encode(signature)).map_err(anyhow::Error::msg)?;
     typed_policy.validate_shape()?;
     Ok(serde_json::to_value(typed_policy)?)
-}
-
-/// `key-management.md` §8.1 recovery-policy signature transcript.
-/// `signature_proof` is excluded as a whole; the signer identity and algorithm are
-/// authorized by the accepted device context rather than self-authenticated by
-/// the policy document.
-fn recovery_policy_signing_payload(policy: &RecoveryPolicy) -> anyhow::Result<Vec<u8>> {
-    let mut value = serde_json::to_value(policy)?;
-    value
-        .as_object_mut()
-        .ok_or_else(|| anyhow::anyhow!("recovery policy must serialize as an object"))?
-        .remove("signature_proof")
-        .ok_or_else(|| anyhow::anyhow!("recovery policy signature_proof is required"))?;
-    let mut transcript = b"ak.identity.recovery_policy.signature.v1\n".to_vec();
-    transcript.extend_from_slice(&arkret_sdk::canonical::canonical_json_bytes(&value)?);
-    Ok(transcript)
 }
 
 fn principal_scoped_recovery_policy_verification_method<'a>(

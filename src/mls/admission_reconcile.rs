@@ -16,6 +16,16 @@ use crate::state::LocalStateStore;
 use crate::state::realm_membership::*;
 use crate::views::helpers::short_protocol_id;
 
+// A verified Direct resolution may arrive before the account window role.
+// An explicit role takes precedence over a cached peer.
+fn direct_admission(store: &LocalStateStore, realm: &str) -> bool {
+    use arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose;
+    match store.realm_collaboration_role(realm) {
+        Some(role) => role == WindowStartRealmPurpose::DirectConversation,
+        None => store.direct_conversation_peer(realm).is_some(),
+    }
+}
+
 async fn submit_mls_admission_for_invitee(
     api: &crate::transport::TransportClient,
     state_store: &crate::runtime::input::StateStoreHandle,
@@ -81,6 +91,7 @@ async fn submit_mls_admission_for_invitee(
         authority: account.authority.clone(),
         device_id: account.device_id.clone(),
     };
+    let direct = state_store.read(|store| direct_admission(store, &realm_id));
     let mut private_claim = None;
     let claim_route = if target_agent.is_some() {
         MemberJoinKeyPackageRoute {
@@ -99,9 +110,7 @@ async fn submit_mls_admission_for_invitee(
             destination_id: account.authority.station_id.to_string(),
             target_device_id: Some(target_device_id),
         }
-    } else if state_store.read(|store| store.realm_collaboration_role(&realm_id))
-        == Some(arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose::DirectConversation)
-    {
+    } else if direct {
         direct_contact_claim_route(&api.sdk_http_client()?, &invitee_actor).await?
     } else if let Some(source) = membership_source.as_ref() {
         let realm = arkret_sdk::RealmId::new(realm_id.clone())?;
@@ -161,11 +170,7 @@ async fn submit_mls_admission_for_invitee(
             &arkret_sdk::DeviceId::new(target_device)?,
         )?;
     }
-    if target_agent.is_none()
-        && membership_source.is_some()
-        && state_store.read(|s| s.realm_collaboration_role(&realm_id))
-            != Some(arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose::DirectConversation)
-    {
+    if target_agent.is_none() && membership_source.is_some() && !direct {
         anyhow::ensure!(
             private_claim.is_some(),
             "ordinary Realm member needs its private admission receipt or leaf allocation"
@@ -859,9 +864,7 @@ pub(crate) async fn reconcile_mls_admissions_for_realm(
             devices.schedule.realms.insert(realm_id, basis);
             return Ok(MlsAdmissionReconcileOutcome::default());
         }
-        if state_store.read(|store| store.realm_collaboration_role(&realm_id))
-            != Some(arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose::DirectConversation)
-        {
+        if !state_store.read(|store| direct_admission(store, &realm_id)) {
             return Ok(MlsAdmissionReconcileOutcome::default());
         }
         if membership_current.direct_binding.is_some() {
@@ -896,8 +899,7 @@ pub(crate) async fn reconcile_mls_admissions_for_realm(
         return Ok(MlsAdmissionReconcileOutcome {
             admitted: 0,
             deferred: usize::from(
-                local_state.realm_collaboration_role(&realm_id)
-                    == Some(arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose::DirectConversation)
+                direct_admission(&local_state, &realm_id)
                     && !accepted_events
                         .iter()
                         .any(|event| event.kind == arkret_sdk::EventKind::DirectConversationBound),

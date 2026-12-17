@@ -44,6 +44,7 @@ fn trace_recovery_setup(
 struct RecoverySetup {
     context: Rc<InksonContext>,
     owner: glory::ui::WeakScope,
+    registered: Cage<bool>,
     generated: Cage<String>,
     confirmation: Cage<String>,
     status: Cage<String>,
@@ -114,30 +115,44 @@ impl RecoverySetup {
         if self.publishing.get() {
             return;
         }
-        let key = self.generated.get();
-        match recovery_key_confirmation_diff(&key, &self.confirmation.get()) {
-            RecoveryKeyConfirmationDiff::Match => {}
-            RecoveryKeyConfirmationDiff::WordCount { entered } => {
+        let key = if self.registered.get() {
+            let Some(key) =
+                crate::recovery_crypto::normalize_recovery_key_input(&self.confirmation.get())
+            else {
                 try_set_state(
                     self.status,
-                    crate::i18n::substitute_args(
-                        self.context.tr("recovery_setup.err_word_count"),
-                        &[("entered", entered.to_string())],
-                    ),
+                    self.context.tr("mls_backup.status.invalid_recovery_key"),
                 );
                 return;
+            };
+            key
+        } else {
+            let key = self.generated.get();
+            match recovery_key_confirmation_diff(&key, &self.confirmation.get()) {
+                RecoveryKeyConfirmationDiff::Match => {}
+                RecoveryKeyConfirmationDiff::WordCount { entered } => {
+                    try_set_state(
+                        self.status,
+                        crate::i18n::substitute_args(
+                            self.context.tr("recovery_setup.err_word_count"),
+                            &[("entered", entered.to_string())],
+                        ),
+                    );
+                    return;
+                }
+                RecoveryKeyConfirmationDiff::MismatchAt { index } => {
+                    try_set_state(
+                        self.status,
+                        crate::i18n::substitute_args(
+                            self.context.tr("recovery_setup.err_word_mismatch"),
+                            &[("index", index.to_string())],
+                        ),
+                    );
+                    return;
+                }
             }
-            RecoveryKeyConfirmationDiff::MismatchAt { index } => {
-                try_set_state(
-                    self.status,
-                    crate::i18n::substitute_args(
-                        self.context.tr("recovery_setup.err_word_mismatch"),
-                        &[("index", index.to_string())],
-                    ),
-                );
-                return;
-            }
-        }
+            key
+        };
         let Some(account) = self.context.active_account.get() else {
             try_set_state(
                 self.status,
@@ -248,6 +263,7 @@ pub fn recovery_key_setup_prompt(scope: &Scope, context: Rc<InksonContext>) -> V
     let state = RecoverySetup {
         context: context.clone(),
         owner: scope.downgrade(),
+        registered: scope.cage(false),
         generated: scope.cage(String::new()),
         confirmation: scope.cage(String::new()),
         status: scope.cage(String::new()),
@@ -276,7 +292,17 @@ pub fn recovery_key_setup_prompt(scope: &Scope, context: Rc<InksonContext>) -> V
             && initialize.generated.get().is_empty()
             && principal.get().is_some()
         {
-            initialize.generate();
+            // Registration already committed the recovery method and keys.
+            let registered = initialize
+                .context
+                .state_store
+                .read(|store| store.recovery_material_evidence().is_some());
+            try_set_state(initialize.registered, registered);
+            if registered {
+                try_set_state(initialize.started, true);
+            } else {
+                initialize.generate();
+            }
         }
     });
     let source = scope.bond({
@@ -285,6 +311,7 @@ pub fn recovery_key_setup_prompt(scope: &Scope, context: Rc<InksonContext>) -> V
         move || {
             (
                 open.get(),
+                state.registered.get(),
                 state.generated.get(),
                 state.unauthorized.get(),
                 state.failed.get(),
@@ -294,7 +321,7 @@ pub fn recovery_key_setup_prompt(scope: &Scope, context: Rc<InksonContext>) -> V
     });
     reactive(
         source,
-        move |scope, (is_open, generated, unauthorized, failed, _)| {
+        move |scope, (is_open, registered, generated, unauthorized, failed, _)| {
             if !is_open {
                 return Box::new(widget(|_| Ok(())));
             }
@@ -310,6 +337,8 @@ pub fn recovery_key_setup_prompt(scope: &Scope, context: Rc<InksonContext>) -> V
                     scope,
                     if unauthorized {
                         "recovery_setup.device_unauthorized"
+                    } else if registered {
+                        "recovery_setup.registered"
                     } else {
                         "recovery_setup.intro"
                     },
@@ -374,6 +403,8 @@ pub fn recovery_key_setup_prompt(scope: &Scope, context: Rc<InksonContext>) -> V
                     "form-hint-warn",
                     context.translated(scope, "recovery_setup.save_warning"),
                 ));
+            }
+            if registered || !generated.is_empty() {
                 let value = state.confirmation;
                 body.push(Box::new(
                     sapid::field("recovery-key-setup-confirm-key")
@@ -391,10 +422,12 @@ pub fn recovery_key_setup_prompt(scope: &Scope, context: Rc<InksonContext>) -> V
                                 .on_value_change(move |next| try_set_state(value, next))
                         }),
                 ) as View);
-                body.push(paragraph(
-                    "muted",
-                    context.translated(scope, "recovery_setup.confirm_hint"),
-                ));
+                if !registered {
+                    body.push(paragraph(
+                        "muted",
+                        context.translated(scope, "recovery_setup.confirm_hint"),
+                    ));
+                }
             }
             body.push(paragraph("muted", state.status));
             let mut actions = Vec::<View>::new();
@@ -420,7 +453,7 @@ pub fn recovery_key_setup_prompt(scope: &Scope, context: Rc<InksonContext>) -> V
                             try_set_state(close.context.recovery_key_setup_open, false)
                         }),
                 ));
-            } else if generated.is_empty() {
+            } else if !registered && generated.is_empty() {
                 if failed {
                     let retry = state.clone();
                     actions.push(Box::new(
@@ -448,21 +481,30 @@ pub fn recovery_key_setup_prompt(scope: &Scope, context: Rc<InksonContext>) -> V
                         .on_press(move || close.dismiss()),
                 ));
             } else {
-                let regenerate = state.clone();
-                actions.push(Box::new(
-                    sapid::button()
-                        .unstyled()
-                        .class("secondary")
-                        .label(context.translated(scope, "recovery_setup.regenerate"))
-                        .enabled(enabled)
-                        .on_press(move || regenerate.generate()),
-                ));
+                if !registered {
+                    let regenerate = state.clone();
+                    actions.push(Box::new(
+                        sapid::button()
+                            .unstyled()
+                            .class("secondary")
+                            .label(context.translated(scope, "recovery_setup.regenerate"))
+                            .enabled(enabled)
+                            .on_press(move || regenerate.generate()),
+                    ));
+                }
                 let discard = state.clone();
                 actions.push(Box::new(
                     sapid::button()
                         .unstyled()
                         .class("secondary")
-                        .label(context.translated(scope, "recovery_setup.close_unpublished"))
+                        .label(context.translated(
+                            scope,
+                            if registered {
+                                "recovery_setup.not_now"
+                            } else {
+                                "recovery_setup.close_unpublished"
+                            },
+                        ))
                         .enabled(enabled)
                         .on_press(move || discard.discard()),
                 ));

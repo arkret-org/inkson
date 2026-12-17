@@ -61,6 +61,18 @@ pub fn authed_api(base_url: &str, session_credential: String) -> anyhow::Result<
     authed_api_with_sync(base_url, session_credential, None)
 }
 
+fn session_transport(
+    session: crate::identity::session_refresh::AuthenticatedSession,
+    cursor: Option<String>,
+) -> TransportClient {
+    let mut context = crate::transport::RequestContext::new(session.grant.session_grant.as_str());
+    context.dpop = Some(session.holder);
+    if let Some(cursor) = cursor {
+        context = context.with_cursor(cursor);
+    }
+    TransportClient::from_http(session.client, context)
+}
+
 /// Create an authenticated API client through the async session provider.
 ///
 /// View tasks that are already async must use this entry instead of relying on
@@ -80,11 +92,8 @@ pub async fn authed_api_ready(
         .map_err(|error| {
             anyhow::anyhow!("secure key store is not ready for authenticated request: {error}")
         })?;
-    let http = crate::identity::session_refresh::provide_authenticated_sdk_client(base_url).await?;
-    Ok(crate::transport::TransportClient::from_http(
-        http,
-        crate::transport::RequestContext::new(""),
-    ))
+    let session = crate::identity::session_refresh::provide_authenticated_session(base_url).await?;
+    Ok(session_transport(session, None))
 }
 
 /// Create an authenticated API client that also forwards the latest sync token
@@ -228,7 +237,7 @@ where
         )));
     }
     ensure_self_path_auth_material_ready().await?;
-    let http = crate::identity::session_refresh::provide_authenticated_sdk_client(base_url)
+    let session = crate::identity::session_refresh::provide_authenticated_session(base_url)
         .await
         .map_err(|error| {
             tracing::warn!(
@@ -239,10 +248,7 @@ where
             );
             provider_error(error)
         })?;
-    let api = crate::transport::TransportClient::from_http(
-        http,
-        crate::transport::RequestContext::new(""),
-    );
+    let api = session_transport(session, None);
     match f(api).await {
         Ok(value) => Ok(value),
         Err(err) => Err(classify_api_call_error(err).await),
@@ -269,14 +275,10 @@ where
         )));
     }
     ensure_self_path_auth_material_ready().await?;
-    let http = crate::identity::session_refresh::provide_authenticated_sdk_client(base_url)
+    let session = crate::identity::session_refresh::provide_authenticated_session(base_url)
         .await
         .map_err(provider_error)?;
-    let mut context = crate::transport::RequestContext::new("");
-    if let Some(cursor) = wait_for_sync_token {
-        context = context.with_cursor(cursor);
-    }
-    let api = crate::transport::TransportClient::from_http(http, context);
+    let api = session_transport(session, wait_for_sync_token);
     match f(api).await {
         Ok(value) => Ok(value),
         Err(err) => Err(classify_api_call_error(err).await),
@@ -362,14 +364,10 @@ where
         )));
     }
     ensure_self_path_auth_material_ready().await?;
-    let http = crate::identity::session_refresh::provide_authenticated_sdk_client(base_url)
+    let session = crate::identity::session_refresh::provide_authenticated_session(base_url)
         .await
         .map_err(provider_error)?;
-    let mut context = crate::transport::RequestContext::new("");
-    if let Some(cursor) = cursor {
-        context = context.with_cursor(cursor);
-    }
-    let transport = crate::transport::TransportClient::from_http(http, context);
+    let transport = session_transport(session, cursor);
     match f(crate::transport::EndpointClients::new(transport)).await {
         Ok(value) => Ok(value),
         Err(err) => Err(classify_api_call_error(err).await),

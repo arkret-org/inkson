@@ -123,7 +123,12 @@ pub(super) async fn stage_device_setup_pairing(
             ..Default::default()
         }),
     };
-    let stage = http.device_pairing_create(&stage_body).await?;
+    let stage = http
+        .device_pairing_create(
+            &stage_body,
+            &crate::identity::device_pairing::exchange_key(&stage_body)?,
+        )
+        .await?;
     anyhow::ensure!(
         stage.state == arkret_sdk::DevicePairingState::ReadyForClaim,
         "pairing is not ready for claim"

@@ -2992,9 +2992,8 @@ impl EventSubmitter {
 
         self.cancel_quarantined_creator_items(&outbound).await?;
         check()?;
-        let options = arkret_sdk::http_client::ClientRequestOptions::new()
-            .request_id(event_id.to_string())
-            .idempotency_key(event_id.to_string());
+        let options =
+            arkret_sdk::http_client::ClientRequestOptions::new().request_id(event_id.to_string());
         let mut interactive_retries = 0_u8;
         loop {
             check()?;

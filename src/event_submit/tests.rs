@@ -1638,6 +1638,7 @@ impl garth::AuthorityTransport for ScriptedAuthority {
         }
         let ordinary = match request.wire() {
             SelfAuthoritySubmitRequestBody::Event(value) => {
+                assert!(options.idempotency_key.is_none());
                 arkret_wire::AuthoritySubmitRequestBody::Event(value.clone())
             }
             SelfAuthoritySubmitRequestBody::MlsCommit(value) => {

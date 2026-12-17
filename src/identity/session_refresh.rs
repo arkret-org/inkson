@@ -547,6 +547,7 @@ pub async fn provide_authenticated_sdk_client(
 }
 
 pub(crate) struct AuthenticatedSession {
+    pub holder: DpopHandle,
     pub client: arkret_sdk::http_client::Client,
     pub grant: PersistedSessionGrant,
 }
@@ -807,6 +808,7 @@ async fn authenticated_session(
     Ok(AuthenticatedSession {
         client,
         grant: persisted_session_grant_from_state(&state, &grant.station_url, &device_handle)?,
+        holder: device_handle,
     })
 }
 

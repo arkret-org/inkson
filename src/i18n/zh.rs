@@ -4204,6 +4204,7 @@ fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("recovery_setup.title", "设置恢复密钥(24 词)");
     dict.set("recovery_setup.subtitle", "启用加密前必需");
     dict.set("recovery_setup.device_unauthorized", "此设备尚未获得保存恢复数据的授权。这些词只显示在当前屏幕上。请先授权此设备并用相同的词重试,或使用已有的恢复密钥恢复。");
+    dict.set("recovery_setup.registered", "请输入注册此账号时保存的 24 个助记词。新密钥无法解锁注册时绑定的恢复策略。");
     dict.set("recovery_setup.intro", "在此生成 24 个词,并把它们抄写下来妥善离线保存,然后即可使用加密 Realm。Arkret 无法帮你找回这些词。");
     dict.set("recovery_setup.generated_key_label", "恢复密钥(24 词)");
     dict.set("recovery_setup.copied", "已复制");

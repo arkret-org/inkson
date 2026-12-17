@@ -59,8 +59,15 @@ struct ExplicitInviteTarget {
     service_resolution: ServiceResolutionCarrier,
 }
 
-fn validate_invite_endpoint(endpoint: &Url) -> anyhow::Result<()> {
+fn validate_invite_endpoint(
+    endpoint: &Url,
+    _discovery: Option<&arkret_sdk::http_client::Client>,
+) -> anyhow::Result<()> {
     arkret_models_discovery::validate_connection_url(endpoint, false)?;
+    #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
+    if _discovery.is_some_and(|client| client.permits_loopback_discovery(endpoint)) {
+        return Ok(());
+    }
     anyhow::ensure!(
         endpoint
             .host_str()
@@ -70,8 +77,11 @@ fn validate_invite_endpoint(endpoint: &Url) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn public_invite_client(endpoint: Url) -> anyhow::Result<arkret_sdk::http_client::Client> {
-    validate_invite_endpoint(&endpoint)?;
+async fn public_invite_client(
+    endpoint: Url,
+    discovery: &arkret_sdk::http_client::Client,
+) -> anyhow::Result<arkret_sdk::http_client::Client> {
+    validate_invite_endpoint(&endpoint, Some(discovery))?;
     let builder = arkret_sdk::http_client::ClientBuilder::new(endpoint.clone());
     #[cfg(not(target_arch = "wasm32"))]
     let builder = {
@@ -104,7 +114,7 @@ async fn verify_invite_station(
         ServiceResolutionCarrier::Inline { inline } => inline.clone(),
         ServiceResolutionCarrier::ResolutionUrl { resolution_url } => {
             let url = Url::parse(resolution_url)?;
-            let resolver = public_invite_client(url.join("/")?).await?;
+            let resolver = public_invite_client(url.join("/")?, discovery).await?;
             resolver.open_service_resolution(station).await?
         }
     };
@@ -119,6 +129,7 @@ async fn verify_invite_station(
         .resolve_service_from_did(&document.id, arkret_sdk::ServiceKind::Station)
         .await?;
     bind_invite_resolution(
+        Some(discovery),
         invitee,
         &resolution,
         &current,
@@ -128,6 +139,7 @@ async fn verify_invite_station(
 }
 
 fn bind_invite_resolution(
+    discovery: Option<&arkret_sdk::http_client::Client>,
     invitee: InviteeResolution,
     resolution: &arkret_models_identity::AuthenticatedServiceResolution,
     current: &arkret_models_identity::AuthenticatedServiceResolution,
@@ -147,7 +159,7 @@ fn bind_invite_resolution(
         arkret_identity::verify_authenticated_service_resolution_history(resolution, station, now)?;
     }
     let endpoint = Url::parse(&current.projection()?.base_url)?;
-    validate_invite_endpoint(&endpoint)?;
+    validate_invite_endpoint(&endpoint, discovery)?;
     if let ServiceResolutionCarrier::ResolutionUrl { resolution_url } = &invitee.discovery {
         anyhow::ensure!(
             Url::parse(resolution_url)?.origin() == endpoint.origin(),
@@ -536,7 +548,8 @@ impl crate::transport::TransportClient {
             return verify_invite_station(&self.sdk_http_client()?, invitee, None).await;
         }
         if let Some((origin, token)) = parse_invite_locator_url(target)? {
-            let resolver = public_invite_client(Url::parse(&origin)?).await?;
+            let resolver =
+                public_invite_client(Url::parse(&origin)?, &self.sdk_http_client()?).await?;
             let locator = request_principal_locator(&resolver, token.clone()).await?;
             return verify_invite_station(
                 &self.sdk_http_client()?,
@@ -594,7 +607,7 @@ mod invite_addressing_tests {
             "https://[::1]/",
             "https://169.254.169.254/",
         ] {
-            assert!(validate_invite_endpoint(&Url::parse(url).unwrap()).is_err());
+            assert!(validate_invite_endpoint(&Url::parse(url).unwrap(), None).is_err());
         }
     }
 
@@ -711,7 +724,14 @@ mod invite_addressing_tests {
         let now = locator.issued_at;
         let resolution = &service_resolution;
         let bind = |subject, route, code, at| {
-            bind_invite_resolution(subject, resolution, resolution, Some((route, code)), at)
+            bind_invite_resolution(
+                None,
+                subject,
+                resolution,
+                resolution,
+                Some((route, code)),
+                at,
+            )
         };
         let valid = invitee_from_principal_locator(locator.clone()).unwrap();
         bind(valid.clone(), origin, token, now).unwrap();

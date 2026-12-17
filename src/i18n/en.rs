@@ -4994,6 +4994,7 @@ fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
     );
     dict.set("recovery_setup.subtitle", "Required before encryption");
     dict.set("recovery_setup.device_unauthorized", "This device isn't authorized to save recovery data yet. The words stay on this screen only. Authorize this device and try again with the same words, or restore with your existing recovery key.");
+    dict.set("recovery_setup.registered", "Enter the 24 words you saved when you registered this account. A new key cannot unlock the recovery policy you registered.");
     dict.set("recovery_setup.intro", "Generate 24 words here and write them down somewhere safe offline, then continue to encrypted Realms. Arkret cannot recover these words for you.");
     dict.set(
         "recovery_setup.generated_key_label",

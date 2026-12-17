@@ -113,7 +113,13 @@ impl KeysEndpoints<'_> {
         .await?;
         let claim = http
             .with_account_gate(&gate)?
-            .device_pairing_claim_code(body)
+            .device_pairing_claim_code(
+                body,
+                &arkret_sdk::IdempotencyKey::new(arkret_identifiers::new_prefixed_uuid7(
+                    "pairing:",
+                ))
+                .map_err(anyhow::Error::msg)?,
+            )
             .await?;
         crate::identity::device_pairing::check_bootstrap_station(http, &claim.bootstrap)?;
         anyhow::ensure!(
