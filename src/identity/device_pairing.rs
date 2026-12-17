@@ -293,7 +293,8 @@ pub(crate) fn exchange_key(body: &impl Serialize) -> anyhow::Result<arkret_sdk::
 }
 
 async fn collect_target_proof(
-    http: &arkret_sdk::http_client::Client,
+    gate: &arkret_sdk::http_client::Client,
+    station: &arkret_sdk::http_client::Client,
     payload: &ResolvedPairingApproval,
 ) -> anyhow::Result<arkret_signatures::endpoint_auth::candidate::EndpointCapabilityCandidateProof> {
     use arkret_sdk::DevicePairingState as State;
@@ -304,7 +305,7 @@ async fn collect_target_proof(
         pairing_code: payload.bootstrap.pairing_code.clone(),
         candidate: proposal.clone().into(),
     };
-    let mut status = http
+    let mut status = gate
         .device_pairing_propose(&command, &exchange_key(&command)?)
         .await?;
     let poll = arkret_sdk::DevicePairingStatusRequestBody {
@@ -329,7 +330,7 @@ async fn collect_target_proof(
             }
             State::CandidatePending => {
                 crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(2)).await;
-                status = http.device_pairing_status(&poll).await?;
+                status = station.device_pairing_status(&poll).await?;
             }
             _ => anyhow::bail!("Station did not accept the pairing candidate"),
         }
@@ -399,7 +400,7 @@ pub async fn author_pairing_request_body(
     let authority =
         crate::identity::account_auth::AuthorityResolver::discover(api.base_url().as_str()).await?;
     let gate = http.with_account_gate(&authority.gate_account_base_url)?;
-    let proof = collect_target_proof(&gate, payload).await?;
+    let proof = collect_target_proof(&gate, &http, payload).await?;
     let cert = super::endpoint_issuance::issue(
         &http,
         &active_scope.authority,
