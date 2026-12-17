@@ -2438,26 +2438,77 @@ impl CurrentIndex {
         .await
     }
 
+    /// Confirm that an authenticated exact editing response still matches the
+    /// installed peer revision and the Realm high-water at a single local cut.
+    pub(crate) async fn require_consent_edit_cut(
+        &self,
+        committed_generation: u64,
+        response: &arkret_sdk::http_client::own_station_results::BoundOwnStationResponse<
+            arkret_sdk::ConsentCurrentReadRequestBody,
+            arkret_sdk::SelfConsentCurrentReadResponseBody,
+        >,
+    ) -> anyhow::Result<()> {
+        let _lease = self.acquire_lease().await?;
+        anyhow::ensure!(
+            !self.is_poisoned() && self.generation.load(Ordering::Acquire) == committed_generation,
+            "Consent edit local current cut changed"
+        );
+        let value = response.value()?;
+        let realm = value.realm_id().as_str();
+        let progress = self.progress_at(realm, committed_generation).await?;
+        anyhow::ensure!(
+            progress.observed_governance_generation == Some(value.governance_generation())
+                && progress
+                    .observed_heads
+                    .contains(value.effective_stream_head()),
+            "Consent edit is older than the installed holder cut"
+        );
+
+        let selector = CurrentSelector::Consent {
+            peer_id: response.request().peer.actor_id().clone(),
+        };
+        match value.current() {
+            arkret_sdk::ConsentCurrentReadState::Present { current_state } => {
+                let row = self
+                    .visible_selector(realm, &selector, committed_generation)
+                    .await?
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("Consent edit has no installed accepted peer revision")
+                    })?;
+                anyhow::ensure!(
+                    revision_of(&row) == &current_state.revision,
+                    "Consent edit differs from the installed accepted peer revision"
+                );
+            }
+            arkret_sdk::ConsentCurrentReadState::NeverWritten => {
+                self.require_consent_never_written(realm, &selector, committed_generation)
+                    .await?;
+            }
+        }
+        response.value()?;
+        Ok(())
+    }
+
     pub(crate) async fn stage_consent_current(
         &self,
         committed_generation: impl FnOnce() -> anyhow::Result<u64>,
         response: &arkret_sdk::http_client::own_station_results::BoundOwnStationResponse<
             arkret_sdk::ConsentCurrentReadRequestBody,
-            arkret_sdk::ConsentCurrentReadResponseBody,
+            arkret_sdk::SelfConsentCurrentReadResponseBody,
         >,
         guard: &dyn Fn() -> anyhow::Result<()>,
     ) -> anyhow::Result<CurrentStage> {
         let check = || -> anyhow::Result<()> {
             guard()?;
-            // This unforgeable SDK response was bound only after verifying
-            // the independent PCR/authority tenure, assertion method and JWS.
-            // Recheck its short authority/assertion lease at each install cut.
+            // The SDK bound the independent PCR/authority and authenticated self session;
+            // transferable PCRs additionally require an independently anchored assertion and JWS.
+            // Recheck the session and short receipt lease at each install cut.
             response.value()?;
             Ok(())
         };
         check()?;
         let value = response.value()?;
-        let rows = match &value.current {
+        let rows = match value.current() {
             arkret_sdk::ConsentCurrentReadState::Present {
                 current_state: result,
             } => {
@@ -2470,9 +2521,9 @@ impl CurrentIndex {
         let entry = arkret_sdk::sync::RealmSyncEntry {
             current: Some(
                 arkret_models_collaboration::sync_frames::current_states::AccountStateView {
-                    realm_id: value.realm_id.clone(),
-                    governance_generation: value.governance_generation,
-                    stream_heads: vec![value.effective_stream_head.clone()],
+                    realm_id: value.realm_id().clone(),
+                    governance_generation: value.governance_generation(),
+                    stream_heads: vec![value.effective_stream_head().clone()],
                     entries: rows,
                 },
             ),
@@ -2481,7 +2532,7 @@ impl CurrentIndex {
         self.stage_current_install(
             committed_generation,
             None,
-            Some((value.realm_id.to_string(), entry)),
+            Some((value.realm_id().to_string(), entry)),
             &Default::default(),
             &Default::default(),
             &check,
@@ -2507,7 +2558,7 @@ impl CurrentIndex {
         targeted_consent: Option<
             arkret_sdk::http_client::own_station_results::BoundOwnStationResponse<
                 arkret_sdk::ConsentCurrentReadRequestBody,
-                arkret_sdk::ConsentCurrentReadResponseBody,
+                arkret_sdk::SelfConsentCurrentReadResponseBody,
             >,
         >,
         account_scope_changes: Option<&dyn Fn() -> anyhow::Result<BTreeSet<String>>>,
@@ -2542,7 +2593,7 @@ impl CurrentIndex {
         targeted_consent: Option<
             arkret_sdk::http_client::own_station_results::BoundOwnStationResponse<
                 arkret_sdk::ConsentCurrentReadRequestBody,
-                arkret_sdk::ConsentCurrentReadResponseBody,
+                arkret_sdk::SelfConsentCurrentReadResponseBody,
             >,
         >,
         account_scope_changes: Option<&dyn Fn() -> anyhow::Result<BTreeSet<String>>>,
@@ -2552,7 +2603,7 @@ impl CurrentIndex {
         guard()?;
         if let Some(response) = &targeted_consent
             && matches!(
-                response.value()?.current,
+                response.value()?.current(),
                 arkret_sdk::ConsentCurrentReadState::NeverWritten
             )
         {
@@ -2562,7 +2613,7 @@ impl CurrentIndex {
             };
             anyhow::ensure!(
                 self.visible_selector(
-                    response.value()?.realm_id.as_str(),
+                    response.value()?.realm_id().as_str(),
                     &selector,
                     self.generation.load(Ordering::Acquire)
                 )
@@ -2585,7 +2636,7 @@ impl CurrentIndex {
         }
         if let Some(response) = &targeted_consent
             && matches!(
-                response.value()?.current,
+                response.value()?.current(),
                 arkret_sdk::ConsentCurrentReadState::NeverWritten
             )
         {
@@ -2593,7 +2644,7 @@ impl CurrentIndex {
                 peer_id: response.request().peer.actor_id().clone(),
             };
             self.require_consent_never_written(
-                response.value()?.realm_id.as_str(),
+                response.value()?.realm_id().as_str(),
                 &selector,
                 expected_generation,
             )

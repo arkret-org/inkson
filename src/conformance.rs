@@ -730,7 +730,7 @@ pub async fn consume_native_consent_current(
     consent_scope: arkret_sdk::ConsentScope,
     response: &arkret_sdk::http_client::own_station_results::BoundOwnStationResponse<
         arkret_sdk::ConsentCurrentReadRequestBody,
-        arkret_sdk::ConsentCurrentReadResponseBody,
+        arkret_sdk::SelfConsentCurrentReadResponseBody,
     >,
 ) -> anyhow::Result<bool> {
     let account = host.active_account_context();
@@ -764,7 +764,7 @@ pub async fn read_native_consent_current(
 ) -> anyhow::Result<
     arkret_sdk::http_client::own_station_results::BoundOwnStationResponse<
         arkret_sdk::ConsentCurrentReadRequestBody,
-        arkret_sdk::ConsentCurrentReadResponseBody,
+        arkret_sdk::SelfConsentCurrentReadResponseBody,
     >,
 > {
     let account = host.active_account_context();
@@ -778,7 +778,7 @@ pub async fn read_native_consent_current(
     )
     .await?;
     Ok(client
-        .consent_current(
+        .consent_current_self(
             &arkret_sdk::ConsentCurrentReadRequestBody {
                 holder_account_id: account.authority.clone(),
                 peer: arkret_sdk::ConsentPeer::Actor { actor_id: peer },

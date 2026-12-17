@@ -4536,7 +4536,7 @@ impl EventSubmitter {
         for peer in members.iter().filter(|peer| *peer != &own_actor) {
             guard()?;
             let response = client
-                .consent_current(
+                .consent_current_self(
                     &arkret_sdk::ConsentCurrentReadRequestBody {
                         holder_account_id: holder.clone(),
                         peer: arkret_sdk::ConsentPeer::Actor {
@@ -4579,11 +4579,12 @@ impl EventSubmitter {
         for response in &responses {
             let value = response.value()?;
             anyhow::ensure!(
-                progress.observed_governance_generation == Some(value.governance_generation)
+                progress.observed_governance_generation == Some(value.governance_generation())
                     && progress
                         .observed_heads
-                        .contains(&value.effective_stream_head)
-                    && value.permits(
+                        .contains(value.effective_stream_head())
+                    && crate::transport::own_station_results::consent_permits(
+                        value,
                         response.request(),
                         arkret_sdk::ConsentScope::Presence,
                         crate::clock::now_utc()

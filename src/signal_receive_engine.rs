@@ -1267,7 +1267,7 @@ impl InksonSignalSink {
         .await?;
         guard()?;
         let response = client
-            .consent_current(&request, &account.principal_control_realm_id, &authority)
+            .consent_current_self(&request, &account.principal_control_realm_id, &authority)
             .await?;
         guard()?;
         let permitted = install_call_consent_current(
@@ -1808,7 +1808,7 @@ pub(crate) async fn install_call_consent_current(
     account: &crate::config::ActiveAccountContext,
     response: &arkret_sdk::http_client::own_station_results::BoundOwnStationResponse<
         arkret_sdk::ConsentCurrentReadRequestBody,
-        arkret_sdk::ConsentCurrentReadResponseBody,
+        arkret_sdk::SelfConsentCurrentReadResponseBody,
     >,
     consent_scope: arkret_sdk::ConsentScope,
     session_epoch: u64,
@@ -1832,7 +1832,7 @@ pub(crate) async fn install_consent_current_for_holder(
     pcr_realm: &arkret_sdk::RealmId,
     response: &arkret_sdk::http_client::own_station_results::BoundOwnStationResponse<
         arkret_sdk::ConsentCurrentReadRequestBody,
-        arkret_sdk::ConsentCurrentReadResponseBody,
+        arkret_sdk::SelfConsentCurrentReadResponseBody,
     >,
     consent_scope: arkret_sdk::ConsentScope,
     session_epoch: u64,
@@ -1840,7 +1840,7 @@ pub(crate) async fn install_consent_current_for_holder(
 ) -> anyhow::Result<bool> {
     guard()?;
     anyhow::ensure!(
-        response.value()?.realm_id == *pcr_realm,
+        response.value()?.realm_id() == pcr_realm,
         "Consent current differs from accepted holder PCR"
     );
     let index = crate::state::CurrentIndex::open_committed(
@@ -1880,18 +1880,22 @@ pub(crate) async fn install_consent_current_for_holder(
     stage.finish();
     guard()?;
     let progress = index
-        .read_progress(response.value()?.realm_id.as_str())
+        .read_progress(response.value()?.realm_id().as_str())
         .await?;
-    if progress.observed_governance_generation != Some(response.value()?.governance_generation)
+    if progress.observed_governance_generation != Some(response.value()?.governance_generation())
         || !progress
             .observed_heads
-            .contains(&response.value()?.effective_stream_head)
+            .contains(response.value()?.effective_stream_head())
     {
         return Ok(false);
     }
-    Ok(response
-        .value()?
-        .permits(response.request(), consent_scope, crate::clock::now_utc()))
+    guard()?;
+    Ok(crate::transport::own_station_results::consent_permits(
+        response.value()?,
+        response.request(),
+        consent_scope,
+        crate::clock::now_utc(),
+    ))
 }
 
 #[cfg(test)]

@@ -50,8 +50,9 @@ pub(crate) async fn client_for_http(
         )
 }
 
-/// Anchor this private assertion independently of the Consent response. Human
-/// tenure comes from the session's original registration; transferable PCRs
+/// Anchor this private read before selecting its response contract. Human
+/// tenure comes from the exact accepted Genesis of the independently registered
+/// PCR and remains bound to the live account/Device session. Transferable PCRs
 /// use a fresh verified authority chain and its independently resolved route.
 pub(crate) async fn consent_current_authority(
     http: &arkret_sdk::http_client::Client,
@@ -140,6 +141,23 @@ pub(crate) async fn consent_current_authority(
     Ok(ConsentCurrentReadAuthority::from_verified_realm(
         &verified, &route,
     )?)
+}
+
+pub(crate) fn consent_permits(
+    value: &arkret_sdk::SelfConsentCurrentReadResponseBody,
+    request: &arkret_sdk::ConsentCurrentReadRequestBody,
+    scope: arkret_sdk::ConsentScope,
+    now: chrono::DateTime<chrono::Utc>,
+) -> bool {
+    // Only the SDK chooses and authenticates the response branch before the read.
+    match value {
+        arkret_sdk::SelfConsentCurrentReadResponseBody::Signed(signed) => {
+            signed.permits(request, scope, now)
+        }
+        arkret_sdk::SelfConsentCurrentReadResponseBody::HumanSelf(human) => {
+            human.permits(request, scope, now)
+        }
+    }
 }
 
 pub(crate) async fn verify_local_publication<T: arkret_sdk::PublicationRequest>(

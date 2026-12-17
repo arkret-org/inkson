@@ -141,10 +141,11 @@ impl Editor {
                 *value = false;
             });
             match result {
-                Ok(edit) => match edit
-                    .permissions()
-                    .and_then(|permissions| Ok(serde_json::to_string_pretty(&permissions)?))
-                {
+                Ok(edit) => match edit.permissions().and_then(|permissions| {
+                    // A never-written read initializes the draft only; the edit still carries a
+                    // null CAS.
+                    Ok(serde_json::to_string_pretty(permissions.unwrap_or(&[]))?)
+                }) {
                     Ok(json) => {
                         self.original.revise(|value| {
                             *value = json.clone();

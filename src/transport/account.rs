@@ -1052,34 +1052,65 @@ pub async fn tombstone_contact(
 pub(crate) struct ConsentEdit {
     response: arkret_sdk::http_client::own_station_results::BoundOwnStationResponse<
         arkret_sdk::ConsentCurrentReadRequestBody,
-        arkret_sdk::ConsentCurrentReadResponseBody,
+        arkret_sdk::SelfConsentCurrentReadResponseBody,
     >,
     fence: crate::transport::auth::AuthoringSessionFence,
+    state_store: crate::runtime::input::StateStoreHandle,
 }
 
 impl ConsentEdit {
     pub(crate) fn check(&self) -> anyhow::Result<()> {
         self.fence.check()?;
-        // SDK construction verifies the independent authority and JWS; every
-        // access retains that short authority/assertion and session lease.
+        // SDK construction verifies the independent PCR/authority and the
+        // correct branch; every access rechecks its expiry and session lease.
         self.response.value()?;
         Ok(())
     }
     pub(crate) fn peer(&self) -> &arkret_sdk::ConsentPeer {
         &self.response.request().peer
     }
-    pub(crate) fn permissions(&self) -> anyhow::Result<Vec<arkret_sdk::ConsentPermission>> {
+    async fn check_current(&self) -> anyhow::Result<()> {
         self.check()?;
+        let holder = &self.response.request().holder_account_id;
+        let generation = self.state_store.read(|store| store.current_generation());
+        let index = crate::state::CurrentIndex::open_committed(
+            holder,
+            self.state_store
+                .read(|store| store.current_index_location()),
+            || Ok(generation),
+        )
+        .await?;
+        index
+            .require_consent_edit_cut(generation, &self.response)
+            .await?;
+        anyhow::ensure!(
+            self.state_store.read(|store| {
+                store.active_authority().as_ref() == Some(holder)
+                    && !store.current_reset_required()
+                    && store.current_generation() == generation
+            }),
+            "Consent edit local account, reset, or cut changed"
+        );
+        self.check()
+    }
+
+    fn present(&self) -> anyhow::Result<Option<&arkret_sdk::CurrentConsent>> {
+        self.check()?;
+        Ok(match self.response.value()?.current() {
+            arkret_sdk::ConsentCurrentReadState::Present { current_state } => Some(current_state),
+            arkret_sdk::ConsentCurrentReadState::NeverWritten => None,
+        })
+    }
+
+    pub(crate) fn permissions(&self) -> anyhow::Result<Option<&[arkret_sdk::ConsentPermission]>> {
         Ok(self
-            .response
-            .value()?
-            .current_permissions()
-            .unwrap_or_default()
-            .to_vec())
+            .present()?
+            .map(|current| current.value.permissions.as_slice()))
     }
     pub(crate) fn expected_commit_id(&self) -> anyhow::Result<Option<arkret_sdk::StreamCommitId>> {
-        self.check()?;
-        Ok(self.response.value()?.expected_commit_id())
+        Ok(self
+            .present()?
+            .map(|current| current.revision.commit_id.clone()))
     }
     pub(crate) fn replacement(
         &self,
@@ -1092,7 +1123,8 @@ impl ConsentEdit {
         };
         payload.validate()?;
         anyhow::ensure!(
-            payload.expected_commit_id.is_none() || payload.permissions != self.permissions()?,
+            self.permissions()?
+                .is_none_or(|original| payload.permissions.as_slice() != original),
             "Consent replacement has no change"
         );
         Ok(payload)
@@ -1129,7 +1161,7 @@ pub(crate) async fn read_consent_edit(
     )
     .await?;
     let response = client
-        .consent_current(
+        .consent_current_self(
             &arkret_sdk::ConsentCurrentReadRequestBody {
                 holder_account_id: holder.clone(),
                 peer: peer.clone(),
@@ -1150,8 +1182,12 @@ pub(crate) async fn read_consent_edit(
         &|| fence.check(),
     )
     .await?;
-    let edit = ConsentEdit { response, fence };
-    edit.check()?;
+    let edit = ConsentEdit {
+        response,
+        fence,
+        state_store: state_store.clone(),
+    };
+    edit.check_current().await?;
     Ok(edit)
 }
 
@@ -1174,14 +1210,14 @@ pub(crate) async fn replace_consent(
         "Consent confirmation belongs to another peer or read cut"
     );
     replacement.validate()?;
-    let realm = &edit.response.value()?.realm_id;
+    let realm = edit.response.value()?.realm_id();
     let root = crate::identity::principal_control::current_root_authorization_ref(
         submitter.http(),
         realm,
         holder,
     )
     .await?;
-    edit.check()?;
+    edit.check_current().await?;
     let operation = crate::operation::ak_ops::consent_replace(
         realm.as_str(),
         holder.principal_id.as_str(),
@@ -1191,7 +1227,7 @@ pub(crate) async fn replace_consent(
         replacement.permissions,
     )?
     .build_sdk_event("inkson")?;
-    edit.check()?;
+    edit.check_current().await?;
     let result = submitter.submit_sdk_event(&operation).await;
     edit.fence.check()?;
     result
