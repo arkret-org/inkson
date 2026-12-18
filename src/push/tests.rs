@@ -13,7 +13,6 @@ fn build_register_request_with_gateway(
     gateway: &str,
 ) -> anyhow::Result<chime::ChimePushRegisterDeviceRequest> {
     let push_key = "apns:0123456789abcdef0123456789abcdef";
-    let idempotency_key = format!("inkson-push-register-{device_id}");
     let config = chime::PushDeviceConfig {
         account_id: None,
         device_id,
@@ -24,7 +23,6 @@ fn build_register_request_with_gateway(
         registration_id: None,
         display_name: Some("inkson"),
         visible_notification_opt_in: false,
-        idempotency_key: Some(&idempotency_key),
         request_id: None,
     };
     // Request/state tests must not depend on the build profile or ambient

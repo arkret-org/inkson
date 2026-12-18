@@ -88,6 +88,14 @@ pub(crate) fn staged_scheduled_send_plans(
     authority: &arkret_sdk::AccountId,
     state_store: &LocalStateStore,
 ) -> Vec<DueScheduledSendPlan> {
+    select_plans(authority, state_store, |_| true)
+}
+
+fn select_plans(
+    authority: &arkret_sdk::AccountId,
+    state_store: &LocalStateStore,
+    include: impl Fn(&DueScheduledSendPlan) -> bool,
+) -> Vec<DueScheduledSendPlan> {
     let state = state_store.load();
     let mut plans = Vec::new();
     for (account_data_key, content) in &state.scheduled_send_account_data {
@@ -108,10 +116,15 @@ pub(crate) fn staged_scheduled_send_plans(
                     Ok(value)
                 });
         match plan {
-            Ok(value) => plans.push(DueScheduledSendPlan {
-                account_data_key: account_data_key.clone(),
-                value,
-            }),
+            Ok(value) => {
+                let plan = DueScheduledSendPlan {
+                    account_data_key: account_data_key.clone(),
+                    value,
+                };
+                if include(&plan) {
+                    plans.push(plan);
+                }
+            }
             Err(error) => {
                 tracing::warn!(
                     key = %account_data_key,
@@ -131,9 +144,10 @@ pub(crate) fn due_scheduled_send_plans(
     state_store: &LocalStateStore,
     now: DateTime<Utc>,
 ) -> Vec<DueScheduledSendPlan> {
-    staged_scheduled_send_plans(authority, state_store)
-        .into_iter()
-        .filter(|plan| match scheduled_send_plan_is_due(&plan.value, now) {
+    select_plans(
+        authority,
+        state_store,
+        |plan| match scheduled_send_plan_is_due(&plan.value, now) {
             Ok(due) => due,
             Err(error) => {
                 tracing::warn!(
@@ -143,8 +157,8 @@ pub(crate) fn due_scheduled_send_plans(
                 );
                 false
             }
-        })
-        .collect()
+        },
+    )
 }
 
 /// Resolve the authoring Realm for the plan's target Strand. The spec plan
@@ -200,6 +214,144 @@ fn realm_id_for_strand_from_projections(
         }
     }
     None
+}
+
+// Never make a pending network operation on plan A block cancellation of B.
+async fn plan_guard(
+    authority: &arkret_sdk::AccountId,
+    key: &str,
+) -> tokio::sync::OwnedMutexGuard<()> {
+    use std::sync::{Arc, Mutex, OnceLock, Weak};
+    type Locks = std::collections::HashMap<(String, String), Weak<tokio::sync::Mutex<()>>>;
+    static LOCKS: OnceLock<Mutex<Locks>> = OnceLock::new();
+    let lock = {
+        let mut locks = LOCKS
+            .get_or_init(Mutex::default)
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        locks.retain(|_, lock| lock.strong_count() > 0);
+        let slot = locks
+            .entry((authority.to_string(), key.to_owned()))
+            .or_default();
+        slot.upgrade().unwrap_or_else(|| {
+            let lock = Arc::new(tokio::sync::Mutex::new(()));
+            *slot = Arc::downgrade(&lock);
+            lock
+        })
+    };
+    lock.lock_owned().await
+}
+
+fn snapshot_plan(
+    authority: &arkret_sdk::AccountId,
+    key: &str,
+    snapshot: &crate::transport::account::AccountDataSnapshot,
+) -> anyhow::Result<Option<arkret_sdk::ScheduledSendValue>> {
+    let Some(entry) = snapshot.entry.as_ref() else {
+        return Ok(None);
+    };
+    let plain = crate::account_data::decrypt_account_data_entry(authority, key, entry)?;
+    let value = crate::account_data::scheduled_send_value_from_account_data(&plain)?;
+    anyhow::ensure!(
+        crate::account_data::scheduled_send_account_data_key(value.scheduled_send_id.as_str())?
+            == key,
+        "scheduled plan key mismatch"
+    );
+    Ok(Some(value))
+}
+
+pub(crate) async fn change_plan(
+    submitter: &EventSubmitter,
+    store: &crate::runtime::input::StateStoreHandle,
+    fence: &crate::transport::auth::AuthoringSessionFence,
+    id: &str,
+    expected_hlc: Option<&str>,
+    replacement: Option<&PreparedScheduledSendPlan>,
+) -> anyhow::Result<()> {
+    use crate::transport::account::{self, AccountDataMergeDecision};
+    let authority = submitter.authority()?;
+    let key = crate::account_data::scheduled_send_account_data_key(id)?;
+    let _guard = plan_guard(authority, &key).await;
+    fence.check()?;
+    anyhow::ensure!(
+        fence.belongs_to_account(authority),
+        "scheduled plan account changed"
+    );
+    let outbound = crate::outbound_store::InksonOutboundStore::open(
+        authority,
+        crate::outbound_store::OutboundLane::Standard,
+    )?;
+    let plan_id = arkret_identifiers::ScheduledSendId::new(id.to_owned())?;
+    anyhow::ensure!(
+        outbound.scheduled_dispatch(&plan_id).await?.is_none(),
+        "{}",
+        crate::i18n::tr("chat.scheduled_send.frozen")
+    );
+    let result = account::update_account_data_with_conditional_merge(submitter, &key, |snapshot| {
+        fence.check()?;
+        let current = snapshot_plan(authority, &key, snapshot)?;
+        if current.is_none() && replacement.is_none() {
+            return Ok(AccountDataMergeDecision::Delete);
+        }
+        anyhow::ensure!(
+            current.as_ref().map(|v| v.updated_hlc.as_str()) == expected_hlc,
+            "{}",
+            crate::i18n::tr("chat.scheduled_send.changed")
+        );
+        match replacement {
+            Some(prepared) => {
+                anyhow::ensure!(
+                    prepared.account_data_key == key,
+                    "scheduled plan key mismatch"
+                );
+                if let Some(old) = current.as_ref() {
+                    anyhow::ensure!(
+                        arkret_sdk::compare_hlc(&prepared.value.updated_hlc, &old.updated_hlc)?
+                            == std::cmp::Ordering::Greater,
+                        "{}",
+                        crate::i18n::tr("chat.scheduled_send.changed")
+                    );
+                }
+                Ok(AccountDataMergeDecision::Replace(
+                    prepared.encrypted_entry.clone(),
+                ))
+            }
+            None => Ok(AccountDataMergeDecision::Delete),
+        }
+    })
+    .await;
+    // A lost response may mean that the written revision already exists.
+    let entry = match result {
+        Ok(value) => serde_json::from_value::<Option<arkret_sdk::AccountDataEntry>>(value)?,
+        Err(error) => {
+            fence.check()?;
+            let snapshot = account::account_data_snapshot(submitter.http(), &key)
+                .await
+                .map_err(|_| anyhow::anyhow!(error.to_string()))?;
+            let confirmed = serde_json::to_value(snapshot_plan(authority, &key, &snapshot)?)?
+                == serde_json::to_value(replacement.map(|p| &p.value))?;
+            fence.check()?;
+            if !confirmed {
+                stage_plan(store, &key, snapshot.entry);
+                return Err(error);
+            }
+            snapshot.entry
+        }
+    };
+    fence.check()?;
+    stage_plan(store, &key, entry);
+    Ok(())
+}
+
+fn stage_plan(
+    store: &crate::runtime::input::StateStoreHandle,
+    key: &str,
+    entry: Option<arkret_sdk::AccountDataEntry>,
+) {
+    store.write(|local| match entry {
+        Some(entry) => local.stage_scheduled_send_account_data_entry(key, entry.content),
+        None => local.remove_scheduled_send_account_data_entry(key),
+    });
 }
 
 /// Retire a dispatched plan: delete the account-data entry through the CAS
@@ -266,6 +418,16 @@ pub(crate) async fn dispatch_due_scheduled_sends(
     Ok(dispatched)
 }
 
+fn current_due_plan(
+    current: Option<arkret_sdk::ScheduledSendValue>,
+    now: DateTime<Utc>,
+) -> anyhow::Result<Option<arkret_sdk::ScheduledSendValue>> {
+    match current {
+        Some(value) if scheduled_send_plan_is_due(&value, now)? => Ok(Some(value)),
+        _ => Ok(None),
+    }
+}
+
 async fn dispatch_due_plan(
     submitter: &EventSubmitter,
     authority: &arkret_sdk::AccountId,
@@ -274,13 +436,13 @@ async fn dispatch_due_plan(
     plan: &DueScheduledSendPlan,
 ) -> anyhow::Result<bool> {
     let scheduled_send_id = plan.value.scheduled_send_id.clone();
-    // Serialize dispatch authoring in this holder runtime. The durable store
-    // also atomically arbitrates a binding before any network I/O.
-    static DISPATCH_LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
-    let _dispatch_guard = DISPATCH_LOCK
-        .get_or_init(|| tokio::sync::Mutex::new(()))
-        .lock()
-        .await;
+    let fence = crate::transport::auth::AuthoringSessionFence::capture()?;
+    let _guard = plan_guard(authority, &plan.account_data_key).await;
+    fence.check()?;
+    anyhow::ensure!(
+        fence.belongs_to_account(authority),
+        "scheduled plan account changed"
+    );
     let outbound = garth::OutboundEngine::new(
         crate::outbound_store::InksonOutboundStore::open(
             authority,
@@ -341,6 +503,19 @@ async fn dispatch_due_plan(
         return Ok(false);
     }
 
+    // Only unfrozen plans consult the current revision. Frozen bytes always win.
+    let key = &plan.account_data_key;
+    let snapshot = crate::transport::account::account_data_snapshot(submitter.http(), key).await?;
+    let current = snapshot_plan(authority, key, &snapshot)?;
+    fence.check()?;
+    stage_plan(state_store, key, snapshot.entry);
+    let Some(current) = current_due_plan(current, crate::clock::now_utc())? else {
+        return Ok(false);
+    };
+    let plan = DueScheduledSendPlan {
+        account_data_key: key.clone(),
+        value: current,
+    };
     let state = state_store.read(|store| store.load());
     let Some(realm_id) = scheduled_send_target_realm(&state, &plan.value) else {
         tracing::warn!(scheduled_send_id = %scheduled_send_id, "scheduled-send target Realm is not resolved");
@@ -350,9 +525,15 @@ async fn dispatch_due_plan(
     let submission = outbound
         .store()
         .resolve_scheduled_dispatch(scheduled_send_id.clone(), || async {
+            fence
+                .check()
+                .map_err(|error| garth::Error::Protocol(error.to_string()))?;
             let signed = submitter
                 .author_for_direct_submission(&operation)
                 .await
+                .map_err(|error| garth::Error::Protocol(error.to_string()))?;
+            fence
+                .check()
                 .map_err(|error| garth::Error::Protocol(error.to_string()))?;
             crate::event_submit::event_submission(&signed)
                 .map_err(|error| garth::Error::Protocol(error.to_string()))
@@ -410,6 +591,50 @@ fn scheduled_send_operation(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn only_the_same_account_and_plan_wait_for_frozen_intent() {
+        let account = |station| {
+            arkret_sdk::AccountId::new(
+                arkret_sdk::DidCoreId::new("ak:did_core:web:alice.example").unwrap(),
+                arkret_sdk::DidCoreId::new(station).unwrap(),
+            )
+        };
+        let first = account("ak:did_core:web:station-a.example");
+        let other = account("ak:did_core:web:station-b.example");
+        let held = plan_guard(&first, "A").await;
+        let mut waiting = std::pin::pin!(plan_guard(&first, "A"));
+        let mut ctx = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(waiting.as_mut().poll(&mut ctx).is_pending());
+        let mut next = std::pin::pin!(plan_guard(&first, "B"));
+        assert!(next.as_mut().poll(&mut ctx).is_ready());
+        let mut elsewhere = std::pin::pin!(plan_guard(&other, "A"));
+        assert!(elsewhere.as_mut().poll(&mut ctx).is_ready());
+        drop(held);
+        assert!(waiting.as_mut().poll(&mut ctx).is_ready());
+    }
+
+    #[test]
+    fn unfrozen_dispatch_requires_the_current_due_content() {
+        let now = DateTime::parse_from_rfc3339("2026-08-19T00:00:00.000Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        assert!(current_due_plan(None, now).unwrap().is_none());
+        assert!(
+            current_due_plan(Some(plan("2026-08-20T00:00:00.000Z")), now)
+                .unwrap()
+                .is_none()
+        );
+        let mut edited = plan("2026-08-18T23:59:59.000Z");
+        edited.message_payload.content =
+            Some(arkret_sdk::ContentBlock::text("edited before dispatch"));
+        let selected = current_due_plan(Some(edited), now).unwrap().unwrap();
+        assert_eq!(
+            selected.message_payload.content.unwrap().body,
+            "edited before dispatch"
+        );
+    }
 
     fn plan(send_at: &str) -> arkret_sdk::ScheduledSendValue {
         let payload = arkret_sdk::MessageCreatePayload::with_content(

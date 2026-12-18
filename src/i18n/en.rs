@@ -1121,6 +1121,11 @@ pub fn english_translations() -> TranslationDict {
         "chat.scheduled_send.empty",
         "No scheduled messages for this discussion.",
     );
+    dict.set("chat.scheduled_send.message", "Message");
+    dict.set("chat.scheduled_send.pending", "Syncing scheduled message…");
+    dict.set("chat.scheduled_send.failed", "Scheduled message change not confirmed.");
+    dict.set("chat.scheduled_send.frozen", "This message is already queued and cannot be changed.");
+    dict.set("chat.scheduled_send.changed", "The schedule changed. Review the latest version.");
     dict.set("chat.scheduled_send.created", "Message scheduled.");
     dict.set("chat.scheduled_send.updated", "Scheduled message updated.");
     dict.set(

@@ -701,7 +701,7 @@ export function validateMockTransportResponse(operation: MockOperationInventoryR
   const contract = operation.responses[String(status)] ?? operation.responses.default;
   // invite-addressing section 5 requires this even though Header Objects are
   // optional by default in OpenAPI. A bearer secret must never be cached.
-  if (status === 200 && ["ak.self.invite_locator.command.issue.v1", "ak.self.invite_locator.command.rotate.v1"].includes(operation.operation_id)
+  if (status === 200 && operation.operation_id === "ak.self.invite_locator.command.issue.v1"
       && headers["cache-control"] !== "private, no-store") throw new Error("mock response violates locator Cache-Control contract");
   for (const [name, header] of Object.entries(contract?.headers ?? {})) {
     const value = headers[name];

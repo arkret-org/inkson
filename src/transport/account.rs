@@ -1648,32 +1648,6 @@ pub(crate) async fn delete_account_data_event(
     unreachable!("bounded account_data delete CAS loop always returns")
 }
 
-/// Create or update a scheduled-send plan (spec `models/personal-productivity.md`
-/// §4): the plan is validated, encrypted, and written to
-/// `ak.scheduled_send.v1:<scheduled_send_id>` through the account-data
-/// atomic revision loop; a stale revision re-reads the authoritative entry,
-/// merges on decrypted plaintext, and retries with the new
-/// `expected_server_revision`.
-pub async fn put_scheduled_send_plan(
-    submitter: &EventSubmitter,
-    value: &arkret_sdk::ScheduledSendValue,
-) -> anyhow::Result<()> {
-    crate::account_data::validate_scheduled_send_value(value)?;
-    let key =
-        crate::account_data::scheduled_send_account_data_key(value.scheduled_send_id.as_str())?;
-    let (_, authority) = account_data_holder()?;
-    update_account_data_with_merge(submitter, &key, |snapshot| {
-        crate::account_data::merge_scheduled_send_account_data(
-            &authority,
-            &key,
-            value,
-            snapshot.entry.as_ref(),
-        )
-    })
-    .await?;
-    Ok(())
-}
-
 /// Cancel a scheduled-send plan by deleting its account-data entry through
 /// the same CAS binding (spec §4: a plan is principal-private state, so
 /// cancellation is the account-data delete, not a shared Event).
