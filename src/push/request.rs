@@ -6,7 +6,8 @@
 
 use arkret_push::PushRegisterDeviceResponseBody;
 use chime::{
-    ChimePushRegisterDeviceRequest, ChimePushUnregisterDeviceRequest, PushDeviceConfig,
+    ChimePushRegisterDeviceRequest, ChimePushUnregisterDeviceRequest, GatewayBinding,
+    PushDeviceConfig, PushGatewayType,
     PushRegistrationState, build_registration_state, build_unregister_device_request,
 };
 
@@ -33,6 +34,7 @@ pub fn build_unregister_request(
         registration_id,
         display_name: None,
         visible_notification_opt_in: false,
+        idempotency_key: None,
         request_id: None,
     };
 
@@ -56,5 +58,6 @@ pub fn registration_state_from_response(
     let registered_at =
         arkret_sdk::canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now());
 
-    build_registration_state(request, response, Some(registered_at.as_str()))
+    let binding = GatewayBinding::new(PushGatewayType::Standard, request.push_gateway.clone());
+    build_registration_state(&binding, request, response, Some(registered_at.as_str()))
 }

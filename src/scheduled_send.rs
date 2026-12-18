@@ -422,7 +422,7 @@ pub(crate) async fn dispatch_due_scheduled_sends(
 
 fn current_due_plan(
     current: Option<arkret_sdk::ScheduledSendValue>,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> anyhow::Result<Option<arkret_sdk::ScheduledSendValue>> {
     match current {
         Some(value) if scheduled_send_plan_is_due(&value, now)? => Ok(Some(value)),
@@ -620,9 +620,7 @@ mod tests {
 
     #[test]
     fn unfrozen_dispatch_requires_the_current_due_content() {
-        let now = DateTime::parse_from_rfc3339("2026-08-19T00:00:00.000Z")
-            .unwrap()
-            .with_timezone(&Utc);
+        let now: Timestamp = "2026-08-19T00:00:00.000Z".parse().unwrap();
         assert!(current_due_plan(None, now).unwrap().is_none());
         assert!(
             current_due_plan(Some(plan("2026-08-20T00:00:00.000Z")), now)

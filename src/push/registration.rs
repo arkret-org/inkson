@@ -573,6 +573,7 @@ fn build_request(
         registration_id: None,
         display_name: Some("inkson"),
         visible_notification_opt_in: false,
+        idempotency_key: None,
         request_id: None,
     };
     build_register_device_request(&config, &binding, &prefs).map_err(|err| {
