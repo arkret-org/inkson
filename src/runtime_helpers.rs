@@ -231,6 +231,7 @@ mod tests {
                 arkret_wire::Problem::new("temporarily_unavailable", 503, "busy")
                     .with_retry_after_ms(Some(120_000)),
             ),
+            retry_after: None,
         };
         let error = stream_error(anyhow::Error::new(service).context("subscription"));
         assert_eq!(error.reconnect_hint(), Some(Duration::from_secs(120)));

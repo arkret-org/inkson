@@ -634,6 +634,7 @@ fn returning_verification_retries_transport_but_not_invalid_evidence() {
                 "temporarily_unavailable",
                 "fixture",
             )),
+            retry_after: None,
         })
         .context("current principal");
         assert!(matches!(
@@ -650,6 +651,7 @@ fn returning_verification_retries_transport_but_not_invalid_evidence() {
         Error::Api {
             status: 403,
             error: Box::new(arkret_sdk::Problem::from_code("device_revoked", "fixture")),
+            retry_after: None,
         }
         .into(),
         Error::Protocol("authorization event mismatch".into()).into(),
