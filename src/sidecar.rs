@@ -720,9 +720,10 @@ impl SidecarPrivacyGate {
                 {
                     for projection in projections {
                         private_identifiers.insert(projection.exchange_id.clone());
-                        if !projection.user_facing_response_event_ids.is_empty() {
-                            verified_publish_targets
-                                .insert(projection.source_track_ref.strand_id.to_string());
+                        if !projection.user_facing_response_event_ids.is_empty()
+                            && let Some(track) = projection.source_track_ref.as_ref()
+                        {
+                            verified_publish_targets.insert(track.strand_id.to_string());
                         }
                     }
                 }
@@ -1205,7 +1206,13 @@ mod tests {
     fn private_plaintext_request_authors_a_signed_scoped_message() {
         use arkret_test_kit::signed_event::SignedEventFixtureBuilder;
         let binding = request_binding();
-        let track = &binding.request_context.as_ref().unwrap().source_track_ref;
+        let track = binding
+            .request_context
+            .as_ref()
+            .unwrap()
+            .source_track_ref
+            .as_ref()
+            .unwrap();
         let mut metadata = arkret_sdk::MessageMetadata::default();
         set_sidecar_exchange_binding(&mut metadata, &binding).unwrap();
         let content = arkret_sdk::ContentBlock::markdown_text("Summarize the open questions");
@@ -1270,7 +1277,7 @@ mod tests {
             completes_exchange: None,
             coordinator_assignment_event_id: None,
             request_context: Some(arkret_sdk::SidecarExchangeRequestContext {
-                source_track_ref: arkret_sdk::SidecarSourceTrackRef {
+                source_track_ref: Some(arkret_sdk::SidecarSourceTrackRef {
                     realm_id: arkret_sdk::RealmId::new(
                         "ak:realm:AUqzNZlfuL-7z087TbZhKOdYyKUNPAa2o_neyoFRh3o2".to_owned(),
                     )
@@ -1280,7 +1287,7 @@ mod tests {
                     )
                     .unwrap(),
                     track_name: "discussion".to_owned(),
-                },
+                }),
                 source_hlc: arkret_sdk::Hlc::new("019641370000-0000-00000001").unwrap(),
                 client_order_key: "01964137-0000-7000-8000-000000000008".to_owned(),
                 addressed_agent_ids: vec![
@@ -1481,11 +1488,11 @@ mod tests {
         session: &HostedSidecarState,
     ) -> arkret_sdk::SidecarExchangeRequestContext {
         arkret_sdk::SidecarExchangeRequestContext {
-            source_track_ref: arkret_sdk::SidecarSourceTrackRef {
+            source_track_ref: Some(arkret_sdk::SidecarSourceTrackRef {
                 realm_id: arkret_sdk::RealmId::new(session.source_realm_id.clone()).unwrap(),
                 strand_id: arkret_sdk::StrandId::new(session.source_strand_id.clone()).unwrap(),
                 track_name: "discussion".to_owned(),
-            },
+            }),
             source_hlc: arkret_sdk::Hlc::new("01970e589d21-0001-a13f9c2e").unwrap(),
             client_order_key: "device-1-1".to_owned(),
             addressed_agent_ids: vec![

@@ -4,8 +4,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 #[cfg(test)]
-use arkret_models_collaboration::governance::agent_participation::ParticipationNextReplaceInput;
-use arkret_models_collaboration::governance::agent_participation::{
+use arkret_models_kernel::governance::agent_participation::ParticipationNextReplaceInput;
+use arkret_models_kernel::governance::agent_participation::{
     AgentParticipationView, ParticipationBits, ParticipationScope,
 };
 use arkret_wire::{CapabilityActionId, event_kind_str};

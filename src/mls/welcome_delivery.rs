@@ -5,7 +5,7 @@ use arkret_wire::MlsWelcomeDelivery;
 /// Persist the complete recipient batch before trying a Welcome or acknowledging the page.
 pub(crate) async fn journal_recipient_batch(
     state: &crate::runtime::input::StateStoreHandle,
-    deliveries: &[arkret_models_collaboration::device_messages::RecipientDelivery],
+    deliveries: &[arkret_models_kernel::device_messages::RecipientDelivery],
 ) -> Result<usize, crate::state::RecipientJournalError> {
     if deliveries.is_empty() {
         return Ok(0);
@@ -229,7 +229,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("welcome-journal.json");
         let mut writer = crate::state::LocalStateStore::with_path(path.clone());
-        let branch = arkret_models_collaboration::device_messages::RecipientDelivery::MlsWelcome {
+        let branch = arkret_models_kernel::device_messages::RecipientDelivery::MlsWelcome {
             mls_welcome: delivery.clone(),
         };
         assert_eq!(

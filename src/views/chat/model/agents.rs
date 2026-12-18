@@ -148,7 +148,7 @@ pub(crate) fn merge_agent_metadata(
 }
 
 pub(crate) fn participation_allows_public_reply(
-    entries: &[arkret_models_collaboration::governance::agent_participation::AgentParticipationView],
+    entries: &[arkret_models_kernel::governance::agent_participation::AgentParticipationView],
     realm_id: &str,
 
     strand_id: &str,
@@ -156,7 +156,7 @@ pub(crate) fn participation_allows_public_reply(
     let strand_match = entries.iter().find(|entry| {
         matches!(
             &entry.target_scope,
-            arkret_models_collaboration::governance::agent_participation::ParticipationScope::Strand {
+            arkret_models_kernel::governance::agent_participation::ParticipationScope::Strand {
                 realm_id: entry_realm,
                 strand_id: entry_strand,
             } if entry_realm.as_str() == realm_id && entry_strand.as_str() == strand_id
@@ -165,7 +165,7 @@ pub(crate) fn participation_allows_public_reply(
     let realm_match = entries.iter().find(|entry| {
         matches!(
             &entry.target_scope,
-            arkret_models_collaboration::governance::agent_participation::ParticipationScope::Realm {
+            arkret_models_kernel::governance::agent_participation::ParticipationScope::Realm {
                 realm_id: entry_realm,
             } if entry_realm.as_str() == realm_id
         )

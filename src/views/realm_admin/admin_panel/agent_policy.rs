@@ -1,7 +1,7 @@
 //! Normal Realm administration of an exact Agent management Policy.
 use std::rc::Rc;
 
-use arkret_models_collaboration::governance::operation_wire::{
+use arkret_models_kernel::governance::operation_wire::{
     Policy, PolicySetStatePayload, PolicySetValue,
 };
 use arkret_sdk::exact_current_state::{

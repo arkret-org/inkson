@@ -1110,7 +1110,7 @@ async fn replaced_device_incarnation_still_needs_its_welcome_at_the_installed_ep
         fixture::accepted_mls_welcome(&artifacts.welcome, actor, &accepted, 1_760_000_000_021);
     state
         .ingest_recipient_deliveries(&[
-            arkret_models_collaboration::device_messages::RecipientDelivery::MlsWelcome {
+            arkret_models_kernel::device_messages::RecipientDelivery::MlsWelcome {
                 mls_welcome: delivery.clone(),
             },
         ])

@@ -53,7 +53,7 @@ pub(crate) async fn install_welcome_roster_from_service(
         .map_err(|error| error.to_string())?;
     let mut recovery_material = std::collections::BTreeMap::new();
     for record in pages.iter().flat_map(|page| page.roster.records.iter()) {
-        let arkret_models_collaboration::mls_roster_authority::MlsRosterRecord::Recovery {
+        let arkret_models_kernel::mls_roster_authority::MlsRosterRecord::Recovery {
             commit_event,
             ..
         } = record

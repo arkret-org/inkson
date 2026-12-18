@@ -297,7 +297,7 @@ pub(super) async fn reconfirm_authorization(
 #[cfg(test)]
 mod tests {
     use arkret_models_collaboration::events_payloads::agent::AgentKeyScope;
-    use arkret_models_collaboration::governance::agent_artifacts::AgentKeyAuthorizationState;
+    use arkret_models_kernel::governance::agent_artifacts::AgentKeyAuthorizationState;
     use arkret_wire::{DidCoreId, EventId, RealmId, StreamCommitId};
     use chrono::TimeDelta;
     use ed25519_dalek::SigningKey;

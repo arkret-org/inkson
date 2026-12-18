@@ -37,7 +37,7 @@ pub(crate) struct ViewerLabels {
 
 impl ViewerLabels {
     pub(crate) fn from_viewer(
-        viewer: &arkret_models_collaboration::account_operations::AccountView,
+        viewer: &arkret_models_kernel::account_operations::AccountView,
     ) -> Self {
         Self {
             display_name: viewer
@@ -58,7 +58,7 @@ impl ViewerLabels {
 
 pub async fn account_viewer(
     http: &arkret_sdk::http_client::Client,
-) -> anyhow::Result<arkret_models_collaboration::account_operations::AccountView> {
+) -> anyhow::Result<arkret_models_kernel::account_operations::AccountView> {
     let viewer = http
         .account_viewer()
         .await
@@ -307,7 +307,7 @@ pub async fn update_profile(
     };
     let signed = submitter.author_for_direct_submission(&event).await?;
     let body = arkret_wire::EventAdmissionSubmission::new(signed.into_event());
-    arkret_models_collaboration::account_operations::validate_account_profile_submission(&body)?;
+    arkret_models_kernel::account_operations::validate_account_profile_submission(&body)?;
     let outcome = submitter
         .http()
         .submit_event(&submitter.verify_publication(body)?)
@@ -933,7 +933,7 @@ pub async fn identity_describe(
 }
 
 pub(crate) fn current_account_from_viewer(
-    viewer: arkret_models_collaboration::account_operations::AccountView,
+    viewer: arkret_models_kernel::account_operations::AccountView,
 ) -> CurrentAccount {
     let display_name = viewer.profile.as_ref().and_then(|profile| {
         let value = profile.display_name.trim();
@@ -953,7 +953,7 @@ pub(crate) fn current_account_from_viewer(
 }
 
 pub(crate) fn primary_handle_from_viewer(
-    viewer: &arkret_models_collaboration::account_operations::AccountView,
+    viewer: &arkret_models_kernel::account_operations::AccountView,
 ) -> String {
     viewer
         .primary_handle_claim
@@ -1845,7 +1845,7 @@ mod tests {
             now,
             now + chrono::Duration::days(1),
         );
-        let viewer: arkret_models_collaboration::account_operations::AccountView =
+        let viewer: arkret_models_kernel::account_operations::AccountView =
             serde_json::from_value(json!({
                 "principal_id": "ak:did_core:web:alice.example",
                 "state": "active",
@@ -1895,7 +1895,7 @@ mod tests {
                 claim.status = arkret_models_identity::HandleClaimStatus::Pending;
                 claim.verified_at = None;
             }
-            let viewer: arkret_models_collaboration::account_operations::AccountView =
+            let viewer: arkret_models_kernel::account_operations::AccountView =
                 serde_json::from_value(json!({
                     "principal_id": "ak:did_core:web:alice.example",
                     "state": "active",
@@ -1910,7 +1910,7 @@ mod tests {
 
     #[test]
     fn account_viewer_projection_does_not_invent_handle() {
-        let viewer: arkret_models_collaboration::account_operations::AccountView =
+        let viewer: arkret_models_kernel::account_operations::AccountView =
             serde_json::from_value(json!({
                 "principal_id": "ak:did_core:web:alice.example",
                 "state": "active",

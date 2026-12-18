@@ -455,15 +455,20 @@ pub(crate) fn rebuild_with_closes(
                             .request_context
                             .as_ref()
                             .ok_or_else(|| anyhow::anyhow!("Sidecar request has no context"))?;
-                        let source = SidecarContextRef::Strand {
-                            strand_id: context.source_track_ref.strand_id.clone(),
-                        };
-                        if context.source_track_ref.realm_id != sidecar.source_realm_id
-                            || context.source_track_ref.track_name.is_empty()
-                            || context.addressed_agent_ids.is_empty()
-                            || !accepted_contexts
-                                .contains(&arkret_sdk::canonical::canonical_json_string(&source)?)
-                        {
+                        if let Some(track) = &context.source_track_ref {
+                            let source = SidecarContextRef::Strand {
+                                strand_id: track.strand_id.clone(),
+                            };
+                            if track.realm_id != sidecar.source_realm_id
+                                || track.track_name.is_empty()
+                                || !accepted_contexts.contains(
+                                    &arkret_sdk::canonical::canonical_json_string(&source)?,
+                                )
+                            {
+                                continue;
+                            }
+                        }
+                        if context.addressed_agent_ids.is_empty() {
                             continue;
                         }
                         let Some(coordinator) = context

@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, anyhow};
-pub(super) use arkret_models_collaboration::events_payloads::key_backup::ControllerBackupTrustAnchor;
-use arkret_models_collaboration::events_payloads::key_backup::resolve_controller_backup_trust_anchor;
 use arkret_models_crypto::{BackupKind, SecurityTransactionTerminalOutcome};
+pub(super) use arkret_models_kernel::events_payloads::key_backup::ControllerBackupTrustAnchor;
+use arkret_models_kernel::events_payloads::key_backup::resolve_controller_backup_trust_anchor;
 use arkret_sdk::{BackupObjectRef, BackupRotationKind};
 use arkret_wire::{BackupSeriesId, Base64UrlString, Did, Hash, TransactionId};
 use base64::Engine as _;

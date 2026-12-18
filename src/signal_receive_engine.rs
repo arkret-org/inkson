@@ -2099,7 +2099,7 @@ mod tests {
             commit_id: signal.authority_commit_id.clone(),
             stream_position: 1,
         };
-        let grant: arkret_models_collaboration::governance::grant_constraint::CapabilityGrant = serde_json::from_value(serde_json::json!({
+        let grant: arkret_models_kernel::governance::grant_constraint::CapabilityGrant = serde_json::from_value(serde_json::json!({
             "id":arkret_sdk::GrantId::from_event_id(&arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256,[72;32])),
             "schema":"ak.schema.capability.v1", "realm_id":signal.scope_ref().realm_id(),
             "issuer_actor_id":signal.actor_id(), "subject":signal.actor_id(),

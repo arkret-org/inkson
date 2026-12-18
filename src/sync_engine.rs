@@ -926,7 +926,7 @@ impl AccountFrameStep {
         self.frame.device_lists.clone().unwrap_or_default()
     }
 
-    fn to_device(&self) -> &[arkret_models_collaboration::device_messages::RecipientDelivery] {
+    fn to_device(&self) -> &[arkret_models_kernel::device_messages::RecipientDelivery] {
         self.frame
             .to_device
             .as_ref()
@@ -3424,7 +3424,7 @@ async fn drain_device_pages(
     mut next: Option<String>,
     fetch: impl AsyncFn(Option<&str>) -> anyhow::Result<crate::models::DeviceMessagesGetResponseBody>,
     persist: impl AsyncFn(
-        &[arkret_models_collaboration::device_messages::RecipientDelivery],
+        &[arkret_models_kernel::device_messages::RecipientDelivery],
     ) -> anyhow::Result<()>,
     ack: impl AsyncFn(&str) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
@@ -4083,9 +4083,7 @@ mod tests {
 
     use super::*;
 
-    fn test_delivery(
-        page: usize,
-    ) -> arkret_models_collaboration::device_messages::RecipientDelivery {
+    fn test_delivery(page: usize) -> arkret_models_kernel::device_messages::RecipientDelivery {
         let device_message = serde_json::from_value(json!({
             "device_message_id": format!("ak:device_message:0196419b-0000-7000-8000-{page:012}"),
 
@@ -4110,9 +4108,7 @@ mod tests {
         }
             }))
         .unwrap();
-        arkret_models_collaboration::device_messages::RecipientDelivery::DeviceMessage {
-            device_message,
-        }
+        arkret_models_kernel::device_messages::RecipientDelivery::DeviceMessage { device_message }
     }
 
     #[tokio::test]

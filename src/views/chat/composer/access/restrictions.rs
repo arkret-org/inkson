@@ -1,6 +1,6 @@
 //! Owner-visible observations for the access editor. The host still decides
 //! all admissions. Never infer the cause of a missing reader from membership.
-use arkret_models_collaboration::governance::operation_wire::{
+use arkret_models_kernel::governance::operation_wire::{
     AgentPolicyOperation, Policy, PolicyResourceKind, PolicyResourceSelector, PolicySetValue,
 };
 use arkret_sdk::{

@@ -726,7 +726,7 @@ fn load_session_holder(
 /// Bind the request and its DPoP credential to the same refreshed grant.
 pub(crate) async fn prepare_session_revoke(
     account: &crate::config::ActiveAccountContext,
-    request: &arkret_models_collaboration::account_lifecycle::SessionRevokeRequestBody,
+    request: &arkret_models_kernel::account_lifecycle::SessionRevokeRequestBody,
 ) -> anyhow::Result<arkret_sdk::http_client::SessionGrantRevokeAttempt> {
     let station = account.server_url.as_str();
     let gate =

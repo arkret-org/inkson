@@ -168,7 +168,7 @@ pub async fn list_realm_organizations(
     http: &arkret_sdk::http_client::Client,
     realm_id: &str,
 ) -> anyhow::Result<
-    arkret_models_collaboration::governance::realm_governance::RealmOrganizationRelationshipList,
+    arkret_models_kernel::governance::realm_governance::RealmOrganizationRelationshipList,
 > {
     let realm_id = arkret_sdk::RealmId::new(trim_realm_id(realm_id))?;
     http.realm_organizations_list(&realm_id)

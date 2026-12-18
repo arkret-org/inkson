@@ -511,10 +511,10 @@ impl LocalStateStore {
     /// A replay must still cross the durable barrier before its ACK.
     pub fn ingest_recipient_deliveries(
         &mut self,
-        deliveries: &[arkret_models_collaboration::device_messages::RecipientDelivery],
+        deliveries: &[arkret_models_kernel::device_messages::RecipientDelivery],
     ) -> Result<usize, RecipientJournalError> {
         use RecipientJournalError::{Conflict, Full, Invalid, Storage};
-        use arkret_models_collaboration::device_messages::RecipientDelivery;
+        use arkret_models_kernel::device_messages::RecipientDelivery;
         if deliveries.is_empty() {
             return Ok(0);
         }

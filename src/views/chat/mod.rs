@@ -277,8 +277,10 @@ fn project_visible_messages(
     let mut positions = std::collections::BTreeMap::<String, usize>::new();
     let mut echo_projection_by_event = std::collections::BTreeMap::new();
     for projection in exchange_projections.iter().filter(|projection| {
-        projection.source_track_ref.realm_id.as_str() == selected_realm_id
-            && projection.source_track_ref.strand_id.as_str() == selected_channel_id
+        projection.source_track_ref.as_ref().is_some_and(|track| {
+            track.realm_id.as_str() == selected_realm_id
+                && track.strand_id.as_str() == selected_channel_id
+        })
     }) {
         echo_projection_by_event
             .insert(projection.private_request_event_id.to_string(), projection);
@@ -1065,11 +1067,11 @@ async fn submit_source_routed_sidecar_message(
             pending.request_context.clone()
         } else {
             arkret_sdk::SidecarExchangeRequestContext {
-                source_track_ref: arkret_sdk::SidecarSourceTrackRef {
+                source_track_ref: Some(arkret_sdk::SidecarSourceTrackRef {
                     realm_id: view.sidecar.source_realm_id.clone(),
                     strand_id: arkret_sdk::StrandId::new(attached_source_strand_id.to_owned())?,
                     track_name: "discussion".to_owned(),
-                },
+                }),
                 source_hlc: crate::signing_stamp::issue_protocol_hlc(source_realm_id).await?,
                 client_order_key: uuid_v7(),
                 addressed_agent_ids: addressed.clone(),
@@ -1423,15 +1425,17 @@ async fn drive_sidecar_completion_closes(
     }
     let api = crate::transport::auth::authed_api_with_sync(&base_url, token, None)?;
     for (projection, control) in closes {
+        let Some(track) = projection.source_track_ref.as_ref() else {
+            continue;
+        };
         anyhow::ensure!(
-            projection.controller_account_id == authority
-                && projection.source_track_ref.realm_id.as_str() == realm,
+            projection.controller_account_id == authority && track.realm_id.as_str() == realm,
             "Sidecar close projection crosses its controller or source Realm"
         );
         let digest = arkret_sdk::canonical::canonical_sha256(&control)?;
         let Some(_guard) = crate::sidecar::try_begin_sidecar_submission(
             authority.principal_id.as_str(),
-            projection.source_track_ref.strand_id.as_str(),
+            track.strand_id.as_str(),
             &digest,
         ) else {
             continue;

@@ -1042,6 +1042,7 @@ pub fn voluntary_join_context(
     device: &DeviceId,
     focus: &str,
     media: DesiredMedia,
+    media_service_id: &str,
 ) -> Result<arkret_sdk::CallMediaJoinContext, RtcClientError> {
     use arkret_sdk::*;
     let signer =
@@ -1054,11 +1055,16 @@ pub fn voluntary_join_context(
         created_at,
         expires_at: created_at + chrono::Duration::seconds(60),
         nonce,
-        proof: CallVoluntaryJoinProof {
-            verification_method: signer.verification_method().to_owned(),
-            signature: String::new(),
-        },
+        proof: (authority.station_id.as_str() != media_service_id).then(|| {
+            CallVoluntaryJoinProof {
+                verification_method: signer.verification_method().to_owned(),
+                signature: String::new(),
+            }
+        }),
     });
+    if authority.station_id.as_str() == media_service_id {
+        return Ok(context);
+    }
     let mut body = call_media_token_exchange(
         crate::transport::media::call_scope::parent_scope(realm)
             .map_err(|_| RtcClientError::FocusMismatch)?,
@@ -1078,9 +1084,15 @@ pub fn voluntary_join_context(
     let CallMediaJoinContext::Voluntary(mut context) = body.join_context else {
         unreachable!()
     };
-    context.proof.signature = signer
-        .detached_jws_over_payload_with_kid(signer.verification_method(), &input)
-        .map_err(|_| RtcClientError::ParticipantBindingInvalid)?;
+    context
+        .proof
+        .as_mut()
+        .ok_or(RtcClientError::ParticipantBindingInvalid)?
+        .signature = arkret_sdk::canonical::base64url_encode(
+        signer
+            .sign_raw(&input)
+            .map_err(|_| RtcClientError::ParticipantBindingInvalid)?,
+    );
     Ok(CallMediaJoinContext::Voluntary(context))
 }
 
@@ -1213,7 +1225,7 @@ mod tests {
             join_context:Some(arkret_models_collaboration::call_invitation::CallMediaJoinContext::Voluntary(arkret_models_collaboration::call_invitation::CallVoluntaryJoinContext {
                 kind:arkret_models_collaboration::call_invitation::CallVoluntaryJoinKind::Voluntary,
                 created_at:arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now()),expires_at:arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now()+chrono::Duration::seconds(30)),
-                nonce:arkret_sdk::canonical::base64url_encode([71u8;32]),proof:arkret_models_collaboration::call_invitation::CallVoluntaryJoinProof{verification_method:"did:web:alice.example#device".to_owned(),signature:"unused_by_plaintext_policy_gate".to_owned()},
+                nonce:arkret_sdk::canonical::base64url_encode([71u8;32]),proof:Some(arkret_models_collaboration::call_invitation::CallVoluntaryJoinProof{verification_method:"did:web:alice.example#device".to_owned(),signature:"unused_by_plaintext_policy_gate".to_owned()}),
             })),
             realm_id: "ak:realm:AVxu7KCm9qmiOqakDKBXUia9rbZ3NBurP875XbqG1rbs".to_owned(),
             call_id: "ak:call:AYf05kF8z4cSo8r6qmqXgu4KPuv2YtKBlsE00FOmblaz".to_owned(),
@@ -1423,7 +1435,7 @@ mod tests {
             join_context:Some(arkret_models_collaboration::call_invitation::CallMediaJoinContext::Voluntary(arkret_models_collaboration::call_invitation::CallVoluntaryJoinContext {
                 kind:arkret_models_collaboration::call_invitation::CallVoluntaryJoinKind::Voluntary,
                 created_at:arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now()),expires_at:arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now()+chrono::Duration::seconds(30)),
-                nonce:arkret_sdk::canonical::base64url_encode([71u8;32]),proof:arkret_models_collaboration::call_invitation::CallVoluntaryJoinProof{verification_method:"did:web:alice.example#device".to_owned(),signature:"unused_by_plaintext_policy_gate".to_owned()},
+                nonce:arkret_sdk::canonical::base64url_encode([71u8;32]),proof:Some(arkret_models_collaboration::call_invitation::CallVoluntaryJoinProof{verification_method:"did:web:alice.example#device".to_owned(),signature:"unused_by_plaintext_policy_gate".to_owned()}),
             })),
             realm_id: "ak:realm:AVxu7KCm9qmiOqakDKBXUia9rbZ3NBurP875XbqG1rbs".to_owned(),
             call_id: "ak:call:AYf05kF8z4cSo8r6qmqXgu4KPuv2YtKBlsE00FOmblaz".to_owned(),

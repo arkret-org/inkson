@@ -21,7 +21,7 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, _route: Route) -> View {
     let results = scope.cage(Vec::<arkret_models_discovery::PublicRealmDirectoryEntry>::new());
     let join_preview = scope.cage(
         None::<(
-            arkret_models_collaboration::governance::realm_invite_link::RealmInviteLinkToken,
+            arkret_models_kernel::governance::realm_invite_link::RealmInviteLinkToken,
             arkret_sdk::RealmPublicPreview,
         )>,
     );

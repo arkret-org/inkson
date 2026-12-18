@@ -618,7 +618,7 @@ async fn kanban_write_does_not_consume_pending_welcome_without_checkpoint() {
     let mut state = isolated_store_for_tests("pending-local-welcome");
     state
         .ingest_recipient_deliveries(&[
-            arkret_models_collaboration::device_messages::RecipientDelivery::MlsWelcome {
+            arkret_models_kernel::device_messages::RecipientDelivery::MlsWelcome {
                 mls_welcome: pending_welcome,
             },
         ])
@@ -713,7 +713,7 @@ async fn kanban_write_waits_for_runtime_to_apply_pending_welcome() {
     let mut state = isolated_store_for_tests("pending-local-welcome-with-state");
     state
         .ingest_recipient_deliveries(&[
-            arkret_models_collaboration::device_messages::RecipientDelivery::MlsWelcome {
+            arkret_models_kernel::device_messages::RecipientDelivery::MlsWelcome {
                 mls_welcome: pending_welcome,
             },
         ])

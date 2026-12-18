@@ -60,9 +60,8 @@ fn require_reader(
 async fn current_endpoint(
     source: &OwnStationStateClient,
     endpoint: &arkret_models_crypto::ContentEndpoint,
-) -> anyhow::Result<
-    arkret_models_collaboration::events_payloads::key_backup::ControllerBackupTrustAnchor,
-> {
+) -> anyhow::Result<arkret_models_kernel::events_payloads::key_backup::ControllerBackupTrustAnchor>
+{
     source.check_session()?;
     let account = endpoint
         .actor_id
@@ -74,7 +73,10 @@ async fn current_endpoint(
     let outcome =
         crate::transport::keys::query_keys(&source.http_client()?, account, device_id.as_str())
             .await?;
-    let current = arkret_models_collaboration::events_payloads::key_backup::resolve_controller_backup_trust_anchor(&outcome, account, device_id)?;
+    let current =
+        arkret_models_kernel::events_payloads::key_backup::resolve_controller_backup_trust_anchor(
+            &outcome, account, device_id,
+        )?;
     anyhow::ensure!(
         current.authorize_event_id == endpoint.authorization_event_ref,
         "history endpoint native authorization is no longer current"

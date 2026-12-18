@@ -1,9 +1,9 @@
 //! Capability grant / revoke builders.
 
-use arkret_models_collaboration::governance::authorization::{
+use arkret_models_integration::AppletCapabilityRevokeIntent;
+use arkret_models_kernel::governance::authorization::{
     EffectiveCapabilityGrantView, EffectiveGrantSnapshot,
 };
-use arkret_models_integration::AppletCapabilityRevokeIntent;
 use arkret_wire::{StreamCommitId, event_kind_str};
 use serde_json::Value;
 

@@ -24,7 +24,7 @@ use arkret_identifiers::{Did, DidCoreId};
 use arkret_models_collaboration::events_payloads::{
     RealmOrganizationControlScope, RealmOrganizationRelationship, RealmOrganizationStatus,
 };
-use arkret_models_collaboration::governance::realm_governance::{
+use arkret_models_kernel::governance::realm_governance::{
     RealmOrganizationLifecyclePhase, RealmOrganizationRelationshipList,
     RealmOrganizationRelationshipView,
 };

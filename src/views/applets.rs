@@ -978,7 +978,10 @@ impl AppletPage {
                                                                }
                                                                let grant_count = revoke_events.len();
                                                                for intent in &preview.revoke_plan.membership_removals {
-                                                                   use arkret_models_collaboration::governance::membership_invite::{MembershipPayload, MembershipPayloadState};
+                                                                   use arkret_models_kernel::governance::membership_invite::{
+                                                                       MembershipPayload,
+                                                                       MembershipPayloadState,
+                                                                   };
                                                                    anyhow::ensure!(intent.event_kind == "ak.member.state" && revoke_mode != AppletRevokeMode::RevokeWidgetOnly && matches!(&intent.member_id, arkret_sdk::ActorId::Realm {realm_actor_id} if Some(&realm_actor_id.realm_id) == effective_scope.realm_id()), "unexpected membership removal");
                                                                    let payload = MembershipPayload::transition(MembershipPayloadState::Leave, intent.member_id.clone(), intent.reason_code.as_str());
                                                                    revoke_events.push(operation_builder_for_scope::<arkret_sdk::event_spec::MemberState>(&effective_scope, principal_id.as_str(), payload).build_sdk_event("inkson")?);
@@ -1305,7 +1308,7 @@ fn active_grant_counts(
         if grant.id != grant_id
             || grant.validate_authority_shape().is_err()
             || grant.status
-                != arkret_models_collaboration::governance::grant_constraint::CapabilityGrantStatus::Active
+                != arkret_models_kernel::governance::grant_constraint::CapabilityGrantStatus::Active
             || grant.realm_id.as_ref() != scope.realm_id()
             || !grant.resources.iter().any(|r| r.is_exact_scope(&scope))
         {

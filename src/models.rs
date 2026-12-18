@@ -108,7 +108,7 @@ pub fn contact_grants_me_invite(contact: &ContactView) -> bool {
 /// every round-trip. We now use the SDK authoritative type, which carries
 /// the required `schema`/`account_id`, typed enums, and the trust lists, so
 /// a GET→edit→SET cycle preserves fields the U4 form does not touch.
-pub use arkret_models_collaboration::governance::invite_addressing::{
+pub use arkret_models_kernel::governance::invite_addressing::{
     DisclosureLevel, DisclosurePolicy, InviteReceivePolicy,
 };
 pub use arkret_wire::{InviteReceiveAction, UnknownInviteAction};
@@ -1043,11 +1043,6 @@ impl From<arkret_wire::StreamScanResponseBody> for BackfillView {
 // `ak.schema.realm_state_snapshot.v1` manifest. See
 // `api::TransportClient::realm_state_snapshot_head`.
 
-pub use arkret_models_collaboration::device_messages::{
-    DeviceMessageEnvelope, DeviceMessagesAcknowledgementRequestBody,
-    DeviceMessagesAcknowledgementResponseBody, DeviceMessagesGetResponseBody,
-    DeviceMessagesSendResponseBody,
-};
 /// Structured mention node embedded in message body. Spec
 /// `models/strand-and-message.md §9.4` + `identity/identity-handles.md §3.8`.
 ///
@@ -1058,15 +1053,20 @@ pub use arkret_models_collaboration::device_messages::{
 /// DID) remains the ONLY authoritative field — the `*_at_time` fields
 /// are compose-time audit metadata only.
 pub use arkret_models_collaboration::events_payloads::mention::Mention;
+pub use arkret_models_collaboration::objects::blob::BlobUploadResponseBody;
+pub use arkret_models_crypto::KeysQueryResponseBody;
+pub use arkret_models_kernel::device_messages::{
+    DeviceMessageEnvelope, DeviceMessagesAcknowledgementRequestBody,
+    DeviceMessagesAcknowledgementResponseBody, DeviceMessagesGetResponseBody,
+    DeviceMessagesSendResponseBody,
+};
 /// `ak.self.authz.effective_grant.read.resolve.v1` response. Each SDK row atomically
 /// binds an effective grant to the exact current-state revision that may be
 /// copied into a subject-signed relinquish; the list digest is never a CAS
 /// substitute.
-pub use arkret_models_collaboration::governance::authorization::{
+pub use arkret_models_kernel::governance::authorization::{
     EffectiveCapabilityGrantView, EffectiveGrantSnapshot,
 };
-pub use arkret_models_collaboration::objects::blob::BlobUploadResponseBody;
-pub use arkret_models_crypto::KeysQueryResponseBody;
 pub use arkret_push::AcknowledgementResponseBody;
 pub use arkret_push::models_push::PushRegisterDeviceResponseBody;
 

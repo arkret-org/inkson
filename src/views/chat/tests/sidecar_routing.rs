@@ -379,7 +379,7 @@ fn unverified_projection_tombstone_suppresses_exact_visible_body() {
 #[test]
 fn routed_request_binding_travels_only_in_encrypted_metadata_plaintext() {
     let context = arkret_sdk::SidecarExchangeRequestContext {
-        source_track_ref: arkret_sdk::SidecarSourceTrackRef {
+        source_track_ref: Some(arkret_sdk::SidecarSourceTrackRef {
             realm_id: arkret_sdk::RealmId::new(
                 "ak:realm:AS8XThowW7JnZc80U10gJh-_lqkA-iSQ-LAvBXj6_9O5",
             )
@@ -389,7 +389,7 @@ fn routed_request_binding_travels_only_in_encrypted_metadata_plaintext() {
             )
             .unwrap(),
             track_name: "discussion".to_owned(),
-        },
+        }),
         source_hlc: arkret_sdk::Hlc::new("01970e589d21-0001-a13f9c2e").unwrap(),
         client_order_key: "device-1-1".to_owned(),
         addressed_agent_ids: vec![
@@ -463,7 +463,7 @@ fn timeline_exchange_fixture(
         realm_id: arkret_sdk::RealmId::new("ak:realm:AWea2MtI5dOI1LSRyI266_gQVrWUd0po0dxZiJNsH8kN")
             .unwrap(),
         exchange_id: "exchange-display-fixture".to_owned(),
-        source_track_ref: arkret_sdk::SidecarSourceTrackRef {
+        source_track_ref: Some(arkret_sdk::SidecarSourceTrackRef {
             realm_id: arkret_sdk::RealmId::new(
                 "ak:realm:AS8XThowW7JnZc80U10gJh-_lqkA-iSQ-LAvBXj6_9O5",
             )
@@ -473,7 +473,7 @@ fn timeline_exchange_fixture(
             )
             .unwrap(),
             track_name: "discussion".to_owned(),
-        },
+        }),
         source_event_id: None,
         source_hlc: arkret_sdk::Hlc::from_components(10_000, 0, "a13f9c2e").unwrap(),
         client_order_key: "display-fixture".to_owned(),
@@ -500,8 +500,18 @@ fn new_ordinary_messages_follow_older_private_history_in_the_merged_feed() {
     let response = "ak:event:AQ4lJ43jR05ytJIf7AGNbPU_MuY1FqT_ny_e8MhCCnwc";
     let projection = timeline_exchange_fixture(request, response);
     projection.validate_shape().unwrap();
-    let realm = projection.source_track_ref.realm_id.as_str();
-    let source = projection.source_track_ref.strand_id.as_str();
+    let realm = projection
+        .source_track_ref
+        .as_ref()
+        .unwrap()
+        .realm_id
+        .as_str();
+    let source = projection
+        .source_track_ref
+        .as_ref()
+        .unwrap()
+        .strand_id
+        .as_str();
     let row = |id, seconds| {
         let mut row = sidecar_projection_message_for_realm(realm, id, source, id);
         row.created_at = chrono::DateTime::from_timestamp(seconds, 0);
@@ -551,8 +561,18 @@ fn merged_feed_preserves_both_stream_orders_despite_clock_skew() {
     let request = "ak:event:ATrYU3cGlcWkAcHXWgJ8sIYfraoV9pIwEHNNStEqHvFh";
     let response = "ak:event:AQ4lJ43jR05ytJIf7AGNbPU_MuY1FqT_ny_e8MhCCnwc";
     let projection = timeline_exchange_fixture(request, response);
-    let realm = projection.source_track_ref.realm_id.as_str();
-    let source = projection.source_track_ref.strand_id.as_str();
+    let realm = projection
+        .source_track_ref
+        .as_ref()
+        .unwrap()
+        .realm_id
+        .as_str();
+    let source = projection
+        .source_track_ref
+        .as_ref()
+        .unwrap()
+        .strand_id
+        .as_str();
     let row = |id, seconds| {
         let mut row = sidecar_projection_message_for_realm(realm, id, source, id);
         row.created_at = chrono::DateTime::from_timestamp(seconds, 0);
@@ -589,8 +609,18 @@ fn private_echo_stays_after_its_source_anchor_but_before_future_ordinary_message
     let anchor = anchor_id.as_str();
     let mut projection = timeline_exchange_fixture(request, response);
     projection.source_event_id = Some(anchor_id.clone());
-    let realm = projection.source_track_ref.realm_id.as_str();
-    let source = projection.source_track_ref.strand_id.as_str();
+    let realm = projection
+        .source_track_ref
+        .as_ref()
+        .unwrap()
+        .realm_id
+        .as_str();
+    let source = projection
+        .source_track_ref
+        .as_ref()
+        .unwrap()
+        .strand_id
+        .as_str();
     let row = |id, seconds| {
         let mut row = sidecar_projection_message_for_realm(realm, id, source, id);
         row.created_at = chrono::DateTime::from_timestamp(seconds, 0);
@@ -660,9 +690,19 @@ fn ten_thousand_sidecar_streams_visit_only_changed_heads() {
         .rev()
         .map(|projection| {
             let mut row = sidecar_projection_message_for_realm(
-                projection.source_track_ref.realm_id.as_str(),
+                projection
+                    .source_track_ref
+                    .as_ref()
+                    .unwrap()
+                    .realm_id
+                    .as_str(),
                 projection.private_request_event_id.as_str(),
-                projection.source_track_ref.strand_id.as_str(),
+                projection
+                    .source_track_ref
+                    .as_ref()
+                    .unwrap()
+                    .strand_id
+                    .as_str(),
                 "private",
             );
             row.created_at = None;

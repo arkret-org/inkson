@@ -415,10 +415,8 @@ impl AttachmentObject {
                 .as_ref()
                 .ok_or_else(|| anyhow::anyhow!("missing winning tree"))?;
             let tree_suite =
-                arkret_models_collaboration::mls_group_state_material::material_digest_from_ref(
-                    tree_ref,
-                )?
-                .digest_suite()?;
+                arkret_models_kernel::mls_group_state_material::material_digest_from_ref(tree_ref)?
+                    .digest_suite()?;
             anyhow::ensure!(
                 tree_ref.as_str()
                     == format!(

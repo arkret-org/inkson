@@ -9,9 +9,7 @@
 //! `ak.account_data.update` actor-private device update. This module is the
 //! single ingestion and lookup point for both paths.
 
-use arkret_models_collaboration::governance::invite_addressing::{
-    InviteDelivery, InviteDeliveryEntry,
-};
+use arkret_models_kernel::governance::invite_addressing::{InviteDelivery, InviteDeliveryEntry};
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 

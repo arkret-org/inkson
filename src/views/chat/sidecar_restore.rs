@@ -412,7 +412,7 @@ pub(super) fn sidecar_restore(
                                 .into_iter()
                                 .filter(|projection| {
                                     projection.realm_id == arkret_sdk::RealmId::from_event_id(&candidate.id.event_id())
-                                        && projection.source_track_ref.strand_id == strand
+                                        && projection.source_track_ref.as_ref().is_some_and(|track| track.strand_id == strand)
                                 })
                                 .max_by(|left, right| {
                                     left.source_hlc.cmp(&right.source_hlc).then_with(|| {

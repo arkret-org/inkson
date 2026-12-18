@@ -17,7 +17,7 @@ fn self_authored_membership_join_selects_its_exact_device() {
     let account = crate::test_support::authority("did:web:self-join.example");
     let actor = arkret_sdk::ActorId::account(account.clone());
     let device = crate::test_support::device_id("ak:device:01964137-0000-7000-8000-000000000001");
-    let payload: arkret_models_collaboration::governance::membership_invite::MembershipPayload =
+    let payload: arkret_models_kernel::governance::membership_invite::MembershipPayload =
         serde_json::from_value(json!({
             "member_actor_id": actor, "membership": "join",
         }))

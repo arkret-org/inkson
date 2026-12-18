@@ -175,7 +175,7 @@ pub fn policy_cases() -> Vec<(&'static str, Fixture, Vec<PolicyCheck>)> {
             }
             _ => {}
         }
-        let policy: arkret_models_collaboration::governance::operation_wire::Policy =
+        let policy: arkret_models_kernel::governance::operation_wire::Policy =
             serde_json::from_value(value).unwrap();
         policy.validate().unwrap();
         fixture.install_policy(&policy);
@@ -417,7 +417,7 @@ pub fn disclosure_cases() -> Vec<(&'static str, Vec<DisclosureStep>)> {
 impl Fixture {
     pub fn install_policy(
         &mut self,
-        policy: &arkret_models_collaboration::governance::operation_wire::Policy,
+        policy: &arkret_models_kernel::governance::operation_wire::Policy,
     ) {
         let signer = arkret_test_kit::keys::seeded_signer(
             "did:web:alice.example".parse().unwrap(),

@@ -103,7 +103,7 @@ pub(crate) async fn install_accepted_transition(
                 != format!(
                     "ak:blob:{}",
                     arkret_sdk::canonical::digest(
-                        arkret_models_collaboration::mls_group_state_material::material_digest_from_ref(&payload.group_info_ref).map_err(describe)?.digest_suite().map_err(describe)?,
+                        arkret_models_kernel::mls_group_state_material::material_digest_from_ref(&payload.group_info_ref).map_err(describe)?.digest_suite().map_err(describe)?,
                         &info
                     )
                 )
@@ -111,7 +111,7 @@ pub(crate) async fn install_accepted_transition(
                     != format!(
                         "ak:blob:{}",
                         arkret_sdk::canonical::digest(
-                            arkret_models_collaboration::mls_group_state_material::material_digest_from_ref(&payload.ratchet_tree_ref).map_err(describe)?.digest_suite().map_err(describe)?,
+                            arkret_models_kernel::mls_group_state_material::material_digest_from_ref(&payload.ratchet_tree_ref).map_err(describe)?.digest_suite().map_err(describe)?,
                             &tree
                         )
                     )

@@ -17,12 +17,11 @@ pub fn invite_create_structured(
     // map (re-prefixed on serialize).
     let digest = arkret_sdk::Hash::new(introduction_evidence_digest.to_owned())
         .map_err(|err| anyhow::anyhow!("introduction_evidence_digest invalid: {err}"))?;
-    let mut payload =
-        arkret_models_collaboration::governance::membership_invite::InviteCreatePayload::new(
-            invitee_account_id,
-            digest,
-            chrono::Utc::now() + chrono::Duration::days(7),
-        );
+    let mut payload = arkret_models_kernel::governance::membership_invite::InviteCreatePayload::new(
+        invitee_account_id,
+        digest,
+        chrono::Utc::now() + chrono::Duration::days(7),
+    );
     if let Some(role) = role {
         payload = payload
             .with_extension("role", json!(role))

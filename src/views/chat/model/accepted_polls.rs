@@ -5,11 +5,11 @@ use arkret_models_collaboration::events_payloads::PollContentBlock;
 use arkret_models_collaboration::events_payloads::message::{
     MessageCreatePayload, MessageRedactPayload, MessageRevisePayload,
 };
-use arkret_models_collaboration::events_payloads::moderation::{
-    ModerationDecisionLiftPayload, ModerationDecisionPayload,
-};
 use arkret_models_collaboration::events_payloads::poll::{PollClosePayload, PollClosePlaintext};
 use arkret_models_collaboration::poll::{PollPartition, PollResponseSet, VerifiedPollVote};
+use arkret_models_kernel::events_payloads::moderation::{
+    ModerationDecisionLiftPayload, ModerationDecisionPayload,
+};
 
 use super::*;
 use crate::state::VerifiedPollInput;

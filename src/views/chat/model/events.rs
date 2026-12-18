@@ -1037,6 +1037,7 @@ pub(crate) fn private_exchange_message(
     {
         return None;
     }
+    let track = projection.source_track_ref.as_ref()?;
     let event = serde_json::to_value(original).ok()?;
     let identity = Some((owner, owner.principal_id.as_str(), device));
     let proof = verify_chat_envelope_proof_for_realm(id, &event, Some(store), identity);
@@ -1049,10 +1050,10 @@ pub(crate) fn private_exchange_message(
         Some(store),
         identity,
         proof,
-        Some(projection.source_track_ref.strand_id.as_str()),
+        Some(track.strand_id.as_str()),
     )?;
     row.local_scope = Some(original.scope_ref.clone());
-    row.realm_id = projection.source_track_ref.realm_id.to_string();
+    row.realm_id = track.realm_id.to_string();
     Some(row)
 }
 

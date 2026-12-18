@@ -7,9 +7,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use arkret_models_collaboration::account_subscribe_projections::MemberRosterMembership;
-use arkret_models_collaboration::governance::invite_addressing::InviteDeliveryEntry;
+use arkret_models_kernel::governance::invite_addressing::InviteDeliveryEntry;
 #[cfg(test)]
-use arkret_models_collaboration::governance::operation_wire::Invite;
+use arkret_models_kernel::governance::operation_wire::Invite;
 #[cfg(test)]
 use arkret_sdk::Notification;
 use arkret_sdk::sync::{NotificationData, NotificationDelta, RealmSyncEntry};

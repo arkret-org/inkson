@@ -1,6 +1,6 @@
 //! Client-owned Realm invitation credentials and ordinary producer submission.
 
-use arkret_models_collaboration::governance::realm_invite_link::*;
+use arkret_models_kernel::governance::realm_invite_link::*;
 use arkret_sdk::{
     AccountId, ActorId, AuthorityLocatorSource, RealmId, RealmInviteLinkId, RealmJoinCandidate,
     RealmJoinCandidateServiceKind,
@@ -185,7 +185,7 @@ impl super::TransportClient {
         credential: &RealmInviteLinkToken,
         account: &AccountId,
         gate_proofs: Option<
-            Vec<arkret_models_collaboration::governance::membership_invite::JoinGateProof>,
+            Vec<arkret_models_kernel::governance::membership_invite::JoinGateProof>,
         >,
     ) -> anyhow::Result<crate::models::EventSubmissionProgress> {
         credential.validate()?;

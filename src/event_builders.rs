@@ -1142,7 +1142,7 @@ fn build_member_state_transition_event_for_station(
     reason: &str,
     agent_controller_binding: Option<arkret_sdk::AgentControllerMembershipBinding>,
 ) -> anyhow::Result<crate::operation::LocalOperation> {
-    use arkret_models_collaboration::governance::membership_invite::{
+    use arkret_models_kernel::governance::membership_invite::{
         MembershipPayload, MembershipPayloadState,
     };
     let realm_id_wire = trim_realm_id(realm_id);

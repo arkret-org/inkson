@@ -629,6 +629,10 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                             &account.device_id,
                             &focus_id,
                             desired,
+                            media_service_ids
+                                .first()
+                                .map(String::as_str)
+                                .unwrap_or_default(),
                         ) {
                             Ok(context) => context,
                             Err(error) => {

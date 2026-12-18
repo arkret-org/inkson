@@ -34,7 +34,7 @@ struct BuildInput {
     #[serde(default)]
     demo_event_redaction: bool,
     #[serde(default)]
-    demo_search_policy: Option<arkret_models_collaboration::governance::operation_wire::Policy>,
+    demo_search_policy: Option<arkret_models_kernel::governance::operation_wire::Policy>,
     #[serde(default)]
     directed_invite: bool,
     #[serde(default)]
@@ -1382,7 +1382,7 @@ impl Builder {
                 )?;
             }
             EventKind::InviteCreate => {
-                use arkret_models_collaboration::governance::membership_invite::{
+                use arkret_models_kernel::governance::membership_invite::{
                     InviteDirectedInviteeValue, InviteLiveTargetOccupant,
                 };
                 let payload = full.event.typed_payload::<event_spec::InviteCreate>()?;
@@ -1412,7 +1412,7 @@ impl Builder {
                 )?;
             }
             EventKind::InviteAccept | EventKind::InviteCancel => {
-                use arkret_models_collaboration::governance::membership_invite::{
+                use arkret_models_kernel::governance::membership_invite::{
                     InviteCancelTargetState, InviteCreatePayload, InviteDirectedInviteeValue,
                     InviteExpectedState, InviteLiveTargetOccupant,
                 };
@@ -2042,12 +2042,12 @@ pub(super) fn build(input: Value) -> Result<Value> {
         .event_id
         .clone();
     let mut agent_join =
-        arkret_models_collaboration::governance::membership_invite::MembershipPayload::join(
+        arkret_models_kernel::governance::membership_invite::MembershipPayload::join(
             realm.clone(),
             ActorId::account(agent.account_id.clone()),
             "Controller joins its provisioned Assistant",
         );
-    agent_join.agent_controller_binding = Some(arkret_models_collaboration::governance::agent_membership_cascade::AgentControllerMembershipBinding {
+    agent_join.agent_controller_binding = Some(arkret_models_kernel::governance::agent_membership_cascade::AgentControllerMembershipBinding {
         controller_account_id: builder.identity.account_id.clone(), controller_membership_generation_ref: controller_join,
         controller_terminal_event_ref: None,
     });
@@ -2209,16 +2209,20 @@ pub(super) fn build(input: Value) -> Result<Value> {
         let account = recipient.identity.account_id.clone();
         let actor = recipient.actor.clone();
         let digest = Hash::new(canonical::sha256_digest(&canonical::canonical_json_bytes(
-            &serde_json::to_value(arkret_models_collaboration::governance::invite_addressing::IntroductionEvidence::ExplicitAddress)?,
+            &serde_json::to_value(arkret_models_kernel::governance::invite_addressing::IntroductionEvidence::ExplicitAddress)?,
         )?))?;
-        builder.author::<event_spec::MemberState>(&realm,
-            arkret_models_collaboration::governance::membership_invite::MembershipPayload::transition(
-                arkret_models_collaboration::governance::membership_invite::MembershipPayloadState::Leave,
-                actor, "Directed Invite recipient is not a member",
-            ).with_realm_id(realm.clone()))?;
+        builder.author::<event_spec::MemberState>(
+            &realm,
+            arkret_models_kernel::governance::membership_invite::MembershipPayload::transition(
+                arkret_models_kernel::governance::membership_invite::MembershipPayloadState::Leave,
+                actor,
+                "Directed Invite recipient is not a member",
+            )
+            .with_realm_id(realm.clone()),
+        )?;
         let create = builder.author::<event_spec::InviteCreate>(
             &realm,
-            arkret_models_collaboration::governance::membership_invite::InviteCreatePayload::new(
+            arkret_models_kernel::governance::membership_invite::InviteCreatePayload::new(
                 account,
                 digest,
                 chrono::DateTime::parse_from_rfc3339("2099-09-27T00:00:00.000Z")?
@@ -3082,9 +3086,7 @@ pub(super) fn pairing_create(input: Value) -> Result<Value> {
 
 /// Release probes reuse the same stable gateway route as registration.
 pub(super) fn push_command(unregister: bool) -> Result<Value> {
-    use arkret_push::models_push::{
-        PushRegisterDeviceIntent, PushUnregisterDeviceIntent,
-    };
+    use arkret_push::models_push::{PushRegisterDeviceIntent, PushUnregisterDeviceIntent};
     let config: BuildInput = serde_json::from_value(json!({"salt":9,"title":"Arkret Demo Realm"}))?;
     let owner = Builder::new(&config)?;
     let registration: PushRegisterDeviceIntent = serde_json::from_value(json!({
@@ -3156,7 +3158,7 @@ pub(super) fn push_command(unregister: bool) -> Result<Value> {
 
 #[cfg(test)]
 mod tests {
-    use arkret_models_collaboration::governance::membership_invite::{
+    use arkret_models_kernel::governance::membership_invite::{
         InviteAcceptPayload, InviteExpectedState,
     };
 

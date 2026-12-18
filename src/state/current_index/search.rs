@@ -143,7 +143,7 @@ impl MemberReadGrantCut {
         now: chrono::DateTime<chrono::Utc>,
         recheck_at: &mut Option<chrono::DateTime<chrono::Utc>>,
     ) -> anyhow::Result<arkret_policy::grant_evaluation::SensitiveReadFields> {
-        use arkret_models_collaboration::governance::grant_constraint::IssuerAuthorityRef;
+        use arkret_models_kernel::governance::grant_constraint::IssuerAuthorityRef;
         use arkret_policy::grant_authority::{current_candidate_sources, current_subject_grants};
         use arkret_policy::grant_evaluation::{
             AuthorizationOperation, OperationFacts, SensitiveReadFields,
@@ -669,7 +669,9 @@ impl CurrentIndex {
             else {
                 anyhow::bail!("search grant coverage is incomplete");
             };
-            if arkret_models_collaboration::governance::grant_constraint::has_retired_session_constraint(&value) {
+            if arkret_models_kernel::governance::grant_constraint::has_retired_session_constraint(
+                &value,
+            ) {
                 continue;
             }
             let grant: arkret_sdk::CapabilityGrant = serde_json::from_value(value)?;
@@ -896,7 +898,7 @@ impl CurrentIndex {
             else {
                 reject_search_candidate!(18);
             };
-            let policy: arkret_models_collaboration::governance::operation_wire::Policy =
+            let policy: arkret_models_kernel::governance::operation_wire::Policy =
                 serde_json::from_value(value)?;
             if matches!(
                 policy.policy_kind,
@@ -1966,8 +1968,8 @@ pub(crate) mod tests {
         kind: arkret_wire::PolicyKind,
         not_before: Option<chrono::DateTime<chrono::Utc>>,
         expires_at: Option<chrono::DateTime<chrono::Utc>>,
-    ) -> arkret_models_collaboration::governance::operation_wire::Policy {
-        let policy: arkret_models_collaboration::governance::operation_wire::Policy =
+    ) -> arkret_models_kernel::governance::operation_wire::Policy {
+        let policy: arkret_models_kernel::governance::operation_wire::Policy =
             serde_json::from_value(json!({
                 "id":"ak:policy:0198ff00-0000-7000-8000-000000000001",
                 "schema":"ak.schema.policy.v1", "realm_id":original.event.require_realm_id().unwrap(),
@@ -2060,7 +2062,7 @@ pub(crate) mod tests {
 
     pub(crate) async fn install_search_policies(
         store: &mut crate::state::LocalStateStore,
-        policies: &[arkret_models_collaboration::governance::operation_wire::Policy],
+        policies: &[arkret_models_kernel::governance::operation_wire::Policy],
     ) {
         assert!(!policies.is_empty());
         let (_directory, _unused, mut snapshot, originals, _actor) = setup().await;

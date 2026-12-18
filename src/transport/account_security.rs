@@ -7,8 +7,8 @@ pub fn build_session_revoke_request(
     target_session_grant_id: Option<arkret_sdk::SessionGrantId>,
     target_device_id: Option<arkret_sdk::DeviceId>,
     all_sessions: bool,
-) -> anyhow::Result<arkret_models_collaboration::account_lifecycle::SessionRevokeRequestBody> {
-    let request = arkret_models_collaboration::account_lifecycle::SessionRevokeRequestBody {
+) -> anyhow::Result<arkret_models_kernel::account_lifecycle::SessionRevokeRequestBody> {
+    let request = arkret_models_kernel::account_lifecycle::SessionRevokeRequestBody {
         target_session_grant_id,
         target_device_id,
         all_sessions: all_sessions.then_some(true),

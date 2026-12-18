@@ -194,7 +194,7 @@ mod tests {
         let now: chrono::DateTime<chrono::Utc> = "2026-10-13T15:00:00.000Z".parse().unwrap();
         let event =
             arkret_sdk::EventId::from_digest(arkret_sdk::canonical::DigestSuite::Sha256, [7; 32]);
-        let grant: arkret_models_collaboration::governance::grant_constraint::CapabilityGrant = serde_json::from_value(serde_json::json!({
+        let grant: arkret_models_kernel::governance::grant_constraint::CapabilityGrant = serde_json::from_value(serde_json::json!({
             "id":arkret_sdk::GrantId::from_event_id(&event), "schema":"ak.schema.capability.v1", "realm_id":realm,
             "issuer_actor_id":actor, "subject":actor, "actions":[CapabilityActionId::MESSAGE_STREAM_SEND,CapabilityActionId::MESSAGE_CREATE],
             "resources":[{"kind":"strand","realm_id":realm,"strand_id":strand}], "status":"active", "issued_at":"2026-10-01T00:00:00.000Z",

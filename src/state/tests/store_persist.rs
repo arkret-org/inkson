@@ -345,7 +345,13 @@ fn local_state_store_persists_private_read_cursors() {
     const REALM_ID: &str = "ak:realm:AV56KkeEaMSR4caEiVYFp1MtJk3sQ_Zn0VETrzEWQlU3";
     const EVENT_ID: &str = "ak:event:AapALysveT_m0ubp6kTGkXSK9371_ilR-kAJwNFmxyjr";
     let marker = store
-        .build_read_cursor_candidate_for_test("did:web:alice.example", DEVICE_ID, REALM_ID, None, EVENT_ID)
+        .build_read_cursor_candidate_for_test(
+            "did:web:alice.example",
+            DEVICE_ID,
+            REALM_ID,
+            None,
+            EVENT_ID,
+        )
         .unwrap();
     store.seed_read_cursor_projection(marker.clone()).unwrap();
 
@@ -416,9 +422,7 @@ fn journal_message(
     device_message: arkret_sdk::DeviceMessageEnvelope,
 ) -> Result<usize, crate::state::RecipientJournalError> {
     store.ingest_recipient_deliveries(&[
-        arkret_models_collaboration::device_messages::RecipientDelivery::DeviceMessage {
-            device_message,
-        },
+        arkret_models_kernel::device_messages::RecipientDelivery::DeviceMessage { device_message },
     ])
 }
 
@@ -1298,12 +1302,13 @@ fn fresh_pending_login_never_moves_previous_account_onboarding_fields() {
         .set_pending_account_handoff(Some(handoff.clone()))
         .unwrap();
     let recovery_key = crate::recovery_crypto::generate_recovery_key().unwrap();
-    let checkpoint = crate::identity::principal_registration::prepare_registration_checkpoint_for_test(
-        &handoff,
-        &handoff.device_id,
-        &recovery_key,
-    )
-    .unwrap();
+    let checkpoint =
+        crate::identity::principal_registration::prepare_registration_checkpoint_for_test(
+            &handoff,
+            &handoff.device_id,
+            &recovery_key,
+        )
+        .unwrap();
     let previous_did = checkpoint.did.clone();
     store
         .set_pending_principal_registration(Some(checkpoint))
@@ -1400,12 +1405,13 @@ fn accepted_context_promotion_moves_the_unfinished_handoff_with_its_registration
         bound_device_entry_state: None,
     };
     let recovery_key = crate::recovery_crypto::generate_recovery_key().unwrap();
-    let checkpoint = crate::identity::principal_registration::prepare_registration_checkpoint_for_test(
-        &handoff,
-        device,
-        &recovery_key,
-    )
-    .unwrap();
+    let checkpoint =
+        crate::identity::principal_registration::prepare_registration_checkpoint_for_test(
+            &handoff,
+            device,
+            &recovery_key,
+        )
+        .unwrap();
     let did = checkpoint.did.clone();
 
     store

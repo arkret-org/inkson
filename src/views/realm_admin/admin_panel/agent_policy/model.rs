@@ -1,5 +1,5 @@
 //! Form state only; all serialized policy and current records come from the SDK.
-use arkret_models_collaboration::governance::operation_wire::{
+use arkret_models_kernel::governance::operation_wire::{
     AgentPolicyTarget, ManagementOperation, ManagementReviewRequirement, Policy,
     PolicyResourceSelector, PolicyRule, PolicyRuleKind, PolicySetStatePayload, PolicySetValue,
 };

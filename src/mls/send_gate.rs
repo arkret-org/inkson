@@ -371,7 +371,7 @@ pub(crate) fn validate_ready_creator_private_group(
         .accepted_genesis()
         .ok_or_else(|| anyhow::anyhow!("creator has no accepted original"))?;
     let (info, tree) = group.public_group_state_bytes()?;
-    let digest = arkret_models_collaboration::mls_group_state_material::material_digest_from_ref(
+    let digest = arkret_models_kernel::mls_group_state_material::material_digest_from_ref(
         &current.public_tree_ref,
     )?
     .digest_suite()?;
@@ -413,7 +413,7 @@ pub(crate) fn validate_superseded_private_group(
     let reference = format!(
         "ak:blob:{}",
         arkret_sdk::canonical::digest(
-            arkret_models_collaboration::mls_group_state_material::material_digest_from_ref(
+            arkret_models_kernel::mls_group_state_material::material_digest_from_ref(
                 &current.public_tree_ref
             )?
             .digest_suite()?,

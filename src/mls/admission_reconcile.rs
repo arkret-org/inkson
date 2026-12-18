@@ -411,7 +411,7 @@ fn member_join_route_from_current_original(
     );
     let subject = match event.kind {
         arkret_sdk::EventKind::MemberState => {
-            use arkret_models_collaboration::governance::membership_invite::{
+            use arkret_models_kernel::governance::membership_invite::{
                 MembershipPayload, MembershipPayloadState,
             };
             let payload: MembershipPayload =

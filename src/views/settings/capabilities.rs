@@ -20,8 +20,8 @@
 
 use std::rc::Rc;
 
-use arkret_models_collaboration::governance::authorization::EffectiveCapabilityGrantView;
-use arkret_models_collaboration::governance::grant_constraint::{
+use arkret_models_kernel::governance::authorization::EffectiveCapabilityGrantView;
+use arkret_models_kernel::governance::grant_constraint::{
     CapabilitySubject, GrantConstraintKind, IssuerAuthorityRef,
 };
 use glory::prelude::*;

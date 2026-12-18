@@ -176,9 +176,9 @@ fn test_agent_projection(
 }
 
 fn keyed_authorizations()
--> Vec<arkret_models_collaboration::governance::agent_artifacts::AgentKeyAuthorizationState> {
+-> Vec<arkret_models_kernel::governance::agent_artifacts::AgentKeyAuthorizationState> {
     vec![
-        arkret_models_collaboration::governance::agent_artifacts::AgentKeyAuthorizationState {
+        arkret_models_kernel::governance::agent_artifacts::AgentKeyAuthorizationState {
             key_id: arkret_sdk::NonEmptyString::new("runtime-key-1").unwrap(),
             verification_method: arkret_sdk::DidUrl::new(
                 "did:web:agents.example:summary#runtime-key-1",

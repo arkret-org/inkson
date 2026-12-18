@@ -4,7 +4,7 @@ use super::*;
 
 #[test]
 fn participation_visibility_uses_most_specific_effective_scope() {
-    use arkret_models_collaboration::governance::agent_participation::{
+    use arkret_models_kernel::governance::agent_participation::{
         AgentParticipationView, ParticipationBits, ParticipationNextReplaceInput,
         ParticipationScope,
     };
@@ -47,7 +47,7 @@ fn participation_visibility_uses_most_specific_effective_scope() {
 
 #[test]
 fn participation_visibility_can_target_an_authoritative_discussion_strand() {
-    use arkret_models_collaboration::governance::agent_participation::{
+    use arkret_models_kernel::governance::agent_participation::{
         AgentParticipationView, ParticipationBits, ParticipationNextReplaceInput,
         ParticipationScope,
     };
@@ -75,7 +75,7 @@ fn participation_visibility_can_target_an_authoritative_discussion_strand() {
 
 #[test]
 fn mention_only_participation_does_not_expose_agent_in_roster() {
-    use arkret_models_collaboration::governance::agent_participation::{
+    use arkret_models_kernel::governance::agent_participation::{
         AgentParticipationView, ParticipationBits, ParticipationNextReplaceInput,
         ParticipationScope,
     };

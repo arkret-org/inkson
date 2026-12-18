@@ -22,7 +22,7 @@
 
 use std::rc::Rc;
 
-use arkret_models_collaboration::governance::holder_quarantine::{
+use arkret_models_kernel::governance::holder_quarantine::{
     HolderQuarantine, HolderQuarantineSurfaceKind,
 };
 use glory::Scope;
@@ -132,7 +132,7 @@ pub fn page(_scope: &Scope, context: Rc<InksonContext>, _route: crate::routes::R
 }
 #[cfg(test)]
 mod tests {
-    use arkret_models_collaboration::governance::holder_quarantine::HolderQuarantineSurface;
+    use arkret_models_kernel::governance::holder_quarantine::HolderQuarantineSurface;
     use arkret_wire::ConsentRequestScope;
     use serde_json::json;
 
