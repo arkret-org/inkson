@@ -1355,7 +1355,8 @@ export async function mockArkretApi(
     const joinRef = (member: typeof accountId) =>
       mockCommitId(["ak.member.state", DEMO_REALM, member, "join"]).replace("ak:stream_commit:", "ak:event:");
     const authority = {
-      domain: "ak.sidecar.participant_authority.v1", sidecar_id: sidecarId,
+      domain: "ak.sidecar.participant_authority.v1", realm_id: sidecarId,
+      sidecar_kind: "project",
       source_realm_id: DEMO_REALM, controller_account_id: accountId,
       controller_join_event_id: joinRef(accountId),
       desired_agents: [{
@@ -1376,6 +1377,14 @@ export async function mockArkretApi(
       },
       participant_authority: authority,
       effective_endpoints: [],
+      audience_state: {
+        realm_id: sidecarId,
+        participant_authority_digest: canonicalSha256(authority),
+        audience_revision: "1",
+        encryption_mode: "mls_required",
+        confirmation_pending: true,
+      },
+      main_strand_id: mockCommitId(["ak.strand.create", sidecarId, "discussion"]).replace("ak:stream_commit:", "ak:strand:"),
       mls_context: {
         participant_authority_digest: canonicalSha256(authority),
         mls_group_id: mockMlsGroupId(sidecarId), epoch: "1",
@@ -2098,6 +2107,12 @@ export async function mockArkretApi(
           projectionEvents.push(event);
         }
       }
+      const hasAcceptedCurrentRevision = (current: Record<string, any>) =>
+        accepted.fixture.committed_events.some(full =>
+          full.commit.commit_id === current.revision.commit_id
+          && full.commit.stream_position === current.revision.stream_position
+          && full.commit.stream_ref.kind === "realm"
+          && full.commit.stream_ref.realm_id === realmId);
       for (const event of submittedEvents) {
         if (event.kind !== "ak.space.create") continue;
         const spaceId = `ak:space:${event.event_id.slice("ak:event:".length)}`;
@@ -2106,14 +2121,14 @@ export async function mockArkretApi(
             && row.selector.space_id === spaceId,
         );
         const object = current?.value;
-        if (!object || object.id !== spaceId || current.source_stream_ref.realm_id !== realmId) {
+        if (!object || object.id !== spaceId || !hasAcceptedCurrentRevision(current)) {
           throw new Error("Space display projection requires its accepted current object");
         }
         const parent = accepted.fixture.snapshot.current_state_entries.find(
           (row: Record<string, any>) => row.selector.kind === "space_parent"
             && row.selector.space_id === spaceId,
         );
-        if (!parent || parent.source_stream_ref.realm_id !== realmId) {
+        if (!parent || !hasAcceptedCurrentRevision(parent)) {
           throw new Error("Space display projection requires its current parent selector");
         }
         if (!boardSpaceContainers.some((row) => row.space_id === spaceId)) {
@@ -2152,7 +2167,7 @@ export async function mockArkretApi(
         );
         if (!current || current.value?.id !== strandId
           || current.value.realm_id !== realmId
-          || current.source_stream_ref.realm_id !== realmId) {
+          || !hasAcceptedCurrentRevision(current)) {
           throw new Error("Strand display projection requires its exact current object");
         }
         const currentFull = accepted.fixture.committed_events.find(
@@ -2171,7 +2186,7 @@ export async function mockArkretApi(
           )
           : [];
         if (isPlacement && (positions.length !== 1
-          || positions[0].source_stream_ref.realm_id !== realmId
+          || !hasAcceptedCurrentRevision(positions[0])
           || positions[0].revision.commit_id !== full.commit.commit_id
           || positions[0].revision.stream_position !== full.commit.stream_position)) {
           throw new Error("Strand display placement requires its exact accepted Board/Strand pair");

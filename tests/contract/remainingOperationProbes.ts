@@ -39,7 +39,7 @@ export function accountDataRequest(revision: number, deletion = false, key = BLO
 export function participationRequest(expected: number, strand?: string, allowed = true, realm = DEMO_REALM): any {
   return inksonWire("mock-operation-request", { operation: "agent_participation",
     controller_account_id: CURRENT_ACCOUNT_ID, controller_did: CURRENT_PRINCIPAL_DID,
-    payload: { agent_id: CURRENT_ASSISTANT_CORE_ID, expected_server_revision: expected,
+    payload: { agent_id: CURRENT_ASSISTANT_CORE_ID, expected_server_revision: String(expected),
       target_scope: strand ? { kind: "strand", realm_id: realm, strand_id: strand } : { kind: "realm", realm_id: realm },
       selection: { message_creation_allowed: allowed, reaction_addition_allowed: true, reaction_removal_allowed: true,
         third_party_mention_delivery_allowed: false, acting_on_behalf_allowed: false } },

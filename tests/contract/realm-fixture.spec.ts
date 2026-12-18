@@ -51,11 +51,10 @@ test("Plaintext-visible service bootstrap retains the signed declaration and exa
     expect(full.event.payload).toEqual(payload);
     expect(full.commit.event_id).toBe(full.event.event_id);
     expect(full.commit.previous_commit_id).toBe(fixture.committed_events[index - 1].commit.commit_id);
-    expect(full.event.producer_proof.jws).toMatch(/^[^.]+\.\.[^.]+$/);
+    expect(full.event.producer_proof.signature).toMatch(/^[A-Za-z0-9_-]{86}$/);
     const row = fixture.snapshot.current_state_entries.find((row: any) => row.selector.kind === "realm_plaintext_visible_services");
     expect(row).toEqual({
       selector: { kind: "realm_plaintext_visible_services" },
-      source_stream_ref: full.commit.stream_ref,
       revision: { commit_id: full.commit.commit_id, stream_position: full.commit.stream_position },
       value: payload,
     });
@@ -84,12 +83,10 @@ test("Plaintext-visible service fixtures reject invalid declarations and signed/
     const row = changed.snapshot.current_state_entries.find((row: any) => row.selector.kind === "realm_plaintext_visible_services");
     if (mutation === "service") full.event.payload.services[0].service_id = "ak:did_core:web:unapproved.example";
     if (mutation === "signature") {
-      const segments = full.event.producer_proof.jws.split(".");
-      segments[2] = (segments[2][0] === "A" ? "B" : "A") + segments[2].slice(1);
-      full.event.producer_proof.jws = segments.join(".");
+      full.event.producer_proof.signature = changedSignature(full.event.producer_proof.signature);
     }
     if (mutation === "current value") row.value.services = [];
-    if (mutation === "current source") row.source_stream_ref.realm_id = original.identity.principal_control_realm_id;
+    if (mutation === "current source") row.source_stream_ref = { kind: "realm", realm_id: original.identity.principal_control_realm_id };
     if (mutation === "current revision") row.revision = { commit_id: changed.committed_events[0].commit.commit_id, stream_position: 0 };
     if (mutation === "unknown kind") full.event.kind = "ak.realm.unregistered_fixture_kind";
     expect(() => verify(changed), mutation).toThrow();
@@ -184,7 +181,8 @@ test("Encrypted native Realm has authenticated public MLS material and exact Gen
   expect(payload.creator_leaf_authority.leaf_signature_key_base64url).toBe(fact.key.public_key_base64url);
   const rows = fixture.snapshot.current_state_entries.filter((row: any) => row.selector.kind === "mls_group");
   expect(rows).toHaveLength(1);
-  expect(rows[0].source_stream_ref).toEqual(full.commit.stream_ref);
+  expect(rows[0]).not.toHaveProperty("source_stream_ref");
+  expect(full.commit.stream_ref).toEqual({ kind: "realm", realm_id: fixture.snapshot.realm_id });
   expect(rows[0].revision).toEqual({ commit_id: full.commit.commit_id, stream_position: full.commit.stream_position });
   expect(rows[0].value).toMatchObject({
     genesis_event_id: full.event.event_id, current_mls_commit_event_id: full.event.event_id,
@@ -275,7 +273,8 @@ test("Managed Agent native fixture retains its real source chain and full Accoun
   expect(current).toBeDefined();
   expect(current.selector.actor_id).toEqual(actor);
   expect(current.value.membership).toBe("join");
-  expect(current.source_stream_ref).toEqual(joined.commit.stream_ref);
+  expect(current).not.toHaveProperty("source_stream_ref");
+  expect(joined.commit.stream_ref).toEqual({ kind: "realm", realm_id: fixture.snapshot.realm_id });
   expect(current.revision).toEqual({ commit_id: joined.commit.commit_id, stream_position: joined.commit.stream_position });
   expect(scan(fixture).committed_events).toEqual(fixture.committed_events);
 });
@@ -338,9 +337,7 @@ test("Native read entry rejects changed signatures, source authorization and his
     if (mutation === "commit signature") changed.committed_events[1].commit.signature.signature = changedSignature(changed.committed_events[1].commit.signature.signature);
     if (mutation === "producer signature") {
       const proof = changed.committed_events[1].event.producer_proof;
-      const parts = proof.jws.split(".");
-      parts[2] = changedSignature(parts[2]);
-      proof.jws = parts.join(".");
+      proof.signature = changedSignature(proof.signature);
     }
     if (mutation === "source authorization") changed.source_authorization.commit.event_id = fixture.committed_events[0].event.event_id;
     if (mutation === "historical key") changed.signer_facts[1].key.public_key_base64url = "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI";
@@ -409,7 +406,7 @@ test("Self Watch current reads the SDK-verified complete cell without advancing 
   }
   const changed = structuredClone(fixture);
   changed.snapshot.current_state_entries.push({
-    selector: current.selector, source_stream_ref: current.effective_stream_head.stream_ref,
+    selector: current.selector,
     revision: { commit_id: current.effective_stream_head.commit_id, stream_position: current.effective_stream_head.stream_position },
     value: { level: "muted" },
   });
@@ -704,7 +701,7 @@ test("Mock account and committed Event streams retain the native Realm cut witho
   const stream = await driveOnce(route, subscribeEvents(fixture));
   expect(stream?.status).toBe(200);
   const frames = decodeStreamFrames(stream?.body);
-  expect(frames).toEqual([{ kind: "checkpoint", cursor: currentCommittedCursor(fixture) }]);
+  expect(frames).toEqual([{ kind: "checkpoint", cursor: currentCommittedCursor(fixture), stream_heads: fixture.snapshot.visible_stream_heads }]);
   expect(scan(fixture).committed_events).toEqual(fixture.committed_events);
 });
 
@@ -717,7 +714,7 @@ test("Mock committed Event live-only subscriptions never replay history or compl
 
     expect(response?.status).toBe(200);
     const frames = decodeStreamFrames(response?.body);
-    expect(frames).toEqual([{ kind: "checkpoint", cursor }]);
+    expect(frames).toEqual([{ kind: "checkpoint", cursor, ...(after === undefined ? { stream_heads: fixture.snapshot.visible_stream_heads } : {}) }]);
     for (const frame of frames) validateMockSchema("schemas/committed-event-subscribe-frame.schema.json", frame);
   }
 });
@@ -729,7 +726,7 @@ test("Mock empty committed Event continuation defaults to live-only and complete
   expect(initial?.status).toBe(200);
   const checkpoint = decodeStreamFrames(initial?.body);
   const cursor = currentCommittedCursor(fixture);
-  expect(checkpoint).toEqual([{ kind: "checkpoint", cursor }]);
+  expect(checkpoint).toEqual([{ kind: "checkpoint", cursor, stream_heads: fixture.snapshot.visible_stream_heads }]);
   for (const catchup_requested of [undefined, true]) {
     const response = await driveOnce(route, subscribeEvents(fixture, { after: cursor, catchup_requested }));
 
@@ -852,7 +849,8 @@ test("Mock committed Event catchup replays only signed facts actually accepted a
   const frames = decodeStreamFrames(resumed?.body);
   expect(frames.map(frame => frame.kind)).toEqual(["committed_event", "checkpoint", "catchup_complete"]);
   expect(frames.filter(frame => frame.kind === "committed_event").map(frame => frame.payload)).toEqual([next]);
-  expect(frames.every(frame => frame.cursor === checkpoint[0].cursor)).toBe(true);
+  expect(frames[0]).not.toHaveProperty("cursor");
+  expect(frames.slice(1).every(frame => frame.cursor === checkpoint[0].cursor)).toBe(true);
   for (const frame of frames) validateMockSchema("schemas/committed-event-subscribe-frame.schema.json", frame);
   const empty = await driveOnce(route, subscribeEvents(fixture, { after: checkpoint[0].cursor, catchup_requested: true }));
   expect(empty?.status).toBe(200);

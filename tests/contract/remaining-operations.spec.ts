@@ -44,10 +44,10 @@ test("account data preserves opaque bytes, CAS conflicts, tombstone high water a
   const first = await send("POST", firstRequest);
   const exact = await send("POST", firstRequest); expect(exact?.body).toEqual(first?.body);
   expect(first?.status).toBe(200); expect((first?.body as any).revision).toBe(1);
-  expect(first?.body).toMatchObject({ event_kind: firstRequest.event.kind, accepted_event_id: firstRequest.event.event_id });
+  expect(first?.body).toMatchObject({ event_kind: firstRequest.kind, accepted_event_id: firstRequest.event_id });
   expect(first?.body).not.toHaveProperty("content");
   const firstRow = await send("GET");
-  expect((firstRow?.body as any).content).toEqual(firstRequest.event.payload.encrypted_payload);
+  expect((firstRow?.body as any).content).toEqual(firstRequest.payload.encrypted_payload);
   const stale = await send("POST", accountDataRequest(0));
   expect(stale?.status).toBe(409); expect((stale?.body as any).current_entry).toEqual(firstRow?.body);
   const removed = await send("POST", accountDataRequest(1, true));
@@ -68,8 +68,8 @@ test("account-data writes reject legacy fields, changed signatures and Station-o
   const address = `https://local.host/_arkret/self/account-data/${BLOCKLIST_KEY}`;
   const valid = accountDataRequest(0);
   for (const invalid of [{ ...valid, expected_server_revision: 0 }, (() => {
-    const copy = structuredClone(valid); copy.event.payload.expected_server_revision = 10; return copy;
-  })(), (() => { const copy = structuredClone(valid); copy.event.producer_proof.jws = "corrupt"; return copy; })()]) {
+    const copy = structuredClone(valid); copy.payload.expected_server_revision = 10; return copy;
+  })(), (() => { const copy = structuredClone(valid); copy.producer_proof.signature = Buffer.alloc(64, 0x5a).toString("base64url"); return copy; })()]) {
     let emitted = 0;
     await expect(driveOnce(captured.handler(), { method: "POST", url: PRIVATE_SUBMIT, postData: invalid,
       onFulfill: () => { emitted += 1; } })).rejects.toThrow(); expect(emitted).toBe(0);
@@ -117,14 +117,14 @@ test("Agent participation binds the controller receipt and round-trips per-scope
   const original = participationRequest(0);
   const accepted = await submit(original);
   expect(accepted?.status).toBe(200);
-  expect(accepted?.body).toEqual({ event_kind: "ak.agent.participation.set", accepted_event_id: original.event.event_id, revision: 1 });
+  expect(accepted?.body).toEqual({ event_kind: "ak.agent.participation.set", accepted_event_id: original.event_id, revision: "1" });
   const queried = await driveOnce(captured.handler(), read);
   const first = (queried?.body as any).participation_entries[0];
-  expect(first.selection).toEqual(original.event.payload.selection);
+  expect(first.selection).toEqual(original.payload.selection);
   expect(first.revision).toBe("1");
   expect(first.next_replace_input).toEqual({ expected_server_revision: "1" });
   const updated = participationRequest(Number(first.next_replace_input.expected_server_revision), undefined, false);
-  expect((await submit(updated))?.body).toEqual({ event_kind: updated.event.kind, accepted_event_id: updated.event.event_id, revision: 2 });
+  expect((await submit(updated))?.body).toEqual({ event_kind: updated.kind, accepted_event_id: updated.event_id, revision: "2" });
   expect((await submit(original))?.body).toEqual(accepted?.body);
   expect((await submit(participationRequest(0, undefined, false)))?.status).toBe(409);
   const scoped = await submit(participationRequest(0, remainingFixture().ids.review));
@@ -132,13 +132,13 @@ test("Agent participation binds the controller receipt and round-trips per-scope
   const saved = await driveOnce(captured.handler(), read);
   const entries = (saved?.body as any).participation_entries;
   expect(entries).toHaveLength(2);
-  expect(entries.find((entry: any) => entry.target_scope.kind === "realm").selection).toEqual(updated.event.payload.selection);
+  expect(entries.find((entry: any) => entry.target_scope.kind === "realm").selection).toEqual(updated.payload.selection);
   const foreign = inksonWire<any>("mock-realm-fixture", { salt: 11, title: "Unknown scope", board: true });
   const remote = participationRequest(0, foreign.ids.review, true, foreign.snapshot.realm_id);
   expect((await submit(remote))?.status).toBe(200);
   const latest = await driveOnce(captured.handler(), read);
   expect((latest?.body as any).participation_entries).toEqual([...entries, {
-    target_scope: remote.event.payload.target_scope, selection: remote.event.payload.selection,
+    target_scope: remote.payload.target_scope, selection: remote.payload.selection,
     revision: "1", next_replace_input: { expected_server_revision: "1" },
   }]);
 });

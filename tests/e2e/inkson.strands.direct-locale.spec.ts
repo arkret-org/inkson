@@ -19,7 +19,7 @@ test("Direct structure local controls preserve action values and refuse writes w
       path.startsWith("/_arkret/self/contacts/") ||
       path.endsWith("/realm-joins/prepare") ||
       path.endsWith("/direct-conversations/prepare") ||
-      (path === "/_arkret/self/actor-private-events" && request.postDataJSON()?.event?.kind === "ak.agent.participation.set")
+      (path === "/_arkret/self/actor-private-events" && request.postDataJSON()?.kind === "ak.agent.participation.set")
     )) {
       writes.push(`${request.method()} ${path}`);
     }

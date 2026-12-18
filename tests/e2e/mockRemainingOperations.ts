@@ -108,10 +108,10 @@ export function remainingOperationMock(context: Context) {
       if (current) return respond(current);
       await revisionProblem(route, "not_found", key); return true;
     }
-    if (operation === PRIVATE_SUBMIT && body()?.event?.kind === "ak.account_data.set") {
+    if (operation === PRIVATE_SUBMIT && body()?.kind === "ak.account_data.set") {
       const request = body();
       context.validate(PRIVATE_REQUEST, request);
-      const event = request.event;
+      const event = request;
       verify(event);
       const key = event.payload.key;
       const deletion = event.payload.tombstone === true;
@@ -129,7 +129,6 @@ export function remainingOperationMock(context: Context) {
       if (!deletion && rule.storage === "encrypted_account_data") {
         const encrypted = event.payload.encrypted_payload ?? event.payload.body;
         context.validate("schemas/account-data-encrypted-value.schema.json", encrypted);
-        if (canonical(encrypted.aad.actor_id) !== canonical(context.actor) || encrypted.aad.account_data_key !== key) return fail("param_invalid", "encrypted value AAD does not bind its owner and key");
       }
       const prior = acceptedPrivateEvents.get(event.event_id);
       if (prior) {
@@ -220,11 +219,11 @@ export function remainingOperationMock(context: Context) {
     if (operation === "ak.self.read_cursor.read.list.v1") {
       const realmId = url.searchParams.get("realm_id");
       if (realmId && !knownRealm(realmId)) return fail("not_found", "Realm not found");
-      return respond({ markers: [...markers.values()].filter(item => !realmId || item.realm_id === realmId) });
+      return respond({ markers: [...markers.values()].filter(item => !realmId || item.realm_id === realmId), has_more: false });
     }
-    if (operation === PRIVATE_SUBMIT && body()?.event?.kind === "ak.read_cursor.advance") {
+    if (operation === PRIVATE_SUBMIT && body()?.kind === "ak.read_cursor.advance") {
       const request = body(); context.validate(PRIVATE_REQUEST, request);
-      const event = request.event; verify(event); const cursor = event.payload;
+      const event = request; verify(event); const cursor = event.payload;
       context.validate("schemas/read-cursor.schema.json", cursor);
       if (canonical(event.actor_id) !== canonical(context.actor)
           || event.scope_ref.kind !== "realm") return fail("param_invalid", "read cursor owner or scope mismatch");
@@ -257,10 +256,10 @@ export function remainingOperationMock(context: Context) {
       return respond(outcome);
     }
 
-    if (operation === PRIVATE_SUBMIT && body()?.event?.kind === "ak.agent.participation.set") {
+    if (operation === PRIVATE_SUBMIT && body()?.kind === "ak.agent.participation.set") {
       const request = body();
       context.validate(PRIVATE_REQUEST, request);
-      const event = request.event;
+      const event = request;
       verify(event);
       const { agent_id: agentId, target_scope: target, selection, expected_server_revision: expected } = event.payload;
       if (canonical(event.actor_id) !== canonical(context.actor)
@@ -278,9 +277,11 @@ export function remainingOperationMock(context: Context) {
       const key = canonical(target);
       if (String(expected) !== (selections.get(key)?.revision ?? "0"))
         return fail("cas_conflict", "Agent participation revision changed");
-      const revision = expected + 1;
-      selections.set(key, { target_scope: target, selection, revision: String(revision),
-        next_replace_input: { expected_server_revision: String(revision) } });
+      const nextRevision = BigInt(expected) + 1n;
+      if (nextRevision > 9223372036854775807n) return fail("failed_precondition", "Agent participation revision exceeds signed-64 range");
+      const revision = nextRevision.toString();
+      selections.set(key, { target_scope: target, selection, revision,
+        next_replace_input: { expected_server_revision: revision } });
       participation.set(agentId, selections);
       const outcome = { event_kind: event.kind, accepted_event_id: event.event_id, revision };
       acceptedPrivateEvents.set(event.event_id, { bytes: canonical(event), outcome });

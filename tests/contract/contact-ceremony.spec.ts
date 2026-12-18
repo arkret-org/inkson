@@ -7,9 +7,9 @@ import { captureRouteHandler, driveOnce } from "./mockShapeDriver";
 
 const seed = Buffer.alloc(32, 1).toString("base64url");
 const device = "ak:device:01964137-0000-7000-8000-0000000000a1";
-const peerSeed = Buffer.alloc(32, 4).toString("base64url");
+const peerSeed = Buffer.alloc(32, 2).toString("base64url");
 const peer = inksonWire<Record<string, any>>("mock-realm-fixture", {
-  salt: 10, title: "incoming Contact source", seed_b64url: peerSeed,
+  salt: 10, title: "incoming Contact source", directed_invite: true, seed_b64url: peerSeed,
 });
 const build = () => inksonWire<Record<string, any>>("contact-ceremony-fixture", {
   requester: { account_id: peer.identity.account_id, realm_id: peer.identity.principal_control_realm_id,
@@ -29,7 +29,7 @@ for (const target of ["receipt", "producer", "source", "round", "predecessor", "
     const m = build();
     const f = m.ceremony;
     if (target === "receipt") f.response.response_receipt.request_receipt.core.version = 2;
-    if (target === "producer") f.response.signed_event.producer_proof.jws = "eyJhbGciOiJFZERTQSJ9..c2ln";
+    if (target === "producer") f.response.signed_event.producer_proof.signature = Buffer.alloc(64, 0x5a).toString("base64url");
     if (target === "source") f.scope_update.lineage.signature.signature = Buffer.alloc(64, 0x5a).toString("base64url");
     if (target === "round") f.round.contact_round.sorted_pair_member_ids.reverse();
     if (target === "predecessor") f.tombstone.signed_event.payload.predecessor_event_id = f.request.signed_event.event_id;
