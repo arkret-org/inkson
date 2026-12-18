@@ -1067,8 +1067,8 @@ pub use arkret_models_collaboration::governance::authorization::{
 };
 pub use arkret_models_collaboration::objects::blob::BlobUploadResponseBody;
 pub use arkret_models_crypto::KeysQueryResponseBody;
-pub use arkret_models_integration::AcknowledgementResponseBody;
-pub use arkret_models_integration::models_push::PushRegisterDeviceResponseBody;
+pub use arkret_push::AcknowledgementResponseBody;
+pub use arkret_push::models_push::PushRegisterDeviceResponseBody;
 
 // ── Realm / Space Management ────────────────────────────────────
 

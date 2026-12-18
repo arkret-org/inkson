@@ -3082,7 +3082,7 @@ pub(super) fn pairing_create(input: Value) -> Result<Value> {
 
 /// Release probes reuse the same stable gateway route as registration.
 pub(super) fn push_command(unregister: bool) -> Result<Value> {
-    use arkret_models_integration::models_push::{
+    use arkret_push::models_push::{
         PushRegisterDeviceIntent, PushUnregisterDeviceIntent,
     };
     let config: BuildInput = serde_json::from_value(json!({"salt":9,"title":"Arkret Demo Realm"}))?;

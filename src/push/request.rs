@@ -4,7 +4,7 @@
 //! Pure structural split out of `push::mod`; behaviour and the wire
 //! shape of every request are unchanged.
 
-use arkret_models_integration::PushRegisterDeviceResponseBody;
+use arkret_push::PushRegisterDeviceResponseBody;
 use chime::{
     ChimePushRegisterDeviceRequest, ChimePushUnregisterDeviceRequest, GatewayBinding,
     PushDeviceConfig, PushGatewayType, PushRegistrationState, build_registration_state,

@@ -34,7 +34,7 @@
 //! }, persisted_grant, holder, evidence).await?;
 //! ```
 
-use arkret_models_integration::{PushRegisterDeviceResponseBody, PushUnregisterDeviceResponseBody};
+use arkret_push::{PushRegisterDeviceResponseBody, PushUnregisterDeviceResponseBody};
 use chime::{
     ArkretPushClient, ChimePushRegisterDeviceRequest, GatewayBinding, PushDeviceConfig,
     PushGatewayType, PushPreferences, PushRegistrationState, build_register_device_request,

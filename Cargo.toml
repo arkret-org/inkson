@@ -20,6 +20,7 @@ todo = "deny"
 unimplemented = "deny"
 
 [workspace.dependencies]
+arkret-push = { path = "../arkret-rust-sdk/crates/push", default-features = false }
 anyhow = "1.0.104"
 # Needed only to name arkret_crypto::Result in the MlsExporterSource impl:
 # the SFrame exporter trait moved to arkret-crypto (SDK phase 2-d), so its
@@ -124,6 +125,7 @@ path = "src/bin/inkson-wire/main.rs"
 required-features = ["spec-conformance"]
 
 [dependencies]
+arkret-push.workspace = true
 web-time = "1.1.0"
 kurbo = "0.13.1"
 arkret-test-kit = { path = "../arkret-rust-sdk/crates/test-kit", optional = true }
