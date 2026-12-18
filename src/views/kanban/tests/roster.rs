@@ -477,8 +477,7 @@ fn realm_member_roster_drops_undisclosed_rows_carrying_claim_evidence() {
 #[test]
 fn member_display_label_uses_identity_name_when_no_verified_handle_exists() {
     use arkret_sdk::{
-        DisplayProfile, MemberIdentity, MemberIdentityProof, MemberIdentitySignatureAlgorithm,
-    };
+        DisplayProfile, MemberIdentity, MemberIdentityProof, };
 
     // `MemberIdentity` discloses the subject account + display_profile
     // only. A materialized DID path is not itself verified handle evidence.
@@ -502,11 +501,6 @@ fn member_display_label_uses_identity_name_when_no_verified_handle_exists() {
         expires_at: None,
         proof: MemberIdentityProof {
             verification_method: arkret_sdk::DidUrl::new("did:web:acme.example#key-1").unwrap(),
-            signature_algorithm: MemberIdentitySignatureAlgorithm::Ed25519,
-            payload_digest: arkret_sdk::Hash::new(
-                "sha256:0000000000000000000000000000000000000000000000000000000000000000",
-            )
-            .unwrap(),
             signature: "AAAA".to_owned(),
         },
     };

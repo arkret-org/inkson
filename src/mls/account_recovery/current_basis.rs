@@ -124,7 +124,6 @@ pub(super) async fn read_list_with_source(
             backup_kind: None,
             cursor: None,
             limit: Some(1),
-            agent_id: None,
         })
         .await?;
     source.check_session()?;

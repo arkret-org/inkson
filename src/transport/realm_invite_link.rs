@@ -190,14 +190,6 @@ impl super::TransportClient {
     ) -> anyhow::Result<crate::models::EventSubmissionProgress> {
         credential.validate()?;
         let request_id = arkret_sdk::RequestId::new_v7_at(crate::clock::now_unix_ms());
-        let preview_proof = arkret_signatures::realm_invite_link::sign_realm_invite_link_proof(
-            &credential.secret_seed,
-            &credential.realm_id,
-            &credential.realm_invite_link_id,
-            account,
-            &request_id,
-            false,
-        )?;
         let prepared = self
             .sdk_http_client()?
             .self_realm_join_prepare(&arkret_sdk::SelfRealmJoinPrepareRequestBody {
@@ -205,7 +197,6 @@ impl super::TransportClient {
                 target: link_target(credential),
                 intent: arkret_sdk::RealmJoinIntent::InviteLinkAccept {
                     realm_invite_link_id: credential.realm_invite_link_id.clone(),
-                    link_proof: preview_proof,
                 },
             })
             .await?;

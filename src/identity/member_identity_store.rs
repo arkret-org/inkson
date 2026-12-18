@@ -14,11 +14,10 @@
 //! carrier surfaces as `decryption_pending`). MID-5 (proof signature
 //! verification) is implemented: [`MemberIdentityStore::current_identity`]
 //! fail-closed verifies each plaintext candidate's `proof` before it can
-//! become the effective identity — (a) `proof.payload_digest` MUST equal the
-//! recomputed `canonical_payload_sha256()`, and (b) the raw signature MUST
-//! verify under the asserter's authoritative device signing key resolved
+//! become the effective identity. The raw signature MUST verify the canonical
+//! original bytes under the asserter's authoritative device signing key resolved
 //! through [`crate::identity::device_directory`] (never taken from the envelope). A
-//! candidate that fails either check is dropped from the effective plaintext
+//! candidate that fails verification is dropped from the effective plaintext
 //! set. Handle now comes from the
 //! `ak.schema.handle_claim.v1` set via §3.2.1 primary handle selection —
 //! `MemberIdentity` no longer carries `primary_handle` / `handles[]`.
@@ -27,8 +26,7 @@ use std::collections::BTreeMap;
 
 use arkret_sdk::{
     EventId, IdentityPayloadCarrier, MemberIdentity, MemberIdentityProof, MemberIdentitySegment,
-    MemberIdentitySignatureAlgorithm, MemberIdentityUpdatePayload, RealmId,
-    effective_identity_events,
+    MemberIdentityUpdatePayload, RealmId, effective_identity_events,
 };
 use arkret_wire::event_kind_str;
 use serde_json::Value;
@@ -256,9 +254,8 @@ impl MemberIdentityStore {
                     continue;
                 }
                 // MID-5: fail-closed proof verification. A candidate whose proof
-                // does not (a) bind `payload_digest` to the recomputed canonical
-                // digest AND (b) verify under the asserter's authoritative
-                // directory key is dropped — it MUST NOT become the effective
+                // does not verify the canonical bytes under the asserter's
+                // authoritative directory key is dropped — it MUST NOT become the effective
                 // plaintext identity. This prevents a malicious / compromised
                 // sync peer from forging any actor's `subject_id` /
                 // `display_profile`.
@@ -297,12 +294,9 @@ impl MemberIdentityStore {
 
 /// MID-5 — fail-closed verification of a plaintext [`MemberIdentity`] proof.
 ///
-/// Returns `true` ONLY when both hold:
-///   (a) `proof.payload_digest` byte-equals the recomputed
-///       `canonical_payload_sha256()` (the signed bytes are the bytes shown);
-///   (b) the raw `proof.signature` verifies under the asserter's authoritative
-///       device signing key, resolved through [`crate::identity::device_directory`] —
-///       never a key taken from the envelope itself.
+/// The raw `proof.signature` must verify the recomputed canonical bytes under
+/// the asserter's authoritative device signing key, resolved through
+/// [`crate::identity::device_directory`].
 ///
 /// Resolution + trust rules:
 ///   - `proof.verification_method` is a `did:method:identifier#device` URL; its controller DID MUST
@@ -315,22 +309,6 @@ fn verify_member_identity_proof(identity: &MemberIdentity) -> bool {
     use ed25519_dalek::{Signature, Verifier as _, VerifyingKey};
 
     let proof: &MemberIdentityProof = &identity.proof;
-
-    // (a) digest binding: the proof MUST commit to the exact canonical bytes.
-    let Ok(recomputed) = identity.canonical_payload_sha256() else {
-        return false;
-    };
-    if proof.payload_digest.as_str() != recomputed {
-        return false;
-    }
-
-    // Only Ed25519 is verifiable synchronously. ECDSA suites are fail-closed.
-    if !matches!(
-        proof.signature_algorithm,
-        MemberIdentitySignatureAlgorithm::Ed25519
-    ) {
-        return false;
-    }
 
     // The verification_method controller MUST be the asserting actor.
     let (controller, fragment) = match proof.verification_method.split_once('#') {
@@ -445,17 +423,10 @@ mod tests {
             proof: MemberIdentityProof {
                 verification_method: arkret_sdk::DidUrl::new(format!("{actor_did}#{device_id}"))
                     .unwrap(),
-                signature_algorithm: MemberIdentitySignatureAlgorithm::Ed25519,
-                payload_digest: arkret_sdk::Hash::new(
-                    "sha256:0000000000000000000000000000000000000000000000000000000000000000",
-                )
-                .unwrap(),
                 signature: String::new(),
             },
         };
         let canonical_bytes = identity.canonical_payload_bytes().unwrap();
-        let digest = identity.canonical_payload_sha256().unwrap();
-        identity.proof.payload_digest = arkret_sdk::Hash::new(digest).unwrap();
         let signature = signer.sign(&canonical_bytes);
         identity.proof.signature = arkret_sdk::base64url_encode(signature.to_bytes());
         json!({
@@ -712,11 +683,6 @@ mod tests {
             proof: MemberIdentityProof {
                 verification_method: arkret_sdk::DidUrl::new("did:web:alice.example#key-1")
                     .unwrap(),
-                signature_algorithm: MemberIdentitySignatureAlgorithm::Ed25519,
-                payload_digest: arkret_sdk::Hash::new(
-                    "sha256:0000000000000000000000000000000000000000000000000000000000000000",
-                )
-                .unwrap(),
                 signature: "AAAA".to_owned(),
             },
         };

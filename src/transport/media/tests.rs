@@ -52,7 +52,7 @@ fn current() -> Vec<CurrentState> {
             CurrentSelector::CallFocus { call_id: call() },
             4,
             json!({
-                "mode": "sfu", "session_focus": "focus-a"
+                "call_topology_kind": "sfu", "session_focus": "focus-a"
             }),
         ),
         entry(
@@ -254,7 +254,7 @@ fn start_requires_active_focus_and_real_current_media_source() {
     replace_value(
         &mut rows,
         1,
-        json!({"mode": "sfu", "session_focus": "different-focus"}),
+        json!({"call_topology_kind": "sfu", "session_focus": "different-focus"}),
     );
     assert!(
         call_capture_source(&realm(), &call(), &rows, RecordingCaptureKind::Recording).is_err()

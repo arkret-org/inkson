@@ -34,7 +34,6 @@ pub(super) async fn unlock(
     let mut query = arkret_sdk::KeyBackupsListQuery {
         series_id: None,
         backup_kind: Some(arkret_sdk::BackupKind::SecretStorage),
-        agent_id: None,
         limit: Some(200),
         cursor: None,
     };
