@@ -1,4 +1,4 @@
-//! Device playback of Agent-produced private captures. A restored segment key
+//! Device playback of Agent and media Service private captures. A restored segment key
 //! does not grant Blob access or make a pending result playable.
 use std::rc::Rc;
 
@@ -107,7 +107,16 @@ async fn load(
     let stream = StreamRef::from_scope(&parent, None)?;
     let snapshot = own.snapshot_head(&stream).await?;
     consume_bound_snapshot(&snapshot, &stream)?;
-    snapshot.value()?.sidecar_history_definition()?;
+    let realm_id = stream.require_realm_id()?;
+    let genesis = own.committed_event_get(&realm_id.event_id()).await?;
+    let sidecar = genesis
+        .value()?
+        .reducer_input()
+        .context("missing realm origin")?
+        .is_sidecar_genesis();
+    if sidecar {
+        snapshot.value()?.sidecar_history_definition()?;
+    }
     let entries = &snapshot.value()?.current_state_entries;
     ensure!(context.session_matches(generation, &active));
     let Some(row) = selected else {
@@ -127,9 +136,20 @@ async fn load(
         selector,
         ..
     } = &row;
-    let (_, pages) = OwnStationReplica::for_stream(stream.clone())
-        .replay_sidecar_history(&own, &snapshot, &stream, false)
-        .await?;
+    let (_, pages) = if sidecar {
+        OwnStationReplica::for_sidecar(realm_id.clone())
+            .replay_sidecar_history(&own, &snapshot, &stream, false)
+            .await?
+    } else {
+        garth::history_recovery::replay_with_admitted_replica(
+            &own,
+            &stream,
+            &snapshot,
+            None,
+            OwnStationReplica::for_stream(stream.clone()),
+        )
+        .await?
+    };
     let mut rows = Vec::new();
     for page in &pages {
         for item in page.rows()? {
@@ -250,12 +270,13 @@ async fn load(
                 })
             }
         {
-            ensure!(stop.replace(&r.event).is_none());
+            ensure!(stop.replace(r).is_none());
         }
     }
+    let stop = stop.context("undisclosed stop")?;
     let history = AcceptedCaptureHistory {
         start: &start.event,
-        stop: stop.context("undisclosed stop")?,
+        stop: &stop.event,
         ready: &published.event,
         effective_scope: &scope,
         group_state_event_ref: &group_id,
@@ -303,16 +324,44 @@ async fn load(
             &api.context().request_options(),
         )
         .await?;
-    let clear = vault
-        .open_recovered_capture(history, &ciphertext, crate::clock::now_utc(), |event| {
-            for page in &pages {
-                if let Some(key) = page.capture_signer(&event.event_id)? {
-                    return Ok(key.clone());
+    own.check_session()?;
+    ensure!(context.session_matches(generation, &active));
+    let clear = if matches!(
+        opening.capture_producer,
+        arkret_models_collaboration::events_payloads::call::CaptureProducer::MediaService { .. }
+    ) {
+        ensure!(!transcript && mime == "audio/ogg");
+        let segment = vault
+            .capture_segment(&coords)
+            .await?
+            .context("segment no longer available")?;
+        garth::mls::content_roots::open_disclosed_service_recording(
+            &pages,
+            [start, stop, published],
+            &ciphertext,
+            crate::clock::now_utc(),
+            || {
+                own.check_session()?;
+                if !context.session_matches(generation, &active) {
+                    return Err(garth::Error::Protocol("playback session changed".into()));
                 }
-            }
-            Err(garth::Error::Protocol("missing capture signer".into()))
-        })
-        .await?;
+                Ok(zeroize::Zeroizing::new(
+                    *segment.sealed_dek_base64url.expose(),
+                ))
+            },
+        )?
+    } else {
+        vault
+            .open_recovered_capture(history, &ciphertext, crate::clock::now_utc(), |event| {
+                for page in &pages {
+                    if let Some(key) = page.capture_signer(&event.event_id)? {
+                        return Ok(key.clone());
+                    }
+                }
+                Err(garth::Error::Protocol("missing capture signer".into()))
+            })
+            .await?
+    };
     let after = own.snapshot_head(&stream).await?;
     consume_bound_snapshot(&after, &stream)?;
     ensure!(
