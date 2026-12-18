@@ -1,5 +1,7 @@
 //! Device playback of Agent and media Service private captures. A restored segment key
 //! does not grant Blob access or make a pending result playable.
+#[cfg(target_os = "windows")]
+mod desktop;
 use std::rc::Rc;
 
 use anyhow::{Context as _, ensure};
@@ -519,6 +521,10 @@ pub(crate) fn panel(scope: &Scope, context: Rc<InksonContext>, parent: ScopeRef)
                     widgets::paragraph("call-transcript", text.as_ref().clone())
                 }
                 Output::Media(source, video) => {
+                    #[cfg(target_os = "windows")]
+                    if !video {
+                        return desktop::view(scope, source.clone());
+                    }
                     crate::content::media_url(scope, source.as_ref().clone(), video)
                 }
                 Output::List(rows) if rows.is_empty() => {
