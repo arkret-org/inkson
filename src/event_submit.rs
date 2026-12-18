@@ -1141,9 +1141,9 @@ impl VerifiedRelationCurrent {
 /// against the locally installed governance generation.
 #[derive(Clone, Debug)]
 pub(crate) struct VerifiedModerationCurrent {
-    target_ref: arkret_models_collaboration::exact_current_state::ExactModerationTargetRef,
+    target_ref: arkret_models_applet::exact_current_state::ExactModerationTargetRef,
     revision: arkret_wire::CurrentRevision,
-    assertions: Vec<arkret_models_collaboration::exact_current_state::ModerationDecisionEntry>,
+    assertions: Vec<arkret_models_applet::exact_current_state::ModerationDecisionEntry>,
 }
 
 impl VerifiedModerationCurrent {
@@ -1151,14 +1151,13 @@ impl VerifiedModerationCurrent {
     pub(crate) fn for_test(
         target_ref: &str,
         revision: arkret_wire::CurrentRevision,
-        assertions: Vec<arkret_models_collaboration::exact_current_state::ModerationDecisionEntry>,
+        assertions: Vec<arkret_models_applet::exact_current_state::ModerationDecisionEntry>,
     ) -> Self {
         Self {
-            target_ref:
-                arkret_models_collaboration::exact_current_state::ExactModerationTargetRef::new(
-                    target_ref.to_owned(),
-                )
-                .unwrap(),
+            target_ref: arkret_models_applet::exact_current_state::ExactModerationTargetRef::new(
+                target_ref.to_owned(),
+            )
+            .unwrap(),
             revision,
             assertions,
         }
@@ -1174,7 +1173,7 @@ impl VerifiedModerationCurrent {
         arkret_sdk::Hash,
         Vec<arkret_sdk::EventId>,
     )> {
-        use arkret_models_collaboration::exact_current_state::{
+        use arkret_models_applet::exact_current_state::{
             ModerationAssertionValue, ModerationStateValue,
         };
         anyhow::ensure!(
@@ -1223,7 +1222,7 @@ impl VerifiedModerationCurrent {
             self.target_ref.as_str() == target_ref,
             "verified moderation current basis belongs to another target"
         );
-        let state = arkret_models_collaboration::exact_current_state::ModerationStateValue {
+        let state = arkret_models_applet::exact_current_state::ModerationStateValue {
             assertions: self.assertions.clone(),
         };
         let decision_is_current = matches!(
@@ -1282,10 +1281,9 @@ impl EventSubmitter {
 
     async fn exact_current_state(
         &self,
-        request: &arkret_models_collaboration::exact_current_state::ExactCurrentStateReadRequestBody,
-    ) -> anyhow::Result<
-        arkret_models_collaboration::exact_current_state::ExactCurrentStateReadResponseBody,
-    > {
+        request: &arkret_models_applet::exact_current_state::ExactCurrentStateReadRequestBody,
+    ) -> anyhow::Result<arkret_models_applet::exact_current_state::ExactCurrentStateReadResponseBody>
+    {
         let authority = self.authority()?.clone();
         let state_store = self.state_store.as_ref().ok_or_else(|| {
             anyhow::anyhow!("exact current read requires the active account state store")
@@ -1321,7 +1319,7 @@ impl EventSubmitter {
         realm_id: arkret_sdk::RealmId,
         primary_conflict_domain: arkret_sdk::RelationPrimaryConflictDomain,
     ) -> anyhow::Result<VerifiedRelationCurrent> {
-        use arkret_models_collaboration::exact_current_state::{
+        use arkret_models_applet::exact_current_state::{
             ExactCurrentState, ExactCurrentStateReadRequestBody, ExactCurrentStateReadResponseBody,
             ExactCurrentStateSelector, RelationExactCurrentSelector,
         };
@@ -1359,7 +1357,7 @@ impl EventSubmitter {
         realm_id: arkret_sdk::RealmId,
         target_ref: &str,
     ) -> anyhow::Result<VerifiedModerationCurrent> {
-        use arkret_models_collaboration::exact_current_state::{
+        use arkret_models_applet::exact_current_state::{
             ExactCurrentState, ExactCurrentStateReadRequestBody, ExactCurrentStateReadResponseBody,
             ExactCurrentStateSelector, ExactModerationTargetRef,
             ModerationStateExactCurrentSelector, ModerationStateExactCurrentSelectorKind,

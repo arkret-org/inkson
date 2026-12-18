@@ -92,9 +92,10 @@ pub(crate) fn moderation_decision_lift(
 
 #[cfg(test)]
 mod tests {
-    use arkret_models_collaboration::exact_current_state::{
-        CanonicalEventDot, ModerationAssertionValue, ModerationDecisionEntry,
+    use arkret_models_applet::exact_current_state::{
+        ModerationAssertionValue, ModerationDecisionEntry,
     };
+    use arkret_models_kernel::exact_current_state::CanonicalEventDot;
 
     use super::*;
 

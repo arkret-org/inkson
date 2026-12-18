@@ -1,6 +1,6 @@
 //! Account-private Applet intents share the existing durable outbound vault.
 
-use arkret_models_integration::{
+use arkret_models_applet::{
     AppletConfigurationAdmissionStatus as Status, AppletConfigurationCommand,
     AppletConfigurationIntent, AppletConfigurationRequestBody, AppletConfigurationResponseBody,
 };
@@ -37,7 +37,7 @@ mod tests {
                 effective_scope: arkret_sdk::ScopeRef::realm(arkret_sdk::RealmId::from_event_id(
                     &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [71; 32]),
                 )),
-                selection: arkret_models_integration::AppletConfigurationSelection::NewBot {
+                selection: arkret_models_applet::AppletConfigurationSelection::NewBot {
                     display_name: Some("Helper".into()),
                 },
             },
@@ -60,10 +60,9 @@ mod tests {
         let retry = store.freeze_applet_configuration(original()).await.unwrap();
         assert_eq!(retry.intent.request_id, frozen.intent.request_id);
         let mut conflict = original();
-        conflict.intent.selection =
-            arkret_models_integration::AppletConfigurationSelection::NewBot {
-                display_name: Some("Another".into()),
-            };
+        conflict.intent.selection = arkret_models_applet::AppletConfigurationSelection::NewBot {
+            display_name: Some("Another".into()),
+        };
         assert!(store.freeze_applet_configuration(conflict).await.is_err());
         let mut other = original();
         other.intent.service_id = "ak:did_core:web:other-applet.example".parse().unwrap();
@@ -138,8 +137,7 @@ impl ConfigurationRecord {
             .source_response_body
             .as_ref()
             .filter(|source| {
-                source.status
-                    == arkret_models_integration::AppletConfigurationExecutionStatus::Candidate
+                source.status == arkret_models_applet::AppletConfigurationExecutionStatus::Candidate
             })
             .ok_or_else(|| anyhow::anyhow!("missing candidate response"))?;
         let event = source
@@ -149,7 +147,7 @@ impl ConfigurationRecord {
         let suite = event.event_id.digest_suite_code().digest_suite();
         event.verify_event_id_matches_content_with_digest_suite(suite)?;
         event.verify_producer_proof_self_consistency(suite)?;
-        let candidate: arkret_models_integration::RealmActorCreatePayload =
+        let candidate: arkret_models_applet::RealmActorCreatePayload =
             serde_json::from_value(serde_json::to_value(&event.payload)?)?;
         candidate.validate()?;
         anyhow::ensure!(
@@ -160,12 +158,12 @@ impl ConfigurationRecord {
                 if self.intent.effective_scope.realm_id() == Some(realm_id))
                 && matches!(
                     self.intent.selection,
-                    arkret_models_integration::AppletConfigurationSelection::NewBot { .. }
+                    arkret_models_applet::AppletConfigurationSelection::NewBot { .. }
                 )
                 && candidate.applet_id == self.applet_id
                 && candidate.creation_scope == self.intent.effective_scope
                 && candidate.actor_role
-                    == arkret_models_integration::RealmActorCreatePayloadActorRole::Bot,
+                    == arkret_models_applet::RealmActorCreatePayloadActorRole::Bot,
             "candidate differs from frozen Applet configuration"
         );
         Ok(outcome)

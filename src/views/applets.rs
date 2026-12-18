@@ -3,7 +3,7 @@ mod configuration;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use arkret_models_integration::{
+use arkret_models_applet::{
     AppletActorPolicy, AppletApprovalRequest, AppletGhostActorMode,
     AppletInstallAuthoringRequestBasis, AppletInstallIntent, AppletInstallPlan,
     AppletInstallPrepareRequestBody, AppletInstallPrepareResponseBody, AppletInstallRequestBody,
@@ -702,8 +702,8 @@ impl AppletPage {
                                                            effective_scope: authored_scope,
                                                            approval_request,
                                                            actor_policy: Some(actor_policy),
-                                                           e2ee_policy: e2ee.then_some(arkret_models_integration::artifacts_applet::E2eePolicy { mls_join_allowed: Some(true) }),
-                                                           widget_policy: widget.then_some(arkret_models_integration::AppletWidgetPolicy { widget_allowed: Some(true) }),
+                                                           e2ee_policy: e2ee.then_some(arkret_models_applet::artifacts_applet::E2eePolicy { mls_join_allowed: Some(true) }),
+                                                           widget_policy: widget.then_some(arkret_models_applet::AppletWidgetPolicy { widget_allowed: Some(true) }),
                                                            expected_registration_epoch: authored_package.registration_epoch.clone(),
                                                            expected_commit_id,
                                                            issued_at: requested_at,
@@ -861,7 +861,7 @@ impl AppletPage {
                                                audit::changed(&audit_context);
                                                match result {
                                                    Ok(outcome) => {
-                                                       use arkret_models_integration::AppletInstallEffectiveStatus as Status;
+                                                       use arkret_models_applet::AppletInstallEffectiveStatus as Status;
                                                        let aid = short_protocol_id(&outcome.applet_id);
                                                        let feedback = match outcome.effective_status {
                                                            Status::Installed => {

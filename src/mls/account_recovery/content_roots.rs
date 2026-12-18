@@ -799,10 +799,9 @@ fn independent_capture_unlock_uses_the_confirmed_absent_owner_series() {
     let samples = data["sidecar_capture_deposits"].as_array().unwrap();
     assert_eq!(samples.len(), 2);
     for sample in samples {
-        let response: arkret_models_integration::KeysBackupsUnlockResponseBody =
+        let response: arkret_models_applet::KeysBackupsUnlockResponseBody =
             serde_json::from_value(sample["response"].clone()).unwrap();
-        let arkret_models_integration::KeysBackupsUnlockResponseBody::Sidecar(receipt) = response
-        else {
+        let arkret_models_applet::KeysBackupsUnlockResponseBody::Sidecar(receipt) = response else {
             panic!("missing Agent deposit")
         };
         let backup = &receipt.backup;

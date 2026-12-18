@@ -23,7 +23,7 @@ def source_files():
         "coland/Cargo.lock",
         "arkret-rust-sdk/Cargo.toml",
         "arkret-rust-sdk/Cargo.lock",
-        "arkret-rust-sdk/crates/models-integration/src/applet_models.rs",
+        "arkret-rust-sdk/crates/models-applet/src/applet_models.rs",
         "arkret-rust-sdk/crates/http-client/src/endpoints/applet.rs",
         "arkret-rust-sdk/crates/sdk/src/mls_roster_authority.rs",
         "arkret-rust-sdk/crates/identity/src/service_resolution_evidence.rs",
@@ -55,7 +55,7 @@ def source_files():
     # the producing SUT, including transitive helpers beyond the test module.
     for repository, crates in (
         ("arkret-rust-sdk", ("canonical", "crypto", "identifiers", "wire", "models-kernel", "models-crypto", "models-identity",
-            "models-collaboration", "models-discovery", "models-integration", "identity", "signatures", "mls", "sdk", "http-client",
+            "models-collaboration", "models-discovery", "models-applet", "identity", "signatures", "mls", "sdk", "http-client",
             "policy", "test-kit", "bootstrap", "event-draft", "egress-reqwest")),
         ("coland", ("contracts", "domain", "storage", "storage-postgres", "services", "http", "test-support")),
         ("bridges", ("runtime",)),

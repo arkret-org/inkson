@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 
 use anyhow::Context as _;
-use arkret_models_integration::{AppletRevokeEffectRef, AppletRevokeStep};
+use arkret_models_applet::{AppletRevokeEffectRef, AppletRevokeStep};
 use arkret_sdk::exact_current_state::*;
 use arkret_sdk::{AccountId, CommittedEventView, EventId, GrantId};
 
@@ -304,7 +304,7 @@ async fn actor_lines(
     resolution: &arkret_models_identity::AuthenticatedServiceResolution,
     keys: &arkret_identity::RealmAuthorityKeyMap,
 ) -> anyhow::Result<Option<(Vec<AuditLine>, arkret_sdk::CommitStreamHead)>> {
-    use arkret_models_integration::{
+    use arkret_models_applet::{
         RealmActorMaterial, RealmActorMaterialCurrentEntry, RealmActorMaterialRequestBody,
     };
     use arkret_wire::{CurrentSelector, CurrentState, RealmActorStatusGate};
@@ -373,7 +373,7 @@ async fn actor_lines(
         revision: manager_revision,
         ..
     } = &current[1].0;
-    let manager: arkret_models_integration::RealmActorManagerValue =
+    let manager: arkret_models_applet::RealmActorManagerValue =
         serde_json::from_value(value.clone())?;
     if manager.service_id != record.service_id {
         return Ok(None);
@@ -431,7 +431,7 @@ async fn actor_lines(
         for (state, reference) in &current {
             if reference == &source {
                 let CurrentState::Value { selector, .. } = state;
-                arkret_models_integration::validate_realm_actor_current_writer(selector, &event)?;
+                arkret_models_applet::validate_realm_actor_current_writer(selector, &event)?;
             }
         }
         rows.push(row(

@@ -1,6 +1,6 @@
 //! Capability revoke authoring only accepts governing-Station current carriers.
 
-use arkret_models_integration::AppletCapabilityRevokeIntent;
+use arkret_models_applet::AppletCapabilityRevokeIntent;
 use arkret_models_kernel::governance::authorization::EffectiveGrantSnapshot;
 use inkson::operation::ak_ops::{
     capability_revoke_from_applet_preview, capability_revoke_from_effective_row,

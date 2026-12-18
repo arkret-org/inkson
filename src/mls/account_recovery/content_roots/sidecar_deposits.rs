@@ -123,8 +123,7 @@ pub(super) async fn unlock(
                 )
                 .await?;
             basis.check()?;
-            let arkret_models_integration::KeysBackupsUnlockResponseBody::Sidecar(receipt) =
-                response
+            let arkret_models_applet::KeysBackupsUnlockResponseBody::Sidecar(receipt) = response
             else {
                 anyhow::bail!("missing private deposit signature evidence")
             };

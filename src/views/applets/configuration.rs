@@ -1,6 +1,6 @@
 //! Administrator intent goes through the authenticated account Station.
 
-use arkret_models_integration::{
+use arkret_models_applet::{
     AppletConfigurationAdmissionStatus, AppletConfigurationCommand, AppletConfigurationIntent,
     AppletConfigurationSelection,
 };

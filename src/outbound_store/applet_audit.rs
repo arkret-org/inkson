@@ -1,6 +1,6 @@
 //! Frozen administrator requests and observed receipts share the account vault.
 //! They are locators for verified reads, never local authorization facts.
-use arkret_models_integration::{
+use arkret_models_applet::{
     AppletInstallRequestBody, AppletInstallResponseBody, AppletRevokePlan, AppletRevokeRequestBody,
     AppletRevokeResponseBody, AppletRevokeSagaStatus,
 };
@@ -374,12 +374,12 @@ mod tests {
             .unwrap(),
             revoke_plan_digest: request.revoke_plan_digest.clone(),
             status: AppletRevokeSagaStatus::PartiallyCompleted,
-            steps: vec![arkret_models_integration::AppletRevokeStep::LocalEffect(
-                arkret_models_integration::AppletRevokeLocalEffectStep {
+            steps: vec![arkret_models_applet::AppletRevokeStep::LocalEffect(
+                arkret_models_applet::AppletRevokeLocalEffectStep {
                     effect_kind:
-                        arkret_models_integration::AppletRevokeLocalEffectKind::LocalAppletFence,
+                        arkret_models_applet::AppletRevokeLocalEffectKind::LocalAppletFence,
                     effect_ref: record.applet_id.to_string().try_into().unwrap(),
-                    status: arkret_models_integration::AppletRevokeLocalEffectStatus::Pending,
+                    status: arkret_models_applet::AppletRevokeLocalEffectStatus::Pending,
                     reason_code: None,
                 },
             )],
@@ -394,12 +394,11 @@ mod tests {
         } = &mut record.attempt
         {
             outcome.status = AppletRevokeSagaStatus::Complete;
-            if let arkret_models_integration::AppletRevokeStep::LocalEffect(step) =
-                &mut outcome.steps[0]
+            if let arkret_models_applet::AppletRevokeStep::LocalEffect(step) = &mut outcome.steps[0]
             {
-                step.status = arkret_models_integration::AppletRevokeLocalEffectStatus::Accepted;
+                step.status = arkret_models_applet::AppletRevokeLocalEffectStatus::Accepted;
                 outcome.revoked_refs.push(
-                    arkret_models_integration::AppletRevokeEffectRef::TypedResource(
+                    arkret_models_applet::AppletRevokeEffectRef::TypedResource(
                         step.effect_ref.clone(),
                     ),
                 );

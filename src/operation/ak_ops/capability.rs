@@ -1,6 +1,6 @@
 //! Capability grant / revoke builders.
 
-use arkret_models_integration::AppletCapabilityRevokeIntent;
+use arkret_models_applet::AppletCapabilityRevokeIntent;
 use arkret_models_kernel::governance::authorization::{
     EffectiveCapabilityGrantView, EffectiveGrantSnapshot,
 };

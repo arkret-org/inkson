@@ -2633,7 +2633,7 @@ pub(super) fn signer_keys(input: Value) -> Result<Value> {
 #[serde(deny_unknown_fields)]
 struct ExactCurrentInput {
     fixture: Fixture,
-    request: arkret_models_collaboration::exact_current_state::ExactCurrentStateReadRequestBody,
+    request: arkret_models_applet::exact_current_state::ExactCurrentStateReadRequestBody,
 }
 
 #[derive(Deserialize)]
@@ -2743,7 +2743,7 @@ pub(super) fn strand_watch_current(input: Value) -> Result<Value> {
 }
 
 pub(super) fn exact_current(input: Value) -> Result<Value> {
-    use arkret_models_collaboration::exact_current_state::{
+    use arkret_models_applet::exact_current_state::{
         ExactCurrentStateReadResponseBody, ExactCurrentStateSelector,
         NeverWrittenExactCurrentSelector,
     };
@@ -2756,7 +2756,7 @@ pub(super) fn exact_current(input: Value) -> Result<Value> {
         "exact current request belongs to another Realm"
     );
     if let ExactCurrentStateSelector::StrandWatch(selector) = &input.request.selector {
-        use arkret_models_collaboration::exact_current_state::ExactCurrentState;
+        use arkret_models_applet::exact_current_state::ExactCurrentState;
         let observation: StrandWatchObservation =
             serde_json::from_value(strand_watch_current(json!({
                 "fixture": input.fixture,
