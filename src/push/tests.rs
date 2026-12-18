@@ -23,7 +23,6 @@ fn build_register_request_with_gateway(
         registration_id: None,
         display_name: Some("inkson"),
         visible_notification_opt_in: false,
-        idempotency_key: None,
         request_id: None,
     };
     // Request/state tests must not depend on the build profile or ambient
