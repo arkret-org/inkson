@@ -8,8 +8,6 @@
 
 use std::collections::HashMap;
 
-use arkret_canonical::Timestamp;
-
 use super::*;
 
 #[test]
