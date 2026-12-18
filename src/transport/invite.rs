@@ -82,25 +82,9 @@ async fn public_invite_client(
     discovery: &arkret_sdk::http_client::Client,
 ) -> anyhow::Result<arkret_sdk::http_client::Client> {
     validate_invite_endpoint(&endpoint, Some(discovery))?;
-    let builder = arkret_sdk::http_client::ClientBuilder::new(endpoint.clone());
+    let builder = discovery.unauthenticated_builder(endpoint)?;
     #[cfg(not(target_arch = "wasm32"))]
-    let builder = {
-        let guard = arkret_egress_reqwest::EgressGuard::public_https();
-        let target = tokio::time::timeout(
-            std::time::Duration::from_secs(2),
-            guard.lock_url_async(&endpoint, "invitation discovery"),
-        )
-        .await??;
-        let client = target
-            .apply_to_client_builder(
-                reqwest::Client::builder()
-                    .timeout(std::time::Duration::from_secs(15))
-                    .no_proxy()
-                    .redirect(reqwest::redirect::Policy::none()),
-            )
-            .build()?;
-        builder.http_client_without_redirects(client)
-    };
+    let builder = builder.timeout(std::time::Duration::from_secs(15));
     Ok(builder.build()?)
 }
 

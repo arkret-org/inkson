@@ -389,7 +389,7 @@ fn creator_submission(
         )
         .unwrap();
     let scope = arkret_sdk::ScopeRef::Realm {
-        realm_id: create.realm_id.clone(),
+        realm_id: create.realm_id().expect("Realm-created Event"),
     };
     let submission = garth::QueuedSubmission::new(arkret_wire::AuthoritySubmitRequestBody::Event(
         arkret_wire::EventAdmissionSubmission::new(create.into_event()),
@@ -520,14 +520,7 @@ fn contract_submission(nth: usize) -> garth::QueuedSubmission {
         )
         .expect("contract Event has a real producer proof");
     garth::QueuedSubmission::new(arkret_wire::AuthoritySubmitRequestBody::Event(
-        arkret_wire::EventAdmissionSubmission {
-            recovery_policy_approval: None,
-            mls_group_state_material: None,
-            mls_join_admission_receipt: None,
-            membership_compensation_delegation: None,
-            event: event.into_event(),
-            approval_signatures: None,
-        },
+        arkret_wire::EventAdmissionSubmission::new(event.into_event()),
     ))
     .expect("contract submission is structurally valid")
 }

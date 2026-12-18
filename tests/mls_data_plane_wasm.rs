@@ -70,7 +70,7 @@ fn content_material(
     state: &AcceptedGroupState,
 ) -> arkret_models_crypto::EventContentMaterial {
     use arkret_models_crypto::{
-        ContentContext, ContentEncryptionAlgorithm, ContentProtection, ContentPurpose,
+        ContentEncryptionAlgorithm, ContentKdfContext, ContentProtection, ContentPurpose,
         ContentRootContext, EventContentMaterial,
     };
     let root_context = ContentRootContext {
@@ -81,22 +81,28 @@ fn content_material(
         cipher_suite: group.group_ciphersuite_canonical_id().unwrap().to_owned(),
         encryption_backup_strategy: arkret_sdk::EncryptionBackupStrategy::EpochContentRoots,
         backup_strategy_ref: EventId::from_digest(
-            group.scope().realm_id().digest_suite_code().digest_suite(),
-            group.scope().realm_id().digest_bytes(),
+            group
+                .scope()
+                .realm_id()
+                .unwrap()
+                .digest_suite_code()
+                .digest_suite(),
+            group.scope().realm_id().unwrap().digest_bytes(),
         ),
     };
     assert_eq!(root_context.epoch, state.epoch);
     let root = group.export_content_root(&root_context).unwrap();
     let root_ref = arkret_crypto::content_history::content_root_ref(&root, &root_context).unwrap();
-    let content_context = ContentContext {
-        root_context,
+    let content_context = ContentKdfContext {
         root_ref: root_ref.clone(),
         purpose: ContentPurpose::EventBody,
         encryption_scheme: arkret_sdk::EncryptedPayloadScheme::EpochContentAead,
         encryption_algorithm: ContentEncryptionAlgorithm::Aes128Gcm,
         producer: group.local_content_endpoint().unwrap(),
         content_key_salt: arkret_crypto::content_history::fresh_content_key_salt().unwrap(),
-    };
+    }
+    .resolve(root_context)
+    .unwrap();
     let draft = arkret_sdk::EventContentDraft::<arkret_sdk::event_spec::MessageCreate>::new(
         group.scope().clone(),
         group.local_actor_id().clone(),
@@ -121,18 +127,11 @@ fn content_material(
 }
 
 fn detached_signature(
-    context: arkret_sdk::DetachedSignatureContext,
+    _context: arkret_sdk::DetachedSignatureContext,
     seed: u8,
 ) -> arkret_sdk::DetachedObjectSignature {
     arkret_sdk::DetachedObjectSignature {
-        context,
-        signature_algorithm: arkret_sdk::DetachedSignatureAlgorithm::Ed25519,
         verification_method: arkret_sdk::DidUrl::new("did:web:station.example#key-1").unwrap(),
-        signed_digest: arkret_sdk::Hash::new(format!(
-            "sha256:{}",
-            format!("{seed:02x}").repeat(32)
-        ))
-        .unwrap(),
         created_at: "2026-09-26T00:00:00.000Z".parse().unwrap(),
         signature: arkret_sdk::Base64UrlString::new(arkret_sdk::base64url_encode([seed; 64]))
             .unwrap(),
