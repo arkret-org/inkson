@@ -362,12 +362,8 @@ async fn load(
             })
             .await?
     };
-    let after = own.snapshot_head(&stream).await?;
-    consume_bound_snapshot(&after, &stream)?;
-    ensure!(
-        after.value()?.current_state_entries.contains(&row)
-            && context.session_matches(generation, &active)
-    );
+    garth::own_station_results::require_playback_current(&own, &stream, &row).await?;
+    ensure!(context.session_matches(generation, &active));
     presentation(transcript, mime, &clear)
 }
 
@@ -396,7 +392,7 @@ fn presentation(transcript: bool, mime: &str, clear: &[u8]) -> anyhow::Result<Ou
 enum Selection {
     Closed,
     Index,
-    Open(Box<CurrentState>),
+    Open(Box<CurrentState>, u64),
     Revoked,
 }
 
@@ -433,7 +429,7 @@ pub(crate) fn panel(scope: &Scope, context: Rc<InksonContext>, parent: ScopeRef)
         let revision = context.state_revision;
         scope.effect(move || {
             let _ = revision.get();
-            if let Selection::Open(row) = selection.get_untracked()
+            if let Selection::Open(row, _) = selection.get_untracked()
                 && !context
                     .state_store
                     .read(|store| open_capture_access_retained(store, &parent, &row))
@@ -443,7 +439,11 @@ pub(crate) fn panel(scope: &Scope, context: Rc<InksonContext>, parent: ScopeRef)
         });
     }
     let key = scope.bond(move || (generation.get(), locale.get(), selection.get()));
-    widgets::reactive(key, move |scope, (_, _, choice)| {
+    widgets::reactive(key, move |scope, (current_epoch, _, choice)| {
+        let choice = match choice {
+            Selection::Open(_, epoch) if epoch != current_epoch => Selection::Revoked,
+            other => other,
+        };
         let selected = match choice {
             Selection::Closed => {
                 return button(tr("call.history_title"), move || {
@@ -465,11 +465,42 @@ pub(crate) fn panel(scope: &Scope, context: Rc<InksonContext>, parent: ScopeRef)
                 );
             }
             Selection::Index => None,
-            Selection::Open(row) => Some(*row),
+            Selection::Open(row, _) => Some(*row),
         };
         let back = selected.is_some();
         let context = context.clone();
         let parent = parent.clone();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(row) = selected.clone() {
+            let context = context.clone();
+            let parent = parent.clone();
+            let active = context.active_account.get_untracked();
+            let epoch = generation.get_untracked();
+            let weak = scope.downgrade();
+            let _ = scope.spawn(async move {
+                let monitor = async {
+                    let api = crate::transport::auth::authed_api_ready(
+                        &context.base_url.get_untracked(), context.token.get_untracked(),
+                    ).await?;
+                    let own = crate::transport::own_station_results::client_for_http(api.http()).await?;
+                    ensure!(own.session()?.account_id() == &active.as_ref().context("no Device")?.authority);
+                    let stream = StreamRef::from_scope(&parent, None)?;
+                    loop {
+                        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                        if weak.upgrade().is_none() { return Ok::<(), anyhow::Error>(()); }
+                        ensure!(context.session_matches(epoch, &active));
+                        tokio::time::timeout(std::time::Duration::from_secs(5),
+                            garth::own_station_results::require_playback_current(&own, &stream, &row)
+                        ).await??;
+                    }
+                };
+                if monitor.await.is_err() && weak.upgrade().is_some()
+                    && matches!(selection.get_untracked(), Selection::Open(ref item, opened) if opened == epoch && **item == row)
+                {
+                    selection.revise(|item| *item = Selection::Revoked);
+                }
+            });
+        }
         let request = widgets::resource(scope, {
             let context = context.clone();
             move || {
@@ -522,7 +553,7 @@ pub(crate) fn panel(scope: &Scope, context: Rc<InksonContext>, parent: ScopeRef)
                                         format!("{action} · {created} · {segment}"),
                                         move || {
                                             selection.revise(|next| {
-                                                *next = Selection::Open(Box::new(row.clone()))
+                                                *next = Selection::Open(Box::new(row.clone()), current_epoch)
                                             })
                                         },
                                     )
