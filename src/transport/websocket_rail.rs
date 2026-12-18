@@ -1038,7 +1038,7 @@ mod tests {
             .publish(WebSocketServerFrame::ChannelError {
                 channel_id: stream.id.clone(),
                 error: arkret_wire::WebSocketTransportError::new(
-                    arkret_wire::ErrorCode::ParamInvalid,
+                    arkret_wire::ErrorCode::CursorInvalid,
                     "invalid committed stream cursor",
                 ),
             })
