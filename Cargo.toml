@@ -2,6 +2,7 @@
 name = "inkson"
 version = "0.3.0"
 edition = "2024"
+autobins = false
 rust-version = "1.99"
 description = "Glory/Sapid desktop and web Arkret v1 reference client"
 license = "Apache-2.0"
@@ -9,6 +10,8 @@ repository = "https://github.com/arkret-org/inkson"
 
 [workspace]
 resolver = "3"
+members = ["crates/wire-tool"]
+default-members = [".", "crates/wire-tool"]
 
 [workspace.lints.rust]
 unsafe_code = "deny"
@@ -20,7 +23,7 @@ todo = "deny"
 unimplemented = "deny"
 
 [workspace.dependencies]
-arkret-push = { path = "../arkret-rust-sdk/crates/push", default-features = false }
+arkret-push = { version = "0.3.0", path = "../arkret-rust-sdk/crates/push", default-features = false }
 anyhow = "1.0.104"
 # Needed only to name arkret_crypto::Result in the MlsExporterSource impl:
 # the SFrame exporter trait moved to arkret-crypto (SDK phase 2-d), so its
@@ -86,7 +89,7 @@ web = ["app", "glory/web"]
 # Deferred protocol surfaces are compiled by default for unit coverage but
 # hidden from the local 1.0 UI unless explicitly opted in.
 # Retained for existing build invocations. Access is checked per Realm.
-spec-conformance = ["dep:arkret-schema-conformance", "dep:arkret-test-kit"]
+spec-conformance = []
 # Test-only wasm escape hatch for Playwright/cotest fixtures that must inject a
 # real session grant and grant-binding seed before IndexedDB is ready. Production
 # builds must not enable this feature.
@@ -118,17 +121,11 @@ name = "inkson"
 path = "src/main.rs"
 required-features = ["app"]
 
-[[bin]]
-name = "inkson-wire"
-path = "src/bin/inkson-wire/main.rs"
-required-features = ["spec-conformance"]
-
 [dependencies]
 arkret-models-kernel = { version = "0.3.0", path = "../arkret-rust-sdk/crates/models-kernel", default-features = false }
 arkret-push.workspace = true
 web-time = "1.1.0"
 kurbo = "0.13.1"
-arkret-test-kit = { path = "../arkret-rust-sdk/crates/test-kit", optional = true }
 rand_chacha = "0.10"
 # R31: derive `std::error::Error` + `Display` for the crate's `*Error`
 # enums via `#[derive(thiserror::Error)]` instead of hand-rolled impls.
@@ -174,7 +171,6 @@ arkret-models-applet = { version = "0.3.0", path = "../arkret-rust-sdk/crates/mo
 arkret-policy = { version = "0.3.0", path = "../arkret-rust-sdk/crates/policy", default-features = false, features = ["extension-agent", "extension-signal"] }
 arkret-retry = { workspace = true }
 arkret-schema = { version = "0.3.0", path = "../arkret-rust-sdk/crates/schema", default-features = false }
-arkret-schema-conformance = { version = "0.3.0", path = "../arkret-rust-sdk/crates/schema-conformance", default-features = false, optional = true }
 arkret-signatures = { workspace = true }
 arkret-wire = { version = "0.3.0", path = "../arkret-rust-sdk/crates/wire", default-features = false }
 base64 = { workspace = true }
@@ -246,7 +242,7 @@ arkret-egress-reqwest = { version = "0.3.0", path = "../arkret-rust-sdk/crates/e
 # selected directly on `arkret-crypto`.
 arkret-sdk = { workspace = true, features = ["client", "mls", "signer", "tls-rustls", "keystore-macos", "keystore-linux", "keystore-windows"] }
 fs2 = "0.4.3"
-garth = { path = "../garth", default-features = false, features = ["native", "public-mls-history"] }
+garth = { version = "0.3.0", path = "../garth", default-features = false, features = ["native", "public-mls-history"] }
 reqwest = { workspace = true, default-features = false, features = ["json", "multipart", "rustls", "stream", "form"] }
 rusqlite = { version = "0.40.2", features = ["bundled"] }
 sentry = { workspace = true, default-features = false, features = ["backtrace", "contexts", "panic", "reqwest", "rustls"] }
@@ -280,7 +276,7 @@ rfd = { version = "0.17.2", default-features = false, features = ["file-handle-i
 # `sleep_for` uses for HTTP retry backoff in the wasm build.
 # See the non-wasm note above.
 arkret-sdk = { workspace = true, features = ["client", "mls", "signer"] }
-garth = { path = "../garth", default-features = false, features = ["wasm", "public-mls-history"] }
+garth = { version = "0.3.0", path = "../garth", default-features = false, features = ["wasm", "public-mls-history"] }
 gloo-timers = { workspace = true, features = ["futures"] }
 js-sys = { workspace = true }
 reqwest = { workspace = true, default-features = false, features = ["json", "multipart", "stream", "form"] }
@@ -381,7 +377,7 @@ arkret-wire = { version = "0.3.0", path = "../arkret-rust-sdk/crates/wire", defa
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 # Deterministic signed service-route fixtures for the media route-evaluator
 # tests (`src/media/service_route.rs`, `src/media/rtc.rs`). Test builds only.
-garth = { path = "../garth", default-features = false, features = ["native", "route-material-test-support", "public-mls-history"] }
+garth = { version = "0.3.0", path = "../garth", default-features = false, features = ["native", "route-material-test-support", "public-mls-history"] }
 # Stream J conformance gate (`tests/conformance_gates.rs`): JSON Schema
 # 2020-12 validation of envelopes produced by typed builders against
 # `arkret/spec/v1/artifacts/schemas/event-envelope.schema.json`.

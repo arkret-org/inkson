@@ -1,0 +1,77 @@
+[package]
+name = "inkson-wire-tool"
+version = "0.3.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+[[bin]]
+name = "inkson-wire"
+# The checked-in wire fixture path is also consumed by the cross-repository
+# protocol inventory. This internal package owns its compilation and fixtures.
+path = "../../src/bin/inkson-wire/main.rs"
+required-features = ["spec-conformance"]
+
+[features]
+default = []
+spec-conformance = [
+    "dep:anyhow",
+    "dep:arkret-push",
+    "dep:arkret-sdk",
+    "dep:arkret-signatures",
+    "dep:chrono",
+    "dep:ed25519-dalek",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:url",
+    "dep:zeroize",
+    "dep:thiserror",
+    "dep:x25519-dalek",
+    "dep:arkret-event-draft",
+    "dep:arkret-identity",
+    "dep:arkret-models-applet",
+    "dep:arkret-models-collaboration",
+    "dep:arkret-models-identity",
+    "dep:arkret-models-kernel",
+    "dep:arkret-schema-conformance",
+    "dep:arkret-test-kit",
+    "dep:arkret-wire",
+    "dep:inkson",
+    "dep:garth",
+    "dep:tokio",
+]
+
+[dependencies]
+anyhow = { workspace = true, optional = true }
+arkret-push = { workspace = true, optional = true }
+arkret-sdk = { workspace = true, optional = true }
+arkret-signatures = { workspace = true, optional = true }
+chrono = { workspace = true, optional = true }
+ed25519-dalek = { workspace = true, optional = true }
+serde = { workspace = true, optional = true, features = ["derive"] }
+serde_json = { workspace = true, optional = true }
+url = { workspace = true, optional = true }
+zeroize = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
+x25519-dalek = { workspace = true, optional = true, features = ["static_secrets"] }
+arkret-event-draft = { path = "../../../arkret-rust-sdk/crates/event-draft", optional = true, default-features = false, features = ["extension"] }
+arkret-identity = { path = "../../../arkret-rust-sdk/crates/identity", optional = true, default-features = false }
+arkret-models-applet = { path = "../../../arkret-rust-sdk/crates/models-applet", optional = true, default-features = false }
+arkret-models-collaboration = { path = "../../../arkret-rust-sdk/crates/models-collaboration", optional = true, default-features = false }
+arkret-models-identity = { path = "../../../arkret-rust-sdk/crates/models-identity", optional = true, default-features = false }
+arkret-models-kernel = { path = "../../../arkret-rust-sdk/crates/models-kernel", optional = true, default-features = false }
+arkret-schema-conformance = { path = "../../../arkret-rust-sdk/crates/schema-conformance", optional = true, default-features = false }
+arkret-test-kit = { path = "../../../arkret-rust-sdk/crates/test-kit", optional = true }
+arkret-wire = { path = "../../../arkret-rust-sdk/crates/wire", optional = true, default-features = false }
+inkson = { path = "../..", default-features = false, features = ["spec-conformance"], optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+garth = { path = "../../../garth", default-features = false, features = ["native", "public-mls-history"], optional = true }
+tokio = { workspace = true, features = ["rt"], optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+garth = { path = "../../../garth", default-features = false, features = ["wasm", "public-mls-history"], optional = true }
+tokio = { workspace = true, features = ["rt"], optional = true }
+
+[lints]
+workspace = true

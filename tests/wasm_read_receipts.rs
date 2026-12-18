@@ -56,7 +56,7 @@ fn signal() -> AdmittedSignal {
         product_authority: None,
         call_invitation: None,
         authority_commit_id: arkret_sdk::StreamCommitId::from_digest([41; 32]),
-        parent_realm_authority_commit_id: None,
+        sent_at: chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap(),
         payload: arkret_sdk::SignalPlaintext::ReadReceipt(
             arkret_sdk::ReadReceipt::new(
                 3,

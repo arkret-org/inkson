@@ -3927,7 +3927,6 @@ mod tests {
     // Shape-only receipts exercise holder storage; live Station tests verify
     // authenticated acceptance before product initialization can advance.
     fn settle_discussion_test_item(state: &mut DurableOutboundState, id: &arkret_sdk::EventId) {
-        use arkret_models_collaboration::authority_commit::*;
         use arkret_models_kernel::authority_commit::*;
         let (base, _) = creator_acceptance(state.creator_bootstrap_records[0].intent());
         let item = state

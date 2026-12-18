@@ -529,6 +529,12 @@ fn finish_switch(context: Rc<InksonContext>, result: anyhow::Result<()>, route: 
 #[cfg(test)]
 mod tests;
 
+/// Mount the production switch picker in the browser conformance harness.
+#[cfg(all(target_arch = "wasm32", feature = "spec-conformance"))]
+pub fn browser_account_switcher(scope: &Scope, context: Rc<InksonContext>) -> View {
+    account_switcher(scope, context, AccountListMode::Switch)
+}
+
 /// Existing browser conformance hosts use the real encrypted account writer.
 #[cfg(all(target_arch = "wasm32", feature = "spec-conformance"))]
 pub async fn prepare_browser_switch_storage(

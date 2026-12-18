@@ -10,7 +10,7 @@ use inkson::presentation::{SharedStateStore, View};
 #[path = "support/glory_web.rs"]
 mod glory_web;
 use inkson::app::account_switch::{
-    AccountSessionRoot, PersistedSessionGrant, account_switcher, browser_switch_grant,
+    AccountSessionRoot, PersistedSessionGrant, browser_account_switcher, browser_switch_grant,
     commit_browser_switch_storage, prepare_browser_switch_storage,
 };
 use inkson::config::{
@@ -42,7 +42,7 @@ fn page(scope: &Scope, case: Case) -> View {
             let _ = scope.on_cleanup(move || {
                 let _ = drops.try_revise(|value| *value += 1);
             });
-            account_switcher(scope, context.clone(), true.into())
+            browser_account_switcher(scope, context.clone())
         })
     };
     let retired = context.account_view_retired;

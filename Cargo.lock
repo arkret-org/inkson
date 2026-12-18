@@ -4500,6 +4500,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "inkson-wire-tool"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "arkret",
+ "arkret-event-draft",
+ "arkret-identity",
+ "arkret-models-applet",
+ "arkret-models-collaboration",
+ "arkret-models-identity",
+ "arkret-models-kernel",
+ "arkret-push",
+ "arkret-schema-conformance",
+ "arkret-signatures",
+ "arkret-test-kit",
+ "arkret-wire",
+ "chrono",
+ "ed25519-dalek",
+ "garth",
+ "inkson",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+ "x25519-dalek",
+ "zeroize",
+]
+
+[[package]]
 name = "inout"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -2841,7 +2841,6 @@ struct SubmitInput {
 }
 
 pub(super) fn submit(input: Value) -> Result<Value> {
-    use arkret_models_collaboration::authority_commit::*;
     use arkret_models_kernel::authority_commit::*;
     let input: SubmitInput = serde_json::from_value(input)?;
     input.request.validate()?;

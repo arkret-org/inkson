@@ -15,7 +15,7 @@ async fn shared_checkpoint_port_survives_reopening_the_browser_host_store() {
     let encoded = include_str!("../../garth/tests/fixtures/checkpoint-v1.json");
     let expected: MlsLocalCheckpointEnvelope = serde_json::from_str(encoded).unwrap();
     let scope = serde_json::to_string(&arkret_sdk::ScopeRef::Realm {
-        realm_id: arkret_sdk::RealmId::new(&expected.realm_id).unwrap(),
+        realm_id: arkret_sdk::RealmId::new(&expected.scope_key).unwrap(),
     })
     .unwrap();
     let accepted = arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [9; 32]);
