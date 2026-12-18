@@ -34,6 +34,17 @@ fn start(source: &str) -> anyhow::Result<Player> {
 
 #[cfg(all(feature = "spec-conformance", feature = "desktop"))]
 pub(crate) fn probe_playback() -> anyhow::Result<()> {
+    let player = read_authorized_audio()?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()?;
+    let result = runtime.block_on(refresh_probe());
+    drop(player);
+    result
+}
+
+#[cfg(all(feature = "spec-conformance", feature = "desktop"))]
+fn read_authorized_audio() -> anyhow::Result<Player> {
     use std::io::Read;
     let mut input = std::io::stdin().lock();
     let mut size = [0; 4];
@@ -42,15 +53,15 @@ pub(crate) fn probe_playback() -> anyhow::Result<()> {
     ensure!((1..=2_097_152).contains(&length));
     let mut audio = zeroize::Zeroizing::new(vec![0; length]);
     input.read_exact(&mut audio)?;
-    let player = start_audio(&audio, true)?;
-    drop(audio);
-    drop(input);
+    start_audio(&audio, true)
+}
+
+#[cfg(all(feature = "spec-conformance", feature = "desktop"))]
+async fn refresh_probe() -> anyhow::Result<()> {
+    use std::io::Read;
     // The test controller holds the DPoP key. Ask it to refresh the selected
     // revision through the real issuer session without exporting credentials.
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_time()
-        .build()?;
-    let result = runtime.block_on(super::monitor_playback(|| async {
+    super::monitor_playback(|| async {
         println!("INKSON_REFRESH_CURRENT");
         std::io::stdout().flush()?;
         let (tx, rx) = tokio::sync::oneshot::channel();
@@ -63,9 +74,8 @@ pub(crate) fn probe_playback() -> anyhow::Result<()> {
             0 => Ok(false),
             _ => anyhow::bail!("invalid playback refresh response"),
         }
-    }));
-    drop(player);
-    result
+    })
+    .await
 }
 
 fn start_audio(audio: &[u8], probe: bool) -> anyhow::Result<Player> {
@@ -103,6 +113,65 @@ fn start_audio(audio: &[u8], probe: bool) -> anyhow::Result<Player> {
 }
 
 pub(super) fn view(scope: &Scope, source: Rc<String>) -> View {
+    playback_controls(scope, move || start(&source), false)
+}
+
+#[cfg(all(feature = "spec-conformance", feature = "desktop"))]
+pub(crate) fn interactive_playback(scope: &Scope) -> View {
+    use std::io::Read;
+    let state = scope.cage(0_u8);
+    widgets::reactive_distinct(state, move |scope, phase| match phase {
+        0 => widgets::stack(
+            "call-history-panel",
+            vec![
+                widgets::paragraph("muted", "Inkson · 本地通话录音联验"),
+                button("登录本地测试账户 Alice".into(), move || {
+                    if state.get_untracked() == 0 {
+                        state.revise(|value| *value = 1);
+                    }
+                }),
+            ],
+        ),
+        1 => {
+            let _ = scope.spawn(async move {
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                std::thread::spawn(move || {
+                    println!("INKSON_LOGIN_REQUEST");
+                    let mut result = [0];
+                    let _ =
+                        tx.send(std::io::stdin().read_exact(&mut result).is_ok() && result == [1]);
+                });
+                let accepted = rx.await.unwrap_or(false);
+                state.revise(|value| *value = if accepted { 2 } else { 3 });
+            });
+            widgets::paragraph("muted", "正在通过 Coauth 登录…")
+        }
+        2 => widgets::stack(
+            "call-history-panel",
+            vec![
+                widgets::paragraph("muted", "Alice · 已登录 · 通话录音"),
+                playback_controls(
+                    scope,
+                    || {
+                        println!("INKSON_PLAY_SELECTED");
+                        std::io::stdout().flush()?;
+                        read_authorized_audio()
+                    },
+                    true,
+                ),
+            ],
+        ),
+        _ => widgets::paragraph("muted", "登录失败"),
+    })
+}
+
+fn playback_controls(
+    scope: &Scope,
+    launch: impl Fn() -> anyhow::Result<Player> + 'static,
+    interactive: bool,
+) -> View {
+    #[cfg(all(feature = "spec-conformance", feature = "desktop"))]
+    let owner = scope.downgrade();
     let player = Rc::new(RefCell::new(None::<Player>));
     let cleanup = player.clone();
     let _ = scope.on_cleanup(move || {
@@ -114,10 +183,25 @@ pub(super) fn view(scope: &Scope, source: Rc<String>) -> View {
         vec![
             button(crate::i18n::tr("call.history_play"), move || {
                 let mut current = player.borrow_mut();
+                if interactive && current.is_some() {
+                    return;
+                }
                 current.take();
-                match start(&source) {
+                match launch() {
                     Ok(next) => {
                         *current = Some(next);
+                        #[cfg(all(feature = "spec-conformance", feature = "desktop"))]
+                        if interactive {
+                            let handle = player.clone();
+                            if let Some(scope) = owner.upgrade() {
+                                let _ = scope.spawn(async move {
+                                    let _ = refresh_probe().await;
+                                    handle.borrow_mut().take();
+                                });
+                            } else {
+                                current.take();
+                            }
+                        }
                         status.revise(|s| s.clear());
                     }
                     Err(_) => status.revise(|s| *s = crate::i18n::tr("call.history_unavailable")),
