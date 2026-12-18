@@ -495,13 +495,10 @@ dependencies = [
 name = "arkret"
 version = "0.3.0"
 dependencies = [
- "arkret-auth",
- "arkret-bootstrap",
  "arkret-canonical",
  "arkret-crypto",
  "arkret-egress-policy",
  "arkret-event-draft",
- "arkret-hlc",
  "arkret-http-client",
  "arkret-identifiers",
  "arkret-identity",
@@ -512,12 +509,12 @@ dependencies = [
  "arkret-models-discovery",
  "arkret-models-identity",
  "arkret-models-integration",
+ "arkret-models-kernel",
  "arkret-policy",
  "arkret-push",
  "arkret-retry",
  "arkret-schema",
  "arkret-signatures",
- "arkret-state",
  "arkret-wire",
  "chrono",
  "ed25519-dalek 3.0.0",
@@ -525,32 +522,6 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "url",
-]
-
-[[package]]
-name = "arkret-auth"
-version = "0.3.0"
-dependencies = [
- "arkret-canonical",
- "arkret-models-kernel",
- "arkret-wire",
- "chrono",
- "serde",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "arkret-bootstrap"
-version = "0.3.0"
-dependencies = [
- "arkret-canonical",
- "arkret-event-draft",
- "arkret-models-collaboration",
- "arkret-models-crypto",
- "arkret-models-identity",
- "arkret-wire",
- "chrono",
- "serde_json",
 ]
 
 [[package]]
@@ -632,19 +603,6 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "arkret-hlc"
-version = "0.3.0"
-dependencies = [
- "arkret-canonical",
- "arkret-identifiers",
- "arkret-wire",
- "hmac",
- "sha2 0.11.1",
- "thiserror 2.0.21",
- "web-time",
 ]
 
 [[package]]
@@ -973,20 +931,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "arkret-state"
-version = "0.3.0"
-dependencies = [
- "arkret-identifiers",
- "arkret-wire",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "arkret-test-kit"
 version = "0.3.0"
 dependencies = [
  "anyhow",
- "arkret-bootstrap",
  "arkret-canonical",
  "arkret-crypto",
  "arkret-event-draft",
@@ -1003,6 +951,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "thiserror 2.0.21",
  "url",
 ]
 
@@ -1015,11 +964,13 @@ dependencies = [
  "chrono",
  "getrandom 0.4.3",
  "hex",
+ "hmac",
  "idna",
  "precis-profiles",
  "regex",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "thiserror 2.0.21",
  "unicode-normalization",
  "unicode-security",
@@ -3132,11 +3083,9 @@ name = "garth"
 version = "0.3.0"
 dependencies = [
  "arkret",
- "arkret-auth",
  "arkret-canonical",
  "arkret-crypto",
  "arkret-event-draft",
- "arkret-hlc",
  "arkret-http-client",
  "arkret-identifiers",
  "arkret-identity",
@@ -3146,6 +3095,7 @@ dependencies = [
  "arkret-models-discovery",
  "arkret-models-identity",
  "arkret-models-integration",
+ "arkret-models-kernel",
  "arkret-retry",
  "arkret-signatures",
  "arkret-wire",
@@ -4624,7 +4574,6 @@ dependencies = [
  "anyhow",
  "arboard",
  "arkret",
- "arkret-bootstrap",
  "arkret-crypto",
  "arkret-egress-reqwest",
  "arkret-event-draft",
@@ -4642,7 +4591,6 @@ dependencies = [
  "arkret-schema",
  "arkret-schema-conformance",
  "arkret-signatures",
- "arkret-state",
  "arkret-test-kit",
  "arkret-wire",
  "base64 0.23.1",

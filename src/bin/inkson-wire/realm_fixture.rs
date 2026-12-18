@@ -363,8 +363,8 @@ impl Builder {
             .as_str()
             .ok_or_else(|| anyhow::anyhow!("principal inception version missing"))?
             .to_owned();
-        let mut create = arkret_bootstrap::build_self_principal_pcr_create(
-            arkret_bootstrap::SelfPrincipalPcrCreateInput {
+        let mut create = arkret_event_draft::bootstrap::build_self_principal_pcr_create(
+            arkret_event_draft::bootstrap::SelfPrincipalPcrCreateInput {
                 principal_id: principal,
                 governance_station_id: authority.service_id.clone(),
                 principal_did: did.clone(),
@@ -414,7 +414,7 @@ impl Builder {
             &signer,
             arkret_sdk::signatures::SignEventOptions::new().with_created_at(at(1)),
         )?;
-        arkret_bootstrap::build_pcr_genesis_unit(
+        arkret_event_draft::bootstrap::build_pcr_genesis_unit(
             create.event().clone(),
             authorization.event().clone(),
         )?;
@@ -636,9 +636,9 @@ impl Builder {
         let assertion = arkret_signatures::agent::sign_agent_birth_anchor(
             &birth, &agent_id, controller, &salt, &digest,
         )?;
-        let create = arkret_bootstrap::build_owned_agent_genesis(
-            arkret_bootstrap::AgentPcrCreateEventInput {
-                payload: arkret_bootstrap::AgentPcrCreatePayloadInput {
+        let create = arkret_event_draft::bootstrap::build_owned_agent_genesis(
+            arkret_event_draft::bootstrap::AgentPcrCreateEventInput {
+                payload: arkret_event_draft::bootstrap::AgentPcrCreatePayloadInput {
                     agent_id: agent_id.clone(),
                     governance_station_id: controller.station_id.clone(),
                     initial_resolution: arkret_models_identity::ResolutionCommitment {
@@ -668,7 +668,7 @@ impl Builder {
         };
         let genesis_event = sign(create)?;
         let pcr = genesis_event.require_realm_id().unwrap().clone();
-        let provision_event = sign(arkret_bootstrap::build_agent_provision_intent(
+        let provision_event = sign(arkret_event_draft::bootstrap::build_agent_provision_intent(
             &controller.principal_id,
             &self.identity.principal_control_realm_id,
             &agent_id,
@@ -677,7 +677,7 @@ impl Builder {
             &digest,
             HandleVisibility::Private,
             None,
-            arkret_bootstrap::AgentProvisionIntentOptions {
+            arkret_event_draft::bootstrap::AgentProvisionIntentOptions {
                 controller_station_id: controller.station_id.clone(),
                 created_at: at(3),
             },
@@ -1643,8 +1643,8 @@ impl Builder {
                     .to_vec(),
             },
         )?;
-        use arkret_state::AuthorityCommitStore as _;
-        let store = arkret_state::MemoryAuthorityCommitStore::default();
+        use arkret_test_kit::commit_log::AuthorityCommitStore as _;
+        let store = arkret_test_kit::commit_log::MemoryAuthorityCommitStore::default();
         for full in &self.events {
             store.append(&full.event, full.commit.clone())?;
         }
@@ -2427,7 +2427,7 @@ struct StreamsInput {
 }
 
 pub(super) fn streams(input: Value) -> Result<Value> {
-    use arkret_state::AuthorityCommitStore as _;
+    use arkret_test_kit::commit_log::AuthorityCommitStore as _;
     let input: StreamsInput = serde_json::from_value(input)?;
     ensure!(
         (1..=500).contains(&input.limit),
@@ -2435,7 +2435,7 @@ pub(super) fn streams(input: Value) -> Result<Value> {
     );
     let fixture = validate_fixture(&input.fixture)?;
     require_fixture_readable(&fixture)?;
-    let store = arkret_state::MemoryAuthorityCommitStore::default();
+    let store = arkret_test_kit::commit_log::MemoryAuthorityCommitStore::default();
     for full in &fixture.committed_events {
         store.append(&full.event, full.commit.clone())?;
     }
@@ -2497,8 +2497,8 @@ pub(super) fn scan(input: Value) -> Result<Value> {
         request.stream_ref.realm_id() == fixture.snapshot.realm_id.as_ref(),
         "scan fixture Realm mismatch"
     );
-    use arkret_state::AuthorityCommitStore as _;
-    let store = arkret_state::MemoryAuthorityCommitStore::default();
+    use arkret_test_kit::commit_log::AuthorityCommitStore as _;
+    let store = arkret_test_kit::commit_log::MemoryAuthorityCommitStore::default();
     for row in fixture.committed_events {
         store.append(&row.event, row.commit)?;
     }

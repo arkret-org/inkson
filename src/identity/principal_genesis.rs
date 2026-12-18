@@ -182,8 +182,8 @@ pub fn build_genesis_unit(
         )?,
     };
     descriptor.validate()?;
-    let mut create = arkret_bootstrap::build_self_principal_pcr_create(
-        arkret_bootstrap::SelfPrincipalPcrCreateInput {
+    let mut create = arkret_event_draft::bootstrap::build_self_principal_pcr_create(
+        arkret_event_draft::bootstrap::SelfPrincipalPcrCreateInput {
             principal_id: principal_id.clone(),
             governance_station_id: station_id,
             principal_did: principal_did.clone(),
@@ -233,7 +233,7 @@ pub fn build_genesis_unit(
             created_at,
         )
         .map_err(|error| anyhow::anyhow!(error.to_string()))?;
-    arkret_bootstrap::build_pcr_genesis_unit(create.into_event(), authorize.into_event())
+    arkret_event_draft::bootstrap::build_pcr_genesis_unit(create.into_event(), authorize.into_event())
         .map_err(Into::into)
 }
 

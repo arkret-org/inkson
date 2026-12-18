@@ -429,9 +429,9 @@ pub fn build_agent_pcr_create_event(
         &genesis_salt,
         scope_digest,
     )?;
-    Ok(arkret_bootstrap::build_owned_agent_genesis(
-        arkret_bootstrap::AgentPcrCreateEventInput {
-            payload: arkret_bootstrap::AgentPcrCreatePayloadInput {
+    Ok(arkret_event_draft::bootstrap::build_owned_agent_genesis(
+        arkret_event_draft::bootstrap::AgentPcrCreateEventInput {
+            payload: arkret_event_draft::bootstrap::AgentPcrCreatePayloadInput {
                 agent_id,
                 governance_station_id: controller.station_id.clone(),
                 initial_resolution,

@@ -1961,7 +1961,7 @@ impl EventSubmitter {
         event: &arkret_sdk::AuthoredEvent,
         accepted_create: &arkret_sdk::Event,
     ) -> anyhow::Result<arkret_wire::EventAdmissionSubmission> {
-        arkret_bootstrap::validate_self_principal_pcr_create(accepted_create, true)
+        arkret_event_draft::bootstrap::validate_self_principal_pcr_create(accepted_create, true)
             .map_err(|error| anyhow::anyhow!("accepted self-principal PCR create: {error}"))?;
         anyhow::ensure!(
             event.require_realm_id()? == accepted_create.require_realm_id()?,

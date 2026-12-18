@@ -1,6 +1,6 @@
 //! Inkson adapter for Garth's durable event-signing stamp allocator.
 
-use arkret_sdk::hlc::HlcScope;
+use arkret_wire::hlc_generator::HlcScope;
 use garth::{StampFloor, StampFloorUpdate};
 
 pub(crate) async fn issue_protocol_hlc(realm_id: &str) -> anyhow::Result<arkret_sdk::Hlc> {

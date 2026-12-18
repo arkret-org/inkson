@@ -1179,7 +1179,7 @@ pub(crate) async fn issue_bound_handoff_session(
             let accepted_device_possession_proof = unsigned_proof
                 .attach_signature(signature)
                 .map_err(|error| format!("Finalize accepted-device proof: {error}"))?;
-            let request = arkret_sdk::auth::session_grant::human_session_grant_request(
+            let request = arkret_sdk::session_grant::human_session_grant_request(
                 accepted_device_possession_proof,
             )
             .map_err(|error| format!("Build returning-device session request: {error}"))?;

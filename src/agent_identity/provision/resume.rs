@@ -173,7 +173,7 @@ async fn resume_ceremony_inner(
             &record.authority.principal_id,
             &record.requested_scope,
         )?;
-        let draft = arkret_bootstrap::build_agent_provision_intent(
+        let draft = arkret_event_draft::bootstrap::build_agent_provision_intent(
             &record.authority.principal_id,
             &evidence.principal_control_realm_id,
             &agent_id,
@@ -182,7 +182,7 @@ async fn resume_ceremony_inner(
             &digest,
             arkret_models_identity::handle::HandleVisibility::Private,
             None,
-            arkret_bootstrap::AgentProvisionIntentOptions {
+            arkret_event_draft::bootstrap::AgentProvisionIntentOptions {
                 controller_station_id: record.authority.station_id.clone(),
                 created_at: crate::clock::now_utc(),
             },
