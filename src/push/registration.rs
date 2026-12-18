@@ -584,8 +584,8 @@ fn build_request(
 mod tests {
     use std::sync::Arc;
 
-    use chrono::{Duration, Utc};
     use ed25519_dalek::pkcs8::EncodePrivateKey as _;
+    use jiff::SignedDuration;
 
     use super::*;
     use crate::push::{FcmPushTokenProvider, PushTokenProvider};
@@ -657,8 +657,10 @@ mod tests {
             ),
             device_id: arkret_sdk::DeviceId::new(device.to_owned()).unwrap(),
             station_url: url::Url::parse("https://principal.example/").unwrap(),
-            grant_expires_at: Some(Utc::now() + Duration::hours(1)),
-            stored_at: Utc::now(),
+            grant_expires_at: Some(
+                arkret_canonical::Timestamp::now() + SignedDuration::from_hours(1),
+            ),
+            stored_at: arkret_canonical::Timestamp::now(),
             pending_refresh: None,
         }
     }

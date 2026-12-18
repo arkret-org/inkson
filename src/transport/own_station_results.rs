@@ -146,7 +146,7 @@ pub(crate) fn consent_permits(
     value: &arkret_sdk::SelfConsentCurrentReadResponseBody,
     request: &arkret_sdk::ConsentCurrentReadRequestBody,
     scope: arkret_sdk::ConsentScope,
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
 ) -> bool {
     // Only the SDK chooses and authenticates the response branch before the read.
     match value {
@@ -456,8 +456,10 @@ pub(crate) async fn current_realm_authority_verified(
         .resolve_authority(&request)
         .await?;
     let keys = garth::fetch_historical_station_key_directory(http, &bundle, None, None).await?;
-    let freshness =
-        arkret_identity::RealmAuthorityFreshness::new(chrono::Utc::now(), request.nonce);
+    let freshness = arkret_identity::RealmAuthorityFreshness::new(
+        arkret_canonical::Timestamp::now(),
+        request.nonce,
+    );
     let verified = arkret_identity::verify_realm_authority_bundle(&bundle, &freshness, &keys)?;
     Ok((bundle, verified, keys))
 }

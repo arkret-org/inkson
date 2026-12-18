@@ -213,7 +213,7 @@ fn realm_results_follow_sidebar_names_and_exclude_spaces_and_direct_realms() {
         .revise(|nodes| *nodes = vec![node, space, direct]);
     let mut remark = crate::account_data::RealmRemark::new(
         arkret_sdk::RealmId::new(realm_id.to_owned()).unwrap(),
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     );
     remark.local_name = "My team".into();
     context

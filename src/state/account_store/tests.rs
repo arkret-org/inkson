@@ -85,7 +85,7 @@ async fn incompatible_history_keeps_neighbors_and_survives_an_incremental_write_
     let operation = |id: usize| crate::state::RawOperationRecord {
         operation_id: id.to_string(),
         realm_id: None,
-        received_at: chrono::Utc::now(),
+        received_at: arkret_canonical::Timestamp::now(),
         payload: serde_json::json!({}),
     };
     initial.raw_operations = (0..4).map(operation).collect();

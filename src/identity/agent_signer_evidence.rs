@@ -475,7 +475,7 @@ mod historical_result_tests {
             Some(key)
         );
         let mut independently_timed = entry.clone();
-        independently_timed.accepted_at += chrono::Duration::seconds(1);
+        independently_timed.accepted_at += jiff::SignedDuration::from_secs(1);
         assert_eq!(
             historical_key(&independently_timed, &selector, &entry.recipient_account_id),
             Some(key),
@@ -984,7 +984,7 @@ mod historical_result_tests {
             .verifying_key()
             .to_bytes();
         assert!(!verify_event_producer(&selector, &wrong));
-        selector.accepted_event.created_at += chrono::Duration::seconds(1);
+        selector.accepted_event.created_at += jiff::SignedDuration::from_secs(1);
         assert!(!verify_event_producer(&selector, &key));
     }
 

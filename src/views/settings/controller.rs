@@ -796,7 +796,7 @@ impl SettingsController {
                                 &binding,
                                 None,
                                 &[],
-                                chrono::Duration::minutes(5),
+                                jiff::SignedDuration::from_mins(5),
                                 policy,
                             )
                             .await?)

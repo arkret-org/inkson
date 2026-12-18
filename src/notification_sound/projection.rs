@@ -233,7 +233,7 @@ mod tests {
             None,
             vec![AccountBlocklistSurface::Contacts],
             None,
-            chrono::Utc::now(),
+            arkret_canonical::Timestamp::now(),
         )
         .unwrap();
         let mut snapshot = ClientLocalState {

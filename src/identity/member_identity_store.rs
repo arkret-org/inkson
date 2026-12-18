@@ -438,9 +438,9 @@ mod tests {
                 display_name: name.to_owned(),
                 avatar_blob_ref: None,
             },
-            asserted_at: chrono::DateTime::parse_from_rfc3339("2026-05-27T12:00:00.000Z")
-                .unwrap()
-                .with_timezone(&chrono::Utc),
+            asserted_at: "2026-05-27T12:00:00.000Z"
+                .parse::<arkret_canonical::Timestamp>()
+                .unwrap(),
             expires_at: None,
             proof: MemberIdentityProof {
                 verification_method: arkret_sdk::DidUrl::new(format!("{actor_did}#{device_id}"))
@@ -707,7 +707,7 @@ mod tests {
                 display_name: "Alice".to_owned(),
                 avatar_blob_ref: None,
             },
-            asserted_at: chrono::Utc::now(),
+            asserted_at: arkret_canonical::Timestamp::now(),
             expires_at: None,
             proof: MemberIdentityProof {
                 verification_method: arkret_sdk::DidUrl::new("did:web:alice.example#key-1")

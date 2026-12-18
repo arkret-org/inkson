@@ -166,8 +166,8 @@ fn member_handle_cache_is_realm_and_digest_scoped() {
         Some("sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned()),
         Some("Alice:Example.COM".to_owned()),
         1,
-        Some(Utc::now()),
-        Some(Utc::now() + chrono::Duration::hours(2)),
+        Some(arkret_canonical::Timestamp::now()),
+        Some(arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_hours(2)),
     );
 
     let entry = store

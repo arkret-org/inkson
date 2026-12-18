@@ -62,7 +62,7 @@ pub(crate) fn message_is_redaction_tombstone(candidates: &[&Value]) -> bool {
 
 pub(crate) fn local_redaction_tombstone_for_message(
     message: &ChatMessage,
-    redacted_at: chrono::DateTime<chrono::Utc>,
+    redacted_at: arkret_canonical::Timestamp,
     redaction_ref: Option<&str>,
 ) -> Value {
     let actor_id = message.actor_id.clone();
@@ -93,7 +93,7 @@ pub(crate) fn local_redaction_tombstone_for_message(
 #[derive(Clone, Debug)]
 struct MessageRedactionMarker {
     target_ref: String,
-    redacted_at: chrono::DateTime<chrono::Utc>,
+    redacted_at: arkret_canonical::Timestamp,
     redaction_ref: Option<String>,
 }
 
@@ -133,9 +133,9 @@ fn message_redaction_marker_from_event(event: &Value) -> Option<MessageRedaction
         .filter(|value| !value.is_empty())
         .map(ToOwned::to_owned);
     let redacted_at = first_string_in_candidates(&candidates, &["created_at"])
-        .and_then(|created_at| chrono::DateTime::parse_from_rfc3339(created_at).ok())
-        .map(|timestamp| timestamp.with_timezone(&chrono::Utc))
-        .unwrap_or_else(chrono::Utc::now);
+        .and_then(|created_at| created_at.parse::<arkret_canonical::Timestamp>().ok())
+        .map(|timestamp| timestamp)
+        .unwrap_or_else(arkret_canonical::Timestamp::now);
     Some(MessageRedactionMarker {
         target_ref,
         redacted_at,
@@ -342,10 +342,10 @@ fn fold_revision_message_into(message: &mut ChatMessage, revision: ChatMessage) 
 
 fn message_created_at_from_candidates(
     candidates: &[&Value],
-) -> Option<chrono::DateTime<chrono::Utc>> {
+) -> Option<arkret_canonical::Timestamp> {
     first_string_in_candidates(candidates, &["created_at"])
-        .and_then(|created_at| chrono::DateTime::parse_from_rfc3339(created_at).ok())
-        .map(|timestamp| timestamp.with_timezone(&chrono::Utc))
+        .and_then(|created_at| created_at.parse::<arkret_canonical::Timestamp>().ok())
+        .map(|timestamp| timestamp)
 }
 
 fn message_protocol_message_id_from_candidates(candidates: &[&Value]) -> Option<String> {
@@ -885,8 +885,8 @@ pub(crate) fn text_body_from_message(candidates: &[&Value]) -> Option<String> {
 
 pub(crate) fn short_message_time(value: Option<&str>) -> String {
     value
-        .and_then(|raw| chrono::DateTime::parse_from_rfc3339(raw).ok())
-        .map(|time| time.format("%H:%M").to_string())
+        .and_then(|raw| raw.parse::<arkret_canonical::Timestamp>().ok())
+        .map(|time| time.utc_datetime().strftime("%H:%M").to_string())
         .or_else(|| value.map(ToOwned::to_owned))
         .unwrap_or_default()
 }
@@ -1829,7 +1829,7 @@ pub(crate) fn typing_actor_snapshot_from_signals(
 ) -> TypingActorSnapshot {
     let mut actors = std::collections::BTreeSet::<String>::new();
     let mut next_expires_at_ms: Option<i64> = None;
-    let now = chrono::Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     for body in bodies {
         if value_string_at(body, &["kind"]).unwrap_or_default() != "ak.typing" {
             continue;
@@ -1844,8 +1844,8 @@ pub(crate) fn typing_actor_snapshot_from_signals(
             continue;
         }
         let Some(expires_at) = value_string_at(body, &["expires_at"])
-            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
-            .map(|value| value.with_timezone(&chrono::Utc))
+            .and_then(|value| value.parse::<arkret_canonical::Timestamp>().ok())
+            .map(|value| value)
         else {
             continue;
         };
@@ -1857,7 +1857,7 @@ pub(crate) fn typing_actor_snapshot_from_signals(
         };
         if actor != principal_id {
             actors.insert(actor);
-            let expires_at_ms = expires_at.timestamp_millis();
+            let expires_at_ms = expires_at.as_millisecond();
             next_expires_at_ms = Some(match next_expires_at_ms {
                 Some(current) => current.min(expires_at_ms),
                 None => expires_at_ms,
@@ -1902,15 +1902,15 @@ pub(crate) fn sync_presence_status_message(event: &Value) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
-fn sync_presence_timestamp(event: &Value, field: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+fn sync_presence_timestamp(event: &Value, field: &str) -> Option<arkret_canonical::Timestamp> {
     event
         .get(field)
         .and_then(Value::as_str)
-        .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
-        .map(|value| value.with_timezone(&chrono::Utc))
+        .and_then(|value| value.parse::<arkret_canonical::Timestamp>().ok())
+        .map(|value| value)
 }
 
-fn sync_presence_event_is_live(event: &Value, now: chrono::DateTime<chrono::Utc>) -> bool {
+fn sync_presence_event_is_live(event: &Value, now: arkret_canonical::Timestamp) -> bool {
     event.get("kind").and_then(Value::as_str) == Some("ak.presence")
         && sync_presence_timestamp(event, "expires_at").is_some_and(|expiry| expiry > now)
 }
@@ -1969,12 +1969,12 @@ pub(crate) fn presence_maps_from_sync_events(
             labels.insert(did.clone(), label);
         }
     }
-    let now = chrono::Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     let mut presence_by_actor = std::collections::BTreeMap::<
         String,
         (
             Vec<arkret_sdk::PresenceStatus>,
-            Option<(Option<chrono::DateTime<chrono::Utc>>, String, String)>,
+            Option<(Option<arkret_canonical::Timestamp>, String, String)>,
         ),
     >::new();
     for event in events {

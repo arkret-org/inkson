@@ -226,10 +226,10 @@ pub(crate) fn test_event_notification(
                     .map(|(key, value)| (key.clone(), value.clone()))
                     .collect()
             }),
-            created_at: chrono::DateTime::parse_from_rfc3339("2026-05-29T00:00:00.000Z")
+            created_at: "2026-05-29T00:00:00.000Z"
+                .parse::<arkret_canonical::Timestamp>()
                 .expect("valid test timestamp")
-                .with_timezone(&chrono::Utc)
-                + chrono::Duration::seconds(ordinal as i64),
+                + jiff::SignedDuration::from_secs(ordinal as i64),
             updated_at: None,
         }),
     }
@@ -269,12 +269,12 @@ pub(crate) fn test_invite(ordinal: u64, realm_id: &str) -> Invite {
         .unwrap(),
         capability_grant_refs: Vec::new(),
         state: arkret_sdk::InviteState::Pending,
-        expires_at: chrono::DateTime::parse_from_rfc3339("2027-05-29T00:00:00.000Z")
-            .expect("valid test timestamp")
-            .with_timezone(&chrono::Utc),
-        created_at: chrono::DateTime::parse_from_rfc3339("2026-05-29T00:00:00.000Z")
-            .expect("valid test timestamp")
-            .with_timezone(&chrono::Utc),
+        expires_at: "2027-05-29T00:00:00.000Z"
+            .parse::<arkret_canonical::Timestamp>()
+            .expect("valid test timestamp"),
+        created_at: "2026-05-29T00:00:00.000Z"
+            .parse::<arkret_canonical::Timestamp>()
+            .expect("valid test timestamp"),
         updated_by: None,
         updated_at: None,
     }

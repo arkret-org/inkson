@@ -36,9 +36,10 @@ pub(crate) fn parse_backup_list(payload: &serde_json::Value) -> Vec<BackupSummar
 }
 
 fn backup_created_epoch_ms(row: &BackupSummaryRow) -> Option<i64> {
-    chrono::DateTime::parse_from_rfc3339(&row.created_at)
+    row.created_at
+        .parse::<arkret_canonical::Timestamp>()
         .ok()
-        .map(|dt| dt.timestamp_millis())
+        .map(|dt| dt.as_millisecond())
 }
 
 fn compare_backup_recency_desc(a: &BackupSummaryRow, b: &BackupSummaryRow) -> std::cmp::Ordering {
@@ -60,12 +61,8 @@ pub(crate) fn fmt_backup_timestamp(iso: &str) -> String {
     if iso.is_empty() {
         return "Unknown time".to_owned();
     }
-    chrono::DateTime::parse_from_rfc3339(iso)
-        .map(|dt| {
-            dt.with_timezone(&chrono::Utc)
-                .format("%Y-%m-%d %H:%M UTC")
-                .to_string()
-        })
+    iso.parse::<arkret_canonical::Timestamp>()
+        .map(|dt| dt.utc_datetime().strftime("%Y-%m-%d %H:%M UTC").to_string())
         .unwrap_or_else(|_| iso.to_owned())
 }
 

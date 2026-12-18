@@ -1,11 +1,10 @@
-use chrono::{TimeZone as _, Utc};
 use serde_json::json;
 
 use crate::mls_api_helpers;
 
 #[test]
 fn keypackage_upload_rejects_retired_batch_signature() {
-    let timestamp = Utc.timestamp_opt(1_774_310_400, 0).single().unwrap();
+    let timestamp = arkret_canonical::Timestamp::from_parts(1_774_310_400, 0).unwrap();
     let principal_id = crate::mls_api_helpers::principal_core_id("did:web:alice.example").unwrap();
     let request = arkret_models_crypto::KeyPackagesUploadRequestBody {
         endpoint_auth_bundles: Vec::new(),
@@ -26,7 +25,7 @@ fn keypackage_upload_rejects_retired_batch_signature() {
             keypackage: arkret_sdk::Base64UrlString::new("AA").unwrap(),
             cipher_suites: vec!["MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519".to_owned()],
             capabilities: vec!["ak.content.v1".to_owned()],
-            expires_at: timestamp + chrono::Duration::days(7),
+            expires_at: timestamp + jiff::SignedDuration::from_hours((7) * 24),
             created_at: timestamp,
             last_resort: None,
         }],

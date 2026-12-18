@@ -1,16 +1,17 @@
 //! The pending transcript is not authority. Only a fresh, locally verified
 //! human endpoint may countersign after the candidate has proved possession.
 use anyhow::{Result, anyhow, ensure};
+use arkret_canonical::Timestamp;
 use arkret_signatures::endpoint_auth::candidate::{
     EndpointCapabilityCandidateProof as Proof, EndpointCapabilityProposal as Proposal,
 };
 use arkret_wire::{AccountId, Base64UrlString, EndpointCapabilityCert, EndpointSubject};
-use chrono::{DateTime, Duration, Utc};
+use jiff::SignedDuration;
 
 fn issuer(
     account: &AccountId,
     subject: EndpointSubject,
-    at: DateTime<Utc>,
+    at: Timestamp,
 ) -> Result<(Proposal, Base64UrlString)> {
     let scope = crate::secure_key_store::active_device_seed_scope().ok_or_else(|| {
         anyhow!(
@@ -32,7 +33,7 @@ fn issuer(
         account,
         &device,
         &auth,
-        Utc::now(),
+        arkret_canonical::Timestamp::now(),
     )?;
     let anchor = &entry
         .bundle
@@ -46,12 +47,12 @@ fn issuer(
         "A second-level device cannot approve another endpoint. Use the anchor device or a first-level device, or recover your account."
     );
     let end = at
-        + Duration::days(
-            if matches!(subject, EndpointSubject::EphemeralSession { .. }) {
+        + jiff::SignedDuration::from_hours(
+            (if matches!(subject, EndpointSubject::EphemeralSession { .. }) {
                 1
             } else {
                 90
-            },
+            }) * 24,
         );
     let (key, expires_at) = if let Some(parent) = path.last() {
         ensure!(at >= parent.not_before, "issuer not yet valid");
@@ -103,7 +104,7 @@ pub(crate) async fn issue(
     .ok_or_else(|| anyhow!("issuing authority unavailable"))?;
     let (current, key) = issuer(account, subject, frozen.not_before)?;
     ensure!(&current == frozen, "issuer, generation or validity changed");
-    let now = Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     frozen.validate_exchange(now, current.device_generation)?;
     let input = proof.issuer_signing_input(frozen, now)?;
     let signer =
@@ -157,7 +158,7 @@ pub(crate) async fn answer(
     let minimum =
         garth::endpoint_auth::highest_generation(store.as_ref(), &target.account_id).await?;
     let subject = device_subject(target)?;
-    let now = Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     proposal.validate_exchange(now, minimum)?;
     ensure!(
         proposal.account_id == target.account_id
@@ -205,8 +206,14 @@ pub(crate) async fn reconfirm_holder(
     let pending = http
         .exchange_endpoint_reconfirmation(&request(None)?)
         .await?;
-    garth::endpoint_auth::pin_reconfirmation(store.as_ref(), account, device, &pending, Utc::now())
-        .await?;
+    garth::endpoint_auth::pin_reconfirmation(
+        store.as_ref(),
+        account,
+        device,
+        &pending,
+        arkret_canonical::Timestamp::now(),
+    )
+    .await?;
     let proposal: Proposal = pending.candidate.clone().into();
     let proof =
         arkret_signatures::endpoint_auth::sign_endpoint_input(&proposal.signing_input()?, seed)?;
@@ -226,8 +233,14 @@ pub(crate) async fn reconfirm_holder(
             && signed.candidate_pop_signature == Some(proof),
         "holder confirmation was replaced"
     );
-    garth::endpoint_auth::pin_reconfirmation(store.as_ref(), account, device, &signed, Utc::now())
-        .await?;
+    garth::endpoint_auth::pin_reconfirmation(
+        store.as_ref(),
+        account,
+        device,
+        &signed,
+        arkret_canonical::Timestamp::now(),
+    )
+    .await?;
     Ok(())
 }
 
@@ -435,8 +448,9 @@ pub(crate) async fn gather_reconfirmation(
         .transpose()?
     {
         Some(prior)
-            if prior.not_before + Duration::seconds(900) >= Utc::now()
-                && prior.expires_at > Utc::now() =>
+            if prior.not_before + SignedDuration::from_secs(900)
+                >= arkret_canonical::Timestamp::now()
+                && prior.expires_at > arkret_canonical::Timestamp::now() =>
         {
             ensure!(
                 prior.account_id == *account
@@ -459,13 +473,13 @@ pub(crate) async fn gather_reconfirmation(
         candidate: frozen.clone().into(),
     };
     let proof = loop {
-        frozen.validate_exchange(Utc::now(), old_generation + 1)?;
+        frozen.validate_exchange(arkret_canonical::Timestamp::now(), old_generation + 1)?;
         let response = http.register_endpoint_reconfirmation(&command).await?;
         garth::endpoint_auth::verify_registered_reconfirmation(
             store.as_ref(),
             account,
             &response,
-            Utc::now(),
+            arkret_canonical::Timestamp::now(),
         )
         .await?;
         ensure!(

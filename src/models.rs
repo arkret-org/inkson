@@ -1048,7 +1048,7 @@ impl From<arkret_wire::StreamScanResponseBody> for BackfillView {
 ///
 /// The former hand-rolled weakly-typed mirror (all-`String`
 /// fields) duplicated the SDK's authoritative strongly-typed model
-/// (`Did` / `Handle` / `DateTime<Utc>`) and had already drifted in field
+/// (`Did` / `Handle` / `Timestamp`) and had already drifted in field
 /// declaration order. Re-export the SDK type; `subject_id` (principal
 /// DID) remains the ONLY authoritative field — the `*_at_time` fields
 /// are compose-time audit metadata only.

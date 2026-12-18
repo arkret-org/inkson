@@ -12,19 +12,19 @@ use arkret_sdk::{
 use arkret_signatures::PublicKeyMaterial;
 use arkret_signatures::detached_object::sign_detached_object;
 use arkret_test_kit::signed_event::SignedEventFixtureBuilder;
-use chrono::{Duration, TimeZone, Utc};
 use ed25519_dalek::SigningKey;
+use jiff::SignedDuration;
 use serde_json::{Value, json};
 
 const STATION: &str = "did:web:station.example";
 const NONCE: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE";
 
-fn time(seconds: i64) -> chrono::DateTime<Utc> {
-    Utc.timestamp_opt(1_800_000_000 + seconds, 0).unwrap()
+fn time(seconds: i64) -> arkret_canonical::Timestamp {
+    arkret_canonical::Timestamp::from_parts(1_800_000_000 + seconds, 0).unwrap()
 }
 
 /// Fixture timeline: `1_800_000_000 + seconds`.
-pub(crate) fn fixture_time(seconds: i64) -> chrono::DateTime<Utc> {
+pub(crate) fn fixture_time(seconds: i64) -> arkret_canonical::Timestamp {
     time(seconds)
 }
 
@@ -109,10 +109,10 @@ impl FixtureStation {
         &self,
         bundle: &mut RealmAuthorityBundle,
         nonce: Base64UrlString,
-        issued_at: chrono::DateTime<Utc>,
+        issued_at: arkret_canonical::Timestamp,
     ) {
         bundle.current_assertion.nonce = nonce;
-        bundle.current_assertion.expires_at = issued_at + Duration::seconds(300);
+        bundle.current_assertion.expires_at = issued_at + SignedDuration::from_secs(300);
         let unsigned = arkret_sdk::canonical::canonical::unsigned_value(
             &bundle.current_assertion,
             &["signature"],
@@ -498,7 +498,7 @@ pub(crate) fn endpoint_anchor() -> &'static arkret_test_kit::pcr_genesis::HumanP
 
 /// Real WebVH authority for tests that exercise a live or persisted directory.
 pub(crate) fn anchor_directory(
-    observed: chrono::DateTime<chrono::Utc>,
+    observed: arkret_canonical::Timestamp,
 ) -> arkret_models_crypto::KeysQueryResponseBody {
     let f = endpoint_anchor();
     let entry = &f.endpoint_auth_bundle;
@@ -518,7 +518,7 @@ pub(crate) fn anchor_directory(
                 "authorized_device_generation":cert.device_generation,
                 "device_status":"active",
                 "attested_at":arkret_sdk::canonical::format_timestamp_canonical(observed),
-                "expires_at":arkret_sdk::canonical::format_timestamp_canonical(observed+chrono::Duration::minutes(5)),
+                "expires_at":arkret_sdk::canonical::format_timestamp_canonical(observed+jiff::SignedDuration::from_mins(5)),
                 "authorization_window":{"not_before":arkret_sdk::canonical::format_timestamp_canonical(cert.issued_at),"expires_at": null}
             }
         }}}],
@@ -530,7 +530,7 @@ pub(crate) fn agent_endpoint(
     agent_id: arkret_wire::DidCoreId,
     method: arkret_wire::DidUrl,
     seed: [u8; 32],
-    at: chrono::DateTime<chrono::Utc>,
+    at: arkret_canonical::Timestamp,
 ) -> arkret_wire::EndpointAuthBundleEntry {
     use arkret_signatures::endpoint_auth::candidate::EndpointCapabilityProposal;
     use arkret_signatures::endpoint_auth::sign_endpoint_input;
@@ -557,8 +557,8 @@ pub(crate) fn agent_endpoint(
             )
             .unwrap(),
         },
-        not_before: at - chrono::Duration::minutes(1),
-        expires_at: at + chrono::Duration::days(1),
+        not_before: at - jiff::SignedDuration::from_mins(1),
+        expires_at: at + jiff::SignedDuration::from_hours((1) * 24),
     };
     let proof = proposal
         .clone()

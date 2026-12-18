@@ -1,6 +1,7 @@
 //! Direct-authorization (`0940`) local verification and payload builders for
 //! owned Agent runtime keys.
 
+use arkret_canonical::Timestamp;
 use arkret_models_collaboration::agent_operations::KeyState;
 use arkret_models_collaboration::events_payloads::agent::{
     AgentKeyAuthorizePayload, AgentKeyAuthorizePayloadRuntimeAttestation, AgentKeyRevokePayload,
@@ -10,7 +11,6 @@ use arkret_wire::{
     AccountId, AgentRuntimeAttestationKind, AgentRuntimeKeyClaim, AuditReasonText, DidUrl, Hash,
     NonEmptyString,
 };
-use chrono::{DateTime, Utc};
 
 use crate::views::helpers::short_protocol_id;
 
@@ -41,7 +41,7 @@ pub(super) fn verify_imported_agent_claim(
     raw_json: &str,
     key_state: &KeyState,
     active_controller: &AccountId,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<VerifiedAgentKeyClaim, String> {
     let trimmed = raw_json.trim();
     if trimmed.is_empty() {
@@ -204,7 +204,7 @@ pub(super) fn build_direct_authorize_payload(
 pub(super) fn build_direct_revoke_payload(
     key_state: &KeyState,
     key_id: NonEmptyString,
-    revoked_at: DateTime<Utc>,
+    revoked_at: Timestamp,
 ) -> anyhow::Result<AgentKeyRevokePayload> {
     let payload = AgentKeyRevokePayload {
         agent_id: key_state.agent_id.clone(),
@@ -299,8 +299,8 @@ mod tests {
     use arkret_models_collaboration::events_payloads::agent::AgentKeyScope;
     use arkret_models_kernel::governance::agent_artifacts::AgentKeyAuthorizationState;
     use arkret_wire::{DidCoreId, EventId, RealmId, StreamCommitId};
-    use chrono::TimeDelta;
     use ed25519_dalek::SigningKey;
+    use jiff::SignedDuration;
 
     use super::*;
 
@@ -347,7 +347,9 @@ mod tests {
     #[test]
     fn valid_claim_verifies_and_builds_authorize_payload_with_supersedes() {
         let (controller, agent_account, key_state) = sample_key_state();
-        let now = DateTime::<Utc>::from_timestamp_millis(1_760_000_000_000).unwrap();
+        let now = arkret_canonical::Timestamp::from_millisecond(1_760_000_000_000)
+            .ok()
+            .unwrap();
         let signing = SigningKey::from_bytes(&[7u8; 32]);
         let claim = arkret_signatures::agent::build_agent_runtime_key_claim(
             &signing,
@@ -355,8 +357,8 @@ mod tests {
             controller.clone(),
             key_state.principal_control_realm_id.clone(),
             None,
-            now - TimeDelta::seconds(10),
-            now + TimeDelta::seconds(300),
+            now - SignedDuration::from_secs(10),
+            now + SignedDuration::from_secs(300),
         )
         .unwrap();
         let raw = serde_json::to_string(&claim).unwrap();
@@ -375,7 +377,7 @@ mod tests {
                 .unwrap(),
             endpoint_subject: runtime_subject(&verified, &key_state, key_id.as_str()).unwrap(),
             not_before: now,
-            expires_at: now + TimeDelta::days(30),
+            expires_at: now + jiff::SignedDuration::from_hours((30) * 24),
         };
         let proof = proposal
             .clone()
@@ -410,7 +412,9 @@ mod tests {
     #[test]
     fn bare_pubkey_wrong_target_expired_and_bad_pop_are_rejected() {
         let (controller, agent_account, key_state) = sample_key_state();
-        let now = DateTime::<Utc>::from_timestamp_millis(1_760_000_000_000).unwrap();
+        let now = arkret_canonical::Timestamp::from_millisecond(1_760_000_000_000)
+            .ok()
+            .unwrap();
         let signing = SigningKey::from_bytes(&[11u8; 32]);
 
         // Bare public key rejected.
@@ -425,8 +429,8 @@ mod tests {
             controller.clone(),
             key_state.principal_control_realm_id.clone(),
             None,
-            now - TimeDelta::seconds(600),
-            now - TimeDelta::seconds(1),
+            now - SignedDuration::from_secs(600),
+            now - SignedDuration::from_secs(1),
         )
         .unwrap();
         assert!(
@@ -450,8 +454,8 @@ mod tests {
             other_controller,
             key_state.principal_control_realm_id.clone(),
             None,
-            now - TimeDelta::seconds(5),
-            now + TimeDelta::seconds(300),
+            now - SignedDuration::from_secs(5),
+            now + SignedDuration::from_secs(300),
         )
         .unwrap();
         assert!(
@@ -471,8 +475,8 @@ mod tests {
             controller.clone(),
             key_state.principal_control_realm_id.clone(),
             None,
-            now - TimeDelta::seconds(5),
-            now + TimeDelta::seconds(300),
+            now - SignedDuration::from_secs(5),
+            now + SignedDuration::from_secs(300),
         )
         .unwrap();
         tampered.proof_of_possession.signature =
@@ -491,7 +495,9 @@ mod tests {
     #[test]
     fn direct_revoke_payload_validates_cleanly() {
         let (_, _, key_state) = sample_key_state();
-        let now = DateTime::<Utc>::from_timestamp_millis(1_760_000_000_000).unwrap();
+        let now = arkret_canonical::Timestamp::from_millisecond(1_760_000_000_000)
+            .ok()
+            .unwrap();
         let payload = build_direct_revoke_payload(
             &key_state,
             NonEmptyString::new("agent-key-old").unwrap(),

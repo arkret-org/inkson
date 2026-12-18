@@ -183,7 +183,8 @@ async fn prepare_identity_binding_impl(
                     handoff,
                     device,
                     recovery_key,
-                ).await?
+                )
+                .await?
             };
             (checkpoint, true)
         }
@@ -356,7 +357,7 @@ async fn prepare_identity_binding_impl(
             device_id: arkret_sdk::DeviceId::new(device.to_owned())?,
             station_url: url::Url::parse(&handoff.station_url)?,
             grant_expires_at: Some(completion.session_grant.expires_at),
-            stored_at: chrono::Utc::now(),
+            stored_at: arkret_canonical::Timestamp::now(),
             pending_refresh: None,
         };
         let dpop_device_key = completion.dpop_device_key.clone();

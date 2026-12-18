@@ -81,7 +81,7 @@ type LocalBoxFuture<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = ()>
 #[derive(Clone, Debug, PartialEq)]
 pub struct AdmittedSignal {
     /// Authenticated envelope time for historical policy evaluation only.
-    pub sent_at: chrono::DateTime<chrono::Utc>,
+    pub sent_at: arkret_canonical::Timestamp,
     /// The verified sender actor, endpoint and scope the sequence high-water
     /// was enforced against.
     pub domain: arkret_sdk::SignalSequenceDomain,
@@ -99,7 +99,7 @@ pub struct AdmittedSignal {
     /// The earlier of the outer `expires_at` and `sent_at + ttl_ms`, as the
     /// receiver computed it. The rail carries no durable coordinates, so this
     /// is the only instant a TTL projection needs.
-    pub expires_at: chrono::DateTime<chrono::Utc>,
+    pub expires_at: arkret_canonical::Timestamp,
 }
 
 impl AdmittedSignal {
@@ -168,7 +168,7 @@ pub trait SignalProductSink {
     }
     fn retain_message_streams(&self, _eligible: &[AdmittedSignal]) {}
 
-    fn advance_clock(&self, now: chrono::DateTime<chrono::Utc>);
+    fn advance_clock(&self, now: arkret_canonical::Timestamp);
 }
 
 #[derive(Clone, Default)]
@@ -189,7 +189,7 @@ impl SignalProductSink for NoopSignalProductSink {
 
     fn read_receipt(&self, _plaintext: &AdmittedSignal, _policy: &arkret_sdk::ReadReceiptPolicy) {}
 
-    fn advance_clock(&self, _now: chrono::DateTime<chrono::Utc>) {}
+    fn advance_clock(&self, _now: arkret_canonical::Timestamp) {}
 }
 
 pub type SharedSignalProductSink = Rc<dyn SignalProductSink>;
@@ -239,7 +239,7 @@ impl SignalProductSink for SignalProductRouter {
         self.sink.borrow().retain_message_streams(eligible);
     }
 
-    fn advance_clock(&self, now: chrono::DateTime<chrono::Utc>) {
+    fn advance_clock(&self, now: arkret_canonical::Timestamp) {
         self.sink.borrow().advance_clock(now);
     }
 }

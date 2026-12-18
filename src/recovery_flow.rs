@@ -287,7 +287,7 @@ pub(crate) fn founding_recovery_policy(
     device: &arkret_sdk::DeviceId,
     keys: &arkret_sdk::identity_root::IdentityRecoveryKeyMaterial,
     signer: &crate::event_signer::InksonEventSigner,
-    at: chrono::DateTime<chrono::Utc>,
+    at: arkret_canonical::Timestamp,
 ) -> anyhow::Result<RecoveryPolicy> {
     let method = format!("{principal}#{device}");
     let value = build_signed_genesis_recovery_policy_with_raw_signer(
@@ -308,7 +308,7 @@ fn build_signed_genesis_recovery_policy_with_raw_signer(
     trust_domain: &str,
     key_material: &arkret_sdk::identity_root::IdentityRecoveryKeyMaterial,
     verification_method: &str,
-    founding: Option<(&arkret_sdk::DeviceId, chrono::DateTime<chrono::Utc>)>,
+    founding: Option<(&arkret_sdk::DeviceId, arkret_canonical::Timestamp)>,
     sign_raw: impl Fn(&[u8]) -> Result<Vec<u8>, crate::event_signer::EventSignerError>,
 ) -> anyhow::Result<Value> {
     let trust_domain = trust_domain.trim();
@@ -453,7 +453,7 @@ pub async fn ensure_active_recovery_policy(
                 && endpoint_policy_core(policy)? == cert.initial_recovery_policy,
             "pending recovery policy differs from the registration commitment"
         );
-        validate_recovery_key_pair(policy, key_material, chrono::Utc::now())?;
+        validate_recovery_key_pair(policy, key_material, arkret_canonical::Timestamp::now())?;
         submission
     } else {
         let description = api.describe().await?;
@@ -551,7 +551,7 @@ fn validate_policy_key_material_at(
     summary: &RecoveryPolicySummary,
     account_id: &arkret_sdk::AccountId,
     key_material: &arkret_sdk::identity_root::IdentityRecoveryKeyMaterial,
-    valid_at: chrono::DateTime<chrono::Utc>,
+    valid_at: arkret_canonical::Timestamp,
 ) -> anyhow::Result<DidUrl> {
     if summary.account_id != *account_id {
         anyhow::bail!("active recovery policy account does not match requested account");
@@ -580,7 +580,7 @@ fn validate_policy_key_material_at(
 fn validate_recovery_key_pair(
     policy: &RecoveryPolicy,
     key_material: &arkret_sdk::identity_root::IdentityRecoveryKeyMaterial,
-    valid_at: chrono::DateTime<chrono::Utc>,
+    valid_at: arkret_canonical::Timestamp,
 ) -> anyhow::Result<DidUrl> {
     if policy
         .not_before
@@ -630,7 +630,12 @@ fn validate_active_policy_key_material(
     account_id: &arkret_sdk::AccountId,
     key_material: &arkret_sdk::identity_root::IdentityRecoveryKeyMaterial,
 ) -> anyhow::Result<DidUrl> {
-    validate_policy_key_material_at(summary, account_id, key_material, chrono::Utc::now())
+    validate_policy_key_material_at(
+        summary,
+        account_id,
+        key_material,
+        arkret_canonical::Timestamp::now(),
+    )
 }
 
 fn frozen_recovery_unlock_verification_method(
@@ -652,7 +657,7 @@ fn frozen_recovery_unlock_verification_method(
             "recovery unlock proof requires a pending session or its exact verified replay"
         );
     }
-    if session.expires_at <= chrono::Utc::now() {
+    if session.expires_at <= arkret_canonical::Timestamp::now() {
         anyhow::bail!("recovery unlock proof requires an unexpired recovery session");
     }
     if session.account_id != policy.account_id
@@ -829,7 +834,7 @@ mod tests {
                 [61; 32],
             ))
             .unwrap(),
-            created_at: crate::clock::now_utc_canonical() - chrono::Duration::minutes(1),
+            created_at: crate::clock::now_utc_canonical() - jiff::SignedDuration::from_mins(1),
         })
         .unwrap();
         let principal_did = holder.resolution.did;
@@ -910,8 +915,8 @@ mod tests {
         ];
         // Exercise a whole-second expiry: chrono's generic JSON serializer
         // omits .000, whereas the wire contract requires millisecond precision.
-        let expires_at = chrono::DateTime::from_timestamp(
-            (chrono::Utc::now() + chrono::Duration::minutes(15)).timestamp(),
+        let expires_at = arkret_canonical::Timestamp::from_parts(
+            (arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(15)).as_second(),
             0,
         )
         .unwrap();
@@ -957,9 +962,9 @@ mod tests {
             "publication_authority_context_digest": format!("sha256:{}", "ab".repeat(32)),
             "challenge": arkret_sdk::canonical::base64url_encode([2; 32]),
             "state": "pending",
-            "expires_at": expires_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-            "created_at": created_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-            "updated_at": created_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            "expires_at": expires_at.utc_datetime().strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
+            "created_at": created_at.utc_datetime().strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
+            "updated_at": created_at.utc_datetime().strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
         }))
         .unwrap();
         session.validate_shape().unwrap();

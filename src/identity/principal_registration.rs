@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 
 use anyhow::{Context as _, anyhow};
 use arkret_sdk::EventPayloadExt as _;
-use chrono::{Timelike as _, Utc};
 use url::Url;
 
 use crate::state::{
@@ -23,7 +22,9 @@ pub async fn prepare_registration_checkpoint(
     )?;
     let endpoint =
         Url::parse(&handoff.station_url).context("Station URL cannot drive did:webvh inception")?;
-    let created_at = Utc::now().with_nanosecond(0).unwrap_or_else(Utc::now);
+    let created_at = arkret_canonical::Timestamp::now()
+        .replace_nanosecond(0)
+        .unwrap_or_else(arkret_canonical::Timestamp::now);
     let local_id = handoff
         .request_id
         .trim()
@@ -49,8 +50,13 @@ pub async fn prepare_registration_checkpoint(
             witness_policy: None,
         },
     )?;
-    let genesis_hlc = crate::signing_stamp::issue_station_scoped_hlc(&handoff.audience_id).await?.to_string();
-    let normalized_did_document = serde_json::from_value(draft.log_entry["state"].clone())
+    let genesis_hlc = crate::signing_stamp::issue_station_scoped_hlc(&handoff.audience_id)
+        .await?
+        .to_string();
+    let raw_document: arkret_sdk::W3cDidDocument =
+        serde_json::from_value(draft.log_entry["state"].clone())
+            .context("prepared did:webvh inception has no DID document")?;
+    let normalized_did_document = arkret_sdk::NormalizedDidDocument::try_from(&raw_document)
         .context("prepared did:webvh inception has no normalized DID document")?;
     let log_entry: BTreeMap<String, serde_json::Value> =
         serde_json::from_value(draft.log_entry.clone())
@@ -149,7 +155,9 @@ pub async fn recover_registration_checkpoint_from_reservation(
     let genesis_created_at = validated
         .did_version_time
         .context("reserved registration anchor has no native publication time")?;
-    let genesis_hlc = crate::signing_stamp::issue_station_scoped_hlc(&handoff.audience_id).await?.to_string();
+    let genesis_hlc = crate::signing_stamp::issue_station_scoped_hlc(&handoff.audience_id)
+        .await?
+        .to_string();
     Ok(PendingPrincipalRegistration {
         station_url: handoff.station_url.clone(),
         gate_account_base_url: handoff.gate_account_base_url.clone(),
@@ -312,9 +320,10 @@ pub fn prepare_genesis_draft(
     }
 
     let principal_did = checkpoint.did.clone();
-    let created_at = chrono::DateTime::parse_from_rfc3339(&checkpoint.genesis_created_at)
-        .context("persisted genesis creation time is invalid")?
-        .with_timezone(&Utc);
+    let created_at = checkpoint
+        .genesis_created_at
+        .parse::<arkret_canonical::Timestamp>()
+        .context("persisted genesis creation time is invalid")?;
     let validated_anchor = arkret_sdk::identity::validate_principal_registration_anchor(
         &checkpoint.principal_registration_anchor,
     )
@@ -374,7 +383,7 @@ pub async fn complete_account_handoff_binding(
     if checkpoint.account_subject.as_ref() != Some(expected_account_subject) {
         anyhow::bail!("account handoff subject does not match the frozen registration draft");
     }
-    if handoff.expires_at <= Utc::now() {
+    if handoff.expires_at <= arkret_canonical::Timestamp::now() {
         anyhow::bail!("account handoff expired; authenticate the account again");
     }
     if handoff.holder_jkt != dpop.jkt() {
@@ -523,8 +532,11 @@ pub async fn complete_account_handoff_binding(
 
     check_registration_result_binding(checkpoint, &register_request, &binding_receipt)?;
     let grant = register_outcome.issued_session;
-    let session_grant =
-        garth::SessionGrantState::from_initial_registration_outcome(&initial, grant, Utc::now())?;
+    let session_grant = garth::SessionGrantState::from_initial_registration_outcome(
+        &initial,
+        grant,
+        arkret_canonical::Timestamp::now(),
+    )?;
     let session_private_key_pem = dpop.session_signing_key_pkcs8_pem()?.to_string();
     let dpop_device_key =
         crate::identity::account_auth::grant_dpop::dpop_device_key_record_from_seed(
@@ -604,7 +616,11 @@ pub(crate) fn prepare_registration_checkpoint_for_test(
     device_id: &str,
     recovery_key: &str,
 ) -> anyhow::Result<PendingPrincipalRegistration> {
-    crate::signing_stamp::run_ready_test(prepare_registration_checkpoint(handoff, device_id, recovery_key))
+    crate::signing_stamp::run_ready_test(prepare_registration_checkpoint(
+        handoff,
+        device_id,
+        recovery_key,
+    ))
 }
 
 #[cfg(test)]
@@ -612,7 +628,10 @@ fn recover_registration_checkpoint_from_reservation_for_test(
     handoff: &PendingAccountHandoff,
     recovery_key: &str,
 ) -> anyhow::Result<PendingPrincipalRegistration> {
-    crate::signing_stamp::run_ready_test(recover_registration_checkpoint_from_reservation(handoff, recovery_key))
+    crate::signing_stamp::run_ready_test(recover_registration_checkpoint_from_reservation(
+        handoff,
+        recovery_key,
+    ))
 }
 
 #[cfg(test)]
@@ -792,7 +811,7 @@ mod tests {
             .producer_proof
             .as_mut()
             .unwrap()
-            .created_at += chrono::Duration::seconds(1);
+            .created_at += jiff::SignedDuration::from_secs(1);
         assert!(
             arkret_sdk::verify_pcr_genesis_events(
                 &changed,
@@ -863,10 +882,12 @@ mod tests {
                 "ak:did_core:webvh:z6mkfixture:principal.example",
             )
             .unwrap(),
-            expires_at: Utc::now() + chrono::Duration::minutes(15),
+            expires_at: arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(15),
             lease_id: Some("lease-1".to_owned()),
             lease_fence: Some(fence),
-            lease_expires_at: Some(Utc::now() + chrono::Duration::minutes(15)),
+            lease_expires_at: Some(
+                arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(15),
+            ),
             identity_creation_state: Some(arkret_sdk::IdentityCreationLeaseState::Active),
             reserved_identity: None,
             identity_abandonment: None,
@@ -893,7 +914,8 @@ mod tests {
         renewed.reserved_identity =
             Some(arkret_sdk::ReservedIdentityCreation::from_anchor(anchor).unwrap());
 
-        let recovered = recover_registration_checkpoint_from_reservation_for_test(&renewed, &key).unwrap();
+        let recovered =
+            recover_registration_checkpoint_from_reservation_for_test(&renewed, &key).unwrap();
 
         assert_eq!(recovered.did, first.did);
         assert_eq!(
@@ -920,6 +942,8 @@ mod tests {
             Some(arkret_sdk::ReservedIdentityCreation::from_anchor(anchor).unwrap());
         let wrong = crate::recovery_crypto::generate_recovery_key().unwrap();
 
-        assert!(recover_registration_checkpoint_from_reservation_for_test(&renewed, &wrong).is_err());
+        assert!(
+            recover_registration_checkpoint_from_reservation_for_test(&renewed, &wrong).is_err()
+        );
     }
 }

@@ -486,7 +486,7 @@ pub(super) fn snapshot(
         let last_updated = latest
             .and_then(|message| message.created_at)
             .unwrap_or(session.opened_at)
-            .format("%H:%M:%S")
+            .utc_datetime().strftime("%H:%M:%S")
             .to_string();
         SidecarDeliveryDiagnostics {
             submit,

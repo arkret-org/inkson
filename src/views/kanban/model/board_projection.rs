@@ -1481,11 +1481,11 @@ mod tests {
     /// The fold orders operations by `received_at`, so the first placement has
     /// to be observably later than the create it places.
     fn one_second_after(created_at: &str) -> String {
-        let when = chrono::DateTime::parse_from_rfc3339(created_at)
+        let when = created_at
+            .parse::<arkret_canonical::Timestamp>()
             .expect("fixture timestamp is RFC3339")
-            .checked_add_signed(chrono::Duration::seconds(1))
-            .expect("fixture timestamp does not overflow")
-            .with_timezone(&chrono::Utc);
+            .checked_add(jiff::SignedDuration::from_secs(1))
+            .expect("fixture timestamp does not overflow");
         arkret_sdk::canonical::format_timestamp_canonical(when)
     }
 
@@ -1892,9 +1892,7 @@ mod tests {
         RawOperationRecord {
             operation_id: operation_id.to_owned(),
             realm_id: Some(REALM.to_owned()),
-            received_at: chrono::DateTime::parse_from_rfc3339(received_at)
-                .unwrap()
-                .with_timezone(&chrono::Utc),
+            received_at: received_at.parse::<arkret_canonical::Timestamp>().unwrap(),
             payload,
         }
     }

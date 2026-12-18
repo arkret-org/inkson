@@ -31,7 +31,7 @@ pub(crate) fn ordinary_mls_identity(
             &authority,
             &device_id,
             &authorization,
-            chrono::Utc::now(),
+            arkret_canonical::Timestamp::now(),
         )
         .map_err(|e| e.to_string())?;
         let signing_key = signer
@@ -341,7 +341,7 @@ fn build_mls_keypackage_claim_request_with_requester(
             arkret_sdk::PeerKeyPackageClaimPurpose::RealmMembership
         },
         required_capabilities: mls_keypackage_claim_required_capabilities()?,
-        expires_at: signed_at + chrono::Duration::minutes(5),
+        expires_at: signed_at + jiff::SignedDuration::from_mins(5),
         target_device_ids,
         target_keypackage_ref: None,
         target_agent_id,
@@ -476,7 +476,7 @@ mod tests {
                 panic!("test fixture requires a human-device record")
             }
         };
-        let expires_at = crate::clock::now_utc() + chrono::Duration::minutes(5);
+        let expires_at = crate::clock::now_utc() + jiff::SignedDuration::from_mins(5);
         arkret_sdk::KeyPackageClaimRecord {
             claim_attestation: crate::test_support::device_claim_attestation(
                 record,

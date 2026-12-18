@@ -346,8 +346,8 @@ fn contact_remark_pinned_builder_preserves_private_fields() {
 fn every_contact_remark_edit_preserves_the_fields_it_did_not_touch() {
     let actor_did = "did:web:alice.example";
     let principal_id = crate::mls_api_helpers::principal_core_id(actor_did).unwrap();
-    let saved_at: chrono::DateTime<chrono::Utc> = "2026-06-05T00:00:00.000Z".parse().unwrap();
-    let later: chrono::DateTime<chrono::Utc> = "2026-06-06T00:00:00.000Z".parse().unwrap();
+    let saved_at: arkret_canonical::Timestamp = "2026-06-05T00:00:00.000Z".parse().unwrap();
+    let later: arkret_canonical::Timestamp = "2026-06-06T00:00:00.000Z".parse().unwrap();
     let existing = ContactRemark {
         version: 1,
         subject: ContactRemarkSubject {
@@ -411,8 +411,8 @@ fn every_contact_remark_edit_preserves_the_fields_it_did_not_touch() {
 #[test]
 fn an_explicit_confirmation_refreshes_only_the_baseline() {
     let principal_id = crate::mls_api_helpers::principal_core_id("did:web:alice.example").unwrap();
-    let saved_at: chrono::DateTime<chrono::Utc> = "2026-06-05T00:00:00.000Z".parse().unwrap();
-    let later: chrono::DateTime<chrono::Utc> = "2026-06-06T00:00:00.000Z".parse().unwrap();
+    let saved_at: arkret_canonical::Timestamp = "2026-06-05T00:00:00.000Z".parse().unwrap();
+    let later: arkret_canonical::Timestamp = "2026-06-06T00:00:00.000Z".parse().unwrap();
     let mut existing = ContactRemark::new(principal_id.clone(), "Alice from Ops", saved_at);
     existing.confirmed_display_name = Some("Alice Zhang".to_owned());
     existing.note = "met at launch".to_owned();
@@ -445,7 +445,7 @@ fn an_explicit_confirmation_refreshes_only_the_baseline() {
 #[test]
 fn clearing_the_last_holder_field_leaves_nothing_to_store() {
     let principal_id = crate::mls_api_helpers::principal_core_id("did:web:alice.example").unwrap();
-    let saved_at: chrono::DateTime<chrono::Utc> = "2026-06-05T00:00:00.000Z".parse().unwrap();
+    let saved_at: arkret_canonical::Timestamp = "2026-06-05T00:00:00.000Z".parse().unwrap();
     let existing = ContactRemark::new(principal_id.clone(), "Alice from Ops", saved_at);
     let cleared = ContactRemarkEdit::Petname(String::new()).apply(
         principal_id.clone(),
@@ -488,7 +488,7 @@ fn typed_blocklist_entries_filter_by_closed_mode_surface_and_expiry() {
     assert!(!requires_contact_tombstone(
         &[entry.clone()],
         &actor,
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     ));
     assert!(!suppresses_notifications(
         &[entry.clone()],
@@ -502,7 +502,7 @@ fn typed_blocklist_entries_filter_by_closed_mode_surface_and_expiry() {
     assert!(!requires_contact_tombstone(
         &[entry.clone()],
         &actor,
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     ));
     assert!(suppresses_notifications(
         &[entry.clone()],
@@ -515,13 +515,13 @@ fn typed_blocklist_entries_filter_by_closed_mode_surface_and_expiry() {
     assert!(requires_contact_tombstone(
         &[entry.clone()],
         &actor,
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     ));
     entry.expires_at = Some("2020-01-01T00:00:00.000Z".parse().unwrap());
     assert!(!requires_contact_tombstone(
         &[entry.clone()],
         &actor,
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     ));
     assert!(!suppresses_notifications(
         &[entry],
@@ -546,7 +546,7 @@ fn contact_rules_distinguish_default_visibility_from_attention() {
         None,
         vec![AccountBlocklistSurface::Contacts],
         None,
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     )
     .unwrap();
 
@@ -634,7 +634,7 @@ fn actor_blocklist_never_merges_same_principal_at_different_stations() {
     let first = blocklist_test_actor("ak:did_core:web:station-a.example");
     let second = blocklist_test_actor("ak:did_core:web:station-b.example");
     let mut entries = Vec::new();
-    let now = chrono::Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     assert!(!block_user_in(
         &mut entries,
         "ak:did_core:web:alice.example",

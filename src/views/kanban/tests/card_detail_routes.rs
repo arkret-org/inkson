@@ -12,7 +12,7 @@ fn uncertain_card_delivery_blocks_a_second_event_without_rebasing_the_open_draft
     let mut operation = RawOperationRecord {
         operation_id: "draft-write".to_owned(),
         realm_id: Some(TEST_REALM_ID.to_owned()),
-        received_at: chrono::Utc::now(),
+        received_at: arkret_canonical::Timestamp::now(),
         payload: json!({
             "kind":"ak.strand.update", "write_state":"queued", "body":{"strand_id":current.id,"patch":{"tracks.synthesis.content":{"type":"text/plain","text":"local edit"}}}
         }),
@@ -138,7 +138,7 @@ fn accepted_card_route_migrates_only_its_local_handle_with_a_complete_basis() {
     let receipt = RawOperationRecord {
         operation_id: local_id.to_owned(),
         realm_id: Some(TEST_REALM_ID.to_owned()),
-        received_at: chrono::Utc::now(),
+        received_at: arkret_canonical::Timestamp::now(),
         payload: json!({
             "kind": "ak.strand.create",
             "event_id": event_id,
@@ -489,7 +489,7 @@ fn open_pending_card_editor_resolves_its_receipt_without_rebasing_accepted_edits
     let receipt = RawOperationRecord {
         operation_id: local_id.to_owned(),
         realm_id: Some(TEST_REALM_ID.to_owned()),
-        received_at: chrono::Utc::now(),
+        received_at: arkret_canonical::Timestamp::now(),
         payload: json!({
             "kind": "ak.strand.create",
             "event_id": event_id,

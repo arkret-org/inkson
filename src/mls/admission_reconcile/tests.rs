@@ -29,7 +29,7 @@ fn self_authored_membership_join_selects_its_exact_device() {
         },
         actor.clone(),
         serde_json::to_value(payload).unwrap(),
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     )
     .unwrap();
     let mut event = arkret_sdk::AuthoredEvent::finalize_with_digest_suite(
@@ -58,7 +58,7 @@ fn self_authored_membership_join_selects_its_exact_device() {
         realm.clone(),
         701,
         arkret_sdk::DidUrl::new("did:web:authority.example#key-1").unwrap(),
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     );
     let source = arkret_wire::CurrentRevision {
         commit_id: commit.commit_id.clone(),
@@ -254,7 +254,7 @@ fn admission_endpoint_requires_exact_current_join_original() {
         },
         actor.clone(),
         payload.to_value().unwrap(),
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     )
     .unwrap();
     let mut event = arkret_sdk::AuthoredEvent::finalize_with_digest_suite(
@@ -284,7 +284,7 @@ fn admission_endpoint_requires_exact_current_join_original() {
         realm.clone(),
         701,
         arkret_sdk::DidUrl::new("did:web:authority.example#key-1").unwrap(),
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     );
     let source = arkret_wire::CurrentRevision {
         commit_id: commit.commit_id.clone(),

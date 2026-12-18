@@ -305,7 +305,7 @@ impl EventSubmitter {
         let device = MlsCreatorBootstrapDeviceAuthority::from_self_keys_query(
             intent,
             &keys,
-            arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+            arkret_sdk::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
         )?;
         anyhow::ensure!(
             crate::identity::device_directory::local_signer_matches_device_projection(
@@ -964,7 +964,7 @@ mod tests {
             authorization_ref: None,
             applet_id: None,
             external_ref: None,
-            created_at: chrono::Utc::now(),
+            created_at: arkret_canonical::Timestamp::now(),
             semantic_refs: Vec::new(),
             payload: BTreeMap::from([("object".to_owned(), json!({}))]),
             producer_proof: None,

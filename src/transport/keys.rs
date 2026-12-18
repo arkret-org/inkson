@@ -43,7 +43,7 @@ pub async fn query_keys(
             account_id,
             &device_id,
             &outcome,
-            chrono::Utc::now(),
+            arkret_canonical::Timestamp::now(),
         )
         .await?;
     }

@@ -174,9 +174,9 @@ fn chat_message_create_operation_embeds_agent_selector_mention_metadata() {
             )
             .with_mention_text_original("@alice:example.com/summary")
             .with_resolved_at(
-                chrono::DateTime::parse_from_rfc3339("2026-06-11T00:00:00.000Z")
-                    .unwrap()
-                    .with_timezone(&chrono::Utc),
+                "2026-06-11T00:00:00.000Z"
+                    .parse::<arkret_canonical::Timestamp>()
+                    .unwrap(),
             ),
     )];
     let op = production_chat_message_create_operation(

@@ -180,11 +180,11 @@ struct Builder {
 struct FixtureWatchConflict;
 
 // WebVH records whole seconds. Keep identity versions and Realm commits on one ordered clock.
-fn at(position: usize) -> chrono::DateTime<chrono::Utc> {
-    chrono::DateTime::parse_from_rfc3339("2026-09-19T00:00:00.000Z")
+fn at(position: usize) -> arkret_canonical::Timestamp {
+    "2026-09-19T00:00:00.000Z"
+        .parse::<arkret_canonical::Timestamp>()
         .expect("fixed fixture timestamp")
-        .with_timezone(&chrono::Utc)
-        + chrono::Duration::seconds(position as i64)
+        + jiff::SignedDuration::from_secs(position as i64)
 }
 
 fn unsigned<T: Serialize>(value: &T, excluded: &[&str]) -> Result<Value> {
@@ -778,7 +778,7 @@ impl Builder {
                 )?)?,
             },
             not_before: at(5),
-            expires_at: at(5) + chrono::Duration::days(30),
+            expires_at: at(5) + jiff::SignedDuration::from_hours((30) * 24),
         };
         let proof = proposal.clone().with_candidate_pop(sign_endpoint_input(
             &proposal.signing_input()?,
@@ -2220,8 +2220,7 @@ pub(super) fn build(input: Value) -> Result<Value> {
             arkret_models_kernel::governance::membership_invite::InviteCreatePayload::new(
                 account,
                 digest,
-                chrono::DateTime::parse_from_rfc3339("2099-09-27T00:00:00.000Z")?
-                    .with_timezone(&chrono::Utc),
+                "2099-09-27T00:00:00.000Z".parse::<arkret_canonical::Timestamp>()?,
             ),
         )?;
         builder.ids.insert(
@@ -2378,7 +2377,7 @@ fn authority_bundle_with_nonce(input: Value, nonce: Base64UrlString) -> Result<V
         .first()
         .ok_or_else(|| anyhow::anyhow!("authority fixture has no accepted Head"))?
         .clone();
-    let issued_at = chrono::Utc::now();
+    let issued_at = arkret_canonical::Timestamp::now();
     let mut assertion = arkret_wire::RealmAuthorityCurrentAssertion {
         realm_id: fixture.snapshot.realm_id.clone(),
         current_generation: 0,
@@ -2386,7 +2385,7 @@ fn authority_bundle_with_nonce(input: Value, nonce: Base64UrlString) -> Result<V
         last_handoff_ref: None,
         realm_stream_head: head.clone(),
         nonce,
-        expires_at: issued_at + chrono::Duration::minutes(5),
+        expires_at: issued_at + jiff::SignedDuration::from_mins(5),
         // Replaced below after freezing all assertion fields.
         signature: genesis.commit.signature.clone(),
     };
@@ -3049,7 +3048,9 @@ pub(super) fn pairing_create(input: Value) -> Result<Value> {
         PairingProofContext {
             gate_audience_uri: "https://local.host".to_owned(),
             client_nonce: nonce.clone(),
-            issued_at: arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+            issued_at: arkret_sdk::canonical::normalize_timestamp_canonical(
+                arkret_canonical::Timestamp::now(),
+            ),
         },
     )?;
     let signature = key.sign(&unsigned.signing_input()?);

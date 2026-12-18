@@ -34,9 +34,9 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use arkret_canonical::Timestamp;
 use arkret_models_collaboration::signal_message_stream::SignalTargetRef;
 use arkret_models_collaboration::{SidecarSignalSender, SignalProductAuthority};
-use chrono::{DateTime, Utc};
 use garth::RetrySchedule;
 use garth::signal::{
     SignalFrameSource, SignalReceiveOutcome, SignalReceiver, SignalStreamStopReason,
@@ -202,7 +202,7 @@ impl garth::signal::SignalDecryptor for MlsSignalDecryptor {
 #[derive(Clone, Debug)]
 struct LiveSignalBody {
     payload_sequence: u64,
-    expires_at: DateTime<Utc>,
+    expires_at: Timestamp,
     body: Value,
     typing: Option<TypingAdmission>,
 }
@@ -240,7 +240,7 @@ impl LiveSignalProjection {
 
     /// Drop every body at or past its effective expiry. Returns `true` when
     /// the stored set changed.
-    pub fn expire(&mut self, now: DateTime<Utc>) -> bool {
+    pub fn expire(&mut self, now: Timestamp) -> bool {
         let before = self.bodies.len();
         self.bodies.retain(|_, live| live.expires_at > now);
         self.bodies.len() != before
@@ -253,9 +253,9 @@ impl LiveSignalProjection {
         &mut self,
         key: String,
         payload_sequence: u64,
-        expires_at: DateTime<Utc>,
+        expires_at: Timestamp,
         body: Value,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> bool {
         let mut changed = self.expire(now);
         if expires_at <= now {
@@ -301,7 +301,7 @@ impl LiveSignalProjection {
         &mut self,
         signal: &AdmittedSignal,
         body: Value,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> garth::Result<bool> {
         let key = live_signal_projection_key(signal)?;
         if matches!(
@@ -502,7 +502,7 @@ fn product_target(signal: &AdmittedSignal) -> Option<&SignalTargetRef> {
     }
 }
 
-pub(crate) fn preview_authorized(signal: &AdmittedSignal, now: DateTime<Utc>) -> bool {
+pub(crate) fn preview_authorized(signal: &AdmittedSignal, now: Timestamp) -> bool {
     use arkret_policy::signal_authorization as policy;
     if signal.expires_at <= now {
         return false;
@@ -609,7 +609,7 @@ fn call_current_attempt_matches(
 }
 
 impl InksonSignalSink {
-    fn typing_blocked(&self, signal: &AdmittedSignal, now: DateTime<Utc>) -> bool {
+    fn typing_blocked(&self, signal: &AdmittedSignal, now: Timestamp) -> bool {
         self.state_store.read(|store| {
             let Some(realm_id) = signal.scope_ref().realm_id() else {
                 return crate::account_data::hides_typing(
@@ -662,7 +662,7 @@ impl InksonSignalSink {
         &self,
         signal: &AdmittedSignal,
         target: &SignalTargetRef,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> bool {
         let Some(recipient) = self.state_store.read(|store| store.active_authority()) else {
             return false;
@@ -699,7 +699,7 @@ impl InksonSignalSink {
             })
     }
 
-    fn private_product_allowed(&self, signal: &AdmittedSignal, now: DateTime<Utc>) -> bool {
+    fn private_product_allowed(&self, signal: &AdmittedSignal, now: Timestamp) -> bool {
         let (
             Some(SignalProductAuthority::Sidecar(material)),
             Some(SignalTargetRef::SidecarContext { source_context_ref }),
@@ -753,7 +753,7 @@ impl InksonSignalSink {
     /// Recheck retained authenticated Typing without waiting for a peer frame.
     /// IO never holds the projection lock; comparison prevents an older refresh
     /// from erasing a newer admitted sequence that arrived while it waited.
-    async fn refresh_typing(&self, now: DateTime<Utc>) {
+    async fn refresh_typing(&self, now: Timestamp) {
         let retained = match self.live.lock() {
             Ok(live) => live
                 .bodies
@@ -803,7 +803,7 @@ impl InksonSignalSink {
         }
     }
 
-    async fn refresh_message_streams(&self, now: DateTime<Utc>) {
+    async fn refresh_message_streams(&self, now: Timestamp) {
         let mut eligible = Vec::new();
         for signal in self.products.retained_message_streams() {
             let arkret_sdk::SignalPlaintext::MessageStream(_) = &signal.payload else {
@@ -946,7 +946,7 @@ impl InksonSignalSink {
                         && body
                             .get("expires_at")
                             .and_then(Value::as_str)
-                            .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
+                            .and_then(|value| value.parse::<arkret_canonical::Timestamp>().ok())
                             .is_some_and(|expiry| expiry > now)
                 })
                 .count()
@@ -1294,7 +1294,7 @@ impl InksonSignalSink {
     /// A typing indicator lives five seconds and a presence signal thirty, so
     /// without a clock edge the last body from a peer who stopped typing would
     /// stay in the projection until that peer sent something else.
-    fn expire_live_bodies(&self, now: chrono::DateTime<chrono::Utc>) {
+    fn expire_live_bodies(&self, now: arkret_canonical::Timestamp) {
         let Ok(mut live) = self.live.lock() else {
             return;
         };
@@ -1331,7 +1331,7 @@ impl InksonSignalSink {
                 && body
                     .get("expires_at")
                     .and_then(Value::as_str)
-                    .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
+                    .and_then(|value| value.parse::<arkret_canonical::Timestamp>().ok())
                     .is_some_and(|expiry| expiry > now)
         });
         if bodies != *cached {
@@ -1943,8 +1943,8 @@ mod tests {
         );
     }
 
-    fn at(seconds: i64) -> chrono::DateTime<chrono::Utc> {
-        chrono::DateTime::from_timestamp(1_800_000_000 + seconds, 0).unwrap()
+    fn at(seconds: i64) -> arkret_canonical::Timestamp {
+        arkret_canonical::Timestamp::from_parts(1_800_000_000 + seconds, 0).unwrap()
     }
 
     #[test]
@@ -2164,7 +2164,7 @@ mod tests {
             "ak.typing",
             json!({"kind":"ak.typing","target_ref":{"kind":"strand","strand_id":strand},"typing":true}),
         );
-        signal.expires_at = crate::clock::now_utc() + chrono::Duration::seconds(5);
+        signal.expires_at = crate::clock::now_utc() + jiff::SignedDuration::from_secs(5);
         assert!(!sink.apply_live_body(&signal).unwrap());
         assert!(store.lock().unwrap().load().presence_projection.is_empty());
         authorize_typing(&mut signal);
@@ -2302,7 +2302,7 @@ mod tests {
             json!({"kind":"handle","value":"alice:verified.example"}),
         ] {
             let mut entry: AccountBlocklistEntry = serde_json::from_value(json!({
-                "target":target,"mode":"hide","applies_to":["messages"],
+                "target":target,"block_action_kind":"hide","applies_to":["messages"],
                 "created_at":"2026-01-01T00:00:00.000Z"}))
             .unwrap();
             let handle = arkret_sdk::Handle::parse("alice:verified.example").unwrap();
@@ -2352,7 +2352,7 @@ mod tests {
             json!({"kind":"keyword","value":"typing"}),
             json!({"kind":"device","value":"did:web:alice.example#other"}),
         ] {
-            let entry = serde_json::from_value(json!({"target":target,"mode":"block","applies_to":["messages"],"created_at":"2026-01-01T00:00:00.000Z"})).unwrap();
+            let entry = serde_json::from_value(json!({"target":target,"block_action_kind":"block","applies_to":["messages"],"created_at":"2026-01-01T00:00:00.000Z"})).unwrap();
             assert!(!crate::account_data::hides_typing(
                 &[entry],
                 &signal,
@@ -2364,14 +2364,14 @@ mod tests {
             arkret_sdk::Handle::parse("primary:first.example").unwrap(),
             arkret_sdk::Handle::parse("secondary:second.example").unwrap(),
         ];
-        let entry: AccountBlocklistEntry = serde_json::from_value(json!({"target":{"kind":"handle","value":"secondary:second.example"},"mode":"hide","applies_to":["messages"],"created_at":"2026-01-01T00:00:00.000Z"})).unwrap();
+        let entry: AccountBlocklistEntry = serde_json::from_value(json!({"target":{"kind":"handle","value":"secondary:second.example"},"block_action_kind":"hide","applies_to":["messages"],"created_at":"2026-01-01T00:00:00.000Z"})).unwrap();
         assert!(crate::account_data::hides_typing(
             &[entry],
             &signal,
             &handles,
             now
         ));
-        let entry: AccountBlocklistEntry = serde_json::from_value(json!({"target":{"kind":"domain","value":"alice.example"},"mode":"hide","applies_to":["dm"],"created_at":"2026-01-01T00:00:00.000Z"})).unwrap();
+        let entry: AccountBlocklistEntry = serde_json::from_value(json!({"target":{"kind":"domain","value":"alice.example"},"block_action_kind":"hide","applies_to":["dm"],"created_at":"2026-01-01T00:00:00.000Z"})).unwrap();
         assert!(!crate::account_data::hides_typing(
             std::slice::from_ref(&entry),
             &signal,
@@ -2395,7 +2395,7 @@ mod tests {
         let mut webvh = signal.clone();
         webvh.signer_verification_method =
             arkret_sdk::DidUrl::new("did:webvh:z6mkfixture:alice.example#device-1").unwrap();
-        let entry = serde_json::from_value(json!({"target":{"kind":"domain","value":"alice.example"},"mode":"block","applies_to":["messages"],"created_at":"2026-01-01T00:00:00.000Z"})).unwrap();
+        let entry = serde_json::from_value(json!({"target":{"kind":"domain","value":"alice.example"},"block_action_kind":"block","applies_to":["messages"],"created_at":"2026-01-01T00:00:00.000Z"})).unwrap();
         assert!(!crate::account_data::hides_typing(
             &[entry],
             &webvh,
@@ -2435,13 +2435,13 @@ mod tests {
             "ak.typing",
             json!({"kind":"ak.typing", "target_ref":{"kind":"strand","strand_id":id}, "typing":true}),
         );
-        signal.expires_at = crate::clock::now_utc() + chrono::Duration::seconds(30);
+        signal.expires_at = crate::clock::now_utc() + jiff::SignedDuration::from_secs(30);
         authorize_typing(&mut signal);
         assert!(sink.apply_live_body(&signal).unwrap());
         let entry = crate::account_data::new_blocklist_entry(
             crate::account_data::BlocklistUiTargetKind::Actor, &signal.actor_id().to_string(), None,
             vec![arkret_models_collaboration::objects::productivity::AccountBlocklistSurface::Messages],
-            None, chrono::Utc::now(),
+            None, arkret_canonical::Timestamp::now(),
         ).unwrap();
         store.lock().unwrap().set_client_blocklist(1, vec![entry]);
         assert!(!sink.apply_live_body(&signal).unwrap());
@@ -2496,7 +2496,7 @@ mod tests {
             signer_verification_method: signal.signer_verification_method,
             product_authority: signal.product_authority,
             plaintext: Box::new(signal.payload),
-            effective_expires_at: crate::clock::now_utc() + chrono::Duration::seconds(5),
+            effective_expires_at: crate::clock::now_utc() + jiff::SignedDuration::from_secs(5),
         })
         .await
         .unwrap();
@@ -2533,7 +2533,7 @@ mod tests {
                     Box::pin(async {})
                 }
                 fn read_receipt(&self, _: &AdmittedSignal, _: &arkret_sdk::ReadReceiptPolicy) {}
-                fn advance_clock(&self, _: DateTime<Utc>) {}
+                fn advance_clock(&self, _: Timestamp) {}
             }
             let calls = Rc::new(Calls(Cell::new(0)));
             let products = SignalProductRouter::default();
@@ -2621,7 +2621,7 @@ mod tests {
                 arkret_models_collaboration::objects::productivity::AccountBlocklistSurface::Calls,
             ],
             None,
-            chrono::Utc::now() - chrono::Duration::seconds(120),
+            arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_secs(120),
         )
         .unwrap();
         let outcome = |signal: AdmittedSignal| SignalReceiveOutcome::Accepted {
@@ -2662,7 +2662,8 @@ mod tests {
                 .unwrap(),
             1
         );
-        entry.expires_at = Some(chrono::Utc::now() - chrono::Duration::seconds(1));
+        entry.expires_at =
+            Some(arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_secs(1));
         store
             .lock()
             .unwrap()

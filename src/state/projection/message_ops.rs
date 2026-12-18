@@ -164,9 +164,9 @@ fn message_raw_operation_from_event(realm_id: &str, event: &Value) -> Option<Raw
         .unwrap_or(realm_id)
         .to_owned();
     let received_at = first_string_in_candidates(&candidates, &["created_at"])
-        .and_then(|created_at| chrono::DateTime::parse_from_rfc3339(created_at).ok())
-        .map(|timestamp| timestamp.with_timezone(&chrono::Utc))
-        .unwrap_or_else(chrono::Utc::now);
+        .and_then(|created_at| created_at.parse::<arkret_canonical::Timestamp>().ok())
+        .map(|timestamp| timestamp)
+        .unwrap_or_else(arkret_canonical::Timestamp::now);
     Some(RawOperationRecord {
         operation_id,
         realm_id: Some(record_realm_id),

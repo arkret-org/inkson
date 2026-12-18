@@ -21,7 +21,6 @@ use anyhow::Context as _;
 use arkret_sdk::http_client::{Auth, ClientBuilder};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use chrono::Utc;
 // The refresh decision layer (constants, `RefreshDecision`, the due/dead
 // predicates) is garth's — inkson only maps its persisted grant into
 // `garth::SessionGrantRefreshState` and supplies the wall clock. Semantics
@@ -263,7 +262,13 @@ impl SessionGrantStore for PersistedSessionGrantStore {
             self.secure_store.as_ref(),
         )
         .map_err(|error| garth::Error::Protocol(error.to_string()))?
-        .map(|grant| session_grant_state_from_persisted(&grant, &self.device_handle, Utc::now()))
+        .map(|grant| {
+            session_grant_state_from_persisted(
+                &grant,
+                &self.device_handle,
+                arkret_canonical::Timestamp::now(),
+            )
+        })
         .transpose()
         .map_err(|error| garth::Error::Protocol(error.to_string()))
     }
@@ -317,9 +322,12 @@ impl SessionGrantStore for PersistedSessionGrantStore {
         };
         let persisted: PersistedSessionGrant = serde_json::from_slice(&previous)
             .map_err(|error| garth::Error::Storage(error.to_string()))?;
-        let mut actual =
-            session_grant_state_from_persisted(&persisted, &self.device_handle, Utc::now())
-                .map_err(|error| garth::Error::Storage(error.to_string()))?;
+        let mut actual = session_grant_state_from_persisted(
+            &persisted,
+            &self.device_handle,
+            arkret_canonical::Timestamp::now(),
+        )
+        .map_err(|error| garth::Error::Storage(error.to_string()))?;
         // The holder's public JWK is optional local state; if retained, it
         // must be exactly the key this already-bound host actually holds.
         if let Some(public) = &expected.session_public_key {
@@ -505,7 +513,11 @@ fn grant_refresh_state(grant: &PersistedSessionGrant) -> garth::SessionGrantRefr
 /// unknown-expiry grants, and we must not rotate blindly without a deadline.
 /// True when the grant itself has gone past its `grant_expires_at`.
 pub fn grant_is_dead(grant: &PersistedSessionGrant) -> bool {
-    grant.pending_refresh.is_none() && garth::grant_is_dead(&grant_refresh_state(grant), Utc::now())
+    grant.pending_refresh.is_none()
+        && garth::grant_is_dead(
+            &grant_refresh_state(grant),
+            arkret_canonical::Timestamp::now(),
+        )
 }
 
 /// Inspect the persisted grant and decide what the caller should do.
@@ -941,7 +953,11 @@ async fn session_transport_provider(
             SessionTransportProvider::with_store(
                 SessionEngine::with_state(
                     refresh_transport,
-                    session_grant_state_from_persisted(grant, device_handle, Utc::now())?,
+                    session_grant_state_from_persisted(
+                        grant,
+                        device_handle,
+                        arkret_canonical::Timestamp::now(),
+                    )?,
                 ),
                 factory,
                 refresh_options,
@@ -995,7 +1011,7 @@ fn persisted_session_grant_from_state(
         device_id: device_id.clone(),
         station_url: station_url.clone(),
         grant_expires_at: Some(state.expires_at),
-        stored_at: Utc::now(),
+        stored_at: arkret_canonical::Timestamp::now(),
         pending_refresh: state.pending_refresh.clone(),
     })
 }
@@ -1003,7 +1019,7 @@ fn persisted_session_grant_from_state(
 fn session_grant_state_from_persisted(
     grant: &PersistedSessionGrant,
     device_handle: &DpopHandle,
-    now: chrono::DateTime<Utc>,
+    now: arkret_canonical::Timestamp,
 ) -> anyhow::Result<SessionGrantState> {
     let _ = now;
     let expires_at = grant
@@ -1091,8 +1107,8 @@ fn mint_session_grant_refresh_proof(
         &audience,
         holder_jkt,
     )?;
-    let issued_at = Utc::now();
-    let expires_at = issued_at + chrono::Duration::seconds(60);
+    let issued_at = arkret_canonical::Timestamp::now();
+    let expires_at = issued_at + jiff::SignedDuration::from_secs(60);
     let unsigned = arkret_wire::UnsignedAcceptedDeviceRefreshPossessionProof {
         context: arkret_wire::AcceptedDevicePossessionProofContext::V1,
         purpose: arkret_wire::AcceptedDeviceRefreshPossessionPurpose::SessionGrantRefresh,
@@ -1374,7 +1390,7 @@ mod tests {
             session_grant: crate::identity::account_auth::grant_dpop::test_session_grant_secret(
                 "grant.jwt.signature",
             ),
-            expires_at: Utc::now() + chrono::Duration::hours(1),
+            expires_at: arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_hours(1),
             audience_id: arkret_sdk::DidCoreId::new(
                 "ak:did_core:webvh:z6mkfixture:coland.example".to_owned(),
             )
@@ -1410,8 +1426,10 @@ mod tests {
             )
             .unwrap(),
             station_url: url::Url::parse("https://coland.example").unwrap(),
-            grant_expires_at: Some(Utc::now() + chrono::Duration::hours(1)),
-            stored_at: Utc::now(),
+            grant_expires_at: Some(
+                arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_hours(1),
+            ),
+            stored_at: arkret_canonical::Timestamp::now(),
             pending_refresh: None,
         }
     }
@@ -1423,9 +1441,10 @@ mod tests {
         let handle = test_device_handle();
         let mut grant = test_persisted_grant("ak:did_core:webvh:z6mkfixture:alice.example");
         grant.granted_scope = vec!["ak.self.account.read.viewer.v1".to_owned()];
-        grant.grant_expires_at = Some(Utc::now() - chrono::Duration::minutes(1));
+        grant.grant_expires_at =
+            Some(arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_mins(1));
         let proof_time = arkret_sdk::canonical::normalize_timestamp_canonical(
-            Utc::now() - chrono::Duration::minutes(10),
+            arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_mins(10),
         );
         let unsigned = arkret_wire::UnsignedAcceptedDeviceRefreshPossessionProof {
             context: arkret_wire::AcceptedDevicePossessionProofContext::V1,
@@ -1445,7 +1464,7 @@ mod tests {
             )
             .unwrap(),
             issued_at: proof_time,
-            expires_at: proof_time + chrono::Duration::seconds(60),
+            expires_at: proof_time + jiff::SignedDuration::from_secs(60),
             verification_method: arkret_sdk::DidUrl::new(format!(
                 "did:webvh:z6mkfixture:alice.example#{}",
                 grant.device_id,
@@ -1509,7 +1528,7 @@ mod tests {
             issuer_id: successor_ref.issuer_id.clone(),
             device_id: Some(grant.device_id.clone()),
             session_grant: arkret_sdk::SessionGrantSecret::from_bytes([0x56; 32]),
-            expires_at: Utc::now() + chrono::Duration::hours(1),
+            expires_at: arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_hours(1),
             session_grant_id: successor_ref.id.clone(),
             session_public_key: handle.canonical_session_public_jwk().unwrap(),
             audience_id: grant.audience_id.clone(),
@@ -1570,9 +1589,9 @@ mod tests {
                     htu: refresh_url.as_str(),
                     access_token: Some(captured_secret.as_str()),
                     expected_nonce: None,
-                    now: Utc::now(),
-                    max_age: chrono::Duration::minutes(5),
-                    max_future_skew: chrono::Duration::seconds(30),
+                    now: arkret_canonical::Timestamp::now(),
+                    max_age: jiff::SignedDuration::from_mins(5),
+                    max_future_skew: jiff::SignedDuration::from_secs(30),
                 },
             )
             .unwrap();
@@ -1604,7 +1623,10 @@ mod tests {
         )
         .unwrap();
         let restored = provider.session().current_state().unwrap();
-        assert!(restored.expires_at < Utc::now() && restored.pending_refresh.is_some());
+        assert!(
+            restored.expires_at < arkret_canonical::Timestamp::now()
+                && restored.pending_refresh.is_some()
+        );
         assert!(provider.factory().refresh_transport.current().is_err());
         provider
             .factory()
@@ -1639,7 +1661,12 @@ mod tests {
         .unwrap();
         let encoded = serde_json::to_vec(&persisted).unwrap();
         let reloaded: PersistedSessionGrant = serde_json::from_slice(&encoded).unwrap();
-        let restored = session_grant_state_from_persisted(&reloaded, &handle, Utc::now()).unwrap();
+        let restored = session_grant_state_from_persisted(
+            &reloaded,
+            &handle,
+            arkret_canonical::Timestamp::now(),
+        )
+        .unwrap();
         assert_eq!(restored.granted_scope, original.granted_scope);
         assert_eq!(restored.account_id, original.account_id);
         assert_eq!(restored.grant_ref, original.grant_ref);
@@ -1687,14 +1714,25 @@ mod tests {
             #[cfg(not(feature = "wasm-localstorage-secrets-test"))]
             assert_eq!(factory.loopback_service_discovery_scope(), None);
             let state = test_grant_state();
-            assert_eq!(
-                factory.build_principal_client(&state).unwrap().base_url(),
-                &factory.principal_sdk_base_url
-            );
-            assert_eq!(
-                factory.build_account_client(&state).unwrap().base_url(),
-                &factory.account_sdk_base_url
-            );
+            #[cfg(feature = "wasm-localstorage-secrets-test")]
+            {
+                factory.principal_sdk_base_url = factory.station_url.clone();
+                factory.account_sdk_base_url =
+                    Url::parse(&format!("https://coauth-server1.{namespace}:24630/")).unwrap();
+                assert_eq!(
+                    factory.build_principal_client(&state).unwrap().base_url(),
+                    &factory.principal_sdk_base_url
+                );
+                assert_eq!(
+                    factory.build_account_client(&state).unwrap().base_url(),
+                    &factory.account_sdk_base_url
+                );
+            }
+            #[cfg(not(feature = "wasm-localstorage-secrets-test"))]
+            if namespace == "localhost" {
+                assert!(factory.build_principal_client(&state).is_err());
+                assert!(factory.build_account_client(&state).is_err());
+            }
         }
         for station in [
             "http://coland-server1.localhost:24630/",
@@ -1882,7 +1920,7 @@ mod tests {
                 method_history_head: "head-test".to_owned(),
                 version_id: "version-test".to_owned(),
                 resolution_event_ref: "event-test".to_owned(),
-                updated_at: Utc::now(),
+                updated_at: arkret_canonical::Timestamp::now(),
             },
             grant.device_id.clone(),
             url::Url::parse("https://coland.example").unwrap(),

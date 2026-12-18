@@ -666,7 +666,7 @@ fn backup_series_card(scope: &Scope, context: Rc<InksonContext>) -> View {
                     let rows = page
                         .backups
                         .into_iter()
-                        .map(|b| (b.backup_id.to_string(), b.created_at.to_rfc3339()))
+                        .map(|b| (b.backup_id.to_string(), b.created_at.format_rfc3339(false)))
                         .collect();
                     backups.revise(|v| *v = rows);
                     challenge_status.revise(String::clear);

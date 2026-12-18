@@ -171,9 +171,9 @@ fn sign_chat_fixture_collecting(value: &mut Value, remaps: &mut Vec<(String, Str
                     signer.verification_method().to_owned(),
                 )
                 .unwrap(),
-                created_at: chrono::DateTime::parse_from_rfc3339("2026-07-10T00:00:00.000Z")
-                    .unwrap()
-                    .with_timezone(&chrono::Utc),
+                created_at: "2026-07-10T00:00:00.000Z"
+                    .parse::<arkret_canonical::Timestamp>()
+                    .unwrap(),
                 domain: None,
                 audience: None,
                 proof_purpose: None,
@@ -259,11 +259,7 @@ fn signed_chat_event_in_scope(
         actor_id,
         payload,
     )
-    .with_created_at(
-        chrono::DateTime::parse_from_rfc3339(created_at)
-            .unwrap()
-            .with_timezone(&chrono::Utc),
-    )
+    .with_created_at(created_at.parse::<arkret_canonical::Timestamp>().unwrap())
     .sign_verifiable(&signer)
     .unwrap()
     .expect_verifiable();

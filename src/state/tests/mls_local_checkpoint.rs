@@ -174,13 +174,13 @@ fn logout_session_clear_shreds_memory_and_preserves_encrypted_e2ee_state() {
         .unwrap(),
         station_url: url::Url::parse("https://principal.example").unwrap(),
         grant_expires_at: None,
-        stored_at: chrono::Utc::now(),
+        stored_at: arkret_canonical::Timestamp::now(),
         pending_refresh: None,
     };
     let dpop = DpopDeviceKeyRecord {
         seed_b64: "seed".to_owned(),
         jkt: "jkt-old".to_owned(),
-        created_at: chrono::Utc::now(),
+        created_at: arkret_canonical::Timestamp::now(),
     };
 
     {

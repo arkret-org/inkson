@@ -3,12 +3,13 @@
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 
+use arkret_canonical::Timestamp;
 use arkret_sdk::AgentParticipationResponseBody;
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::SignedDuration;
 use tokio::sync::OnceCell;
 
 type Key = (u64, String, String);
-type Slot = Arc<OnceCell<(DateTime<Utc>, Option<Arc<AgentParticipationResponseBody>>)>>;
+type Slot = Arc<OnceCell<(Timestamp, Option<Arc<AgentParticipationResponseBody>>)>>;
 static VIEWS: LazyLock<Mutex<HashMap<Key, Slot>>> = LazyLock::new(Default::default);
 
 pub(crate) fn reset() {
@@ -38,7 +39,7 @@ pub(crate) async fn view(
     );
     let slot = {
         let mut rows = VIEWS.lock().unwrap_or_else(|p| p.into_inner());
-        let now = Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         rows.retain(|_, entry| entry.get().is_none_or(|(until, _)| *until > now));
         rows.entry(key.clone()).or_default().clone()
     };
@@ -57,9 +58,9 @@ pub(crate) async fn view(
             };
             let until = i64::try_from(ms)
                 .ok()
-                .and_then(TimeDelta::try_milliseconds)
-                .and_then(|delay| Utc::now().checked_add_signed(delay))
-                .unwrap_or(DateTime::<Utc>::MAX_UTC);
+                .map(SignedDuration::from_millis)
+                .and_then(|delay| arkret_canonical::Timestamp::now().checked_add(delay))
+                .unwrap_or(arkret_canonical::Timestamp::MAX);
             (until, response)
         })
         .await;

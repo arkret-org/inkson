@@ -14,7 +14,7 @@ use crate::views::settings::widgets::*;
 /// signature compact.
 type ResultRows = Vec<Value>;
 type SearchRequest = (String, arkret_sdk::AccountId, arkret_sdk::DeviceId, u64);
-type SearchDeadline = Option<chrono::DateTime<chrono::Utc>>;
+type SearchDeadline = Option<arkret_canonical::Timestamp>;
 
 fn earliest_deadline(left: SearchDeadline, right: SearchDeadline) -> SearchDeadline {
     match (left, right) {
@@ -87,20 +87,19 @@ enum SearchClock {
     Controlled(Rc<ManualSearchClock>),
 }
 impl SearchClock {
-    fn now(&self) -> chrono::DateTime<chrono::Utc> {
+    fn now(&self) -> arkret_canonical::Timestamp {
         match self {
-            Self::System => chrono::Utc::now(),
+            Self::System => arkret_canonical::Timestamp::now(),
             #[cfg(all(test, not(target_arch = "wasm32")))]
             Self::Controlled(clock) => clock.now(),
         }
     }
-    async fn wait_once(&self, until: chrono::DateTime<chrono::Utc>, remaining: chrono::TimeDelta) {
+    async fn wait_once(&self, until: arkret_canonical::Timestamp, remaining: jiff::SignedDuration) {
         match self {
             Self::System => {
                 let _ = until;
                 crate::runtime_helpers::sleep_for(
-                    remaining
-                        .to_std()
+                    std::time::Duration::try_from(remaining)
                         .unwrap_or_default()
                         .min(std::time::Duration::from_secs(60)),
                 )
@@ -113,25 +112,25 @@ impl SearchClock {
 }
 #[cfg(all(test, not(target_arch = "wasm32")))]
 struct ManualSearchClock {
-    current: tokio::sync::watch::Sender<chrono::DateTime<chrono::Utc>>,
+    current: tokio::sync::watch::Sender<arkret_canonical::Timestamp>,
 }
 #[cfg(all(test, not(target_arch = "wasm32")))]
 impl ManualSearchClock {
-    fn new(now: chrono::DateTime<chrono::Utc>) -> Self {
+    fn new(now: arkret_canonical::Timestamp) -> Self {
         let (current, _) = tokio::sync::watch::channel(now);
         Self { current }
     }
-    fn now(&self) -> chrono::DateTime<chrono::Utc> {
+    fn now(&self) -> arkret_canonical::Timestamp {
         *self.current.borrow()
     }
-    fn advance_to(&self, now: chrono::DateTime<chrono::Utc>) {
+    fn advance_to(&self, now: arkret_canonical::Timestamp) {
         assert!(
             now >= self.now(),
             "search fixture clock must not move backwards"
         );
         self.current.send_replace(now);
     }
-    async fn wait_once(&self, until: chrono::DateTime<chrono::Utc>) {
+    async fn wait_once(&self, until: arkret_canonical::Timestamp) {
         // subscribe-before-read covers advances both before polling and between
         // the read and changed(): watch retains the latest value/version.
         let mut current = self.current.subscribe();
@@ -224,7 +223,9 @@ pub(crate) async fn search_native_index(
         &SearchClock::System,
     );
     let deadline = earliest_deadline(holder_deadline, policy_deadline);
-    if holder_deadline.is_none() || deadline.is_some_and(|value| value <= chrono::Utc::now()) {
+    if holder_deadline.is_none()
+        || deadline.is_some_and(|value| value <= arkret_canonical::Timestamp::now())
+    {
         view.results.clear();
     }
     Ok((view, deadline))
@@ -388,7 +389,7 @@ async fn search_local_with_clock(
                 "realm_id": message.realm_id, "strand_id": message.strand_id,
                 "kind": "message", "surface": "message", "event_id": message.id,
                 "message_id": message.id, "actor_id": original.event.actor_id,
-                "covering_commit": original.commit, "content": {"body": body}, "created_at": original.event.created_at.to_rfc3339(),
+                "covering_commit": original.commit, "content": {"body": body}, "created_at": original.event.created_at.format_rfc3339(false),
                 "source_event_id": body_source.event.event_id, "source_commit": body_source.commit,
                 "index_profile": arkret_sdk::ProfileId::SEARCH_CLIENT_INDEX_V1,
                 "index_source": "local_decrypted_client_index"
@@ -651,8 +652,8 @@ fn local_search_with_clock(
         async move {
             if let Some(until) = until {
                 loop {
-                    let remaining = until.signed_duration_since(time.now());
-                    if remaining <= chrono::TimeDelta::zero() {
+                    let remaining = until.duration_since(time.now());
+                    if remaining <= jiff::SignedDuration::ZERO {
                         #[cfg(all(
                             target_arch = "wasm32",
                             any(
@@ -750,7 +751,7 @@ fn observe_search_holder(
     account: &arkret_sdk::AccountId,
     device: &arkret_sdk::DeviceId,
 ) {
-    let now = chrono::Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     context.state_store.read(|store| {
         let active_matches = store.active_authority().as_ref() == Some(account);
         let reset_required = store.current_reset_required();
@@ -957,7 +958,9 @@ fn run_search(
     }
 }
 fn visible_rows(ctx: &InksonContext, rows: ResultRows, deadline: SearchDeadline) -> ResultRows {
-    if !search_holder_ready(ctx) || deadline.is_some_and(|end| end <= chrono::Utc::now()) {
+    if !search_holder_ready(ctx)
+        || deadline.is_some_and(|end| end <= arkret_canonical::Timestamp::now())
+    {
         return Vec::new();
     }
     let blocked = ctx.state_store.read(search_blocked_actors);

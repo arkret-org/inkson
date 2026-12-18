@@ -28,8 +28,8 @@ fn presence_preference_persists_and_expires() {
 
     let reader = LocalStateStore::with_path(path);
     let preference = reader.presence_preference();
-    let before: chrono::DateTime<chrono::Utc> = "2026-07-03T11:59:59.000Z".parse().unwrap();
-    let after: chrono::DateTime<chrono::Utc> = "2026-07-03T12:00:00.000Z".parse().unwrap();
+    let before: arkret_canonical::Timestamp = "2026-07-03T11:59:59.000Z".parse().unwrap();
+    let after: arkret_canonical::Timestamp = "2026-07-03T12:00:00.000Z".parse().unwrap();
     assert_eq!(
         preference.effective_manual_state(before),
         Some(arkret_sdk::PresenceStatus::Dnd)

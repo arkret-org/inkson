@@ -1,37 +1,36 @@
 //! Due-date projection helpers and a thin Sapid DatePicker value adapter.
-use chrono::Datelike;
-pub(super) use chrono::NaiveDate;
 
-pub(super) fn default_due_calendar_month() -> NaiveDate {
+pub(super) use jiff::civil::Date;
+
+pub(super) fn default_due_calendar_month() -> Date {
     start_of_due_calendar_month(due_calendar_today())
 }
 
-pub(super) fn due_calendar_today() -> NaiveDate {
-    chrono::Utc::now().date_naive()
+pub(super) fn due_calendar_today() -> Date {
+    arkret_canonical::Timestamp::now().utc_datetime().date()
 }
 
-pub(super) fn start_of_due_calendar_month(date: NaiveDate) -> NaiveDate {
-    date.with_day(1).unwrap_or(date)
+pub(super) fn start_of_due_calendar_month(date: Date) -> Date {
+    date.first_of_month()
 }
 
-pub(super) fn due_calendar_month_for_value(value: &str) -> NaiveDate {
+pub(super) fn due_calendar_month_for_value(value: &str) -> Date {
     parse_due_calendar_date(value)
         .map(start_of_due_calendar_month)
         .unwrap_or_else(default_due_calendar_month)
 }
 
-pub(super) fn parse_due_calendar_date(value: &str) -> Option<NaiveDate> {
+pub(super) fn parse_due_calendar_date(value: &str) -> Option<Date> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
         return None;
     }
-    NaiveDate::parse_from_str(trimmed, "%Y-%m-%d")
-        .ok()
-        .or_else(|| {
-            chrono::DateTime::parse_from_rfc3339(trimmed)
-                .ok()
-                .map(|timestamp| timestamp.date_naive())
-        })
+    Date::strptime("%Y-%m-%d", trimmed).ok().or_else(|| {
+        trimmed
+            .parse::<arkret_canonical::Timestamp>()
+            .ok()
+            .map(|timestamp| timestamp.utc_datetime().date())
+    })
 }
 
 /// Whether a card's `due` display value is strictly before today (UTC). A
@@ -55,10 +54,10 @@ pub(super) fn due_calendar_widget(
     theme: sapid::Theme,
     label: glory::Vary<String>,
     value: glory::Cage<String>,
-    month: glory::Cage<NaiveDate>,
+    month: glory::Cage<Date>,
 ) -> crate::presentation::View {
     let Ok(today) =
-        sapid::CivilDate::parse_iso(&due_calendar_today().format("%Y-%m-%d").to_string())
+        sapid::CivilDate::parse_iso(&due_calendar_today().strftime("%Y-%m-%d").to_string())
     else {
         return crate::presentation::widgets::paragraph(
             "error",
@@ -77,11 +76,11 @@ pub(super) fn due_calendar_widget(
     });
     let selected = scope.bond(move || {
         sapid::DateSelection::Single(parse_due_calendar_date(&value.get()).and_then(|date| {
-            sapid::CivilDate::parse_iso(&date.format("%Y-%m-%d").to_string()).ok()
+            sapid::CivilDate::parse_iso(&date.strftime("%Y-%m-%d").to_string()).ok()
         }))
     });
     let visible = scope.bond(move || {
-        sapid::CivilDate::parse_iso(&month.get().format("%Y-%m-%d").to_string())
+        sapid::CivilDate::parse_iso(&month.get().strftime("%Y-%m-%d").to_string())
             .map(sapid::CivilDate::year_month)
             .unwrap_or_else(|_| today.year_month())
     });

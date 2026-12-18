@@ -1,5 +1,3 @@
-use chrono::TimeZone as _;
-
 use crate::ephemeral::{authority_rejected_for_reason, ensure_authority_accepted};
 
 fn accepted_commit() -> arkret_wire::StreamCommit {
@@ -18,14 +16,15 @@ fn accepted_commit() -> arkret_wire::StreamCommit {
         authority_ref: arkret_wire::StreamCommitAuthorityRef::GenesisOrChangeEvent(
             arkret_wire::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [4; 32]),
         ),
-        committed_at: chrono::Utc.with_ymd_and_hms(2026, 9, 22, 0, 0, 0).unwrap(),
+        committed_at: arkret_canonical::Timestamp::from_utc_calendar(2026, 9, 22, 0, 0, 0).unwrap(),
         producer_signer_fact_digest: None,
         signature: arkret_wire::DetachedObjectSignature {
             verification_method: arkret_wire::DidUrl::new(
                 "did:web:authority.example#key-1".to_owned(),
             )
             .unwrap(),
-            created_at: chrono::Utc.with_ymd_and_hms(2026, 9, 22, 0, 0, 0).unwrap(),
+            created_at: arkret_canonical::Timestamp::from_utc_calendar(2026, 9, 22, 0, 0, 0)
+                .unwrap(),
             signature: arkret_wire::Base64UrlString::new("AA".to_owned()).unwrap(),
         },
     }

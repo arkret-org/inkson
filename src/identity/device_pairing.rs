@@ -299,7 +299,10 @@ async fn collect_target_proof(
 ) -> anyhow::Result<arkret_signatures::endpoint_auth::candidate::EndpointCapabilityCandidateProof> {
     use arkret_sdk::DevicePairingState as State;
     let proposal = &payload.proposal;
-    proposal.validate_exchange(chrono::Utc::now(), proposal.device_generation)?;
+    proposal.validate_exchange(
+        arkret_canonical::Timestamp::now(),
+        proposal.device_generation,
+    )?;
     let command = arkret_sdk::DevicePairingProposeRequestBody {
         device_pairing_request_id: payload.bootstrap.device_pairing_request_id.clone(),
         pairing_code: payload.bootstrap.pairing_code.clone(),
@@ -313,7 +316,7 @@ async fn collect_target_proof(
         pairing_code: command.pairing_code.clone(),
     };
     loop {
-        let now = chrono::Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         proposal.validate_exchange(now, proposal.device_generation)?;
         anyhow::ensure!(
             now < payload.bootstrap.expires_at
@@ -367,7 +370,7 @@ pub async fn author_pairing_request_body(
         &server_challenge,
         &active_scope.authority,
         &attestation,
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     )?;
     let signer = crate::event_signer::active_signer()
         .ok_or_else(|| anyhow::anyhow!("no active device signer can approve device pairing"))?;
@@ -746,7 +749,7 @@ mod tests {
         stale.authorized_event_ref = None;
         assert!(!check(&[stale]));
         let mut revoked = current.clone();
-        revoked.revoked_at = Some(chrono::Utc::now());
+        revoked.revoked_at = Some(arkret_canonical::Timestamp::now());
         assert!(!check(&[revoked]));
         let mut unverified = current.clone();
         unverified.verification_source = None;

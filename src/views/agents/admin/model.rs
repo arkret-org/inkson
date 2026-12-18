@@ -296,12 +296,12 @@ pub(super) fn build_agent_admin_view(
     let selected_created_at = selected_agent
         .as_ref()
         .and_then(|agent| agent.agent.created_at.as_ref())
-        .map(chrono::DateTime::to_rfc3339)
+        .map(|value| value.format_rfc3339(false))
         .unwrap_or_default();
     let selected_updated_at = selected_agent
         .as_ref()
         .and_then(|agent| agent.agent.updated_at.as_ref())
-        .map(chrono::DateTime::to_rfc3339)
+        .map(|value| value.format_rfc3339(false))
         .unwrap_or_default();
     let selected_scope = selected_key_state.map(|key_state| &key_state.requested_scope);
     let selected_content_capabilities = AgentGrantPreset::ALL

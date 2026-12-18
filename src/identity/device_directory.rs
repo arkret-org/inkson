@@ -14,12 +14,12 @@ const MAX_CACHE_ENTRIES: usize = 4096;
 #[derive(Clone, PartialEq, Eq)]
 struct VerifiedProjectionVersion {
     generation_ref: u64,
-    attested_at: chrono::DateTime<chrono::Utc>,
+    attested_at: arkret_canonical::Timestamp,
     projection_digest: String,
 }
 
 impl VerifiedProjectionVersion {
-    fn position(&self) -> (u64, chrono::DateTime<chrono::Utc>) {
+    fn position(&self) -> (u64, arkret_canonical::Timestamp) {
         (self.generation_ref, self.attested_at)
     }
 }
@@ -191,7 +191,7 @@ pub(crate) fn validate_self_device_row(
 /// not-before gate. The device's authorization window is checked separately.
 pub(crate) fn projection_observation_is_fresh(
     projection: &arkret_models_crypto::VerifiedDeviceProjection,
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
 ) -> bool {
     projection.attested_at < projection.expires_at && now < projection.expires_at
 }
@@ -202,7 +202,7 @@ pub(crate) fn projection_observation_is_fresh(
 /// gates the cold-start restore as well as live consumption.
 pub(crate) fn projection_authorization_window_contains(
     projection: &arkret_models_crypto::VerifiedDeviceProjection,
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
 ) -> bool {
     let window = &projection.authorization_window;
     now >= window.not_before && window.expires_at.is_none_or(|expires_at| now < expires_at)
@@ -247,7 +247,7 @@ pub(crate) fn restore_persisted_device_authoring_authority(
     let projection = &persisted.device_projection;
     if projection.device_status != arkret_models_crypto::DeviceStatus::Active
         || projection.attested_at >= projection.expires_at
-        || !projection_authorization_window_contains(projection, chrono::Utc::now())
+        || !projection_authorization_window_contains(projection, arkret_canonical::Timestamp::now())
         || projection.authorized_generation_ref.to_string()
             != persisted.authoring_generation.generation_ref
         || persisted.authoring_generation.authority_model
@@ -258,7 +258,7 @@ pub(crate) fn restore_persisted_device_authoring_authority(
             expected_account,
             expected_device,
             projection,
-            chrono::Utc::now(),
+            arkret_canonical::Timestamp::now(),
         )
         .is_err()
     {
@@ -313,7 +313,7 @@ pub(crate) fn persisted_device_authoring_authority_from_outcome(
         return None;
     }
     let projection = validate_self_device_row(record).ok()?;
-    let now = chrono::Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     if !projection_observation_is_fresh(projection, now)
         || !projection_authorization_window_contains(projection, now)
         || projection.authorized_generation_ref.to_string() != authoring_generation.generation_ref
@@ -409,7 +409,7 @@ pub(crate) async fn authenticated_device_authoring_authority(
     );
     #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
     if persisted.is_none() {
-        let now = chrono::Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let projection = &record.device_projection;
         tracing::warn!(
             usable_generation = record.is_usable_in_generation(outcome.generation_for(account_id)),
@@ -565,7 +565,7 @@ fn accepted_device_evidence(
         return None;
     }
     let projection = validate_self_device_row(record).ok()?;
-    let now = chrono::Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     if !projection_observation_is_fresh(projection, now)
         || !projection_authorization_window_contains(projection, now)
     {
@@ -574,7 +574,7 @@ fn accepted_device_evidence(
     Some(AcceptedDeviceEvidence {
         key: public_key_from_directory_value(projection.device_signing_key_did.as_str())?,
         authorize_event_id: projection.device_authorize_event_id.clone(),
-        projection_expires_at_ms: u64::try_from(projection.expires_at.timestamp_millis()).ok()?,
+        projection_expires_at_ms: u64::try_from(projection.expires_at.as_millisecond()).ok()?,
         version: projection_version(account_id, &device, projection)?,
     })
 }
@@ -723,7 +723,7 @@ mod verification_method_controller_tests {
     use super::{cached_device_authorize_event_id, seed_device_authorization_for_test};
 
     fn self_projection_fixture(
-        now: chrono::DateTime<chrono::Utc>,
+        now: arkret_canonical::Timestamp,
         device_signing_key_did: &str,
     ) -> arkret_models_crypto::VerifiedDeviceProjection {
         arkret_models_crypto::VerifiedDeviceProjection {
@@ -741,7 +741,7 @@ mod verification_method_controller_tests {
                 expires_at: None,
             },
             attested_at: now,
-            expires_at: now + chrono::Duration::minutes(5),
+            expires_at: now + jiff::SignedDuration::from_mins(5),
         }
     }
 
@@ -781,12 +781,14 @@ mod verification_method_controller_tests {
     #[test]
     fn station_observation_time_is_not_a_device_authorization_lower_bound() {
         let (account, device) = projection_fixture_account();
-        let now = arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now());
+        let now = arkret_sdk::canonical::normalize_timestamp_canonical(
+            arkret_canonical::Timestamp::now(),
+        );
         let mut projection = self_projection_fixture(
-            now + chrono::Duration::seconds(1),
+            now + jiff::SignedDuration::from_secs(1),
             "did:key:z6MkhHrTbtosB4xyyJM217fS4ry35F7JhZ5oA9uVHErBJDL5",
         );
-        projection.authorization_window.not_before = now - chrono::Duration::minutes(1);
+        projection.authorization_window.not_before = now - jiff::SignedDuration::from_mins(1);
         assert!(super::projection_observation_is_fresh(&projection, now));
         let generation = crate::identity::authoring_generation::AuthoringGeneration {
             authority_model:
@@ -810,7 +812,7 @@ mod verification_method_controller_tests {
             &projection,
             projection.expires_at
         ));
-        projection.authorization_window.not_before = now + chrono::Duration::minutes(1);
+        projection.authorization_window.not_before = now + jiff::SignedDuration::from_mins(1);
         let not_yet_authorized = self_outcome_fixture(&account, &device, &projection);
         assert!(
             super::accepted_device_evidence(&not_yet_authorized, &account, device.as_str(),)
@@ -839,7 +841,7 @@ mod verification_method_controller_tests {
         );
         let public_key = signer.public_key_multibase().unwrap();
         let projection = self_projection_fixture(
-            arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+            arkret_sdk::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
             &format!("did:key:{public_key}"),
         );
         assert!(super::local_signer_matches_device_projection(
@@ -870,7 +872,7 @@ mod verification_method_controller_tests {
         ));
 
         let wrong_key_projection = self_projection_fixture(
-            arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+            arkret_sdk::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
             "did:key:z6MkhHrTbtosB4xyyJM217fS4ry35F7JhZ5oA9uVHErBJDL5",
         );
         assert!(!super::local_signer_matches_device_projection(
@@ -884,9 +886,11 @@ mod verification_method_controller_tests {
     #[tokio::test]
     async fn directory_observation_is_bounded_by_the_grant_not_the_client_clock() {
         let f = crate::test_support::committed_event::endpoint_anchor();
-        let now = arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now());
+        let now = arkret_sdk::canonical::normalize_timestamp_canonical(
+            arkret_canonical::Timestamp::now(),
+        );
         let mut outcome = crate::test_support::committed_event::anchor_directory(
-            now + chrono::Duration::seconds(1),
+            now + jiff::SignedDuration::from_secs(1),
         );
         let store = garth::MemorySecureKeyStore::default();
         garth::endpoint_auth::verified_directory_device(
@@ -904,7 +908,7 @@ mod verification_method_controller_tests {
             .unwrap()
             .device_projection;
         projection.authorization_window.expires_at =
-            Some(projection.expires_at - chrono::Duration::seconds(1));
+            Some(projection.expires_at - jiff::SignedDuration::from_secs(1));
         assert!(
             garth::endpoint_auth::verified_directory_device(
                 &garth::MemorySecureKeyStore::default(),
@@ -921,7 +925,9 @@ mod verification_method_controller_tests {
     #[tokio::test]
     async fn ambiguous_directory_generation_does_not_advance_retained_authority() {
         let fixture = crate::test_support::committed_event::endpoint_anchor();
-        let now = arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now());
+        let now = arkret_sdk::canonical::normalize_timestamp_canonical(
+            arkret_canonical::Timestamp::now(),
+        );
         let mut outcome = crate::test_support::committed_event::anchor_directory(now);
         outcome
             .device_generations
@@ -957,7 +963,9 @@ mod verification_method_controller_tests {
         let fixture = crate::test_support::committed_event::endpoint_anchor();
         let account = fixture.account.clone();
         let device = fixture.device_id.clone();
-        let now = arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now());
+        let now = arkret_sdk::canonical::normalize_timestamp_canonical(
+            arkret_canonical::Timestamp::now(),
+        );
         let (_guard, trusted) = crate::test_support::retain_anchor(now).await;
         let projection = trusted.device_projection;
         let mut outcome = crate::test_support::committed_event::anchor_directory(now);
@@ -1087,8 +1095,8 @@ mod verification_method_controller_tests {
         // Station's observation of the projection is still fresh.
         let closed_window = arkret_models_crypto::VerifiedDeviceProjection {
             authorization_window: arkret_models_crypto::DeviceAuthorizationWindow {
-                not_before: now - chrono::Duration::minutes(10),
-                expires_at: Some(now - chrono::Duration::minutes(1)),
+                not_before: now - jiff::SignedDuration::from_mins(10),
+                expires_at: Some(now - jiff::SignedDuration::from_mins(1)),
             },
             ..projection.clone()
         };
@@ -1128,7 +1136,9 @@ mod verification_method_controller_tests {
     #[test]
     fn persisted_self_projection_does_not_embed_portable_origin_proof() {
         let (account, device) = projection_fixture_account();
-        let now = arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now());
+        let now = arkret_sdk::canonical::normalize_timestamp_canonical(
+            arkret_canonical::Timestamp::now(),
+        );
         let projection = self_projection_fixture(
             now,
             "did:key:z6MkhHrTbtosB4xyyJM217fS4ry35F7JhZ5oA9uVHErBJDL5",
@@ -1156,7 +1166,9 @@ mod verification_method_controller_tests {
     #[test]
     fn self_device_authoring_rejects_missing_evidence_and_revoked_projection() {
         let (account, device) = projection_fixture_account();
-        let now = arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now());
+        let now = arkret_sdk::canonical::normalize_timestamp_canonical(
+            arkret_canonical::Timestamp::now(),
+        );
         let projection = self_projection_fixture(
             now,
             "did:key:z6MkhHrTbtosB4xyyJM217fS4ry35F7JhZ5oA9uVHErBJDL5",
@@ -1211,7 +1223,7 @@ mod verification_method_controller_tests {
             "did:key:z6MkhHrTbtosB4xyyJM217fS4ry35F7JhZ5oA9uVHErBJDL5",
         )
         .unwrap();
-        let now = chrono::Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let version = super::VerifiedProjectionVersion {
             generation_ref: 1,
             attested_at: now,
@@ -1245,7 +1257,7 @@ mod verification_method_controller_tests {
             Some(key)
         );
         let revoked = super::VerifiedProjectionVersion {
-            attested_at: now + chrono::Duration::seconds(1),
+            attested_at: now + jiff::SignedDuration::from_secs(1),
             projection_digest: "revoked".to_owned(),
             ..version
         };
@@ -1275,7 +1287,7 @@ mod verification_method_controller_tests {
             "did:key:z6MkhHrTbtosB4xyyJM217fS4ry35F7JhZ5oA9uVHErBJDL5",
         )
         .unwrap();
-        let at = chrono::DateTime::<chrono::Utc>::from_timestamp(1_800_000_000, 0).unwrap();
+        let at = arkret_canonical::Timestamp::from_parts(1_800_000_000, 0).unwrap();
         let insert = |device: &str, generation_ref, offset, digest: &str| {
             super::store_entry(
                 &account,
@@ -1285,7 +1297,7 @@ mod verification_method_controller_tests {
                 None,
                 Some(super::VerifiedProjectionVersion {
                     generation_ref,
-                    attested_at: at + chrono::Duration::seconds(offset),
+                    attested_at: at + jiff::SignedDuration::from_secs(offset),
                     projection_digest: digest.to_owned(),
                 }),
             )

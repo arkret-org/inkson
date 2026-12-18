@@ -273,7 +273,7 @@ pub(crate) async fn execute_device_revoke_security_rotation(
         transaction_id: transaction_id.clone(),
         account_id: authority.clone(),
         authorizing_device_id: arkret_sdk::DeviceId::new(current_device_id.to_owned())?,
-        expires_at: crate::clock::now_utc() + chrono::Duration::hours(1),
+        expires_at: crate::clock::now_utc() + jiff::SignedDuration::from_hours(1),
         revoke_submission,
         new_secret_commitment: prepared.new_secret_commitment.clone(),
         backup_rotations: drafts,
@@ -462,7 +462,7 @@ async fn drive_security_rotation(
                 current_controller_backup_trust_anchor(&http, authority, current_device_id).await?;
             let target = rotation.approval_request(
                 anchor.generation_ref,
-                crate::clock::now_utc() + chrono::Duration::minutes(10),
+                crate::clock::now_utc() + jiff::SignedDuration::from_mins(10),
             )?;
             let aa_rotation_approval = approval_client(api)
                 .await?

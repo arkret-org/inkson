@@ -76,8 +76,8 @@ pub struct RecoveryTerminalObservation {
     pub backup_classes_unlocked: Vec<RecoveryBackupUnlocked>,
     pub welcome_count: u64,
     pub welcome_realm_summary: Option<Vec<RecoveryWelcomeRealmSummary>>,
-    pub started_at: chrono::DateTime<chrono::Utc>,
-    pub completed_at: chrono::DateTime<chrono::Utc>,
+    pub started_at: arkret_canonical::Timestamp,
+    pub completed_at: arkret_canonical::Timestamp,
 }
 
 /// Sign the one self-free R after local work and both producer Events are frozen.
@@ -313,7 +313,7 @@ pub struct SecurityRotationDraft {
     /// The active device whose high-risk authorization created this rotation.
     /// Coland rechecks this exact device before erasing the old series.
     pub authorizing_device_id: arkret_sdk::DeviceId,
-    pub expires_at: chrono::DateTime<chrono::Utc>,
+    pub expires_at: arkret_canonical::Timestamp,
     pub revoke_submission: EventAdmissionSubmission,
     pub new_secret_commitment: Hash,
     pub backup_rotations: Vec<SecurityRotationBackupDraft>,

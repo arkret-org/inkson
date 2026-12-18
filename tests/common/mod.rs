@@ -31,11 +31,11 @@ pub fn pinned_hlc(counter: u64) -> arkret_sdk::Hlc {
 }
 
 /// A distinct, canonical timestamp for each Event in a test unit.
-pub fn pinned_created_at(nth: u64) -> chrono::DateTime<chrono::Utc> {
-    chrono::DateTime::parse_from_rfc3339("2026-09-19T00:00:00Z")
+pub fn pinned_created_at(nth: u64) -> arkret_canonical::Timestamp {
+    "2026-09-19T00:00:00Z"
+        .parse::<arkret_canonical::Timestamp>()
         .unwrap()
-        .with_timezone(&chrono::Utc)
-        + chrono::Duration::milliseconds(i64::try_from(nth).unwrap())
+        + jiff::SignedDuration::from_millis(i64::try_from(nth).unwrap())
 }
 
 /// Finalize `operation` at the first deterministic test instant.
@@ -84,9 +84,10 @@ pub fn author_intent_at_index(
         .expect("an intent finalizes")
 }
 
-fn test_created_at(nth: u64) -> chrono::DateTime<chrono::Utc> {
-    chrono::DateTime::from_timestamp_millis(
+fn test_created_at(nth: u64) -> arkret_canonical::Timestamp {
+    arkret_canonical::Timestamp::from_millisecond(
         1_760_000_000_000 + i64::try_from(nth).expect("test index fits timestamp"),
     )
+    .ok()
     .expect("pinned authoring timestamp")
 }

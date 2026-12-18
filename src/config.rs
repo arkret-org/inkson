@@ -1060,7 +1060,6 @@ fn write_selection_file(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{TimeZone as _, Utc};
 
     use super::*;
 
@@ -1085,7 +1084,8 @@ mod tests {
                 method_history_head: "head-1".to_owned(),
                 version_id: "1".to_owned(),
                 resolution_event_ref: format!("ak:event:{}", "A".repeat(44)),
-                updated_at: Utc.with_ymd_and_hms(2026, 8, 22, 12, 0, 0).unwrap(),
+                updated_at: arkret_canonical::Timestamp::from_utc_calendar(2026, 8, 22, 12, 0, 0)
+                    .unwrap(),
             },
             arkret_sdk::DeviceId::new(device.to_owned()).unwrap(),
             Url::parse(route).unwrap(),
@@ -1340,7 +1340,8 @@ mod tests {
             method_history_head: "head-2".to_owned(),
             version_id: "2".to_owned(),
             resolution_event_ref: format!("ak:event:{}", "B".repeat(44)),
-            updated_at: Utc.with_ymd_and_hms(2026, 8, 22, 12, 1, 0).unwrap(),
+            updated_at: arkret_canonical::Timestamp::from_utc_calendar(2026, 8, 22, 12, 1, 0)
+                .unwrap(),
         };
         relocated.server_url = Url::parse("https://principal-a-mirror.example/").unwrap();
         let updated_profile_id = profiles

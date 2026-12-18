@@ -6,8 +6,8 @@
 //! preference or a do-not-disturb rehydration was to render the whole 2,600
 //! line component. They take plain data and return plain data.
 
+use arkret_canonical::Timestamp;
 use arkret_sdk::PresencePreference;
-use chrono::{DateTime, Utc};
 
 use super::sections::{SETTINGS_NAV_GROUPS, SettingsSection};
 use crate::notification_rules::DndSettings;
@@ -61,7 +61,7 @@ pub(super) struct PresenceEditorSeed {
 /// manual state the server has already stopped honouring.
 pub(super) fn presence_editor_seed(
     preference: &PresencePreference,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> PresenceEditorSeed {
     if !preference.is_empty() && !preference.is_active(now) {
         return PresenceEditorSeed {

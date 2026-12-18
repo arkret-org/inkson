@@ -35,7 +35,6 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use chrono::Utc;
 use ed25519_dalek::{Signer as _, SigningKey};
 use zeroize::Zeroizing;
 
@@ -145,7 +144,7 @@ impl DpopHandle {
         session_grant: &str,
         nonce: &str,
         jti: &str,
-        issued_at: chrono::DateTime<chrono::Utc>,
+        issued_at: arkret_canonical::Timestamp,
     ) -> Result<String, AuthDpopError> {
         arkret_sdk::signatures::websocket_auth::build_websocket_auth_proof(
             &arkret_sdk::signatures::websocket_auth::WebSocketAuthProofRequest {
@@ -320,7 +319,7 @@ fn handle_and_record_from_seed(
     let record = DpopDeviceKeyRecord {
         seed_b64: URL_SAFE_NO_PAD.encode(seed),
         jkt: jkt.clone(),
-        created_at: Utc::now(),
+        created_at: arkret_canonical::Timestamp::now(),
     };
     Ok((DpopHandle { signing_key, jkt }, record))
 }
@@ -353,7 +352,7 @@ fn ensure_device_key_in_plaintext_state(
     let record = DpopDeviceKeyRecord {
         seed_b64: URL_SAFE_NO_PAD.encode(seed),
         jkt: jkt.clone(),
-        created_at: Utc::now(),
+        created_at: arkret_canonical::Timestamp::now(),
     };
     store.set_dpop_device_key(Some(record));
     Ok(DpopHandle { signing_key, jkt })
@@ -542,7 +541,7 @@ pub fn device_handle_from_seed(seed_b64: &str, jkt: &str) -> Result<DpopHandle, 
     decode_record(&DpopDeviceKeyRecord {
         seed_b64: seed_b64.to_owned(),
         jkt: jkt.to_owned(),
-        created_at: Utc::now(),
+        created_at: arkret_canonical::Timestamp::now(),
     })
 }
 
@@ -597,7 +596,7 @@ pub fn dpop_device_key_record_from_seed(
     Ok(DpopDeviceKeyRecord {
         seed_b64: URL_SAFE_NO_PAD.encode(seed),
         jkt,
-        created_at: Utc::now(),
+        created_at: arkret_canonical::Timestamp::now(),
     })
 }
 
@@ -723,7 +722,7 @@ mod tests {
 
         let mut original =
             dpop_device_key_record_from_seed(&URL_SAFE_NO_PAD.encode(grant_seed)).unwrap();
-        original.created_at = chrono::DateTime::<Utc>::from_timestamp(1_600_000_000, 0).unwrap();
+        original.created_at = arkret_canonical::Timestamp::from_parts(1_600_000_000, 0).unwrap();
         store
             .set_dpop_device_key_with_secure_store(Some(original.clone()), &secure)
             .unwrap();

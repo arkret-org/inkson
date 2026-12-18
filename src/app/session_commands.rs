@@ -91,7 +91,7 @@ async fn journal_accounts(
             base_url: account.server_url.clone(),
             session_credential: String::new(),
             principal_id: account.principal_id().clone(),
-            created_at: chrono::Utc::now(),
+            created_at: arkret_canonical::Timestamp::now(),
         };
         if !record.has_coauth_revoke()
             || crate::pending_logout::persist_pending_logout_durable(&record, secure)

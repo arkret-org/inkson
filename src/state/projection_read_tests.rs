@@ -18,7 +18,7 @@ fn add_unrelated_history(store: &mut LocalStateStore) {
         .map(|index| RawOperationRecord {
             operation_id: format!("unrelated-audit-{index}"),
             realm_id: Some("unrelated".into()),
-            received_at: Utc::now(),
+            received_at: arkret_canonical::Timestamp::now(),
             payload: serde_json::json!({"unrelated": "x".repeat(128)}),
         })
         .collect();

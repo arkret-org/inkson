@@ -65,9 +65,7 @@ fn synthesis_history_preserves_explicit_source_and_does_not_restore_cleared_cont
     let record = |id: &str, body: &str, created_at: &str| RawOperationRecord {
         operation_id: id.to_owned(),
         realm_id: Some(TEST_REALM_ID.to_owned()),
-        received_at: chrono::DateTime::parse_from_rfc3339(created_at)
-            .unwrap()
-            .with_timezone(&chrono::Utc),
+        received_at: created_at.parse::<arkret_canonical::Timestamp>().unwrap(),
         payload: json!({
             "kind": "ak.strand.update", "operation_id": id,
             "created_at": created_at, "write_state": "queued",
@@ -131,7 +129,7 @@ fn saved_card_content_never_rolls_back_between_receipt_backfill_and_current() {
         let mut record = RawOperationRecord {
             operation_id: "pending-save".to_owned(),
             realm_id: Some(TEST_REALM_ID.to_owned()),
-            received_at: chrono::Utc::now(),
+            received_at: arkret_canonical::Timestamp::now(),
             payload: json!({
                 "kind": "ak.strand.update", "write_state": "queued",
                 "body": {"strand_id": id, "patch": {
@@ -336,7 +334,7 @@ fn local_card_update_overlay_replays_queued_summary_and_content_on_top_of_projec
     let queued = RawOperationRecord {
         operation_id: "op-1".to_owned(),
         realm_id: Some("ak:realm:AhqX99K03QXK2MTH4KkLKdcUAjZEYYcxENCdxK3f6nN0".to_owned()),
-        received_at: chrono::Utc::now(),
+        received_at: arkret_canonical::Timestamp::now(),
         payload: json!({
             "kind": "ak.strand.update",
             "operation_id": "op-1",
@@ -391,7 +389,7 @@ fn terminally_failed_card_update_never_overlays_the_projection() {
     let failed = RawOperationRecord {
         operation_id: "op-failed".to_owned(),
         realm_id: None,
-        received_at: chrono::Utc::now(),
+        received_at: arkret_canonical::Timestamp::now(),
         payload: json!({
             "kind": "ak.strand.update",
             "write_state": "failed",
@@ -447,7 +445,7 @@ fn overlay_local_card_update_records_clears_due_from_fields_replacement() {
     let queued = RawOperationRecord {
         operation_id: "op-clear-due".to_owned(),
         realm_id: Some("ak:realm:AhqX99K03QXK2MTH4KkLKdcUAjZEYYcxENCdxK3f6nN0".to_owned()),
-        received_at: chrono::Utc::now(),
+        received_at: arkret_canonical::Timestamp::now(),
         payload: json!({
             "kind": "ak.strand.update",
             "operation_id": "op-clear-due",
@@ -477,11 +475,7 @@ fn card_synthesis_track_entries_preserve_append_history() {
     card.created_by = "ak:did_core:web:acme.example:users:alice".to_owned();
     card.created_at = "2026-05-22T09:00:00.000Z".to_owned();
     card.updated_at = "2026-05-22T11:00:00.000Z".to_owned();
-    let received_at = |value: &str| {
-        chrono::DateTime::parse_from_rfc3339(value)
-            .unwrap()
-            .with_timezone(&chrono::Utc)
-    };
+    let received_at = |value: &str| value.parse::<arkret_canonical::Timestamp>().unwrap();
     let raw_operations = vec![
         RawOperationRecord {
             operation_id: "op-1".to_owned(),
@@ -550,11 +544,7 @@ fn card_synthesis_track_entries_replay_full_set_events_without_reattributing_his
     card.created_at = "2026-05-22T09:00:00.000Z".to_owned();
     card.updated_by = "ak:did_core:web:acme.example:users:bob".to_owned();
     card.updated_at = "2026-05-22T11:00:00.000Z".to_owned();
-    let received_at = |value: &str| {
-        chrono::DateTime::parse_from_rfc3339(value)
-            .unwrap()
-            .with_timezone(&chrono::Utc)
-    };
+    let received_at = |value: &str| value.parse::<arkret_canonical::Timestamp>().unwrap();
     let raw_operations = vec![
         RawOperationRecord {
             operation_id: "op-1".to_owned(),
@@ -969,7 +959,7 @@ fn strand_participant_ids_filters_by_target_strand_and_pulls_unique_actors() {
         RawOperationRecord {
             operation_id: "op-a".to_owned(),
             realm_id: Some("ak:realm:AhqX99K03QXK2MTH4KkLKdcUAjZEYYcxENCdxK3f6nN0".to_owned()),
-            received_at: chrono::Utc::now(),
+            received_at: arkret_canonical::Timestamp::now(),
             payload: json!({
                 "kind": "ak.strand.update",
                 "body": {
@@ -982,7 +972,7 @@ fn strand_participant_ids_filters_by_target_strand_and_pulls_unique_actors() {
         RawOperationRecord {
             operation_id: "op-b".to_owned(),
             realm_id: Some("ak:realm:AhqX99K03QXK2MTH4KkLKdcUAjZEYYcxENCdxK3f6nN0".to_owned()),
-            received_at: chrono::Utc::now(),
+            received_at: arkret_canonical::Timestamp::now(),
             payload: json!({
                 "kind": "ak.message.create",
                 "body": {
@@ -998,7 +988,7 @@ fn strand_participant_ids_filters_by_target_strand_and_pulls_unique_actors() {
         RawOperationRecord {
             operation_id: "op-c".to_owned(),
             realm_id: Some("ak:realm:AhqX99K03QXK2MTH4KkLKdcUAjZEYYcxENCdxK3f6nN0".to_owned()),
-            received_at: chrono::Utc::now(),
+            received_at: arkret_canonical::Timestamp::now(),
             payload: json!({
                 "kind": "ak.strand.update",
                 "body": {

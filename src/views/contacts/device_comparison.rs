@@ -23,7 +23,7 @@ enum Step {
     Finish(Core),
 }
 struct Pending {
-    created: chrono::DateTime<chrono::Utc>,
+    created: arkret_canonical::Timestamp,
     tick: web_time::Instant,
     step: Step,
 }
@@ -164,7 +164,7 @@ impl Exchange {
         &self,
         request: &Request,
         reader: bool,
-        created: chrono::DateTime<chrono::Utc>,
+        created: arkret_canonical::Timestamp,
     ) -> Result<()> {
         request.validate_at(created, crate::clock::now_utc())?;
         let (me, other) = if reader {
@@ -216,7 +216,7 @@ async fn advance(
             reader: auth.local.clone(),
             peer,
             challenge: challenge()?,
-            expires_at: created + chrono::Duration::minutes(5),
+            expires_at: created + jiff::SignedDuration::from_mins(5),
         };
         auth.bind(&request, true, created)?;
         let value = crate::canonical::canonical_json_string(&request)?;

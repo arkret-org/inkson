@@ -1,13 +1,12 @@
 #![cfg(not(target_arch = "wasm32"))]
 
-use chrono::Utc;
 use serde_json::{Value, json};
 
 fn snapshot_payload() -> Value {
     let realm_id =
         arkret_sdk::RealmId::new("ak:realm:AeI0Z4D734iPt9RpF51PAg0CRjLSQmxPqv9NgUmBJiQi").unwrap();
     let commit_id = arkret_sdk::StreamCommitId::from_digest([0x31; 32]);
-    let created_at = Utc::now();
+    let created_at = arkret_canonical::Timestamp::now();
     serde_json::to_value(arkret_sdk::RealmStateSnapshot {
         purpose: arkret_wire::RealmSnapshotPurpose::FullRecovery,
         history_basis: None,

@@ -49,7 +49,7 @@ struct SendReadinessKey {
     checkpoint: Option<(
         u64,
         Option<arkret_sdk::EventId>,
-        chrono::DateTime<chrono::Utc>,
+        arkret_canonical::Timestamp,
     )>,
 }
 
@@ -557,7 +557,7 @@ pub(crate) type SecureControlPlan = Box<
 /// One ordinary message, ready to be completed by the account's own Station.
 pub(crate) struct SecureMessageAuthoring {
     pub sealed_metadata: Option<arkret_sdk::MessageMetadata>,
-    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub created_at: arkret_canonical::Timestamp,
     pub strand_id: String,
     pub blob_refs: Vec<String>,
     pub reply_to: Option<String>,

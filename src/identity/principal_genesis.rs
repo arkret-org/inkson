@@ -1,8 +1,8 @@
 //! Client-owned construction of the complete two-Event PCR genesis unit.
 
+use arkret_canonical::Timestamp;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use chrono::{DateTime, Utc};
 
 pub const INKSON_DEVICE_ALGORITHMS: &[&str] = &["Ed25519", "HPKE-X25519-HKDF-SHA256-AES128GCM"];
 
@@ -32,7 +32,7 @@ pub fn build_founding_authorize_payload(
     device_id: arkret_sdk::DeviceId,
     device_public_key: String,
     hpke_key: String,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
     signer: &crate::event_signer::InksonEventSigner,
 ) -> anyhow::Result<arkret_sdk::DeviceAuthorizePayload> {
     let principal_id = arkret_sdk::project_did_to_core_id(&principal_did)?;
@@ -89,7 +89,7 @@ pub fn build_genesis_unit(
     trust_domain: arkret_sdk::TrustDomainId,
     did_inception_version_id: String,
     did_inception_log_head: String,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
     keys: &arkret_sdk::identity_root::IdentityRecoveryKeyMaterial,
     root_public_key_multibase: &str,
     device_id: arkret_sdk::DeviceId,
@@ -233,8 +233,11 @@ pub fn build_genesis_unit(
             created_at,
         )
         .map_err(|error| anyhow::anyhow!(error.to_string()))?;
-    arkret_event_draft::bootstrap::build_pcr_genesis_unit(create.into_event(), authorize.into_event())
-        .map_err(Into::into)
+    arkret_event_draft::bootstrap::build_pcr_genesis_unit(
+        create.into_event(),
+        authorize.into_event(),
+    )
+    .map_err(Into::into)
 }
 
 #[cfg(test)]

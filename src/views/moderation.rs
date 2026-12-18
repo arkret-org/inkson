@@ -45,7 +45,7 @@ fn project_moderation_decisions(
         let timestamp = |key: &str| {
             body.get(key)
                 .and_then(Value::as_str)
-                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                .and_then(|s| s.parse::<arkret_canonical::Timestamp>().ok())
         };
         if timestamp("effective_at").is_some_and(|t| t > now) {
             continue;

@@ -201,7 +201,7 @@ fn build_formal_applet_install_events(
     actor_id: &str,
     target_station_id: &arkret_sdk::DidCoreId,
     issuer_authority_basis: &crate::operation::ak_ops::IssuerRealmAuthorityBasis,
-    created_at: chrono::DateTime<chrono::Utc>,
+    created_at: arkret_canonical::Timestamp,
 ) -> anyhow::Result<(
     crate::operation::LocalOperation,
     Vec<crate::operation::LocalOperation>,
@@ -1716,7 +1716,7 @@ fn management_page(scope: &Scope, state: AppletPage) -> View {
                             tr("permissions.package_expiry"),
                             package
                                 .expires_at
-                                .map(|time| time.to_rfc3339())
+                                .map(|time| time.format_rfc3339(false))
                                 .unwrap_or_else(|| tr("permissions.no_fixed_expiry"))
                         ),
                     ),
@@ -2234,7 +2234,7 @@ mod tests {
             current_generation: 4,
             genesis_ref: committed(genesis, 0),
             last_authority_change_ref: Some(committed(change.clone(), 4)),
-            validated_at: chrono::Utc::now(),
+            validated_at: arkret_canonical::Timestamp::now(),
         };
 
         let issuer = super::applet_capability_issuer_basis(Some(basis.clone()), &realm_id)

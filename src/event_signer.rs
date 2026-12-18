@@ -50,12 +50,12 @@
 
 use std::sync::{Arc, Mutex, OnceLock};
 
+use arkret_canonical::Timestamp;
 use arkret_sdk::signatures::proof::EventSigner as SdkEventSigner;
 use arkret_sdk::{Did, DidUrl, Hash, PayloadSigner, WireError};
 use arkret_wire::PayloadSignature;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use chrono::{DateTime, Utc};
 use ed25519_dalek::{Signer as _, SigningKey};
 
 use crate::identity::verification_method_controller;
@@ -196,7 +196,7 @@ pub struct InksonEventSigner {
     /// Wall-clock timestamp of the most recent successful sign call.
     /// `None` until the first sign succeeds. Exposed for the UI
     /// freshness indicator.
-    last_signed_at: Mutex<Option<DateTime<Utc>>>,
+    last_signed_at: Mutex<Option<Timestamp>>,
 }
 
 struct InksonPayloadSignerAdapter<'a> {
@@ -476,7 +476,7 @@ impl InksonEventSigner {
 
     /// Snapshot of the most recent successful sign timestamp. `None`
     /// until the first sign call lands.
-    pub fn last_signed_at_snapshot(&self) -> Option<DateTime<Utc>> {
+    pub fn last_signed_at_snapshot(&self) -> Option<Timestamp> {
         self.last_signed_at
             .lock()
             .map(|guard| *guard)
@@ -523,7 +523,7 @@ impl InksonEventSigner {
         &self,
         event: &mut AuthoredEvent,
         context: ProducerProofContext,
-        proof_created_at: DateTime<Utc>,
+        proof_created_at: Timestamp,
     ) -> Result<(), EventSignerError> {
         // Authoring settled the digest suite when it derived the identity, and
         // the proof must be bound under that same suite. A caller-supplied

@@ -14,7 +14,7 @@
 #[cfg(test)]
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use serde_json::Value;
 
 use crate::event_submit::EventSubmitter;
@@ -32,11 +32,13 @@ pub(crate) struct DueScheduledSendPlan {
 
 pub(crate) fn scheduled_send_plan_is_due(
     value: &arkret_sdk::ScheduledSendValue,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> anyhow::Result<bool> {
-    let send_at = DateTime::parse_from_rfc3339(&value.send_at)
+    let send_at = &value
+        .send_at
+        .parse::<arkret_canonical::Timestamp>()
         .map_err(|error| anyhow::anyhow!("scheduled_send send_at is not RFC 3339: {error}"))?;
-    Ok(send_at.with_timezone(&Utc) <= now)
+    Ok(*send_at <= now)
 }
 
 /// Everything a writer needs to stage and push one plan: the validated value
@@ -142,7 +144,7 @@ fn select_plans(
 pub(crate) fn due_scheduled_send_plans(
     authority: &arkret_sdk::AccountId,
     state_store: &LocalStateStore,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Vec<DueScheduledSendPlan> {
     select_plans(
         authority,
@@ -573,9 +575,10 @@ fn scheduled_send_operation(
     realm_id: &str,
     actor_id: &str,
 ) -> anyhow::Result<crate::operation::LocalOperation> {
-    let send_at = DateTime::parse_from_rfc3339(&value.send_at)
-        .map_err(|error| anyhow::anyhow!("scheduled_send send_at is not RFC 3339: {error}"))?
-        .with_timezone(&Utc);
+    let send_at = &value
+        .send_at
+        .parse::<arkret_canonical::Timestamp>()
+        .map_err(|error| anyhow::anyhow!("scheduled_send send_at is not RFC 3339: {error}"))?;
     let operation = crate::operation::TypedOperationBuilder::new::<
         arkret_sdk::event_spec::MessageCreate,
     >(realm_id, actor_id, value.message_payload.clone())
@@ -583,7 +586,7 @@ fn scheduled_send_operation(
     .build_sdk_event("inkson")?;
     let local_operation_id = operation.local_operation_id().clone();
     Ok(
-        crate::operation::LocalOperation::new(operation.into_intent().with_created_at(send_at))
+        crate::operation::LocalOperation::new(operation.into_intent().with_created_at(*send_at))
             .with_local_operation_id(local_operation_id),
     )
 }
@@ -795,9 +798,9 @@ mod tests {
 
     #[test]
     fn due_check_compares_canonical_send_at_against_now() {
-        let now = DateTime::parse_from_rfc3339("2026-08-19T00:00:00.000Z")
-            .unwrap()
-            .with_timezone(&Utc);
+        let now = "2026-08-19T00:00:00.000Z"
+            .parse::<arkret_canonical::Timestamp>()
+            .unwrap();
         assert!(scheduled_send_plan_is_due(&plan("2026-08-18T23:59:59.999Z"), now).unwrap());
         assert!(scheduled_send_plan_is_due(&plan("2026-08-19T00:00:00.000Z"), now).unwrap());
         assert!(!scheduled_send_plan_is_due(&plan("2026-08-19T00:00:00.001Z"), now).unwrap());

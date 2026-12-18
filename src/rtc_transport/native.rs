@@ -434,9 +434,9 @@ mod tests {
         let participant_binding = arkret_sdk::CallMediaParticipantBinding {
             signature: "signature".to_owned(),
             issuer_kid: arkret_sdk::DidUrl::new("did:web:media.example#key-1").unwrap(),
-            expires_at: chrono::DateTime::parse_from_rfc3339("2026-04-26T00:05:00.000Z")
-                .unwrap()
-                .with_timezone(&chrono::Utc),
+            expires_at: "2026-04-26T00:05:00.000Z"
+                .parse::<arkret_canonical::Timestamp>()
+                .unwrap(),
         };
         JoinedMediaSession {
             backend_kind: "livekit".to_owned(),
@@ -477,7 +477,7 @@ mod tests {
             actor_id: crate::mls_api_helpers::local_account_actor_id("did:web:alice.example")
                 .unwrap(),
             ice_servers: Vec::new(),
-            issued_at: chrono::Utc::now(),
+            issued_at: arkret_canonical::Timestamp::now(),
             ttl_ms: 300_000,
             refresh_lead_ms: 60_000,
             turn_required: false,

@@ -10,7 +10,7 @@ const AGENT_DID: &str = "did:web:fold-agent.example";
 const AGENT_METHOD: &str = "did:web:fold-agent.example#runtime";
 const AGENT_SEED: [u8; 32] = [31; 32];
 
-fn agent_time() -> chrono::DateTime<chrono::Utc> {
+fn agent_time() -> arkret_canonical::Timestamp {
     "2026-05-19T00:00:00.000Z".parse().unwrap()
 }
 fn agent_bundle() -> arkret_wire::EndpointAuthBundleEntry {
@@ -428,7 +428,7 @@ fn warm_mls_cache_reuses_the_verified_tree_but_checks_each_event_producer() {
     );
 
     let mut changed = second.clone();
-    changed.created_at += chrono::Duration::seconds(1);
+    changed.created_at += jiff::SignedDuration::from_secs(1);
     assert!(
         decrypt_with_secure_store(
             &fixture.store,

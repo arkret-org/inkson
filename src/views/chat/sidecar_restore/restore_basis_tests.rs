@@ -152,9 +152,9 @@ fn restore_ignores_cursor_noise_and_revalidates_content_current_account_and_devi
 fn restore_retry_budget_survives_success_and_another_component() {
     let mut book = RestoreRetryBook::default();
     let account = account();
-    let now = chrono::DateTime::from_timestamp(1_000, 0).unwrap();
+    let now = arkret_canonical::Timestamp::from_parts(1_000, 0).unwrap();
     for attempt in 0..arkret_retry::SPEC_MAX_RETRIES {
-        let at = now + chrono::Duration::seconds(i64::from(attempt));
+        let at = now + jiff::SignedDuration::from_secs(i64::from(attempt));
         assert!(matches!(
             book.claim(&account, at, true),
             RestoreAdmission::Admitted
@@ -168,10 +168,10 @@ fn restore_retry_budget_survives_success_and_another_component() {
     // A fresh component's automatic retry cannot reset an endpoint's budget,
     // even though every preceding attempt succeeded and reset its ladder.
     assert!(
-        matches!(book.claim(&account, now + chrono::Duration::seconds(10), true), RestoreAdmission::Wait(delay) if delay.as_secs() == 290)
+        matches!(book.claim(&account, now + jiff::SignedDuration::from_secs(10), true), RestoreAdmission::Wait(delay) if delay.as_secs() == 290)
     );
     assert!(matches!(
-        book.claim(&account, now + chrono::Duration::seconds(300), true),
+        book.claim(&account, now + jiff::SignedDuration::from_secs(300), true),
         RestoreAdmission::Admitted
     ));
 }
@@ -180,7 +180,7 @@ fn restore_retry_budget_survives_success_and_another_component() {
 fn restore_retry_preserves_server_hint_and_rejects_permanent_failures() {
     let mut book = RestoreRetryBook::default();
     let account = account();
-    let now = chrono::DateTime::from_timestamp(1_000, 0).unwrap();
+    let now = arkret_canonical::Timestamp::from_parts(1_000, 0).unwrap();
     assert!(matches!(
         book.claim(&account, now, false),
         RestoreAdmission::Admitted

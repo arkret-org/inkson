@@ -143,7 +143,7 @@ pub(crate) fn mark_mls_recovery_backup_configured(
     }
     let payload = serde_json::json!({
         "backup_id": backup_id,
-        "configured_at": arkret_sdk::canonical::format_timestamp_canonical(chrono::Utc::now()),
+        "configured_at": arkret_sdk::canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now()),
     });
     state_store.save_plain_local_data(MLS_RECOVERY_BACKUP_STATE_KEY, payload.to_string());
 }

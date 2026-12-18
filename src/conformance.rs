@@ -128,7 +128,7 @@ pub async fn restore_native_account_session(
         "fixture grant audience differs from its Account"
     );
     anyhow::ensure!(
-        outcome.expires_at > chrono::Utc::now(),
+        outcome.expires_at > arkret_canonical::Timestamp::now(),
         "fixture grant is not live"
     );
     anyhow::ensure!(
@@ -159,7 +159,7 @@ pub async fn restore_native_account_session(
             .ok_or_else(|| anyhow::anyhow!("native fixture requires a human Device"))?,
         station_url: crate::config::validate_server_url(station_url)?,
         grant_expires_at: Some(outcome.expires_at),
-        stored_at: chrono::Utc::now(),
+        stored_at: arkret_canonical::Timestamp::now(),
         pending_refresh: None,
     };
     let description = crate::station_connection::discover(grant.station_url.as_str()).await?;
@@ -500,7 +500,7 @@ async fn observe_call_projection_with_account(
             Box::pin(async {})
         }
         fn read_receipt(&self, _: &AdmittedSignal, _: &arkret_sdk::ReadReceiptPolicy) {}
-        fn advance_clock(&self, _: chrono::DateTime<chrono::Utc>) {}
+        fn advance_clock(&self, _: arkret_canonical::Timestamp) {}
     }
     let calls = Rc::new(Calls(Cell::new(0)));
     let products = SignalProductRouter::default();

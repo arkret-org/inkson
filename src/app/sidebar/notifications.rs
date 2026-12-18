@@ -151,8 +151,9 @@ fn invite_card(
             "muted",
             invite
                 .created_at
-                .with_timezone(&chrono::Local)
-                .format("%Y-%m-%d %H:%M")
+                .to_zoned_datetime(jiff::tz::TimeZone::system())
+                .expect("display timestamp is in range")
+                .strftime("%Y-%m-%d %H:%M")
                 .to_string(),
         ),
     ];
@@ -343,9 +344,9 @@ fn read_event(context: Rc<InksonContext>, item: &StoredNotification, status: Cag
     let realm = realm.to_owned();
     let event = event.to_owned();
     let topic = item.strand_id().map(str::to_owned);
-    let read_scope = context.state_store.read(|store|
-        crate::navigation_notifications::event_read_scope(item, &store.load())
-    );
+    let read_scope = context
+        .state_store
+        .read(|store| crate::navigation_notifications::event_read_scope(item, &store.load()));
     let base = context.base_url.get_untracked();
     let token = context.token.get_untracked();
     let worker = context.clone();
@@ -360,7 +361,9 @@ fn read_event(context: Rc<InksonContext>, item: &StoredNotification, status: Cag
             realm,
             topic,
             event,
-        ).await.map(|mut marker| {
+        )
+        .await
+        .map(|mut marker| {
             marker.body.read_scope = read_scope;
             marker
         });

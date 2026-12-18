@@ -30,7 +30,7 @@ pub(crate) struct MessageAuthoringPlan {
     actor_id: arkret_sdk::ActorId,
     intent: MessageAuthoringIntent,
     sealed_metadata: Option<arkret_sdk::MessageMetadata>,
-    created_at: chrono::DateTime<chrono::Utc>,
+    created_at: arkret_canonical::Timestamp,
 }
 
 /// One attempt at one user-authored message.
@@ -124,7 +124,7 @@ impl EventSubmitter {
         &self,
         scope: arkret_sdk::ScopeRef,
         message: &MessageAuthoringIntent,
-        created_at: chrono::DateTime<chrono::Utc>,
+        created_at: arkret_canonical::Timestamp,
     ) -> anyhow::Result<arkret_sdk::EventIntent> {
         let operation = crate::operation::TypedOperationBuilder::new_for_actor::<
             arkret_sdk::event_spec::MessageCreate,
@@ -150,7 +150,7 @@ impl EventSubmitter {
         scope: arkret_sdk::ScopeRef,
         intent: MessageAuthoringIntent,
         sealed_metadata: Option<arkret_sdk::MessageMetadata>,
-        created_at: chrono::DateTime<chrono::Utc>,
+        created_at: arkret_canonical::Timestamp,
     ) -> std::result::Result<MessageAuthoringPlan, MessageAuthoringFailure> {
         let account = self.authority().map_err(failure)?.clone();
         scope.validate_chat().map_err(failure)?;
@@ -488,9 +488,11 @@ mod tests {
             fixture.anchor.did().as_str(),
             device.as_str(),
         );
-        let now = arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now());
+        let now = arkret_sdk::canonical::normalize_timestamp_canonical(
+            arkret_canonical::Timestamp::now(),
+        );
         let (_guard, native) =
-            crate::test_support::retain_anchor(now - chrono::Duration::minutes(10)).await;
+            crate::test_support::retain_anchor(now - jiff::SignedDuration::from_mins(10)).await;
         let epoch = crate::identity::device_directory::cache_epoch();
         assert!(
             restore_retained_message_authority(&account, &device, &signer, epoch, &native),
@@ -515,7 +517,7 @@ mod tests {
         revoked.device_projection.device_status = arkret_models_crypto::DeviceStatus::Revoked;
         let mut expired = native.clone();
         expired.device_projection.authorization_window.expires_at =
-            Some(now - chrono::Duration::seconds(1));
+            Some(now - jiff::SignedDuration::from_secs(1));
         let mut replaced = native.clone();
         replaced.device_projection.authorized_generation_ref += 1;
         let mut substituted = native.clone();

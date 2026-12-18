@@ -178,7 +178,7 @@ pub struct OrganizationStatementInput {
     pub relationship: RealmOrganizationRelationship,
     pub status: RealmOrganizationStatus,
     pub control_scopes: Vec<RealmOrganizationControlScope>,
-    pub issued_at: chrono::DateTime<chrono::Utc>,
+    pub issued_at: arkret_canonical::Timestamp,
     /// REQUIRED when `status == Revoked`; MUST be absent for `Active`.
     pub revokes_statement_id: Option<String>,
 }

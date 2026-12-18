@@ -142,7 +142,7 @@ pub fn target_is_actor(target: &AccountBlocklistTarget) -> bool {
 
 fn derive_entry_id(
     target: &AccountBlocklistTarget,
-    created_at: chrono::DateTime<chrono::Utc>,
+    created_at: arkret_canonical::Timestamp,
 ) -> String {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
@@ -150,10 +150,7 @@ fn derive_entry_id(
     serde_json::to_vec(target)
         .unwrap_or_default()
         .hash(&mut hasher);
-    created_at
-        .timestamp_nanos_opt()
-        .unwrap_or_default()
-        .hash(&mut hasher);
+    created_at.as_nanosecond().hash(&mut hasher);
     format!("ak:block:{:016x}", hasher.finish())
 }
 
@@ -162,8 +159,8 @@ pub fn new_blocklist_entry(
     value: &str,
     reason_code: Option<String>,
     applies_to: Vec<AccountBlocklistSurface>,
-    expires_at: Option<chrono::DateTime<chrono::Utc>>,
-    created_at: chrono::DateTime<chrono::Utc>,
+    expires_at: Option<arkret_canonical::Timestamp>,
+    created_at: arkret_canonical::Timestamp,
 ) -> Result<AccountBlocklistEntry, String> {
     let target = target_from_ui(kind, value)?;
     let reason_code = reason_code
@@ -219,7 +216,7 @@ pub fn message_actor_is_blocked(
 
 /// Reject a new call invitation only at the holder's private product surface.
 pub fn blocks_call_invite(list: &[AccountBlocklistEntry], actor: &arkret_sdk::ActorId) -> bool {
-    let now = chrono::Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     list.iter().any(|entry| {
         entry.mode == AccountBlocklistMode::Block
             && entry.applies_to.contains(&AccountBlocklistSurface::Calls)
@@ -261,7 +258,7 @@ pub(crate) fn hides_typing(
     list: &[AccountBlocklistEntry],
     signal: &crate::runtime::projection::AdmittedSignal,
     verified_handles: &[arkret_sdk::Handle],
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
 ) -> bool {
     let method = &signal.signer_verification_method;
     // The caller received this exact method from the authenticated per-frame
@@ -348,7 +345,7 @@ pub fn hides_actor_messages(entry: &AccountBlocklistEntry) -> bool {
         entry,
         AccountBlocklistSurface::Messages,
         false,
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     )
 }
 
@@ -361,7 +358,7 @@ fn actor_entries_filter_surface(
     let Ok(needle) = serde_json::from_str::<arkret_sdk::ActorId>(actor_id) else {
         return false;
     };
-    let now = chrono::Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     list.iter().any(|entry| {
         matches!(&entry.target, AccountBlocklistTarget::Actor(target)
             if target.actor_id == needle)
@@ -373,7 +370,7 @@ fn entry_filters_surface(
     entry: &AccountBlocklistEntry,
     surface: AccountBlocklistSurface,
     include_mute: bool,
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
 ) -> bool {
     if !target_is_actor(&entry.target)
         || !entry.applies_to.contains(&surface)
@@ -391,7 +388,7 @@ pub fn block_user_in(
     list: &mut Vec<AccountBlocklistEntry>,
     actor_id: &str,
     reason_code: Option<String>,
-    created_at: chrono::DateTime<chrono::Utc>,
+    created_at: arkret_canonical::Timestamp,
 ) -> bool {
     block_target_in(
         list,
@@ -410,8 +407,8 @@ pub fn block_target_in(
     value: &str,
     reason_code: Option<String>,
     applies_to: Vec<AccountBlocklistSurface>,
-    expires_at: Option<chrono::DateTime<chrono::Utc>>,
-    created_at: chrono::DateTime<chrono::Utc>,
+    expires_at: Option<arkret_canonical::Timestamp>,
+    created_at: arkret_canonical::Timestamp,
 ) -> bool {
     let Ok(entry) =
         new_blocklist_entry(kind, value, reason_code, applies_to, expires_at, created_at)
@@ -437,7 +434,7 @@ pub fn block_target_in(
 pub fn requires_contact_tombstone(
     list: &[AccountBlocklistEntry],
     actor_id: &str,
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
 ) -> bool {
     let Ok(needle) = serde_json::from_str::<arkret_sdk::ActorId>(actor_id) else {
         return false;
@@ -481,7 +478,7 @@ pub fn build_blocklist_account_data_body(
 ) -> Result<Value, String> {
     let payload = AccountBlocklistValue {
         entries: entries.to_vec(),
-        updated_at: Some(chrono::Utc::now()),
+        updated_at: Some(arkret_canonical::Timestamp::now()),
     };
     payload.validate().map_err(|error| error.to_string())?;
     serde_json::to_value(payload).map_err(|error| error.to_string())

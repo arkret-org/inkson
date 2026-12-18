@@ -11,7 +11,7 @@ impl super::super::LocalStateStore {
         account: &AccountId,
         device: &arkret_sdk::DeviceId,
     ) -> bool {
-        self.search_session_valid_until(account, device, chrono::Utc::now())
+        self.search_session_valid_until(account, device, arkret_canonical::Timestamp::now())
             .is_some()
     }
 
@@ -20,8 +20,8 @@ impl super::super::LocalStateStore {
         &self,
         account: &AccountId,
         device: &arkret_sdk::DeviceId,
-        now: chrono::DateTime<chrono::Utc>,
-    ) -> Option<chrono::DateTime<chrono::Utc>> {
+        now: arkret_canonical::Timestamp,
+    ) -> Option<arkret_canonical::Timestamp> {
         self.search_valid_until_with_grant(account, device, now, None)
     }
 
@@ -31,9 +31,9 @@ impl super::super::LocalStateStore {
         &self,
         account: &AccountId,
         device: &arkret_sdk::DeviceId,
-        now: chrono::DateTime<chrono::Utc>,
+        now: arkret_canonical::Timestamp,
         grant: Option<&crate::state::PersistedSessionGrant>,
-    ) -> Option<chrono::DateTime<chrono::Utc>> {
+    ) -> Option<arkret_canonical::Timestamp> {
         if self.active_authority().as_ref() != Some(account)
             || self.current_reset_required()
             || self.persist_error().is_some()
@@ -94,7 +94,7 @@ pub(crate) struct SearchPage {
         BTreeMap<arkret_wire::EventId, arkret_policy::grant_evaluation::SensitiveReadFields>,
     pub next: Option<String>,
     pub generation: u64,
-    pub recheck_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub recheck_at: Option<arkret_canonical::Timestamp>,
 }
 
 #[derive(Debug)]
@@ -117,8 +117,8 @@ impl MemberReadGrantCut {
         &self,
         actor: &arkret_wire::ActorId,
         full: &CommittedEventFullView,
-        now: chrono::DateTime<chrono::Utc>,
-        recheck_at: &mut Option<chrono::DateTime<chrono::Utc>>,
+        now: arkret_canonical::Timestamp,
+        recheck_at: &mut Option<arkret_canonical::Timestamp>,
     ) -> anyhow::Result<arkret_policy::grant_evaluation::SensitiveReadFields> {
         use arkret_wire::{ResourceSelectorKind, WireResourceSelector};
         let realm = &full.event.require_realm_id()?;
@@ -140,8 +140,8 @@ impl MemberReadGrantCut {
         actor: &arkret_wire::ActorId,
         realm: &arkret_wire::RealmId,
         targets: Vec<arkret_wire::WireResourceSelector>,
-        now: chrono::DateTime<chrono::Utc>,
-        recheck_at: &mut Option<chrono::DateTime<chrono::Utc>>,
+        now: arkret_canonical::Timestamp,
+        recheck_at: &mut Option<arkret_canonical::Timestamp>,
     ) -> anyhow::Result<arkret_policy::grant_evaluation::SensitiveReadFields> {
         use arkret_models_kernel::governance::grant_constraint::IssuerAuthorityRef;
         use arkret_policy::grant_authority::{current_candidate_sources, current_subject_grants};
@@ -495,7 +495,7 @@ impl CurrentIndex {
         &self,
         actor: &arkret_sdk::ActorId,
         after: Option<&str>,
-        now: chrono::DateTime<chrono::Utc>,
+        now: arkret_canonical::Timestamp,
     ) -> anyhow::Result<SearchPage> {
         let _lease = self.acquire_lease().await?;
         anyhow::ensure!(
@@ -726,8 +726,8 @@ impl CurrentIndex {
         full: &CommittedEventFullView,
         actor: &arkret_sdk::ActorId,
         generation: u64,
-        now: chrono::DateTime<chrono::Utc>,
-        recheck_at: &mut Option<chrono::DateTime<chrono::Utc>>,
+        now: arkret_canonical::Timestamp,
+        recheck_at: &mut Option<arkret_canonical::Timestamp>,
         #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
         rejected: &mut [u32; 25],
     ) -> anyhow::Result<bool> {
@@ -1783,7 +1783,7 @@ pub(crate) mod tests {
             crate::state::LocalStateStore::with_path(directory.path().join("holder.json"));
         store.switch_active_account(&account).unwrap();
         store.set_current_reset_required(false);
-        let now = chrono::Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         store.set_session_grant(Some(crate::state::PersistedSessionGrant {
             session_grant: crate::identity::account_auth::grant_dpop::test_session_grant_secret(
                 "fixture-grant",
@@ -1797,7 +1797,7 @@ pub(crate) mod tests {
             account_id: account.authority.clone(),
             device_id: account.device_id.clone(),
             station_url: account.server_url.clone(),
-            grant_expires_at: Some(now + chrono::Duration::hours(1)),
+            grant_expires_at: Some(now + jiff::SignedDuration::from_hours(1)),
             stored_at: now,
             pending_refresh: None,
         }));
@@ -1815,11 +1815,11 @@ pub(crate) mod tests {
                 authorized_generation_ref: 0,
                 device_status: arkret_models_crypto::DeviceStatus::Active,
                 authorization_window: arkret_models_crypto::DeviceAuthorizationWindow {
-                    not_before: now - chrono::Duration::hours(1),
+                    not_before: now - jiff::SignedDuration::from_hours(1),
                     expires_at: None,
                 },
-                attested_at: now - chrono::Duration::seconds(1),
-                expires_at: now + chrono::Duration::minutes(10),
+                attested_at: now - jiff::SignedDuration::from_secs(1),
+                expires_at: now + jiff::SignedDuration::from_mins(10),
             },
             authoring_generation: crate::identity::authoring_generation::AuthoringGeneration {
                 authority_model:
@@ -1948,8 +1948,8 @@ pub(crate) mod tests {
     pub(crate) fn search_policy(
         original: &CommittedEventFullView,
         kind: arkret_wire::PolicyKind,
-        not_before: Option<chrono::DateTime<chrono::Utc>>,
-        expires_at: Option<chrono::DateTime<chrono::Utc>>,
+        not_before: Option<arkret_canonical::Timestamp>,
+        expires_at: Option<arkret_canonical::Timestamp>,
     ) -> arkret_models_kernel::governance::operation_wire::Policy {
         let policy: arkret_models_kernel::governance::operation_wire::Policy =
             serde_json::from_value(json!({
@@ -1958,7 +1958,7 @@ pub(crate) mod tests {
                 "policy_kind":kind,"default_effect":"allow",
                 "rules":[{"rule_id":"read","kind":"action","effect":"deny","actions":["ak.strand.read"]}],
                 "created_by":original.event.actor_id,
-                "created_at":arkret_sdk::canonical::format_timestamp_canonical(chrono::Utc::now() - chrono::Duration::hours(1)),
+                "created_at":arkret_sdk::canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_hours(1)),
                 "not_before":not_before.map(arkret_sdk::canonical::format_timestamp_canonical),
                 "expires_at":expires_at.map(arkret_sdk::canonical::format_timestamp_canonical),
             })).unwrap();

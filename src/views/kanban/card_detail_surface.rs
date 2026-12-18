@@ -2566,7 +2566,7 @@ fn due_picker_contents(scope: &Scope, detail: Detail) -> View {
                     "secondary",
                     true,
                     move || {
-                        let today = due_calendar_today().format("%Y-%m-%d").to_string();
+                        let today = due_calendar_today().strftime("%Y-%m-%d").to_string();
                         c.due_edit_value.revise(|value| *value = today);
                         c.due_calendar_month
                             .revise(|value| *value = default_due_calendar_month());
@@ -2958,7 +2958,7 @@ fn calendar_view(scope: &Scope, detail: Detail, card: KanbanCard) -> View {
                     match calendar_display_agenda(
                         schedule,
                         &card.calendar_schedule_basis_refs,
-                        chrono::Utc::now(),
+                        arkret_canonical::Timestamp::now(),
                     ) {
                         Ok(items) if !items.is_empty() => stack(
                             "calendar-agenda card-detail-calendar-agenda",

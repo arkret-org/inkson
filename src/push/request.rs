@@ -9,7 +9,6 @@ use chime::{
     ChimePushRegisterDeviceRequest, ChimePushUnregisterDeviceRequest, PushDeviceConfig,
     PushRegistrationState, build_registration_state, build_unregister_device_request,
 };
-use chrono::Utc;
 
 use super::APP_ID;
 use super::token_source::{current_platform, default_gateway_binding, push_preferences};
@@ -54,7 +53,8 @@ pub fn registration_state_from_response(
     request: &ChimePushRegisterDeviceRequest,
     response: &PushRegisterDeviceResponseBody,
 ) -> PushRegistrationState {
-    let registered_at = arkret_sdk::canonical::format_timestamp_canonical(Utc::now());
+    let registered_at =
+        arkret_sdk::canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now());
 
     build_registration_state(request, response, Some(registered_at.as_str()))
 }

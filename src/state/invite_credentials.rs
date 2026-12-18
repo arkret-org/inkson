@@ -9,8 +9,8 @@
 //! `ak.account_data.update` actor-private device update. This module is the
 //! single ingestion and lookup point for both paths.
 
+use arkret_canonical::Timestamp;
 use arkret_models_kernel::governance::invite_addressing::{InviteDelivery, InviteDeliveryEntry};
-use chrono::{DateTime, Utc};
 use serde_json::Value;
 
 use super::account_items::MapExt as _;
@@ -60,7 +60,7 @@ fn invite_delivery_entries_from_cell(content: &Value) -> Vec<(String, StoredInvi
         .collect()
 }
 
-fn credential_expired(credential: &StoredInviteCredential, now: DateTime<Utc>) -> bool {
+fn credential_expired(credential: &StoredInviteCredential, now: Timestamp) -> bool {
     credential
         .expires_at
         .is_some_and(|expires_at| expires_at <= now)
@@ -68,7 +68,7 @@ fn credential_expired(credential: &StoredInviteCredential, now: DateTime<Utc>) -
 
 /// A credential can accept only while unexpired and while it still carries
 /// the delivery's complete locator hint set.
-pub(crate) fn credential_usable(credential: &StoredInviteCredential, now: DateTime<Utc>) -> bool {
+pub(crate) fn credential_usable(credential: &StoredInviteCredential, now: Timestamp) -> bool {
     !credential_expired(credential, now)
         && arkret_sdk::validate_authority_locator_hints(&credential.authority_locator_hints).is_ok()
 }
@@ -80,7 +80,7 @@ impl ClientLocalState {
     pub fn invite_credential_for(&self, invite_id: &str) -> Option<&StoredInviteCredential> {
         self.invite_credentials
             .get(invite_id)
-            .filter(|credential| credential_usable(credential, Utc::now()))
+            .filter(|credential| credential_usable(credential, arkret_canonical::Timestamp::now()))
     }
 }
 
@@ -154,7 +154,7 @@ impl LocalStateStore {
         });
         self.cached.invite_credentials.clear();
         if let Some(delivery) = delivery {
-            let now = Utc::now();
+            let now = arkret_canonical::Timestamp::now();
             for entry in delivery.delivery_entries {
                 let credential = stored_invite_credential(&entry);
                 if credential_expired(&credential, now) {
@@ -180,7 +180,7 @@ impl LocalStateStore {
         };
         self.ensure_cached_loaded();
         let mut merged = std::mem::take(&mut self.cached.invite_credentials);
-        let now = Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         merged.retain(|_, credential| !credential_expired(credential, now));
         let projection_before = self.cached.notification_projection.clone();
         let mut applied = 0;
@@ -340,7 +340,7 @@ mod tests {
             [crate::state::StoredNotification::Invite { invite }]
                 if invite.invite_id.as_str() == INVITE_ID
                     && invite.realm_id.as_str() == REALM_ID
-                    && invite.created_at.to_rfc3339() == "2026-08-18T00:00:00+00:00"
+                    && invite.created_at.format_rfc3339(false) == "2026-08-18T00:00:00+00:00"
         ));
         let _ = std::fs::remove_file(path);
     }
@@ -355,9 +355,9 @@ mod tests {
                 .as_nanos()
         ));
         let mut store = LocalStateStore::with_path(&path);
-        let updated_at = DateTime::parse_from_rfc3339("2026-08-18T00:00:00Z")
-            .unwrap()
-            .with_timezone(&Utc);
+        let updated_at = "2026-08-18T00:00:00Z"
+            .parse::<arkret_canonical::Timestamp>()
+            .unwrap();
         store.apply_station_cas_account_data(&[arkret_sdk::sync::StationCasAccountDataContainer {
             upserts: vec![arkret_sdk::AccountDataEntry {
                 account_data_key: arkret_wire::AccountDataKey::ACCOUNT_INVITE_DELIVERY.to_owned(),
@@ -407,11 +407,11 @@ mod tests {
                 realm_id: arkret_sdk::RealmId::new(REALM_ID.to_owned()).unwrap(),
                 authority_locator_hints: vec![hint()],
                 expires_at: Some(
-                    DateTime::parse_from_rfc3339("2020-01-01T00:00:00Z")
-                        .unwrap()
-                        .with_timezone(&Utc),
+                    "2020-01-01T00:00:00Z"
+                        .parse::<arkret_canonical::Timestamp>()
+                        .unwrap(),
                 ),
-                received_at: Utc::now(),
+                received_at: arkret_canonical::Timestamp::now(),
             },
         );
         assert!(state.invite_credential_for(INVITE_ID).is_none());
@@ -425,11 +425,11 @@ mod tests {
             realm_id: arkret_sdk::RealmId::new(REALM_ID.to_owned()).unwrap(),
             authority_locator_hints: Vec::new(),
             expires_at: Some(
-                DateTime::parse_from_rfc3339("2099-01-01T00:00:00Z")
-                    .unwrap()
-                    .with_timezone(&Utc),
+                "2099-01-01T00:00:00Z"
+                    .parse::<arkret_canonical::Timestamp>()
+                    .unwrap(),
             ),
-            received_at: Utc::now(),
+            received_at: arkret_canonical::Timestamp::now(),
         };
         state
             .invite_credentials

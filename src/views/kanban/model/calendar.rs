@@ -470,7 +470,7 @@ pub(crate) struct CalendarAgendaItem {
 pub(crate) fn calendar_agenda(
     calendar: &CalendarCardFields,
     schedule_revision_basis: &[String],
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
 ) -> Result<Vec<CalendarAgendaItem>, String> {
     let fields = calendar_event_fields_from_draft(calendar)?;
     let basis = schedule_revision_basis
@@ -483,7 +483,7 @@ pub(crate) fn calendar_agenda(
     let page = fields
         .expand_occurrences_between_instants(
             now,
-            now + chrono::Duration::days(90),
+            now + jiff::SignedDuration::from_hours((90) * 24),
             20,
             vec![schedule_source.clone()],
         )
@@ -518,7 +518,7 @@ pub(crate) fn calendar_agenda(
 pub(crate) fn calendar_display_agenda(
     calendar: &CalendarCardFields,
     basis: &[String],
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
 ) -> Result<Vec<CalendarAgendaItem>, String> {
     let fields = calendar_event_fields_from_draft(calendar)?;
     let cancelled = fields
@@ -603,9 +603,9 @@ fn required_calendar_field(field: &str, value: &str) -> Result<String, String> {
 
 fn validate_calendar_time_order(start: &str, end: &str, all_day: bool) -> Result<(), String> {
     if all_day {
-        let start = chrono::NaiveDate::parse_from_str(start, "%Y-%m-%d")
+        let start = jiff::civil::Date::strptime("%Y-%m-%d", start)
             .map_err(|err| format!("all-day calendar start must be YYYY-MM-DD: {err}"))?;
-        let end = chrono::NaiveDate::parse_from_str(end, "%Y-%m-%d")
+        let end = jiff::civil::Date::strptime("%Y-%m-%d", end)
             .map_err(|err| format!("all-day calendar end must be YYYY-MM-DD: {err}"))?;
         // The interval is half-open [start, end), so a single-day event spells
         // end as the following date.
@@ -619,9 +619,9 @@ fn validate_calendar_time_order(start: &str, end: &str, all_day: bool) -> Result
     }
     // Timed anchors are whole-second LocalDateTime in the event timezone; the
     // wire no longer carries an absolute instant here.
-    let start_dt = chrono::NaiveDateTime::parse_from_str(start, "%Y-%m-%dT%H:%M:%S")
+    let start_dt = jiff::civil::DateTime::strptime("%Y-%m-%dT%H:%M:%S", start)
         .map_err(|err| format!("calendar start must be YYYY-MM-DDTHH:mm:ss: {err}"))?;
-    let end_dt = chrono::NaiveDateTime::parse_from_str(end, "%Y-%m-%dT%H:%M:%S")
+    let end_dt = jiff::civil::DateTime::strptime("%Y-%m-%dT%H:%M:%S", end)
         .map_err(|err| format!("calendar end must be YYYY-MM-DDTHH:mm:ss: {err}"))?;
     if end_dt <= start_dt {
         return Err("calendar end must be after start".to_owned());
@@ -674,10 +674,10 @@ fn recurrence_from_card(
             return Err("recurrence until must not contain a UTC offset or Z suffix".to_owned());
         }
         if calendar.all_day {
-            chrono::NaiveDate::parse_from_str(until, "%Y-%m-%d")
+            jiff::civil::Date::strptime("%Y-%m-%d", until)
                 .map_err(|err| format!("all-day recurrence until must be a date: {err}"))?;
         } else {
-            chrono::NaiveDateTime::parse_from_str(until, "%Y-%m-%dT%H:%M:%S").map_err(|err| {
+            jiff::civil::DateTime::strptime("%Y-%m-%dT%H:%M:%S", until).map_err(|err| {
                 format!("recurrence until must be a whole-second local date-time: {err}")
             })?;
         }

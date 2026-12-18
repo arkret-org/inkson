@@ -111,8 +111,10 @@ fn grant(account: &ActiveAccountContext, token: &str) -> PersistedSessionGrant {
         account_id: account.authority.clone(),
         device_id: account.device_id.clone(),
         station_url: account.server_url.clone(),
-        grant_expires_at: Some(chrono::Utc::now() + chrono::Duration::hours(1)),
-        stored_at: chrono::Utc::now(),
+        grant_expires_at: Some(
+            arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_hours(1),
+        ),
+        stored_at: arkret_canonical::Timestamp::now(),
         pending_refresh: None,
     }
 }

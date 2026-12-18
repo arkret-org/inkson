@@ -48,7 +48,7 @@ impl LocalStateStore {
             realm_id: realm_id.into(),
             kind: kind.into(),
             state,
-            submitted_at: Utc::now(),
+            submitted_at: arkret_canonical::Timestamp::now(),
             reason,
             observed_stream_head,
         };

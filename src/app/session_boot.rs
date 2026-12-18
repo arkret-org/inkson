@@ -22,7 +22,7 @@ pub(super) fn session_grant_boot_usable(
     if grant.pending_refresh.is_none()
         && grant
             .grant_expires_at
-            .is_none_or(|expires_at| expires_at.timestamp() <= now_unix)
+            .is_none_or(|expires_at| expires_at.as_second() <= now_unix)
     {
         return false;
     }
@@ -631,12 +631,11 @@ pub(super) async fn inject_test_session_grant(
         return None;
     }
 
-    let now = chrono::Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     let expires_at = parsed
         .get("expires_at")
         .and_then(Value::as_str)
-        .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())?
-        .with_timezone(&chrono::Utc);
+        .and_then(|value| value.parse::<arkret_canonical::Timestamp>().ok())?;
     if expires_at <= now {
         tracing::warn!("test session injection: grant has expired");
         return None;

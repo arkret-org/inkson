@@ -201,7 +201,7 @@ pub(super) struct KanbanController {
     pub assignee_edit_status: Cage<String>,
     pub due_picker_open: Cage<bool>,
     pub due_edit_value: Cage<String>,
-    pub due_calendar_month: Cage<chrono::NaiveDate>,
+    pub due_calendar_month: Cage<jiff::civil::Date>,
     pub due_edit_status: Cage<String>,
     pub card_edit_calendar: Cage<CalendarCardFields>,
     pub calendar_rsvp_occurrence: Cage<String>,

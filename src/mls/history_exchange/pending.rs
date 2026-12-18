@@ -6,7 +6,7 @@ use super::*;
 pub(super) async fn expire_request(
     vault: &HistoryExchangeVault<'_>,
     scope: &ScopeRef,
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
 ) -> anyhow::Result<()> {
     if let Some(pending) = vault.request(scope).await?
         && pending.has_private_key()
@@ -40,7 +40,9 @@ mod tests {
             device_id: subjects::alice_device_id(),
         };
         let hpke = arkret_crypto::hpke::generate_x25519_keypair().unwrap();
-        let at = arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now());
+        let at = arkret_sdk::canonical::normalize_timestamp_canonical(
+            arkret_canonical::Timestamp::now(),
+        );
         let request = HistoryRequest {
             current_list_space_ids: None,
             recipient: grant.recipient.clone(),
@@ -48,7 +50,7 @@ mod tests {
                 hpke.public_key(),
             ),
             history_cut: grant.history_cut.clone(),
-            expires_at: at + chrono::Duration::seconds(600),
+            expires_at: at + jiff::SignedDuration::from_secs(600),
         };
         let scope = ScopeRef::Realm {
             realm_id: request
@@ -105,7 +107,7 @@ mod tests {
             });
             // A second view/page can discover its grant after the first page
             // has no missing known sources. That is not a consumption proof.
-            expire_request(&vault, &scope, at + chrono::Duration::seconds(120))
+            expire_request(&vault, &scope, at + jiff::SignedDuration::from_secs(120))
                 .await
                 .unwrap();
             let reopened = vault.request(&scope).await.unwrap().unwrap();
@@ -116,7 +118,7 @@ mod tests {
                     .open_entry(
                         &grant,
                         &grant.entries[0],
-                        at + chrono::Duration::seconds(120)
+                        at + jiff::SignedDuration::from_secs(120)
                     )
                     .unwrap()
                     .as_slice(),

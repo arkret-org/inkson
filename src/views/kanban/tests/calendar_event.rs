@@ -603,9 +603,9 @@ fn calendar_agenda_uses_shared_recurrence_expansion() {
         recurrence_count: "4".to_owned(),
         ..CalendarCardFields::default()
     };
-    let now = chrono::DateTime::parse_from_rfc3339("2026-06-21T00:00:00Z")
-        .unwrap()
-        .with_timezone(&chrono::Utc);
+    let now = "2026-06-21T00:00:00Z"
+        .parse::<arkret_canonical::Timestamp>()
+        .unwrap();
     let items = calendar_agenda(&calendar, &[SCHEDULE_SOURCE.to_owned()], now).unwrap();
     assert_eq!(
         items
@@ -657,7 +657,7 @@ fn locally_accepted_rsvp_does_not_supply_missing_schedule_current() {
     let accepted = RawOperationRecord {
         operation_id: source_event_id.to_string(),
         realm_id: Some(TEST_REALM_ID.to_owned()),
-        received_at: chrono::Utc::now(),
+        received_at: arkret_canonical::Timestamp::now(),
         payload: json!({
             "kind": "ak.rsvp.set",
             "event_id": source_event_id,
@@ -681,7 +681,7 @@ fn locally_accepted_rsvp_does_not_supply_missing_schedule_current() {
     let schedule_update = RawOperationRecord {
         operation_id: schedule_event_id.to_string(),
         realm_id: Some(TEST_REALM_ID.to_owned()),
-        received_at: chrono::Utc::now(),
+        received_at: arkret_canonical::Timestamp::now(),
         payload: json!({
             "kind": "ak.strand.update",
             "event_id": schedule_event_id,
@@ -722,7 +722,7 @@ fn calendar_overlay_replaces_the_whole_schedule_subtree() {
     let queued = RawOperationRecord {
         operation_id: "op-calendar-start".to_owned(),
         realm_id: Some(TEST_REALM_ID.to_owned()),
-        received_at: chrono::Utc::now(),
+        received_at: arkret_canonical::Timestamp::now(),
         payload: json!({
             "kind": "ak.strand.update",
             "operation_id": "op-calendar-start",
@@ -781,7 +781,7 @@ fn calendar_overlay_does_not_invent_a_schedule_source_from_one_update() {
     let accepted = RawOperationRecord {
         operation_id: "ak:operation:0196419b-0000-7000-8000-00000000ca11".to_owned(),
         realm_id: Some(TEST_REALM_ID.to_owned()),
-        received_at: chrono::Utc::now(),
+        received_at: arkret_canonical::Timestamp::now(),
         payload: json!({
             "kind": "ak.strand.update",
             "operation_id": "ak:operation:0196419b-0000-7000-8000-00000000ca11",
@@ -1028,9 +1028,9 @@ fn instance_edit_preserves_neighbours_and_cancelled_instances_can_be_restored() 
         ..Default::default()
     };
     let fields = calendar_event_fields_from_draft(&calendar).unwrap();
-    let now = chrono::DateTime::parse_from_rfc3339("2026-10-01T00:00:00Z")
-        .unwrap()
-        .with_timezone(&chrono::Utc);
+    let now = "2026-10-01T00:00:00Z"
+        .parse::<arkret_canonical::Timestamp>()
+        .unwrap();
     let basis = vec![format!("sha256:{}", "1".repeat(64))];
     let original = calendar_agenda(&calendar, &basis, now).unwrap();
     let first = &original[0].occurrence;

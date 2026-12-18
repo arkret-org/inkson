@@ -1183,9 +1183,9 @@ mod tests {
         let operation = |event_id: &str, realm_id: &str| RawOperationRecord {
             operation_id: event_id.to_owned(),
             realm_id: Some(realm_id.to_owned()),
-            received_at: chrono::DateTime::parse_from_rfc3339("2026-07-13T00:00:00.000Z")
-                .unwrap()
-                .with_timezone(&chrono::Utc),
+            received_at: "2026-07-13T00:00:00.000Z"
+                .parse::<arkret_canonical::Timestamp>()
+                .unwrap(),
             payload: json!({
                 "kind": "ak.strand.create",
                 "operation_id": event_id,

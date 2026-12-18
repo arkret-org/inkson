@@ -9,15 +9,11 @@ use super::*;
 mod merge_duplicate_create_message_alignment_tests {
     use super::*;
 
-    fn at(value: &str) -> Option<chrono::DateTime<chrono::Utc>> {
-        Some(
-            chrono::DateTime::parse_from_rfc3339(value)
-                .unwrap()
-                .with_timezone(&chrono::Utc),
-        )
+    fn at(value: &str) -> Option<arkret_canonical::Timestamp> {
+        Some(value.parse::<arkret_canonical::Timestamp>().unwrap())
     }
 
-    fn msg(id: &str, body: &str, created_at: Option<chrono::DateTime<chrono::Utc>>) -> ChatMessage {
+    fn msg(id: &str, body: &str, created_at: Option<arkret_canonical::Timestamp>) -> ChatMessage {
         ChatMessage {
             protocol_content: None,
             local_scope: None,

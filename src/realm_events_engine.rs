@@ -1272,7 +1272,7 @@ mod tests {
                 nonce: bundle.current_assertion.nonce.clone(),
             };
             let freshness = arkret_identity::RealmAuthorityFreshness::new(
-                bundle.current_assertion.signature.created_at + chrono::Duration::seconds(50),
+                bundle.current_assertion.signature.created_at + jiff::SignedDuration::from_secs(50),
                 request.nonce.clone(),
             );
             let mut replica = RealmReplica::new(realm_id.clone());
@@ -3053,7 +3053,7 @@ mod tests {
             nonce: bundle.current_assertion.nonce.clone(),
         };
         let freshness = arkret_identity::RealmAuthorityFreshness::new(
-            bundle.current_assertion.signature.created_at + chrono::Duration::seconds(50),
+            bundle.current_assertion.signature.created_at + jiff::SignedDuration::from_secs(50),
             request.nonce.clone(),
         );
         let mut snapshot = snapshot_at(
@@ -3731,7 +3731,7 @@ mod tests {
             nonce: bundle.current_assertion.nonce.clone(),
         };
         let freshness = arkret_identity::RealmAuthorityFreshness::new(
-            bundle.current_assertion.signature.created_at + chrono::Duration::seconds(50),
+            bundle.current_assertion.signature.created_at + jiff::SignedDuration::from_secs(50),
             request.nonce.clone(),
         );
         let mut snapshot = snapshot_at(
@@ -4031,7 +4031,7 @@ mod tests {
                 "effective_scope":accepted.event.scope_ref,
                 "to_ref":realm_id,
                 "state":"active","created_by":creator,
-                "created_at":accepted.event.created_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                "created_at":accepted.event.created_at.utc_datetime().strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
             }),
         });
         let validate = |rows: &[arkret_wire::CurrentState]| {
@@ -4102,7 +4102,7 @@ mod tests {
     fn snapshot_at(
         bundle: &arkret_sdk::RealmAuthorityBundle,
         prefix: &[arkret_sdk::CommittedEventFullView],
-        created_at: chrono::DateTime<chrono::Utc>,
+        created_at: arkret_canonical::Timestamp,
     ) -> arkret_sdk::RealmStateSnapshot {
         let stream_ref = StreamRef::Realm {
             realm_id: bundle.realm_id.clone(),
@@ -4137,7 +4137,7 @@ mod tests {
     fn strand_create_entry(
         realm_id: &arkret_sdk::RealmId,
         creator: &arkret_sdk::ActorId,
-        created_at: chrono::DateTime<chrono::Utc>,
+        created_at: arkret_canonical::Timestamp,
     ) -> (String, serde_json::Value) {
         let mut object = arkret_models_collaboration::objects::strand::Strand::new_create(
             realm_id.clone(),

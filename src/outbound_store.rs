@@ -2318,7 +2318,7 @@ mod tests {
                 last_handoff_ref: None,
                 realm_stream_head: head.clone(),
                 nonce: Base64UrlString::new("AAAAAAAAAAAAAAAAAAAAAA").unwrap(),
-                expires_at: time + chrono::TimeDelta::minutes(5),
+                expires_at: time + jiff::SignedDuration::from_mins(5),
                 signature: signature(DetachedSignatureContext::RealmAuthorityCurrentAssertion),
             },
         };
@@ -2538,7 +2538,7 @@ mod tests {
             .await
             .unwrap();
         let mut changed = snapshot;
-        changed.created_at += chrono::TimeDelta::seconds(1);
+        changed.created_at += jiff::SignedDuration::from_secs(1);
         assert!(
             store
                 .accept_creator_realm(expected, accepted, changed)
@@ -3059,7 +3059,7 @@ mod tests {
                         "device_signing_key_did": format!("did:key:{}", arkret_sdk::ed25519_pubkey_to_did_key_multibase(ed25519_dalek::SigningKey::from_bytes(&[11; 32]).verifying_key().as_bytes())),
                         "hpke_key": "hpke-test", "device_authorize_event_id": intent.scope_create_event_id(),
                         "authorized_device_generation": 7, "device_status": "active",
-                        "attested_at": arkret_sdk::canonical::format_timestamp_canonical(now), "expires_at": arkret_sdk::canonical::format_timestamp_canonical(now + chrono::TimeDelta::minutes(5)),
+                        "attested_at": arkret_sdk::canonical::format_timestamp_canonical(now), "expires_at": arkret_sdk::canonical::format_timestamp_canonical(now + jiff::SignedDuration::from_mins(5)),
                         "authorization_window": {"not_before": arkret_sdk::canonical::format_timestamp_canonical(now), "expires_at": null}
                     }}
             }}], "device_generations": [{"account_id": intent.owner_actor_id().as_account_id().unwrap(),
@@ -3104,7 +3104,7 @@ mod tests {
         let later_device = MlsCreatorBootstrapDeviceAuthority::from_self_keys_query(
             &intent,
             &outcome,
-            now + chrono::TimeDelta::milliseconds(1),
+            now + jiff::SignedDuration::from_millis(1),
         )
         .unwrap();
         let later_evidence = MlsCreatorBootstrapGovernanceEvidence::new_device(
@@ -3283,7 +3283,7 @@ mod tests {
         );
         let mut changed = signed;
         let mut proof = changed.producer_proof.clone().unwrap();
-        proof.created_at += chrono::TimeDelta::milliseconds(1);
+        proof.created_at += jiff::SignedDuration::from_millis(1);
         changed.attach_proof(proof);
         assert!(
             store
@@ -3433,7 +3433,9 @@ mod tests {
             );
             assert!(
                 rival_vault
-                    .mutate_outbound(|queue| queue.enqueue(queued.clone(), chrono::Utc::now()))
+                    .mutate_outbound(
+                        |queue| queue.enqueue(queued.clone(), arkret_canonical::Timestamp::now())
+                    )
                     .await
                     .is_err()
             );
@@ -3530,9 +3532,9 @@ mod tests {
         // Generic queue compaction cannot delete a retained acceptance item.
         assert!(
             store
-                .mutate_outbound(|queue| Ok(
-                    queue.compact_terminal_before(chrono::Utc::now() + chrono::TimeDelta::days(1))
-                ))
+                .mutate_outbound(|queue| Ok(queue.compact_terminal_before(
+                    arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_hours((1) * 24)
+                )))
                 .await
                 .is_err()
         );
@@ -3910,7 +3912,9 @@ mod tests {
             .intent()
             .clone()
             .with_created_at(
-                chrono::DateTime::from_timestamp_millis(1_760_000_000_000 + tick).unwrap(),
+                arkret_canonical::Timestamp::from_millisecond(1_760_000_000_000 + tick)
+                    .ok()
+                    .unwrap(),
             )
             .author_with_digest_suite(arkret_sdk::DigestSuite::Sha256)
             .unwrap();
@@ -4077,7 +4081,7 @@ mod tests {
             reopened
                 .mutate_outbound(|queue| {
                     queue.compact_terminal_before(
-                        crate::clock::now_utc() + chrono::Duration::seconds(1),
+                        crate::clock::now_utc() + jiff::SignedDuration::from_secs(1),
                     );
                     Ok(())
                 })
@@ -4555,9 +4559,10 @@ mod tests {
         )
         .unwrap()
         .author_with_digest_suite(
-            chrono::DateTime::from_timestamp_millis(
+            arkret_canonical::Timestamp::from_millisecond(
                 1_760_000_000_000 + i64::try_from(nth).unwrap_or(0),
             )
+            .ok()
             .unwrap(),
             arkret_sdk::DigestSuite::Sha256,
         )
@@ -4762,8 +4767,9 @@ mod tests {
             .unwrap();
         assert!(
             again
-                .mutate_outbound(|queue| Ok(queue
-                    .compact_terminal_before(crate::clock::now_utc() + chrono::TimeDelta::days(1))))
+                .mutate_outbound(|queue| Ok(queue.compact_terminal_before(
+                    crate::clock::now_utc() + jiff::SignedDuration::from_hours((1) * 24)
+                )))
                 .await
                 .is_err()
         );
@@ -4793,7 +4799,7 @@ mod tests {
     }
 
     fn enqueue_items(queue: &mut garth::SendQueue, count: usize) {
-        let now = chrono::Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         for index in 0..count {
             queue.enqueue(fixture_submission(index), now).unwrap();
         }

@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, VecDeque};
 
+use arkret_canonical::Timestamp;
 pub use arkret_sdk::{PresencePreference, PresenceVisibility, ReadCursorPosition, ReadCursorScope};
 use chime::PushRegistrationState;
-use chrono::{DateTime, Utc};
 use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -46,7 +46,7 @@ pub struct PersistedRealmAuthorityBasis {
     /// while the Realm is still on its founding generation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_authority_change_ref: Option<arkret_wire::CommittedEventRef>,
-    pub validated_at: DateTime<Utc>,
+    pub validated_at: Timestamp,
 }
 
 impl PersistedRealmAuthorityBasis {
@@ -75,7 +75,7 @@ impl PersistedRealmAuthorityBasis {
 pub struct RawOperationRecord {
     pub operation_id: String,
     pub realm_id: Option<String>,
-    pub received_at: DateTime<Utc>,
+    pub received_at: Timestamp,
     pub payload: Value,
 }
 
@@ -108,13 +108,13 @@ pub(crate) struct VerifiedPollPrefix {
     #[serde(default)]
     pub non_full_positions: imbl::OrdSet<u64>,
     #[serde(default)]
-    pub commit_timestamps: imbl::OrdMap<u64, DateTime<Utc>>,
+    pub commit_timestamps: imbl::OrdMap<u64, Timestamp>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceMessageReceipt {
     pub canonical_digest: String,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -148,7 +148,7 @@ pub struct StoredInviteNotification {
     pub inviter_account_id: Option<arkret_sdk::AccountId>,
     pub invite_id: arkret_sdk::InviteId,
     pub realm_id: arkret_sdk::RealmId,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 /// Private invite delivery received over the actor-private account-data
@@ -167,8 +167,8 @@ pub struct StoredInviteCredential {
     #[serde(default)]
     pub authority_locator_hints: Vec<arkret_sdk::RealmJoinCandidate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expires_at: Option<DateTime<Utc>>,
-    pub received_at: DateTime<Utc>,
+    pub expires_at: Option<Timestamp>,
+    pub received_at: Timestamp,
 }
 
 impl StoredNotification {
@@ -219,7 +219,7 @@ impl StoredNotification {
         }
     }
 
-    pub fn created_at(&self) -> DateTime<Utc> {
+    pub fn created_at(&self) -> Timestamp {
         match self {
             Self::Event { notification, .. } => notification.created_at,
             Self::Invite { invite } => invite.created_at,
@@ -252,10 +252,10 @@ pub struct MemberHandleCacheEntry {
     pub primary_handle: Option<String>,
     #[serde(default)]
     pub claims_count: usize,
-    pub fetched_at: DateTime<Utc>,
+    pub fetched_at: Timestamp,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub evaluated_at: Option<DateTime<Utc>>,
-    pub cache_expires_at: DateTime<Utc>,
+    pub evaluated_at: Option<Timestamp>,
+    pub cache_expires_at: Timestamp,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub member_display_state_digest: Option<String>,
 }
@@ -273,7 +273,7 @@ pub struct ReadMarkerRecord {
     pub body: ReadMarkerBody,
     pub actor: String,
     pub device_id: String,
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
 }
 
 fn default_true() -> bool {
@@ -498,7 +498,7 @@ pub struct MoveSubmissionRecord {
     pub realm_id: String,
     pub kind: String,
     pub state: MoveSubmissionState,
-    pub submitted_at: DateTime<Utc>,
+    pub submitted_at: Timestamp,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     /// Head of the scope's own commit stream observed when the Move was
@@ -514,7 +514,7 @@ pub struct MoveSubmissionRecord {
 pub struct RealmStateSnapshotSyncStatus {
     pub manifest_id: String,
     pub trust_state: crate::realm_state_snapshot::RealmStateSnapshotTrustState,
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
     #[serde(default)]
     pub source_event_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -560,13 +560,13 @@ pub struct PendingAccountHandoff {
     pub account_subject: Option<arkret_sdk::Hash>,
     pub holder_jkt: String,
     pub audience_id: arkret_sdk::DidCoreId,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lease_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lease_fence: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lease_expires_at: Option<DateTime<Utc>>,
+    pub lease_expires_at: Option<Timestamp>,
     /// Coauth-authored durable saga state. This is the only identity-creation
     /// phase authority; local checkpoint presence must never replace it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1403,7 +1403,7 @@ pub struct DpopDeviceKeyRecord {
     /// Wall-clock the key was generated. Used by the settings panel to
     /// expose "this device's DPoP key was created at …" and by audit
     /// trails if a hard-logout later needs to wipe it.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 pub(crate) const MEMBER_HANDLE_CACHE_TTL_SECONDS: i64 = 60 * 60;
@@ -1444,9 +1444,9 @@ pub struct PersistedSessionGrant {
     /// When the grant itself stops being usable. Once we pass this the
     /// next refresh attempt will fail and the user must re-login.
     #[serde(default)]
-    pub grant_expires_at: Option<DateTime<Utc>>,
+    pub grant_expires_at: Option<Timestamp>,
     /// RFC 3339 timestamp of when this record was last written.
-    pub stored_at: DateTime<Utc>,
+    pub stored_at: Timestamp,
     /// Exact pending refresh body, durably retained until a successor is installed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_refresh: Option<garth::PendingSessionGrantRefresh>,

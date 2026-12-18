@@ -29,7 +29,7 @@ impl MessageStreamHub {
     pub fn apply_admitted(
         &mut self,
         signal: &crate::runtime::projection::AdmittedSignal,
-        observed_at: chrono::DateTime<chrono::Utc>,
+        observed_at: arkret_canonical::Timestamp,
     ) -> garth::Result<garth::MessageStreamApplyOutcome> {
         let outcome = self.projection.revise(|projection| projection.apply_plaintext(
             &signal.domain,
@@ -91,7 +91,7 @@ impl MessageStreamHub {
         })
     }
 
-    pub fn maintain(&mut self, now: chrono::DateTime<chrono::Utc>) {
+    pub fn maintain(&mut self, now: arkret_canonical::Timestamp) {
         self.projection.revise(|projection| {
             projection.mark_stalled(now);
             projection.expire(now);
@@ -191,7 +191,7 @@ mod tests {
         let scope = ScopeRef::Realm {
             realm_id: realm.clone(),
         };
-        let now: chrono::DateTime<chrono::Utc> = "2026-10-13T15:00:00.000Z".parse().unwrap();
+        let now: arkret_canonical::Timestamp = "2026-10-13T15:00:00.000Z".parse().unwrap();
         let event =
             arkret_sdk::EventId::from_digest(arkret_sdk::canonical::DigestSuite::Sha256, [7; 32]);
         let grant: arkret_models_kernel::governance::grant_constraint::CapabilityGrant = serde_json::from_value(serde_json::json!({
@@ -253,7 +253,7 @@ mod tests {
                 )
                 .unwrap(),
             )),
-            expires_at: now + chrono::Duration::seconds(30),
+            expires_at: now + jiff::SignedDuration::from_secs(30),
         };
         let app = glory::ui::App::memory();
         {

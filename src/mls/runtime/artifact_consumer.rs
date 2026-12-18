@@ -1510,7 +1510,7 @@ mod tests {
             producer_proof: arkret_wire::DetachedObjectSignature {
                 verification_method: arkret_sdk::DidUrl::new("did:web:alice.example#key-1")
                     .unwrap(),
-                created_at: chrono::Utc::now(),
+                created_at: arkret_canonical::Timestamp::now(),
                 signature: arkret_sdk::Base64UrlString::new("A".repeat(86)).unwrap(),
             },
         }
@@ -1590,7 +1590,7 @@ mod tests {
             mls_epoch: 1,
             welcome_ref: delivery.welcome_id.clone(),
             welcome_digest: delivery.durable_receipt_digest().unwrap(),
-            durable_at: chrono::DateTime::from_timestamp(1_790_000_000, 0).unwrap(),
+            durable_at: arkret_canonical::Timestamp::from_parts(1_790_000_000, 0).unwrap(),
             signature: signature(),
         }
     }
@@ -2021,7 +2021,7 @@ mod tests {
     fn recovery_original_source(
         event: &arkret_sdk::Event,
         template: &arkret_sdk::StreamCommit,
-    ) -> (arkret_sdk::ResolvedSignerKey, chrono::DateTime<chrono::Utc>) {
+    ) -> (arkret_sdk::ResolvedSignerKey, arkret_canonical::Timestamp) {
         let create = arkret_sdk::EventId::from_digest(
             arkret_sdk::DigestSuite::Sha256,
             arkret_sdk::canonical::sha256_bytes(b"artifact recovery original PCR create"),

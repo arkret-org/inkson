@@ -176,7 +176,7 @@ async fn native_host_search_uses_secure_grant_without_publishing_it_to_account_s
                     .parse()
                     .unwrap()
             }
-            3 => candidate.grant_expires_at = Some(chrono::Utc::now()),
+            3 => candidate.grant_expires_at = Some(arkret_canonical::Timestamp::now()),
             _ => {}
         }
         let (view, deadline) = search_native_index(
@@ -209,11 +209,14 @@ async fn native_search_policy_window_withdraws_and_restores_without_a_new_cut() 
         arkret_wire::PolicyKind::Retention,
     ] {
         let (_directory, mut store, account, original) = authorized_store().await;
-        let initial =
-            chrono::DateTime::from_timestamp_millis(chrono::Utc::now().timestamp_millis()).unwrap();
+        let initial = arkret_canonical::Timestamp::from_millisecond(
+            arkret_canonical::Timestamp::now().as_millisecond(),
+        )
+        .ok()
+        .unwrap();
         let timer = Rc::new(ManualSearchClock::new(initial));
-        let starts = initial + chrono::Duration::seconds(2);
-        let ends = starts + chrono::Duration::seconds(2);
+        let starts = initial + jiff::SignedDuration::from_secs(2);
+        let ends = starts + jiff::SignedDuration::from_secs(2);
         let policy = search_policy(&original, kind, Some(starts), Some(ends));
         install_search_policies(&mut store, &[policy]).await;
         let generation = store.current_generation();
@@ -262,10 +265,13 @@ async fn native_search_policy_window_withdraws_and_restores_without_a_new_cut() 
 async fn native_search_policy_replacement_cancels_the_old_boundary_and_cold_read_rechecks() {
     use crate::state::current_index::search::tests::{install_search_policies, search_policy};
     let (directory, mut store, account, original) = authorized_store().await;
-    let initial =
-        chrono::DateTime::from_timestamp_millis(chrono::Utc::now().timestamp_millis()).unwrap();
+    let initial = arkret_canonical::Timestamp::from_millisecond(
+        arkret_canonical::Timestamp::now().as_millisecond(),
+    )
+    .ok()
+    .unwrap();
     let timer = Rc::new(ManualSearchClock::new(initial));
-    let old_start = initial + chrono::Duration::seconds(2);
+    let old_start = initial + jiff::SignedDuration::from_secs(2);
     let first = search_policy(
         &original,
         arkret_wire::PolicyKind::Retention,
@@ -281,12 +287,12 @@ async fn native_search_policy_replacement_cancels_the_old_boundary_and_cold_read
     settle(&mut dom, &harness, 1).await;
     let (context, search) = harness.handles.borrow().clone().unwrap();
     let mut replacement = first.clone();
-    replacement.not_before = Some(old_start + chrono::Duration::seconds(2));
+    replacement.not_before = Some(old_start + jiff::SignedDuration::from_secs(2));
     let mut updated = context.state_store.read(|store| store.clone());
     install_search_policies(&mut updated, &[first, replacement.clone()]).await;
     context.state_store.write(|store| *store = updated);
     settle(&mut dom, &harness, 1).await;
-    timer.advance_to(old_start + chrono::Duration::milliseconds(100));
+    timer.advance_to(old_start + jiff::SignedDuration::from_millis(100));
     settle(&mut dom, &harness, 1).await;
     {
         assert_eq!(search.results.get_untracked().len(), 1);
@@ -477,8 +483,9 @@ async fn native_search_blocklist_uses_exact_actor_mode_surface_and_expiry() {
             } else {
                 Surface::Messages
             }],
-            (scenario == "expired").then(|| chrono::Utc::now() - chrono::Duration::seconds(1)),
-            chrono::Utc::now() - chrono::Duration::minutes(1),
+            (scenario == "expired")
+                .then(|| arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_secs(1)),
+            arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_mins(1),
         )
         .unwrap();
         entry.mode = match scenario {
@@ -690,7 +697,7 @@ async fn settle(dom: &mut TestApp, harness: &Harness, expected: usize) {
 async fn native_search_visible_results_expire_at_each_holder_deadline() {
     for boundary in ["session", "projection", "authorization"] {
         let (_directory, mut store, account, original) = authorized_store().await;
-        let expiry = chrono::Utc::now() + chrono::Duration::seconds(2);
+        let expiry = arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_secs(2);
         let mut state = store.load();
         match boundary {
             "session" => state.session_grant.as_mut().unwrap().grant_expires_at = Some(expiry),
@@ -717,7 +724,7 @@ async fn native_search_visible_results_expire_at_each_holder_deadline() {
             store.search_session_valid_until(
                 &account.authority,
                 &account.device_id,
-                expiry - chrono::Duration::milliseconds(1)
+                expiry - jiff::SignedDuration::from_millis(1)
             ),
             Some(expiry)
         );
@@ -744,7 +751,7 @@ async fn native_search_visible_results_expire_at_each_holder_deadline() {
 #[tokio::test(flavor = "current_thread")]
 async fn native_search_new_query_becomes_readable_after_not_before_without_store_change() {
     let (_directory, mut store, account, _) = authorized_store().await;
-    let not_before = chrono::Utc::now() + chrono::Duration::seconds(1);
+    let not_before = arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_secs(1);
     let mut state = store.load();
     state
         .device_authoring_authority
@@ -759,13 +766,13 @@ async fn native_search_new_query_becomes_readable_after_not_before_without_store
         .unwrap()
         .device_projection
         .authorization_window
-        .expires_at = Some(not_before + chrono::Duration::seconds(2));
+        .expires_at = Some(not_before + jiff::SignedDuration::from_secs(2));
     store.save(state);
     let (mut dom, harness) = mount(store, account);
     settle(&mut dom, &harness, 0).await;
     let (context, _) = harness.handles.borrow().clone().unwrap();
     assert!(!search_holder_ready(&context));
-    while chrono::Utc::now() <= not_before {
+    while arkret_canonical::Timestamp::now() <= not_before {
         crate::runtime_helpers::sleep_for(std::time::Duration::from_millis(10)).await;
     }
     // The original evidence is unchanged. The real form callback must now
@@ -780,7 +787,7 @@ async fn native_search_new_query_becomes_readable_after_not_before_without_store
 #[tokio::test(flavor = "current_thread")]
 async fn native_search_renewed_holder_cancels_old_expiry_and_rechecks_new_expiry() {
     let (_directory, mut store, account, _) = authorized_store().await;
-    let old_expiry = chrono::Utc::now() + chrono::Duration::seconds(2);
+    let old_expiry = arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_secs(2);
     let mut grant = store.session_grant().unwrap();
     grant.grant_expires_at = Some(old_expiry);
     store.set_session_grant(Some(grant));
@@ -792,13 +799,13 @@ async fn native_search_renewed_holder_cancels_old_expiry_and_rechecks_new_expiry
             .state_store
             .read(|store| store.session_grant())
             .unwrap();
-        grant.grant_expires_at = Some(old_expiry + chrono::Duration::seconds(2));
+        grant.grant_expires_at = Some(old_expiry + jiff::SignedDuration::from_secs(2));
         context
             .state_store
             .write(|store| store.set_session_grant(Some(grant)));
     };
     settle(&mut dom, &harness, 1).await;
-    while chrono::Utc::now() < old_expiry + chrono::Duration::milliseconds(100) {
+    while arkret_canonical::Timestamp::now() < old_expiry + jiff::SignedDuration::from_millis(100) {
         dom.flush().unwrap();
         crate::runtime_helpers::sleep_for(std::time::Duration::from_millis(10)).await;
     }
@@ -885,14 +892,15 @@ impl TestApp {
 
 #[tokio::test(flavor = "current_thread")]
 async fn manual_search_clock_retains_an_advance_before_wait_and_is_instance_local() {
-    let initial = chrono::Utc::now();
+    let initial = arkret_canonical::Timestamp::now();
     let first = Rc::new(ManualSearchClock::new(initial));
     let second = ManualSearchClock::new(initial);
-    let boundary = initial + chrono::Duration::seconds(2);
+    let boundary = initial + jiff::SignedDuration::from_secs(2);
     first.advance_to(boundary);
     tokio::time::timeout(
         std::time::Duration::from_secs(10),
-        SearchClock::Controlled(first.clone()).wait_once(boundary, chrono::Duration::seconds(2)),
+        SearchClock::Controlled(first.clone())
+            .wait_once(boundary, jiff::SignedDuration::from_secs(2)),
     )
     .await
     .expect("an already reached boundary must not lose its wakeup");
@@ -903,9 +911,9 @@ async fn manual_search_clock_retains_an_advance_before_wait_and_is_instance_loca
 #[test]
 #[should_panic(expected = "search fixture clock must not move backwards")]
 fn manual_search_clock_rejects_time_reversal() {
-    let initial = chrono::Utc::now();
+    let initial = arkret_canonical::Timestamp::now();
     let clock = ManualSearchClock::new(initial);
-    clock.advance_to(initial - chrono::Duration::milliseconds(1));
+    clock.advance_to(initial - jiff::SignedDuration::from_millis(1));
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -916,11 +924,11 @@ async fn native_search_holder_samples_expiry_inside_the_acquired_store_read() {
         .search_valid_until_with_grant(
             &account.authority,
             &account.device_id,
-            chrono::Utc::now(),
+            arkret_canonical::Timestamp::now(),
             Some(&grant),
         )
         .unwrap();
-    let initial = deadline - chrono::Duration::milliseconds(1);
+    let initial = deadline - jiff::SignedDuration::from_millis(1);
     assert_eq!(
         store.search_valid_until_with_grant(
             &account.authority,

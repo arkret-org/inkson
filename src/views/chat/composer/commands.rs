@@ -876,7 +876,7 @@ pub(super) fn route_to_owned_sidecar(
                     reviewed_audience: Some(sidecar_view.participant_authority.clone()),
                     effective_endpoints: sidecar_view.effective_endpoints.clone(),
                     migrated_draft: String::new(),
-                    opened_at: chrono::Utc::now(),
+                    opened_at: arkret_canonical::Timestamp::now(),
                 };
                 {
                     let next_value = Some(session.clone());
@@ -1602,8 +1602,11 @@ fn send_sidecar_message_with_hosted(
             executed_by: None,
             body: request.body.clone(),
             content_format: Some(arkret_sdk::TextFormat::Markdown),
-            timestamp: chrono::Utc::now().format("%H:%M").to_string(),
-            created_at: Some(chrono::Utc::now()),
+            timestamp: arkret_canonical::Timestamp::now()
+                .utc_datetime()
+                .strftime("%H:%M")
+                .to_string(),
+            created_at: Some(arkret_canonical::Timestamp::now()),
             strand_id: request.session.source_strand_id.clone(),
             reply_to: None,
             reactions: Vec::new(),

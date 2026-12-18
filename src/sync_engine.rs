@@ -630,7 +630,7 @@ impl NativeAccountHost {
         limit: usize,
     ) -> anyhow::Result<(
         crate::models::IndexSearchView,
-        Option<chrono::DateTime<chrono::Utc>>,
+        Option<arkret_canonical::Timestamp>,
     )> {
         let account = &self.projector.ctx.account;
         let own = crate::identity::session_refresh::own_station_result_client_for_http(&self.http)

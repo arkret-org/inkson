@@ -97,7 +97,7 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
     let expiry_context = context.clone();
     resource(scope, move || {
         let snapshot = expiry_context.snapshot();
-        let now = chrono::Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let next = snapshot
             .invite_credentials
             .values()
@@ -105,7 +105,9 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
             .filter(|expiry| *expiry > now)
             .min();
         async move {
-            if let Some(delay) = next.and_then(|expiry| (expiry - now).to_std().ok()) {
+            if let Some(delay) =
+                next.and_then(|expiry| std::time::Duration::try_from(expiry - now).ok())
+            {
                 crate::runtime_helpers::sleep_for(
                     delay.min(std::time::Duration::from_secs(86_400)),
                 )

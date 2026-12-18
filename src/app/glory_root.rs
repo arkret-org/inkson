@@ -66,7 +66,7 @@ fn bootstrap_with_context(scope: &Scope, configure: impl FnOnce(&Rc<InksonContex
     let initial_credential = super::initial_session_credential_from_state(
         &snapshot,
         &config,
-        chrono::Utc::now().timestamp(),
+        arkret_canonical::Timestamp::now().as_second(),
     );
     let can_restore = super::has_bootstrap_refresh_material(&store, config.active_account.as_ref());
     let boot_state = super::session_boot_state_from_bootstrap_material(

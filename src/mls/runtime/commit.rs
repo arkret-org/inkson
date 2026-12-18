@@ -462,7 +462,7 @@ pub fn build_idle_self_update_commit(
     authority: &AccountId,
     actor_id: &str,
     device_id: &DeviceId,
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
 ) -> Result<Option<StagedMlsCommit>, MlsRuntimeError> {
     super::reject_retired_minimal_metadata_realm(state_store, realm_id)?;
     let snapshot = state_store

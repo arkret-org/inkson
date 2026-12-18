@@ -214,7 +214,7 @@ fn session(options: &Options) -> JoinedMediaSession {
         "ak:did_core:web:alice.example".parse().unwrap(),
         "ak:did_core:web:station.example".parse().unwrap(),
     ));
-    let now = chrono::Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     JoinedMediaSession {
         backend_kind: "livekit".to_owned(),
         focus_id: "fixture-focus".to_owned(),
@@ -224,7 +224,7 @@ fn session(options: &Options) -> JoinedMediaSession {
         participant_binding: arkret_sdk::CallMediaParticipantBinding {
             signature: String::new(),
             issuer_kid: arkret_sdk::DidUrl::new("did:web:media.example#key-1").unwrap(),
-            expires_at: now + chrono::Duration::minutes(5),
+            expires_at: now + jiff::SignedDuration::from_mins(5),
         },
         device_id: "ak:device:01904100-0000-7000-8000-000000000005".to_owned(),
         actor_id: actor_id.clone(),

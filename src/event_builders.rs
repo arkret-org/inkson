@@ -7,7 +7,7 @@ use serde_json::Value;
 use crate::operation::{EventKind, TypedOperationBuilder, trim_realm_id};
 
 /// Event authoring instant normalized to the protocol's millisecond profile.
-fn event_timestamp() -> chrono::DateTime<chrono::Utc> {
+fn event_timestamp() -> arkret_canonical::Timestamp {
     crate::clock::now_utc_millis()
 }
 

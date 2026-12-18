@@ -50,14 +50,15 @@ pub(crate) fn observe(
     }
     let now = crate::clock::now_utc();
     // Reserve a second for local wall-clock uncertainty before switching to monotonic time.
-    if *issued_at > now + chrono::Duration::seconds(1) {
+    if *issued_at > now + jiff::SignedDuration::from_secs(1) {
         return;
     }
     let tick = Instant::now();
     let deadline = tick
-        + (*authority_valid_until - now - chrono::Duration::seconds(1))
-            .to_std()
-            .unwrap_or_default();
+        + std::time::Duration::try_from(
+            *authority_valid_until - now - jiff::SignedDuration::from_secs(1),
+        )
+        .unwrap_or_default();
     let epoch = crate::identity::device_directory::session_cache_epoch();
     let Ok(mut leases) = LIVE.lock() else {
         return;

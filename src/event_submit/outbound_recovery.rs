@@ -197,7 +197,7 @@ mod tests {
             .unwrap();
         let before = queue.snapshot();
         let mut wrong = accepted.clone();
-        wrong.event.created_at += chrono::Duration::seconds(1);
+        wrong.event.created_at += jiff::SignedDuration::from_secs(1);
         assert!(restore_application_outcome(&mut queue, &original, &wrong).is_err());
         assert_eq!(queue.snapshot(), before);
         let mut changed_proof = accepted.clone();
@@ -206,7 +206,7 @@ mod tests {
             .producer_proof
             .as_mut()
             .unwrap()
-            .created_at += chrono::Duration::seconds(1);
+            .created_at += jiff::SignedDuration::from_secs(1);
         assert_eq!(changed_proof.event.event_id, accepted.event.event_id);
         assert!(restore_application_outcome(&mut queue, &original, &changed_proof).is_err());
         assert_eq!(queue.snapshot(), before);

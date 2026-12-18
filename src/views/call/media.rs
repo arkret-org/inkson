@@ -25,7 +25,7 @@ pub(super) async fn join_and_build_transport(
         .map_err(|_| RtcClientError::FocusMismatch)?;
     let mut installed = None;
     for _ in 0..240 {
-        if credentials.outcome.expires_at <= chrono::Utc::now() {
+        if credentials.outcome.expires_at <= arkret_canonical::Timestamp::now() {
             return Err(RtcClientError::ParticipantBindingInvalid);
         }
         installed = store.read(|state| {
@@ -813,7 +813,8 @@ pub(super) async fn renew_sfu_credentials(
                     let mut refreshed = None;
                     for _ in 0..40 {
                         if !still_active()
-                            || chrono::Utc::now() >= next.participant_binding.expires_at
+                            || arkret_canonical::Timestamp::now()
+                                >= next.participant_binding.expires_at
                         {
                             break;
                         }
@@ -888,7 +889,8 @@ pub(super) async fn renew_sfu_credentials(
                                             && (!next.desired_media.video || grant.video)
                                             && (!next.desired_media.screen || grant.screen)
                                     })
-                                && chrono::Utc::now() < next.participant_binding.expires_at
+                                && arkret_canonical::Timestamp::now()
+                                    < next.participant_binding.expires_at
                                 && store
                                     .read(|store| call_media_epoch_cut(store, &session))
                                     .is_some_and(|latest| {
@@ -920,7 +922,7 @@ pub(super) async fn renew_sfu_credentials(
             controls.pause(transport, "waiting for current call authorization");
             paused = true;
         }
-        if paused || chrono::Utc::now() < renew_at {
+        if paused || arkret_canonical::Timestamp::now() < renew_at {
             continue;
         }
         let api = crate::transport::auth::authed_api_ready(base, token.to_owned())
@@ -972,21 +974,23 @@ pub(super) async fn renew_sfu_credentials(
     }
 }
 
-fn next_sfu_renewal(session: &JoinedMediaSession) -> chrono::DateTime<chrono::Utc> {
-    let remaining = (session.participant_binding.expires_at - chrono::Utc::now())
-        .num_seconds()
+fn next_sfu_renewal(session: &JoinedMediaSession) -> arkret_canonical::Timestamp {
+    let remaining = (session.participant_binding.expires_at - arkret_canonical::Timestamp::now())
+        .as_secs()
         .max(1) as u64;
     let ice = &session.ice_config;
     let delay = ice_delay(ice, ice.refresh_lead_ms.max(ice.ttl_ms / 4))
         .min(remaining * 3 / 4)
         .max(1);
-    chrono::Utc::now() + chrono::Duration::seconds(delay as i64)
+    arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_secs(delay as i64)
 }
 
 fn ice_delay(ice: &arkret_signatures::media::IceConfig, lead_ms: u64) -> u64 {
     let offset_ms = i64::try_from(ice.ttl_ms.saturating_sub(lead_ms)).unwrap_or(i64::MAX);
-    let refresh_at = ice.issued_at + chrono::Duration::milliseconds(offset_ms);
-    (refresh_at - chrono::Utc::now()).num_seconds().max(0) as u64
+    let refresh_at = ice.issued_at + jiff::SignedDuration::from_millis(offset_ms);
+    (refresh_at - arkret_canonical::Timestamp::now())
+        .as_secs()
+        .max(0) as u64
 }
 
 pub(super) async fn renew_peer_ice(

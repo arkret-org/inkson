@@ -352,7 +352,7 @@ pub(crate) fn checkpoint_continues_bound_creation(
 pub fn registration_checkpoint_disposition(
     checkpoint: &crate::state::PendingPrincipalRegistration,
     handoff: Option<&PendingAccountHandoff>,
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
 ) -> garth::RegistrationCheckpointDisposition {
     let facts = match handoff {
         Some(handoff) => {
@@ -425,10 +425,12 @@ mod tests {
                 "ak:did_core:webvh:z6mkfixture:principal.example",
             )
             .unwrap(),
-            expires_at: chrono::Utc::now() + chrono::Duration::minutes(10),
+            expires_at: arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(10),
             lease_id: Some("lease-1".to_owned()),
             lease_fence: Some(1),
-            lease_expires_at: Some(chrono::Utc::now() + chrono::Duration::minutes(15)),
+            lease_expires_at: Some(
+                arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(15),
+            ),
             identity_creation_state: Some(arkret_sdk::IdentityCreationLeaseState::Active),
             reserved_identity: None,
             identity_abandonment: None,
@@ -440,12 +442,13 @@ mod tests {
             bound_device_entry_state: None,
         };
         let recovery_key = crate::recovery_crypto::generate_recovery_key().unwrap();
-        let checkpoint = crate::identity::principal_registration::prepare_registration_checkpoint_for_test(
-            &handoff,
-            &handoff.device_id,
-            &recovery_key,
-        )
-        .unwrap();
+        let checkpoint =
+            crate::identity::principal_registration::prepare_registration_checkpoint_for_test(
+                &handoff,
+                &handoff.device_id,
+                &recovery_key,
+            )
+            .unwrap();
         (handoff, checkpoint)
     }
 
@@ -508,7 +511,7 @@ mod tests {
         let snapshot = arkret_sdk::AccountOnboardingState {
             handoff_request_id: arkret_sdk::RequestId::new(handoff.request_id.clone()).unwrap(),
             account_subject: handoff.account_subject.clone().unwrap(),
-            observed_at: chrono::Utc::now(),
+            observed_at: arkret_canonical::Timestamp::now(),
             binding: arkret_sdk::AccountHandoffBinding::Bound {
                 principal_id: core_id.clone(),
                 did: did.clone(),
@@ -606,7 +609,11 @@ mod tests {
         let (handoff, checkpoint) = active_creation_fixture();
 
         assert_eq!(
-            registration_checkpoint_disposition(&checkpoint, Some(&handoff), chrono::Utc::now()),
+            registration_checkpoint_disposition(
+                &checkpoint,
+                Some(&handoff),
+                arkret_canonical::Timestamp::now()
+            ),
             garth::RegistrationCheckpointDisposition::ContinuesIdentityCreation
         );
     }
@@ -617,7 +624,11 @@ mod tests {
             bound_continuation_fixture(PendingPrincipalRegistrationStage::Accepted);
 
         assert_eq!(
-            registration_checkpoint_disposition(&checkpoint, Some(&handoff), chrono::Utc::now()),
+            registration_checkpoint_disposition(
+                &checkpoint,
+                Some(&handoff),
+                arkret_canonical::Timestamp::now()
+            ),
             garth::RegistrationCheckpointDisposition::ContinuesIdentityCreation
         );
     }
@@ -630,7 +641,8 @@ mod tests {
         ] {
             let (mut handoff, mut checkpoint) = active_creation_fixture();
             checkpoint.stage = stage;
-            handoff.lease_expires_at = Some(chrono::Utc::now() - chrono::Duration::minutes(20));
+            handoff.lease_expires_at =
+                Some(arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_mins(20));
             for server in [
                 arkret_sdk::IdentityCreationLeaseState::Reserved,
                 arkret_sdk::IdentityCreationLeaseState::Completed,
@@ -640,7 +652,7 @@ mod tests {
                     registration_checkpoint_disposition(
                         &checkpoint,
                         Some(&handoff),
-                        chrono::Utc::now()
+                        arkret_canonical::Timestamp::now()
                     ),
                     garth::RegistrationCheckpointDisposition::ContinuesIdentityCreation
                 );
@@ -651,7 +663,7 @@ mod tests {
                 registration_checkpoint_disposition(
                     &checkpoint,
                     Some(&foreign),
-                    chrono::Utc::now()
+                    arkret_canonical::Timestamp::now()
                 ),
                 garth::RegistrationCheckpointDisposition::ContinuesIdentityCreation
             );
@@ -663,7 +675,11 @@ mod tests {
         let (handoff, checkpoint) = active_creation_fixture();
 
         assert_eq!(
-            registration_checkpoint_disposition(&checkpoint, None, chrono::Utc::now()),
+            registration_checkpoint_disposition(
+                &checkpoint,
+                None,
+                arkret_canonical::Timestamp::now()
+            ),
             garth::RegistrationCheckpointDisposition::Quarantine,
             "a checkpoint with no account handoff is not this transaction's temporary"
         );
@@ -675,7 +691,7 @@ mod tests {
             registration_checkpoint_disposition(
                 &checkpoint,
                 Some(&foreign_account),
-                chrono::Utc::now()
+                arkret_canonical::Timestamp::now()
             ),
             garth::RegistrationCheckpointDisposition::Quarantine
         );
@@ -687,7 +703,7 @@ mod tests {
             registration_checkpoint_disposition(
                 &checkpoint,
                 Some(&foreign_authority),
-                chrono::Utc::now()
+                arkret_canonical::Timestamp::now()
             ),
             garth::RegistrationCheckpointDisposition::Quarantine
         );
@@ -698,23 +714,36 @@ mod tests {
         let (handoff, checkpoint) = active_creation_fixture();
 
         let mut expired = handoff.clone();
-        expired.lease_expires_at = Some(chrono::Utc::now() - chrono::Duration::seconds(1));
+        expired.lease_expires_at =
+            Some(arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_secs(1));
         assert_eq!(
-            registration_checkpoint_disposition(&checkpoint, Some(&expired), chrono::Utc::now()),
+            registration_checkpoint_disposition(
+                &checkpoint,
+                Some(&expired),
+                arkret_canonical::Timestamp::now()
+            ),
             garth::RegistrationCheckpointDisposition::DiscardStale
         );
 
         let mut fenced_out = handoff.clone();
         fenced_out.lease_fence = Some(checkpoint.lease_fence + 1);
         assert_eq!(
-            registration_checkpoint_disposition(&checkpoint, Some(&fenced_out), chrono::Utc::now()),
+            registration_checkpoint_disposition(
+                &checkpoint,
+                Some(&fenced_out),
+                arkret_canonical::Timestamp::now()
+            ),
             garth::RegistrationCheckpointDisposition::DiscardStale
         );
 
         let mut completed = handoff.clone();
         completed.identity_creation_state = Some(arkret_sdk::IdentityCreationLeaseState::Completed);
         assert_eq!(
-            registration_checkpoint_disposition(&checkpoint, Some(&completed), chrono::Utc::now()),
+            registration_checkpoint_disposition(
+                &checkpoint,
+                Some(&completed),
+                arkret_canonical::Timestamp::now()
+            ),
             garth::RegistrationCheckpointDisposition::DiscardStale
         );
 
@@ -734,7 +763,7 @@ mod tests {
             registration_checkpoint_disposition(
                 &checkpoint,
                 Some(&bound_elsewhere),
-                chrono::Utc::now()
+                arkret_canonical::Timestamp::now()
             ),
             garth::RegistrationCheckpointDisposition::DiscardStale
         );

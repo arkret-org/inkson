@@ -23,7 +23,7 @@ async fn account_scope_removal_requires_fresh_current_without_mixing_list_and_st
     let fixture = search_realm::Fixture::new();
     let id = authority("account-scope-removal");
     let actor = serde_json::to_string(&fixture.actor).unwrap();
-    let now = search_realm::at(20).to_rfc3339();
+    let now = search_realm::at(20).format_rfc3339(false);
     let snapshot = serde_json::to_string(&fixture.snapshot).unwrap();
     let expected = serde_json::to_string(&vec![fixture.message.clone()]).unwrap();
     let index = CurrentIndexHarness::open(&id, 0).await.unwrap();
@@ -83,7 +83,7 @@ async fn search_retention_policy_and_validity_boundaries_survive_restart() {
         drop(index);
         for check in checks {
             let reopened = CurrentIndexHarness::open(&id, 1).await.unwrap();
-            let now = check.now.to_rfc3339();
+            let now = check.now.format_rfc3339(false);
             let expected = if check.visible {
                 vec![fixture.message.clone()]
             } else {
@@ -96,7 +96,7 @@ async fn search_retention_policy_and_validity_boundaries_survive_restart() {
             );
             assert_eq!(
                 reopened.search_recheck_at(&actor, &now).await.unwrap(),
-                check.recheck_at.map(|time| time.to_rfc3339()),
+                check.recheck_at.map(|time| time.format_rfc3339(false)),
                 "{scenario} {now}"
             );
         }
@@ -108,7 +108,7 @@ async fn search_event_redaction_never_releases_cached_full_across_restart() {
     for (scenario, steps) in search_realm::event_redaction_cases() {
         let id = authority(&format!("event-redaction-{scenario}"));
         let actor = serde_json::to_string(&search_realm::Fixture::new().actor).unwrap();
-        let now = search_realm::at(20).to_rfc3339();
+        let now = search_realm::at(20).format_rfc3339(false);
         for (generation, step) in steps.into_iter().enumerate() {
             let index = CurrentIndexHarness::open(&id, generation as u64)
                 .await
@@ -141,7 +141,7 @@ async fn search_disclosure_backfill_recovers_exact_original_without_reopening_ot
     for (scenario, steps) in search_realm::disclosure_cases() {
         let id = authority(&format!("disclosure-{scenario}"));
         let actor = serde_json::to_string(&search_realm::Fixture::new().actor).unwrap();
-        let now = search_realm::at(20).to_rfc3339();
+        let now = search_realm::at(20).format_rfc3339(false);
         for (generation, step) in steps.into_iter().enumerate() {
             let index = CurrentIndexHarness::open(&id, generation as u64)
                 .await
@@ -175,7 +175,7 @@ async fn search_revision_current_advance_waits_for_exact_original_across_restart
     let index = CurrentIndexHarness::open(&id, 0).await.unwrap();
     let mut fixture = search_realm::Fixture::new();
     let actor = serde_json::to_string(&fixture.actor).unwrap();
-    let now = search_realm::at(20).to_rfc3339();
+    let now = search_realm::at(20).format_rfc3339(false);
     index
         .commit_snapshot(
             0,
@@ -257,7 +257,7 @@ async fn search_revision_current_requires_exact_carrier_evidence() {
             let actor = serde_json::to_string(&fixture.actor).unwrap();
             assert_eq!(
                 index
-                    .search(&actor, &search_realm::at(20).to_rfc3339())
+                    .search(&actor, &search_realm::at(20).format_rfc3339(false))
                     .await
                     .unwrap(),
                 "[]",
@@ -283,7 +283,7 @@ async fn search_current_message_redaction_is_terminal_without_history_and_scrubs
         }
         let message = arkret_sdk::MessageId::from_event_id(&fixture.message.event.event_id);
         let actor = serde_json::to_string(&fixture.actor).unwrap();
-        let now = search_realm::at(20).to_rfc3339();
+        let now = search_realm::at(20).format_rfc3339(false);
         index
             .commit_snapshot(
                 0,
@@ -378,7 +378,7 @@ async fn search_current_message_redaction_rejects_bad_evidence_without_publicati
         let index = CurrentIndexHarness::open(&id, 0).await.unwrap();
         let mut fixture = search_realm::Fixture::new();
         let actor = serde_json::to_string(&fixture.actor).unwrap();
-        let now = search_realm::at(20).to_rfc3339();
+        let now = search_realm::at(20).format_rfc3339(false);
         index
             .commit_snapshot(
                 0,
@@ -430,7 +430,7 @@ async fn search_requires_active_strand_and_current_realm_evidence() {
         let index = CurrentIndexHarness::open(&id, 0).await.unwrap();
         let mut fixture = search_realm::Fixture::new();
         let actor = serde_json::to_string(&fixture.actor).unwrap();
-        let now = search_realm::at(20).to_rfc3339();
+        let now = search_realm::at(20).format_rfc3339(false);
         index
             .commit_snapshot(
                 0,
@@ -479,7 +479,7 @@ async fn search_authorization_context_uses_one_complete_cut_on_cold_reopen() {
         let message = arkret_sdk::MessageId::from_event_id(&fixture.message.event.event_id);
         let holder = serde_json::to_string(&fixture.actor).unwrap();
         let requester = serde_json::to_string(&case.requester).unwrap();
-        let now = search_realm::at(20).to_rfc3339();
+        let now = search_realm::at(20).format_rfc3339(false);
         assert_eq!(
             index
                 .commit(0, &case.cached_originals_frame())

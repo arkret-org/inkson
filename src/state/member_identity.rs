@@ -88,7 +88,7 @@ impl LocalStateStore {
         let state = self.load();
         let key = member_handle_cache_key(subject_account_id, realm_id);
         let entry = state.member_handle_cache.get(&key)?;
-        if entry.cache_expires_at <= Utc::now() {
+        if entry.cache_expires_at <= arkret_canonical::Timestamp::now() {
             return None;
         }
         if let Some(expected) = member_display_state_digest
@@ -114,8 +114,8 @@ impl LocalStateStore {
         member_display_state_digest: Option<String>,
         primary_handle: Option<String>,
         claims_count: usize,
-        evaluated_at: Option<DateTime<Utc>>,
-        earliest_claim_expires_at: Option<DateTime<Utc>>,
+        evaluated_at: Option<Timestamp>,
+        earliest_claim_expires_at: Option<Timestamp>,
     ) {
         self.ensure_cached_loaded();
         if subject_account_id.validate().is_err() {
@@ -127,13 +127,13 @@ impl LocalStateStore {
         let primary_handle = primary_handle.and_then(|value| {
             crate::identity::handle::parse_user_handle(&value).map(|h| h.display)
         });
-        let now = Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let ttl = if primary_handle.is_some() || claims_count > 0 {
             MEMBER_HANDLE_CACHE_TTL_SECONDS
         } else {
             MEMBER_HANDLE_NEGATIVE_CACHE_TTL_SECONDS
         };
-        let mut cache_expires_at = now + chrono::Duration::seconds(ttl);
+        let mut cache_expires_at = now + jiff::SignedDuration::from_secs(ttl);
         if let Some(claim_expiry) = earliest_claim_expires_at
             && claim_expiry > now
             && claim_expiry < cache_expires_at

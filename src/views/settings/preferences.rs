@@ -504,7 +504,10 @@ pub(super) fn privacy(scope: &Scope, context: Rc<InksonContext>) -> View {
             .read(|store| store.presence_visibility().as_wire().to_owned()),
     );
     let seed = context.state_store.read(|store| {
-        model::presence_editor_seed(&store.presence_preference(), chrono::Utc::now())
+        model::presence_editor_seed(
+            &store.presence_preference(),
+            arkret_canonical::Timestamp::now(),
+        )
     });
     let manual = scope.cage(seed.manual_state);
     let message = scope.cage(seed.status_message);
@@ -971,7 +974,7 @@ fn remarks(scope: &Scope, context: Rc<InksonContext>) -> View {
                                     typed,
                                     Some(&pin_existing),
                                     pinned,
-                                    chrono::Utc::now(),
+                                    arkret_canonical::Timestamp::now(),
                                 );
                             pin_context.state_store.write(|store| {
                                 store.set_realm_remark(pin_id.clone(), next.clone())
@@ -998,7 +1001,7 @@ fn remarks(scope: &Scope, context: Rc<InksonContext>) -> View {
                         move || {
                             let mut next = existing.clone();
                             next.local_name = value.get().trim().to_owned();
-                            next.updated_at = Some(chrono::Utc::now());
+                            next.updated_at = Some(arkret_canonical::Timestamp::now());
                             save_context.state_store.write(|store| {
                                 store.set_realm_remark(save_id.clone(), next.clone())
                             });
@@ -1039,7 +1042,10 @@ fn remarks(scope: &Scope, context: Rc<InksonContext>) -> View {
                                 delete_context.base_url.get(),
                                 delete_context.token.get(),
                                 delete_id.clone(),
-                                crate::account_data::RealmRemark::new(typed, chrono::Utc::now()),
+                                crate::account_data::RealmRemark::new(
+                                    typed,
+                                    arkret_canonical::Timestamp::now(),
+                                ),
                             );
                         },
                     ),
@@ -1092,7 +1098,7 @@ fn remarks(scope: &Scope, context: Rc<InksonContext>) -> View {
                         return;
                     }
                     let id = realm.to_string();
-                    let now = chrono::Utc::now();
+                    let now = arkret_canonical::Timestamp::now();
                     let mut remark = crate::account_data::RealmRemark::new(realm, now);
                     remark.local_name = local_name;
                     remark.updated_at = Some(now);

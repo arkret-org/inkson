@@ -388,9 +388,9 @@ fn local_state_store_persists_canonical_read_cursor_outcome() {
             .unwrap(),
             hlc: arkret_sdk::Hlc::new("019641370000-0001-deadbeef").unwrap(),
         },
-        updated_at: chrono::DateTime::parse_from_rfc3339("2026-07-30T00:00:00.000Z")
-            .unwrap()
-            .with_timezone(&chrono::Utc),
+        updated_at: "2026-07-30T00:00:00.000Z"
+            .parse::<arkret_canonical::Timestamp>()
+            .unwrap(),
     };
 
     store
@@ -412,7 +412,7 @@ fn local_state_store_persists_canonical_read_cursor_outcome() {
         "ak:event:AapALysveT_m0ubp6kTGkXSK9371_ilR-kAJwNFmxyjr"
     );
     assert_eq!(
-        persisted.updated_at.to_rfc3339(),
+        persisted.updated_at.format_rfc3339(false),
         "2026-07-30T00:00:00+00:00"
     );
 }
@@ -845,7 +845,7 @@ fn dpop_device_key_uses_secure_key_store() {
     let record = DpopDeviceKeyRecord {
         seed_b64: "seed-material".to_owned(),
         jkt: "jkt-1".to_owned(),
-        created_at: Utc::now(),
+        created_at: arkret_canonical::Timestamp::now(),
     };
 
     let public_record = store
@@ -920,7 +920,7 @@ fn clear_account_scoped_preserves_device_level_and_session_grant_state() {
         .unwrap(),
         station_url: url::Url::parse("https://principal.example").unwrap(),
         grant_expires_at: None,
-        stored_at: chrono::Utc::now(),
+        stored_at: arkret_canonical::Timestamp::now(),
         pending_refresh: None,
     };
     store.set_session_grant(Some(grant.clone()));
@@ -976,7 +976,7 @@ fn production_persist_policy_strips_session_credentials_from_account_state() {
             .unwrap(),
             station_url: url::Url::parse("https://principal.example").unwrap(),
             grant_expires_at: None,
-            stored_at: chrono::Utc::now(),
+            stored_at: arkret_canonical::Timestamp::now(),
             pending_refresh: None,
         }),
         ..Default::default()
@@ -1026,7 +1026,7 @@ fn account_switch_isolates_authority_namespaces() {
         .unwrap(),
         station_url: url::Url::parse("https://principal.example").unwrap(),
         grant_expires_at: None,
-        stored_at: chrono::Utc::now(),
+        stored_at: arkret_canonical::Timestamp::now(),
         pending_refresh: None,
     }));
 
@@ -1272,7 +1272,7 @@ fn fresh_pending_login_never_moves_previous_account_onboarding_fields() {
     store.set_dpop_device_key(Some(DpopDeviceKeyRecord {
         seed_b64: "old-account-dpop-seed".to_owned(),
         jkt: "old-account-jkt".to_owned(),
-        created_at: chrono::Utc::now(),
+        created_at: arkret_canonical::Timestamp::now(),
     }));
     let handoff = PendingAccountHandoff {
         station_url: "https://principal.example".to_owned(),
@@ -1284,10 +1284,12 @@ fn fresh_pending_login_never_moves_previous_account_onboarding_fields() {
         holder_jkt: "holder-jkt".to_owned(),
         audience_id: arkret_sdk::DidCoreId::new("ak:did_core:webvh:z6mkfixture:principal.example")
             .unwrap(),
-        expires_at: chrono::Utc::now() + chrono::Duration::minutes(10),
+        expires_at: arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(10),
         lease_id: Some("lease-new".to_owned()),
         lease_fence: Some(1),
-        lease_expires_at: Some(chrono::Utc::now() + chrono::Duration::minutes(15)),
+        lease_expires_at: Some(
+            arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(15),
+        ),
         identity_creation_state: Some(arkret_sdk::IdentityCreationLeaseState::Active),
         reserved_identity: None,
         identity_abandonment: None,
@@ -1390,10 +1392,12 @@ fn accepted_context_promotion_moves_the_unfinished_handoff_with_its_registration
         holder_jkt: "holder-jkt".to_owned(),
         audience_id: arkret_sdk::DidCoreId::new("ak:did_core:webvh:z6mkfixture:principal.example")
             .unwrap(),
-        expires_at: chrono::Utc::now() + chrono::Duration::minutes(10),
+        expires_at: arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(10),
         lease_id: Some("lease-1".to_owned()),
         lease_fence: Some(1),
-        lease_expires_at: Some(chrono::Utc::now() + chrono::Duration::minutes(15)),
+        lease_expires_at: Some(
+            arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(15),
+        ),
         identity_creation_state: Some(arkret_sdk::IdentityCreationLeaseState::Active),
         reserved_identity: None,
         identity_abandonment: None,
@@ -1435,7 +1439,7 @@ fn accepted_context_promotion_moves_the_unfinished_handoff_with_its_registration
     store.set_dpop_device_key(Some(DpopDeviceKeyRecord {
         seed_b64: "test-seed".to_owned(),
         jkt: dpop_jkt.clone(),
-        created_at: chrono::Utc::now(),
+        created_at: arkret_canonical::Timestamp::now(),
     }));
     assert!(!store.can_resume_pending_login(&typed_device));
     let mut resumed_handoff = handoff.clone();
@@ -1494,7 +1498,7 @@ fn returning_login_clears_consumed_handoff_from_anonymous_namespace() {
                 "ak:did_core:webvh:z6mkfixture:principal.example",
             )
             .unwrap(),
-            expires_at: chrono::Utc::now() + chrono::Duration::minutes(10),
+            expires_at: arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(10),
             lease_id: None,
             lease_fence: None,
             lease_expires_at: None,

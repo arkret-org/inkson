@@ -248,7 +248,7 @@ mod tests {
             plan.payload(&create.event_id),
         )
         .unwrap()
-        .into_intent(original.created_at + chrono::Duration::seconds(offset))
+        .into_intent(original.created_at + jiff::SignedDuration::from_secs(offset))
         .unwrap();
         crate::event_submit::event_submission(&crate::event_submit::tests::author_and_sign(
             intent,

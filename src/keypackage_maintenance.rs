@@ -131,7 +131,7 @@ pub(crate) async fn acquire(
     let scope = endpoint_scope(base_url, authority, device_id)?;
     let owner_id =
         crate::random::base64url_token(24, "generate KeyPackage maintenance lease owner")?;
-    let now_ms = crate::clock::now_utc().timestamp_millis();
+    let now_ms = crate::clock::now_utc().as_millisecond();
 
     #[cfg(not(target_arch = "wasm32"))]
     let fence = acquire_native(&scope, &owner_id, now_ms)?;

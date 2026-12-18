@@ -535,7 +535,7 @@ mod tests {
             } => (principal_id.clone(), device_id.clone()),
             _ => panic!("test fixture requires a human-device record"),
         };
-        let expires_at = crate::clock::now_utc() + chrono::Duration::hours(1);
+        let expires_at = crate::clock::now_utc() + jiff::SignedDuration::from_hours(1);
         arkret_sdk::KeyPackageClaimRecord {
             claim_attestation: crate::test_support::device_claim_attestation(
                 record,

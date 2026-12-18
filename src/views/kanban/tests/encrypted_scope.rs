@@ -941,7 +941,7 @@ async fn encrypted_private_patch_with_ready_checkpoint_replaces_plaintext() {
     // exact accepted Event below is the durable group-state basis; no local
     // Seal/frontier surrogate participates in authoring readiness.
     let base_group_state_ref = "ak:event:AZEvldDJcWI9IRHqP2BMibDDfc59Ax_LwrbsrQmeD6Ml";
-    envelope.epoch_started_at = chrono::Utc::now();
+    envelope.epoch_started_at = arkret_canonical::Timestamp::now();
     state.save_mls_checkpoint(realm, envelope).unwrap();
     state
         .record_mls_group_state_ref_for_effective_scope(
@@ -1002,7 +1002,7 @@ async fn encrypted_private_patch_with_ready_checkpoint_replaces_plaintext() {
     let queued = RawOperationRecord {
         operation_id: "pending-description-synthesis".to_owned(),
         realm_id: Some(realm.to_owned()),
-        received_at: chrono::Utc::now(),
+        received_at: arkret_canonical::Timestamp::now(),
         payload: json!({
             "kind": "ak.strand.update",
             "write_state": "queued",

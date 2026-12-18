@@ -312,7 +312,7 @@ pub(crate) async fn reconcile(
                     keys.public_key(),
                 ),
                 history_cut: cut,
-                expires_at: crate::clock::now_utc_millis() + chrono::Duration::seconds(900),
+                expires_at: crate::clock::now_utc_millis() + jiff::SignedDuration::from_secs(900),
             };
             let operation = crate::operation::TypedOperationBuilder::new_for_actor::<
                 arkret_sdk::event_spec::MlsHistoryRequest,

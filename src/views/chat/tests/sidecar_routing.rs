@@ -5,7 +5,7 @@ use super::*;
 #[test]
 fn pending_display_joins_history_without_reordering_accepted_rows() {
     let strand = "ak:strand:ARbUzETAsZ3suuQ0GSmBWTsNjmUnTEEl_ZnDOUWRPm-N";
-    let at = |seconds| chrono::DateTime::from_timestamp(seconds, 0);
+    let at = |seconds| arkret_canonical::Timestamp::from_parts(seconds, 0);
     let mut first = sidecar_projection_message("first", strand, "first accepted");
     first.created_at = at(20);
     let mut second = sidecar_projection_message("second", strand, "second accepted");
@@ -514,7 +514,7 @@ fn new_ordinary_messages_follow_older_private_history_in_the_merged_feed() {
         .as_str();
     let row = |id, seconds| {
         let mut row = sidecar_projection_message_for_realm(realm, id, source, id);
-        row.created_at = chrono::DateTime::from_timestamp(seconds, 0);
+        row.created_at = arkret_canonical::Timestamp::from_parts(seconds, 0);
         row
     };
     let mut request_row = row(request, 10);
@@ -575,7 +575,7 @@ fn merged_feed_preserves_both_stream_orders_despite_clock_skew() {
         .as_str();
     let row = |id, seconds| {
         let mut row = sidecar_projection_message_for_realm(realm, id, source, id);
-        row.created_at = chrono::DateTime::from_timestamp(seconds, 0);
+        row.created_at = arkret_canonical::Timestamp::from_parts(seconds, 0);
         row
     };
     let rows = vec![
@@ -623,7 +623,7 @@ fn private_echo_stays_after_its_source_anchor_but_before_future_ordinary_message
         .as_str();
     let row = |id, seconds| {
         let mut row = sidecar_projection_message_for_realm(realm, id, source, id);
-        row.created_at = chrono::DateTime::from_timestamp(seconds, 0);
+        row.created_at = arkret_canonical::Timestamp::from_parts(seconds, 0);
         row
     };
     let rows = vec![

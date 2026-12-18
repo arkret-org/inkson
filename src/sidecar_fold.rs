@@ -854,7 +854,7 @@ mod tests {
             authorization_ref: None,
             applet_id: None,
             external_ref: None,
-            created_at: chrono::DateTime::from_timestamp(1_700_000_000, 0).unwrap(),
+            created_at: arkret_canonical::Timestamp::from_parts(1_700_000_000, 0).unwrap(),
             semantic_refs: parents
                 .iter()
                 .map(|id| arkret_sdk::SemanticRef::new(id.to_string(), "after"))

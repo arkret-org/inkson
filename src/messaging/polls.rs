@@ -94,7 +94,7 @@ pub struct PollCard {
     /// it. Same ordering as `options`.
     pub votes: Vec<Vec<arkret_sdk::ActorId>>,
     pub max_selection_count: u64,
-    pub closes_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub closes_at: Option<arkret_canonical::Timestamp>,
     pub closed: bool,
     /// True when the verified prefix is contiguous and caught up with no
     /// closing commit yet, while the local clock has passed `closes_at`.

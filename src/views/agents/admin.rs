@@ -1571,7 +1571,7 @@ fn permission_overview(scope: &Scope, context: Rc<InksonContext>, view: &AgentAd
                         crate::i18n::tr("permissions.key_expiry"),
                         authorization
                             .expires_at
-                            .map(|date| date.to_rfc3339())
+                            .map(|date| date.format_rfc3339(false))
                             .unwrap_or_else(|| crate::i18n::tr("permissions.no_fixed_expiry"))
                     ),
                 ));

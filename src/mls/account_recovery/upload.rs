@@ -610,7 +610,6 @@ pub async fn upload_mls_account_secret_backup_with_recovery_public_key(
 
 #[cfg(test)]
 mod tests {
-    use chrono::{TimeZone as _, Utc};
 
     use super::active_recovery_backup_recipient;
 
@@ -709,7 +708,7 @@ mod tests {
                     arkret_wire::DidUrl::new(format!("did:key:{root}#{root}")).unwrap(),
                     [11; 32],
                     [seed; 32],
-                    bodies[0].created_at - chrono::Duration::hours(1),
+                    bodies[0].created_at - jiff::SignedDuration::from_hours(1),
                     [12; 32],
                 )
                 .unwrap(),
@@ -723,11 +722,13 @@ mod tests {
                     )
                 ),
                 crate::identity::did_key::encode_x25519_multibase(&[12; 32]),
-                bodies[0].created_at - chrono::Duration::hours(1),
+                bodies[0].created_at - jiff::SignedDuration::from_hours(1),
                 &signer,
             )
             .unwrap();
-            payload.expires_at = Some(Some(bodies[0].created_at + chrono::Duration::seconds(1)));
+            payload.expires_at = Some(Some(
+                bodies[0].created_at + jiff::SignedDuration::from_secs(1),
+            ));
             let input = payload.device_possession_signature_input(account).unwrap();
             payload.device_signature = arkret_sdk::SignatureMaterial::NonEmptyString(
                 arkret_sdk::NonEmptyString::new(
@@ -751,7 +752,7 @@ mod tests {
         );
         assert!(
             authorization.expires_at.flatten().unwrap()
-                < bodies[0].created_at + chrono::Duration::days(1)
+                < bodies[0].created_at + jiff::SignedDuration::from_hours((1) * 24)
         );
         verify(&bodies[0], &authorization)
             .expect("original signature remains valid at a later historical read");
@@ -775,7 +776,7 @@ mod tests {
         );
 
         let mut wrong = authorization.clone();
-        wrong.not_before = bodies[0].created_at + chrono::Duration::milliseconds(1);
+        wrong.not_before = bodies[0].created_at + jiff::SignedDuration::from_millis(1);
         let key = ed25519_dalek::SigningKey::from_bytes(&[42; 32]);
         wrong.device_signature = arkret_sdk::SignatureMaterial::NonEmptyString(
             arkret_sdk::NonEmptyString::new(
@@ -953,8 +954,8 @@ mod tests {
             arkret_sdk::PolicyId::new("ak:policy:019b1000-0000-7000-8000-000000000001").unwrap();
         let trust_domain =
             arkret_sdk::TrustDomainId::new("ak:trust_domain:station.example").unwrap();
-        let not_before = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
-        let expires_at = Utc.timestamp_opt(2_000_000_000, 0).unwrap();
+        let not_before = arkret_canonical::Timestamp::from_parts(1_700_000_000, 0).unwrap();
+        let expires_at = arkret_canonical::Timestamp::from_parts(2_000_000_000, 0).unwrap();
         let methods = vec![arkret_sdk::RecoveryMethod::RecoveryUnlock {
             keys: vec![arkret_sdk::RecoveryKeyEntry {
                 verification_method: arkret_sdk::DidUrl::new(

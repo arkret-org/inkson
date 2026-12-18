@@ -338,7 +338,7 @@ pub enum SignalPayload {
     Presence {
         state: String,
         status_message: Option<String>,
-        last_active_at: Option<chrono::DateTime<chrono::Utc>>,
+        last_active_at: Option<arkret_canonical::Timestamp>,
     },
     ReadReceipt {
         strand_id: arkret_sdk::StrandId,
@@ -391,12 +391,12 @@ impl SignalPayload {
     /// `sent_at + ttl_ms`, so a payload that is only meaningful for a moment
     /// (a typing indicator) can expire well before the class ceiling without
     /// widening what the header discloses.
-    pub fn ttl(&self) -> chrono::Duration {
+    pub fn ttl(&self) -> jiff::SignedDuration {
         let ceiling = self.signal_class().max_ttl();
         let product = match self {
             // A typing indicator is stale almost immediately; the pre-v1 rail
             // used the same 5 seconds.
-            Self::Typing { .. } => chrono::Duration::seconds(5),
+            Self::Typing { .. } => jiff::SignedDuration::from_secs(5),
             _ => ceiling,
         };
         product.min(ceiling)
@@ -519,7 +519,7 @@ impl SignalPayload {
     /// Product TTL in milliseconds, for the profiles whose closed schema has a
     /// `ttl_ms` field.
     fn ttl_ms(&self) -> anyhow::Result<u64> {
-        u64::try_from(self.ttl().num_milliseconds())
+        u64::try_from(self.ttl().as_millis())
             .map_err(|_| anyhow::anyhow!("signal ttl does not fit a plaintext ttl_ms"))
     }
 }
@@ -529,12 +529,12 @@ impl SignalPayload {
 /// `signal-presence.schema.json` requires both halves to be RFC 3339 instants —
 /// an ISO 8601 duration on the right-hand side (`<start>/PT1H`) is not the
 /// registered form and would be rejected as `schema_violation` by the receiver.
-fn bucket_presence_timestamp(ts: chrono::DateTime<chrono::Utc>) -> String {
+fn bucket_presence_timestamp(ts: arkret_canonical::Timestamp) -> String {
     const BUCKET_SECONDS: i64 = 60 * 60;
-    let start_epoch = ts.timestamp() - ts.timestamp().rem_euclid(BUCKET_SECONDS);
+    let start_epoch = ts.as_second() - ts.as_second().rem_euclid(BUCKET_SECONDS);
     let stamp = |epoch: i64| {
         arkret_sdk::canonical::format_timestamp_canonical(
-            chrono::DateTime::<chrono::Utc>::from_timestamp(epoch, 0).unwrap_or(ts),
+            arkret_canonical::Timestamp::from_parts(epoch, 0).unwrap_or(ts),
         )
     };
     format!(
@@ -557,8 +557,8 @@ pub struct SignalHeader {
     pub authority_commit_id: arkret_sdk::StreamCommitId,
 
     pub signal_class: arkret_wire::SignalClass,
-    pub sent_at: chrono::DateTime<chrono::Utc>,
-    pub expires_at: chrono::DateTime<chrono::Utc>,
+    pub sent_at: arkret_canonical::Timestamp,
+    pub expires_at: arkret_canonical::Timestamp,
 }
 
 impl SignalHeader {
@@ -570,7 +570,7 @@ impl SignalHeader {
         authority_commit_id: arkret_sdk::StreamCommitId,
 
         signal_class: arkret_wire::SignalClass,
-        sent_at: chrono::DateTime<chrono::Utc>,
+        sent_at: arkret_canonical::Timestamp,
     ) -> Self {
         Self {
             scope_ref,
@@ -1044,7 +1044,7 @@ mod tests {
         assert_eq!(body["payload_sequence"], "7");
         // Typing is an ordinary session signal: the 30 second class ceiling.
         assert_eq!(payload.signal_class(), arkret_wire::SignalClass::Session);
-        assert_eq!(payload.signal_class().max_ttl().num_seconds(), 120);
+        assert_eq!(payload.signal_class().max_ttl().as_secs(), 120);
     }
 
     #[test]
@@ -1100,9 +1100,9 @@ mod tests {
             state: "online".to_owned(),
             status_message: Some("  hi  ".to_owned()),
             last_active_at: Some(
-                chrono::DateTime::parse_from_rfc3339("2026-05-19T12:34:56Z")
-                    .unwrap()
-                    .with_timezone(&chrono::Utc),
+                "2026-05-19T12:34:56Z"
+                    .parse::<arkret_canonical::Timestamp>()
+                    .unwrap(),
             ),
         };
         let body: Value = serde_json::from_slice(
@@ -1178,7 +1178,7 @@ mod tests {
             }),
         };
         assert_eq!(invite.signal_class(), arkret_wire::SignalClass::Setup);
-        assert_eq!(invite.signal_class().max_ttl().num_seconds(), 120);
+        assert_eq!(invite.signal_class().max_ttl().as_secs(), 120);
 
         let moderation = SignalPayload::CallSignal {
             call_id: call_id.clone(),
@@ -1194,7 +1194,7 @@ mod tests {
             moderation.signal_class(),
             arkret_wire::SignalClass::Moderation
         );
-        assert_eq!(moderation.signal_class().max_ttl().num_seconds(), 60);
+        assert_eq!(moderation.signal_class().max_ttl().as_secs(), 60);
 
         let moderator_mute = SignalPayload::CallSignal {
             call_id: call_id.clone(),
@@ -1339,7 +1339,7 @@ mod tests {
                 sent_at,
             );
             assert_eq!(
-                (header.expires_at - header.sent_at).num_seconds(),
+                (header.expires_at - header.sent_at).as_secs(),
                 seconds,
                 "{class:?} TTL"
             );

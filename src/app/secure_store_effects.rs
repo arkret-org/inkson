@@ -224,7 +224,7 @@ pub(super) fn install(
                             session_grant_boot_usable(
                                 grant,
                                 account,
-                                chrono::Utc::now().timestamp(),
+                                arkret_canonical::Timestamp::now().as_second(),
                             )
                         })
                     });
@@ -450,7 +450,7 @@ pub(super) fn install(
                     let pending_logout_store = secure_store.clone();
                     wasm_bindgen_futures::spawn_local(async move {
                         crate::pending_logout::run_pending_logout_with_store(
-                            chrono::Utc::now(),
+                            arkret_canonical::Timestamp::now(),
                             pending_logout_store.as_ref(),
                         )
                         .await;
@@ -532,7 +532,7 @@ mod account_signer_boot_tests {
                 method_history_head: "boot-test-head".to_owned(),
                 version_id: "1".to_owned(),
                 resolution_event_ref: "boot-test-event".to_owned(),
-                updated_at: chrono::Utc::now(),
+                updated_at: arkret_canonical::Timestamp::now(),
             },
             arkret_sdk::DeviceId::new(device.to_owned()).unwrap(),
             url::Url::parse("https://principal.example").unwrap(),
@@ -557,8 +557,10 @@ mod account_signer_boot_tests {
             ),
             device_id: arkret_sdk::DeviceId::new(device_id.to_owned()).unwrap(),
             station_url: url::Url::parse("https://principal.example").unwrap(),
-            grant_expires_at: Some(chrono::Utc::now() + chrono::Duration::hours(1)),
-            stored_at: chrono::Utc::now(),
+            grant_expires_at: Some(
+                arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_hours(1),
+            ),
+            stored_at: arkret_canonical::Timestamp::now(),
             pending_refresh: None,
         }
     }
@@ -669,8 +671,8 @@ async fn apply_test_session_grant_expiry_override(
         if grant.session_grant.as_str() != expected_session_grant {
             return false;
         }
-        let now = chrono::Utc::now();
-        grant.grant_expires_at = Some(now + chrono::Duration::seconds(seconds_from_now));
+        let now = arkret_canonical::Timestamp::now();
+        grant.grant_expires_at = Some(now + jiff::SignedDuration::from_secs(seconds_from_now));
         grant.stored_at = now;
         let Ok(user_store) = crate::state::active_user_local_store() else {
             return false;

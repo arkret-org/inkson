@@ -67,7 +67,7 @@ impl LocalStateStore {
             },
             actor,
             device_id,
-            updated_at: Utc::now(),
+            updated_at: arkret_canonical::Timestamp::now(),
         };
         Ok(marker)
     }
@@ -196,9 +196,9 @@ impl LocalStateStore {
         let updated_at = content
             .get("updated_at")
             .and_then(Value::as_str)
-            .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
-            .map(|value| value.with_timezone(&Utc))
-            .unwrap_or_else(Utc::now);
+            .and_then(|value| value.parse::<arkret_canonical::Timestamp>().ok())
+            .map(|value| value)
+            .unwrap_or_else(arkret_canonical::Timestamp::now);
         let marker = ReadMarkerRecord {
             body: ReadMarkerBody {
                 schema: SchemaId::READ_CURSOR_V1.to_owned(),

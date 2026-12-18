@@ -481,8 +481,8 @@ dependencies = [
  "arkret-schema",
  "arkret-signatures",
  "arkret-wire",
- "chrono",
  "ed25519-dalek",
+ "jiff",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -496,7 +496,6 @@ dependencies = [
  "base64 0.23.1",
  "blake3",
  "bs58",
- "chrono",
  "hex",
  "jiff",
  "jiff-tzdb",
@@ -520,13 +519,13 @@ dependencies = [
  "arkret-wire",
  "bip39",
  "chacha20poly1305",
- "chrono",
  "ed25519-dalek",
  "getrandom 0.4.3",
  "hex",
  "hkdf",
  "hmac",
  "hpke",
+ "jiff",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -566,7 +565,7 @@ dependencies = [
  "arkret-models-identity",
  "arkret-models-kernel",
  "arkret-wire",
- "chrono",
+ "jiff",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -590,10 +589,10 @@ dependencies = [
  "arkret-retry",
  "arkret-signatures",
  "arkret-wire",
- "chrono",
  "ed25519-dalek",
  "futures-util",
  "getrandom 0.4.3",
+ "jiff",
  "js-sys",
  "reqwest",
  "rustls",
@@ -641,8 +640,8 @@ dependencies = [
  "arkret-schema",
  "arkret-signatures",
  "arkret-wire",
- "chrono",
  "ed25519-dalek",
+ "jiff",
  "serde",
  "serde_json",
  "subtle",
@@ -693,10 +692,10 @@ dependencies = [
  "arkret-policy",
  "arkret-signatures",
  "arkret-wire",
- "chrono",
  "ed25519-dalek",
  "hkdf",
  "hmac",
+ "jiff",
  "openmls",
  "openmls_basic_credential",
  "openmls_rust_crypto",
@@ -721,7 +720,7 @@ dependencies = [
  "arkret-models-identity",
  "arkret-models-kernel",
  "arkret-wire",
- "chrono",
+ "jiff",
  "regex",
  "serde",
  "serde_json",
@@ -738,8 +737,8 @@ dependencies = [
  "arkret-models-kernel",
  "arkret-schema",
  "arkret-wire",
- "chrono",
  "hmac",
+ "jiff",
  "regex",
  "serde",
  "serde_json",
@@ -757,9 +756,9 @@ version = "0.3.0"
 dependencies = [
  "arkret-canonical",
  "arkret-wire",
- "chrono",
  "curve25519-dalek",
  "hex",
+ "jiff",
  "regex",
  "serde",
  "serde_json",
@@ -774,7 +773,6 @@ dependencies = [
  "arkret-canonical",
  "arkret-models-identity",
  "arkret-wire",
- "chrono",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -789,7 +787,7 @@ dependencies = [
  "arkret-locale",
  "arkret-models-crypto",
  "arkret-wire",
- "chrono",
+ "jiff",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -806,7 +804,7 @@ dependencies = [
  "arkret-models-identity",
  "arkret-schema",
  "arkret-wire",
- "chrono",
+ "jiff",
  "regex",
  "serde",
  "serde_json",
@@ -828,7 +826,7 @@ dependencies = [
  "arkret-models-kernel",
  "arkret-schema",
  "arkret-wire",
- "chrono",
+ "jiff",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -841,7 +839,6 @@ dependencies = [
  "arkret-canonical",
  "arkret-models-identity",
  "arkret-wire",
- "chrono",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -858,7 +855,6 @@ dependencies = [
  "arkret-canonical",
  "arkret-identifiers",
  "arkret-wire",
- "chrono",
  "jsonschema",
  "serde",
  "serde_json",
@@ -891,9 +887,9 @@ dependencies = [
  "arkret-schema",
  "arkret-wire",
  "base64 0.23.1",
- "chrono",
  "ed25519-dalek",
  "getrandom 0.4.3",
+ "jiff",
  "rand_core 0.10.1",
  "serde",
  "serde_json",
@@ -920,8 +916,8 @@ dependencies = [
  "arkret-models-kernel",
  "arkret-signatures",
  "arkret-wire",
- "chrono",
  "ed25519-dalek",
+ "jiff",
  "rand_chacha 0.10.0",
  "rand_core 0.10.1",
  "serde",
@@ -937,11 +933,11 @@ version = "0.3.0"
 dependencies = [
  "arkret-canonical",
  "arkret-identifiers",
- "chrono",
  "getrandom 0.4.3",
  "hex",
  "hmac",
  "idna",
+ "jiff",
  "precis-profiles",
  "regex",
  "serde",
@@ -1717,7 +1713,6 @@ dependencies = [
  "arkret-canonical",
  "arkret-push",
  "arkret-wire",
- "chrono",
  "futures-util",
  "httpdate",
  "reqwest",
@@ -1727,20 +1722,6 @@ dependencies = [
  "tracing",
  "url",
  "zeroize",
-]
-
-[[package]]
-name = "chrono"
-version = "0.4.45"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
-dependencies = [
- "iana-time-zone",
- "js-sys",
- "num-traits",
- "serde",
- "wasm-bindgen",
- "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -2957,13 +2938,13 @@ dependencies = [
  "arkret-signatures",
  "arkret-wire",
  "chacha20poly1305",
- "chrono",
  "ed25519-dalek",
  "getrandom 0.4.3",
  "gloo-timers",
  "hex",
  "hkdf",
  "imbl",
+ "jiff",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -4175,30 +4156,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "iana-time-zone"
-version = "0.1.65"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e31bc9ad994ba00e440a8aa5c9ef0ec67d5cb5e5cb0cc7f8b744a35b389cc470"
-dependencies = [
- "android_system_properties",
- "core-foundation-sys",
- "iana-time-zone-haiku",
- "js-sys",
- "log",
- "wasm-bindgen",
- "windows-core 0.62.2",
-]
-
-[[package]]
-name = "iana-time-zone-haiku"
-version = "0.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f31827a206f56af32e590ba56d5d2d085f558508192593743f16b2306495269f"
-dependencies = [
- "cc",
-]
-
-[[package]]
 name = "icu_collections"
 version = "2.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4421,6 +4378,7 @@ dependencies = [
  "anyhow",
  "arboard",
  "arkret",
+ "arkret-canonical",
  "arkret-crypto",
  "arkret-egress-reqwest",
  "arkret-event-draft",
@@ -4444,7 +4402,6 @@ dependencies = [
  "base64 0.23.1",
  "chacha20poly1305",
  "chime",
- "chrono",
  "ed25519-dalek",
  "embed-resource",
  "fs2",
@@ -4458,6 +4415,7 @@ dependencies = [
  "hmac",
  "image",
  "imbl",
+ "jiff",
  "js-sys",
  "jsonschema",
  "kurbo",
@@ -4505,6 +4463,7 @@ version = "0.3.0"
 dependencies = [
  "anyhow",
  "arkret",
+ "arkret-canonical",
  "arkret-event-draft",
  "arkret-identity",
  "arkret-models-applet",
@@ -4516,10 +4475,10 @@ dependencies = [
  "arkret-signatures",
  "arkret-test-kit",
  "arkret-wire",
- "chrono",
  "ed25519-dalek",
  "garth",
  "inkson",
+ "jiff",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -4639,37 +4598,40 @@ dependencies = [
 
 [[package]]
 name = "jiff"
-version = "0.2.46"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "175dc66334db3b9ab9985bf8b61cfed50dc16d20964bb47f9e479adcae984a7f"
+checksum = "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec"
 dependencies = [
  "jiff-core",
  "jiff-static",
+ "js-sys",
  "log",
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
+ "wasm-bindgen",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
 name = "jiff-core"
-version = "0.1.8"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e599b80292e597019b8b3e392de3f4bea2959ddfb8c7dff60e035e9e311a2c1b"
+checksum = "b1f918f02a7e79250969f68b51dd20caaf737427f9d48d66067690338cbce62c"
 dependencies = [
  "log",
 ]
 
 [[package]]
 name = "jiff-static"
-version = "0.2.46"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c7b1af7547d47354bc438d797e3854601bde8f8d185780c5ba4ab27afa54f1ba"
+checksum = "b59343d353d716f83000dd6cb7aad197cdb44001e4ada78d71f93d4e57bb851b"
 dependencies = [
  "jiff-core",
  "proc-macro2",
  "quote",
- "syn 2.0.119",
+ "syn 3.0.4",
 ]
 
 [[package]]

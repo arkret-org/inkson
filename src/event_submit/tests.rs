@@ -86,7 +86,8 @@ async fn accepted_setup_policy_uses_promoted_account_before_runtime_commit() {
     let previous_proof_mode = crate::operation::current_proof_mode();
     crate::operation::set_proof_mode(crate::operation::ProofMode::RealEd25519);
     crate::identity::device_directory::reset_session_cache();
-    let now = arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now());
+    let now =
+        arkret_sdk::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let (_guard, persisted) = crate::test_support::retain_anchor(now).await;
     assert!(
         crate::identity::device_directory::restore_persisted_device_authoring_authority(
@@ -283,7 +284,9 @@ async fn device_authoring_requeries_only_across_a_same_session_device_refresh() 
         let _signer = crate::event_signer::ActiveSignerTestGuard::replace(Some(signer.clone()));
         crate::identity::device_directory::reset_session_cache();
         crate::identity::authoring_generation::reset_verified_authoring_generations();
-        let now = arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now());
+        let now = arkret_sdk::canonical::normalize_timestamp_canonical(
+            arkret_canonical::Timestamp::now(),
+        );
         let _guard = crate::secure_key_store::DefaultSecureKeyStoreTestGuard::replace(Arc::new(
             garth::MemorySecureKeyStore::default(),
         ));
@@ -502,9 +505,9 @@ fn detached_signature(
 ) -> arkret_wire::DetachedObjectSignature {
     arkret_wire::DetachedObjectSignature {
         verification_method: arkret_wire::DidUrl::new("did:web:authority.example#key-1").unwrap(),
-        created_at: chrono::DateTime::parse_from_rfc3339("2026-05-19T00:00:01.000Z")
-            .unwrap()
-            .with_timezone(&chrono::Utc),
+        created_at: "2026-05-19T00:00:01.000Z"
+            .parse::<arkret_canonical::Timestamp>()
+            .unwrap(),
         signature: arkret_wire::Base64UrlString::new("AA").unwrap(),
     }
 }
@@ -528,9 +531,9 @@ pub(super) fn commit_for(event: &arkret_sdk::Event, position: u64) -> arkret_wir
         authority_ref: arkret_wire::StreamCommitAuthorityRef::GenesisOrChangeEvent(
             arkret_wire::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [9; 32]),
         ),
-        committed_at: chrono::DateTime::parse_from_rfc3339("2026-05-19T00:00:02.000Z")
-            .unwrap()
-            .with_timezone(&chrono::Utc),
+        committed_at: "2026-05-19T00:00:02.000Z"
+            .parse::<arkret_canonical::Timestamp>()
+            .unwrap(),
         producer_signer_fact_digest: None,
         signature: detached_signature(arkret_wire::DetachedSignatureContext::StreamCommit),
     }
@@ -686,7 +689,7 @@ fn snapshot_of(
     items: Vec<(arkret_sdk::AuthoredEvent, SendQueueStatus)>,
 ) -> garth::SendQueueSnapshot {
     let mut queue = garth::SendQueue::default();
-    let now = chrono::Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     for (event, _) in &items {
         let submission = if event.event().kind == arkret_sdk::EventKind::MlsCommit {
             QueuedSubmission::new(arkret_wire::AuthoritySubmitRequestBody::MlsCommit(
@@ -740,9 +743,9 @@ fn pending_chat_projection_ignores_settled_items_and_other_conversations() {
     let pending = author_and_sign(message_intent(REALM, strand), &signer);
     let committed_send = author_and_sign(
         message_intent(REALM, strand).with_created_at(
-            chrono::DateTime::parse_from_rfc3339("2026-05-19T00:00:05.000Z")
-                .unwrap()
-                .with_timezone(&chrono::Utc),
+            "2026-05-19T00:00:05.000Z"
+                .parse::<arkret_canonical::Timestamp>()
+                .unwrap(),
         ),
         &signer,
     );
@@ -1001,7 +1004,7 @@ fn board_create_reopen_distinguishes_live_interrupted_and_frozen_requests() {
     queue
         .enqueue_with_local_operation(
             event_submission(&event).unwrap(),
-            chrono::Utc::now(),
+            arkret_canonical::Timestamp::now(),
             Some(local.clone()),
         )
         .unwrap();
@@ -2140,7 +2143,9 @@ async fn realm_bootstrap_queue_restores_the_whole_unit_and_rejects_partial_recei
     };
     let queued = QueuedSubmission::realm_bootstrap(unit.clone()).unwrap();
     let mut queue = garth::SendQueue::default();
-    queue.enqueue(queued.clone(), chrono::Utc::now()).unwrap();
+    queue
+        .enqueue(queued.clone(), arkret_canonical::Timestamp::now())
+        .unwrap();
     let frozen = serde_json::to_value(queue.snapshot()).unwrap();
     let restored = garth::SendQueue::from_snapshot(serde_json::from_value(frozen.clone()).unwrap());
     assert_eq!(restored.items()[0].request(), &queued.request);
@@ -2323,7 +2328,9 @@ async fn direct_founding_queue_restores_all_events_and_binds_every_receipt() {
     };
     let queued = QueuedSubmission::direct_conversation_founding(unit).unwrap();
     let mut queue = garth::SendQueue::default();
-    queue.enqueue(queued.clone(), chrono::Utc::now()).unwrap();
+    queue
+        .enqueue(queued.clone(), arkret_canonical::Timestamp::now())
+        .unwrap();
     let restored = garth::SendQueue::from_snapshot(
         serde_json::from_value(serde_json::to_value(queue.snapshot()).unwrap()).unwrap(),
     );
@@ -2446,7 +2453,7 @@ async fn direct_founding_queue_restores_all_events_and_binds_every_receipt() {
     );
     let mut changed = outcome.clone();
     changed.status = AggregateAcceptanceStatus::Duplicate;
-    changed.commits[3].committed_at += chrono::Duration::seconds(1);
+    changed.commits[3].committed_at += jiff::SignedDuration::from_secs(1);
     candidate
         .apply_self_outcome(SelfAuthoritySubmitResponseBody::DirectConversationFounding(
             outcome.clone(),
@@ -2513,9 +2520,9 @@ fn exact_message_retry_rejects_changed_proof_even_with_the_same_event_id() {
         .sign_sdk_event_with_context_at(
             &mut second,
             crate::event_signer::ProducerProofContext::new(),
-            chrono::DateTime::parse_from_rfc3339("2026-05-20T00:00:00.000Z")
-                .unwrap()
-                .with_timezone(&chrono::Utc),
+            "2026-05-20T00:00:00.000Z"
+                .parse::<arkret_canonical::Timestamp>()
+                .unwrap(),
         )
         .unwrap();
     assert_eq!(first.event_id(), second.event_id());
@@ -2651,7 +2658,9 @@ pub(crate) fn queue_message_operation_for_test(operation: &LocalOperation) -> Qu
     let queued = event_submission(&event).unwrap();
     let bytes = arkret_sdk::canonical::canonical_json_bytes(&queued.request).unwrap();
     let mut queue = garth::SendQueue::default();
-    queue.enqueue(queued.clone(), chrono::Utc::now()).unwrap();
+    queue
+        .enqueue(queued.clone(), arkret_canonical::Timestamp::now())
+        .unwrap();
     let restored: garth::SendQueueSnapshot =
         serde_json::from_slice(&serde_json::to_vec(&queue.snapshot()).unwrap()).unwrap();
     assert_eq!(
@@ -3007,7 +3016,7 @@ fn unresolved_consent_replacement_blocks_reauthoring_only_for_its_exact_peer() {
                 &authority,
                 &peer,
                 &original,
-                chrono::Utc::now(),
+                arkret_canonical::Timestamp::now(),
                 || Ok(())
             )
             .unwrap()
@@ -3033,7 +3042,7 @@ fn unresolved_consent_replacement_blocks_reauthoring_only_for_its_exact_peer() {
             &authority,
             &other_station_peer,
             &original,
-            chrono::Utc::now(),
+            arkret_canonical::Timestamp::now(),
             || Ok(())
         )
         .is_err()
@@ -3048,7 +3057,7 @@ fn unresolved_consent_replacement_blocks_reauthoring_only_for_its_exact_peer() {
             &other_account,
             &peer,
             &original,
-            chrono::Utc::now(),
+            arkret_canonical::Timestamp::now(),
             || Ok(())
         )
         .is_err()
@@ -3060,7 +3069,7 @@ fn unresolved_consent_replacement_blocks_reauthoring_only_for_its_exact_peer() {
             &authority,
             &peer,
             &original,
-            chrono::Utc::now(),
+            arkret_canonical::Timestamp::now(),
             || {
                 checks.set(checks.get() + 1);
                 anyhow::ensure!(

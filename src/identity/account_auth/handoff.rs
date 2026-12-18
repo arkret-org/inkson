@@ -375,7 +375,7 @@ mod tests {
             account_subject: Some(arkret_sdk::Hash::new(format!("sha256:{account}")).unwrap()),
             holder_jkt: holder_jkt.to_owned(),
             audience_id: arkret_sdk::DidCoreId::new("ak:did_core:web:principal.example").unwrap(),
-            expires_at: chrono::Utc::now(),
+            expires_at: arkret_canonical::Timestamp::now(),
             lease_id: None,
             lease_fence: None,
             lease_expires_at: None,

@@ -66,7 +66,7 @@ impl crate::transport::TransportClient {
             let outcome =
                 crate::transport::keys::query_keys(&http, account_id, device_id.as_str()).await?;
             let generation = outcome.generation_for(account_id);
-            let now = chrono::Utc::now();
+            let now = arkret_canonical::Timestamp::now();
             outcome
                 .devices_for(account_id)
                 .and_then(|devices| devices.get(&device_id))

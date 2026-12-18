@@ -252,7 +252,7 @@ pub async fn sign_reservation(
         successor: settings.successor,
         issuer_station_id,
         issued_at: now,
-        expires_at: now + chrono::Duration::minutes(5),
+        expires_at: now + jiff::SignedDuration::from_mins(5),
         post_join_claim_max_count: Some(1),
     };
     reservation.verify_member_event(&event)?;
@@ -471,7 +471,7 @@ pub(crate) async fn sign_leaf(
         target,
         committer: settings.committer,
         issued_at: now,
-        expires_at: now + chrono::Duration::minutes(5),
+        expires_at: now + jiff::SignedDuration::from_mins(5),
         replaced_leaf,
         maintenance_authority_event_ref: None,
     };
@@ -492,7 +492,7 @@ async fn authorized_device_key(
     account: &arkret_sdk::AccountId,
     device: &arkret_sdk::DeviceId,
     method: &arkret_sdk::DidUrl,
-    signed_at: chrono::DateTime<chrono::Utc>,
+    signed_at: arkret_canonical::Timestamp,
     authorization: Option<&arkret_sdk::EventId>,
 ) -> anyhow::Result<[u8; 32]> {
     let query = crate::transport::keys::query_keys(http, account, device.as_str()).await?;
@@ -923,7 +923,7 @@ mod tests {
         )));
         let first = freeze_claim(claim.clone()).await.unwrap();
         let mut retry = claim;
-        retry.expires_at += chrono::Duration::seconds(1);
+        retry.expires_at += jiff::SignedDuration::from_secs(1);
         let replay = freeze_claim(retry.clone()).await.unwrap();
         assert_eq!(
             arkret_sdk::canonical::canonical_json_bytes(&first).unwrap(),

@@ -64,7 +64,7 @@ pub(crate) fn device_claim_attestation(
     package: &arkret_sdk::MlsKeyPackageRecord,
     claim_id: &str,
     authorization_ref: &str,
-    expires_at: chrono::DateTime<chrono::Utc>,
+    expires_at: arkret_canonical::Timestamp,
 ) -> arkret_wire::KeyPackageClaimAttestation {
     use ed25519_dalek::{Signer, SigningKey};
     let fixture =
@@ -162,7 +162,8 @@ pub(crate) fn accepted_mls_commit_with_binding(
         tree,
     )
     .unwrap();
-    let at = arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now());
+    let at =
+        arkret_sdk::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let event = arkret_sdk::TypedEventDraft::<arkret_sdk::event_spec::MlsCommit>::new(
         effective_scope.clone(),
         actor_id,
@@ -248,7 +249,7 @@ pub(crate) fn realm_id(value: &str) -> arkret_sdk::RealmId {
 pub(crate) mod committed_event;
 
 pub(crate) async fn retain_anchor(
-    observed: chrono::DateTime<chrono::Utc>,
+    observed: arkret_canonical::Timestamp,
 ) -> (
     crate::secure_key_store::DefaultSecureKeyStoreTestGuard,
     crate::state::PersistedDeviceAuthoringAuthority,
@@ -312,7 +313,7 @@ pub(crate) struct AccountFixture {
     method_history_head: String,
     version_id: String,
     resolution_event_ref: String,
-    updated_at: chrono::DateTime<chrono::Utc>,
+    updated_at: arkret_canonical::Timestamp,
 }
 
 impl AccountFixture {
@@ -326,7 +327,7 @@ impl AccountFixture {
             method_history_head: "head-1".to_owned(),
             version_id: "1".to_owned(),
             resolution_event_ref: format!("ak:event:{}", "A".repeat(44)),
-            updated_at: chrono::Utc::now(),
+            updated_at: arkret_canonical::Timestamp::now(),
         }
     }
 
@@ -362,7 +363,7 @@ impl AccountFixture {
         self
     }
 
-    pub(crate) fn updated_at(mut self, updated_at: chrono::DateTime<chrono::Utc>) -> Self {
+    pub(crate) fn updated_at(mut self, updated_at: arkret_canonical::Timestamp) -> Self {
         self.updated_at = updated_at;
         self
     }

@@ -94,7 +94,7 @@ async fn close_cut_refuses_changed_signed_current_after_a_suspension() {
         .unwrap()
         .unwrap();
     let snapshot = state.verified_sidecar_current.get_mut(&id).unwrap();
-    snapshot.created_at += chrono::Duration::seconds(1);
+    snapshot.created_at += jiff::SignedDuration::from_secs(1);
     crate::test_support::committed_event::FixtureStation::did_web().sign_snapshot(snapshot);
     store.save(state);
     assert!(captured.check(&store, &authority, &device, &realm).is_err());

@@ -962,7 +962,7 @@ pub(crate) fn primary_handle_from_viewer(
             claim.claim.subject_account_id.principal_id == viewer.principal_id
                 && claim.status == arkret_models_identity::HandleClaimStatus::Verified
                 && claim.revocation.is_none()
-                && claim.cache_expires_at > chrono::Utc::now()
+                && claim.cache_expires_at > arkret_canonical::Timestamp::now()
         })
         .map(|claim| &claim.claim.handle)
         .map(|handle| handle.canonical().trim())
@@ -1563,7 +1563,7 @@ pub(crate) async fn resume_personal_block_contact_sagas(
     if pending.is_empty() {
         return Ok(());
     }
-    let now = chrono::Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     let accepted_peers = http
         .contacts_list()
         .await?
@@ -1808,7 +1808,7 @@ mod tests {
 
     #[test]
     fn account_viewer_projection_uses_signed_handle_claim() {
-        let now = chrono::Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let claim = crate::views::helpers::verified_handle_claim(
             "alice:local.host",
             arkret_sdk::AccountId::new(
@@ -1817,7 +1817,7 @@ mod tests {
             ),
             arkret_sdk::DidCoreId::new("ak:did_core:web:principal.example").unwrap(),
             now,
-            now + chrono::Duration::days(1),
+            now + jiff::SignedDuration::from_hours((1) * 24),
         );
         let viewer: arkret_models_kernel::account_operations::AccountView =
             serde_json::from_value(json!({
@@ -1854,7 +1854,7 @@ mod tests {
             ("ak:did_core:web:mallory.example", "verified"),
             ("ak:did_core:web:alice.example", "pending"),
         ] {
-            let now = chrono::Utc::now();
+            let now = arkret_canonical::Timestamp::now();
             let mut claim = crate::views::helpers::verified_handle_claim(
                 "alice:auth.local.host",
                 arkret_sdk::AccountId::new(
@@ -1863,7 +1863,7 @@ mod tests {
                 ),
                 arkret_sdk::DidCoreId::new("ak:did_core:web:principal.example").unwrap(),
                 now,
-                now + chrono::Duration::days(1),
+                now + jiff::SignedDuration::from_hours((1) * 24),
             );
             if status == "pending" {
                 claim.status = arkret_models_identity::HandleClaimStatus::Pending;

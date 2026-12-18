@@ -102,7 +102,7 @@ pub fn realm_organization_statement(
     relationship: RealmOrganizationRelationship,
     status: RealmOrganizationStatus,
     control_scopes: Vec<RealmOrganizationControlScope>,
-    issued_at: chrono::DateTime<chrono::Utc>,
+    issued_at: arkret_canonical::Timestamp,
     authorization: RealmOrganizationAuthorization,
     revokes_statement_id: Option<String>,
 ) -> anyhow::Result<TypedOperationBuilder> {

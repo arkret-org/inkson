@@ -848,10 +848,10 @@ fn identity_creation(scope: &Scope, context: Rc<InksonContext>) -> View {
                 )],
             );
         }
-        if handoff.expires_at <= chrono::Utc::now()
+        if handoff.expires_at <= arkret_canonical::Timestamp::now()
             || handoff
                 .lease_expires_at
-                .is_some_and(|expiry| expiry <= chrono::Utc::now())
+                .is_some_and(|expiry| expiry <= arkret_canonical::Timestamp::now())
         {
             return notice(
                 "Setup expired",

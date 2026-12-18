@@ -66,13 +66,13 @@ const STREAM_SCAN_PAGE: u16 = 500;
 /// Host wall clock for the durable outbound engine.
 ///
 /// The engine's retry ledger is persisted in milliseconds, so it has to read
-/// the same clock the rest of the client does rather than `Utc::now` directly:
-/// on wasm that reading goes through the platform-safe shim.
+/// the same clock the rest of the client does rather than `arkret_canonical::Timestamp::now`
+/// directly: on wasm that reading goes through the platform-safe shim.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct InksonHostClock;
 
 impl garth::HostClock for InksonHostClock {
-    fn now(&self) -> chrono::DateTime<chrono::Utc> {
+    fn now(&self) -> arkret_canonical::Timestamp {
         crate::clock::now_utc()
     }
 }
@@ -556,7 +556,7 @@ fn requeue_original_consent(
     authority: &arkret_sdk::AccountId,
     peer: &arkret_sdk::ConsentPeer,
     original: &QueuedSubmission,
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
     check: impl Fn() -> anyhow::Result<()>,
 ) -> garth::Result<bool> {
     let invalid = |error: anyhow::Error| garth::Error::Protocol(error.to_string());

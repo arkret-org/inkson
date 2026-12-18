@@ -376,7 +376,7 @@ where
                 drain = Some(
                     payload
                         .close_at
-                        .min(crate::clock::now_utc() + chrono::Duration::seconds(30)),
+                        .min(crate::clock::now_utc() + jiff::SignedDuration::from_secs(30)),
                 );
             }
             WebSocketServerFrame::Ping { ping_id, .. } => {

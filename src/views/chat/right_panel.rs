@@ -402,7 +402,7 @@ pub(super) fn users_panel(
                             account.device_id.clone(),
                             Some(next_pinned),
                             Some(false),
-                            crate::clock::now_utc_millis().timestamp_millis().max(0) as u64,
+                            crate::clock::now_utc_millis().as_millisecond().max(0) as u64,
                         ) {
                             pin_ctx
                                 .state_store

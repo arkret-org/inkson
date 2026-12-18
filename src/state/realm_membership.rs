@@ -222,7 +222,7 @@ pub(crate) fn accepted_membership_facts_for_realm(
         let invitee_by_invite_id =
             local_invitee_by_invite_id_for_realm(&state.raw_operations, realm_id);
         let mut rows =
-            BTreeMap::<String, (chrono::DateTime<chrono::Utc>, String, MembershipFact)>::new();
+            BTreeMap::<String, (arkret_canonical::Timestamp, String, MembershipFact)>::new();
         for record in &state.raw_operations {
             if let Some(profile) =
                 local_membership_fact_from_raw_operation(record, realm_id, &invitee_by_invite_id)
@@ -245,12 +245,10 @@ pub(crate) fn accepted_membership_facts_for_realm(
     })
 }
 
-pub(crate) fn raw_operation_event_time(
-    record: &RawOperationRecord,
-) -> chrono::DateTime<chrono::Utc> {
+pub(crate) fn raw_operation_event_time(record: &RawOperationRecord) -> arkret_canonical::Timestamp {
     raw_operation_path_string(&record.payload, &["created_at"])
-        .and_then(|timestamp| chrono::DateTime::parse_from_rfc3339(&timestamp).ok())
-        .map(|timestamp| timestamp.with_timezone(&chrono::Utc))
+        .and_then(|timestamp| timestamp.parse::<arkret_canonical::Timestamp>().ok())
+        .map(|timestamp| timestamp)
         .unwrap_or(record.received_at)
 }
 

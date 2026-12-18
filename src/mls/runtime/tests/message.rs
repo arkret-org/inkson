@@ -2318,7 +2318,7 @@ fn accepted_metadata_survives_later_messages_without_opening_its_view() {
         plaintext
     );
     let mut rebound = event.clone();
-    rebound.created_at += chrono::Duration::seconds(1);
+    rebound.created_at += jiff::SignedDuration::from_secs(1);
     rebound.producer_proof = None;
     let rebound = arkret_test_kit::signed_event::sign_verifiable_event(
         rebound,
@@ -2733,7 +2733,7 @@ fn rsvp_original_survives_a_cold_empty_tail_and_rejects_header_rebinding() {
     wrong_cell.occurrence = Some("2026-11-10".into());
     assert!(open(&cold, &secure, &wrong_cell, &winner).is_none());
     let mut rebound = event;
-    rebound.created_at += chrono::Duration::seconds(1);
+    rebound.created_at += jiff::SignedDuration::from_secs(1);
     rebound.producer_proof = None;
     let rebound = arkret_test_kit::signed_event::sign_verifiable_event(
         rebound,

@@ -105,8 +105,8 @@ pub(crate) fn test_handle_claim(
     };
     use arkret_wire::{DidUrl, Hash, PayloadProof, PayloadProofPurpose};
 
-    let now = chrono::Utc::now();
-    let issued_at = now - chrono::Duration::minutes(5);
+    let now = arkret_canonical::Timestamp::now();
+    let issued_at = now - jiff::SignedDuration::from_mins(5);
     let proof = |purpose: PayloadProofPurpose, domain: &str, created_at| {
         PayloadProof {
         verification_method: DidUrl::new("did:webvh:z6mkfixture:issuer.example#key-1").unwrap(),
@@ -129,7 +129,7 @@ pub(crate) fn test_handle_claim(
         visibility: HandleVisibility::Public,
         audience: None,
         issued_at,
-        expires_at: Some(now + chrono::Duration::days(30)),
+        expires_at: Some(now + jiff::SignedDuration::from_hours((30) * 24)),
         source_refs: Vec::new(),
         proofs: [
             proof(
@@ -157,7 +157,7 @@ pub(crate) fn test_handle_claim(
         verified_at: matches!(status, arkret_models_identity::HandleClaimStatus::Verified)
             .then_some(now),
         revocation: None,
-        cache_expires_at: now + chrono::Duration::minutes(5),
+        cache_expires_at: now + jiff::SignedDuration::from_mins(5),
         status_proof: proof(
             PayloadProofPurpose::StatusAttestation,
             HANDLE_CLAIM_STATUS_DOMAIN,
@@ -217,7 +217,7 @@ pub(crate) fn inline_primary_handle(
         // runs the algorithm with the holder-preference layer empty, which
         // §3.2.1 permits (the layer is simply skipped).
         holder_primary_handle_at_as_of: None,
-        resolution_as_of: chrono::Utc::now(),
+        resolution_as_of: arkret_canonical::Timestamp::now(),
     })
     .map(|claim| claim.claim.handle)
 }
@@ -341,7 +341,7 @@ pub(crate) fn resolve_subject_display(
             // snapshot resolver; until one is wired the layer stays empty,
             // which §3.2.1 permits.
             holder_primary_handle_at_as_of: None,
-            resolution_as_of: chrono::Utc::now(),
+            resolution_as_of: arkret_canonical::Timestamp::now(),
         };
         return match render_mention(&selection, cached_handle, display_name) {
             MentionRender::Verified { handle } => SubjectDisplay {
@@ -649,7 +649,7 @@ mod petname_tests {
         crate::account_data::ContactRemark::new(
             arkret_sdk::DidCoreId::new(principal_id).unwrap(),
             petname,
-            chrono::Utc::now(),
+            arkret_canonical::Timestamp::now(),
         )
     }
 

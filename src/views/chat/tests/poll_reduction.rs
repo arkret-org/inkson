@@ -467,7 +467,7 @@ fn close_of_nonpoll_and_revisions_of_poll_definitions_leave_the_poll_open() {
 
 #[test]
 fn closes_at_auto_closes_on_first_strictly_later_stream_commit_and_blocks_expired_local_votes() {
-    let definition_with_closes_at = |closes_at: chrono::DateTime<chrono::Utc>| {
+    let definition_with_closes_at = |closes_at: arkret_canonical::Timestamp| {
         let mut payload = definition_payload();
         payload["content"]["poll"]["closes_at"] =
             json!(arkret_sdk::canonical::format_timestamp_canonical(closes_at));

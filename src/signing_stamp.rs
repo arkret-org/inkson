@@ -70,7 +70,8 @@ const LOCAL_NODE_SECRET_KEY: &str = "inkson.hlc.local-node-secret.v1";
 async fn load_or_create_local_node_secret(
     store: &dyn crate::secure_key_store::SecureKeyStore,
 ) -> anyhow::Result<LocalNodeSecret> {
-    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use base64::Engine as _;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
     let decode = |encoded: &[u8]| -> anyhow::Result<LocalNodeSecret> {
         let mut decoded = zeroize::Zeroizing::new(URL_SAFE_NO_PAD.decode(encoded)?);
         anyhow::ensure!(
@@ -213,9 +214,10 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn concurrent_instances_share_the_cas_winner_and_issue_distinct_floors() {
+        use std::sync::Barrier;
+
         use super::{advance_floor, load_or_create_local_node_secret, run_ready_test};
         use crate::secure_key_store::MemorySecureKeyStore;
-        use std::sync::Barrier;
         let store = MemorySecureKeyStore::new();
         let start = Barrier::new(2);
         std::thread::scope(|scope| {

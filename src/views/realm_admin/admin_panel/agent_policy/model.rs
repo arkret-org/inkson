@@ -79,13 +79,11 @@ fn enum_value<T: serde::de::DeserializeOwned>(text: &str) -> anyhow::Result<T> {
         text.into(),
     ))?)
 }
-fn optional_timestamp(text: &str) -> anyhow::Result<Option<chrono::DateTime<chrono::Utc>>> {
+fn optional_timestamp(text: &str) -> anyhow::Result<Option<arkret_canonical::Timestamp>> {
     if text.trim().is_empty() {
         Ok(None)
     } else {
-        Ok(Some(
-            chrono::DateTime::parse_from_rfc3339(text.trim())?.with_timezone(&chrono::Utc),
-        ))
+        Ok(Some(text.trim().parse::<arkret_canonical::Timestamp>()?))
     }
 }
 fn review(
@@ -329,11 +327,11 @@ impl Draft {
             priority: policy.priority.map(|p| p.to_string()).unwrap_or_default(),
             not_before: policy
                 .not_before
-                .map(|v| v.to_rfc3339())
+                .map(|v| v.format_rfc3339(false))
                 .unwrap_or_default(),
             expires_at: policy
                 .expires_at
-                .map(|v| v.to_rfc3339())
+                .map(|v| v.format_rfc3339(false))
                 .unwrap_or_default(),
             rules: policy
                 .rules

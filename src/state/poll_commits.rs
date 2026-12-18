@@ -676,7 +676,7 @@ impl LocalStateStore {
         &self,
         stream: &arkret_sdk::StreamRef,
         after_position: u64,
-        closes_at: chrono::DateTime<chrono::Utc>,
+        closes_at: arkret_canonical::Timestamp,
     ) -> Option<u64> {
         let key = serde_json::to_string(stream).ok()?;
         let prefix = self.load().verified_poll_prefixes.get(&key).cloned()?;
@@ -859,7 +859,7 @@ mod tests {
             nonce: bundle.current_assertion.nonce.clone(),
         };
         let freshness = arkret_identity::RealmAuthorityFreshness::new(
-            bundle.current_assertion.signature.created_at + chrono::Duration::seconds(50),
+            bundle.current_assertion.signature.created_at + jiff::SignedDuration::from_secs(50),
             request.nonce.clone(),
         );
         let mut replica = garth::RealmReplica::new(realm.clone());
@@ -1005,9 +1005,9 @@ mod tests {
         let make = |position, previous, seed| {
             let event =
                 arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [seed; 32]);
-            let at = chrono::DateTime::parse_from_rfc3339("2026-10-05T00:00:00Z")
-                .unwrap()
-                .with_timezone(&chrono::Utc);
+            let at = "2026-10-05T00:00:00Z"
+                .parse::<arkret_canonical::Timestamp>()
+                .unwrap();
             let mut commit = arkret_sdk::StreamCommit {
                 commit_id: arkret_sdk::StreamCommitId::from_digest([0; 32]),
 
@@ -1225,7 +1225,7 @@ mod tests {
             nonce: bundle.current_assertion.nonce.clone(),
         };
         let freshness = arkret_identity::RealmAuthorityFreshness::new(
-            bundle.current_assertion.signature.created_at + chrono::Duration::seconds(50),
+            bundle.current_assertion.signature.created_at + jiff::SignedDuration::from_secs(50),
             request.nonce.clone(),
         );
         let stream = arkret_sdk::StreamRef::Realm {
@@ -1384,7 +1384,7 @@ mod tests {
             nonce: bundle.current_assertion.nonce.clone(),
         };
         let freshness = arkret_identity::RealmAuthorityFreshness::new(
-            bundle.current_assertion.signature.created_at + chrono::Duration::seconds(50),
+            bundle.current_assertion.signature.created_at + jiff::SignedDuration::from_secs(50),
             request.nonce.clone(),
         );
         let stream = arkret_sdk::StreamRef::Realm {
@@ -1467,7 +1467,7 @@ mod tests {
                         "hlc": "01970e589d21-0001-a13f9c2e",
                     }))
                     .unwrap(),
-                    updated_at: Utc::now(),
+                    updated_at: arkret_canonical::Timestamp::now(),
                 },
             ))
             .unwrap();

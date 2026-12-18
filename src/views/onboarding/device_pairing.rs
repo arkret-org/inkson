@@ -14,7 +14,7 @@ pub(super) struct DeviceSetupPairingRequest {
     pub(super) device_id: arkret_sdk::DeviceId,
     pub(super) deep_link: String,
     pub(super) target_proof: arkret_sdk::DevicePairingTargetProof,
-    pub(super) expires_at: chrono::DateTime<chrono::Utc>,
+    pub(super) expires_at: arkret_canonical::Timestamp,
 }
 
 pub(super) fn device_pairing_handoff_token(
@@ -92,7 +92,9 @@ pub(super) async fn stage_device_setup_pairing(
         arkret_sdk::PairingProofContext {
             gate_audience_uri: http.base_url().origin().ascii_serialization(),
             client_nonce: client_nonce.clone(),
-            issued_at: arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+            issued_at: arkret_sdk::canonical::normalize_timestamp_canonical(
+                arkret_canonical::Timestamp::now(),
+            ),
         },
     )
     .await?;
@@ -148,7 +150,7 @@ pub(super) async fn stage_device_setup_pairing(
         &challenge,
         &authority,
         &target_proof,
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     )?;
     let token =
         device_pairing_handoff_token(&stage.device_pairing_request_id, &stage.pairing_code)?;
@@ -197,7 +199,7 @@ pub(super) async fn check_device_setup_pairing(
         .await?;
     if outcome.state == arkret_sdk::DevicePairingState::CandidatePending {
         anyhow::ensure!(
-            chrono::Utc::now() < request.expires_at,
+            arkret_canonical::Timestamp::now() < request.expires_at,
             "pairing request expired"
         );
         let candidate = outcome

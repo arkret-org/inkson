@@ -85,7 +85,7 @@ async fn default_product_store_delegates_atomic_queue_writes_to_indexeddb() {
         "standard",
     );
     inkson::outbound_store_test_api::mutate_outbound_queue(store.as_ref(), &key, |queue| {
-        queue.enqueue(contract_submission(0), chrono::Utc::now())?;
+        queue.enqueue(contract_submission(0), arkret_canonical::Timestamp::now())?;
         Ok(())
     })
     .await
@@ -376,7 +376,9 @@ fn creator_submission(
     )
     .unwrap()
     .author_with_digest_suite(
-        chrono::DateTime::from_timestamp_millis(1_760_000_000_000).unwrap(),
+        arkret_canonical::Timestamp::from_millisecond(1_760_000_000_000)
+            .ok()
+            .unwrap(),
         arkret_sdk::DigestSuite::Sha256,
     )
     .unwrap();
@@ -453,7 +455,7 @@ async fn creator_intent_cas_preserves_the_single_winner_across_reopen() {
     inkson::outbound_store_test_api::mutate_outbound_queue(&reopened, &key, |queue| {
         assert_eq!(queue.items().len(), 1);
         assert_eq!(queue.items()[0].request(), &winner.1.request);
-        queue.enqueue(contract_submission(0), chrono::Utc::now())?;
+        queue.enqueue(contract_submission(0), arkret_canonical::Timestamp::now())?;
         Ok(())
     })
     .await
@@ -505,9 +507,10 @@ fn contract_submission(nth: usize) -> garth::QueuedSubmission {
     )
     .unwrap()
     .author_with_digest_suite(
-        chrono::DateTime::from_timestamp_millis(
+        arkret_canonical::Timestamp::from_millisecond(
             1_760_000_000_000 + i64::try_from(nth).unwrap_or(0),
         )
+        .ok()
         .unwrap(),
         arkret_sdk::DigestSuite::Sha256,
     )
@@ -526,7 +529,7 @@ fn contract_submission(nth: usize) -> garth::QueuedSubmission {
 }
 
 fn fill_queue(queue: &mut garth::SendQueue, count: usize) {
-    let now = chrono::Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     for index in 0..count {
         queue
             .enqueue(contract_submission(index), now)
@@ -548,11 +551,11 @@ async fn independent_queue_holders_retry_the_original_frozen_items_after_conflic
     let right = contract_submission(1);
     let (left_result, right_result) = tokio::join!(
         inkson::outbound_store_test_api::mutate_outbound_queue(&first, &key, |queue| {
-            queue.enqueue(left.clone(), chrono::Utc::now())?;
+            queue.enqueue(left.clone(), arkret_canonical::Timestamp::now())?;
             Ok(())
         }),
         inkson::outbound_store_test_api::mutate_outbound_queue(&second, &key, |queue| {
-            queue.enqueue(right.clone(), chrono::Utc::now())?;
+            queue.enqueue(right.clone(), arkret_canonical::Timestamp::now())?;
             Ok(())
         }),
     );
@@ -564,7 +567,7 @@ async fn independent_queue_holders_retry_the_original_frozen_items_after_conflic
         if let Err(error) = result {
             assert!(error.to_string().contains("changed in another holder"));
             inkson::outbound_store_test_api::mutate_outbound_queue(store, &key, |queue| {
-                queue.enqueue(original.clone(), chrono::Utc::now())?;
+                queue.enqueue(original.clone(), arkret_canonical::Timestamp::now())?;
                 Ok(())
             })
             .await
@@ -673,7 +676,7 @@ async fn outbound_queue_past_the_localstorage_quota_round_trips_in_indexeddb() {
     let next = contract_submission(2048);
     let started = js_sys::Date::now();
     inkson::outbound_store_test_api::mutate_outbound_queue(&reader, &key, |queue| {
-        queue.enqueue(next, chrono::Utc::now())
+        queue.enqueue(next, arkret_canonical::Timestamp::now())
     })
     .await
     .expect("append to a long pending queue");

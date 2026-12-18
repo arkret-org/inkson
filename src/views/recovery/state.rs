@@ -34,7 +34,8 @@ pub(crate) fn save_generated_recovery_key_metadata_in_store(
         0,
     )
     .ok()?;
-    let rotated_at = arkret_sdk::canonical::format_timestamp_canonical(chrono::Utc::now());
+    let rotated_at =
+        arkret_sdk::canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now());
     state.recovery_key_fingerprint = fingerprint.clone();
     state.backup_hpke_public_key_multibase = key_material.backup_hpke_public_key_multikey.clone();
     state.recovery_key_rotated_at = rotated_at.clone();
@@ -112,13 +113,13 @@ pub(crate) fn fmt_relative(iso: &str) -> String {
     if iso.is_empty() {
         return "never".to_owned();
     }
-    let parsed = chrono::DateTime::parse_from_rfc3339(iso).ok();
+    let parsed = iso.parse::<arkret_canonical::Timestamp>().ok();
     let Some(parsed) = parsed else {
         return iso.to_owned();
     };
-    let now = chrono::Utc::now();
-    let dur = now.signed_duration_since(parsed.with_timezone(&chrono::Utc));
-    let secs = dur.num_seconds().max(0);
+    let now = arkret_canonical::Timestamp::now();
+    let dur = now.duration_since(parsed);
+    let secs = dur.as_secs().max(0);
     if secs < 60 {
         "just now".to_owned()
     } else if secs < 3_600 {

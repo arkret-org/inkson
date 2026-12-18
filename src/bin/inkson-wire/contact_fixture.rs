@@ -1,9 +1,9 @@
 use anyhow::{Context, Result, ensure};
+use arkret_canonical::Timestamp;
 use arkret_identity::{AuthorityDidHistoryResolver, AuthorityHistoryUnavailable};
 use arkret_sdk::contact_operations::*;
 use arkret_test_kit::contact::{ContactCeremonyFixture, ContactParticipant};
 use arkret_test_kit::service_identity::ServiceIdentityFixture;
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -50,7 +50,7 @@ struct Material {
     requester: ContactPeer,
     responder: ContactPeer,
     history: arkret_sdk::IdentityLogListResponseBody,
-    observed_at: DateTime<Utc>,
+    observed_at: Timestamp,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -66,7 +66,7 @@ fn response_variant(
     fixture: &ContactCeremonyFixture,
     responder: &ContactParticipant<'_>,
     scopes: Vec<ContactScope>,
-    at: DateTime<Utc>,
+    at: Timestamp,
 ) -> Result<ResponseVariant> {
     let mut carrier = fixture.response.clone();
     let PeerContactSubmitRequestBody::Response {
@@ -130,8 +130,11 @@ impl AuthorityDidHistoryResolver for Material {
 
 pub fn build(input: Value) -> Result<Value> {
     let input: BuildInput = serde_json::from_value(input)?;
-    let at =
-        DateTime::from_timestamp_millis(Utc::now().timestamp_millis()).context("fixture time")?;
+    let at = arkret_canonical::Timestamp::from_millisecond(
+        arkret_canonical::Timestamp::now().as_millisecond(),
+    )
+    .ok()
+    .context("fixture time")?;
     let authority = authority(at)?;
     let requester = input.requester.participant(&authority)?;
     let responder = input.responder.participant(&authority)?;
@@ -157,7 +160,7 @@ pub fn build(input: Value) -> Result<Value> {
     Ok(serde_json::to_value(material)?)
 }
 
-fn authority(at: DateTime<Utc>) -> Result<ServiceIdentityFixture> {
+fn authority(at: Timestamp) -> Result<ServiceIdentityFixture> {
     ServiceIdentityFixture::webvh(
         &"https://server.local/".parse()?,
         31,
@@ -369,8 +372,11 @@ pub fn operation(input: Value) -> Result<Value> {
     );
     let event_id = body.signed_event.event_id.clone();
     let mut signed_carrier = carrier.clone();
-    let accepted_at = DateTime::from_timestamp_millis(Utc::now().timestamp_millis())
-        .context("acceptance time")?;
+    let accepted_at = arkret_canonical::Timestamp::from_millisecond(
+        arkret_canonical::Timestamp::now().as_millisecond(),
+    )
+    .ok()
+    .context("acceptance time")?;
     let producer = match carrier {
         PeerContactSubmitRequestBody::Response {
             response_receipt, ..
@@ -421,7 +427,7 @@ pub fn operation(input: Value) -> Result<Value> {
         }
         proof.head_event_ref = event_id.clone();
         proof.issued_at = accepted_at;
-        proof.cache_expires_at = accepted_at + chrono::Duration::minutes(15);
+        proof.cache_expires_at = accepted_at + jiff::SignedDuration::from_mins(15);
         proof.signature = authority.sign_contact(&proof.canonical_signing_bytes()?, accepted_at)?;
         Ok(())
     };
@@ -466,7 +472,7 @@ pub fn operation(input: Value) -> Result<Value> {
         &signed_carrier,
         &m.responder,
         arkret_sdk::DigestSuite::Sha256,
-        Utc::now(),
+        arkret_canonical::Timestamp::now(),
         m,
     )?;
     let outcome = match signed_carrier {

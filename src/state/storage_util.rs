@@ -49,18 +49,18 @@ pub(crate) fn to_device_message_dedup_key(message: &Value) -> Result<String, Str
     Ok(to_device_envelope_dedup_key(&envelope))
 }
 
-pub(crate) fn to_device_message_expired(message: &Value, now: DateTime<Utc>) -> bool {
+pub(crate) fn to_device_message_expired(message: &Value, now: Timestamp) -> bool {
     to_device_message_expiry(message)
         .map(|expires_at| expires_at <= now)
         .unwrap_or(false)
 }
 
-pub(crate) fn to_device_message_expiry(message: &Value) -> Option<DateTime<Utc>> {
+pub(crate) fn to_device_message_expiry(message: &Value) -> Option<Timestamp> {
     message
         .get("expires_at")
         .and_then(Value::as_str)
-        .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
-        .map(|expires_at| expires_at.with_timezone(&Utc))
+        .and_then(|value| value.parse::<arkret_canonical::Timestamp>().ok())
+        .map(|expires_at| expires_at)
 }
 
 pub(crate) fn read_scope_for_cursor(_realm_id: &str, topic_id: Option<&str>) -> ReadCursorScope {

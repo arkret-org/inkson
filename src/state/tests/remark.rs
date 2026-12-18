@@ -5,7 +5,7 @@ use super::*;
 fn test_realm_remark(realm_id: &str, local_name: &str) -> crate::account_data::RealmRemark {
     let mut remark = crate::account_data::RealmRemark::new(
         arkret_sdk::RealmId::new(realm_id.to_owned()).unwrap(),
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     );
     remark.local_name = local_name.to_owned();
     remark
@@ -119,7 +119,7 @@ fn contact_remark_set_tombstone_and_display_name() {
         crate::account_data::ContactRemark::new(
             arkret_sdk::DidCoreId::new(did).unwrap(),
             "Alice from Ops",
-            chrono::Utc::now(),
+            arkret_canonical::Timestamp::now(),
         ),
     );
     assert_eq!(
@@ -141,7 +141,7 @@ fn contact_remark_set_tombstone_and_display_name() {
         crate::account_data::ContactRemark::new(
             arkret_sdk::DidCoreId::new(did).unwrap(),
             "",
-            chrono::Utc::now(),
+            arkret_canonical::Timestamp::now(),
         ),
     );
     assert!(store.contact_remark(did).is_none());
@@ -159,12 +159,16 @@ fn opaque_contact_remark_tombstone_removes_only_the_bound_principal() {
         crate::account_data::ContactRemark::new(
             alice.clone(),
             "Alice from Ops",
-            chrono::Utc::now(),
+            arkret_canonical::Timestamp::now(),
         ),
     );
     store.set_contact_remark(
         bob.to_string(),
-        crate::account_data::ContactRemark::new(bob.clone(), "Bob", chrono::Utc::now()),
+        crate::account_data::ContactRemark::new(
+            bob.clone(),
+            "Bob",
+            arkret_canonical::Timestamp::now(),
+        ),
     );
     let persisted_projection = serde_json::to_string(&store.load()).unwrap();
     assert!(!persisted_projection.contains("Alice from Ops"));
@@ -196,8 +200,11 @@ fn cold_reload_restores_private_contact_labels_without_redelivering_the_cursor()
     let secret = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([29u8; 32]);
     crate::mls::runtime::store_account_mls_secret(secure.as_ref(), &authority, &secret).unwrap();
     let peer = arkret_sdk::DidCoreId::new("ak:did_core:web:remark-peer.example").unwrap();
-    let saved_at =
-        chrono::DateTime::from_timestamp_millis(chrono::Utc::now().timestamp_millis()).unwrap();
+    let saved_at = arkret_canonical::Timestamp::from_millisecond(
+        arkret_canonical::Timestamp::now().as_millisecond(),
+    )
+    .ok()
+    .unwrap();
     let mut remark =
         crate::account_data::ContactRemark::new(peer.clone(), "Holder petname", saved_at);
     remark.confirmed_display_name = Some("Original confirmed name".to_owned());
@@ -307,7 +314,11 @@ fn cold_reload_restores_private_contact_labels_without_redelivering_the_cursor()
             assert_eq!(reopened.contact_remark(peer.as_str()), Some(newer));
             reopened.set_contact_remark(
                 peer.to_string(),
-                crate::account_data::ContactRemark::new(peer.clone(), "", chrono::Utc::now()),
+                crate::account_data::ContactRemark::new(
+                    peer.clone(),
+                    "",
+                    arkret_canonical::Timestamp::now(),
+                ),
             );
             assert_eq!(
                 reopened.restore_contact_remarks_from_retained_account_data(&authority),

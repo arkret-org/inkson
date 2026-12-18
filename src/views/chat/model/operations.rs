@@ -44,7 +44,7 @@ pub(crate) fn fail_optimistic_chat_send(
 // moved there verbatim.
 
 pub(crate) fn next_shared_pin_rank() -> String {
-    format!("r{}", chrono::Utc::now().timestamp_millis())
+    format!("r{}", arkret_canonical::Timestamp::now().as_millisecond())
 }
 
 pub(crate) fn shared_pin_scope_for_message(_realm_id: &str, strand_id: &str) -> SharedPinScope {
@@ -235,7 +235,7 @@ pub(crate) fn chat_reaction_add_operation_encrypted(
     target: &arkret_sdk::MessageId,
     routing_tag: &str,
     encrypted_payload: &arkret_sdk::EncryptedEnvelope,
-    created_at: chrono::DateTime<chrono::Utc>,
+    created_at: arkret_canonical::Timestamp,
 ) -> anyhow::Result<crate::operation::LocalOperation> {
     let payload = arkret_sdk::ReactionPayload {
         target_ref: target.to_string(),
@@ -703,7 +703,7 @@ pub(crate) async fn send_ordinary_chat_message_with_blob_refs(
     local_operation_id: String,
     blob_refs: Vec<String>,
     sealed_metadata: Option<arkret_sdk::MessageMetadata>,
-    created_at: chrono::DateTime<chrono::Utc>,
+    created_at: arkret_canonical::Timestamp,
 ) -> std::result::Result<EventSubmissionProgress, garth::MessageAuthoringFailure> {
     let refused = |error: anyhow::Error| garth::MessageAuthoringFailure::Refused {
         code: "failed_precondition".to_owned(),

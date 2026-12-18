@@ -405,7 +405,7 @@ fn contact_inbox_uses_one_revision_for_visible_rows_and_attention() {
             None,
             vec![AccountBlocklistSurface::Contacts],
             None,
-            chrono::Utc::now(),
+            arkret_canonical::Timestamp::now(),
         )
         .unwrap();
         entry.mode = mode;
@@ -464,7 +464,7 @@ fn blocked_pending_contact_is_hidden_from_default_sidebar_without_removing_accep
         None,
         vec![AccountBlocklistSurface::Contacts],
         None,
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     )
     .unwrap();
     let rows = [blocked_pending, visible_pending, accepted];

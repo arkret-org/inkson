@@ -1069,11 +1069,11 @@ pub(crate) async fn issue_bound_handoff_session(
     dpop_handle: &crate::identity::account_auth::grant_dpop::DpopHandle,
     correlation: &mut crate::identity::account_auth::transition::LoginCorrelation,
 ) -> Result<CompletedLogin, ReturningSessionExchangeError> {
-    let now = Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     let station_id = pending_handoff.audience_id.clone();
     let authority = arkret_sdk::AccountId::new(principal_id.clone(), station_id);
     let proof_expires_at = std::cmp::min(
-        now + chrono::Duration::minutes(5),
+        now + jiff::SignedDuration::from_mins(5),
         pending_handoff.expires_at,
     );
     if proof_expires_at <= now {
@@ -1472,7 +1472,7 @@ pub(super) fn persisted_session_grant_from_state(
         device_id,
         station_url,
         grant_expires_at: Some(grant.expires_at),
-        stored_at: Utc::now(),
+        stored_at: arkret_canonical::Timestamp::now(),
         pending_refresh: grant.pending_refresh.clone(),
     }
 }

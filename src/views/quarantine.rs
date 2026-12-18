@@ -106,7 +106,7 @@ pub fn page(_scope: &Scope, context: Rc<InksonContext>, _route: crate::routes::R
                                 format!(
                                     "{} {}",
                                     context.tr("quarantine.expires_label"),
-                                    entry.expires_at.format("%Y-%m-%d")
+                                    entry.expires_at.utc_datetime().strftime("%Y-%m-%d")
                                 ),
                             ),
                         ],

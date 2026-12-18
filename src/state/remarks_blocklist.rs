@@ -468,7 +468,7 @@ impl LocalStateStore {
             &mut self.cached.client_blocklist,
             &actor_key,
             reason,
-            chrono::Utc::now(),
+            arkret_canonical::Timestamp::now(),
         );
         if changed {
             self.cached.pending_personal_block_sagas.insert(actor_key);
@@ -508,7 +508,7 @@ impl LocalStateStore {
         applies_to: Vec<
             arkret_models_collaboration::objects::productivity::AccountBlocklistSurface,
         >,
-        expires_at: Option<chrono::DateTime<chrono::Utc>>,
+        expires_at: Option<arkret_canonical::Timestamp>,
     ) -> bool {
         let actor = if kind == crate::account_data::BlocklistUiTargetKind::Actor {
             let Ok(actor) = serde_json::from_str::<arkret_sdk::ActorId>(value.as_ref()) else {
@@ -526,7 +526,7 @@ impl LocalStateStore {
             reason,
             applies_to,
             expires_at,
-            chrono::Utc::now(),
+            arkret_canonical::Timestamp::now(),
         );
         if changed {
             if let Some(actor) = actor
@@ -534,7 +534,7 @@ impl LocalStateStore {
                     crate::account_data::requires_contact_tombstone(
                         std::slice::from_ref(entry),
                         &actor.to_string(),
-                        chrono::Utc::now(),
+                        arkret_canonical::Timestamp::now(),
                     )
                 })
             {
@@ -625,7 +625,7 @@ impl LocalStateStore {
     fn reconcile_personal_block_sagas_after_accepted_write(&mut self) {
         self.cached.personal_blocklist_write_pending = false;
         let entries = &self.cached.client_blocklist;
-        let now = chrono::Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let peers = self
             .cached
             .pending_personal_block_sagas
@@ -891,7 +891,7 @@ mod blocklist_freshness_tests {
         let entry = crate::account_data::new_blocklist_entry(
             crate::account_data::BlocklistUiTargetKind::Actor, &peer.to_string(), None,
             vec![arkret_models_collaboration::objects::productivity::AccountBlocklistSurface::Messages],
-            None, chrono::Utc::now(),
+            None, arkret_canonical::Timestamp::now(),
         ).unwrap();
         store.set_client_blocklist(7, vec![entry]);
         assert!(crate::account_data::is_blocked(

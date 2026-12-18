@@ -1,5 +1,3 @@
-use chrono::Utc;
-
 /// Event model for account event projection snapshots.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProjectionEvent {
@@ -74,5 +72,8 @@ impl ProjectionEvent {
 }
 
 pub(super) fn timestamp_now() -> String {
-    Utc::now().format("%Y-%m-%d %H:%M").to_string()
+    arkret_canonical::Timestamp::now()
+        .utc_datetime()
+        .strftime("%Y-%m-%d %H:%M")
+        .to_string()
 }

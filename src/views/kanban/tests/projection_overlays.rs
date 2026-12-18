@@ -229,7 +229,7 @@ fn pending_board_create_record(write_state: &str) -> RawOperationRecord {
     RawOperationRecord {
         operation_id: PENDING_TEST_OPERATION.to_owned(),
         realm_id: Some(PENDING_TEST_REALM.to_owned()),
-        received_at: chrono::Utc::now(),
+        received_at: arkret_canonical::Timestamp::now(),
         payload: json!({
             "kind": "ak.space.create",
             "operation_id": PENDING_TEST_OPERATION,
@@ -247,7 +247,7 @@ fn accepted_board_create_record() -> RawOperationRecord {
     RawOperationRecord {
         operation_id: PENDING_TEST_OPERATION.to_owned(),
         realm_id: Some(PENDING_TEST_REALM.to_owned()),
-        received_at: chrono::Utc::now(),
+        received_at: arkret_canonical::Timestamp::now(),
         payload: json!({
             "kind": "ak.space.create",
             "operation_id": PENDING_TEST_OPERATION,
@@ -969,7 +969,7 @@ fn local_strand_create_overlay_restores_card_until_projection_catches_up() {
     let raw_operations = vec![RawOperationRecord {
         operation_id: "sha256:local-create".to_owned(),
         realm_id: Some("ak:realm:AZQnaSleDidYaYIvfwYy3au5gnd_DSinxyUHEl7ewtxk".to_owned()),
-        received_at: chrono::Utc::now(),
+        received_at: arkret_canonical::Timestamp::now(),
         payload: json!({
             "kind": "ak.strand.create",
             "operation_id": "sha256:local-create",
@@ -1213,7 +1213,7 @@ fn card_create_stays_visible_through_commit_and_backfill_until_placement() {
         pending_rows.push(RawOperationRecord {
             operation_id: "initial-placement".into(),
             realm_id: Some(PENDING_TEST_REALM.into()),
-            received_at: chrono::Utc::now(),
+            received_at: arkret_canonical::Timestamp::now(),
             payload: json!({"kind":"ak.strand.move", "board_space_id":board_id,
                 "strand_id":strand_id, "write_state":write_state,
                 "body":{"board_space_id":board_id,"strand_id":strand_id}}),

@@ -160,7 +160,7 @@ fn restores_messages_from_local_raw_operations() {
         raw_operations: vec![crate::state::RawOperationRecord {
             operation_id: "ak:operation:local".to_owned(),
             realm_id: Some(realm.to_string()),
-            received_at: chrono::Utc::now(),
+            received_at: arkret_canonical::Timestamp::now(),
             payload: serde_json::to_value(&committed.event).unwrap(),
         }]
         .into(),
@@ -191,7 +191,7 @@ fn restores_canonical_actor_id_from_local_raw_operations() {
         raw_operations: vec![crate::state::RawOperationRecord {
             operation_id: "ak:operation:local".to_owned(),
             realm_id: Some(realm.to_string()),
-            received_at: chrono::Utc::now(),
+            received_at: arkret_canonical::Timestamp::now(),
             payload: serde_json::to_value(&committed.event).unwrap(),
         }]
         .into(),
@@ -1040,12 +1040,8 @@ fn merge_chat_messages_dedupes_tombstones_by_protocol_message_id() {
 
 #[test]
 fn merge_chat_messages_keeps_newer_revision_when_older_create_arrives_late() {
-    fn at(value: &str) -> Option<chrono::DateTime<chrono::Utc>> {
-        Some(
-            chrono::DateTime::parse_from_rfc3339(value)
-                .unwrap()
-                .with_timezone(&chrono::Utc),
-        )
+    fn at(value: &str) -> Option<arkret_canonical::Timestamp> {
+        Some(value.parse::<arkret_canonical::Timestamp>().unwrap())
     }
 
     fn message(id: &str, protocol_message_id: &str, body: &str, created_at: &str) -> ChatMessage {
@@ -1135,7 +1131,7 @@ fn durable_echo_settles_newer_optimistic_message_by_protocol_id() {
     );
     optimistic.protocol_message_id =
         Some("ak:message:AWs1BtISTcaHSjyArAO3RssCwK-vFi70Bs1FzWVrXhck".to_owned());
-    optimistic.created_at = Some(chrono::Utc::now());
+    optimistic.created_at = Some(arkret_canonical::Timestamp::now());
     optimistic.pending = true;
 
     let mut durable = sidecar_projection_message(
@@ -1369,9 +1365,9 @@ fn local_redaction_tombstone_without_signed_scope_cannot_render_row() {
         arkret_sdk::DidCoreId::new("ak:did_core:web:bob.example").unwrap(),
         arkret_sdk::DidCoreId::new("ak:did_core:web:remote-station.example").unwrap(),
     ));
-    let redacted_at = chrono::DateTime::parse_from_rfc3339("2026-05-22T10:05:00.000Z")
-        .unwrap()
-        .with_timezone(&chrono::Utc);
+    let redacted_at = "2026-05-22T10:05:00.000Z"
+        .parse::<arkret_canonical::Timestamp>()
+        .unwrap();
     let message = ChatMessage {
         protocol_content: None,
         local_scope: None,

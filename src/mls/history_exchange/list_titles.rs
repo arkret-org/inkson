@@ -211,7 +211,7 @@ pub(super) async fn request(
                 keys.public_key(),
             ),
             history_cut: cut.clone(),
-            expires_at: crate::clock::now_utc_millis() + chrono::Duration::seconds(900),
+            expires_at: crate::clock::now_utc_millis() + jiff::SignedDuration::from_secs(900),
         };
         let op = crate::operation::TypedOperationBuilder::new_for_actor::<
             arkret_sdk::event_spec::MlsHistoryRequest,

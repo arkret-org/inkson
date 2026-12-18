@@ -7,8 +7,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use arkret_canonical::Timestamp;
 use chime::PushRegistrationState;
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

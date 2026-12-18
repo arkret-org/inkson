@@ -626,7 +626,7 @@ mod tests {
             backup_version: arkret_sdk::NonEmptyString::new("kb_1").unwrap(),
             supersedes_id: None,
             supersedes_digest: None,
-            created_at: chrono::Utc::now(),
+            created_at: arkret_canonical::Timestamp::now(),
             updated_at: None,
             expires_at: None,
             retention: None,
@@ -669,7 +669,7 @@ mod tests {
             )
             .unwrap(),
             issued_at: now,
-            expires_at: now + chrono::Duration::seconds(300),
+            expires_at: now + jiff::SignedDuration::from_secs(300),
         };
         let proof = build_key_backup_unlock_proof(
             &backup,
@@ -753,7 +753,7 @@ mod tests {
             backup_version: arkret_sdk::NonEmptyString::new("kb_1").unwrap(),
             supersedes_id: None,
             supersedes_digest: None,
-            created_at: chrono::Utc::now(),
+            created_at: arkret_canonical::Timestamp::now(),
             updated_at: None,
             expires_at: None,
             retention: None,
@@ -830,8 +830,8 @@ mod tests {
                 "proof_digest":
                     "sha256:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
             },
-            "expires_at": now + chrono::Duration::minutes(10),
-            "created_at": now - chrono::Duration::minutes(1),
+            "expires_at": now + jiff::SignedDuration::from_mins(10),
+            "created_at": now - jiff::SignedDuration::from_mins(1),
             "updated_at": now
         });
         let session: arkret_sdk::RecoverySession =

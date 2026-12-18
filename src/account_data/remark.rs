@@ -50,7 +50,7 @@ impl ContactRemarkEdit {
         &self,
         principal_id: arkret_sdk::DidCoreId,
         current: Option<&ContactRemark>,
-        now: chrono::DateTime<chrono::Utc>,
+        now: arkret_canonical::Timestamp,
     ) -> ContactRemark {
         match self {
             Self::ConfirmDisplayName(display_name) => {
@@ -92,7 +92,7 @@ impl ContactRemarkEdit {
 fn touched(
     principal_id: arkret_sdk::DidCoreId,
     current: Option<&ContactRemark>,
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
 ) -> ContactRemark {
     let mut next = current
         .cloned()
@@ -132,7 +132,11 @@ pub fn merge_contact_remark_account_data(
         }
         None => None,
     };
-    let merged = edit.apply(principal_id.clone(), remote.as_ref(), chrono::Utc::now());
+    let merged = edit.apply(
+        principal_id.clone(),
+        remote.as_ref(),
+        arkret_canonical::Timestamp::now(),
+    );
     if merged.is_empty() {
         return Ok(ContactRemarkMerge::Delete);
     }

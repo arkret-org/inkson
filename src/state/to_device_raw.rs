@@ -519,7 +519,7 @@ impl LocalStateStore {
             return Ok(0);
         }
         self.ensure_cached_loaded();
-        let now = Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let mut receipts = self.cached.to_device_receipts.clone();
         receipts.retain(|_, receipt| receipt.expires_at > now);
         let mut known_welcomes = BTreeMap::new();
@@ -678,7 +678,7 @@ impl LocalStateStore {
         let Ok(key) = serde_json::to_string(scope) else {
             return Vec::new();
         };
-        let now = Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         self.cached
             .mls_welcome_inbox_index
             .get(&key)
@@ -703,7 +703,7 @@ impl LocalStateStore {
         self.cached.raw_operations.push(RawOperationRecord {
             operation_id,
             realm_id,
-            received_at: Utc::now(),
+            received_at: arkret_canonical::Timestamp::now(),
             payload,
         });
         // Roll the audit log so it can't grow without bound (and,
@@ -781,7 +781,7 @@ impl LocalStateStore {
                 changed = true;
             }
             if changed {
-                existing.received_at = Utc::now();
+                existing.received_at = arkret_canonical::Timestamp::now();
                 let _ = self.flush();
             }
             return changed;
@@ -789,7 +789,7 @@ impl LocalStateStore {
         self.cached.raw_operations.push(RawOperationRecord {
             operation_id,
             realm_id,
-            received_at: Utc::now(),
+            received_at: arkret_canonical::Timestamp::now(),
             payload,
         });
         let len = self.cached.raw_operations.len();

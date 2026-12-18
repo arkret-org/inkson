@@ -1,12 +1,11 @@
 // Shared signed originals and current cuts for SQLite and IndexedDB searches.
 use arkret_sdk::*;
 use arkret_test_kit::signed_event::SignedEventFixtureBuilder;
-use chrono::{TimeZone, Utc};
 use ed25519_dalek::SigningKey;
 use serde_json::{Value, json};
 
-pub fn at(seconds: i64) -> chrono::DateTime<Utc> {
-    Utc.timestamp_opt(1_800_000_000 + seconds, 0).unwrap()
+pub fn at(seconds: i64) -> arkret_canonical::Timestamp {
+    arkret_canonical::Timestamp::from_parts(1_800_000_000 + seconds, 0).unwrap()
 }
 
 // Only used before computing the content address. Both seals replace it
@@ -124,9 +123,9 @@ pub struct DisclosureStep {
 }
 
 pub struct PolicyCheck {
-    pub now: chrono::DateTime<Utc>,
+    pub now: arkret_canonical::Timestamp,
     pub visible: bool,
-    pub recheck_at: Option<chrono::DateTime<Utc>>,
+    pub recheck_at: Option<arkret_canonical::Timestamp>,
 }
 
 pub fn policy_cases() -> Vec<(&'static str, Fixture, Vec<PolicyCheck>)> {

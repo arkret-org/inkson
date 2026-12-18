@@ -175,13 +175,13 @@ pub(super) async fn recover_bound_principal_device(
     {
         let earliest = session
             .created_at
-            .checked_add_signed(chrono::Duration::milliseconds(i64::try_from(ms)?))
+            .checked_add(jiff::SignedDuration::from_millis(i64::try_from(ms)?))
             .context("invalid recovery cooldown")?;
         anyhow::ensure!(
             earliest < session.expires_at,
             "recovery cooldown exceeds the grant window"
         );
-        if let Ok(delay) = (earliest - crate::clock::now_utc()).to_std() {
+        if let Ok(delay) = std::time::Duration::try_from(earliest - crate::clock::now_utc()) {
             crate::runtime_helpers::sleep_for(delay).await;
         }
         anyhow::ensure!(
@@ -388,7 +388,8 @@ pub(super) async fn issue_recovery_completion_grant(
                     .map(str::to_owned),
         "fresh completion must be signed by the exact replacement identity key"
     );
-    let now = arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now());
+    let now =
+        arkret_sdk::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     anyhow::ensure!(
         now < handoff.expires_at,
         "fresh AccountHandoff is required for completion"
@@ -416,7 +417,7 @@ pub(super) async fn issue_recovery_completion_grant(
                 &initial_session,
             )?,
         issued_at: now,
-        expires_at: (now + chrono::Duration::seconds(300)).min(handoff.expires_at),
+        expires_at: (now + jiff::SignedDuration::from_secs(300)).min(handoff.expires_at),
         verification_method: receipt.signature_proof.verification_method.clone(),
         signature: arkret_sdk::Base64UrlString::new(arkret_sdk::base64url_encode([0; 64]))
             .map_err(anyhow::Error::msg)?,
@@ -462,7 +463,7 @@ pub(super) async fn issue_recovery_completion_grant(
     let session = garth::SessionGrantState::from_initial_registration_outcome(
         &initial_session,
         issued_session,
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     )?;
     let principal_id = handoff
         .bound_principal_id
@@ -488,7 +489,7 @@ pub(super) async fn issue_recovery_completion_grant(
         device_id: arkret_sdk::DeviceId::new(handoff.device_id.clone())?,
         station_url: url::Url::parse(&handoff.station_url)?,
         grant_expires_at: Some(session.expires_at),
-        stored_at: chrono::Utc::now(),
+        stored_at: arkret_canonical::Timestamp::now(),
     };
     let dpop_record = crate::identity::account_auth::grant_dpop::dpop_device_key_record_from_seed(
         holder.seed_b64().as_str(),
@@ -789,7 +790,7 @@ pub(super) async fn collect_bound_completion_resume_inventory(
     let grant_binding_matches_handoff = grant_binding
         .as_ref()
         .is_some_and(|binding| binding.jkt() == handoff.holder_jkt);
-    let handoff_state = if handoff.expires_at <= chrono::Utc::now() {
+    let handoff_state = if handoff.expires_at <= arkret_canonical::Timestamp::now() {
         garth::BoundCompletionHandoffState::MissingOrExpired
     } else {
         garth::BoundCompletionHandoffState::ActiveBound

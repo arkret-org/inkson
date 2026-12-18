@@ -128,7 +128,7 @@ fn bind_invite_resolution(
     resolution: &arkret_models_identity::AuthenticatedServiceResolution,
     current: &arkret_models_identity::AuthenticatedServiceResolution,
     scan: Option<(&str, &str)>,
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
 ) -> anyhow::Result<InviteeResolution> {
     let station = &invitee.account_id().station_id;
     let document = &resolution.normalized_did_document;
@@ -609,7 +609,7 @@ mod invite_addressing_tests {
             31,
             [31; 32],
             "signing-1",
-            now - chrono::Duration::minutes(15),
+            now - jiff::SignedDuration::from_mins(15),
             now,
         )
         .unwrap();
@@ -625,7 +625,7 @@ mod invite_addressing_tests {
             },
             route_assistance: None,
             issued_at: now,
-            expires_at: now + chrono::Duration::minutes(15),
+            expires_at: now + jiff::SignedDuration::from_mins(15),
             locator_ref_digest: arkret_sdk::Hash::new(arkret_sdk::canonical::sha256_digest(
                 token.as_bytes(),
             ))

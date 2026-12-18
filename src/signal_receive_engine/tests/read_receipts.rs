@@ -24,7 +24,7 @@ impl SignalProductSink for ReceiptProducts {
     fn read_receipt(&self, _: &AdmittedSignal, policy: &arkret_sdk::ReadReceiptPolicy) {
         self.0.borrow_mut().push(policy.clone());
     }
-    fn advance_clock(&self, _: DateTime<Utc>) {}
+    fn advance_clock(&self, _: Timestamp) {}
 }
 
 fn received(signal: &AdmittedSignal) -> SignalReceiveOutcome {

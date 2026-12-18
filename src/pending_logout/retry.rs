@@ -4,7 +4,8 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Mutex, OnceLock};
 
-use chrono::{DateTime, Duration, Utc};
+use arkret_canonical::Timestamp;
+use jiff::SignedDuration;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroize;
 
@@ -29,9 +30,9 @@ enum State {
 struct Entry {
     state: State,
     running: bool,
-    created_at: DateTime<Utc>,
-    window_started: DateTime<Utc>,
-    available_at: DateTime<Utc>,
+    created_at: Timestamp,
+    window_started: Timestamp,
+    available_at: Timestamp,
     schedule: arkret_sdk::RetrySchedule,
 }
 
@@ -41,7 +42,7 @@ struct RetryBook {
     // Logout has one Account Authority operation per complete account. Sharing
     // this budget across captured devices/origins is stricter than the spec's
     // actor/service/endpoint maximum, and a remount cannot reset the budget.
-    budgets: BTreeMap<arkret_sdk::AccountId, VecDeque<DateTime<Utc>>>,
+    budgets: BTreeMap<arkret_sdk::AccountId, VecDeque<Timestamp>>,
 }
 
 static RETRIES: OnceLock<Mutex<RetryBook>> = OnceLock::new();
@@ -57,7 +58,7 @@ fn intent_id(record: &PendingLogout) -> anyhow::Result<IntentId> {
     Ok(id)
 }
 
-pub(super) fn claim(record: &PendingLogout, now: DateTime<Utc>) -> anyhow::Result<Admission> {
+pub(super) fn claim(record: &PendingLogout, now: Timestamp) -> anyhow::Result<Admission> {
     let id = intent_id(record)?;
     let decision = book()
         .lock()
@@ -83,12 +84,13 @@ enum Decision {
 }
 
 impl RetryBook {
-    fn claim(&mut self, record: &PendingLogout, id: IntentId, now: DateTime<Utc>) -> Decision {
+    fn claim(&mut self, record: &PendingLogout, id: IntentId, now: Timestamp) -> Decision {
         let policy = arkret_sdk::RetryPolicy::arkret_default();
-        let window = Duration::from_std(policy.retry_window()).unwrap_or(Duration::MAX);
+        let window = SignedDuration::try_from(policy.retry_window()).unwrap_or(SignedDuration::MAX);
         self.intents.retain(|_, entry| {
             entry.running
-                || now - entry.created_at < Duration::hours(super::AUTOMATIC_RETRY_MAX_AGE_HOURS)
+                || now - entry.created_at
+                    < SignedDuration::from_hours(super::AUTOMATIC_RETRY_MAX_AGE_HOURS)
         });
         self.budgets.retain(|_, attempts| {
             while attempts.front().is_some_and(|at| now - *at >= window) {
@@ -134,7 +136,7 @@ impl RetryBook {
         &mut self,
         id: &IntentId,
         outcome: LogoutRunOutcome,
-        now: DateTime<Utc>,
+        now: Timestamp,
         hint: Option<std::time::Duration>,
     ) {
         let Some(entry) = self.intents.get_mut(id) else {
@@ -146,10 +148,10 @@ impl RetryBook {
             LogoutRunOutcome::Blocked => entry.state = State::Blocked,
             LogoutRunOutcome::Retain => {
                 let delay = entry.schedule.next_delay_with_hint(hint);
-                entry.available_at = Duration::from_std(delay)
+                entry.available_at = SignedDuration::try_from(delay)
                     .ok()
-                    .and_then(|delay| now.checked_add_signed(delay))
-                    .unwrap_or(DateTime::<Utc>::MAX_UTC);
+                    .and_then(|delay| now.checked_add(delay))
+                    .unwrap_or(arkret_canonical::Timestamp::MAX);
             }
         }
     }
@@ -164,7 +166,7 @@ impl Attempt {
     pub(super) fn finish(
         &mut self,
         outcome: LogoutRunOutcome,
-        now: DateTime<Utc>,
+        now: Timestamp,
         hint: Option<std::time::Duration>,
     ) {
         book()
@@ -183,7 +185,12 @@ impl Drop for Attempt {
             book()
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
-                .finish(&self.id, LogoutRunOutcome::Retain, Utc::now(), None);
+                .finish(
+                    &self.id,
+                    LogoutRunOutcome::Retain,
+                    arkret_canonical::Timestamp::now(),
+                    None,
+                );
         }
     }
 }
@@ -194,7 +201,7 @@ mod tests {
 
     #[test]
     fn captured_intent_is_single_flight_and_refusal_survives_remount() {
-        let now = Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let record = super::super::tests::base_record(now);
         let id = intent_id(&record).unwrap();
         let mut book = RetryBook::default();
@@ -202,7 +209,7 @@ mod tests {
         assert_eq!(book.claim(&record, id, now), Decision::Deferred);
         book.finish(&id, LogoutRunOutcome::Blocked, now, None);
         assert_eq!(
-            book.claim(&record, id, now + Duration::minutes(10)),
+            book.claim(&record, id, now + SignedDuration::from_mins(10)),
             Decision::Blocked
         );
         let mut replacement = record.clone();
@@ -214,14 +221,14 @@ mod tests {
         let new_id = intent_id(&replacement).unwrap();
         assert_ne!(id, new_id);
         assert_eq!(
-            book.claim(&replacement, new_id, now + Duration::minutes(10)),
+            book.claim(&replacement, new_id, now + SignedDuration::from_mins(10)),
             Decision::Admitted
         );
     }
 
     #[test]
     fn transient_retry_obeys_sdk_hint_backoff_and_shared_sliding_budget() {
-        let now = Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let record = super::super::tests::base_record(now);
         let id = intent_id(&record).unwrap();
         let mut book = RetryBook::default();
@@ -233,15 +240,15 @@ mod tests {
             Some(std::time::Duration::from_secs(120)),
         );
         assert_eq!(
-            book.claim(&record, id, now + Duration::seconds(119)),
+            book.claim(&record, id, now + SignedDuration::from_secs(119)),
             Decision::Deferred
         );
-        let mut at = now + Duration::seconds(120);
+        let mut at = now + SignedDuration::from_secs(120);
         for _ in 0..5 {
             assert_eq!(book.claim(&record, id, at), Decision::Admitted);
             book.finish(&id, LogoutRunOutcome::Retain, at, None);
             let next = book.intents[&id].available_at;
-            assert!(next >= at + Duration::seconds(1));
+            assert!(next >= at + SignedDuration::from_secs(1));
             assert_eq!(book.claim(&record, id, at), Decision::Deferred);
             at = next;
         }
@@ -254,7 +261,7 @@ mod tests {
             Decision::Deferred
         );
         assert_eq!(
-            book.claim(&record, id, now + Duration::minutes(5)),
+            book.claim(&record, id, now + SignedDuration::from_mins(5)),
             Decision::Admitted
         );
     }

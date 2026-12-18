@@ -588,7 +588,7 @@ pub fn build_action_approve_payload(
         target: serde_json::from_value(target)?,
         approved_event_id: publication.event_id,
         approval_nonce: crate::operation::uuid_v7(),
-        expires_at: chrono::DateTime::parse_from_rfc3339(expires_at)?.with_timezone(&chrono::Utc),
+        expires_at: expires_at.parse::<arkret_canonical::Timestamp>()?,
     })
 }
 
@@ -618,6 +618,6 @@ pub fn build_action_reject_payload(
             .map(arkret_sdk::AuditReasonText::new)
             .transpose()
             .map_err(anyhow::Error::msg)?,
-        rejected_at: chrono::DateTime::parse_from_rfc3339(rejected_at)?.with_timezone(&chrono::Utc),
+        rejected_at: rejected_at.parse::<arkret_canonical::Timestamp>()?,
     })
 }

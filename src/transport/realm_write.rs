@@ -1006,16 +1006,16 @@ mod tests {
             authority_ref: arkret_wire::StreamCommitAuthorityRef::GenesisOrChangeEvent(
                 arkret_wire::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [9; 32]),
             ),
-            committed_at: chrono::DateTime::parse_from_rfc3339("2026-09-20T00:00:00Z")
-                .unwrap()
-                .with_timezone(&chrono::Utc),
+            committed_at: "2026-09-20T00:00:00Z"
+                .parse::<arkret_canonical::Timestamp>()
+                .unwrap(),
             producer_signer_fact_digest: None,
             signature: arkret_wire::DetachedObjectSignature {
                 verification_method: arkret_wire::DidUrl::new("did:web:authority.example#key-1")
                     .unwrap(),
-                created_at: chrono::DateTime::parse_from_rfc3339("2026-09-20T00:00:00Z")
-                    .unwrap()
-                    .with_timezone(&chrono::Utc),
+                created_at: "2026-09-20T00:00:00Z"
+                    .parse::<arkret_canonical::Timestamp>()
+                    .unwrap(),
                 signature: arkret_wire::Base64UrlString::new("AA").unwrap(),
             },
         };

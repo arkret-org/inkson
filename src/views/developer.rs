@@ -2,7 +2,7 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use glory::prelude::*;
 use serde_json::Value;
 
@@ -21,7 +21,7 @@ struct LogEntry {
     realm_id: Option<String>,
     kind: String,
     target: Option<String>,
-    received_at: DateTime<Utc>,
+    received_at: Timestamp,
     state: Option<WriteState>,
     payload: Value,
 }
@@ -270,8 +270,9 @@ fn event_row(
     };
     let timestamp = entry
         .received_at
-        .with_timezone(&chrono::Local)
-        .format("%m-%d %H:%M:%S")
+        .to_zoned_datetime(jiff::tz::TimeZone::system())
+        .expect("display timestamp is in range")
+        .strftime("%m-%d %H:%M:%S")
         .to_string();
     let target = entry
         .target
@@ -308,7 +309,7 @@ fn event_row(
         context,
         scope,
         "diagnostics.received",
-        entry.received_at.to_rfc3339(),
+        entry.received_at.format_rfc3339(false),
     ));
     details.push(paragraph(
         "muted diagnostics-payload-label",

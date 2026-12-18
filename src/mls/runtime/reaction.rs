@@ -58,7 +58,7 @@ pub fn encrypt_reaction_with_device_snapshot(
     authority: &AccountId,
     device_id: &DeviceId,
     target_ref: &arkret_sdk::MessageId,
-    created_at: chrono::DateTime<chrono::Utc>,
+    created_at: arkret_canonical::Timestamp,
     canonical_emoji: &str,
     material: arkret_models_crypto::EventContentMaterial,
 ) -> Result<EncryptedReaction, MlsRuntimeError> {
@@ -99,8 +99,8 @@ pub fn encrypt_reaction_with_device_snapshot(
     // caller resolved the durable send gate; submission re-checks the frozen
     // envelope against the accepted current (`crate::mls::send_gate`).
     let scheme = arkret_sdk::EncryptedPayloadScheme::EpochContentAead;
-    let routing_window = u64::try_from(created_at.timestamp_millis().div_euclid(3_600_000))
-        .map_err(|_| {
+    let routing_window =
+        u64::try_from(created_at.as_millisecond().div_euclid(3_600_000)).map_err(|_| {
             MlsRuntimeError::Serialize("reaction timestamp precedes Unix epoch".to_owned())
         })?;
     let routing_root = arkret_sdk::mls::derive_reaction_routing_root(&group, &effective_scope)

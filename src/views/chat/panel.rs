@@ -111,7 +111,7 @@ pub(super) fn target(
                 &visible_authority,
                 &visible_props.selected_realm_id,
                 &mut rows,
-                chrono::Utc::now(),
+                arkret_canonical::Timestamp::now(),
             )
         });
         if let Some(root) = thread_target.get() {
@@ -136,7 +136,9 @@ pub(super) fn target(
         let deadline = projected.get().1;
         async move {
             if let Some(deadline) = deadline {
-                while let Ok(remaining) = (deadline - chrono::Utc::now()).to_std() {
+                while let Ok(remaining) =
+                    std::time::Duration::try_from(deadline - arkret_canonical::Timestamp::now())
+                {
                     crate::runtime_helpers::sleep_for(
                         remaining.min(std::time::Duration::from_secs(60)),
                     )

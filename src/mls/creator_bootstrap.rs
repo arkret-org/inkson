@@ -1041,8 +1041,8 @@ mod tests {
             salt_hex: "00".repeat(16),
             ciphertext_hex: "11".repeat(32),
             mac_hex: "22".repeat(12),
-            recorded_at: chrono::Utc::now(),
-            epoch_started_at: chrono::Utc::now(),
+            recorded_at: arkret_canonical::Timestamp::now(),
+            epoch_started_at: arkret_canonical::Timestamp::now(),
             app_messages_observed: 0,
             aead_version: garth::mls::checkpoint::AEAD_VERSION_CHACHA20_POLY1305,
         }

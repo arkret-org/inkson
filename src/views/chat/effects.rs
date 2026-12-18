@@ -704,8 +704,9 @@ async move {
             let Some(expires_at_ms) = typing_next_expires_at_ms.get() else {
                 return;
             };
-            let delay_ms =
-                (expires_at_ms - chrono::Utc::now().timestamp_millis()).max(0) as u64 + 50;
+            let delay_ms = (expires_at_ms - arkret_canonical::Timestamp::now().as_millisecond())
+                .max(0) as u64
+                + 50;
             spawn_effect(&effect_owner, {
                 async move {
                     crate::runtime_helpers::sleep_for(std::time::Duration::from_millis(delay_ms))
@@ -886,7 +887,7 @@ async move {
                 // Manual presence preference (profiles-presence.md §3.6):
                 // while active it pins the broadcast state on every device
                 // and supplies the transient status message.
-                let now = chrono::Utc::now();
+                let now = arkret_canonical::Timestamp::now();
                 let mut preference =
                     state_store_for_presence.read(|store| store.presence_preference());
                 if !preference.is_empty() && !preference.is_active(now) {

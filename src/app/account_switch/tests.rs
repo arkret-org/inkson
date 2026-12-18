@@ -57,8 +57,10 @@ fn grant(account: &ActiveAccountContext, token: &str) -> PersistedSessionGrant {
         account_id: account.authority.clone(),
         device_id: account.device_id.clone(),
         station_url: account.server_url.clone(),
-        grant_expires_at: Some(chrono::Utc::now() + chrono::Duration::hours(1)),
-        stored_at: chrono::Utc::now(),
+        grant_expires_at: Some(
+            arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_hours(1),
+        ),
+        stored_at: arkret_canonical::Timestamp::now(),
         pending_refresh: None,
     }
 }
@@ -109,7 +111,7 @@ fn fixture() -> Fixture {
     let initial_credential = initial_session_credential_from_state(
         &store.load(),
         &configuration,
-        chrono::Utc::now().timestamp(),
+        arkret_canonical::Timestamp::now().as_second(),
     );
     let context = InksonContext::new(
         dom.scope(),
@@ -408,7 +410,8 @@ async fn warm_switch_expired_or_missing_grant_never_adopts_a_saved_bearer_string
         .write(|store| store.switch_saved_account(&f.b))
         .unwrap();
     let mut expired = grant(&f.b, "expired-grant");
-    expired.grant_expires_at = Some(chrono::Utc::now() - chrono::Duration::seconds(1));
+    expired.grant_expires_at =
+        Some(arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_secs(1));
     store.write(|store| store.set_session_grant(Some(expired)));
     store
         .write(|store| store.switch_saved_account(&f.a))
@@ -421,7 +424,7 @@ async fn warm_switch_expired_or_missing_grant_never_adopts_a_saved_bearer_string
         initial_session_credential_from_state(
             &store.read(|store| store.load()),
             &config,
-            chrono::Utc::now().timestamp()
+            arkret_canonical::Timestamp::now().as_second()
         )
         .is_empty()
     );
@@ -430,7 +433,7 @@ async fn warm_switch_expired_or_missing_grant_never_adopts_a_saved_bearer_string
         initial_session_credential_from_state(
             &store.read(|store| store.load()),
             &config,
-            chrono::Utc::now().timestamp()
+            arkret_canonical::Timestamp::now().as_second()
         )
         .is_empty()
     );

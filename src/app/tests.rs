@@ -228,7 +228,7 @@ fn ensure_default_push_token_provider_installs_a_provider_and_is_idempotent() {
 }
 
 fn session_grant(grant_expires_in: i64) -> PersistedSessionGrant {
-    let now = chrono::Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     PersistedSessionGrant {
         session_grant: crate::identity::account_auth::grant_dpop::test_session_grant_secret(
             "grant.jwt",
@@ -248,7 +248,7 @@ fn session_grant(grant_expires_in: i64) -> PersistedSessionGrant {
         )
         .unwrap(),
         station_url: url::Url::parse("https://local.host").unwrap(),
-        grant_expires_at: Some(now + chrono::Duration::seconds(grant_expires_in)),
+        grant_expires_at: Some(now + jiff::SignedDuration::from_secs(grant_expires_in)),
         stored_at: now,
         pending_refresh: None,
     }
@@ -607,7 +607,7 @@ fn boot_session_credential_ignores_config_token_without_boot_material() {
 
 #[test]
 fn boot_session_credential_uses_fresh_session_grant() {
-    let now = chrono::Utc::now().timestamp();
+    let now = arkret_canonical::Timestamp::now().as_second();
     let config = test_client_config(
         "https://local.host",
         "did:web:alice.example",
@@ -627,7 +627,7 @@ fn boot_session_credential_uses_fresh_session_grant() {
 
 #[test]
 fn boot_session_credential_ignores_expired_session_grant() {
-    let now = chrono::Utc::now().timestamp();
+    let now = arkret_canonical::Timestamp::now().as_second();
     let config = test_client_config(
         "https://local.host",
         "did:web:alice.example",
@@ -647,7 +647,7 @@ fn boot_session_credential_ignores_expired_session_grant() {
 
 #[test]
 fn boot_session_credential_ignores_session_grant_for_other_server() {
-    let now = chrono::Utc::now().timestamp();
+    let now = arkret_canonical::Timestamp::now().as_second();
     let config = test_client_config(
         "https://local.host",
         "did:web:alice.example",
@@ -669,7 +669,7 @@ fn boot_session_credential_ignores_session_grant_for_other_server() {
 
 #[test]
 fn boot_session_credential_requires_the_complete_active_account_binding() {
-    let now = chrono::Utc::now().timestamp();
+    let now = arkret_canonical::Timestamp::now().as_second();
     let config = test_client_config(
         "https://local.host",
         "did:web:alice.example",
@@ -854,7 +854,7 @@ fn rehydrated_session_credential_only_matches_active_config() {
             method_history_head: "head-2".to_owned(),
             version_id: "2".to_owned(),
             resolution_event_ref: format!("ak:event:{}", "B".repeat(44)),
-            updated_at: chrono::Utc::now(),
+            updated_at: arkret_canonical::Timestamp::now(),
         })
         .unwrap();
     assert_eq!(

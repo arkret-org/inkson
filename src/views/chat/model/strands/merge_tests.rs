@@ -13,7 +13,7 @@ fn row(id: &str, protocol: Option<&str>, version: i64) -> ChatMessage {
         body: format!("body-{id}-{version}"),
         content_format: None,
         timestamp: version.to_string(),
-        created_at: chrono::DateTime::from_timestamp(version, 0),
+        created_at: arkret_canonical::Timestamp::from_parts(version, 0),
         strand_id: "ordinary".to_owned(),
         reply_to: None,
         reactions: Vec::new(),

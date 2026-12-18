@@ -1,9 +1,9 @@
 //! Frozen historical cache layout only. Current MLS traffic cannot establish
 //! new links. Stored bytes carry no current disclosure authority.
+use arkret_canonical::Timestamp;
 use arkret_wire::{
     Base64UrlString, DeviceId, DidCoreId, DidUrl, Hash, PolicyId, RealmId, StrandId, TrustDomainId,
 };
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 pub(crate) const RETIRED_CONTENT_TYPE: &str = "application/vnd.arkret.identity-link+json";
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,13 +55,13 @@ pub(crate) struct IdentityLink {
     pub(crate) response_signing_public_key_base64url: Base64UrlString,
     pub(crate) response_signing_public_key_digest: Hash,
     #[serde(with = "arkret_sdk::canonical::serde_helpers::canonical_timestamp")]
-    pub(crate) effective_at: DateTime<Utc>,
+    pub(crate) effective_at: Timestamp,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[serde(
         serialize_with = "arkret_sdk::canonical::serde_helpers::serialize_optional_canonical_timestamp",
         deserialize_with = "arkret_sdk::canonical::serde_helpers::deserialize_non_null_optional_timestamp"
     )]
-    pub(crate) expires_at: Option<DateTime<Utc>>,
+    pub(crate) expires_at: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[serde(
         deserialize_with = "arkret_sdk::canonical::serde_helpers::deserialize_non_null_optional"

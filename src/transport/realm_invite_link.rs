@@ -93,7 +93,7 @@ impl super::TransportClient {
         let payload = RealmInviteLinkCreatePayload {
             public_key: arkret_signatures::realm_invite_link::realm_invite_link_public_key(&secret),
             expires_at: crate::clock::now_utc_millis()
-                + chrono::Duration::seconds(i64::from(lifetime_seconds)),
+                + jiff::SignedDuration::from_secs(i64::from(lifetime_seconds)),
             max_use_count,
         };
         let operation = crate::operation::TypedOperationBuilder::new_for_actor::<
@@ -314,7 +314,7 @@ mod tests {
                     &secret,
                 ),
                 expires_at: crate::operation::test_authoring_created_at()
-                    + chrono::Duration::minutes(10),
+                    + jiff::SignedDuration::from_mins(10),
                 max_use_count: 2,
             },
         )

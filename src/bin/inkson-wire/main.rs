@@ -86,9 +86,10 @@ fn run() -> Result<()> {
             let request: arkret_models_collaboration::objects::media::MediaIceConfigurationRequestBody =
                 serde_json::from_value(input)?;
             let endpoint = url::Url::parse("https://server.local/")?;
-            let at = chrono::DateTime::parse_from_rfc3339("2026-06-01T00:00:00Z")?
-                .with_timezone(&chrono::Utc);
-            let now = arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now());
+            let at = "2026-06-01T00:00:00Z".parse::<arkret_canonical::Timestamp>()?;
+            let now = arkret_sdk::canonical::normalize_timestamp_canonical(
+                arkret_canonical::Timestamp::now(),
+            );
             let authority = arkret_test_kit::service_identity::ServiceIdentityFixture::webvh(
                 &endpoint,
                 31,
@@ -219,8 +220,11 @@ fn contact_request_sign(input: Value) -> Result<Value> {
             .map(|message| message.trim().to_owned())
             .filter(|message| !message.is_empty()),
     };
-    let created_at = chrono::DateTime::from_timestamp_millis(chrono::Utc::now().timestamp_millis())
-        .context("fixture time")?;
+    let created_at = arkret_canonical::Timestamp::from_millisecond(
+        arkret_canonical::Timestamp::now().as_millisecond(),
+    )
+    .ok()
+    .context("fixture time")?;
     let mut event =
         arkret_event_draft::TypedEventDraft::<arkret_sdk::event_spec::ContactRequested>::new(
             arkret_sdk::ScopeRef::Realm {
@@ -333,9 +337,11 @@ fn contact_request_commit(input: Value) -> Result<Value> {
             )?,
         "introduction evidence mismatch"
     );
-    let accepted_at =
-        chrono::DateTime::from_timestamp_millis(chrono::Utc::now().timestamp_millis())
-            .context("acceptance time")?;
+    let accepted_at = arkret_canonical::Timestamp::from_millisecond(
+        arkret_canonical::Timestamp::now().as_millisecond(),
+    )
+    .ok()
+    .context("acceptance time")?;
     anyhow::ensure!(proof.created_at <= accepted_at, "future Contact proof");
     let receipt = RequestAcceptanceReceipt::sign_with(
         RequestAcceptanceReceiptCore {
@@ -441,8 +447,7 @@ fn demo_realm_genesis() -> Result<Value> {
         "standard",
         "ak:trust_domain:server.local",
     )?;
-    let created_at = chrono::DateTime::parse_from_rfc3339("2026-09-19T00:00:00.000Z")?
-        .with_timezone(&chrono::Utc);
+    let created_at = "2026-09-19T00:00:00.000Z".parse::<arkret_canonical::Timestamp>()?;
     let event = operation
         .into_intent()
         .with_created_at(created_at)
@@ -456,15 +461,14 @@ fn demo_realm_genesis() -> Result<Value> {
 
 fn mock_service_authority() -> Result<ServiceIdentityFixture> {
     let endpoint = url::Url::parse("https://server.local/")?;
-    let at =
-        chrono::DateTime::parse_from_rfc3339("2026-06-01T00:00:00Z")?.with_timezone(&chrono::Utc);
+    let at = "2026-06-01T00:00:00Z".parse::<arkret_canonical::Timestamp>()?;
     let fixture = ServiceIdentityFixture::webvh(
         &endpoint,
         31,
         [31; 32],
         "signing-1",
         at,
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     )?;
     Ok(fixture)
 }
@@ -500,7 +504,7 @@ fn service_resolution(input: Value) -> Result<arkret_sdk::AuthenticatedServiceRe
                 arkret_wire::project_did_to_core_id(&did)?,
                 kind.as_str().to_owned(),
                 document,
-                chrono::Utc::now(),
+                arkret_canonical::Timestamp::now(),
             )?
         }
         _ => bail!("service fixture supports only Station, Directory and Applet metadata roles"),
@@ -515,7 +519,7 @@ fn mimi_provider_directory(mut input: Value) -> Result<Value> {
         signature: None,
         verification_method: authority.verification_method,
         payload_digest: None,
-        created_at: chrono::Utc::now(),
+        created_at: arkret_canonical::Timestamp::now(),
         domain: None,
         audience: None,
         proof_purpose: None,
@@ -543,8 +547,9 @@ fn principal_locator(input: Value) -> Result<Value> {
     let input: PrincipalLocatorInput =
         serde_json::from_value(input).context("parse principal-locator fixture input")?;
     let authority = mock_service_authority()?;
-    let issued_at = arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now());
-    let expires_at = issued_at + chrono::Duration::minutes(15);
+    let issued_at =
+        arkret_sdk::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
+    let expires_at = issued_at + jiff::SignedDuration::from_mins(15);
     let locator_ref_digest = input.locator_ref_digest;
     let service_resolution = arkret_sdk::ServiceResolutionCarrier::Inline {
         inline: authority.resolution,

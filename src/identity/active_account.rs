@@ -174,7 +174,7 @@ pub(crate) fn authority_namespace(authority: &AccountId) -> anyhow::Result<Strin
 
 #[cfg(test)]
 mod tests {
-    use chrono::{Duration, TimeZone as _, Utc};
+    use jiff::SignedDuration;
 
     use super::*;
 
@@ -191,8 +191,9 @@ mod tests {
                 "ak:event:{}",
                 char::from(b'A' + revision as u8).to_string().repeat(44)
             ),
-            updated_at: Utc.with_ymd_and_hms(2026, 8, 22, 12, 0, 0).unwrap()
-                + Duration::seconds(i64::from(revision)),
+            updated_at: arkret_canonical::Timestamp::from_utc_calendar(2026, 8, 22, 12, 0, 0)
+                .unwrap()
+                + SignedDuration::from_secs(i64::from(revision)),
         }
     }
 

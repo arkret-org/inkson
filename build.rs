@@ -150,7 +150,7 @@ fn stamp_release_metadata(manifest_dir: &Path) {
 
     let releases = manifest_dir.join("docs/release-dates.json");
     println!("cargo:rerun-if-changed={}", releases.display());
-    let dates: BTreeMap<String, chrono::NaiveDate> =
+    let dates: BTreeMap<String, jiff::civil::Date> =
         serde_json::from_slice(&fs::read(releases).expect("read Inkson release dates"))
             .expect("release dates must map package versions to ISO dates");
     if let Some(date) = dates.get(env!("CARGO_PKG_VERSION")) {
@@ -240,7 +240,9 @@ fn main() {
         }
     }
 
-    let built_at = chrono::Local::now().format("%Y-%m-%d %H:%M:%S %z");
+    let built_at = jiff::ZonedDateTime::now()
+        .strftime("%Y-%m-%d %H:%M:%S %z")
+        .to_string();
 
     let git_short = git_output(&manifest_dir, &["rev-parse", "--short", "HEAD"])
         .unwrap_or_else(|| "nogit".to_owned());

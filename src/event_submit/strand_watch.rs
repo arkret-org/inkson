@@ -121,7 +121,7 @@ fn requeue_original_watch(
     authority: &arkret_sdk::AccountId,
     request: &crate::watch_observation::StrandWatchTarget,
     original: &QueuedSubmission,
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
     check: impl Fn() -> anyhow::Result<()>,
 ) -> garth::Result<bool> {
     let invalid = |error: anyhow::Error| garth::Error::Protocol(error.to_string());
@@ -270,9 +270,9 @@ mod tests {
         )
         .unwrap()
         .into_intent(
-            chrono::DateTime::parse_from_rfc3339("2026-05-19T00:00:00.000Z")
-                .unwrap()
-                .with_timezone(&chrono::Utc),
+            "2026-05-19T00:00:00.000Z"
+                .parse::<arkret_canonical::Timestamp>()
+                .unwrap(),
         )
         .unwrap();
         let event = crate::event_submit::tests::author_and_sign(
@@ -513,7 +513,7 @@ mod tests {
             unreachable!()
         };
         submission.event.producer_proof.as_mut().unwrap().created_at +=
-            chrono::Duration::seconds(1);
+            jiff::SignedDuration::from_secs(1);
         assert!(
             requeue_original_watch(
                 &mut queue,

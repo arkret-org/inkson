@@ -106,14 +106,14 @@ fn identity_text(identity: &str, location: &str) -> String {
 
 /// Resolve a UI expiry choice to an absolute RFC 3339 timestamp. `never`
 /// (and any unknown value) maps to `None` — a permanent block.
-fn expiry_choice_to_rfc3339(choice: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+fn expiry_choice_to_rfc3339(choice: &str) -> Option<arkret_canonical::Timestamp> {
     let duration = match choice {
-        "1d" => chrono::Duration::days(1),
-        "7d" => chrono::Duration::days(7),
-        "30d" => chrono::Duration::days(30),
+        "1d" => jiff::SignedDuration::from_hours((1) * 24),
+        "7d" => jiff::SignedDuration::from_hours((7) * 24),
+        "30d" => jiff::SignedDuration::from_hours((30) * 24),
         _ => return None,
     };
-    Some(chrono::Utc::now() + duration)
+    Some(arkret_canonical::Timestamp::now() + duration)
 }
 
 pub(super) fn page(scope: &Scope, context: Rc<InksonContext>) -> View {
@@ -614,7 +614,7 @@ mod tests {
                     None,
                     crate::account_data::DEFAULT_BLOCKLIST_APPLIES_TO.to_vec(),
                     None,
-                    chrono::Utc::now(),
+                    arkret_canonical::Timestamp::now(),
                 )
                 .unwrap(),
             );

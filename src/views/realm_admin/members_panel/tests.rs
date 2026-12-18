@@ -186,8 +186,8 @@ fn dummy_mls_checkpoint(realm_id: &str) -> garth::mls::checkpoint::MlsLocalCheck
         salt_hex: String::new(),
         ciphertext_hex: String::new(),
         mac_hex: String::new(),
-        recorded_at: chrono::Utc::now(),
-        epoch_started_at: chrono::Utc::now(),
+        recorded_at: arkret_canonical::Timestamp::now(),
+        epoch_started_at: arkret_canonical::Timestamp::now(),
         app_messages_observed: 0,
         aead_version: garth::mls::checkpoint::AEAD_VERSION_CHACHA20_POLY1305,
     }

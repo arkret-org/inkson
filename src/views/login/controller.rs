@@ -142,7 +142,7 @@ impl LoginController {
                 crate::identity::account_auth::registration_checkpoint_disposition(
                     checkpoint,
                     pending_handoff.as_ref(),
-                    Utc::now(),
+                    arkret_canonical::Timestamp::now(),
                 )
             });
             if checkpoint_disposition

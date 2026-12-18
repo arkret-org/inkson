@@ -179,8 +179,8 @@ pub(crate) fn verified_handle_claim(
     handle: &str,
     subject_account_id: arkret_sdk::AccountId,
     issuer_id: arkret_sdk::DidCoreId,
-    issued_at: chrono::DateTime<chrono::Utc>,
-    expires_at: chrono::DateTime<chrono::Utc>,
+    issued_at: arkret_canonical::Timestamp,
+    expires_at: arkret_canonical::Timestamp,
 ) -> arkret_models_identity::HandleClaim {
     use arkret_models_identity::{
         HandleClaim, HandleClaimCore, HandleClaimStatus, HandleClaimVariant, HandleVisibility,
@@ -227,7 +227,7 @@ pub(crate) fn verified_handle_claim(
         verifier_id: issuer_id,
         verified_at: Some(issued_at),
         revocation: None,
-        cache_expires_at: issued_at + chrono::Duration::minutes(5),
+        cache_expires_at: issued_at + jiff::SignedDuration::from_mins(5),
         status_proof: proof(PayloadProofPurpose::StatusAttestation, placeholder),
     };
     claim.status_proof.domain = Some(arkret_models_identity::HANDLE_CLAIM_STATUS_DOMAIN.to_owned());
@@ -354,7 +354,7 @@ mod tests {
 
     #[test]
     fn render_actor_mention_runs_3_2_1_for_verified_handle() {
-        let now = chrono::Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let alice = mention_test_account(
             "did:web:acme.example:principals:alice",
             "ak:did_core:web:station.acme.example",
@@ -368,7 +368,7 @@ mod tests {
             // has closed. An issued_at outside that window would test the
             // stale ladder, not the verified tier this case is about.
             now,
-            now + chrono::Duration::days(30),
+            now + jiff::SignedDuration::from_hours((30) * 24),
         );
         let accepted = vec![arkret_sdk::identity::HandleIssuerPolicyEntry {
             issuer_id: arkret_sdk::DidCoreId::new("ak:did_core:web:issuer.acme.example".to_owned())

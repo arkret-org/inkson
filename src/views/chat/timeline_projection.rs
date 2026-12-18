@@ -13,8 +13,8 @@ pub(super) fn project_member_rows(
     account: &arkret_sdk::AccountId,
     realm: &str,
     rows: &mut Vec<ChatMessage>,
-    now: chrono::DateTime<chrono::Utc>,
-) -> Option<chrono::DateTime<chrono::Utc>> {
+    now: arkret_canonical::Timestamp,
+) -> Option<arkret_canonical::Timestamp> {
     let Some(cut) = store.member_read_grants(account, realm) else {
         rows.clear();
         return None;
@@ -267,7 +267,7 @@ pub(super) fn interleave_private_timeline_rows(
             }
             let time = row
                 .created_at
-                .map(|at| at.timestamp_millis())
+                .map(|at| at.as_millisecond())
                 .unwrap_or_else(|| projection.source_hlc.components().physical_ms as i64);
             available.insert((
                 time,
@@ -281,7 +281,7 @@ pub(super) fn interleave_private_timeline_rows(
         let private_precedes = available.first().is_some_and(|head| {
             ordinary.front().is_none_or(|row| {
                 row.created_at
-                    .is_some_and(|at| head.0 <= at.timestamp_millis())
+                    .is_some_and(|at| head.0 <= at.as_millisecond())
             })
         });
         if private_precedes {
@@ -349,7 +349,7 @@ async fn search_and_timeline_use_the_same_signed_plaintext_grant_inventory() {
             &account.authority,
             realm.as_str(),
             &mut rows,
-            chrono::Utc::now(),
+            arkret_canonical::Timestamp::now(),
         );
         assert_eq!(rows.len(), 1);
         assert_eq!(
@@ -371,7 +371,7 @@ async fn search_and_timeline_use_the_same_signed_plaintext_grant_inventory() {
             &account.authority,
             realm.as_str(),
             &mut rows,
-            chrono::Utc::now(),
+            arkret_canonical::Timestamp::now(),
         );
         assert!(rows.is_empty());
     }

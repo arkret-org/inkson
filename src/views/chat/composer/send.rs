@@ -163,8 +163,11 @@ pub(super) fn plaintext(
                     executed_by: None,
                     body: body.clone(),
                     content_format: Some(arkret_sdk::TextFormat::Markdown),
-                    timestamp: chrono::Utc::now().format("%H:%M").to_string(),
-                    created_at: Some(chrono::Utc::now()),
+                    timestamp: arkret_canonical::Timestamp::now()
+                        .utc_datetime()
+                        .strftime("%H:%M")
+                        .to_string(),
+                    created_at: Some(arkret_canonical::Timestamp::now()),
                     strand_id: channel.strand_id.clone(),
                     reply_to: reply_to_message.get(),
                     reactions: Vec::new(),
@@ -495,8 +498,11 @@ pub(super) fn secure(
                     executed_by: None,
                     body: body.clone(),
                     content_format: Some(arkret_sdk::TextFormat::Markdown),
-                    timestamp: chrono::Utc::now().format("%H:%M").to_string(),
-                    created_at: Some(chrono::Utc::now()),
+                    timestamp: arkret_canonical::Timestamp::now()
+                        .utc_datetime()
+                        .strftime("%H:%M")
+                        .to_string(),
+                    created_at: Some(arkret_canonical::Timestamp::now()),
                     strand_id: strand_id.clone(),
                     reply_to: reply_to.clone(),
                     reactions: Vec::new(),
@@ -678,8 +684,11 @@ pub(super) fn poll(
                     executed_by: None,
                     body: format!("[poll] {}", draft_snapshot.question),
                     content_format: None,
-                    timestamp: chrono::Utc::now().format("%H:%M").to_string(),
-                    created_at: Some(chrono::Utc::now()),
+                    timestamp: arkret_canonical::Timestamp::now()
+                        .utc_datetime()
+                        .strftime("%H:%M")
+                        .to_string(),
+                    created_at: Some(arkret_canonical::Timestamp::now()),
                     strand_id: selected_strand.clone(),
                     reply_to: None,
                     reactions: Vec::new(),

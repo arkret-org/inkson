@@ -286,8 +286,10 @@ fn accepted_account_client_uses_the_accepted_dpop_session() {
         account_id: account.authority.clone(),
         device_id: account.device_id.clone(),
         station_url: account.server_url.clone(),
-        grant_expires_at: Some(chrono::Utc::now() + chrono::Duration::hours(1)),
-        stored_at: chrono::Utc::now(),
+        grant_expires_at: Some(
+            arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_hours(1),
+        ),
+        stored_at: arkret_canonical::Timestamp::now(),
         pending_refresh: None,
     };
 
@@ -495,12 +497,13 @@ fn test_checkpoint(
     recovery_key: &str,
     stage: crate::state::PendingPrincipalRegistrationStage,
 ) -> crate::state::PendingPrincipalRegistration {
-    let mut checkpoint = crate::identity::principal_registration::prepare_registration_checkpoint_for_test(
-        handoff,
-        &handoff.device_id,
-        recovery_key,
-    )
-    .unwrap();
+    let mut checkpoint =
+        crate::identity::principal_registration::prepare_registration_checkpoint_for_test(
+            handoff,
+            &handoff.device_id,
+            recovery_key,
+        )
+        .unwrap();
     checkpoint.stage = stage;
     checkpoint
 }
@@ -900,12 +903,13 @@ fn renewed_handoff_reuses_the_server_reserved_identity() {
         Some("lease-1"),
         Some(1),
     );
-    let mut checkpoint = crate::identity::principal_registration::prepare_registration_checkpoint_for_test(
-        &old_handoff,
-        &old_handoff.device_id,
-        &recovery_key,
-    )
-    .unwrap();
+    let mut checkpoint =
+        crate::identity::principal_registration::prepare_registration_checkpoint_for_test(
+            &old_handoff,
+            &old_handoff.device_id,
+            &recovery_key,
+        )
+        .unwrap();
     let principal_registration_anchor = checkpoint.principal_registration_anchor.clone();
     let reserved_identity =
         arkret_sdk::ReservedIdentityCreation::from_anchor(principal_registration_anchor).unwrap();
@@ -938,12 +942,13 @@ fn renewed_handoff_fails_closed_on_a_different_reservation() {
         Some("lease-1"),
         Some(1),
     );
-    let checkpoint = crate::identity::principal_registration::prepare_registration_checkpoint_for_test(
-        &old_handoff,
-        &old_handoff.device_id,
-        &recovery_key,
-    )
-    .unwrap();
+    let checkpoint =
+        crate::identity::principal_registration::prepare_registration_checkpoint_for_test(
+            &old_handoff,
+            &old_handoff.device_id,
+            &recovery_key,
+        )
+        .unwrap();
     let other_key = crate::recovery_crypto::generate_recovery_key().unwrap();
     let other_checkpoint =
         crate::identity::principal_registration::prepare_registration_checkpoint_for_test(
@@ -983,12 +988,13 @@ fn a_re_registered_handle_does_not_inherit_the_abandoned_draft() {
         Some("lease-1"),
         Some(1),
     );
-    let checkpoint = crate::identity::principal_registration::prepare_registration_checkpoint_for_test(
-        &old_handoff,
-        &old_handoff.device_id,
-        &recovery_key,
-    )
-    .unwrap();
+    let checkpoint =
+        crate::identity::principal_registration::prepare_registration_checkpoint_for_test(
+            &old_handoff,
+            &old_handoff.device_id,
+            &recovery_key,
+        )
+        .unwrap();
     // Same handle, new registration, and the server reserved nothing.
     let re_registration = test_handoff(
         "ak:request:019f0000-0000-7000-8000-000000000011",
@@ -1013,12 +1019,13 @@ fn renewed_handoff_does_not_treat_account_handle_as_identity_evidence() {
         Some("lease-1"),
         Some(1),
     );
-    let checkpoint = crate::identity::principal_registration::prepare_registration_checkpoint_for_test(
-        &old_handoff,
-        &old_handoff.device_id,
-        &recovery_key,
-    )
-    .unwrap();
+    let checkpoint =
+        crate::identity::principal_registration::prepare_registration_checkpoint_for_test(
+            &old_handoff,
+            &old_handoff.device_id,
+            &recovery_key,
+        )
+        .unwrap();
     let mut new_account_handoff = test_handoff(
         "ak:request:019f0000-0000-7000-8000-000000000011",
         Some("lease-2"),
@@ -1142,10 +1149,12 @@ fn test_handoff(
         holder_jkt: "holder-jkt".to_owned(),
         audience_id: arkret_sdk::DidCoreId::new("ak:did_core:webvh:z6mkfixture:principal.example")
             .unwrap(),
-        expires_at: chrono::Utc::now() + chrono::Duration::minutes(10),
+        expires_at: arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(10),
         lease_id: lease_id.map(ToOwned::to_owned),
         lease_fence,
-        lease_expires_at: Some(chrono::Utc::now() + chrono::Duration::minutes(15)),
+        lease_expires_at: Some(
+            arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(15),
+        ),
         identity_creation_state: Some(arkret_sdk::IdentityCreationLeaseState::Active),
         reserved_identity: None,
         identity_abandonment: None,

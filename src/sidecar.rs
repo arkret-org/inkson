@@ -58,7 +58,7 @@ pub struct HostedSidecarState {
     pub reviewed_audience:
         Option<arkret_models_collaboration::sidecar::SidecarParticipantAuthorityPreimage>,
     pub migrated_draft: String,
-    pub opened_at: chrono::DateTime<chrono::Utc>,
+    pub opened_at: arkret_canonical::Timestamp,
 }
 
 impl HostedSidecarState {
@@ -1129,7 +1129,7 @@ mod tests {
             reviewed_audience: None,
             effective_endpoints: vec![],
             migrated_draft: String::new(),
-            opened_at: chrono::Utc::now(),
+            opened_at: arkret_canonical::Timestamp::now(),
         }
     }
 

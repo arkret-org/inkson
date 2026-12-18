@@ -1632,7 +1632,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!(
             "inkson-mls-sidecar-{name}-{}-{}.json",
             std::process::id(),
-            chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+            arkret_canonical::Timestamp::now().as_nanosecond()
         ));
         (LocalStateStore::with_path(&path), path)
     }

@@ -177,7 +177,7 @@ fn resolve_principal_authoring_generation_from_keys(
             };
             if !crate::identity::device_directory::projection_authorization_window_contains(
                 attested,
-                chrono::Utc::now(),
+                arkret_canonical::Timestamp::now(),
             ) {
                 return Ok(PrincipalGenerationResolution::Quarantine(
                     "authoring_device_not_active".to_owned(),

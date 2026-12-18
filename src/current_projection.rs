@@ -39,7 +39,7 @@ pub(crate) fn local_authorization_preview(
     actor: &arkret_wire::ActorId,
     action: &str,
     target: &arkret_wire::WireResourceSelector,
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
 ) -> Option<Vec<arkret_wire::GrantId>> {
     use arkret_models_kernel::governance::grant_constraint::{CapabilityGrant, IssuerAuthorityRef};
     use arkret_models_kernel::governance::operation_wire::PolicySetValue;

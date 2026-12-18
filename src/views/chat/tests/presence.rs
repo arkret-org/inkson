@@ -10,10 +10,10 @@ fn presence_actor(name: &str, station: &str) -> arkret_sdk::ActorId {
 }
 
 fn presence_body(actor: &arkret_sdk::ActorId, state: &str, age: i64) -> Value {
-    let now = chrono::Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     json!({"kind":"ak.presence","actor_id":actor,"state":state,
-        "sent_at":now - chrono::Duration::seconds(age),
-        "expires_at":now + chrono::Duration::seconds(60-age)})
+        "sent_at":now - jiff::SignedDuration::from_secs(age),
+        "expires_at":now + jiff::SignedDuration::from_secs(60-age)})
 }
 
 #[test]

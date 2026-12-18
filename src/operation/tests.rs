@@ -154,7 +154,9 @@ fn operation_builder_delegates_event_time_normalization_to_the_sdk() {
     assert_eq!(
         op.intent()
             .created_at()
-            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            .utc_datetime()
+            .strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
+            .to_string(),
         "2026-07-18T10:20:30.987Z"
     );
 }
@@ -1143,7 +1145,6 @@ mod realm_organization_builder_tests {
         RealmOrganizationRelationship, RealmOrganizationStatus,
     };
     use arkret_models_kernel::events_payloads::signature::SignatureMaterial;
-    use chrono::TimeZone;
 
     use super::*;
 
@@ -1152,8 +1153,8 @@ mod realm_organization_builder_tests {
     const ORGANIZATION_ID: &str = "ak:did_core:webvh:example.test";
     const ORG_VM: &str = "did:webvh:example.test:orgs:org1#k1";
 
-    fn signed_at() -> chrono::DateTime<chrono::Utc> {
-        chrono::Utc.with_ymd_and_hms(2026, 6, 25, 12, 0, 0).unwrap()
+    fn signed_at() -> arkret_canonical::Timestamp {
+        arkret_canonical::Timestamp::from_utc_calendar(2026, 6, 25, 12, 0, 0).unwrap()
     }
 
     fn organization_id() -> arkret_sdk::DidCoreId {

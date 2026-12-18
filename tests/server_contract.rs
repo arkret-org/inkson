@@ -703,13 +703,13 @@ fn local_remarks_do_not_leak_into_event_push_search_log_or_directory_surfaces() 
     let contact_remark = ContactRemark::new(
         arkret_sdk::DidCoreId::new("ak:did_core:web:alice.example").unwrap(),
         secret,
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     );
     assert_eq!(contact_remark.petname, secret);
     let realm_id = "ak:realm:ATEG2QCavtpxeXB5vkEeQqzkPjtieb9NlGtUvdteawYZ";
     let mut realm_remark = RealmRemark::new(
         arkret_sdk::RealmId::new(realm_id.to_owned()).unwrap(),
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     );
     realm_remark.local_name = secret.to_owned();
 
@@ -860,7 +860,7 @@ fn decoder_handles_problem_and_non_problem() {
 fn authoring_fixture_uses_distinct_canonical_creation_times() {
     let first = common::pinned_created_at(1);
     let later = common::pinned_created_at(16);
-    assert_eq!((later - first).num_milliseconds(), 15);
+    assert_eq!((later - first).as_millis(), 15);
     assert_eq!(
         arkret_sdk::canonical::format_timestamp_canonical(first),
         "2026-09-19T00:00:00.001Z"

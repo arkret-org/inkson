@@ -390,7 +390,7 @@ async fn invite_delayed_completion_cannot_cross_any_session_coordinate() {
             )
             .unwrap(),
             locator_token: "old-account-secret".into(),
-            expires_at: chrono::Utc::now(),
+            expires_at: arkret_canonical::Timestamp::now(),
             one_time_use: false,
         })))
         .unwrap();

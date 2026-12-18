@@ -1,18 +1,18 @@
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use garth::HostClock as _;
 
 /// The host wall clock. Both targets go through garth's `HostClock`
-/// abstraction: on wasm `chrono`'s `wasmbind` backend reads `Date.now()`, so
+/// abstraction: on wasm Jiff reads the browser clock, so
 /// there is no second client-side clock implementation to keep in step.
-pub(crate) fn now_utc() -> DateTime<Utc> {
+pub(crate) fn now_utc() -> Timestamp {
     garth::SystemClock.now()
 }
 
 pub(crate) fn now_unix_ms() -> u64 {
-    now_utc().timestamp_millis().max(0) as u64
+    now_utc().as_millisecond().max(0) as u64
 }
 
-pub(crate) fn now_utc_canonical() -> DateTime<Utc> {
+pub(crate) fn now_utc_canonical() -> Timestamp {
     arkret_sdk::canonical::normalize_timestamp_canonical(now_utc())
 }
 
@@ -21,7 +21,7 @@ pub(crate) fn now_timestamp() -> String {
 }
 
 /// Canonical Event/proof timestamp with exactly three UTC millisecond digits.
-pub(crate) fn now_utc_millis() -> DateTime<Utc> {
+pub(crate) fn now_utc_millis() -> Timestamp {
     arkret_sdk::canonical::normalize_timestamp_canonical(now_utc())
 }
 
@@ -31,7 +31,7 @@ pub(crate) fn now_utc_millis() -> DateTime<Utc> {
 /// secret-share flows use much shorter windows).
 pub(crate) fn timestamp_in(minutes: i64) -> String {
     arkret_sdk::canonical::format_timestamp_canonical(
-        now_utc() + chrono::Duration::minutes(minutes),
+        now_utc() + jiff::SignedDuration::from_mins(minutes),
     )
 }
 
@@ -46,24 +46,23 @@ pub(crate) fn local_datetime_input_to_canonical(input: &str) -> anyhow::Result<S
         if !ms.is_finite() {
             anyhow::bail!("datetime-local value `{trimmed}` is not parseable");
         }
-        let instant = DateTime::<Utc>::from_timestamp_millis(ms as i64)
+        let instant = arkret_canonical::Timestamp::from_millisecond(ms as i64)
+            .ok()
             .ok_or_else(|| anyhow::anyhow!("datetime-local value `{trimmed}` is out of range"))?;
         Ok(arkret_sdk::canonical::format_timestamp_canonical(instant))
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        use chrono::TimeZone as _;
-        let naive = chrono::NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%dT%H:%M:%S")
-            .or_else(|_| chrono::NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%dT%H:%M"))
+        let naive = jiff::civil::DateTime::strptime("%Y-%m-%dT%H:%M:%S", trimmed)
+            .or_else(|_| jiff::civil::DateTime::strptime("%Y-%m-%dT%H:%M", trimmed))
             .map_err(|error| anyhow::anyhow!("datetime-local value `{trimmed}`: {error}"))?;
-        let local = chrono::Local
-            .from_local_datetime(&naive)
-            .earliest()
-            .ok_or_else(|| {
-                anyhow::anyhow!("datetime-local value `{trimmed}` does not exist locally")
-            })?;
+        let timezone = jiff::tz::TimeZone::system();
+        let local = timezone.to_ambiguous_timestamp(naive);
+        if matches!(local.offset(), jiff::tz::AmbiguousOffset::Gap { .. }) {
+            anyhow::bail!("datetime-local value `{trimmed}` does not exist locally");
+        }
         Ok(arkret_sdk::canonical::format_timestamp_canonical(
-            local.with_timezone(&Utc),
+            Timestamp::from_jiff(local.earlier()?),
         ))
     }
 }
@@ -71,11 +70,13 @@ pub(crate) fn local_datetime_input_to_canonical(input: &str) -> anyhow::Result<S
 /// Render a canonical UTC timestamp as a `datetime-local` input value in the
 /// device-local timezone (edit-form prefill).
 pub(crate) fn canonical_to_local_datetime_input(canonical: &str) -> anyhow::Result<String> {
-    let instant = DateTime::parse_from_rfc3339(canonical.trim())
+    let instant = canonical
+        .trim()
+        .parse::<arkret_canonical::Timestamp>()
         .map_err(|error| anyhow::anyhow!("canonical timestamp `{canonical}`: {error}"))?;
     #[cfg(target_arch = "wasm32")]
     {
-        let date = js_sys::Date::new(&instant.to_rfc3339().into());
+        let date = js_sys::Date::new(&instant.format_rfc3339(false).into());
         let pad = |value: u32| format!("{value:02}");
         Ok(format!(
             "{}-{}-{}T{}:{}",
@@ -89,8 +90,8 @@ pub(crate) fn canonical_to_local_datetime_input(canonical: &str) -> anyhow::Resu
     #[cfg(not(target_arch = "wasm32"))]
     {
         Ok(instant
-            .with_timezone(&chrono::Local)
-            .format("%Y-%m-%dT%H:%M")
+            .to_zoned_datetime(jiff::tz::TimeZone::system())?
+            .strftime("%Y-%m-%dT%H:%M")
             .to_string())
     }
 }

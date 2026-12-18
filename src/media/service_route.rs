@@ -2,9 +2,9 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use anyhow::Context as _;
+use arkret_canonical::Timestamp;
 use arkret_sdk::identity::{DidResolver as _, DidWebResolver, DidWebvhResolver};
 use arkret_sdk::{Did, DidCoreId};
-use chrono::{DateTime, Utc};
 use garth::{ServiceRouteCandidate, ServiceRouteDurableSnapshot, ServiceRouteStateStore};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -273,7 +273,7 @@ pub(crate) async fn authenticated_candidate_from_did(
     service_id: &DidCoreId,
     service_kind: &str,
     did: &Did,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> anyhow::Result<ServiceRouteCandidate> {
     anyhow::ensure!(
         arkret_sdk::project_did_to_core_id(did)? == *service_id,
@@ -446,8 +446,10 @@ mod tests {
     use garth::service_route_material::test_fixture::current_web_route_fixture;
 
     use super::*;
-    fn state(now: DateTime<Utc>) -> ServiceRouteDurableSnapshot {
-        let now = DateTime::from_timestamp_millis(now.timestamp_millis()).unwrap();
+    fn state(now: Timestamp) -> ServiceRouteDurableSnapshot {
+        let now = arkret_canonical::Timestamp::from_millisecond(now.as_millisecond())
+            .ok()
+            .unwrap();
         let fixture = current_web_route_fixture("media.example", MEDIA_SERVICE_KIND, 31);
         let projection = fixture.resolution.projection().unwrap();
         ServiceRouteDurableSnapshot {
@@ -468,7 +470,7 @@ mod tests {
     fn native_method_state_survives_restart_and_cas_rejects_stale_writer() {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().to_path_buf();
-        let snapshot = state(Utc::now());
+        let snapshot = state(arkret_canonical::Timestamp::now());
         let mut first = InksonServiceRouteStore::at_root(root.clone());
         let mut stale = InksonServiceRouteStore::at_root(root.clone());
         first
@@ -489,14 +491,14 @@ mod tests {
     }
     #[test]
     fn accepted_method_state_and_quarantine_cannot_be_erased() {
-        let snapshot = state(Utc::now());
+        let snapshot = state(arkret_canonical::Timestamp::now());
         let mut erased = snapshot.clone();
         erased.method_state = None;
         assert!(guard_monotonic(&snapshot, &erased).is_err());
         let mut quarantined = snapshot.clone();
         quarantined.quarantine = Some(garth::RouteForkQuarantine {
             reason: "native fork".into(),
-            quarantined_at: Utc::now(),
+            quarantined_at: arkret_canonical::Timestamp::now(),
         });
         assert!(guard_monotonic(&quarantined, &snapshot).is_err());
     }

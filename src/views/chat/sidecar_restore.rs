@@ -61,8 +61,8 @@ impl RestoreTask {
 
 struct RestoreRetryEntry {
     running: bool,
-    available_at: Option<chrono::DateTime<chrono::Utc>>,
-    retries: std::collections::VecDeque<chrono::DateTime<chrono::Utc>>,
+    available_at: Option<arkret_canonical::Timestamp>,
+    retries: std::collections::VecDeque<arkret_canonical::Timestamp>,
     schedule: arkret_sdk::RetrySchedule,
 }
 
@@ -82,7 +82,7 @@ impl RestoreRetryBook {
     fn claim(
         &mut self,
         account: &arkret_sdk::AccountId,
-        now: chrono::DateTime<chrono::Utc>,
+        now: arkret_canonical::Timestamp,
         retrying: bool,
     ) -> RestoreAdmission {
         let entry = self
@@ -92,12 +92,11 @@ impl RestoreRetryBook {
                 running: false,
                 available_at: None,
                 retries: Default::default(),
-                schedule: arkret_sdk::RetrySchedule::arkret_default().with_jitter(
-                    arkret_retry::SPEC_JITTER_RATIO,
-                    now.timestamp_millis() as u64,
-                ),
+                schedule: arkret_sdk::RetrySchedule::arkret_default()
+                    .with_jitter(arkret_retry::SPEC_JITTER_RATIO, now.as_millisecond() as u64),
             });
-        let window = chrono::Duration::seconds(arkret_retry::SPEC_RETRY_WINDOW.as_secs() as i64);
+        let window =
+            jiff::SignedDuration::from_secs(arkret_retry::SPEC_RETRY_WINDOW.as_secs() as i64);
         while entry.retries.front().is_some_and(|at| now - *at >= window) {
             entry.retries.pop_front();
         }
@@ -113,7 +112,9 @@ impl RestoreRetryBook {
             available_at = available_at.max(*first + window);
         }
         if available_at > now {
-            return RestoreAdmission::Wait((available_at - now).to_std().unwrap_or_default());
+            return RestoreAdmission::Wait(
+                std::time::Duration::try_from(available_at - now).unwrap_or_default(),
+            );
         }
         if retry {
             entry.retries.push_back(now);
@@ -125,7 +126,7 @@ impl RestoreRetryBook {
     fn finish(
         &mut self,
         account: &arkret_sdk::AccountId,
-        now: chrono::DateTime<chrono::Utc>,
+        now: arkret_canonical::Timestamp,
         retry_hint: Option<Option<std::time::Duration>>,
     ) {
         let Some(entry) = self.endpoints.get_mut(account) else {
@@ -135,10 +136,10 @@ impl RestoreRetryBook {
         if let Some(hint) = retry_hint {
             let delay = entry.schedule.next_delay_with_hint(hint);
             entry.available_at = Some(
-                chrono::Duration::from_std(delay)
+                jiff::SignedDuration::try_from(delay)
                     .ok()
-                    .and_then(|delay| now.checked_add_signed(delay))
-                    .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC),
+                    .and_then(|delay| now.checked_add(delay))
+                    .unwrap_or(arkret_canonical::Timestamp::MAX),
             );
         } else {
             entry.available_at = None;

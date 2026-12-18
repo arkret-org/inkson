@@ -345,7 +345,7 @@ pub fn verified_binding_anchors(
         value
             .validate_for_request(&binding.request().0, service)
             .map_err(|_| RtcClientError::TokenIssuerUnauthorised)?;
-        if &value.scope_ref != scope || !value.is_reusable_at(chrono::Utc::now()) {
+        if &value.scope_ref != scope || !value.is_reusable_at(arkret_canonical::Timestamp::now()) {
             return Err(RtcClientError::TokenIssuerUnauthorised);
         }
         routes.push((service.clone(), value.route.did.clone()));
@@ -426,7 +426,7 @@ impl MediaGovernanceEvidence {
             .ok_or(RtcClientError::MediaPlaintextServiceNotAuthorised)?;
         let service_id = DidCoreId::new(service_id.to_owned())
             .map_err(|_| RtcClientError::MediaPlaintextServiceNotAuthorised)?;
-        let now = chrono::Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let authorized = plaintext_payload.services.iter().any(|service| {
             service.service_id == service_id
                 && service.expires_at.is_none_or(|exp| exp > now)
@@ -692,11 +692,11 @@ pub async fn home_ice_config(
         || response.endpoint != query.endpoint
         || response.scope_ref != query.scope_ref
         || response.call_id != query.call_id
-        || response.issued_at > chrono::Utc::now()
+        || response.issued_at > arkret_canonical::Timestamp::now()
         || response
             .expires_at()
             .map_err(|_| RtcClientError::ParticipantBindingInvalid)?
-            <= chrono::Utc::now()
+            <= arkret_canonical::Timestamp::now()
         || (mode == MediaIceMode::Turn && !response.turn_required)
     {
         return Err(RtcClientError::ParticipantBindingInvalid);
@@ -742,7 +742,7 @@ pub(crate) async fn exchange_focus_credentials(
     .await
     .map_err(|err| RtcClientError::from_api_error(&err))?;
 
-    let now = chrono::Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     verify_call_media_token_outcome(&token_request, &outcome, &anchors, now)
         .map_err(|err| classify_protocol_error(&err))?;
 
@@ -798,7 +798,7 @@ pub(crate) async fn install_focus_media(
         outcome,
         backend_token,
     } = credentials;
-    if outcome.expires_at <= chrono::Utc::now()
+    if outcome.expires_at <= arkret_canonical::Timestamp::now()
         || outcome.focus_id != request.focus_id
         || outcome.call_id.as_str() != request.call_id
         || outcome.scope_ref != request.typed_ids()?.scope
@@ -1053,7 +1053,7 @@ pub fn voluntary_join_context(
     let context = CallMediaJoinContext::Voluntary(CallVoluntaryJoinContext {
         kind: CallVoluntaryJoinKind::Voluntary,
         created_at,
-        expires_at: created_at + chrono::Duration::seconds(60),
+        expires_at: created_at + jiff::SignedDuration::from_secs(60),
         nonce,
         proof: (authority.station_id.as_str() != media_service_id).then(|| {
             CallVoluntaryJoinProof {
@@ -1224,7 +1224,7 @@ mod tests {
             account_id:arkret_wire::AccountId::new(arkret_wire::DidCoreId::new("ak:did_core:web:alice.example").unwrap(),arkret_wire::DidCoreId::new("ak:did_core:web:station.example").unwrap()),
             join_context:Some(arkret_models_collaboration::call_invitation::CallMediaJoinContext::Voluntary(arkret_models_collaboration::call_invitation::CallVoluntaryJoinContext {
                 kind:arkret_models_collaboration::call_invitation::CallVoluntaryJoinKind::Voluntary,
-                created_at:arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now()),expires_at:arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now()+chrono::Duration::seconds(30)),
+                created_at:arkret_sdk::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),expires_at:arkret_sdk::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()+jiff::SignedDuration::from_secs(30)),
                 nonce:arkret_sdk::canonical::base64url_encode([71u8;32]),proof:Some(arkret_models_collaboration::call_invitation::CallVoluntaryJoinProof{verification_method:"did:web:alice.example#device".to_owned(),signature:"unused_by_plaintext_policy_gate".to_owned()}),
             })),
             realm_id: "ak:realm:AVxu7KCm9qmiOqakDKBXUia9rbZ3NBurP875XbqG1rbs".to_owned(),
@@ -1398,7 +1398,8 @@ mod tests {
             .plaintext_visible_services_payload
             .as_mut()
             .unwrap();
-        payload.services[0].expires_at = Some(chrono::Utc::now() - chrono::Duration::seconds(5));
+        payload.services[0].expires_at =
+            Some(arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_secs(5));
         let request = governed_join_request(Some(evidence));
         assert_eq!(
             authorize_media_join(&request).unwrap_err(),
@@ -1434,7 +1435,7 @@ mod tests {
             account_id:arkret_wire::AccountId::new(arkret_wire::DidCoreId::new("ak:did_core:web:alice.example").unwrap(),arkret_wire::DidCoreId::new("ak:did_core:web:station.example").unwrap()),
             join_context:Some(arkret_models_collaboration::call_invitation::CallMediaJoinContext::Voluntary(arkret_models_collaboration::call_invitation::CallVoluntaryJoinContext {
                 kind:arkret_models_collaboration::call_invitation::CallVoluntaryJoinKind::Voluntary,
-                created_at:arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now()),expires_at:arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now()+chrono::Duration::seconds(30)),
+                created_at:arkret_sdk::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),expires_at:arkret_sdk::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()+jiff::SignedDuration::from_secs(30)),
                 nonce:arkret_sdk::canonical::base64url_encode([71u8;32]),proof:Some(arkret_models_collaboration::call_invitation::CallVoluntaryJoinProof{verification_method:"did:web:alice.example#device".to_owned(),signature:"unused_by_plaintext_policy_gate".to_owned()}),
             })),
             realm_id: "ak:realm:AVxu7KCm9qmiOqakDKBXUia9rbZ3NBurP875XbqG1rbs".to_owned(),

@@ -49,7 +49,7 @@ fn test_active_account(did: &str, device_id: &str) -> crate::config::ActiveAccou
 }
 
 fn dummy_grant() -> PersistedSessionGrant {
-    let now = chrono::Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     PersistedSessionGrant {
         session_grant: crate::identity::account_auth::grant_dpop::test_session_grant_secret(
             "test.grant.jwt",
@@ -69,7 +69,7 @@ fn dummy_grant() -> PersistedSessionGrant {
         )
         .unwrap(),
         station_url: url::Url::parse("https://principal.example").unwrap(),
-        grant_expires_at: Some(now + chrono::Duration::seconds(3600)),
+        grant_expires_at: Some(now + jiff::SignedDuration::from_secs(3600)),
         stored_at: now,
         pending_refresh: None,
     }
@@ -89,10 +89,12 @@ fn pending_handoff_for_test(
         holder_jkt: "holder-jkt".to_owned(),
         audience_id: arkret_sdk::DidCoreId::new("ak:did_core:webvh:z6mkfixture:principal.example")
             .unwrap(),
-        expires_at: chrono::Utc::now() + chrono::Duration::minutes(10),
+        expires_at: arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(10),
         lease_id: Some("lease-1".to_owned()),
         lease_fence: Some(1),
-        lease_expires_at: Some(chrono::Utc::now() + chrono::Duration::minutes(15)),
+        lease_expires_at: Some(
+            arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(15),
+        ),
         identity_creation_state: Some(arkret_sdk::IdentityCreationLeaseState::Active),
         reserved_identity: None,
         identity_abandonment: None,
@@ -340,7 +342,8 @@ async fn accepted_setup_reauthentication_restores_the_original_device_after_pend
     .unwrap();
     checkpoint.stage = crate::state::PendingPrincipalRegistrationStage::Accepted;
     handoff.holder_jkt = record.jkt.clone();
-    handoff.lease_expires_at = Some(chrono::Utc::now() - chrono::Duration::minutes(20));
+    handoff.lease_expires_at =
+        Some(arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_mins(20));
     pending.save_signing_seed(&secure, &[23; 32]).unwrap();
     store.begin_pending_login(&account.device_id, Some(&record.jkt));
     store
@@ -415,7 +418,7 @@ async fn accepted_setup_reauthentication_restores_the_original_device_after_pend
         crate::identity::account_auth::registration_checkpoint_disposition(
             &old_checkpoint,
             Some(&old_handoff),
-            chrono::Utc::now()
+            arkret_canonical::Timestamp::now()
         ),
         garth::RegistrationCheckpointDisposition::ContinuesIdentityCreation
     );
@@ -783,13 +786,13 @@ fn server_identity_creation_states_ignore_local_returning_candidates() {
             identity_creation_lease_id: "lease-fixture".to_owned(),
             fence: 1,
             state: arkret_sdk::IdentityCreationLeaseState::Active,
-            expires_at: Utc::now() + chrono::Duration::minutes(15),
+            expires_at: arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(15),
             reserved_identity: None,
         },
     ));
     let busy = AccountHandoffDisposition::IdentityCreationBusy {
         retry_after_ms: 1_000,
-        expires_at: Utc::now() + chrono::Duration::minutes(15),
+        expires_at: arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(15),
     };
 
     assert_eq!(

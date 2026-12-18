@@ -81,9 +81,9 @@ fn agent_metadata_from_mentions_recovers_selector_audit_metadata() {
             )
             .with_mention_text_original("@alice:example.com/summary")
             .with_resolved_at(
-                chrono::DateTime::parse_from_rfc3339("2026-06-12T00:00:00.000Z")
-                    .unwrap()
-                    .with_timezone(&chrono::Utc),
+                "2026-06-12T00:00:00.000Z"
+                    .parse::<arkret_canonical::Timestamp>()
+                    .unwrap(),
             ),
         )],
         crypto_state: MessageCryptoState::Plaintext,

@@ -50,14 +50,16 @@ use crate::views::helpers::short_protocol_id;
 /// Resolve the relative expiry picker choice into a typed UTC `clears_at`
 /// (profiles-presence.md §3.6). `never` (and anything unrecognized) means no
 /// expiry; canonical wire formatting remains owned by the SDK serializer.
-pub(crate) fn presence_expiry_to_clears_at(choice: &str) -> Option<chrono::DateTime<chrono::Utc>> {
-    let now = chrono::Utc::now();
+pub(crate) fn presence_expiry_to_clears_at(choice: &str) -> Option<arkret_canonical::Timestamp> {
+    let now = arkret_canonical::Timestamp::now();
     let clears_at = match choice {
-        "30m" => now + chrono::Duration::minutes(30),
-        "1h" => now + chrono::Duration::hours(1),
+        "30m" => now + jiff::SignedDuration::from_mins(30),
+        "1h" => now + jiff::SignedDuration::from_hours(1),
         "today" => {
-            let next_midnight = now.date_naive().succ_opt()?.and_hms_opt(0, 0, 0)?;
-            chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(next_midnight, chrono::Utc)
+            let next_midnight = now.utc_datetime().date().tomorrow().ok()?.at(0, 0, 0, 0);
+            arkret_canonical::Timestamp::from_jiff(
+                jiff::tz::TimeZone::UTC.to_timestamp(next_midnight).ok()?,
+            )
         }
         _ => return None,
     };
@@ -518,7 +520,7 @@ pub(crate) async fn save_contact_remark_edit(
             return Ok(crate::account_data::ContactRemark::new(
                 principal_id,
                 "",
-                chrono::Utc::now(),
+                arkret_canonical::Timestamp::now(),
             ));
         }
         let row: arkret_sdk::AccountDataEntry = serde_json::from_value(result)?;

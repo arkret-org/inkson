@@ -105,7 +105,7 @@ fn presence_expiry_choice_resolves_to_future_clears_at() {
         let clears_at = presence_expiry_to_clears_at(choice)
             .unwrap_or_else(|| panic!("{choice} must resolve to a clears_at"));
         assert!(
-            clears_at > chrono::Utc::now(),
+            clears_at > arkret_canonical::Timestamp::now(),
             "{choice} must be in the future"
         );
     }

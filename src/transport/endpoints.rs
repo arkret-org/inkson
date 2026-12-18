@@ -285,7 +285,7 @@ impl MlsEndpoints<'_> {
             authority,
             &device_id,
             &owner.authorization_event_ref,
-            chrono::Utc::now(),
+            arkret_canonical::Timestamp::now(),
         )?;
         for record in records {
             let bytes = arkret_sdk::base64url_decode(record.keypackage.as_bytes())?;
@@ -529,7 +529,7 @@ impl MlsEndpoints<'_> {
         // A remote claim is relayed durably. Replay the exact frozen body
         // until its result arrives; re-signing or minting a new request would
         // reserve a different KeyPackage on every retry.
-        let deadline = crate::clock::now_utc() + chrono::Duration::seconds(30);
+        let deadline = crate::clock::now_utc() + jiff::SignedDuration::from_secs(30);
         let outcome = loop {
             match self.transport.http().keypackages_claim(&body).await {
                 Ok(outcome) => break outcome,
@@ -552,7 +552,7 @@ impl MlsEndpoints<'_> {
         if receipt.source_id != expected_service_binding.source_id
             || receipt.destination_id != expected_service_binding.destination_id
             || receipt.request_digest != expected_request_digest
-            || receipt.expires_at <= chrono::Utc::now()
+            || receipt.expires_at <= arkret_canonical::Timestamp::now()
         {
             anyhow::bail!(
                 "KeyPackage claim receipt does not bind the exact authorized request and service route"
@@ -583,7 +583,7 @@ impl MlsEndpoints<'_> {
         garth::endpoint_auth::verify_claim_endpoints(
             crate::secure_key_store::default_secure_key_store("inkson").as_ref(),
             &outcome,
-            Some(chrono::Utc::now()),
+            Some(arkret_canonical::Timestamp::now()),
         )
         .await?;
         Ok(outcome)

@@ -13,7 +13,7 @@ fn encrypt_reaction_with_device_snapshot(
     account: &arkret_sdk::AccountId,
     device: &arkret_sdk::DeviceId,
     target: &arkret_sdk::MessageId,
-    at: chrono::DateTime<chrono::Utc>,
+    at: arkret_canonical::Timestamp,
     emoji: &str,
 ) -> Result<EncryptedReaction, MlsRuntimeError> {
     let scope = fixture::content::scope(realm, None);
@@ -78,7 +78,8 @@ fn non_minimal_reaction_never_forces_commit_and_persists_in_place() {
     super::seed_current_group_state_ref(&mut state, realm);
     let base_epoch = state.mls_checkpoint_for(realm).unwrap().epoch;
     let mut overdue = state.mls_checkpoint_for(realm).unwrap();
-    overdue.epoch_started_at = chrono::Utc::now() - chrono::Duration::hours(2);
+    overdue.epoch_started_at =
+        arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_hours(2);
     state.save_mls_checkpoint(realm, overdue).unwrap();
 
     let target = arkret_sdk::MessageId::from_event_id(
@@ -91,7 +92,7 @@ fn non_minimal_reaction_never_forces_commit_and_persists_in_place() {
         &fixture::authority(actor),
         &fixture::device_id(device),
         &target,
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
         "👍",
     )
     .unwrap();

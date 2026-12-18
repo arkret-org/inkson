@@ -51,7 +51,7 @@ async fn fixture() -> Fixture {
             device_id: account.device_id.clone(),
             station_url: account.server_url.clone(),
             grant_expires_at: None,
-            stored_at: chrono::Utc::now(),
+            stored_at: arkret_canonical::Timestamp::now(),
             pending_refresh: None,
         };
         user.save_secret(

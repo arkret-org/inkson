@@ -176,7 +176,7 @@ fn verify_retired_response(
     entry: &ContentRecoveryInventoryEntry,
     inventory_digest: &arkret_sdk::Hash,
     home_station_id: &DidCoreId,
-    verified_at: chrono::DateTime<chrono::Utc>,
+    verified_at: arkret_canonical::Timestamp,
 ) -> Result<ContentScopeCleanup> {
     response.validate_for_request(request)?;
     let ContentRecoveryScopeCleanupResponseBody::Retired(retired) = response.delivery else {
@@ -188,12 +188,10 @@ fn verify_retired_response(
         .context("retirement attestor signing key missing")?;
     let proof = &retired.cleanup.retirement_proof;
     let delivery = &retired.delivery_attestation;
-    let delivery_ttl = delivery
-        .expires_at
-        .signed_duration_since(delivery.attested_at);
+    let delivery_ttl = delivery.expires_at.duration_since(delivery.attested_at);
     ensure!(
-        delivery_ttl > chrono::Duration::zero()
-            && delivery_ttl <= chrono::Duration::seconds(300)
+        delivery_ttl > jiff::SignedDuration::ZERO
+            && delivery_ttl <= jiff::SignedDuration::from_secs(300)
             && verified_at >= delivery.attested_at
             && verified_at < delivery.expires_at,
         "retirement delivery attestation expired or outside bounded validity window"

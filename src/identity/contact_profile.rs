@@ -19,7 +19,7 @@ use arkret_models_collaboration::actor_profile_resolution::ConfirmedDisplayNameS
 
 use crate::account_data::ContactRemark;
 
-type RealmReads = tokio::sync::Mutex<BTreeMap<arkret_sdk::ActorId, chrono::DateTime<chrono::Utc>>>;
+type RealmReads = tokio::sync::Mutex<BTreeMap<arkret_sdk::ActorId, arkret_canonical::Timestamp>>;
 
 #[derive(Default)]
 struct ProfileDirectory {
@@ -60,7 +60,7 @@ pub(crate) fn current_display_name(
         .read()
         .unwrap_or_else(|poison| poison.into_inner())
         .rows
-        .view(realm_id, actor_id, chrono::Utc::now())
+        .view(realm_id, actor_id, arkret_canonical::Timestamp::now())
         .displayable()
         .map(|profile| profile.display_name.clone())
 }
@@ -75,7 +75,12 @@ pub(crate) fn confirmed_display_name_state(
         .read()
         .unwrap_or_else(|poison| poison.into_inner())
         .rows
-        .confirmed_display_name_state(realm_id, actor_id, remark, chrono::Utc::now())
+        .confirmed_display_name_state(
+            realm_id,
+            actor_id,
+            remark,
+            arkret_canonical::Timestamp::now(),
+        )
 }
 
 /// Resolve the actors in `realm_id` that are due for a read and install every
@@ -106,7 +111,7 @@ pub(crate) async fn refresh(
             .get(&realm_id)
             .is_some_and(|entry| Arc::ptr_eq(entry, &gate))
     };
-    let now = chrono::Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     retry_at.retain(|_, deadline| *deadline > now);
     let pending = {
         let directory = DIRECTORY
@@ -144,9 +149,12 @@ pub(crate) async fn refresh(
             return Ok(());
         }
         match outcome {
-            Ok(response) => directory
-                .rows
-                .record(&realm_id, chunk, response, chrono::Utc::now()),
+            Ok(response) => directory.rows.record(
+                &realm_id,
+                chunk,
+                response,
+                arkret_canonical::Timestamp::now(),
+            ),
             Err(error) => {
                 let wire = crate::api_error::api_error_status_and_envelope(error.inner());
                 if error.is_auth_expired()
@@ -160,11 +168,11 @@ pub(crate) async fn refresh(
                     .and_then(|(_, problem)| problem.retry_after_ms())
                     .unwrap_or(0)
                     .max(30_000);
-                let deadline = chrono::Utc::now()
-                    .checked_add_signed(chrono::TimeDelta::milliseconds(
+                let deadline = arkret_canonical::Timestamp::now()
+                    .checked_add(jiff::SignedDuration::from_millis(
                         delay.min(i64::MAX as u64 / 2) as i64,
                     ))
-                    .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC);
+                    .unwrap_or(arkret_canonical::Timestamp::MAX);
                 for peer in chunk {
                     retry_at.insert(peer.clone(), deadline);
                 }
@@ -188,7 +196,7 @@ pub(crate) fn current_verified_display_name(
         .read()
         .unwrap_or_else(|poison| poison.into_inner())
         .rows
-        .view(realm_id, actor_id, chrono::Utc::now())
+        .view(realm_id, actor_id, arkret_canonical::Timestamp::now())
         .current_evidence()
         .map(|evidence| evidence.actor_profile.display_name.clone())
 }

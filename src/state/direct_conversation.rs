@@ -61,7 +61,7 @@ impl LocalStateStore {
         &mut self,
         local: &arkret_models_collaboration::contact_trust::ContactVerificationDevice,
         signed: arkret_models_collaboration::contact_trust::ContactComparison,
-        now: chrono::DateTime<chrono::Utc>,
+        now: arkret_canonical::Timestamp,
     ) -> anyhow::Result<LocalStatePersistBarrier> {
         self.ensure_cached_loaded();
         arkret_signatures::contact_trust::verify_contact_comparison(&signed)?;
@@ -493,7 +493,7 @@ mod tests {
                 .record_comparison_at(
                     local,
                     signed.clone(),
-                    request.expires_at - chrono::Duration::seconds(1),
+                    request.expires_at - jiff::SignedDuration::from_secs(1),
                 )
                 .unwrap();
             drop(store);

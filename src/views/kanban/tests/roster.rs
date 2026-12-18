@@ -217,7 +217,7 @@ fn assignment_mutations_preserve_same_principal_accounts_at_different_stations()
                     "did:web:author.example",
                 )
                 .unwrap(),
-                created_at: chrono::Utc::now(),
+                created_at: arkret_canonical::Timestamp::now(),
                 updated_by: None,
                 updated_at: None,
             },
@@ -498,7 +498,7 @@ fn member_display_label_uses_identity_name_when_no_verified_handle_exists() {
             display_name: "Alice".to_owned(),
             avatar_blob_ref: None,
         },
-        asserted_at: chrono::Utc::now(),
+        asserted_at: arkret_canonical::Timestamp::now(),
         expires_at: None,
         proof: MemberIdentityProof {
             verification_method: arkret_sdk::DidUrl::new("did:web:acme.example#key-1").unwrap(),

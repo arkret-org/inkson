@@ -20,7 +20,7 @@ pub fn invite_create_structured(
     let mut payload = arkret_models_kernel::governance::membership_invite::InviteCreatePayload::new(
         invitee_account_id,
         digest,
-        chrono::Utc::now() + chrono::Duration::days(7),
+        arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_hours((7) * 24),
     );
     if let Some(role) = role {
         payload = payload

@@ -19,7 +19,8 @@ spec-conformance = [
     "dep:arkret-push",
     "dep:arkret-sdk",
     "dep:arkret-signatures",
-    "dep:chrono",
+    "dep:jiff",
+    "dep:arkret-canonical",
     "dep:ed25519-dalek",
     "dep:serde",
     "dep:serde_json",
@@ -42,11 +43,12 @@ spec-conformance = [
 ]
 
 [dependencies]
+arkret-canonical = { workspace = true, optional = true }
 anyhow = { workspace = true, optional = true }
 arkret-push = { workspace = true, optional = true }
 arkret-sdk = { workspace = true, optional = true }
 arkret-signatures = { workspace = true, optional = true }
-chrono = { workspace = true, optional = true }
+jiff = { workspace = true, optional = true }
 ed25519-dalek = { workspace = true, optional = true }
 serde = { workspace = true, optional = true, features = ["derive"] }
 serde_json = { workspace = true, optional = true }

@@ -209,7 +209,9 @@ impl AcceptedGroupState {
             tree_ref.clone(),
         )
         .unwrap();
-        let at = arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now());
+        let at = arkret_sdk::canonical::normalize_timestamp_canonical(
+            arkret_canonical::Timestamp::now(),
+        );
         let event = arkret_sdk::TypedEventDraft::<arkret_sdk::event_spec::MlsCommit>::new(
             scope(),
             author_group.local_actor_id().clone(),

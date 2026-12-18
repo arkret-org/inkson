@@ -38,7 +38,8 @@ enum Input {
 
 pub(super) fn build(value: Value) -> Result<Value> {
     let input: Input = serde_json::from_value(value)?;
-    let at = arkret_sdk::canonical::normalize_timestamp_canonical(chrono::Utc::now());
+    let at =
+        arkret_sdk::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let (mut event, controller_account_id, controller_did, action) = match input {
         Input::AccountData {
             realm_id,

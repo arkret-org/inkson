@@ -11,6 +11,8 @@
 
 use std::collections::HashMap;
 
+#[cfg(test)]
+use arkret_canonical::Timestamp;
 /// The locale the client renders in.
 ///
 /// This is [`arkret_locale::UiLocale`] — the same closed set coauth's server
@@ -26,8 +28,6 @@ use std::collections::HashMap;
 /// right-to-left locale stays a change in one crate rather than an audit of
 /// every layout.
 pub use arkret_locale::{TextDirection, UiLocale};
-#[cfg(test)]
-use chrono::{DateTime, Utc};
 use glory::Cage;
 use serde::{Deserialize, Serialize};
 
@@ -232,10 +232,16 @@ pub fn missing_translation_snapshot() -> Vec<(String, String)> {
 
 #[cfg(test)]
 /// Format a UTC timestamp with locale-specific ordering.
-pub fn format_datetime(locale: UiLocale, timestamp: DateTime<Utc>) -> String {
+pub fn format_datetime(locale: UiLocale, timestamp: Timestamp) -> String {
     match locale {
-        UiLocale::En => timestamp.format("%b %d, %Y %H:%M UTC").to_string(),
-        UiLocale::Zh => timestamp.format("%Y年%m月%d日 %H:%M UTC").to_string(),
+        UiLocale::En => timestamp
+            .utc_datetime()
+            .strftime("%b %d, %Y %H:%M UTC")
+            .to_string(),
+        UiLocale::Zh => timestamp
+            .utc_datetime()
+            .strftime("%Y年%m月%d日 %H:%M UTC")
+            .to_string(),
     }
 }
 

@@ -189,7 +189,7 @@ pub(super) fn toggle_sidebar_realm_pin(
         typed_realm_id,
         existing.as_ref(),
         next_pinned,
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     );
     state_store.write(|store| store.set_realm_remark(realm_id.clone(), next.clone()));
     crate::components::feedback::toast_success(
@@ -225,7 +225,7 @@ pub(super) fn toggle_sidebar_contact_pin(
         actor_id.clone(),
         existing.as_ref(),
         next_pinned,
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     );
     state_store.write(|store| store.set_contact_remark(actor_id.to_string(), next.clone()));
     crate::components::feedback::toast_success(

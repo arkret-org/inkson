@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 
 use super::*;
 
@@ -135,9 +135,9 @@ fn translation_lookup_fallback() {
 
 #[test]
 fn locale_formatters_are_stable() {
-    let timestamp = DateTime::parse_from_rfc3339("2026-04-29T07:08:09.000Z")
-        .unwrap()
-        .with_timezone(&Utc);
+    let timestamp = "2026-04-29T07:08:09.000Z"
+        .parse::<arkret_canonical::Timestamp>()
+        .unwrap();
 
     assert_eq!(
         format_datetime(UiLocale::En, timestamp),

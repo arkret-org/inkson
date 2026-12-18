@@ -2,8 +2,8 @@
 
 use std::sync::{Mutex, OnceLock, PoisonError};
 
-use chrono::{Duration, Utc};
 use garth::{PrefetchedRouteSource, ServiceRouteEvaluator};
+use jiff::SignedDuration;
 
 use crate::wire_helpers::validate_cursor;
 
@@ -17,8 +17,8 @@ struct DirectoryRouteCacheEntry {
     candidate_base: String,
     service_id: arkret_sdk::DidCoreId,
     route_base: String,
-    valid_until: chrono::DateTime<Utc>,
-    last_used_at: chrono::DateTime<Utc>,
+    valid_until: arkret_canonical::Timestamp,
+    last_used_at: arkret_canonical::Timestamp,
     evaluator: DirectoryRouteEvaluator,
 }
 
@@ -89,7 +89,7 @@ pub async fn verified_directory_client(
     candidate_base_url: &str,
 ) -> anyhow::Result<arkret_sdk::http_client::Client> {
     let candidate = directory_candidate_url(candidate_base_url)?.to_string();
-    let now = Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     if let Some(route_base) = {
         let mut cache = directory_route_cache()
             .lock()
@@ -161,7 +161,7 @@ pub async fn verified_directory_client(
                 last_used_at: now,
                 evaluator: ServiceRouteEvaluator::new(
                     crate::media::service_route::InksonServiceRouteStore::open_default(),
-                    Duration::seconds(DIRECTORY_ROUTE_CACHE_TTL_SECONDS),
+                    SignedDuration::from_secs(DIRECTORY_ROUTE_CACHE_TTL_SECONDS),
                 )
                 .map_err(|error| anyhow::anyhow!("create Directory route evaluator: {error}"))?,
             }

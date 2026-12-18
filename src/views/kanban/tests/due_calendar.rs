@@ -42,11 +42,11 @@ fn parse_card_labels_trims_and_deduplicates() {
 fn due_calendar_parses_date_and_rfc3339_values() {
     assert_eq!(
         parse_due_calendar_date("2026-06-09"),
-        Some(NaiveDate::from_ymd_opt(2026, 6, 9).unwrap())
+        Some(jiff::civil::Date::new(2026, 6, 9).unwrap())
     );
     assert_eq!(
         parse_due_calendar_date("2026-06-09T18:30:00.000Z"),
-        Some(NaiveDate::from_ymd_opt(2026, 6, 9).unwrap())
+        Some(jiff::civil::Date::new(2026, 6, 9).unwrap())
     );
     assert_eq!(parse_due_calendar_date("unscheduled"), None);
 }
@@ -73,7 +73,7 @@ fn exercise_due_calendar(app: glory::App) {
     let value = app.scope().cage("2026-06-09T18:30:00.000Z".to_owned());
     let month = app
         .scope()
-        .cage(NaiveDate::from_ymd_opt(2026, 6, 1).unwrap());
+        .cage(jiff::civil::Date::new(2026, 6, 1).unwrap());
     let locale = app.scope().cage(crate::i18n::UiLocale::En);
     app.mount(due_calendar_widget(
         app.scope(),
@@ -96,7 +96,7 @@ fn exercise_due_calendar(app: glory::App) {
     assert_eq!(value.get_untracked(), "2026-06-10");
     assert_eq!(
         month.get_untracked(),
-        NaiveDate::from_ymd_opt(2026, 6, 1).unwrap()
+        jiff::civil::Date::new(2026, 6, 1).unwrap()
     );
     locale.revise(|locale| *locale = crate::i18n::UiLocale::Zh);
     app.flush().unwrap();

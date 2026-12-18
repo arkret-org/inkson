@@ -178,7 +178,7 @@ mod tests {
             .unwrap(),
             station_url: url::Url::parse("https://coland.example").unwrap(),
             grant_expires_at: None,
-            stored_at: chrono::Utc::now(),
+            stored_at: arkret_canonical::Timestamp::now(),
             pending_refresh: None,
         }
     }

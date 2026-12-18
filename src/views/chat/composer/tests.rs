@@ -132,7 +132,7 @@ fn prior_private_session(controller: arkret_sdk::AccountId) -> crate::sidecar::H
         reviewed_audience: None,
         effective_endpoints: vec![],
         migrated_draft: "an old private draft".into(),
-        opened_at: chrono::Utc::now(),
+        opened_at: arkret_canonical::Timestamp::now(),
     }
 }
 

@@ -66,7 +66,7 @@ fn signing_status(account: &arkret_sdk::AccountId, device: &str) -> String {
             account,
             &device,
             &auth,
-            chrono::Utc::now(),
+            arkret_canonical::Timestamp::now(),
         )
         .ok()?;
         let generation = &entry.bundle.generation_entries.last()?.certificate;
@@ -99,11 +99,17 @@ fn signing_status(account: &arkret_sdk::AccountId, device: &str) -> String {
                         ("issuer", short_protocol_id(leaf.issuer_device_id.as_str())),
                         (
                             "expiry",
-                            leaf.expires_at.format("%Y-%m-%d %H:%M UTC").to_string(),
+                            leaf.expires_at
+                                .utc_datetime()
+                                .strftime("%Y-%m-%d %H:%M UTC")
+                                .to_string(),
                         ),
                     ],
                 ));
-                if leaf.expires_at <= chrono::Utc::now() + chrono::Duration::days(7) {
+                if leaf.expires_at
+                    <= arkret_canonical::Timestamp::now()
+                        + jiff::SignedDuration::from_hours((7) * 24)
+                {
                     lines.push(tr("settings.devices.renew_soon"));
                 }
             }
@@ -240,7 +246,7 @@ impl PairingApprovalReview {
             account_id: resolved.target_proof.account_id.to_string(),
             gate_audience: bootstrap.gate_audience_uri.clone(),
             pairing_code: bootstrap.pairing_code.as_str().to_owned(),
-            expires_at: bootstrap.expires_at.to_rfc3339(),
+            expires_at: bootstrap.expires_at.format_rfc3339(false),
         }
     }
 }
@@ -409,7 +415,7 @@ impl DevicePage {
                                         &server_challenge,
                                         &scope.authority,
                                         &claimed.target_proof,
-                                        chrono::Utc::now(),
+                                        arkret_canonical::Timestamp::now(),
                                     ) {
                                         accept_resolved.revise(|value| { *value = String::new(); });
                                         accept_status.revise(|value| { *value = format!(
@@ -558,7 +564,7 @@ impl DevicePage {
                                         &server_challenge,
                                         &scope.authority,
                                         &target_proof,
-                                        chrono::Utc::now(),
+                                        arkret_canonical::Timestamp::now(),
                                     ) {
                                         accept_resolved.revise(|value| { *value = String::new(); });
                                         accept_status.revise(|value| { *value = format!(

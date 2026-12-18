@@ -28,8 +28,9 @@
 //! captured grant stops automatic presentation without deleting the journal:
 //! expiry/rotation of that one grant does not prove its browser chain is dead.
 
+use arkret_canonical::Timestamp;
 use arkret_sdk::http_client::{Auth, ClientBuilder};
-use chrono::{DateTime, Duration, Utc};
+use jiff::SignedDuration;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroize as _;
 
@@ -86,7 +87,7 @@ pub struct PendingLogout {
     /// Stable account identity, for diagnostics only.
     pub principal_id: arkret_sdk::DidCoreId,
     /// When the intent was journalled. Bounds automatic holder presentation.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 impl std::fmt::Debug for PendingLogout {
@@ -146,8 +147,8 @@ impl PendingLogout {
     }
 
     /// Stop automatic presentation and release the expired capture.
-    pub fn automatic_retry_expired(&self, now: DateTime<Utc>) -> bool {
-        now - self.created_at >= Duration::hours(AUTOMATIC_RETRY_MAX_AGE_HOURS)
+    pub fn automatic_retry_expired(&self, now: Timestamp) -> bool {
+        now - self.created_at >= SignedDuration::from_hours(AUTOMATIC_RETRY_MAX_AGE_HOURS)
     }
 
     /// True when there is a server-side grant chain to terminate. Requires the
@@ -193,7 +194,7 @@ pub async fn execute_pending_logout(
     record: &PendingLogout,
     store: &dyn crate::secure_key_store::SecureKeyStore,
 ) -> LogoutRunOutcome {
-    execute_pending_logout_with(record, store, Utc::now(), || {
+    execute_pending_logout_with(record, store, arkret_canonical::Timestamp::now(), || {
         hard_logout_at_authority(record)
     })
     .await
@@ -204,7 +205,7 @@ async fn execute_pending_logout_with<
 >(
     record: &PendingLogout,
     store: &dyn crate::secure_key_store::SecureKeyStore,
-    now: DateTime<Utc>,
+    now: Timestamp,
     perform: impl FnOnce() -> F,
 ) -> LogoutRunOutcome {
     if record.automatic_retry_expired(now) {
@@ -253,7 +254,11 @@ async fn execute_pending_logout_with<
                 }
                 _ => None,
             });
-            attempt.finish(outcome, now.max(Utc::now()), retry_after);
+            attempt.finish(
+                outcome,
+                now.max(arkret_canonical::Timestamp::now()),
+                retry_after,
+            );
             tracing::warn!(
                 code = ?sdk_error.and_then(arkret_sdk::http_client::Error::error_code),
                 ?outcome,
@@ -474,7 +479,7 @@ pub fn clear_pending_logout(
 
 /// Store-injectable core of the pending-logout retry.
 pub async fn run_pending_logout_with_store(
-    now: DateTime<Utc>,
+    now: Timestamp,
     store: &dyn crate::secure_key_store::SecureKeyStore,
 ) {
     let records = match restore_pending_logouts(store) {
@@ -498,7 +503,7 @@ mod tests {
     use super::*;
     use crate::secure_key_store::SecureKeyStore as _;
 
-    pub(super) fn base_record(created_at: DateTime<Utc>) -> PendingLogout {
+    pub(super) fn base_record(created_at: Timestamp) -> PendingLogout {
         PendingLogout {
             authority: arkret_sdk::AccountId::new(
                 arkret_sdk::DidCoreId::new("ak:did_core:web:alice.example").unwrap(),
@@ -532,7 +537,7 @@ mod tests {
         }
     }
 
-    fn isolated_record(now: DateTime<Utc>, case: &str) -> PendingLogout {
+    fn isolated_record(now: Timestamp, case: &str) -> PendingLogout {
         let mut record = base_record(now);
         record.authority = arkret_sdk::AccountId::new(
             arkret_sdk::DidCoreId::new(format!("ak:did_core:web:logout-{case}.example")).unwrap(),
@@ -544,7 +549,7 @@ mod tests {
 
     #[test]
     fn record_round_trips_through_json() {
-        let record = base_record(Utc::now());
+        let record = base_record(arkret_canonical::Timestamp::now());
         let json = serde_json::to_string(&record).unwrap();
         let parsed: PendingLogout = serde_json::from_str(&json).unwrap();
         assert_eq!(record, parsed);
@@ -554,7 +559,7 @@ mod tests {
     fn record_round_trips_through_secure_store() {
         use crate::secure_key_store::MemorySecureKeyStore;
         let store = MemorySecureKeyStore::default();
-        let record = base_record(Utc::now());
+        let record = base_record(arkret_canonical::Timestamp::now());
         assert!(restore_pending_logouts(&store).unwrap().is_empty());
         persist_pending_logout(&record, &store).unwrap();
         assert_eq!(
@@ -567,24 +572,23 @@ mod tests {
 
     #[test]
     fn automatic_retry_age_does_not_prove_chain_termination() {
-        let now = Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let fresh = base_record(now);
         assert!(!fresh.automatic_retry_expired(now));
-        assert!(
-            !fresh
-                .automatic_retry_expired(now + Duration::hours(AUTOMATIC_RETRY_MAX_AGE_HOURS - 1))
-        );
-        assert!(
-            fresh.automatic_retry_expired(now + Duration::hours(AUTOMATIC_RETRY_MAX_AGE_HOURS))
-        );
-        assert!(
-            fresh.automatic_retry_expired(now + Duration::hours(AUTOMATIC_RETRY_MAX_AGE_HOURS + 1))
-        );
+        assert!(!fresh.automatic_retry_expired(
+            now + SignedDuration::from_hours(AUTOMATIC_RETRY_MAX_AGE_HOURS - 1)
+        ));
+        assert!(fresh.automatic_retry_expired(
+            now + SignedDuration::from_hours(AUTOMATIC_RETRY_MAX_AGE_HOURS)
+        ));
+        assert!(fresh.automatic_retry_expired(
+            now + SignedDuration::from_hours(AUTOMATIC_RETRY_MAX_AGE_HOURS + 1)
+        ));
     }
 
     #[test]
     fn has_coauth_revoke_requires_all_holder_material() {
-        let now = Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         assert!(base_record(now).has_coauth_revoke());
 
         let mut no_grant = base_record(now);
@@ -617,7 +621,7 @@ mod tests {
         // Missing captured material must neither initiate a request nor claim
         // the server-side chain was terminated.
         let store = MemorySecureKeyStore::default();
-        let mut record = base_record(Utc::now());
+        let mut record = base_record(arkret_canonical::Timestamp::now());
         record.session_grant = None;
         record.base_url = url::Url::parse("https://unused.example").unwrap();
         persist_pending_logout(&record, &store).unwrap();
@@ -670,7 +674,7 @@ mod tests {
         use std::cell::Cell;
 
         use crate::secure_key_store::{MemorySecureKeyStore, SecureKeyStore};
-        let now = Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let record = isolated_record(now, "holder-refusal");
         let store = MemorySecureKeyStore::default();
         store
@@ -678,7 +682,11 @@ mod tests {
             .unwrap();
         persist_pending_logout(&record, &store).unwrap();
         let calls = Cell::new(0);
-        for later in [now, now + Duration::seconds(1), now + Duration::minutes(10)] {
+        for later in [
+            now,
+            now + SignedDuration::from_secs(1),
+            now + SignedDuration::from_mins(10),
+        ] {
             let result = execute_pending_logout_with(&record, &store, later, || async {
                 calls.set(calls.get() + 1);
                 Err(anyhow::Error::new(arkret_sdk::http_client::Error::Api {
@@ -713,7 +721,7 @@ mod tests {
         use std::cell::Cell;
 
         use crate::secure_key_store::MemorySecureKeyStore;
-        let now = Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let record = isolated_record(now, "transient");
         let store = MemorySecureKeyStore::default();
         persist_pending_logout(&record, &store).unwrap();
@@ -731,22 +739,28 @@ mod tests {
         })
         .await;
         assert_eq!(first, LogoutRunOutcome::Retain);
-        let early =
-            execute_pending_logout_with(&record, &store, now + Duration::seconds(119), || async {
-                panic!("must not retry before the server hint")
-            })
-            .await;
+        let early = execute_pending_logout_with(
+            &record,
+            &store,
+            now + SignedDuration::from_secs(119),
+            || async { panic!("must not retry before the server hint") },
+        )
+        .await;
         assert_eq!(early, LogoutRunOutcome::Retain);
         assert_eq!(
             restore_pending_logouts(&store).unwrap(),
             vec![record.clone()]
         );
-        let done =
-            execute_pending_logout_with(&record, &store, now + Duration::seconds(121), || async {
+        let done = execute_pending_logout_with(
+            &record,
+            &store,
+            now + SignedDuration::from_secs(121),
+            || async {
                 calls.set(calls.get() + 1);
                 Ok(AccountLogoutRunOutcome::Terminated)
-            })
-            .await;
+            },
+        )
+        .await;
         assert_eq!(done, LogoutRunOutcome::Completed);
         assert_eq!(calls.get(), 2);
         assert!(restore_pending_logouts(&store).unwrap().is_empty());
@@ -755,7 +769,7 @@ mod tests {
     #[tokio::test]
     async fn missing_captured_key_is_not_treated_as_confirmed_logout() {
         use crate::secure_key_store::MemorySecureKeyStore;
-        let now = Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let mut record = isolated_record(now, "missing-key");
         record.device_seed_b64 = None;
         let store = MemorySecureKeyStore::default();
@@ -771,9 +785,9 @@ mod tests {
     #[tokio::test]
     async fn expired_capture_releases_journal_without_presenting_holder_or_current_credentials() {
         use crate::secure_key_store::{MemorySecureKeyStore, SecureKeyStore};
-        let now = Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let record = isolated_record(
-            now - Duration::hours(AUTOMATIC_RETRY_MAX_AGE_HOURS),
+            now - SignedDuration::from_hours(AUTOMATIC_RETRY_MAX_AGE_HOURS),
             "expired",
         );
         let store = MemorySecureKeyStore::default();
@@ -806,7 +820,7 @@ mod tests {
         use std::future::Future;
 
         use crate::secure_key_store::MemorySecureKeyStore;
-        let now = Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let record = isolated_record(now, "cancelled");
         let store = MemorySecureKeyStore::default();
         persist_pending_logout(&record, &store).unwrap();
@@ -834,7 +848,7 @@ mod tests {
         let complete = execute_pending_logout_with(
             &record,
             &store,
-            Utc::now() + Duration::seconds(2),
+            arkret_canonical::Timestamp::now() + SignedDuration::from_secs(2),
             || async { Ok(AccountLogoutRunOutcome::Terminated) },
         )
         .await;
@@ -845,7 +859,7 @@ mod tests {
     #[tokio::test]
     async fn invalid_captured_seed_blocks_before_any_authority_request() {
         use crate::secure_key_store::MemorySecureKeyStore;
-        let record = isolated_record(Utc::now(), "invalid-seed");
+        let record = isolated_record(arkret_canonical::Timestamp::now(), "invalid-seed");
         let store = MemorySecureKeyStore::default();
         persist_pending_logout(&record, &store).unwrap();
         assert_eq!(
@@ -862,7 +876,7 @@ mod tests {
     #[tokio::test]
     async fn completion_of_an_old_logout_does_not_clear_a_new_captured_holder() {
         use crate::secure_key_store::{MemorySecureKeyStore, SecureKeyStore};
-        let now = Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let old = isolated_record(now, "replacement");
         let mut newer = old.clone();
         newer.session_grant = Some(
@@ -870,7 +884,7 @@ mod tests {
                 "new captured grant",
             ),
         );
-        newer.created_at = now + Duration::seconds(1);
+        newer.created_at = now + SignedDuration::from_secs(1);
         let store = MemorySecureKeyStore::default();
         store
             .store_secret("auth.session_grant.v1", "current authenticated grant")
@@ -916,7 +930,7 @@ mod tests {
     #[tokio::test]
     async fn separate_grants_keep_independent_durable_logout_obligations() {
         let store = crate::secure_key_store::MemorySecureKeyStore::new();
-        let old = isolated_record(Utc::now(), "parallel-grants");
+        let old = isolated_record(arkret_canonical::Timestamp::now(), "parallel-grants");
         let mut newer = old.clone();
         newer.session_grant = Some(
             crate::identity::account_auth::grant_dpop::test_session_grant_secret(
@@ -929,9 +943,12 @@ mod tests {
             .unwrap();
         assert_eq!(restore_pending_logouts(&store).unwrap().len(), 2);
         assert_eq!(
-            execute_pending_logout_with(&old, &store, Utc::now(), || async {
-                Ok(AccountLogoutRunOutcome::Terminated)
-            })
+            execute_pending_logout_with(
+                &old,
+                &store,
+                arkret_canonical::Timestamp::now(),
+                || async { Ok(AccountLogoutRunOutcome::Terminated) }
+            )
             .await,
             LogoutRunOutcome::Completed
         );
@@ -941,7 +958,7 @@ mod tests {
     #[tokio::test]
     async fn existing_account_device_journal_is_still_completed_in_its_original_slot() {
         let store = crate::secure_key_store::MemorySecureKeyStore::new();
-        let record = isolated_record(Utc::now(), "original-slot");
+        let record = isolated_record(arkret_canonical::Timestamp::now(), "original-slot");
         store
             .store_secret(
                 &record.account_storage_key().unwrap(),
@@ -949,9 +966,12 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            execute_pending_logout_with(&record, &store, Utc::now(), || async {
-                Ok(AccountLogoutRunOutcome::Terminated)
-            })
+            execute_pending_logout_with(
+                &record,
+                &store,
+                arkret_canonical::Timestamp::now(),
+                || async { Ok(AccountLogoutRunOutcome::Terminated) }
+            )
             .await,
             LogoutRunOutcome::Completed
         );

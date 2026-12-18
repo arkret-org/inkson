@@ -23,6 +23,7 @@ todo = "deny"
 unimplemented = "deny"
 
 [workspace.dependencies]
+arkret-canonical = { version = "0.3.0", path = "../arkret-rust-sdk/crates/canonical", default-features = false }
 arkret-push = { version = "0.3.0", path = "../arkret-rust-sdk/crates/push", default-features = false }
 anyhow = "1.0.104"
 # Needed only to name arkret_crypto::Result in the MlsExporterSource impl:
@@ -35,7 +36,7 @@ arkret-signatures = { version = "0.3.0", path = "../arkret-rust-sdk/crates/signa
 base64 = "0.23"
 chacha20poly1305 = { version = "0.11", default-features = false }
 chime = { version = "0.3.0", path = "../chime" }
-chrono = "0.4.45"
+jiff = { version = "1.1.1", default-features = false, features = ["std", "serde", "js"] }
 glory = { version = "=0.13.0", default-features = false, features = ["css", "markdown"] }
 sapid = { version = "=0.13.0", default-features = false, features = ["code", "editor", "files", "json", "dates", "markdown"] }
 ed25519-dalek = "3.0.0"
@@ -122,6 +123,7 @@ path = "src/main.rs"
 required-features = ["app"]
 
 [dependencies]
+arkret-canonical = { workspace = true }
 arkret-models-kernel = { version = "0.3.0", path = "../arkret-rust-sdk/crates/models-kernel", default-features = false }
 arkret-push.workspace = true
 web-time = "1.1.0"
@@ -176,7 +178,7 @@ arkret-wire = { version = "0.3.0", path = "../arkret-rust-sdk/crates/wire", defa
 base64 = { workspace = true }
 chacha20poly1305 = { workspace = true, default-features = false, features = ["alloc"] }
 chime = { workspace = true, features = ["http"] }
-chrono = { workspace = true, features = ["serde"] }
+jiff = { workspace = true, features = ["tz-system"] }
 glory = { workspace = true }
 sapid = { workspace = true }
 ed25519-dalek = { workspace = true, features = ["pem", "pkcs8", "zeroize"] }
@@ -361,7 +363,7 @@ web-sys = { workspace = true, features = [
 # so the running wasm can print which bundle the browser loaded — the
 # definitive stale-cached-wasm check. Build deps do not affect the wasm binary.
 [build-dependencies]
-chrono = { workspace = true, features = ["serde"] }
+jiff = { workspace = true }
 serde_json = { workspace = true }
 embed-resource = { version = "3.0.12", optional = true }
 

@@ -410,7 +410,7 @@ impl LocalOperation {
         self.intent.actor_id()
     }
 
-    pub fn created_at(&self) -> chrono::DateTime<chrono::Utc> {
+    pub fn created_at(&self) -> arkret_canonical::Timestamp {
         self.intent.created_at()
     }
 
@@ -588,7 +588,7 @@ impl TypedOperationBuilder {
         self.map_intent(|intent| Ok(intent.with_semantic_refs(semantic_refs)))
     }
 
-    pub fn created_at(self, created_at: chrono::DateTime<chrono::Utc>) -> Self {
+    pub fn created_at(self, created_at: arkret_canonical::Timestamp) -> Self {
         self.map_intent(|intent| Ok(intent.with_created_at(created_at)))
     }
 
@@ -734,15 +734,18 @@ pub(crate) fn author_intent_for_test_at_seq(
 
 /// The pinned authoring timestamp for the first Event of a test path.
 #[cfg(test)]
-pub(crate) fn test_authoring_created_at() -> chrono::DateTime<chrono::Utc> {
+pub(crate) fn test_authoring_created_at() -> arkret_canonical::Timestamp {
     test_authoring_created_at_at_seq(1)
 }
 
 /// The pinned authoring timestamp for the `nth` Event of a test path.
 #[cfg(test)]
-pub(crate) fn test_authoring_created_at_at_seq(nth: u64) -> chrono::DateTime<chrono::Utc> {
-    chrono::DateTime::from_timestamp_millis(1_760_000_000_000 + i64::try_from(nth).unwrap_or(0))
-        .expect("a pinned test timestamp parses")
+pub(crate) fn test_authoring_created_at_at_seq(nth: u64) -> arkret_canonical::Timestamp {
+    arkret_canonical::Timestamp::from_millisecond(
+        1_760_000_000_000 + i64::try_from(nth).unwrap_or(0),
+    )
+    .ok()
+    .expect("a pinned test timestamp parses")
 }
 
 #[cfg(test)]

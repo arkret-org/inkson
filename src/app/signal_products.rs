@@ -123,7 +123,7 @@ impl SignalProductSink for AppSignalProductSink {
         hub.retain_eligible(eligible);
     }
 
-    fn advance_clock(&self, now: chrono::DateTime<chrono::Utc>) {
+    fn advance_clock(&self, now: arkret_canonical::Timestamp) {
         if self.live_context().is_none() {
             return;
         }
