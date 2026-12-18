@@ -3,7 +3,7 @@
 #[cfg(target_os = "windows")]
 mod desktop;
 #[cfg(all(windows, feature = "spec-conformance", feature = "desktop"))]
-pub(crate) use desktop::probe_playback;
+pub(crate) use desktop::{interactive_playback, probe_playback};
 use std::rc::Rc;
 
 use anyhow::{Context as _, ensure};

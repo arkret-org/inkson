@@ -169,7 +169,19 @@ pub fn run_native() -> Result<(), Box<dyn std::error::Error>> {
     let renderer = window.renderer().clone();
     window.mount_with(|| {
         glory::prelude::widget(move |scope| {
-            crate::app::native_root(scope, root_images.clone(), renderer.clone()).build(scope)
+            let mut root = crate::app::native_root(scope, root_images.clone(), renderer.clone());
+            #[cfg(all(windows, feature = "spec-conformance"))]
+            if std::env::args_os()
+                .nth(1)
+                .is_some_and(|arg| arg == "--cotest-interactive")
+            {
+                return crate::presentation::widgets::stack(
+                    "app",
+                    vec![crate::views::call::interactive_playback(scope), root],
+                )
+                .build(scope);
+            }
+            root.build(scope)
         })
     })?;
     let mut shell = Shell::new()?;
