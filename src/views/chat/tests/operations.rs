@@ -441,7 +441,18 @@ fn private_saved_item_uses_saved_account_data_not_pin_event() {
         "ak:realm:AT3p9polsnQ_WOix32QZimMdE2zPe62HptJu2PaO3V1h",
         "ak:did_core:web:alice.example",
         &item.account_data_key,
-        wire,
+        serde_json::to_value(
+            arkret_sdk::account_data_crypto::seal_account_data_value(
+                &[1; 32],
+                &arkret_sdk::ActorId::account(crate::test_support::authority(
+                    "did:web:alice.example",
+                )),
+                &item.account_data_key,
+                &wire,
+            )
+            .unwrap(),
+        )
+        .unwrap(),
         0,
     )
     .unwrap()
@@ -449,7 +460,15 @@ fn private_saved_item_uses_saved_account_data_not_pin_event() {
     assert_eq!(op.kind(), "ak.account_data.set");
     assert_eq!(op.payload()["key"], item.account_data_key);
     assert_eq!(op.payload()["expected_server_revision"], 0);
-    assert_eq!(op.payload()["encrypted_payload"]["kind"], "saved_item");
+    let envelope = serde_json::from_value(op.payload()["encrypted_payload"].clone()).unwrap();
+    let opened = arkret_sdk::account_data_crypto::open_account_data_value(
+        &[1; 32],
+        &arkret_sdk::ActorId::account(crate::test_support::authority("did:web:alice.example")),
+        &item.account_data_key,
+        &envelope,
+    )
+    .unwrap();
+    assert_eq!(opened["kind"], "saved_item");
     assert!(!op.payload().contains_key("body"));
     assert_ne!(op.kind(), "ak.pin.add");
 }

@@ -70,6 +70,7 @@ fn build_recovery_vault_backup_body_signed(
         plaintext,
         BackupKind::SecretStorage,
         &SecretStorageContentIndex {
+            key_ref: None,
             item_kind: SecretStorageItemKind::PrivateAccountState,
             capture_segment: None,
             secret_id: Some("inkson_recovery_vault_payload".to_owned()),
@@ -177,6 +178,7 @@ fn successor_binds_the_current_device_without_breaking_the_series() {
         &root,
         b"second",
         &SecretStorageContentIndex {
+            key_ref: None,
             item_kind: SecretStorageItemKind::PrivateAccountState,
             capture_segment: None,
             secret_id: Some("inkson_recovery_vault_payload".to_owned()),
@@ -463,12 +465,15 @@ fn recovery_public_key_backup_round_trips_and_validates() {
         BackupKind::SecretStorage,
         &SecretStorageContentIndex {
             item_kind: SecretStorageItemKind::MlsAccountSecret,
+            key_ref: Some(arkret_models_crypto::core_item_key_ref_mls_account_secret(
+                &[42; 32],
+            )),
             capture_segment: None,
             secret_id: Some("inkson_mls_account_secret".to_owned()),
             root_ref: None,
             root_context: None,
         },
-        b"opaque account secret bytes",
+        &[42; 32],
         Some(1),
         ("ak:policy:01964137-0000-7000-8000-000000000077", 1),
         None,
@@ -496,7 +501,7 @@ fn recovery_public_key_backup_round_trips_and_validates() {
     // The recovery private key opens it (the fresh-device restore path);
     // a different recovery key cannot.
     let opened = open_recovery_public_key_backup_body(&sk, &wire_body).unwrap();
-    assert_eq!(plaintext_secret(&opened), b"opaque account secret bytes");
+    assert_eq!(plaintext_secret(&opened), &[42; 32]);
     let (other_sk, _other_pk) = crate::hpke_backup::generate_recovery_keypair().unwrap();
     assert!(open_recovery_public_key_backup_body(&other_sk, &wire_body).is_err());
 }

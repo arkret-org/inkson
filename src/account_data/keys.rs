@@ -28,7 +28,7 @@ pub fn build_account_data_set(
         };
         (
             arkret_sdk::AccountDataBody::Absent,
-            Some(value.into_iter().collect()),
+            Some(serde_json::from_value(Value::Object(value))?),
         )
     } else {
         (arkret_sdk::AccountDataBody::Value(value), None)
@@ -155,7 +155,7 @@ pub fn build_private_account_data_set(
         key: arkret_sdk::NonEmptyString::new(key).map_err(anyhow::Error::msg)?,
         expected_server_revision,
         body: arkret_sdk::AccountDataBody::Absent,
-        encrypted_payload: Some(encrypted_payload.into_iter().collect()),
+        encrypted_payload: Some(serde_json::from_value(Value::Object(encrypted_payload))?),
         tombstone: false,
     };
     Ok(TypedOperationBuilder::new::<

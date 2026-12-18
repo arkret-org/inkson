@@ -5,11 +5,6 @@ use arkret_sdk::BackupRotationKind;
 use garth::mls::backup_series::fresh_backup_id;
 use serde_json::Value;
 
-use super::backup_body::{
-    build_mls_account_secret_backup_body_with_kek_and_version,
-    build_mls_account_secret_backup_successor_body_with_kek_and_version,
-    build_mls_account_secret_recovery_public_key_backup_in_series,
-};
 use super::restore::fetch_mls_restore_payload;
 use crate::recovery_crypto::derive_vault_kek;
 
@@ -374,7 +369,7 @@ pub async fn upload_mls_account_secret_backup_with_passphrase(
         ));
     }
 
-    let stored = crate::mls::runtime::load_account_mls_secret(secure_store, authority)
+    crate::mls::runtime::load_account_mls_secret(secure_store, authority)
         .map_err(|err| anyhow!("load account MLS secret: {err}"))?
         .ok_or_else(|| anyhow!("no local account MLS secret to back up"))?;
 
@@ -414,33 +409,31 @@ pub async fn upload_mls_account_secret_backup_with_passphrase(
             ))
         })
     };
-    let account_body = if let Some(previous) = previous_account_backup.as_ref() {
-        let predecessor = typed_backup_predecessor(previous)?;
-        let source_commit_ref = basis.source_commit_ref()?;
-        build_mls_account_secret_backup_successor_body_with_kek_and_version(
-            account_backup_id.as_str(),
-            &predecessor,
-            device_id,
-            &kek,
-            &stored.secret,
-            stored.version,
-            &auth,
-            &sign,
-            Some(source_commit_ref),
-        )?
-    } else {
-        build_mls_account_secret_backup_body_with_kek_and_version(
-            account_backup_id.as_str(),
-            authority,
-            device_id,
-            &kek,
-            &stored.secret,
-            stored.version,
-            &auth,
-            &sign,
-            Some(basis.source_commit_ref()?),
-        )?
-    };
+    let predecessor = previous_account_backup
+        .as_ref()
+        .map(typed_backup_predecessor)
+        .transpose()?;
+    let secrets = crate::account_data::account_secret_generations_for_backup(
+        &api.sdk_http_client()?,
+        secure_store,
+        authority,
+    )
+    .await?;
+    let namespaces = crate::account_data::account_data_namespace_keys(secure_store, authority)?;
+    crate::account_data::store_account_data_namespace_keys(secure_store, authority, &namespaces)
+        .await?;
+    let account_body = super::backup_body::build_account_secret_keybag(
+        account_backup_id.as_str(),
+        authority,
+        device_id,
+        &kek,
+        &secrets,
+        &namespaces,
+        predecessor.as_ref(),
+        &auth,
+        &sign,
+        Some(basis.source_commit_ref()?),
+    )?;
     let account_series_id = account_body.series_id.to_string();
     basis.check()?;
     api.put_key_backup(account_backup_id.as_str(), account_body)
@@ -463,6 +456,7 @@ pub async fn upload_mls_account_secret_backup_with_passphrase(
     }
     basis.check()?;
     crate::mls::runtime::mark_account_mls_secret_verified(secure_store, authority)
+        .await
         .map_err(|err| anyhow!("mark uploaded account MLS secret verified: {err}"))?;
 
     Ok(account_backup_id.to_string())
@@ -515,7 +509,7 @@ pub async fn upload_mls_account_secret_backup_with_recovery_public_key(
     if recovery_public_key.is_empty() {
         return Err(anyhow!("recovery public key is required"));
     }
-    let stored = crate::mls::runtime::load_account_mls_secret(secure_store, authority)
+    crate::mls::runtime::load_account_mls_secret(secure_store, authority)
         .map_err(|err| anyhow!("load account MLS secret: {err}"))?
         .ok_or_else(|| anyhow!("no local account MLS secret to back up"))?;
 
@@ -567,20 +561,31 @@ pub async fn upload_mls_account_secret_backup_with_recovery_public_key(
         })
     };
     let source_commit_ref = Some(basis.source_commit_ref()?);
-    let account_body = build_mls_account_secret_recovery_public_key_backup_in_series(
-        account_backup_id.as_str(),
+    let secrets = crate::account_data::account_secret_generations_for_backup(
+        &api.sdk_http_client()?,
+        secure_store,
         authority,
-        device_id,
-        recovery_public_key,
-        &recovery_key_ref,
-        &stored.secret,
-        stored.version,
-        recovery_policy_ref,
-        previous_account_backup.as_ref(),
-        &auth,
-        &sign,
-        source_commit_ref,
-    )?;
+    )
+    .await?;
+    let namespaces = crate::account_data::account_data_namespace_keys(secure_store, authority)?;
+    crate::account_data::store_account_data_namespace_keys(secure_store, authority, &namespaces)
+        .await?;
+    let account_body =
+        crate::key_backup::build_recovery_public_key_backup_body_for_items_in_series(
+            account_backup_id.as_str(),
+            &arkret_sdk::ActorId::account(authority.clone()),
+            device_id,
+            recovery_public_key,
+            &recovery_key_ref,
+            crate::key_backup::BackupKind::SecretStorage,
+            super::backup_body::account_secret_items(&secrets, &namespaces)?,
+            recovery_policy_ref,
+            None,
+            previous_account_backup.as_ref(),
+            &auth,
+            &sign,
+            source_commit_ref,
+        )?;
     let account_series_id = account_body.series_id.to_string();
     basis.check()?;
     api.put_key_backup(account_backup_id.as_str(), account_body)
@@ -603,6 +608,7 @@ pub async fn upload_mls_account_secret_backup_with_recovery_public_key(
     }
     basis.check()?;
     crate::mls::runtime::mark_account_mls_secret_verified(secure_store, authority)
+        .await
         .map_err(|err| anyhow!("mark uploaded account MLS secret verified: {err}"))?;
 
     Ok(account_backup_id.to_string())
@@ -642,7 +648,7 @@ mod tests {
             &account,
             device,
             &kek,
-            "qr6h9rJ8nU0H2pP5w3sLx1A4bC7dE9fG2hI5jK8lM0N",
+            &arkret_canonical::base64url_encode([7; 32]),
             &auth,
             &sign,
             None,
@@ -650,7 +656,7 @@ mod tests {
         .unwrap();
         let next = super::super::backup_body::build_mls_account_secret_backup_successor_body_with_kek_and_version(
             "ak:backup:01964137-0000-7000-8000-00000000cafe", &root, device, &kek,
-            "qr6h9rJ8nU0H2pP5w3sLx1A4bC7dE9fG2hI5jK8lM0N", 1, &auth, &sign, None,
+            &arkret_canonical::base64url_encode([7;32]), 1, &auth, &sign, None,
         ).unwrap();
         let bodies = vec![root, next];
         for body in &bodies {

@@ -643,7 +643,12 @@ mod tests {
             )
             .unwrap(),
             series_sequence: 0,
-            contents: vec![],
+            contents: vec![
+                serde_json::from_value(
+                    serde_json::json!({"item_kind":"recovery_key_share","secret_id":"share"}),
+                )
+                .unwrap(),
+            ],
             replaced_by_backup_id: None,
         };
 
@@ -770,7 +775,12 @@ mod tests {
             )
             .unwrap(),
             series_sequence: 0,
-            contents: vec![],
+            contents: vec![
+                serde_json::from_value(
+                    serde_json::json!({"item_kind":"recovery_key_share","secret_id":"share"}),
+                )
+                .unwrap(),
+            ],
             replaced_by_backup_id: None,
         };
         let account = backup.actor_id.as_account_id().unwrap().clone();

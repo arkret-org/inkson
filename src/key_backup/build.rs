@@ -27,6 +27,7 @@ fn plaintext_item(
 fn public_content_item(item: &SecretStorageSecret) -> anyhow::Result<SecretStorageContentIndex> {
     Ok(SecretStorageContentIndex {
         item_kind: item.item_kind,
+        key_ref: item.core_key_ref()?,
         capture_segment: None,
         secret_id: Some(item.secret_id.clone()),
         root_ref: None,

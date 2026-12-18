@@ -220,6 +220,24 @@ pub(crate) fn select_mls_account_secret_recovery_public_key_backup(
         .cloned()
 }
 
+/// Select the latest account-secret packet addressed to the exact authenticated
+/// recovery agreement. A different valid slot cannot be opened with this key.
+pub(crate) fn select_mls_account_secret_backup_for_recipient(
+    list_payload: &Value,
+    recipient: &str,
+) -> Option<Value> {
+    in_active_series(list_payload, |body| {
+        is_recovery_public_key_account_secret_backup(body)
+            && body
+                .get("encryption")
+                .and_then(|encryption| encryption.get("recipient_key_ref"))
+                .and_then(Value::as_str)
+                == Some(recipient)
+    })
+    .max_by(|left, right| account_secret_order(left).cmp(&account_secret_order(right)))
+    .cloned()
+}
+
 /// The account-secret envelope a fresh device should prefer: the
 /// passphrase-free recovery-key one.
 pub(crate) fn select_preferred_mls_account_secret_backup(list_payload: &Value) -> Option<Value> {

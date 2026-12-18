@@ -7,6 +7,7 @@ use arkret_models_crypto::{
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use serde_json::Value;
+use zeroize::Zeroizing;
 
 use crate::key_backup::{
     BackupKind, build_passphrase_kdf_backup_body, open_passphrase_kdf_backup_body,
@@ -27,6 +28,32 @@ pub const MLS_ACCOUNT_SECRET_ITEM_KIND: SecretStorageItemKind =
 /// `secret_id` carried by the account MLS snapshot secret backup. This is the
 /// stable discriminator the recovery import path matches against.
 pub const MLS_ACCOUNT_SECRET_SECRET_ID: &str = "inkson_mls_account_secret";
+
+fn raw_account_secret(secret: &str) -> Result<Zeroizing<[u8; 32]>> {
+    let raw = Zeroizing::new(B64.decode(secret.as_bytes())?);
+    let bytes: [u8; 32] = raw
+        .as_slice()
+        .try_into()
+        .map_err(|_| anyhow!("account secret must decode to 32 bytes"))?;
+    anyhow::ensure!(
+        B64.encode(bytes) == secret,
+        "account secret must use canonical unpadded base64url"
+    );
+    Ok(Zeroizing::new(bytes))
+}
+
+fn account_secret_index(secret: &[u8; 32], generation: u64) -> SecretStorageContentIndex {
+    SecretStorageContentIndex {
+        item_kind: MLS_ACCOUNT_SECRET_ITEM_KIND,
+        capture_segment: None,
+        secret_id: Some(format!("{MLS_ACCOUNT_SECRET_SECRET_ID}.{generation}")),
+        key_ref: Some(arkret_models_crypto::core_item_key_ref_mls_account_secret(
+            secret,
+        )),
+        root_ref: None,
+        root_context: None,
+    }
+}
 
 /// Build a `secret_storage` PUT body that wraps the account MLS snapshot secret
 /// behind an already-derived recovery KEK.
@@ -75,7 +102,7 @@ pub fn build_mls_account_secret_backup_body_with_kek_and_version(
     device_id: &str,
     kek: &VaultKek,
     account_secret: &str,
-    account_secret_version: u32,
+    account_secret_version: u64,
     auth: &arkret_crypto::backup::KeyBackupAuthorizationBinding,
     sign: arkret_crypto::backup::KeyBackupSignFn<'_>,
     source_commit_ref: Option<arkret_sdk::KeyBackupSourceCommitRef>,
@@ -83,21 +110,16 @@ pub fn build_mls_account_secret_backup_body_with_kek_and_version(
     // Spec §7.5: item identifiers are set before sealing so the SDK-derived
     // AAD binds the real `mls_account_secret` item. Post-seal relabeling would
     // desynchronize the derived AAD from the ciphertext.
+    let raw = raw_account_secret(account_secret)?;
     build_passphrase_kdf_backup_body(
         backup_id,
         &arkret_sdk::ActorId::account(account_id.clone()),
         device_id,
         kek,
-        account_secret.as_bytes(),
+        &*raw,
         BackupKind::SecretStorage,
-        &SecretStorageContentIndex {
-            item_kind: MLS_ACCOUNT_SECRET_ITEM_KIND,
-            capture_segment: None,
-            secret_id: Some(MLS_ACCOUNT_SECRET_SECRET_ID.to_owned()),
-            root_ref: None,
-            root_context: None,
-        },
-        Some(u64::from(account_secret_version)),
+        &account_secret_index(&raw, account_secret_version),
+        Some(account_secret_version),
         auth,
         sign,
         source_commit_ref,
@@ -106,6 +128,7 @@ pub fn build_mls_account_secret_backup_body_with_kek_and_version(
 
 /// Build the next passphrase-recoverable account-secret envelope after the
 /// predecessor series and optional accepted source checkpoint have been resolved.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn build_mls_account_secret_backup_successor_body_with_kek_and_version(
     backup_id: &str,
@@ -113,25 +136,20 @@ pub fn build_mls_account_secret_backup_successor_body_with_kek_and_version(
     device_id: &str,
     kek: &VaultKek,
     account_secret: &str,
-    account_secret_version: u32,
+    account_secret_version: u64,
     auth: &arkret_crypto::backup::KeyBackupAuthorizationBinding,
     sign: arkret_crypto::backup::KeyBackupSignFn<'_>,
     source_commit_ref: Option<arkret_sdk::KeyBackupSourceCommitRef>,
 ) -> Result<KeyBackup> {
+    let raw = raw_account_secret(account_secret)?;
     crate::key_backup::build_passphrase_kdf_backup_successor_body(
         backup_id,
         predecessor,
         device_id,
         kek,
-        account_secret.as_bytes(),
-        &SecretStorageContentIndex {
-            item_kind: MLS_ACCOUNT_SECRET_ITEM_KIND,
-            capture_segment: None,
-            secret_id: Some(MLS_ACCOUNT_SECRET_SECRET_ID.to_owned()),
-            root_ref: None,
-            root_context: None,
-        },
-        Some(u64::from(account_secret_version)),
+        &*raw,
+        &account_secret_index(&raw, account_secret_version),
+        Some(account_secret_version),
         auth,
         sign,
         source_commit_ref,
@@ -147,19 +165,13 @@ pub fn build_mls_account_secret_backup_successor_body_with_kek_and_version(
 pub fn decrypt_mls_account_secret_backup(
     passphrase: &[u8],
     body: &Value,
-) -> Result<(Vec<u8>, u32)> {
-    let plaintext = open_passphrase_kdf_backup_body(passphrase, body)?;
-    let [arkret_models_crypto::SecretStorageEntry::Secret(item)] = plaintext.items.as_slice()
-    else {
-        return Err(anyhow!(
-            "account-secret backup must decrypt to exactly one item"
-        ));
-    };
-    let generation = account_secret_generation(item)?;
-    let secret = B64
-        .decode(item.secret_base64url.as_bytes())
-        .map_err(|error| anyhow!("key backup plaintext secret is not base64url: {error}"))?;
-    Ok((secret, generation))
+) -> Result<(Vec<u8>, u64)> {
+    let items = decrypt_account_secret_keybag(passphrase, body)?;
+    let latest = items
+        .secrets
+        .last()
+        .ok_or_else(|| anyhow!("empty account-secret keybag"))?;
+    Ok((latest.secret.as_bytes().to_vec(), latest.version))
 }
 
 /// Build an HPKE account-secret backup that extends `previous_series_tail`.
@@ -167,6 +179,7 @@ pub fn decrypt_mls_account_secret_backup(
 /// Series metadata is part of the HPKE `info`, so the successor link must be
 /// attached before sealing. Mutating `series_id`, `series_sequence`, or
 /// `supersedes_id` afterwards makes the final envelope undecryptable.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn build_mls_account_secret_recovery_public_key_backup_in_series(
     backup_id: &str,
@@ -175,13 +188,14 @@ pub fn build_mls_account_secret_recovery_public_key_backup_in_series(
     recovery_public_key: &[u8],
     recovery_key_ref: &str,
     account_secret: &str,
-    account_secret_version: u32,
+    account_secret_version: u64,
     recovery_policy_ref: (&str, u64),
     previous_series_tail: Option<&Value>,
     auth: &arkret_crypto::backup::KeyBackupAuthorizationBinding,
     sign: arkret_crypto::backup::KeyBackupSignFn<'_>,
     source_commit_ref: Option<arkret_sdk::KeyBackupSourceCommitRef>,
 ) -> Result<KeyBackup> {
+    let raw = raw_account_secret(account_secret)?;
     crate::key_backup::build_recovery_public_key_backup_body_in_series(
         backup_id,
         &arkret_sdk::ActorId::account(authority.clone()),
@@ -189,15 +203,9 @@ pub fn build_mls_account_secret_recovery_public_key_backup_in_series(
         recovery_public_key,
         recovery_key_ref,
         crate::key_backup::BackupKind::SecretStorage,
-        &SecretStorageContentIndex {
-            item_kind: MLS_ACCOUNT_SECRET_ITEM_KIND,
-            capture_segment: None,
-            secret_id: Some(MLS_ACCOUNT_SECRET_SECRET_ID.to_owned()),
-            root_ref: None,
-            root_context: None,
-        },
-        account_secret.as_bytes(),
-        Some(u64::from(account_secret_version)),
+        &account_secret_index(&raw, account_secret_version),
+        &*raw,
+        Some(account_secret_version),
         recovery_policy_ref,
         None,
         previous_series_tail,
@@ -248,39 +256,178 @@ pub fn open_mls_account_secret_recovery_public_key_backup(
     recovery_private_key: &[u8],
     body: &Value,
     expected_recovery_policy_ref: (&str, u64),
-) -> Result<(String, u32)> {
-    ensure_recovery_public_key_backup_policy_matches(body, expected_recovery_policy_ref)?;
-    let plaintext =
-        crate::key_backup::open_recovery_public_key_backup_body(recovery_private_key, body)?;
-    let [arkret_models_crypto::SecretStorageEntry::Secret(item)] = plaintext.items.as_slice()
-    else {
-        return Err(anyhow!(
-            "account-secret backup must decrypt to exactly one plaintext item"
-        ));
-    };
-    let secret = String::from_utf8(
-        B64.decode(item.secret_base64url.as_bytes())
-            .map_err(|error| anyhow!("account secret is not base64url: {error}"))?,
-    )
-    .map_err(|err| anyhow!("account secret is not valid UTF-8: {err}"))?;
-    Ok((secret, account_secret_generation(item)?))
+) -> Result<(String, u64)> {
+    let items =
+        open_account_secret_keybag(recovery_private_key, body, expected_recovery_policy_ref)?;
+    let latest = items
+        .secrets
+        .last()
+        .ok_or_else(|| anyhow!("empty account-secret keybag"))?;
+    Ok((latest.secret.clone(), latest.version))
 }
 
-fn account_secret_generation(item: &SecretStorageSecret) -> Result<u32> {
+fn account_secret_generation(item: &SecretStorageSecret) -> Result<u64> {
     anyhow::ensure!(
-        item.item_kind == MLS_ACCOUNT_SECRET_ITEM_KIND
-            && item.secret_id == MLS_ACCOUNT_SECRET_SECRET_ID,
+        item.item_kind == MLS_ACCOUNT_SECRET_ITEM_KIND,
         "account-secret backup contains a different secret class"
     );
     let generation = item
         .secret_generation
         .ok_or_else(|| anyhow!("decrypted MLS account secret has no secret_generation"))?;
-    let generation = u32::try_from(generation)
-        .map_err(|_| anyhow!("decrypted MLS account secret generation is out of range"))?;
-    if generation == 0 {
-        return Err(anyhow!(
-            "decrypted MLS account secret generation must be positive"
-        ));
-    }
+    anyhow::ensure!(
+        generation <= 9_007_199_254_740_991,
+        "decrypted MLS account secret generation exceeds protocol bound"
+    );
     Ok(generation)
+}
+
+use crate::mls::runtime::StoredAccountMlsSecret;
+
+pub(super) struct RecoveredAccountKeybag {
+    pub secrets: Vec<StoredAccountMlsSecret>,
+    pub namespace_keys: Option<Zeroizing<[[u8; 32]; 2]>>,
+}
+
+fn account_secret_keybag(
+    plaintext: arkret_sdk::KeyBackupPlaintext,
+) -> Result<RecoveredAccountKeybag> {
+    let mut secrets = Vec::new();
+    let mut namespace_keys = Zeroizing::new([[0u8; 32]; 2]);
+    let mut namespace_present = [false; 2];
+    for entry in plaintext.items {
+        if let arkret_models_crypto::SecretStorageEntry::Secret(item) = entry {
+            if item.item_kind == MLS_ACCOUNT_SECRET_ITEM_KIND {
+                let version = account_secret_generation(&item)?;
+                item.core_key_ref()?;
+                secrets.push(StoredAccountMlsSecret {
+                    version,
+                    secret: item.secret_base64url.to_string(),
+                });
+            } else if item.item_kind == SecretStorageItemKind::AccountDataNamespaceKey {
+                let slot = match item.secret_id.as_str() {
+                    crate::account_data::NAMESPACE_SECRET_ID => 0,
+                    crate::account_data::PRODUCTIVITY_NAMESPACE_SECRET_ID => 1,
+                    _ => continue,
+                };
+                namespace_keys[slot] = *raw_account_secret(item.secret_base64url.as_str())?;
+                namespace_present[slot] = true;
+            }
+        }
+    }
+    anyhow::ensure!(
+        !secrets.is_empty(),
+        "backup contains no account core secret"
+    );
+    anyhow::ensure!(
+        namespace_present[0] == namespace_present[1],
+        "account namespace keybag is incomplete"
+    );
+    secrets.sort_by_key(|item| item.version);
+    Ok(RecoveredAccountKeybag {
+        secrets,
+        namespace_keys: namespace_present[0].then_some(namespace_keys),
+    })
+}
+
+pub(super) fn decrypt_account_secret_keybag(
+    passphrase: &[u8],
+    body: &Value,
+) -> Result<RecoveredAccountKeybag> {
+    account_secret_keybag(open_passphrase_kdf_backup_body(passphrase, body)?)
+}
+
+pub(super) fn open_account_secret_keybag(
+    private_key: &[u8],
+    body: &Value,
+    policy: (&str, u64),
+) -> Result<RecoveredAccountKeybag> {
+    ensure_recovery_public_key_backup_policy_matches(body, policy)?;
+    account_secret_keybag(crate::key_backup::open_recovery_public_key_backup_body(
+        private_key,
+        body,
+    )?)
+}
+
+pub(super) fn account_secret_items(
+    secrets: &[StoredAccountMlsSecret],
+    namespace_keys: &[[u8; 32]; 2],
+) -> Result<Vec<SecretStorageSecret>> {
+    let mut items = secrets
+        .iter()
+        .map(|item| {
+            raw_account_secret(&item.secret)?;
+            Ok(SecretStorageSecret {
+                item_kind: MLS_ACCOUNT_SECRET_ITEM_KIND,
+                secret_id: format!("{MLS_ACCOUNT_SECRET_SECRET_ID}.{}", item.version),
+                secret_base64url: arkret_wire::Base64UrlString::new(item.secret.clone())
+                    .map_err(anyhow::Error::msg)?,
+                secret_generation: Some(item.version),
+                extra: Default::default(),
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    for (index, id) in [
+        crate::account_data::NAMESPACE_SECRET_ID,
+        crate::account_data::PRODUCTIVITY_NAMESPACE_SECRET_ID,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        items.push(SecretStorageSecret {
+            item_kind: SecretStorageItemKind::AccountDataNamespaceKey,
+            secret_id: id.to_owned(),
+            secret_base64url: arkret_wire::Base64UrlString::new(B64.encode(namespace_keys[index]))
+                .map_err(anyhow::Error::msg)?,
+            secret_generation: None,
+            extra: Default::default(),
+        });
+    }
+    Ok(items)
+}
+
+pub(super) fn build_account_secret_keybag(
+    backup_id: &str,
+    authority: &arkret_sdk::AccountId,
+    device_id: &str,
+    kek: &VaultKek,
+    secrets: &[StoredAccountMlsSecret],
+    namespace_keys: &[[u8; 32]; 2],
+    predecessor: Option<&KeyBackup>,
+    auth: &arkret_crypto::backup::KeyBackupAuthorizationBinding,
+    sign: arkret_crypto::backup::KeyBackupSignFn<'_>,
+    source_commit_ref: Option<arkret_sdk::KeyBackupSourceCommitRef>,
+) -> Result<KeyBackup> {
+    let backup_id = arkret_sdk::BackupId::new(backup_id)?;
+    let device_id = Some(arkret_sdk::DeviceId::new(device_id)?);
+    let items = account_secret_items(secrets, namespace_keys)?;
+    if let Some(predecessor) = predecessor {
+        Ok(arkret_crypto::backup::build_key_backup_successor_envelope(
+            backup_id,
+            predecessor,
+            device_id,
+            "kb_1",
+            kek,
+            items,
+            auth,
+            sign,
+            source_commit_ref,
+        )?)
+    } else {
+        Ok(
+            arkret_crypto::backup::build_key_backup_envelope_with_extensions(
+                backup_id,
+                arkret_sdk::ActorId::account(authority.clone()),
+                device_id,
+                BackupKind::SecretStorage,
+                "kb_1",
+                "key_backup",
+                Default::default(),
+                kek,
+                items,
+                auth,
+                sign,
+                source_commit_ref,
+            )?,
+        )
+    }
 }

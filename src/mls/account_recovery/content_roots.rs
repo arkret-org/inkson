@@ -307,7 +307,7 @@ async fn restore_history(
             .contents
             .iter()
             .filter_map(|item| {
-                let root = item.root_ref.clone()?;
+                let root = arkret_wire::Hash::from(item.root_ref.clone()?);
                 let event = item
                     .root_context
                     .as_ref()
@@ -626,7 +626,11 @@ pub(crate) async fn ensure_content_root_backup(
                 && frozen.recovery_policy_ref.as_ref() == Some(&policy_ref)
                 && frozen.encryption.recipient_key_ref.as_deref() == Some(recipient.as_str())
                 && frozen.contents.len() == 1
-                && frozen.contents[0].root_ref.as_ref() == Some(&root.root_ref)
+                && frozen.contents[0]
+                    .root_ref
+                    .as_ref()
+                    .map(|reference| reference.as_str())
+                    == Some(root.root_ref.as_str())
                 && frozen.contents[0].root_context.as_ref() == Some(&root.root_context),
             "frozen backup differs from its complete root publication intent"
         );

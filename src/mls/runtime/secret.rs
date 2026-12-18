@@ -25,8 +25,9 @@ use crate::secure_key_store::{SecureKeyStore, SecureKeyStoreError};
 // would orphan the stored secret and read as "device has no MLS material".
 const ACCOUNT_MLS_SECRET_PREFIX: &str = "inkson.mls_snapshot.account_secret";
 const ACCOUNT_MLS_SECRET_VERIFIED_MARKER: &str = "verified";
-pub const ACCOUNT_MLS_SECRET_CURRENT_VERSION: u32 = 1;
-const ACCOUNT_MLS_SECRET_MAX_SCAN_VERSION: u32 = 32;
+pub const ACCOUNT_MLS_SECRET_CURRENT_VERSION: u64 = 1;
+const ACCOUNT_MLS_SECRET_LEGACY_SCAN_VERSION: u64 = 32;
+const ACCOUNT_MLS_SECRET_MAX_ACTIVE_GENERATIONS: usize = 62;
 const MLS_KEY_PACKAGE_IDENTITY_STATE_PREFIX: &str = "inkson.mls_key_package.identity_state.v1";
 const MLS_KEY_PACKAGE_CONSUME_REQUEST_PREFIX: &str = "inkson.mls_key_package.consume_request.v1";
 const MLS_KEY_PACKAGE_INVENTORY_PREFIX: &str = "inkson.mls_key_package.inventory.v1";
@@ -41,19 +42,19 @@ const DEVICE_HPKE_PRIVATE_KEY_PREFIX: &str = "inkson.device_hpke_x25519.private.
 
 /// Stored account-scoped MLS checkpoint secret plus the local key version that
 /// carried it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct StoredAccountMlsSecret {
-    pub version: u32,
+    pub version: u64,
     pub secret: String,
 }
 
 /// Local account-scoped secret rotation material. The upload path wraps the new
 /// account-secret backup with `new_secret`, then commits this material locally
 /// once the server-side backups have landed.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct AccountMlsSecretRotation {
-    pub previous_version: u32,
-    pub new_version: u32,
+    pub previous_version: u64,
+    pub new_version: u64,
     pub new_secret: String,
     pub rewrapped_checkpoints: BTreeMap<String, MlsLocalCheckpointEnvelope>,
     /// Realms whose checkpoint could not be decrypted with the previous secret
@@ -62,10 +63,29 @@ pub struct AccountMlsSecretRotation {
     pub failed_realms: Vec<(String, String)>,
 }
 
+impl std::fmt::Debug for StoredAccountMlsSecret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StoredAccountMlsSecret")
+            .field("version", &self.version)
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for AccountMlsSecretRotation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AccountMlsSecretRotation")
+            .field("previous_version", &self.previous_version)
+            .field("new_version", &self.new_version)
+            .field("rewrapped_count", &self.rewrapped_checkpoints.len())
+            .field("failed_count", &self.failed_realms.len())
+            .finish_non_exhaustive()
+    }
+}
+
 /// Account-scoped storage key for a specific MLS checkpoint-secret version.
 pub fn account_mls_secret_key_for_version(
     authority: &AccountId,
-    version: u32,
+    version: u64,
 ) -> Result<String, SecureKeyStoreError> {
     let authority_digest = account_id_storage_digest(authority)?;
     Ok(format!(
@@ -88,54 +108,228 @@ fn validate_account_secret(secret: &str) -> Result<(), SecureKeyStoreError> {
     Ok(())
 }
 
+fn account_mls_secret_catalog_key(authority: &AccountId) -> Result<String, SecureKeyStoreError> {
+    Ok(format!(
+        "{ACCOUNT_MLS_SECRET_PREFIX}.catalog.{}",
+        account_id_storage_digest(authority)?
+    ))
+}
+
+fn known_account_secret_versions(
+    store: &dyn SecureKeyStore,
+    authority: &AccountId,
+) -> Result<Vec<u64>, SecureKeyStoreError> {
+    if let Some(catalog) = store.get_secret(&account_mls_secret_catalog_key(authority)?)? {
+        let versions: Vec<u64> = serde_json::from_str(&catalog)
+            .map_err(|e| SecureKeyStoreError::Backend(e.to_string()))?;
+        if versions.len() > ACCOUNT_MLS_SECRET_MAX_ACTIVE_GENERATIONS
+            || versions
+                .last()
+                .is_some_and(|version| *version > 9_007_199_254_740_991)
+            || versions.windows(2).any(|pair| pair[0] >= pair[1])
+        {
+            return Err(SecureKeyStoreError::Backend(
+                "invalid account MLS secret generation catalog".into(),
+            ));
+        }
+        Ok(versions)
+    } else {
+        Ok((1..=ACCOUNT_MLS_SECRET_LEGACY_SCAN_VERSION).collect())
+    }
+}
+
+fn encode_account_secret_catalog(
+    versions: impl IntoIterator<Item = u64>,
+) -> Result<String, SecureKeyStoreError> {
+    let versions = versions
+        .into_iter()
+        .collect::<std::collections::BTreeSet<_>>();
+    if versions
+        .last()
+        .is_some_and(|version| *version > 9_007_199_254_740_991)
+        || versions.len() > ACCOUNT_MLS_SECRET_MAX_ACTIVE_GENERATIONS
+    {
+        return Err(SecureKeyStoreError::Backend(
+            "invalid account MLS secret generation count".into(),
+        ));
+    }
+    serde_json::to_string(&versions).map_err(|e| SecureKeyStoreError::Backend(e.to_string()))
+}
+
+fn account_mls_secret_reference_key(
+    authority: &AccountId,
+    reference: &arkret_sdk::Sha256Digest,
+) -> Result<String, SecureKeyStoreError> {
+    Ok(format!(
+        "{ACCOUNT_MLS_SECRET_PREFIX}.ref.{}.{}",
+        account_id_storage_digest(authority)?,
+        reference.as_str()
+    ))
+}
+
+fn account_secret_reference(secret: &str) -> Result<arkret_sdk::Sha256Digest, SecureKeyStoreError> {
+    let decoded = zeroize::Zeroizing::new(
+        URL_SAFE_NO_PAD
+            .decode(secret)
+            .map_err(|e| SecureKeyStoreError::Backend(e.to_string()))?,
+    );
+    let raw = <&[u8; 32]>::try_from(decoded.as_slice()).map_err(|_| {
+        SecureKeyStoreError::Backend("account MLS secret must decode to 32 bytes".into())
+    })?;
+    if URL_SAFE_NO_PAD.encode(raw) != secret {
+        return Err(SecureKeyStoreError::Backend(
+            "noncanonical account MLS secret".into(),
+        ));
+    }
+    Ok(arkret_models_crypto::core_item_key_ref_mls_account_secret(
+        raw,
+    ))
+}
+
+/// Resolve an exact account-scoped core commitment before attempting AEAD.
+pub fn load_account_mls_secret_by_ref(
+    store: &dyn SecureKeyStore,
+    authority: &AccountId,
+    reference: &arkret_sdk::Sha256Digest,
+) -> Result<Option<zeroize::Zeroizing<String>>, SecureKeyStoreError> {
+    require_complete_account_secret_recovery(store, authority)?;
+    let Some(version) =
+        store.get_secret(&account_mls_secret_reference_key(authority, reference)?)?
+    else {
+        return Ok(None);
+    };
+    let version = version
+        .parse::<u64>()
+        .map_err(|e| SecureKeyStoreError::Backend(e.to_string()))?;
+    if known_account_secret_versions(store, authority)?
+        .binary_search(&version)
+        .is_err()
+    {
+        return Ok(None);
+    }
+    let Some(secret) =
+        store.get_secret(&account_mls_secret_key_for_version(authority, version)?)?
+    else {
+        return Ok(None);
+    };
+    let secret = zeroize::Zeroizing::new(secret);
+    if account_secret_reference(&secret)? != *reference {
+        return Ok(None);
+    }
+    Ok(Some(secret))
+}
+
+pub fn load_account_mls_secret_versions(
+    store: &dyn SecureKeyStore,
+    authority: &AccountId,
+) -> Result<Vec<StoredAccountMlsSecret>, SecureKeyStoreError> {
+    let mut secrets = Vec::new();
+    for version in known_account_secret_versions(store, authority)? {
+        if let Some(secret) =
+            store.get_secret(&account_mls_secret_key_for_version(authority, version)?)?
+        {
+            secrets.push(StoredAccountMlsSecret { version, secret });
+        }
+    }
+    Ok(secrets)
+}
+
+/// Install a verified keybag before exposing its latest generation.
+pub async fn replace_account_mls_secret_versions(
+    store: &dyn SecureKeyStore,
+    authority: &AccountId,
+    secrets: &[StoredAccountMlsSecret],
+) -> Result<(), SecureKeyStoreError> {
+    if secrets.is_empty() || secrets.len() > ACCOUNT_MLS_SECRET_MAX_ACTIVE_GENERATIONS {
+        return Err(SecureKeyStoreError::Backend(
+            "invalid account MLS keybag cardinality".into(),
+        ));
+    }
+    let mut generations = std::collections::BTreeSet::new();
+    let mut references = std::collections::BTreeSet::new();
+    for item in secrets {
+        if !generations.insert(item.version)
+            || !references.insert(account_secret_reference(&item.secret)?)
+            || item.version > 9_007_199_254_740_991
+        {
+            return Err(SecureKeyStoreError::Backend(
+                "duplicate or invalid account MLS keybag generation".into(),
+            ));
+        }
+    }
+    let catalog = encode_account_secret_catalog(generations)?;
+    let old = load_account_mls_secret_versions(store, authority)?;
+    store
+        .store_secret_durable(&account_mls_secret_verified_key(authority)?, "pending")
+        .await?;
+    for item in secrets {
+        store
+            .store_secret_durable(
+                &account_mls_secret_key_for_version(authority, item.version)?,
+                &item.secret,
+            )
+            .await?;
+        let reference = account_secret_reference(&item.secret)?;
+        store
+            .store_secret_durable(
+                &account_mls_secret_reference_key(authority, &reference)?,
+                &item.version.to_string(),
+            )
+            .await?;
+    }
+    store
+        .store_secret_durable(&account_mls_secret_catalog_key(authority)?, &catalog)
+        .await?;
+    for item in old {
+        if !secrets
+            .iter()
+            .any(|incoming| incoming.version == item.version)
+        {
+            store
+                .delete_secret_durable(&account_mls_secret_key_for_version(
+                    authority,
+                    item.version,
+                )?)
+                .await?;
+        }
+    }
+    Ok(())
+}
+
 /// Store (or overwrite) a specific version of the account-scoped secret.
 pub fn store_account_mls_secret_version(
     store: &dyn SecureKeyStore,
     authority: &AccountId,
-    version: u32,
+    version: u64,
     secret: &str,
 ) -> Result<(), SecureKeyStoreError> {
-    if version == 0 || version > ACCOUNT_MLS_SECRET_MAX_SCAN_VERSION {
-        return Err(SecureKeyStoreError::Backend(format!(
-            "account MLS secret version {version} is outside the supported scan range"
-        )));
+    if version > 9_007_199_254_740_991 {
+        return Err(SecureKeyStoreError::Backend(
+            "account MLS secret generation exceeds protocol bound".into(),
+        ));
     }
     validate_account_secret(secret)?;
-    store.store_secret(
-        &account_mls_secret_key_for_version(authority, version)?,
-        secret,
-    )
-}
-
-/// Replace every locally known account MLS secret version with one recovered
-/// from the account backup.
-///
-/// Recovery must win over a stale local secret left by a previous incomplete
-/// bootstrap: [`load_account_mls_secret`] picks the highest version, so keeping
-/// a newer-but-wrong local version would make the recovered backup ineffective.
-pub fn replace_account_mls_secret_version(
-    store: &dyn SecureKeyStore,
-    authority: &AccountId,
-    version: u32,
-    secret: &str,
-) -> Result<(), SecureKeyStoreError> {
-    if version == 0 || version > ACCOUNT_MLS_SECRET_MAX_SCAN_VERSION {
-        return Err(SecureKeyStoreError::Backend(format!(
-            "account MLS secret version {version} is outside the supported scan range"
-        )));
-    }
-    validate_account_secret(secret)?;
+    let reference = account_secret_reference(secret).ok();
+    let catalog = if reference.is_some() {
+        Some(encode_account_secret_catalog(
+            load_account_mls_secret_versions(store, authority)?
+                .into_iter()
+                .map(|item| item.version)
+                .chain([version]),
+        )?)
+    } else {
+        None
+    };
     store.store_secret(
         &account_mls_secret_key_for_version(authority, version)?,
         secret,
     )?;
-    for existing_version in 1..=ACCOUNT_MLS_SECRET_MAX_SCAN_VERSION {
-        if existing_version != version {
-            store.delete_secret(&account_mls_secret_key_for_version(
-                authority,
-                existing_version,
-            )?)?;
-        }
+    if let (Some(reference), Some(catalog)) = (reference, catalog) {
+        store.store_secret(
+            &account_mls_secret_reference_key(authority, &reference)?,
+            &version.to_string(),
+        )?;
+        store.store_secret(&account_mls_secret_catalog_key(authority)?, &catalog)?;
     }
     Ok(())
 }
@@ -154,9 +348,14 @@ pub fn load_account_mls_secret(
     store: &dyn SecureKeyStore,
     authority: &AccountId,
 ) -> Result<Option<StoredAccountMlsSecret>, SecureKeyStoreError> {
-    let keys = (1..=ACCOUNT_MLS_SECRET_MAX_SCAN_VERSION)
+    require_complete_account_secret_recovery(store, authority)?;
+    let versions: Vec<u64> = known_account_secret_versions(store, authority)?
+        .into_iter()
         .rev()
-        .map(|version| account_mls_secret_key_for_version(authority, version))
+        .collect();
+    let keys = versions
+        .iter()
+        .map(|version| account_mls_secret_key_for_version(authority, *version))
         .collect::<Result<Vec<_>, _>>()?;
     let key_refs = keys.iter().map(String::as_str).collect::<Vec<_>>();
     let mut offset = 0;
@@ -167,7 +366,7 @@ pub fn load_account_mls_secret(
             ));
         }
         let position = offset + index;
-        let version = ACCOUNT_MLS_SECRET_MAX_SCAN_VERSION - position as u32;
+        let version = versions[position];
         if !secret.trim().is_empty() {
             return Ok(Some(StoredAccountMlsSecret { version, secret }));
         }
@@ -183,13 +382,52 @@ fn account_mls_secret_verified_key(authority: &AccountId) -> Result<String, Secu
     ))
 }
 
-/// Mark the active account secret as proven to belong to the account's recovery
-/// chain. Only a successful backup upload or recovery import may set this.
-pub fn mark_account_mls_secret_verified(
+fn require_complete_account_secret_recovery(
     store: &dyn SecureKeyStore,
     authority: &AccountId,
 ) -> Result<(), SecureKeyStoreError> {
-    store.store_secret(&account_mls_secret_verified_key(authority)?, "verified")
+    if store
+        .get_secret(&account_mls_secret_verified_key(authority)?)?
+        .as_deref()
+        == Some("pending")
+    {
+        return Err(SecureKeyStoreError::Backend(
+            "account MLS recovery is incomplete; resume recovery".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Mark the active account secret as proven to belong to the account's recovery
+/// chain. Only a successful backup upload or recovery import may set this.
+pub async fn mark_account_mls_secret_verified(
+    store: &dyn SecureKeyStore,
+    authority: &AccountId,
+) -> Result<(), SecureKeyStoreError> {
+    let items = load_account_mls_secret_versions(store, authority)?;
+    let mut verified = Vec::new();
+    for item in items {
+        let reference = account_secret_reference(&item.secret)?;
+        store
+            .store_secret_durable(
+                &account_mls_secret_reference_key(authority, &reference)?,
+                &item.version.to_string(),
+            )
+            .await?;
+        verified.push(item.version);
+    }
+    if verified.is_empty() {
+        return Err(SecureKeyStoreError::NotFound);
+    }
+    store
+        .store_secret_durable(
+            &account_mls_secret_catalog_key(authority)?,
+            &encode_account_secret_catalog(verified)?,
+        )
+        .await?;
+    store
+        .store_secret_durable(&account_mls_secret_verified_key(authority)?, "verified")
+        .await
 }
 
 /// Whether this device has proved that its local account secret belongs to the
@@ -254,6 +492,16 @@ pub async fn ensure_account_mls_secret_durable(
     let secret = generate_account_mls_secret()?;
     store
         .store_secret_durable(&account_mls_secret_key(authority)?, &secret)
+        .await?;
+    let reference = account_secret_reference(&secret)?;
+    store
+        .store_secret_durable(
+            &account_mls_secret_reference_key(authority, &reference)?,
+            "1",
+        )
+        .await?;
+    store
+        .store_secret_durable(&account_mls_secret_catalog_key(authority)?, "[1]")
         .await?;
     // Concurrent first-creation is last-write-wins on the store; re-read so
     // every caller converges on the value that actually landed.
@@ -506,11 +754,18 @@ pub fn prepare_account_mls_secret_rotation(
         .ok_or(MlsRuntimeError::DeviceSecret(SecureKeyStoreError::NotFound))?;
     let new_version = previous_secret
         .version
-        .saturating_add(1)
-        .max(ACCOUNT_MLS_SECRET_CURRENT_VERSION);
-    if new_version > ACCOUNT_MLS_SECRET_MAX_SCAN_VERSION {
+        .checked_add(1)
+        .filter(|generation| *generation <= 9_007_199_254_740_991)
+        .ok_or_else(|| {
+            MlsRuntimeError::DeviceSecret(SecureKeyStoreError::Backend(
+                "account MLS secret generation exhausted".into(),
+            ))
+        })?;
+    let active = load_account_mls_secret_versions(store, authority)
+        .map_err(MlsRuntimeError::DeviceSecret)?;
+    if active.len() >= ACCOUNT_MLS_SECRET_MAX_ACTIVE_GENERATIONS {
         return Err(MlsRuntimeError::DeviceSecret(SecureKeyStoreError::Backend(
-            format!("account MLS secret version {new_version} exceeds supported scan range"),
+            "account MLS keybag must be compacted before rotating".into(),
         )));
     }
     let new_secret = generate_account_mls_secret().map_err(MlsRuntimeError::DeviceSecret)?;
@@ -676,7 +931,7 @@ pub async fn commit_account_mls_secret_rotation(
 ) -> anyhow::Result<()> {
     anyhow::ensure!(
         rotation.previous_version.checked_add(1) == Some(rotation.new_version)
-            && rotation.new_version <= ACCOUNT_MLS_SECRET_MAX_SCAN_VERSION,
+            && rotation.new_version <= 9_007_199_254_740_991,
         "invalid rotation version"
     );
     validate_account_secret(&rotation.new_secret)?;
@@ -709,13 +964,23 @@ pub async fn commit_account_mls_secret_rotation(
             "rotation staged secret conflicts with the active generation"
         );
     }
-    for version in 1..rotation.new_version {
-        let key = account_mls_secret_key_for_version(authority, version)?;
-        match secure_store.delete_secret_durable(&key).await {
-            Ok(()) | Err(SecureKeyStoreError::NotFound) => (),
-            Err(e) => return Err(e.into()),
-        }
-    }
+    let reference = account_secret_reference(&rotation.new_secret)?;
+    secure_store
+        .store_secret_durable(
+            &account_mls_secret_reference_key(authority, &reference)?,
+            &rotation.new_version.to_string(),
+        )
+        .await?;
+    let versions = load_account_mls_secret_versions(secure_store, authority)?;
+    let catalog = encode_account_secret_catalog(
+        versions
+            .into_iter()
+            .map(|item| item.version)
+            .chain([rotation.new_version]),
+    )?;
+    secure_store
+        .store_secret_durable(&account_mls_secret_catalog_key(authority)?, &catalog)
+        .await?;
     Ok(())
 }
 
@@ -752,12 +1017,13 @@ mod tests {
         let rotation = AccountMlsSecretRotation {
             previous_version: 1,
             new_version: 2,
-            new_secret: "activated".into(),
+            new_secret: URL_SAFE_NO_PAD.encode([2; 32]),
             rewrapped_checkpoints: BTreeMap::new(),
             failed_realms: Vec::new(),
         };
-        store_account_mls_secret_version(&store, &account, 1, "old").unwrap();
-        store_account_mls_secret_version(&store, &account, 2, "activated").unwrap();
+        store_account_mls_secret_version(&store, &account, 1, &URL_SAFE_NO_PAD.encode([1; 32]))
+            .unwrap();
+        store_account_mls_secret_version(&store, &account, 2, &rotation.new_secret).unwrap();
         commit_account_mls_secret_rotation(&state, &store, &account, &rotation)
             .await
             .unwrap();
@@ -765,7 +1031,7 @@ mod tests {
             store
                 .get_secret(&account_mls_secret_key_for_version(&account, 1).unwrap())
                 .unwrap()
-                .is_none()
+                .is_some()
         );
         let mut conflicting = rotation.clone();
         conflicting.new_secret = "foreign".into();
@@ -774,7 +1040,8 @@ mod tests {
                 .await
                 .is_err()
         );
-        store_account_mls_secret_version(&store, &account, 3, "newer").unwrap();
+        let newer = URL_SAFE_NO_PAD.encode([3; 32]);
+        store_account_mls_secret_version(&store, &account, 3, &newer).unwrap();
         assert!(
             commit_account_mls_secret_rotation(&state, &store, &account, &rotation)
                 .await
@@ -785,7 +1052,62 @@ mod tests {
                 .unwrap()
                 .unwrap()
                 .secret,
-            "newer"
+            newer
+        );
+    }
+
+    #[tokio::test]
+    async fn verified_account_keybag_selects_exact_generation_across_rotations() {
+        let store = MemorySecureKeyStore::new();
+        let account = authority("did:web:alice.example", "ak:did_core:web:station.example");
+        let other = authority("did:web:alice.example", "ak:did_core:web:other.example");
+        let older = StoredAccountMlsSecret {
+            version: 31,
+            secret: URL_SAFE_NO_PAD.encode([1; 32]),
+        };
+        let newer = StoredAccountMlsSecret {
+            version: 42,
+            secret: URL_SAFE_NO_PAD.encode([2; 32]),
+        };
+        let older_ref = account_secret_reference(&older.secret).unwrap();
+        let newer_ref = account_secret_reference(&newer.secret).unwrap();
+        replace_account_mls_secret_versions(&store, &account, &[older.clone(), newer.clone()])
+            .await
+            .unwrap();
+        mark_account_mls_secret_verified(&store, &account)
+            .await
+            .unwrap();
+        assert_eq!(
+            load_account_mls_secret(&store, &account).unwrap(),
+            Some(newer.clone())
+        );
+        assert_eq!(
+            load_account_mls_secret_by_ref(&store, &account, &older_ref)
+                .unwrap()
+                .as_deref(),
+            Some(&older.secret)
+        );
+        assert_eq!(
+            load_account_mls_secret_by_ref(&store, &account, &newer_ref)
+                .unwrap()
+                .as_deref(),
+            Some(&newer.secret)
+        );
+        assert!(
+            load_account_mls_secret_by_ref(&store, &other, &older_ref)
+                .unwrap()
+                .is_none()
+        );
+        replace_account_mls_secret_versions(&store, &account, &[newer])
+            .await
+            .unwrap();
+        mark_account_mls_secret_verified(&store, &account)
+            .await
+            .unwrap();
+        assert!(
+            load_account_mls_secret_by_ref(&store, &account, &older_ref)
+                .unwrap()
+                .is_none()
         );
     }
 
@@ -948,8 +1270,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn recovered_version_replaces_stale_higher_versions_only_in_its_authority() {
+    #[tokio::test]
+    async fn recovered_version_replaces_stale_higher_versions_only_in_its_authority() {
         let store = MemorySecureKeyStore::new();
         let first = authority(
             "did:webvh:z6mkalice:alice.example",
@@ -959,23 +1281,38 @@ mod tests {
             "did:webvh:z6mkalice:alice.example",
             "ak:did_core:web:server-b.example",
         );
-        store_account_mls_secret_version(&store, &first, 3, "stale").unwrap();
-        store_account_mls_secret_version(&store, &second, 3, "other-server").unwrap();
-        replace_account_mls_secret_version(&store, &first, 2, "recovered").unwrap();
+        store_account_mls_secret_version(&store, &first, 3, &URL_SAFE_NO_PAD.encode([3; 32]))
+            .unwrap();
+        let other = URL_SAFE_NO_PAD.encode([4; 32]);
+        store_account_mls_secret_version(&store, &second, 3, &other).unwrap();
+        let recovered = URL_SAFE_NO_PAD.encode([2; 32]);
+        replace_account_mls_secret_versions(
+            &store,
+            &first,
+            &[StoredAccountMlsSecret {
+                version: 2,
+                secret: recovered.clone(),
+            }],
+        )
+        .await
+        .unwrap();
+        mark_account_mls_secret_verified(&store, &first)
+            .await
+            .unwrap();
 
         assert_eq!(
             load_account_mls_secret(&store, &first)
                 .unwrap()
                 .unwrap()
                 .secret,
-            "recovered"
+            recovered
         );
         assert_eq!(
             load_account_mls_secret(&store, &second)
                 .unwrap()
                 .unwrap()
                 .secret,
-            "other-server"
+            other
         );
     }
 

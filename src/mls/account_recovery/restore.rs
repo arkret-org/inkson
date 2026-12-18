@@ -4,12 +4,10 @@ use anyhow::{Context, Result, anyhow};
 use garth::mls::backup_series::verify_series_chain;
 use serde_json::{Value, json};
 
-use super::backup_body::{
-    decrypt_mls_account_secret_backup, open_mls_account_secret_recovery_public_key_backup,
-};
+use super::backup_body::{decrypt_account_secret_keybag, open_account_secret_keybag};
 use crate::mls::runtime::{
     active_secret_storage_series_id_for, all_secret_storage_backups,
-    select_mls_account_secret_backup, select_mls_account_secret_recovery_public_key_backup,
+    select_mls_account_secret_backup, select_mls_account_secret_backup_for_recipient,
     select_preferred_mls_account_secret_backup,
 };
 
@@ -386,17 +384,27 @@ pub async fn restore_mls_account_secret_with_passphrase_from_payload(
             .map(serde_json::from_value::<arkret_models_crypto::KeyBackup>)
             .collect::<std::result::Result<Vec<_>, _>>()?;
         verify_series_chain(&tail, &chain).map_err(|error| anyhow!("{error}"))?;
-        let (secret_bytes, version) = decrypt_mls_account_secret_backup(passphrase, &secret_body)?;
-        let secret = String::from_utf8(secret_bytes)
-            .map_err(|err| anyhow!("account secret is not valid UTF-8: {err}"))?;
-        crate::mls::runtime::replace_account_mls_secret_version(
+        let keybag = decrypt_account_secret_keybag(passphrase, &secret_body)?;
+        crate::mls::runtime::replace_account_mls_secret_versions(
             secure_store,
             authority,
-            version,
-            &secret,
+            &keybag.secrets,
         )
-        .map_err(|err| anyhow!("replace account MLS secret: {err}"))?;
+        .await?;
+        let namespace = match keybag.namespace_keys {
+            Some(keys) => keys,
+            None => {
+                let first = &keybag.secrets[0].secret;
+                zeroize::Zeroizing::new([
+                    crate::account_data::account_data_namespace_key_from_secret(first)?,
+                    crate::account_data::productivity_account_data_namespace_key(first)?,
+                ])
+            }
+        };
+        crate::account_data::store_account_data_namespace_keys(secure_store, authority, &namespace)
+            .await?;
         crate::mls::runtime::mark_account_mls_secret_verified(secure_store, authority)
+            .await
             .map_err(|err| anyhow!("mark restored account MLS secret verified: {err}"))?;
         report.account_secret_imported = true;
     } else if !has_local_secret {
@@ -415,7 +423,7 @@ pub async fn restore_mls_account_secret_with_recovery_key_from_payload(
     authority: &arkret_sdk::AccountId,
     actor_id: &str,
     recovery_private_key: &[u8],
-    expected_recovery_policy_ref: (&str, u64),
+    policy: &arkret_models_crypto::RecoveryPolicySummary,
 ) -> Result<AccountSecretRestoreReport> {
     let mut report = AccountSecretRestoreReport::default();
     validate_backup_account(list_payload, authority, actor_id)?;
@@ -423,21 +431,36 @@ pub async fn restore_mls_account_secret_with_recovery_key_from_payload(
         list_payload,
         crate::key_backup::BackupKind::SecretStorage.as_str(),
     )?;
-    let secret_body = select_mls_account_secret_recovery_public_key_backup(list_payload)
-        .ok_or_else(|| anyhow!("no recovery_public_key account-secret backup on server"))?;
-    let (secret, version) = open_mls_account_secret_recovery_public_key_backup(
+    let public = arkret_crypto::hpke::x25519_public_key(recovery_private_key)?;
+    let (recipient, policy_id, revision) =
+        super::upload::active_recovery_backup_recipient(policy, authority, actor_id, &public)?;
+    let secret_body = select_mls_account_secret_backup_for_recipient(list_payload, &recipient)
+        .ok_or_else(|| anyhow!("no account-secret backup for this active recovery recipient"))?;
+    let keybag = open_account_secret_keybag(
         recovery_private_key,
         &secret_body,
-        expected_recovery_policy_ref,
+        (policy_id.as_str(), revision),
     )?;
-    crate::mls::runtime::replace_account_mls_secret_version(
+    crate::mls::runtime::replace_account_mls_secret_versions(
         secure_store,
         authority,
-        version,
-        &secret,
+        &keybag.secrets,
     )
-    .map_err(|err| anyhow!("replace account MLS secret: {err}"))?;
+    .await?;
+    let namespace = match keybag.namespace_keys {
+        Some(keys) => keys,
+        None => {
+            let first = &keybag.secrets[0].secret;
+            zeroize::Zeroizing::new([
+                crate::account_data::account_data_namespace_key_from_secret(first)?,
+                crate::account_data::productivity_account_data_namespace_key(first)?,
+            ])
+        }
+    };
+    crate::account_data::store_account_data_namespace_keys(secure_store, authority, &namespace)
+        .await?;
     crate::mls::runtime::mark_account_mls_secret_verified(secure_store, authority)
+        .await
         .map_err(|err| anyhow!("mark restored account MLS secret verified: {err}"))?;
     report.account_secret_imported = true;
 

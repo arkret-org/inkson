@@ -11,9 +11,11 @@ const ACCOUNT_DATA_NAMESPACE_INFO: &[u8] = b"secret_storage/account_data_namespa
 /// The subkey is domain-separated from value-encryption use of the account
 /// secret and is never sent to the server.
 pub fn account_data_namespace_key_from_secret(account_secret: &str) -> anyhow::Result<[u8; 32]> {
-    let secret = URL_SAFE_NO_PAD
-        .decode(account_secret.trim())
-        .map_err(|error| anyhow::anyhow!("account secret base64url: {error}"))?;
+    let secret = zeroize::Zeroizing::new(
+        URL_SAFE_NO_PAD
+            .decode(account_secret.trim())
+            .map_err(|error| anyhow::anyhow!("account secret base64url: {error}"))?,
+    );
     if secret.len() != 32 {
         anyhow::bail!("account secret must be 32 bytes");
     }
@@ -28,11 +30,190 @@ fn namespace_from_bytes(secret: &[u8]) -> anyhow::Result<[u8; 32]> {
     Ok(namespace_key)
 }
 
+pub(crate) const NAMESPACE_SECRET_ID: &str = "inkson_account_data_namespace.v1";
+pub(crate) const PRODUCTIVITY_NAMESPACE_SECRET_ID: &str = "inkson_productivity_namespace.v1";
+
+fn namespace_store_key(authority: &arkret_sdk::AccountId) -> anyhow::Result<String> {
+    Ok(format!(
+        "inkson.account_data.namespace.v1.{}",
+        garth::account_id_storage_digest(authority)?
+    ))
+}
+
+fn namespace_key_bytes(keys: &[[u8; 32]; 2]) -> zeroize::Zeroizing<[u8; 64]> {
+    let mut bytes = zeroize::Zeroizing::new([0u8; 64]);
+    bytes[..32].copy_from_slice(&keys[0]);
+    bytes[32..].copy_from_slice(&keys[1]);
+    bytes
+}
+
+pub(crate) fn account_data_namespace_keys(
+    store: &dyn crate::secure_key_store::SecureKeyStore,
+    authority: &arkret_sdk::AccountId,
+) -> anyhow::Result<zeroize::Zeroizing<[[u8; 32]; 2]>> {
+    let key = namespace_store_key(authority)?;
+    if let Some(bytes) = store.get_secret_bytes(&key)? {
+        anyhow::ensure!(
+            bytes.as_slice().len() == 64,
+            "invalid account data namespace keybag"
+        );
+        let mut keys = zeroize::Zeroizing::new([[0u8; 32]; 2]);
+        keys[0].copy_from_slice(&bytes.as_slice()[..32]);
+        keys[1].copy_from_slice(&bytes.as_slice()[32..]);
+        return Ok(keys);
+    }
+    let secrets = crate::mls::runtime::load_account_mls_secret_versions(store, authority)?;
+    let first = secrets
+        .first()
+        .ok_or_else(|| anyhow::anyhow!("account secret is unavailable"))?;
+    let keys = zeroize::Zeroizing::new([
+        account_data_namespace_key_from_secret(&first.secret)?,
+        super::productivity_account_data_namespace_key(&first.secret)?,
+    ]);
+    store.store_secret_bytes(&key, &*namespace_key_bytes(&keys))?;
+    Ok(keys)
+}
+
+pub(crate) async fn store_account_data_namespace_keys(
+    store: &dyn crate::secure_key_store::SecureKeyStore,
+    authority: &arkret_sdk::AccountId,
+    keys: &[[u8; 32]; 2],
+) -> anyhow::Result<()> {
+    store
+        .store_secret_bytes_durable(
+            &namespace_store_key(authority)?,
+            &*namespace_key_bytes(keys),
+        )
+        .await?;
+    Ok(())
+}
+
 pub fn account_data_namespace_key(authority: &arkret_sdk::AccountId) -> anyhow::Result<[u8; 32]> {
     let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
-    let secret = crate::mls::runtime::load_account_mls_secret(secure_store.as_ref(), authority)?
+    Ok(account_data_namespace_keys(secure_store.as_ref(), authority)?[0])
+}
+
+/// Read every live encrypted holder register through the authoritative list.
+pub(crate) async fn encrypted_account_data_entries(
+    http: &arkret_sdk::http_client::Client,
+) -> anyhow::Result<Vec<arkret_sdk::AccountDataEntry>> {
+    let mut cursor = None;
+    let mut seen = std::collections::HashSet::new();
+    let mut entries = Vec::new();
+    loop {
+        let page = http
+            .account_data_list(&arkret_wire::cursor::PageQuery {
+                cursor,
+                limit: Some(200),
+            })
+            .await?;
+        entries.extend(page.account_data_entries.into_iter().filter(|entry| {
+            arkret_schema::account_data_pattern(&entry.account_data_key).is_some_and(|row| {
+                row.storage == "encrypted_account_data"
+                    && row.holder_self_operations.contains(&"put")
+            })
+        }));
+        let Some(next) = page.next_cursor else { break };
+        anyhow::ensure!(
+            seen.insert(next.clone()),
+            "account data list repeated a cursor"
+        );
+        cursor = Some(next);
+    }
+    Ok(entries)
+}
+
+/// A recovery package retains the newest generation and every generation
+/// still referenced by a live account-data register. The Station rechecks the
+/// same condition atomically during PUT, so a racing old write can never be lost.
+pub(crate) async fn account_secret_generations_for_backup(
+    http: &arkret_sdk::http_client::Client,
+    store: &dyn crate::secure_key_store::SecureKeyStore,
+    authority: &arkret_sdk::AccountId,
+) -> anyhow::Result<Vec<crate::mls::runtime::StoredAccountMlsSecret>> {
+    let mut refs = std::collections::BTreeSet::new();
+    for entry in encrypted_account_data_entries(http).await? {
+        let envelope: arkret_models_crypto::AccountDataEncryptedValue =
+            serde_json::from_value(entry.content)?;
+        refs.insert(envelope.key_ref);
+    }
+    let available = crate::mls::runtime::load_account_mls_secret_versions(store, authority)?;
+    let latest = available
+        .last()
+        .ok_or_else(|| anyhow::anyhow!("account secret is unavailable"))?
+        .version;
+    let mut selected = Vec::new();
+    for item in available {
+        let raw = zeroize::Zeroizing::new(URL_SAFE_NO_PAD.decode(item.secret.as_bytes())?);
+        let secret = <&[u8; 32]>::try_from(raw.as_slice())
+            .map_err(|_| anyhow::anyhow!("invalid account secret"))?;
+        let reference = arkret_models_crypto::core_item_key_ref_mls_account_secret(secret);
+        let in_use = refs.remove(&reference);
+        if in_use || item.version == latest {
+            selected.push(item);
+        }
+    }
+    anyhow::ensure!(
+        refs.is_empty(),
+        "account data has a live core generation missing from the local keybag"
+    );
+    Ok(selected)
+}
+
+/// Re-encrypt each original value at its current signed CAS revision. A race
+/// with another device is retried against the authoritative current value.
+pub(crate) async fn migrate_account_data_core_generation(
+    submitter: &crate::event_submit::EventSubmitter,
+    store: &dyn crate::secure_key_store::SecureKeyStore,
+    authority: &arkret_sdk::AccountId,
+) -> anyhow::Result<()> {
+    use crate::transport::account::AccountDataMergeDecision;
+    let latest = crate::mls::runtime::load_account_mls_secret(store, authority)?
         .ok_or_else(|| anyhow::anyhow!("account secret is unavailable"))?;
-    account_data_namespace_key_from_secret(&secret.secret)
+    let raw = zeroize::Zeroizing::new(URL_SAFE_NO_PAD.decode(latest.secret.as_bytes())?);
+    let new_secret = <&[u8; 32]>::try_from(raw.as_slice())
+        .map_err(|_| anyhow::anyhow!("invalid account secret"))?;
+    let new_ref = arkret_models_crypto::core_item_key_ref_mls_account_secret(new_secret);
+    let actor = arkret_sdk::ActorId::account(authority.clone());
+    for entry in encrypted_account_data_entries(submitter.http()).await? {
+        let key = entry.account_data_key;
+        crate::transport::account::update_account_data_with_conditional_merge(
+            submitter,
+            &key,
+            |snapshot| {
+                let Some(entry) = snapshot.entry.as_ref() else {
+                    return Ok(AccountDataMergeDecision::Delete);
+                };
+                let envelope: arkret_models_crypto::AccountDataEncryptedValue =
+                    serde_json::from_value(entry.content.clone())?;
+                if envelope.key_ref == new_ref {
+                    return Ok(AccountDataMergeDecision::KeepCurrent);
+                }
+                let old = crate::mls::runtime::load_account_mls_secret_by_ref(
+                    store,
+                    authority,
+                    &envelope.key_ref,
+                )?
+                .ok_or_else(|| {
+                    anyhow::anyhow!("missing recovery material for account data {key}")
+                })?;
+                let old = zeroize::Zeroizing::new(URL_SAFE_NO_PAD.decode(old.as_bytes())?);
+                let old_secret = <&[u8; 32]>::try_from(old.as_slice())
+                    .map_err(|_| anyhow::anyhow!("invalid old account secret"))?;
+                let value = arkret_sdk::account_data_crypto::open_account_data_value(
+                    old_secret, &actor, &key, &envelope,
+                )?;
+                let new = arkret_sdk::account_data_crypto::seal_account_data_value(
+                    new_secret, &actor, &key, &value,
+                )?;
+                Ok(AccountDataMergeDecision::Replace(serde_json::to_value(
+                    new,
+                )?))
+            },
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 /// Seal `plaintext` for `account_data_key` under the account authority's secret.
@@ -60,7 +241,7 @@ pub fn encrypt_account_data_value(
     let secret: [u8; 32] = secret
         .try_into()
         .map_err(|_| anyhow::anyhow!("account secret must be 32 bytes"))?;
-    validate_index_manifest(&secret, account_data_key, plaintext)?;
+    validate_current_index_manifest(authority, account_data_key, plaintext)?;
     let envelope = arkret_sdk::account_data_crypto::seal_account_data_value(
         &secret,
         &arkret_sdk::ActorId::account(authority.clone()),
@@ -79,25 +260,43 @@ pub fn decrypt_account_data_value(
     let envelope: arkret_sdk::account_data_crypto::AccountDataEncryptedValue =
         serde_json::from_value(value.clone())?;
     let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
-    let account_secret =
-        crate::mls::runtime::load_account_mls_secret(secure_store.as_ref(), authority)?
-            .ok_or_else(|| anyhow::anyhow!("account secret is unavailable"))?;
-    let secret = URL_SAFE_NO_PAD
-        .decode(account_secret.secret)
-        .map_err(|error| anyhow::anyhow!("account secret base64url: {error}"))?;
-    let secret: [u8; 32] = secret
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("account secret must be 32 bytes"))?;
+    let account_secret = crate::mls::runtime::load_account_mls_secret_by_ref(
+        secure_store.as_ref(),
+        authority,
+        &envelope.key_ref,
+    )?
+    .ok_or_else(|| anyhow::anyhow!("account secret recovery is required for this key_ref"))?;
+    let decoded = zeroize::Zeroizing::new(URL_SAFE_NO_PAD.decode(account_secret.as_bytes())?);
+    let secret = zeroize::Zeroizing::new(
+        <[u8; 32]>::try_from(decoded.as_slice())
+            .map_err(|_| anyhow::anyhow!("account secret must be 32 bytes"))?,
+    );
     let plaintext = arkret_sdk::account_data_crypto::open_account_data_value(
         &secret,
         &arkret_sdk::ActorId::account(authority.clone()),
         account_data_key,
         &envelope,
     )?;
-    validate_index_manifest(&secret, account_data_key, &plaintext)?;
+    validate_current_index_manifest(authority, account_data_key, &plaintext)?;
     Ok(plaintext)
 }
 
+fn validate_current_index_manifest(
+    authority: &arkret_sdk::AccountId,
+    key: &str,
+    value: &Value,
+) -> anyhow::Result<()> {
+    if super::private_account_data_key_prefix(key)
+        == Some(arkret_wire::AccountDataKey::SEARCH_INDEX_MANIFEST_V1)
+    {
+        let manifest: arkret_models_collaboration::objects::productivity::EncryptedIndexManifest =
+            serde_json::from_value(value.clone())?;
+        manifest.validate_for_account_data_key(&account_data_namespace_key(authority)?, key)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
 fn validate_index_manifest(secret: &[u8; 32], key: &str, value: &Value) -> anyhow::Result<()> {
     if super::private_account_data_key_prefix(key)
         == Some(arkret_wire::AccountDataKey::SEARCH_INDEX_MANIFEST_V1)

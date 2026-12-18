@@ -11,7 +11,6 @@ use garth::{PutSecretOptions, SecretClass, SecretDurability, SecureKeyStore};
 use serde_json::Value;
 use zeroize::Zeroizing;
 
-use super::backup_body::build_mls_account_secret_backup_body_with_kek_and_version;
 use crate::mls::runtime::{active_secret_storage_series_id_for, iter_backup_bodies};
 use crate::recovery_crypto::derive_vault_kek;
 
@@ -19,7 +18,7 @@ const PENDING_ROTATION_INDEX_KEY: &str = "security_rotation.pending.v1";
 
 pub(crate) struct CompletedSecurityRotation {
     pub(crate) transaction_id: TransactionId,
-    pub(crate) new_secret_version: u32,
+    pub(crate) new_secret_version: u64,
     pub(crate) replacement_backup_count: usize,
 }
 
@@ -49,6 +48,7 @@ pub(crate) fn prepare_rotation_backup_material(
     list_payload: &Value,
     signer: &std::sync::Arc<crate::event_signer::InksonEventSigner>,
     trust_anchor: &ControllerBackupTrustAnchor,
+    policy: Option<&arkret_models_crypto::RecoveryPolicySummary>,
 ) -> Result<PreparedRotationBackupMaterial> {
     let normalized = crate::recovery_crypto::normalize_recovery_key_input(recovery_words)
         .ok_or_else(|| anyhow!("a valid 24-word Recovery Key is required"))?;
@@ -74,13 +74,21 @@ pub(crate) fn prepare_rotation_backup_material(
             ))
         })
     };
-    let account_body = build_mls_account_secret_backup_body_with_kek_and_version(
+    let mut secrets =
+        crate::mls::runtime::load_account_mls_secret_versions(secure_store, authority)?;
+    secrets.push(crate::mls::runtime::StoredAccountMlsSecret {
+        version: rotation.new_version,
+        secret: rotation.new_secret.clone(),
+    });
+    let namespaces = crate::account_data::account_data_namespace_keys(secure_store, authority)?;
+    let account_body = super::backup_body::build_account_secret_keybag(
         account_backup_id.as_str(),
         authority,
         device_id,
         &kek,
-        &rotation.new_secret,
-        rotation.new_version,
+        &secrets,
+        &namespaces,
+        None,
         &auth,
         &sign,
         None,
@@ -95,11 +103,64 @@ pub(crate) fn prepare_rotation_backup_material(
         restored.as_slice() == rotation.new_secret.as_bytes() && version == rotation.new_version,
         "replacement backup cannot recover staged MLS material"
     );
+    let mut new_bodies = vec![account_body];
+    if let Some(policy) = policy {
+        anyhow::ensure!(
+            &policy.account_id == authority,
+            "recovery policy belongs to another account"
+        );
+        let now = arkret_canonical::Timestamp::now();
+        for method in &policy.methods {
+            let arkret_models_crypto::RecoveryMethod::RecoveryUnlock { keys } = method else {
+                continue;
+            };
+            let mut count = 0;
+            for key in keys {
+                let hpke = &key.backup_hpke;
+                if hpke.revoked_at.is_some() || hpke.not_before > now || hpke.expires_at <= now {
+                    continue;
+                }
+                let public =
+                    arkret_sdk::decode_multibase_base58btc(hpke.public_key_multibase.as_str())?;
+                let (codec, offset) = arkret_sdk::decode_multicodec_varint(&public)
+                    .ok_or_else(|| anyhow!("backup HPKE key has no multicodec"))?;
+                anyhow::ensure!(
+                    codec == 0xec && public.len().saturating_sub(offset) == 32,
+                    "backup recipient is not an X25519 public multikey"
+                );
+                let predecessor =
+                    serde_json::to_value(new_bodies.last().expect("passphrase genesis"))?;
+                let packet =
+                    crate::key_backup::build_recovery_public_key_backup_body_for_items_in_series(
+                        fresh_backup_id()?.as_str(),
+                        &arkret_sdk::ActorId::account(authority.clone()),
+                        device_id,
+                        &public[offset..],
+                        hpke.key_agreement_ref.as_str(),
+                        BackupKind::SecretStorage,
+                        super::backup_body::account_secret_items(&secrets, &namespaces)?,
+                        (policy.policy_id.as_str(), policy.policy_revision),
+                        None,
+                        Some(&predecessor),
+                        &auth,
+                        &sign,
+                        None,
+                    )?;
+                new_bodies.push(packet);
+                count += 1;
+            }
+            anyhow::ensure!(
+                count > 0,
+                "recovery_unlock requires a currently valid backup recipient for rotation"
+            );
+        }
+    }
+    new_bodies.sort_by(|left, right| left.backup_id.cmp(&right.backup_id));
     let secret_storage = prepare_class(
         list_payload,
         BackupRotationKind::SecretStorage,
         "secret_storage",
-        vec![account_body],
+        new_bodies,
     )?;
 
     let commitment = rotation_commitment(&rotation.new_secret)?;
@@ -201,6 +262,7 @@ pub(crate) async fn execute_device_revoke_security_rotation(
     )
     .await?;
     let trust_anchor = basis.trust_anchor()?;
+    let policy = crate::recovery_flow::fetch_active_recovery_policy(api).await?;
     let prepared = prepare_rotation_backup_material(
         secure_store.as_ref(),
         authority,
@@ -210,6 +272,7 @@ pub(crate) async fn execute_device_revoke_security_rotation(
         &list_payload,
         &signer,
         trust_anchor,
+        policy.as_ref(),
     )?;
 
     // The authenticated backup projection names the observed PCR basis.
@@ -520,6 +583,12 @@ async fn drive_security_rotation(
         );
         current.version
     };
+    crate::account_data::migrate_account_data_core_generation(
+        &api.event_submitter()?,
+        secure_store.as_ref(),
+        authority,
+    )
+    .await?;
     workflow.finish_local_rotation(&transaction_id).await?;
     clear_pending_rotation(secure_store.as_ref(), target_device_id)?;
     Ok(CompletedSecurityRotation {
@@ -536,8 +605,8 @@ fn security_rotation_is_completed(transaction: &arkret_sdk::SecurityTransaction)
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct StagedRotationSecret {
-    previous_version: u32,
-    new_version: u32,
+    previous_version: u64,
+    new_version: u64,
     new_secret: String,
     rewrapped_checkpoints:
         std::collections::BTreeMap<String, garth::mls::checkpoint::MlsLocalCheckpointEnvelope>,

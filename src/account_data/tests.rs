@@ -841,7 +841,7 @@ fn build_account_data_set_emits_canonical_kind() {
         "ak:realm:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-",
         "did:web:alice",
         "ak.read_receipt.preferences",
-        json!({"ciphertext": "opaque"}),
+        json!({"schema":"ak.schema.account_data_encrypted_value.v1","version":"1.0","aead_profile":"ak.aead.xchacha20_poly1305.v1","key_ref":format!("sha256:{}", "01".repeat(32)),"nonce":"A".repeat(32),"ciphertext":"A".repeat(22)}),
         0,
     )
     .unwrap()
@@ -849,7 +849,10 @@ fn build_account_data_set_emits_canonical_kind() {
     assert_eq!(op.kind(), "ak.account_data.set");
     assert_eq!(op.payload()["key"], "ak.read_receipt.preferences");
     assert!(op.payload().get("holder_principal_id").is_none());
-    assert_eq!(op.payload()["encrypted_payload"]["ciphertext"], "opaque");
+    assert_eq!(
+        op.payload()["encrypted_payload"]["ciphertext"],
+        "A".repeat(22)
+    );
     assert!(!op.payload().contains_key("body"));
     assert!(!op.payload().contains_key("updated_at"));
 }
@@ -865,14 +868,14 @@ fn singleton_private_account_data_uses_registered_encrypted_carrier() {
             "ak:realm:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-",
             "did:web:alice",
             key,
-            json!({"ciphertext": "opaque"}),
+            json!({"schema":"ak.schema.account_data_encrypted_value.v1","version":"1.0","aead_profile":"ak.aead.xchacha20_poly1305.v1","key_ref":format!("sha256:{}", "01".repeat(32)),"nonce":"A".repeat(32),"ciphertext":"A".repeat(22)}),
             7,
         )
         .unwrap()
         .build("node");
         assert_eq!(
             op.payload()["encrypted_payload"]["ciphertext"],
-            "opaque",
+            "A".repeat(22),
             "{key}"
         );
         assert!(!op.payload().contains_key("body"), "{key}");
@@ -1059,7 +1062,18 @@ fn contact_and_realm_remarks_are_encrypted_account_data() {
         realm_id,
         "did:web:alice.example",
         &realm_key,
-        json!({"pinned": true}),
+        serde_json::to_value(
+            arkret_sdk::account_data_crypto::seal_account_data_value(
+                &[1; 32],
+                &arkret_sdk::ActorId::account(crate::test_support::authority(
+                    "did:web:alice.example",
+                )),
+                &realm_key,
+                &json!({"pinned": true}),
+            )
+            .unwrap(),
+        )
+        .unwrap(),
         0,
     )
     .unwrap()
@@ -1086,7 +1100,7 @@ fn notification_inbox_uses_encrypted_account_data() {
         realm_id,
         "did:web:alice.example",
         &inbox_key,
-        json!({"ciphertext": "opaque"}),
+        json!({"schema":"ak.schema.account_data_encrypted_value.v1","version":"1.0","aead_profile":"ak.aead.xchacha20_poly1305.v1","key_ref":format!("sha256:{}", "01".repeat(32)),"nonce":"A".repeat(32),"ciphertext":"A".repeat(22)}),
         0,
     )
     .unwrap()
@@ -1103,7 +1117,7 @@ fn private_account_data_builders_emit_encrypted_payload() {
         "ak:realm:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-",
         "did:web:alice",
         key,
-        json!({"ciphertext": "opaque"}),
+        json!({"schema":"ak.schema.account_data_encrypted_value.v1","version":"1.0","aead_profile":"ak.aead.xchacha20_poly1305.v1","key_ref":format!("sha256:{}", "01".repeat(32)),"nonce":"A".repeat(32),"ciphertext":"A".repeat(22)}),
         0,
     )
     .unwrap()
@@ -1111,7 +1125,10 @@ fn private_account_data_builders_emit_encrypted_payload() {
     assert_eq!(op.kind(), "ak.account_data.set");
     assert_eq!(op.payload()["key"], key);
     assert!(!op.payload().contains_key("body"));
-    assert_eq!(op.payload()["encrypted_payload"]["ciphertext"], "opaque");
+    assert_eq!(
+        op.payload()["encrypted_payload"]["ciphertext"],
+        "A".repeat(22)
+    );
 
     let tombstone = build_private_account_data_tombstone(
         "ak:realm:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-",
@@ -1133,7 +1150,7 @@ fn private_account_data_builder_emits_required_server_revision() {
         "ak:realm:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-",
         "did:web:alice",
         &key,
-        json!({"ciphertext": "opaque"}),
+        json!({"schema":"ak.schema.account_data_encrypted_value.v1","version":"1.0","aead_profile":"ak.aead.xchacha20_poly1305.v1","key_ref":format!("sha256:{}", "01".repeat(32)),"nonce":"A".repeat(32),"ciphertext":"A".repeat(22)}),
         7,
     )
     .unwrap()
@@ -1143,7 +1160,10 @@ fn private_account_data_builder_emits_required_server_revision() {
     assert!(!op.payload().contains_key("expected_revision"));
     assert!(!op.payload().contains_key("source_pending_event_id"));
     assert!(!op.payload().contains_key("body"));
-    assert_eq!(op.payload()["encrypted_payload"]["ciphertext"], "opaque");
+    assert_eq!(
+        op.payload()["encrypted_payload"]["ciphertext"],
+        "A".repeat(22)
+    );
 }
 
 #[test]
@@ -1153,13 +1173,16 @@ fn generic_builder_does_not_put_private_values_under_body() {
         "ak:realm:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-",
         "did:web:alice",
         key,
-        json!({"ciphertext": "opaque"}),
+        json!({"schema":"ak.schema.account_data_encrypted_value.v1","version":"1.0","aead_profile":"ak.aead.xchacha20_poly1305.v1","key_ref":format!("sha256:{}", "01".repeat(32)),"nonce":"A".repeat(32),"ciphertext":"A".repeat(22)}),
         0,
     )
     .unwrap()
     .build("node");
     assert!(!op.payload().contains_key("body"));
-    assert_eq!(op.payload()["encrypted_payload"]["ciphertext"], "opaque");
+    assert_eq!(
+        op.payload()["encrypted_payload"]["ciphertext"],
+        "A".repeat(22)
+    );
 }
 
 #[test]

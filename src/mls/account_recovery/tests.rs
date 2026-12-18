@@ -22,7 +22,7 @@ const BACKUP_ID: &str = "ak:backup:01964137-0000-7000-8000-00000000beef";
 const ACTOR: &str = "did:web:alice.example";
 const DEVICE: &str = "ak:device:01964137-0000-7000-8000-000000000001";
 const PASSPHRASE: &[u8] = b"correct horse battery staple";
-const ACCOUNT_SECRET: &str = "qr6h9rJ8nU0H2pP5w3sLx1A4bC7dE9fG2hI5jK8lM0N";
+const ACCOUNT_SECRET: &str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc";
 const ACTIVE_SECRET_STORAGE_SERIES: &str = "ak:backup_series:01964137-1000-7000-8000-0000000000a1";
 const STALE_SECRET_STORAGE_SERIES: &str = "ak:backup_series:01964137-1000-7000-8000-0000000000a2";
 
@@ -200,10 +200,13 @@ fn account_secret_without_plaintext_generation_fails_closed() {
         &arkret_sdk::ActorId::account(authority()),
         DEVICE,
         &kek,
-        ACCOUNT_SECRET.as_bytes(),
+        &[7; 32],
         BackupKind::SecretStorage,
         &arkret_models_crypto::SecretStorageContentIndex {
             item_kind: super::backup_body::MLS_ACCOUNT_SECRET_ITEM_KIND,
+            key_ref: Some(arkret_models_crypto::core_item_key_ref_mls_account_secret(
+                &[7; 32],
+            )),
             capture_segment: None,
             secret_id: Some(MLS_ACCOUNT_SECRET_SECRET_ID.to_owned()),
             root_ref: None,
@@ -214,9 +217,8 @@ fn account_secret_without_plaintext_generation_fails_closed() {
         &test_sign,
         None,
     )
-    .unwrap();
-    let error = decrypt_mls_account_secret_backup(PASSPHRASE, &key_backup_wire(&body)).unwrap_err();
-    assert!(error.to_string().contains("secret_generation"));
+    .unwrap_err();
+    assert!(body.to_string().contains("generation"));
 }
 
 #[test]
@@ -236,11 +238,11 @@ fn put_body_has_expected_item_identifiers() {
     );
     assert_eq!(
         body["contents"][0]["secret_id"].as_str(),
-        Some(MLS_ACCOUNT_SECRET_SECRET_ID)
+        Some(format!("{MLS_ACCOUNT_SECRET_SECRET_ID}.1").as_str())
     );
     assert!(body.get("backup_kind").is_none());
     // item_kind must be one both validators' allowlists accept.
-    assert_eq!(body["contents"][0].as_object().unwrap().len(), 2);
+    assert_eq!(body["contents"][0].as_object().unwrap().len(), 3);
     let (_, generation) = decrypt_mls_account_secret_backup(PASSPHRASE, &body).unwrap();
     assert_eq!(
         generation,
@@ -308,7 +310,9 @@ fn round_trips_even_when_random_bytes_would_need_url_safe_alphabet() {
     // base64url-clean; the boundary iterations also exercise full decryption.
     let kek = derive_vault_kek(PASSPHRASE).unwrap();
     for i in 0..32u32 {
-        let secret = format!("account-secret-payload-with-entropy-{i:08x}-padding++//");
+        let mut raw = [0xff; 32];
+        raw[..4].copy_from_slice(&i.to_be_bytes());
+        let secret = arkret_canonical::base64url_encode(raw);
         let body = build_mls_account_secret_backup_body_with_kek(
             BACKUP_ID,
             &authority(),
@@ -658,8 +662,8 @@ fn backup_prompt_not_required_when_no_local_secret() {
     assert!(!mls_backup_prompt_required(&payload, &store, &authority()));
 }
 
-#[test]
-fn metadata_recovery_candidate_prompts_only_without_a_verified_local_secret() {
+#[tokio::test]
+async fn metadata_recovery_candidate_prompts_only_without_a_verified_local_secret() {
     let body = recovery_hpke_backup();
     let summary = crate::test_support::key_backup_summary_fixture(&body);
     let mut metadata = payload_with_current_series(vec![body]);
@@ -678,7 +682,9 @@ fn metadata_recovery_candidate_prompts_only_without_a_verified_local_secret() {
     assert!(required());
     crate::mls::runtime::store_account_mls_secret(&store, &authority(), ACCOUNT_SECRET).unwrap();
     assert!(required());
-    crate::mls::runtime::mark_account_mls_secret_verified(&store, &authority()).unwrap();
+    crate::mls::runtime::mark_account_mls_secret_verified(&store, &authority())
+        .await
+        .unwrap();
     assert!(!required());
 }
 
@@ -693,6 +699,7 @@ fn complete_account_only_recovery_material_allows_the_first_mls_backup() {
         "did:web:alice.example#recovery",
         arkret_sdk::BackupKind::SecretStorage,
         &arkret_sdk::SecretStorageContentIndex {
+            key_ref: None,
             item_kind: arkret_sdk::SecretStorageItemKind::PrivateAccountState,
             capture_segment: None,
             secret_id: Some("account_state".to_owned()),

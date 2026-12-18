@@ -541,7 +541,7 @@ pub(crate) fn key_backup_envelope_fixture(
     item_kind: &str,
     recipient_method: &str,
 ) -> serde_json::Value {
-    let value = serde_json::json!({
+    let mut value = serde_json::json!({
         "backup_id": format!("ak:backup:0196419b-0000-7000-8000-00000000003{sequence}"),
         "actor_id": {
             "kind": "account",
@@ -568,6 +568,11 @@ pub(crate) fn key_backup_envelope_fixture(
             "device_authorize_event_id": "ak:event:AcIMom-0qqAXx_hmDJfxxaUJb_oJ64S3ARW1-WKFDCoD"
         }
     });
+    if item_kind == "mls_account_secret" {
+        value["contents"][0]["key_ref"] = serde_json::json!(
+            arkret_models_crypto::core_item_key_ref_mls_account_secret(&[7; 32])
+        );
+    }
     let backup: arkret_sdk::KeyBackup =
         serde_json::from_value(value).expect("complete SDK backup envelope fixture");
     serde_json::to_value(backup).unwrap()
