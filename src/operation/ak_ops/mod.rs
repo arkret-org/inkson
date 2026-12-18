@@ -80,10 +80,10 @@ pub(crate) fn strand_create_payload(
         participant_authority_digest: None,
         audience_revision: None,
         object: arkret_sdk::Strand {
-            id: object.id,
+            id: None,
             schema: object.schema,
             realm_id: object.realm_id,
-            schema_refs: None,
+            schema_refs: object.schema_refs,
             agent_participation: object.agent_participation,
             metadata: object.metadata,
             encrypted_metadata: object.encrypted_metadata,
@@ -93,7 +93,7 @@ pub(crate) fn strand_create_payload(
             encrypted_content: object.encrypted_content,
             tracks: object.tracks,
             state: object.state,
-            state_changed_at: None,
+            state_changed_at: object.state_changed_at,
             // The create schema forbids stage; only ak.strand.stage.set may
             // initialize the optional business progression axis.
             stage: None,
