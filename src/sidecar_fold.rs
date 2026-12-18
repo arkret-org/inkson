@@ -334,7 +334,7 @@ pub(crate) fn rebuild_with_closes(
         for full in history {
             let event = &full.event;
             if event.is_sidecar_genesis() {
-                let create: arkret_models_collaboration::events_payloads::RealmCreatePayload =
+                let create: arkret_models_kernel::events_payloads::realm::RealmCreatePayload =
                     serde_json::from_value(serde_json::to_value(&event.payload)?)?;
                 clear = create.object.encryption_mode
                     == Some(arkret_sdk::SidecarEncryptionMode::PlaintextAllowed);

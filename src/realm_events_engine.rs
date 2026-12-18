@@ -2909,14 +2909,17 @@ mod tests {
                 ),
                 "ak.member.state" => row(
                     CurrentSelector::MemberState {
-                        actor_id: serde_json::from_value(payload["member_actor_id"].clone()).unwrap(),
+                        actor_id: serde_json::from_value(payload["member_actor_id"].clone())
+                            .unwrap(),
                     },
                     commit,
                     json!({"membership": "join"}),
                 ),
                 "ak.sidecar.create" => {
                     let realm_id = arkret_sdk::RealmId::from_event_id(&item.event.event_id);
-                    let sidecar = arkret_sdk::Sidecar {encryption_mode:arkret_models_collaboration::sidecar::SidecarEncryptionMode::MlsRequired,
+                    let sidecar = arkret_sdk::Sidecar {
+                        encryption_mode:
+                            arkret_models_kernel::sidecar_types::SidecarEncryptionMode::MlsRequired,
                         id: realm_id.clone(),
                         schema: arkret_sdk::SchemaId::SIDECAR_V1.to_owned(),
 

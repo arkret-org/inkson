@@ -539,7 +539,7 @@ impl EventSubmitter {
     /// treating a gate refusal as an authority rejection.
     pub(super) async fn ensure_creator_genesis_replay_gate(
         &self,
-        request: &arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody,
+        request: &arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody,
     ) -> anyhow::Result<
         Option<(
             arkret_sdk::EventId,
@@ -547,7 +547,7 @@ impl EventSubmitter {
             arkret_sdk::http_client::own_station_results::OwnStationStateClient,
         )>,
     > {
-        let arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::Event(
+        let arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::Event(
             submission,
         ) = request
         else {

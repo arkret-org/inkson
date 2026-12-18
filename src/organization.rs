@@ -14,11 +14,11 @@
 //! payload assembly the SDK signs.
 
 use arkret_identifiers::{Did, DidCoreId, project_did_to_core_id};
-use arkret_models_collaboration::events_payloads::{
+use arkret_models_kernel::events_payloads::realm::{
     RealmOrganizationAuthorization, RealmOrganizationControlScope, RealmOrganizationIssuerRole,
     RealmOrganizationPayload, RealmOrganizationRelationship, RealmOrganizationStatus,
-    SignatureMaterial,
 };
+use arkret_models_kernel::events_payloads::signature::SignatureMaterial;
 use arkret_sdk::webvh::{PreparedInception, ServiceInceptionInput, prepare_service_inception};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -335,7 +335,7 @@ mod tests {
             .expect("base64url decode");
         let signature =
             ed25519_dalek::Signature::from_slice(&sig_bytes).expect("64-byte signature");
-        let signing_bytes = arkret_models_collaboration::events_payloads::realm_organization_statement_signing_bytes(&arkret_sdk::RealmId::new(input.realm_id.clone()).unwrap(),&signed)
+        let signing_bytes = arkret_models_kernel::events_payloads::realm::realm_organization_statement_signing_bytes(&arkret_sdk::RealmId::new(input.realm_id.clone()).unwrap(),&signed)
             .expect("signing bytes");
         use ed25519_dalek::Verifier;
         control_key

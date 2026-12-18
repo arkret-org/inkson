@@ -134,8 +134,7 @@ pub(crate) async fn consent_current_authority(
     let freshness =
         arkret_identity::RealmAuthorityFreshness::new(crate::clock::now_utc(), request.nonce);
     let verified = arkret_identity::verify_realm_authority_bundle(&bundle, &freshness, &keys)?;
-    let route: arkret_sdk::AuthenticatedServiceResolution =
-        serde_json::from_value(bundle.current_route_record)?;
+    let route: arkret_sdk::AuthenticatedServiceResolution = bundle.current_route_record.clone();
     client.check_session()?;
     genesis.value()?;
     Ok(ConsentCurrentReadAuthority::from_verified_realm(

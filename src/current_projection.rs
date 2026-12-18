@@ -584,7 +584,7 @@ impl CallCurrentView {
 
     pub(crate) fn media_service(
         &self,
-    ) -> anyhow::Result<Option<arkret_models_collaboration::events_payloads::RealmMediaServiceValue>>
+    ) -> anyhow::Result<Option<arkret_models_kernel::events_payloads::realm::RealmMediaServiceValue>>
     {
         let Some(CurrentState::Value { value, .. }) =
             entry_for(&self.entries, &CurrentSelector::RealmMediaService)

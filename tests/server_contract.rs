@@ -340,12 +340,11 @@ fn current_submit_outcome_binds_a_verified_event_and_commit() {
             "content": {"kind": "ak.content.text", "body": "accepted message"}
         }),
     );
-    let request =
-        arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::Event(
-            arkret_wire::EventAdmissionSubmission::new(accepted.event.clone()),
-        );
+    let request = arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::Event(
+        arkret_wire::EventAdmissionSubmission::new(accepted.event.clone()),
+    );
     let response =
-        arkret_models_collaboration::authority_commit::SelfAuthoritySubmitResponseBody::Ordinary(
+        arkret_models_kernel::authority_commit::SelfAuthoritySubmitResponseBody::Ordinary(
             arkret_wire::AuthoritySubmitResponseBody::Accepted {
                 status: arkret_wire::AuthorityCommitStatus::Committed,
                 commit: accepted.commit.clone(),
@@ -354,9 +353,9 @@ fn current_submit_outcome_binds_a_verified_event_and_commit() {
     response
         .validate_for_request(&request)
         .expect("formal accepted outcome binds submitted Event");
-    let decoded: arkret_models_collaboration::authority_commit::SelfAuthoritySubmitResponseBody =
+    let decoded: arkret_models_kernel::authority_commit::SelfAuthoritySubmitResponseBody =
         serde_json::from_value(serde_json::to_value(response).unwrap()).unwrap();
-    let arkret_models_collaboration::authority_commit::SelfAuthoritySubmitResponseBody::Ordinary(
+    let arkret_models_kernel::authority_commit::SelfAuthoritySubmitResponseBody::Ordinary(
         arkret_wire::AuthoritySubmitResponseBody::Accepted { status, commit },
     ) = decoded
     else {

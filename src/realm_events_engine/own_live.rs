@@ -1634,13 +1634,31 @@ pub(super) mod tests {
         for item in &mut items {
             item.commit.previous_commit_ref = Some(previous);
             if item.event.kind == arkret_sdk::EventKind::MessageCreate {
-                let fact = arkret_models_collaboration::authority_commit::AccountDeviceHistoricalSignerFact {
- endpoint_auth_bundle_id:crate::test_support::committed_event::endpoint_anchor().endpoint_auth_bundle.endpoint_auth_bundle_id.clone(),
-                    event_id: item.event.event_id.clone(), actor: item.event.actual_signer().clone(),
-                    device_id: item.event.account_device_producer().unwrap().unwrap().device_id,
-                    verification_method: item.event.producer_proof.as_ref().unwrap().verification_method.clone(),
-                    key: key.clone(), accepted_at: fixture_time(1),
-                };
+                let fact =
+                    arkret_models_kernel::authority_commit::AccountDeviceHistoricalSignerFact {
+                        endpoint_auth_bundle_id:
+                            crate::test_support::committed_event::endpoint_anchor()
+                                .endpoint_auth_bundle
+                                .endpoint_auth_bundle_id
+                                .clone(),
+                        event_id: item.event.event_id.clone(),
+                        actor: item.event.actual_signer().clone(),
+                        device_id: item
+                            .event
+                            .account_device_producer()
+                            .unwrap()
+                            .unwrap()
+                            .device_id,
+                        verification_method: item
+                            .event
+                            .producer_proof
+                            .as_ref()
+                            .unwrap()
+                            .verification_method
+                            .clone(),
+                        key: key.clone(),
+                        accepted_at: fixture_time(1),
+                    };
                 item.commit.producer_signer_fact_digest = Some(fact.digest().unwrap());
             }
             item.commit = station.seal_commit(item.commit.clone());

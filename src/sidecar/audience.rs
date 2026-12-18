@@ -81,7 +81,8 @@ impl VerifiedAudience {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
-    use arkret_models_collaboration::sidecar::{SidecarAudienceUnsigned, SidecarEncryptionMode};
+    use arkret_models_collaboration::sidecar::SidecarAudienceUnsigned;
+    use arkret_models_kernel::sidecar_types::SidecarEncryptionMode;
 
     use super::*;
     use crate::state::LocalStateStore;

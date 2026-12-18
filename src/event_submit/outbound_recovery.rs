@@ -1,6 +1,6 @@
 //! Recover disclosed historical acceptance before applying a new-send gate.
 
-use arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody;
+use arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody;
 
 use super::*;
 

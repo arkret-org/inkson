@@ -144,7 +144,7 @@ pub(crate) fn call_capture_source(
         garth::current_ingest::closed_current_value(value, "call_focus")?;
     let media = current_entry(entries, &CurrentSelector::RealmMediaService)?;
     let CurrentState::Value { value, .. } = media;
-    let descriptor: arkret_models_collaboration::events_payloads::RealmMediaServiceValue =
+    let descriptor: arkret_models_kernel::events_payloads::realm::RealmMediaServiceValue =
         garth::current_ingest::closed_current_value(value, "realm_media_service")?;
     descriptor.validate()?;
     anyhow::ensure!(

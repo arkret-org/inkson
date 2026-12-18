@@ -4,7 +4,7 @@
 //! content-bound `event_id` exactly once: there is no chain position, no
 //! predecessor, no basis and no precondition to resolve, so nothing after the
 //! authoring boundary can change the identity. The frozen
-//! [`arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody`] is what the
+//! [`arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody`] is what the
 //! durable queue stores, and the current governance Station's authority-signed
 //! [`arkret_wire::StreamCommit`] is the only finality signal.
 //!
@@ -1416,13 +1416,13 @@ impl EventSubmitter {
 
     async fn verify_queued_publication(
         &self,
-        request: arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody,
+        request: arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody,
     ) -> anyhow::Result<
         arkret_sdk::VerifiedSubmission<
-            arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody,
+            arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody,
         >,
     > {
-        use arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody;
+        use arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody;
         if let SelfAuthoritySubmitRequestBody::Event(submission) = &request
             && submission.event.kind == arkret_sdk::EventKind::RealmGhostCreate
         {
@@ -2280,8 +2280,8 @@ impl EventSubmitter {
             .ok_or_else(|| anyhow::anyhow!("Realm bootstrap unit is empty"))?
             .require_realm_id()?
             .clone();
-        let unit = arkret_models_collaboration::authority_commit::OrdinaryRealmBootstrapUnitSubmission {
-            unit_kind: arkret_models_collaboration::authority_commit::OrdinaryRealmBootstrapUnitKind::OrdinaryRealmBootstrap,
+        let unit = arkret_models_kernel::authority_commit::OrdinaryRealmBootstrapUnitSubmission {
+            unit_kind: arkret_models_kernel::authority_commit::OrdinaryRealmBootstrapUnitKind::OrdinaryRealmBootstrap,
             idempotency_key: serde_json::from_value(serde_json::json!(local_operation_id.strip_prefix("ak:operation:").ok_or_else(|| anyhow::anyhow!("bootstrap operation must be a canonical OperationId"))?))?,
             events: self.prepare_initial_submissions(&events).await?,
         };
@@ -2309,7 +2309,7 @@ impl EventSubmitter {
             settled_outbound_result(&item)?;
             anyhow::bail!("Realm bootstrap completed without its aggregate outcome");
         };
-        let arkret_models_collaboration::authority_commit::SelfAuthoritySubmitResponseBody::OrdinaryRealmBootstrap(outcome) = outcome.as_ref() else {
+        let arkret_models_kernel::authority_commit::SelfAuthoritySubmitResponseBody::OrdinaryRealmBootstrap(outcome) = outcome.as_ref() else {
             anyhow::bail!("Realm bootstrap returned a different aggregate unit");
         };
         outcome.validate()?;
@@ -2452,8 +2452,8 @@ impl EventSubmitter {
             crate::clock::now_unix_ms(),
         ))?;
         let local_operation_id = format!("ak:operation:{}", idempotency_key.as_uuid());
-        let unit = arkret_models_collaboration::authority_commit::DirectConversationFoundingUnitSubmission {
-            unit_kind: arkret_models_collaboration::authority_commit::DirectConversationFoundingUnitKind::DirectConversationFounding,
+        let unit = arkret_models_kernel::authority_commit::DirectConversationFoundingUnitSubmission {
+            unit_kind: arkret_models_kernel::authority_commit::DirectConversationFoundingUnitKind::DirectConversationFounding,
             idempotency_key,
             events: self.prepare_initial_submissions(&events).await?.try_into()
                 .map_err(|_| anyhow::anyhow!("Direct Conversation founding requires exactly four Events"))?,
@@ -2490,7 +2490,7 @@ impl EventSubmitter {
             settled_outbound_result(&item)?;
             anyhow::bail!("Direct Conversation founding completed without its aggregate outcome");
         };
-        let arkret_models_collaboration::authority_commit::SelfAuthoritySubmitResponseBody::DirectConversationFounding(outcome) = outcome.as_ref() else {
+        let arkret_models_kernel::authority_commit::SelfAuthoritySubmitResponseBody::DirectConversationFounding(outcome) = outcome.as_ref() else {
             anyhow::bail!("Direct Conversation founding returned a different aggregate unit");
         };
         Ok(events
@@ -2763,7 +2763,7 @@ impl EventSubmitter {
             decisions.insert(
                 item.event_id().clone(),
                 match item.request() {
-                    arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::OrdinaryRealmBootstrap(unit) => {
+                    arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::OrdinaryRealmBootstrap(unit) => {
                         let mut decision = GenerationFenceDecision::Current;
                         for submission in &unit.events {
                             let candidate = queued_event_generation_decision(&submission.event)?;
@@ -2774,7 +2774,7 @@ impl EventSubmitter {
                         }
                         decision
                     }
-                    arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::DirectConversationFounding(unit) => {
+                    arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::DirectConversationFounding(unit) => {
                         let mut decision = GenerationFenceDecision::Current;
                         for submission in &unit.events {
                             let candidate = queued_event_generation_decision(&submission.event)?;
@@ -2817,9 +2817,9 @@ impl EventSubmitter {
 
     async fn ensure_creator_quarantine_replay_fence(
         &self,
-        request: &arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody,
+        request: &arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody,
     ) -> anyhow::Result<()> {
-        use arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody;
+        use arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody;
         let events: Vec<&arkret_sdk::Event> = match request {
             SelfAuthoritySubmitRequestBody::Event(value) => vec![&value.event],
             SelfAuthoritySubmitRequestBody::MlsCommit(value) => vec![&value.commit_event],
@@ -4039,9 +4039,9 @@ impl EventSubmitter {
 
     async fn ensure_queued_application_send_gate(
         &self,
-        request: &arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody,
+        request: &arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody,
     ) -> anyhow::Result<()> {
-        let arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::Event(
+        let arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::Event(
             submission,
         ) = request
         else {

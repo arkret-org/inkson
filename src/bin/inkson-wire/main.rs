@@ -485,7 +485,7 @@ fn service_resolution(input: Value) -> Result<arkret_sdk::AuthenticatedServiceRe
             let did = arkret_wire::Did::new(format!("did:web:{host}"))?;
             let key = ed25519_dalek::SigningKey::from_bytes(&[seed; 32]);
             let method = format!("{did}#signing-1");
-            let document: arkret_models_identity::DidDocument = serde_json::from_value(json!({
+            let document: arkret_models_identity::W3cDidDocument = serde_json::from_value(json!({
                 "@context":["https://www.w3.org/ns/did/v1"],
                 "id":did,
                 "verificationMethod":[{"id":method,"type":"Multikey","controller":did,

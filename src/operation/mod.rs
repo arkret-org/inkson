@@ -16,8 +16,7 @@ use std::sync::{OnceLock, RwLock};
 
 pub use arkret_sdk::events::kinds::EventKind;
 pub use arkret_sdk::{
-    Audience, AuthoredEvent, CriticalExtension, Event, EventIntent, ProducerEventProof, ScopeRef,
-    SemanticRef,
+    Audience, AuthoredEvent, Event, EventIntent, ProducerEventProof, ScopeRef, SemanticRef,
 };
 use serde_json::Value;
 

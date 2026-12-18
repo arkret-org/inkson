@@ -4,7 +4,6 @@
 //! policy authorizes the unit, while the replacement device signs both
 //! `ak.device.reanchor` and `ak.device.authorize` with its identity key.
 
-use arkret_models_collaboration::events_payloads::SignatureMaterial;
 use arkret_models_crypto::{
     RecoveryAuthorityKind, RecoveryProofKind, RecoveryReceipt, RecoveryUnit,
 };
@@ -12,6 +11,7 @@ use arkret_models_kernel::events_payloads::device_identity::{
     DeviceAuthorizationBindingKind, DeviceAuthorizePayload, DeviceOrPrincipalRef,
     DeviceReanchorPayload, device_authorize_payload_digest,
 };
+use arkret_models_kernel::events_payloads::signature::SignatureMaterial;
 use arkret_sdk::{
     RecoveryTransactionCreateRequestBody, SecurityTransaction, SecurityTransactionCreateRequestBody,
 };

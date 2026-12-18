@@ -1,6 +1,6 @@
 //! Realm lifecycle / update / organization / message-revise builders.
 
-use arkret_models_collaboration::events_payloads::{
+use arkret_models_kernel::events_payloads::realm::{
     RealmOrganizationAuthorization, RealmOrganizationControlScope, RealmOrganizationPayload,
     RealmOrganizationRelationship, RealmOrganizationStatus,
 };

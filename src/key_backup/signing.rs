@@ -16,7 +16,7 @@ const KEY_BACKUP_UNLOCK_BACKOFF_MAX_ENTRIES: usize = 32;
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StoredUnlockRequest {
-    proof: arkret_sdk::KeyBackupUnlockProof,
+    proof: arkret_sdk::AccountKeyBackupUnlockProof,
     backup: Option<arkret_sdk::KeyBackup>,
 }
 
@@ -123,7 +123,7 @@ pub fn build_key_backup_unlock_proof(
     challenge: Option<&arkret_sdk::KeysBackupsUnlockChallenge>,
     audience: &str,
     signer: &std::sync::Arc<crate::event_signer::InksonEventSigner>,
-) -> anyhow::Result<arkret_sdk::KeyBackupUnlockProof> {
+) -> anyhow::Result<arkret_sdk::AccountKeyBackupUnlockProof> {
     let account = backup
         .actor_id
         .as_account_id()
@@ -195,8 +195,8 @@ pub fn build_key_backup_unlock_proof(
                 challenge.issued_at,
             )
         };
-    let mut proof = arkret_sdk::KeyBackupUnlockProof {
-        schema: arkret_sdk::KeyBackupUnlockProof::SCHEMA.to_owned(),
+    let mut proof = arkret_sdk::AccountKeyBackupUnlockProof {
+        schema: arkret_sdk::AccountKeyBackupUnlockProof::SCHEMA.to_owned(),
         authority,
         account_id: account.clone(),
         content_history: None,
@@ -535,7 +535,7 @@ fn load_unlock_request(
 async fn store_unlock_request(
     store: &dyn crate::secure_key_store::SecureKeyStore,
     key: &str,
-    proof: &arkret_sdk::KeyBackupUnlockProof,
+    proof: &arkret_sdk::AccountKeyBackupUnlockProof,
     backup: Option<&arkret_sdk::KeyBackup>,
 ) -> anyhow::Result<()> {
     store
@@ -727,7 +727,7 @@ mod tests {
         assert_eq!(proof_value["kind"], "current_device");
         assert!(proof_value.get("recovery_session_id").is_none());
         assert!(proof_value.get("proof_digest").is_none());
-        let decoded: arkret_sdk::KeyBackupUnlockProof =
+        let decoded: arkret_sdk::AccountKeyBackupUnlockProof =
             serde_json::from_value(proof_value).unwrap();
         assert_eq!(
             decoded.signing_payload_bytes().unwrap(),

@@ -430,7 +430,7 @@ impl DurableOutboundState {
                         "scheduled dispatch lost its frozen queue item".to_owned(),
                     )
                 })?;
-            let arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::Event(
+            let arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::Event(
                 event,
             ) = &item.submission.request
             else {
@@ -438,7 +438,7 @@ impl DurableOutboundState {
                     "scheduled dispatch requires an ordinary message".to_owned(),
                 ));
             };
-            garth::FrozenMessageSubmission::from_signed_request(garth::MessageSubmitRequestBody {
+            garth::FrozenMessageSubmission::from_signed_request(garth::FrozenMessageRequest {
                 submission: event.clone(),
             })?;
         }
@@ -488,7 +488,7 @@ impl DurableOutboundState {
                 ));
             }
         } else {
-            use arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody;
+            use arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody;
             let owner = match &submission.request {
                 SelfAuthoritySubmitRequestBody::OrdinaryRealmBootstrap(unit) => {
                     Some(&unit.idempotency_key)
@@ -1356,7 +1356,7 @@ impl InksonOutboundStore {
     ) -> garth::Result<()> {
         self.mutate_state(|state| {
             if !matches!(submission.request,
-                arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::OrdinaryRealmBootstrap(_)) {
+                arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::OrdinaryRealmBootstrap(_)) {
                 return Err(garth::Error::Protocol("Realm initializer requires an ordinary founding unit".into()));
             }
             let realm = intent.effective_scope().require_realm_id()?.clone();
@@ -2020,7 +2020,7 @@ impl OutboundQueueStore for InksonOutboundStore {
                     if !state.attachments.iter().any(|attachment| attachment.uploaded && attachment.submitted_operation.is_none()) {
                         break;
                     }
-                    if let arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::Event(submission) = item.request()
+                    if let arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::Event(submission) = item.request()
                         && submission.event.kind == arkret_sdk::EventKind::MessageCreate
                     {
                         let payload: arkret_sdk::MessageCreatePayload = serde_json::from_value(serde_json::Value::Object(submission.event.payload.clone().into_iter().collect()))
@@ -2150,8 +2150,8 @@ mod tests {
                 .unwrap();
         }
         let submission = garth::QueuedSubmission::realm_bootstrap(
-            arkret_models_collaboration::authority_commit::OrdinaryRealmBootstrapUnitSubmission {
-                unit_kind: arkret_models_collaboration::authority_commit::OrdinaryRealmBootstrapUnitKind::OrdinaryRealmBootstrap,
+            arkret_models_kernel::authority_commit::OrdinaryRealmBootstrapUnitSubmission {
+                unit_kind: arkret_models_kernel::authority_commit::OrdinaryRealmBootstrapUnitKind::OrdinaryRealmBootstrap,
                 idempotency_key: serde_json::from_value(serde_json::json!("01904100-0000-7000-8000-000000000001")).unwrap(),
                 events: events.into_iter().map(|event| arkret_wire::EventAdmissionSubmission::new(event.into_event())).collect(),
             },
@@ -2274,7 +2274,7 @@ mod tests {
         arkret_wire::RealmStateSnapshot,
     ) {
         use arkret_wire::*;
-        let arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::OrdinaryRealmBootstrap(unit) = intent.signed_scope_create_unit() else { panic!("fixture is a Realm bootstrap") };
+        let arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::OrdinaryRealmBootstrap(unit) = intent.signed_scope_create_unit() else { panic!("fixture is a Realm bootstrap") };
         let event = unit.events[0].event.clone();
         let time = event.created_at;
         // Shape-only acceptance for storage fault tests. Cryptographic source
@@ -2310,7 +2310,7 @@ mod tests {
             genesis_commit: commit.clone(),
             producer_signer_fact: None,
             authority_transitions: vec![],
-            current_route_record: serde_json::json!({}),
+            current_route_record: arkret_wire::test_support::structural_service_resolution(),
             current_assertion: RealmAuthorityCurrentAssertion {
                 realm_id: event.require_realm_id().unwrap().clone(),
                 current_generation: 0,
@@ -3928,6 +3928,7 @@ mod tests {
     // authenticated acceptance before product initialization can advance.
     fn settle_discussion_test_item(state: &mut DurableOutboundState, id: &arkret_sdk::EventId) {
         use arkret_models_collaboration::authority_commit::*;
+        use arkret_models_kernel::authority_commit::*;
         let (base, _) = creator_acceptance(state.creator_bootstrap_records[0].intent());
         let item = state
             .items

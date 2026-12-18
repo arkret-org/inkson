@@ -13,7 +13,9 @@ pub fn account_profile_create(
         principal_control_realm_id.as_str(),
         account_id.principal_id.as_str(),
         account_id.station_id.clone(),
-        arkret_models_collaboration::events_payloads::ActorProfileCreatePayload { object: profile },
+        arkret_models_kernel::events_payloads::actor_profile::ActorProfileCreatePayload {
+            object: profile,
+        },
     )
     .build_sdk_event("inkson")
 }
@@ -28,7 +30,7 @@ pub fn account_profile_update(
         principal_control_realm_id.as_str(),
         account_id.principal_id.as_str(),
         account_id.station_id.clone(),
-        arkret_models_collaboration::events_payloads::ActorProfileUpdatePayload {
+        arkret_models_kernel::events_payloads::actor_profile::ActorProfileUpdatePayload {
             actor_profile_id: profile_id,
             patch,
             expected_state_digest: None,

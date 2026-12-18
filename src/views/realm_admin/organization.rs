@@ -21,7 +21,7 @@
 use std::rc::Rc;
 
 use arkret_identifiers::{Did, DidCoreId};
-use arkret_models_collaboration::events_payloads::{
+use arkret_models_kernel::events_payloads::realm::{
     RealmOrganizationControlScope, RealmOrganizationRelationship, RealmOrganizationStatus,
 };
 use arkret_models_kernel::governance::realm_governance::{
@@ -947,9 +947,8 @@ mod tests {
 
     #[test]
     fn revocation_form_preserves_the_literal_through_signing_and_the_event_builder() {
-        use arkret_models_collaboration::events_payloads::{
-            RealmOrganizationPayload, SignatureMaterial,
-        };
+        use arkret_models_kernel::events_payloads::realm::RealmOrganizationPayload;
+        use arkret_models_kernel::events_payloads::signature::SignatureMaterial;
         use base64::Engine;
 
         let realm_id = "ak:realm:AVFSR4O2uTcP6zGsyewp0OdaGeDZBXQAUZ9VIEKLSXYo";
@@ -989,8 +988,8 @@ mod tests {
             assert_eq!(operation.payload()["revokes_statement_id"], literal);
             let built: RealmOrganizationPayload =
                 serde_json::from_value(serde_json::to_value(operation.payload()).unwrap()).unwrap();
-            let signing_bytes = arkret_models_collaboration::events_payloads::realm_organization_statement_signing_bytes(&arkret_sdk::RealmId::new(realm_id.to_owned()).unwrap(),&built).unwrap();
-            assert_eq!(signing_bytes, arkret_models_collaboration::events_payloads::realm_organization_statement_signing_bytes(&arkret_sdk::RealmId::new(realm_id.to_owned()).unwrap(),&signed).unwrap());
+            let signing_bytes = arkret_models_kernel::events_payloads::realm::realm_organization_statement_signing_bytes(&arkret_sdk::RealmId::new(realm_id.to_owned()).unwrap(),&built).unwrap();
+            assert_eq!(signing_bytes, arkret_models_kernel::events_payloads::realm::realm_organization_statement_signing_bytes(&arkret_sdk::RealmId::new(realm_id.to_owned()).unwrap(),&signed).unwrap());
             let SignatureMaterial::NonEmptyString(proof) = &built.authorization.proof else {
                 panic!("detached organization signature")
             };

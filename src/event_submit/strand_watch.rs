@@ -506,7 +506,7 @@ mod tests {
         );
         assert_eq!(queue.snapshot(), before);
         let mut changed_proof = original.clone();
-        let arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::Event(
+        let arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::Event(
             submission,
         ) = &mut changed_proof.request
         else {

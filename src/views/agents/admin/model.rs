@@ -242,7 +242,7 @@ pub(super) fn agent_empty_state(
 
 /// Everything the panel reads off the Agent directory and the selected row.
 pub(super) struct AgentAdminView {
-    pub(super) selected_grants: Vec<serde_json::Value>,
+    pub(super) selected_grants: Vec<arkret_sdk::AgentGrantView>,
     pub(super) selected_title: String,
     /// The controller lifecycle intent (key-management.md §3.6.1). Pause,
     /// resume and the list filter key off this axis.

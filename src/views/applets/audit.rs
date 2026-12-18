@@ -745,7 +745,7 @@ async fn verified_lines(
         }
     }
     let resolution: arkret_models_identity::AuthenticatedServiceResolution =
-        serde_json::from_value(before.current_route_record.clone())?;
+        before.current_route_record.clone();
     let mut control_head = None;
     let mut managed = false;
     let mut unavailable = false;

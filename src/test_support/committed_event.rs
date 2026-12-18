@@ -33,7 +33,7 @@ pub(crate) fn fixture_time(seconds: i64) -> chrono::DateTime<Utc> {
 pub(crate) struct FixtureStation {
     method: DidUrl,
     service_id: DidCoreId,
-    route: Value,
+    route: arkret_wire::AuthenticatedServiceResolution,
     key: SigningKey,
 }
 
@@ -44,7 +44,7 @@ impl FixtureStation {
         let key_multibase = arkret_sdk::canonical::ed25519_pubkey_to_did_key_multibase(
             key.verifying_key().as_bytes(),
         );
-        let document: arkret_models_identity::DidDocument = serde_json::from_value(json!({
+        let document: arkret_models_identity::W3cDidDocument = serde_json::from_value(json!({
             "@context": ["https://www.w3.org/ns/did/v1"], "id": STATION,
             "verificationMethod": [{"id":method, "controller":STATION,
                 "type":"Multikey", "publicKeyMultibase":key_multibase}],
@@ -64,7 +64,7 @@ impl FixtureStation {
         Self {
             method,
             service_id,
-            route: serde_json::to_value(route).unwrap(),
+            route,
             key,
         }
     }

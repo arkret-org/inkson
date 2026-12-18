@@ -645,7 +645,7 @@ async fn bootstrap_creator_realm_mls_genesis(
         let submitter = submitter
             .for_founding_realm(scope.require_realm_id().map_err(|e| e.to_string())?.clone());
         if matches!(durable_intent.signed_scope_create_unit(),
-            arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::OrdinaryRealmBootstrap(_)) {
+            arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::OrdinaryRealmBootstrap(_)) {
             submitter.ensure_creator_realm_default_discussion(scope.require_realm_id().map_err(|e|e.to_string())?).await
                 .map_err(|error| format!("resume creator default discussion: {error}"))?;
         }

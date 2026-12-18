@@ -46,8 +46,7 @@ struct BuildInput {
 struct Fixture {
     snapshot: RealmStateSnapshot,
     committed_events: Vec<CommittedEventFullView>,
-    signer_facts:
-        Vec<arkret_models_collaboration::authority_commit::AccountDeviceHistoricalSignerFact>,
+    signer_facts: Vec<arkret_models_kernel::authority_commit::AccountDeviceHistoricalSignerFact>,
     source_create: CommittedEventFullView,
     source_authorization: CommittedEventFullView,
     identity: FixtureIdentity,
@@ -167,7 +166,7 @@ struct Builder {
     source_authorization: CommittedEventFullView,
     identity: FixtureIdentity,
     events: Vec<CommittedEventFullView>,
-    facts: Vec<arkret_models_collaboration::authority_commit::AccountDeviceHistoricalSignerFact>,
+    facts: Vec<arkret_models_kernel::authority_commit::AccountDeviceHistoricalSignerFact>,
     rows: Vec<CurrentState>,
     ids: BTreeMap<String, String>,
     public_blobs: BTreeMap<String, Base64UrlString>,
@@ -537,23 +536,22 @@ impl Builder {
             },
             DigestSuite::Sha256,
         )?;
-        let fact =
-            arkret_models_collaboration::authority_commit::AccountDeviceHistoricalSignerFact {
-                endpoint_auth_bundle_id: self
-                    .identity
-                    .endpoint_auth_bundle
-                    .endpoint_auth_bundle_id
-                    .clone(),
-                event_id: event.event_id.clone(),
-                actor: self.actor.clone(),
-                device_id: self.source_authorization.event.payload["device_id"]
-                    .as_str()
-                    .ok_or_else(|| anyhow::anyhow!("controller device missing"))?
-                    .parse()?,
-                verification_method: proof.verification_method.clone(),
-                key: self.key.clone(),
-                accepted_at: event.created_at,
-            };
+        let fact = arkret_models_kernel::authority_commit::AccountDeviceHistoricalSignerFact {
+            endpoint_auth_bundle_id: self
+                .identity
+                .endpoint_auth_bundle
+                .endpoint_auth_bundle_id
+                .clone(),
+            event_id: event.event_id.clone(),
+            actor: self.actor.clone(),
+            device_id: self.source_authorization.event.payload["device_id"]
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("controller device missing"))?
+                .parse()?,
+            verification_method: proof.verification_method.clone(),
+            key: self.key.clone(),
+            accepted_at: event.created_at,
+        };
         fact.validate_event_binding(&event, DigestSuite::Sha256)?;
         let accepted = commit(
             &self.authority.verification_method,
@@ -926,23 +924,22 @@ impl Builder {
             .producer_proof
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("fixture Event omits its producer proof"))?;
-        let fact =
-            arkret_models_collaboration::authority_commit::AccountDeviceHistoricalSignerFact {
-                endpoint_auth_bundle_id: producer
-                    .identity
-                    .endpoint_auth_bundle
-                    .endpoint_auth_bundle_id
-                    .clone(),
-                event_id: event.event_id.clone(),
-                actor: event.actor_id.clone(),
-                device_id: producer.source_authorization.event.payload["device_id"]
-                    .as_str()
-                    .ok_or_else(|| anyhow::anyhow!("authorization device missing"))?
-                    .parse()?,
-                verification_method: proof.verification_method.clone(),
-                key: producer.key.clone(),
-                accepted_at,
-            };
+        let fact = arkret_models_kernel::authority_commit::AccountDeviceHistoricalSignerFact {
+            endpoint_auth_bundle_id: producer
+                .identity
+                .endpoint_auth_bundle
+                .endpoint_auth_bundle_id
+                .clone(),
+            event_id: event.event_id.clone(),
+            actor: event.actor_id.clone(),
+            device_id: producer.source_authorization.event.payload["device_id"]
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("authorization device missing"))?
+                .parse()?,
+            verification_method: proof.verification_method.clone(),
+            key: producer.key.clone(),
+            accepted_at,
+        };
         fact.validate_event_binding(&event, DigestSuite::Sha256)?;
         let predecessor = self.events.last().map(|view| view.commit.commit_id.clone());
         let genesis = self
@@ -1897,8 +1894,8 @@ pub(super) fn build(input: Value) -> Result<Value> {
     )?;
     // The creator's join and position zero belong to this registered atomic
     // unit, so since_join uses the stream-start floor (history-visibility 3.1).
-    arkret_models_collaboration::authority_commit::OrdinaryRealmBootstrapUnitSubmission {
-        unit_kind: arkret_models_collaboration::authority_commit::OrdinaryRealmBootstrapUnitKind::OrdinaryRealmBootstrap,
+    arkret_models_kernel::authority_commit::OrdinaryRealmBootstrapUnitSubmission {
+        unit_kind: arkret_models_kernel::authority_commit::OrdinaryRealmBootstrapUnitKind::OrdinaryRealmBootstrap,
         idempotency_key: serde_json::from_value::<UuidV7>(json!("01904100-0000-7000-8000-000000000009"))?,
         events: builder.events.iter().map(|full| EventAdmissionSubmission::new(full.event.clone())).collect(),
     }.validate()?;
@@ -2406,7 +2403,7 @@ fn authority_bundle_with_nonce(input: Value, nonce: Base64UrlString) -> Result<V
         genesis_commit: genesis.commit.clone(),
         producer_signer_fact: None,
         authority_transitions: vec![],
-        current_route_record: serde_json::to_value(authority.resolution)?,
+        current_route_record: authority.resolution.clone(),
         current_assertion: assertion,
     };
     bundle.validate_shape()?;
@@ -2836,7 +2833,7 @@ struct SubmitInput {
     #[serde(default)]
     agent_previous: Option<StreamCommit>,
     fixture: Option<Fixture>,
-    request: arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody,
+    request: arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody,
     #[serde(default = "default_seed")]
     seed_b64url: String,
     #[serde(default = "default_device")]
@@ -2845,6 +2842,7 @@ struct SubmitInput {
 
 pub(super) fn submit(input: Value) -> Result<Value> {
     use arkret_models_collaboration::authority_commit::*;
+    use arkret_models_kernel::authority_commit::*;
     let input: SubmitInput = serde_json::from_value(input)?;
     input.request.validate()?;
     let configuration = BuildInput {

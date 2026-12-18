@@ -1557,10 +1557,10 @@ fn queued_and_forwarding_items_never_report_stream_commit_acceptance() {
 // ───────────────────── durable submission state transitions ────────────────
 
 async fn verify_test_publication(
-    request: arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody,
+    request: arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody,
 ) -> Result<
     arkret_sdk::VerifiedSubmission<
-        arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody,
+        arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody,
     >,
     String,
 > {
@@ -1590,10 +1590,8 @@ async fn verify_test_publication(
 /// rather than asserting on a hand-written state machine.
 #[derive(Clone)]
 struct ScriptedAuthority {
-    unit_outcome:
-        Option<arkret_models_collaboration::authority_commit::SelfAuthoritySubmitResponseBody>,
-    expected_unit:
-        Option<arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody>,
+    unit_outcome: Option<arkret_models_kernel::authority_commit::SelfAuthoritySubmitResponseBody>,
+    expected_unit: Option<arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody>,
     outcome: arkret_wire::AuthoritySubmitResponseBody,
     submits: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
@@ -1612,12 +1610,12 @@ impl garth::AuthorityTransport for ScriptedAuthority {
     async fn submit_self(
         &self,
         request: &arkret_sdk::VerifiedSubmission<
-            arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody,
+            arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody,
         >,
         options: &arkret_sdk::http_client::ClientRequestOptions,
-    ) -> garth::Result<arkret_models_collaboration::authority_commit::SelfAuthoritySubmitResponseBody>
+    ) -> garth::Result<arkret_models_kernel::authority_commit::SelfAuthoritySubmitResponseBody>
     {
-        use arkret_models_collaboration::authority_commit::{
+        use arkret_models_kernel::authority_commit::{
             SelfAuthoritySubmitRequestBody, SelfAuthoritySubmitResponseBody,
         };
         if let Some(outcome) = &self.unit_outcome {
@@ -1920,9 +1918,8 @@ async fn one_mls_commit_and_its_welcomes_are_a_single_atomic_submission() {
     // The frozen queue item still carries every Welcome: nothing delivers
     // them separately, and nothing waits for a recipient acknowledgement.
     let queued = engine.snapshot().await.unwrap();
-    let arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::MlsCommit(
-        stored,
-    ) = queued.items[0].request()
+    let arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::MlsCommit(stored) =
+        queued.items[0].request()
     else {
         panic!("the MLS lane freezes an MlsCommit submission");
     };
@@ -2095,7 +2092,7 @@ async fn a_quarantined_item_is_withdrawn_instead_of_forwarded() {
 
 #[tokio::test]
 async fn realm_bootstrap_queue_restores_the_whole_unit_and_rejects_partial_receipts() {
-    use arkret_models_collaboration::authority_commit::{
+    use arkret_models_kernel::authority_commit::{
         AggregateAcceptanceStatus, OrdinaryRealmBootstrapAcceptanceOutcome,
         OrdinaryRealmBootstrapUnitKind, OrdinaryRealmBootstrapUnitSubmission,
         SelfAuthoritySubmitResponseBody,
@@ -2261,7 +2258,7 @@ async fn realm_bootstrap_queue_restores_the_whole_unit_and_rejects_partial_recei
 
 #[tokio::test]
 async fn direct_founding_queue_restores_all_events_and_binds_every_receipt() {
-    use arkret_models_collaboration::authority_commit::{
+    use arkret_models_kernel::authority_commit::{
         AggregateAcceptanceStatus, DirectConversationFoundingAcceptanceOutcome,
         DirectConversationFoundingUnitKind, DirectConversationFoundingUnitSubmission,
         SelfAuthoritySubmitResponseBody,

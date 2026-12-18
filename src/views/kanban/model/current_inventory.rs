@@ -467,14 +467,11 @@ mod tests {
         let mut entries = vec![
             row(
                 CurrentSelector::RealmProfile,
-                arkret_models_collaboration::events_payloads::realm::RealmProfile::new("Realm")
-                    .unwrap(),
+                arkret_models_kernel::events_payloads::realm::RealmProfile::new("Realm").unwrap(),
             ),
             row(
                 CurrentSelector::RealmPolicyBundle,
-                arkret_models_collaboration::events_payloads::realm::RealmPolicyBundlePayload::new(
-                    1,
-                ),
+                arkret_models_kernel::events_payloads::realm::RealmPolicyBundlePayload::new(1),
             ),
         ];
         entries.extend(space(&board, "board", None));

@@ -93,7 +93,7 @@ pub(crate) async fn install_accepted_transition(
             }
             let group = crate::mls::persistence::restore_envelope(&staged, &snapshot_secret, 0)
                 .map_err(describe)?;
-            let payload: arkret_models_collaboration::events_payloads::MlsGenesisPayload =
+            let payload: arkret_models_kernel::events_payloads::mls::MlsGenesisPayload =
                 serde_json::from_value(serde_json::Value::Object(
                     item.event.payload.clone().into_iter().collect(),
                 ))
@@ -2004,14 +2004,14 @@ mod tests {
             ));
         let commit =
             crate::test_support::committed_event::FixtureStation::did_web().seal_commit(commit);
-        commit.verify_commit_id_matches_content().unwrap();
+        commit.validate_content_address().unwrap();
         let wire: arkret_sdk::StreamCommit =
             serde_json::from_value(serde_json::to_value(&commit).unwrap()).unwrap();
         assert_eq!(
             wire, commit,
             "canonical millisecond wire roundtrip retains signed original"
         );
-        wire.verify_commit_id_matches_content().unwrap();
+        wire.validate_content_address().unwrap();
         wire
     }
 
@@ -2100,26 +2100,24 @@ mod tests {
             let (key, accepted_at) = recovery_original_source(&row.event, &row.commit);
             let human = row.event.account_device_producer().unwrap().unwrap();
             assert_eq!(human.account_id.station_id, authority().station_id);
-            let fact =
-                arkret_models_collaboration::authority_commit::AccountDeviceHistoricalSignerFact {
-                    endpoint_auth_bundle_id: crate::test_support::committed_event::endpoint_anchor(
-                    )
+            let fact = arkret_models_kernel::authority_commit::AccountDeviceHistoricalSignerFact {
+                endpoint_auth_bundle_id: crate::test_support::committed_event::endpoint_anchor()
                     .endpoint_auth_bundle
                     .endpoint_auth_bundle_id
                     .clone(),
-                    event_id: row.event.event_id.clone(),
-                    actor: row.event.actual_signer().clone(),
-                    device_id: human.device_id,
-                    verification_method: row
-                        .event
-                        .producer_proof
-                        .as_ref()
-                        .unwrap()
-                        .verification_method
-                        .clone(),
-                    key,
-                    accepted_at,
-                };
+                event_id: row.event.event_id.clone(),
+                actor: row.event.actual_signer().clone(),
+                device_id: human.device_id,
+                verification_method: row
+                    .event
+                    .producer_proof
+                    .as_ref()
+                    .unwrap()
+                    .verification_method
+                    .clone(),
+                key,
+                accepted_at,
+            };
             fact.validate_event_binding(&row.event, arkret_sdk::DigestSuite::Sha256)
                 .unwrap();
             row.commit.producer_signer_fact_digest = Some(fact.digest().unwrap());

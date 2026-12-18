@@ -5,7 +5,7 @@ fn ghost_creation_realm(event: &Event) -> anyhow::Result<&RealmId> {
     let ScopeRef::RealmControl { realm_id } = &event.scope_ref else {
         anyhow::bail!("Ghost creation requires the private Realm control stream");
     };
-    let payload: arkret_models_collaboration::events_payloads::realm::RealmGhostCreatePayload =
+    let payload: arkret_models_kernel::events_payloads::realm::RealmGhostCreatePayload =
         serde_json::from_value(serde_json::to_value(&event.payload)?)?;
     payload.validate()?;
     anyhow::ensure!(

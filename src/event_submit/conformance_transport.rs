@@ -2,7 +2,7 @@
 //! changes a request or invents an authority answer.
 use std::sync::{Arc, Mutex, OnceLock};
 
-use arkret_models_collaboration::authority_commit::{
+use arkret_models_kernel::authority_commit::{
     SelfAuthoritySubmitRequestBody, SelfAuthoritySubmitResponseBody,
 };
 use arkret_sdk::http_client::ClientRequestOptions;

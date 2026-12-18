@@ -227,13 +227,11 @@ impl crate::transport::TransportClient {
     pub async fn get_key_backup_with_unlock_proof(
         &self,
         backup_id: &str,
-        proof: &arkret_sdk::KeyBackupUnlockProof,
+        proof: &arkret_sdk::AccountKeyBackupUnlockProof,
     ) -> anyhow::Result<arkret_sdk::KeyBackup> {
         let backup_id = arkret_sdk::BackupId::new(backup_id.to_owned())
             .map_err(|err| anyhow::anyhow!("invalid key backup id: {err}"))?;
-        let body = arkret_sdk::KeysBackupsUnlockRequestBody {
-            proof: proof.clone(),
-        };
+        let body = arkret_sdk::KeysBackupsUnlockRequestBody::account(proof.clone());
         self.sdk_http_client()?
             .unlock_key_backup(&backup_id, &body)
             .await

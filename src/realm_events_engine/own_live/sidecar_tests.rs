@@ -337,24 +337,23 @@ fn fixture_with_mode(
             .unwrap()
             .expect_verifiable()
         };
-        let fact =
-            arkret_models_collaboration::authority_commit::AccountDeviceHistoricalSignerFact {
-                endpoint_auth_bundle_id: crate::test_support::committed_event::endpoint_anchor()
-                    .endpoint_auth_bundle
-                    .endpoint_auth_bundle_id
-                    .clone(),
-                event_id: event.event_id.clone(),
-                actor: event.actual_signer().clone(),
-                device_id: event.account_device_producer().unwrap().unwrap().device_id,
-                verification_method: event
-                    .producer_proof
-                    .as_ref()
-                    .unwrap()
-                    .verification_method
-                    .clone(),
-                key: serde_json::from_value(key.clone()).unwrap(),
-                accepted_at: fixture_time(1),
-            };
+        let fact = arkret_models_kernel::authority_commit::AccountDeviceHistoricalSignerFact {
+            endpoint_auth_bundle_id: crate::test_support::committed_event::endpoint_anchor()
+                .endpoint_auth_bundle
+                .endpoint_auth_bundle_id
+                .clone(),
+            event_id: event.event_id.clone(),
+            actor: event.actual_signer().clone(),
+            device_id: event.account_device_producer().unwrap().unwrap().device_id,
+            verification_method: event
+                .producer_proof
+                .as_ref()
+                .unwrap()
+                .verification_method
+                .clone(),
+            key: serde_json::from_value(key.clone()).unwrap(),
+            accepted_at: fixture_time(1),
+        };
         let mut commit = bundle.genesis_commit.clone();
         commit.stream_ref = stream.clone();
         commit.stream_position = position as u64;

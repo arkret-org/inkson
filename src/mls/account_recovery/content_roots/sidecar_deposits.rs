@@ -119,7 +119,7 @@ pub(super) async fn unlock(
             let response = http
                 .unlock_key_backup_response(
                     &summary.backup_id,
-                    &arkret_sdk::KeysBackupsUnlockRequestBody { proof },
+                    &arkret_sdk::KeysBackupsUnlockRequestBody::account(proof),
                 )
                 .await?;
             basis.check()?;

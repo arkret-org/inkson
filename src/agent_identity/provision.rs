@@ -70,7 +70,7 @@ impl ProvisionCeremony {
                     realm_id: outcome.principal_control_realm_id.clone(),
                 },
                 arkret_sdk::ActorId::account(agent),
-                arkret_models_collaboration::events_payloads::ActorProfileCreatePayload {
+                arkret_models_kernel::events_payloads::actor_profile::ActorProfileCreatePayload {
                     object: arkret_sdk::ActorProfileDefinition {
                         principal_id: Some(outcome.agent_id.clone()),
                         actor_id: None,
@@ -124,7 +124,7 @@ impl ProvisionCeremony {
             arkret_signatures::agent::verify_agent_provision(commit)?;
             let provision = &commit.provision_event.event;
             let genesis = &commit.genesis_event.event;
-            let birth: arkret_models_collaboration::events_payloads::RealmCreatePayload =
+            let birth: arkret_models_kernel::events_payloads::realm::RealmCreatePayload =
                 serde_json::from_value(serde_json::to_value(&genesis.payload)?)?;
             let initial_scope = arkret_signatures::agent::agent_requested_scope_digest(
                 &commit.agent_id,
