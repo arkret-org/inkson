@@ -12,7 +12,7 @@ fn snapshot_payload() -> Value {
         purpose: arkret_wire::RealmSnapshotPurpose::FullRecovery,
         history_basis: None,
         snapshot_id: arkret_sdk::RealmSnapshotId::from_digest([0xcc; 32]),
-        realm_id: Some(realm_id.clone()),
+        realm_id: realm_id.clone(),
         governance_generation: 4,
         visible_stream_heads: vec![arkret_sdk::CommitStreamHead {
             stream_ref: arkret_sdk::StreamRef::Realm {

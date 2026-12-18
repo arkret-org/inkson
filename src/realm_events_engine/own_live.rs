@@ -1392,7 +1392,7 @@ pub(super) mod tests {
     async fn twenty_queued_hints_use_one_snapshot_and_one_real_scan() {
         let _scope = DeviceSeedScopeTestGuard::replace(None);
         let (rows, snapshot) = burst_fixture();
-        let realm = snapshot.realm_id.clone().unwrap();
+        let realm = snapshot.realm_id.clone();
         let frames = rows
             .iter()
             .cloned()
@@ -1678,7 +1678,7 @@ pub(super) mod tests {
             assert!(item.get("nonce").is_none() && item.get("nonce_prefix").is_none());
         }
         let (rows, snapshot, key) = content_burst_fixture_with(false, Some(attachment));
-        let realm = snapshot.realm_id.clone().unwrap();
+        let realm = snapshot.realm_id.clone();
         let CommittedEventView::Full(plain) = &rows[2] else {
             panic!("fixture requires a text message");
         };
@@ -1796,7 +1796,7 @@ pub(super) mod tests {
     async fn twenty_separate_batches_reuse_only_durably_admitted_content_at_the_same_cut() {
         let _scope = DeviceSeedScopeTestGuard::replace(None);
         let (rows, snapshot, key) = content_burst_fixture();
-        let realm = snapshot.realm_id.clone().unwrap();
+        let realm = snapshot.realm_id.clone();
         let mut bodies = vec![
             serde_json::to_value(&snapshot).unwrap(),
             serde_json::json!({
@@ -1882,7 +1882,7 @@ pub(super) mod tests {
     async fn hint_coverage_never_adopts_a_concurrent_generation_after_publication() {
         let _scope = DeviceSeedScopeTestGuard::replace(None);
         let (rows, snapshot, key) = content_burst_fixture();
-        let realm = snapshot.realm_id.clone().unwrap();
+        let realm = snapshot.realm_id.clone();
         let mut bodies = vec![
             serde_json::to_value(&snapshot).unwrap(),
             serde_json::json!({
@@ -2134,7 +2134,10 @@ pub(super) mod tests {
             purpose: arkret_wire::RealmSnapshotPurpose::FullRecovery,
             history_basis: None,
             snapshot_id: arkret_sdk::RealmSnapshotId::from_digest([0; 32]),
-            realm_id: last.realm_id().cloned(),
+            realm_id: last
+                .realm_id()
+                .cloned()
+                .expect("Realm fixture has a Realm head"),
             governance_generation: 0,
             visible_stream_heads: vec![arkret_sdk::CommitStreamHead {
                 stream_ref: last.stream_ref.clone(),
@@ -2393,7 +2396,7 @@ pub(super) mod tests {
             );
             let strand_id = arkret_sdk::StrandId::from_event_id(&event);
             let mut strand = arkret_models_collaboration::objects::strand::Strand::new_create(
-                snapshot.realm_id.clone().unwrap(),
+                snapshot.realm_id.clone(),
                 "fixture Chat",
                 arkret_sdk::ActorId::account(account.clone()),
             );
@@ -2472,7 +2475,7 @@ pub(super) mod tests {
         let (client, source, server) = http(vec![serde_json::to_value(snapshot).unwrap()]);
         let bound = client
             .snapshot_head(&StreamRef::Realm {
-                realm_id: snapshot.realm_id.clone().unwrap(),
+                realm_id: snapshot.realm_id.clone(),
             })
             .await
             .unwrap();
@@ -2560,19 +2563,13 @@ pub(super) mod tests {
         );
         let bound = client
             .snapshot_head(&StreamRef::Realm {
-                realm_id: snapshot.realm_id.clone().unwrap(),
+                realm_id: snapshot.realm_id.clone(),
             })
             .await
             .unwrap();
-        let (replica, pages) = replay(
-            &client,
-            snapshot.realm_id.as_ref().unwrap(),
-            &head.stream_ref,
-            &bound,
-            None,
-        )
-        .await
-        .unwrap();
+        let (replica, pages) = replay(&client, &snapshot.realm_id, &head.stream_ref, &bound, None)
+            .await
+            .unwrap();
         server.join().unwrap();
         assert!(
             pages.is_empty(),
@@ -2588,11 +2585,11 @@ pub(super) mod tests {
         local.switch_active_account(&fixture).unwrap();
         local.save_sync_cursor("ak:cursor:unchanged-account");
         let store = Arc::new(Mutex::new(local));
-        let projector = test_projector(store.clone(), snapshot.realm_id.as_ref().unwrap());
+        let projector = test_projector(store.clone(), &snapshot.realm_id);
         install_live_current_snapshot(
             &client,
             &bound,
-            snapshot.realm_id.as_ref().unwrap(),
+            &snapshot.realm_id,
             &head.stream_ref,
             &projector,
             &replica,
@@ -2635,13 +2632,13 @@ pub(super) mod tests {
         );
         let bound = client
             .snapshot_head(&StreamRef::Realm {
-                realm_id: later.realm_id.clone().unwrap(),
+                realm_id: later.realm_id.clone(),
             })
             .await
             .unwrap();
         let (replica, pages) = replay(
             &client,
-            later.realm_id.as_ref().unwrap(),
+            &later.realm_id,
             &head.stream_ref,
             &bound,
             Some(&head),
@@ -2677,11 +2674,11 @@ pub(super) mod tests {
         );
         let bound = client
             .snapshot_head(&StreamRef::Realm {
-                realm_id: snapshot.realm_id.clone().unwrap(),
+                realm_id: snapshot.realm_id.clone(),
             })
             .await
             .unwrap();
-        let mut replica = OwnStationReplica::new(snapshot.realm_id.clone().unwrap());
+        let mut replica = OwnStationReplica::new(snapshot.realm_id.clone());
         replica.install_bound_snapshot(&bound).unwrap();
         replica
             .bootstrap_current_head(&client, &head.stream_ref)
@@ -2720,11 +2717,11 @@ pub(super) mod tests {
         );
         let bound = client
             .snapshot_head(&StreamRef::Realm {
-                realm_id: snapshot.realm_id.clone().unwrap(),
+                realm_id: snapshot.realm_id.clone(),
             })
             .await
             .unwrap();
-        let mut replica = OwnStationReplica::new(snapshot.realm_id.clone().unwrap());
+        let mut replica = OwnStationReplica::new(snapshot.realm_id.clone());
         replica.install_bound_snapshot(&bound).unwrap();
         replica
             .restore_checkpoint_head(&client, &old)
@@ -2801,14 +2798,14 @@ pub(super) mod tests {
         local.switch_active_account(&account).unwrap();
         local.save_sync_cursor("ak:cursor:unchanged-account");
         let store = Arc::new(Mutex::new(local));
-        let projector = test_projector(store.clone(), snapshot.realm_id.as_ref().unwrap());
+        let projector = test_projector(store.clone(), &snapshot.realm_id);
         let http = client.http_client().unwrap();
         let queued =
             crate::models::EventSubmissionProgress::queued(row.commit().event_ref.to_string());
         let pending = crate::views::realm_admin::invite_links::link_join_completion_message(
             &http,
             &account.authority,
-            snapshot.realm_id.as_ref().unwrap(),
+            &snapshot.realm_id,
             projector.state_store.clone(),
             &queued,
         )
@@ -2830,7 +2827,7 @@ pub(super) mod tests {
         let message = crate::views::realm_admin::invite_links::link_join_completion_message(
             &http,
             &account.authority,
-            snapshot.realm_id.as_ref().unwrap(),
+            &snapshot.realm_id,
             projector.state_store.clone(),
             &committed,
         )
@@ -2855,7 +2852,7 @@ pub(super) mod tests {
             crate::views::realm_admin::invite_links::link_join_completion_message(
                 &http,
                 &other,
-                snapshot.realm_id.as_ref().unwrap(),
+                &snapshot.realm_id,
                 projector.state_store.clone(),
                 &committed,
             )
@@ -2915,13 +2912,13 @@ pub(super) mod tests {
         );
         let bound = client
             .snapshot_head(&StreamRef::Realm {
-                realm_id: later.realm_id.clone().unwrap(),
+                realm_id: later.realm_id.clone(),
             })
             .await
             .unwrap();
         let (_, pages) = replay(
             &client,
-            later.realm_id.as_ref().unwrap(),
+            &later.realm_id,
             &head.stream_ref,
             &bound,
             saved.as_ref(),
@@ -3184,30 +3181,24 @@ pub(super) mod tests {
         let (client, _, server) = http(bodies);
         let bound = client
             .snapshot_head(&StreamRef::Realm {
-                realm_id: snapshot.realm_id.clone().unwrap(),
+                realm_id: snapshot.realm_id.clone(),
             })
             .await
             .unwrap();
-        let (_, pages) = replay(
-            &client,
-            snapshot.realm_id.as_ref().unwrap(),
-            &stream,
-            &bound,
-            None,
-        )
-        .await
-        .unwrap();
+        let (_, pages) = replay(&client, &snapshot.realm_id, &stream, &bound, None)
+            .await
+            .unwrap();
         server.join().unwrap();
         let mut proof = VerifiedAccountFrame::test_own_context(client);
         proof.own_pages = pages;
         proof.current_snapshots.insert(
-            snapshot.realm_id.as_ref().unwrap().to_string(),
+            snapshot.realm_id.to_string(),
             VerifiedCurrentSnapshot {
                 snapshot: snapshot.clone(),
             },
         );
         let frame = serde_json::from_value(serde_json::json!({"kind":"delta",
-        "realms":{snapshot.realm_id.as_ref().unwrap().as_str():{"current":{
+        "realms":{snapshot.realm_id.as_str():{"current":{
             "realm_id":snapshot.realm_id,"governance_generation":"0",
             "stream_heads":snapshot.visible_stream_heads,"entries":snapshot.current_state_entries
         }}}}))
@@ -3263,10 +3254,7 @@ pub(super) mod tests {
         stage.finish();
         assert!(
             index
-                .read_parent_membership_revision_at_complete_cut(
-                    snapshot.realm_id.as_ref().unwrap(),
-                    &actor
-                )
+                .read_parent_membership_revision_at_complete_cut(&snapshot.realm_id, &actor)
                 .await
                 .unwrap()
                 .is_some(),
@@ -3567,7 +3555,7 @@ pub(super) mod tests {
             .unwrap();
         stage.finish();
         let before = index
-            .read_complete_cut(snapshot.realm_id.as_ref().unwrap().as_str())
+            .read_complete_cut(snapshot.realm_id.as_str())
             .await
             .unwrap();
         // An Account stage that captured the old generation cannot overwrite
@@ -3592,7 +3580,7 @@ pub(super) mod tests {
             );
             assert_eq!(
                 index
-                    .read_complete_cut(snapshot.realm_id.as_ref().unwrap().as_str())
+                    .read_complete_cut(snapshot.realm_id.as_str())
                     .await
                     .unwrap(),
                 before
@@ -3627,7 +3615,7 @@ pub(super) mod tests {
         assert!(checks.get() >= 2);
         assert_eq!(
             index
-                .read_complete_cut(snapshot.realm_id.as_ref().unwrap().as_str())
+                .read_complete_cut(snapshot.realm_id.as_str())
                 .await
                 .unwrap(),
             before
@@ -3652,7 +3640,7 @@ pub(super) mod tests {
             );
             assert_eq!(
                 index
-                    .read_complete_cut(snapshot.realm_id.as_ref().unwrap().as_str())
+                    .read_complete_cut(snapshot.realm_id.as_str())
                     .await
                     .unwrap(),
                 before
@@ -3665,7 +3653,7 @@ pub(super) mod tests {
         let first = withheld(0, None);
         let mut initial = current_snapshot(std::slice::from_ref(&first), 1);
         let control_stream = StreamRef::RealmControl {
-            realm_id: initial.realm_id.clone().unwrap(),
+            realm_id: initial.realm_id.clone(),
         };
         initial
             .visible_stream_heads
@@ -3727,7 +3715,7 @@ pub(super) mod tests {
         }
         assert_eq!(
             index
-                .read_complete_cut(initial.realm_id.as_ref().unwrap().as_str())
+                .read_complete_cut(initial.realm_id.as_str())
                 .await
                 .unwrap()
                 .unwrap(),
@@ -3751,20 +3739,14 @@ pub(super) mod tests {
         ]);
         let bound = client
             .snapshot_head(&StreamRef::Realm {
-                realm_id: snapshot.realm_id.clone().unwrap(),
+                realm_id: snapshot.realm_id.clone(),
             })
             .await
             .unwrap();
         let stream = first.commit().stream_ref.clone();
-        let (replica, pages) = replay(
-            &client,
-            snapshot.realm_id.as_ref().unwrap(),
-            &stream,
-            &bound,
-            None,
-        )
-        .await
-        .unwrap();
+        let (replica, pages) = replay(&client, &snapshot.realm_id, &stream, &bound, None)
+            .await
+            .unwrap();
         server.join().unwrap();
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("failure.json");
@@ -3775,7 +3757,7 @@ pub(super) mod tests {
         local.switch_active_account(&account).unwrap();
         local.save_sync_cursor("ak:cursor:retained");
         let store = Arc::new(Mutex::new(local));
-        let projector = test_projector(store.clone(), snapshot.realm_id.as_ref().unwrap());
+        let projector = test_projector(store.clone(), &snapshot.realm_id);
         let durable_before = store
             .lock()
             .unwrap()
@@ -3791,7 +3773,7 @@ pub(super) mod tests {
             install_live_current_snapshot(
                 &client,
                 &bound,
-                snapshot.realm_id.as_ref().unwrap(),
+                &snapshot.realm_id,
                 &stream,
                 &projector,
                 &replica,
@@ -3837,7 +3819,7 @@ pub(super) mod tests {
         assert!(
             index
                 .read_selector_ready(
-                    snapshot.realm_id.as_ref().unwrap().as_str(),
+                    snapshot.realm_id.as_str(),
                     &arkret_sdk::CurrentSelector::RealmProfile
                 )
                 .await
@@ -3847,14 +3829,14 @@ pub(super) mod tests {
         assert!(
             index
                 .read_mls_group_ready(&arkret_sdk::ScopeRef::Realm {
-                    realm_id: snapshot.realm_id.clone().unwrap(),
+                    realm_id: snapshot.realm_id.clone(),
                 },)
                 .await
                 .is_err()
         );
         assert!(
             index
-                .read_complete_cut(snapshot.realm_id.as_ref().unwrap().as_str())
+                .read_complete_cut(snapshot.realm_id.as_str())
                 .await
                 .unwrap()
                 .is_none()
@@ -3869,7 +3851,7 @@ pub(super) mod tests {
         install_live_current_snapshot(
             &client,
             &bound,
-            snapshot.realm_id.as_ref().unwrap(),
+            &snapshot.realm_id,
             &stream,
             &projector,
             &replica,
@@ -3893,7 +3875,7 @@ pub(super) mod tests {
         assert_eq!(local.sync_cursor().as_deref(), Some("ak:cursor:retained"));
         assert_eq!(
             garth::direct_structure::DirectStructureView::from_current(
-                snapshot.realm_id.as_ref().unwrap(),
+                &snapshot.realm_id,
                 &local.current_product_view().unwrap().entries
             )
             .unwrap()
@@ -3909,7 +3891,7 @@ pub(super) mod tests {
         let (rows, snapshot) = burst_fixture();
         let first = rows.first().unwrap().commit();
         let last = rows.last().unwrap().commit();
-        let realm = snapshot.realm_id.clone().unwrap();
+        let realm = snapshot.realm_id.clone();
         let (private_cut, _) = super::sidecar_tests::private_cut(1);
         let mut private_head = private_cut.visible_stream_heads[0].clone();
         let private = private_head.stream_ref.clone();
@@ -4027,8 +4009,7 @@ pub(super) mod tests {
             }
         }
         seal_current_snapshot(&mut snapshot);
-        own_station::validate_current_product(&snapshot, snapshot.realm_id.as_ref().unwrap())
-            .unwrap();
+        own_station::validate_current_product(&snapshot, &snapshot.realm_id).unwrap();
         let floor_commit_id = prefix[0].commit().commit_id.clone();
         let after = prefix.last().unwrap().commit().stream_position;
         let stream = snapshot.visible_stream_heads[0].stream_ref.clone();
@@ -4063,14 +4044,14 @@ pub(super) mod tests {
         local.switch_active_account(&active).unwrap();
         local.save_sync_cursor("ak:cursor:unchanged-account");
         let store = Arc::new(Mutex::new(local));
-        let projector = test_projector(store.clone(), snapshot.realm_id.as_ref().unwrap());
+        let projector = test_projector(store.clone(), &snapshot.realm_id);
         let result = drain(
             &client,
-            snapshot.realm_id.as_ref().unwrap(),
+            &snapshot.realm_id,
             &stream,
             &projector,
             &|| true,
-            &mut OwnStationReplica::new(snapshot.realm_id.clone().unwrap()),
+            &mut OwnStationReplica::new(snapshot.realm_id.clone()),
         )
         .await;
         let error = result.expect_err("a forked second page must reject the complete live batch");
@@ -4117,19 +4098,12 @@ pub(super) mod tests {
             ]);
             let bound = client
                 .snapshot_head(&StreamRef::Realm {
-                    realm_id: snapshot.realm_id.clone().unwrap(),
+                    realm_id: snapshot.realm_id.clone(),
                 })
                 .await
                 .unwrap();
             let stream = snapshot.visible_stream_heads[0].stream_ref.clone();
-            let result = replay(
-                &client,
-                snapshot.realm_id.as_ref().unwrap(),
-                &stream,
-                &bound,
-                None,
-            )
-            .await;
+            let result = replay(&client, &snapshot.realm_id, &stream, &bound, None).await;
             assert_eq!(result.is_ok(), !fork);
             if let Ok((replica, pages)) = result {
                 assert_eq!(replica.head(&stream), snapshot.visible_stream_heads.first());

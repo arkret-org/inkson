@@ -1260,7 +1260,7 @@ mod tests {
             serde_json::from_value(serde_json::json!(event.payload)).unwrap();
         assert_eq!(
             (payload.strand_id, payload.track_name),
-            (Some(track.strand_id.clone()), Some("discussion".to_owned()))
+            (track.strand_id.clone(), "discussion".to_owned())
         );
         assert_eq!(
             payload.metadata.unwrap().sidecar_exchange_binding,

@@ -44,10 +44,7 @@ impl Input {
             &current.retention_and_history_floor,
             originals,
         ))?;
-        let realm_id = current
-            .realm_id
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("history exchange requires Realm"))?;
+        let realm_id = &current.realm_id;
         let (visibility, key_revision) = state.read(|store| {
             (
                 store.realm_list_read_fence(realm_id.as_str()),

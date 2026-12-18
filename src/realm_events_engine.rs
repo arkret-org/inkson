@@ -758,7 +758,7 @@ pub(crate) fn snapshot_covers_account_cut(
     snapshot: &arkret_wire::RealmStateSnapshot,
     current: &arkret_models_collaboration::sync_frames::current_states::AccountStateView,
 ) -> bool {
-    snapshot.realm_id.as_ref() == Some(&current.realm_id)
+    &snapshot.realm_id == &current.realm_id
         && snapshot.governance_generation >= current.governance_generation
         && current.stream_heads.iter().all(|old| {
             snapshot.visible_stream_heads.iter().any(|new| {
@@ -1710,7 +1710,7 @@ mod tests {
                 purpose: arkret_wire::RealmSnapshotPurpose::FullRecovery,
                 history_basis: None,
                 snapshot_id: arkret_sdk::RealmSnapshotId::from_digest([0; 32]),
-                realm_id: Some(realm.clone()),
+                realm_id: realm.clone(),
                 governance_generation: 0,
                 visible_stream_heads: vec![arkret_wire::CommitStreamHead {
                     stream_ref: stream.clone(),
@@ -4109,7 +4109,7 @@ mod tests {
             purpose: arkret_wire::RealmSnapshotPurpose::FullRecovery,
             history_basis: None,
             snapshot_id: arkret_sdk::RealmSnapshotId::from_digest([0; 32]),
-            realm_id: Some(bundle.realm_id.clone()),
+            realm_id: bundle.realm_id.clone(),
             governance_generation: 0,
             visible_stream_heads: vec![arkret_wire::CommitStreamHead {
                 stream_ref: stream_ref.clone(),

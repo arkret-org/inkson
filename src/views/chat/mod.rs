@@ -660,7 +660,7 @@ async fn ensure_owned_sidecar(
                 let source=own.snapshot_head(&stream).await?;
                 garth::own_station_results::consume_bound_snapshot(&source,&stream)?;
                 fence.check()?;
-                anyhow::ensure!(source.value()?.realm_id.as_ref()==Some(&source_realm)
+                anyhow::ensure!(source.value()?.realm_id==source_realm
                     && !source.value()?.current_state_entries.iter().any(|row|matches!(row,arkret_sdk::CurrentState::Value{selector:arkret_sdk::CurrentSelector::MlsGroup{scope_ref},..} if scope_ref==&stream.scope_ref())),
                     "The source project requires encryption");
                 arkret_sdk::SidecarEncryptionMode::PlaintextAllowed

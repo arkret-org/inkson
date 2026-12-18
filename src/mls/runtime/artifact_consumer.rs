@@ -2185,7 +2185,7 @@ mod tests {
             purpose: arkret_wire::RealmSnapshotPurpose::FullRecovery,
             history_basis: None,
             snapshot_id: arkret_sdk::RealmSnapshotId::from_digest([0; 32]),
-            realm_id: Some(recovery_realm_id()),
+            realm_id: recovery_realm_id(),
             governance_generation: 0,
             retention_and_history_floor: arkret_wire::RetentionAndHistoryFloor {
                 history_access: arkret_wire::HistoryAccess::SinceJoin,

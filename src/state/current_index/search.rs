@@ -414,7 +414,7 @@ impl CurrentIndex {
             })
             .unwrap_or_default();
         let realm_stream = snapshot
-            .and_then(|snapshot| snapshot.realm_id.as_ref())
+            .and_then(|snapshot| Some(&snapshot.realm_id))
             .or_else(|| incoming.current.as_ref().map(|current| &current.realm_id))
             .map(|realm_id| arkret_wire::StreamRef::Realm {
                 realm_id: realm_id.clone(),
@@ -860,10 +860,8 @@ impl CurrentIndex {
         };
         let payload: arkret_sdk::MessageCreatePayload =
             serde_json::from_value(serde_json::to_value(&create.event.payload)?)?;
-        let Some(strand_id) = payload.strand_id.as_ref() else {
-            reject_search_candidate!(15);
-        };
-        if payload.track_name.as_deref() != Some("discussion") {
+        let strand_id = &payload.strand_id;
+        if payload.track_name != "discussion" {
             reject_search_candidate!(15);
         }
         let Some(strand) = self
@@ -991,10 +989,7 @@ pub(crate) mod tests {
                 Some(&frame),
                 None,
                 &Default::default(),
-                &BTreeMap::from([(
-                    fixture.snapshot.realm_id.as_ref().unwrap().to_string(),
-                    &fixture.snapshot,
-                )]),
+                &BTreeMap::from([(fixture.snapshot.realm_id.to_string(), &fixture.snapshot)]),
                 &|| Ok(()),
                 None,
                 None,
@@ -1016,11 +1011,10 @@ pub(crate) mod tests {
             .finish();
         let read = || index.read_search_page(&fixture.actor, None, realm_fixture::at(20));
         assert_eq!(read().await.unwrap().rows, vec![fixture.message.clone()]);
-        let frame: AccountSubscribeFrame =
-            serde_json::from_str(&realm_fixture::account_scope_removal_frame(
-                fixture.snapshot.realm_id.as_ref().unwrap(),
-            ))
-            .unwrap();
+        let frame: AccountSubscribeFrame = serde_json::from_str(
+            &realm_fixture::account_scope_removal_frame(&fixture.snapshot.realm_id),
+        )
+        .unwrap();
         let resets =
             super::super::super::demand_sync::initial_account_scope_resets(&frame).unwrap();
         for abandon in [true, false] {
@@ -1058,7 +1052,7 @@ pub(crate) mod tests {
                 .is_empty()
         );
         let rejoin: AccountSubscribeFrame = serde_json::from_str(
-            &realm_fixture::account_scope_rejoin_frame(fixture.snapshot.realm_id.as_ref().unwrap()),
+            &realm_fixture::account_scope_rejoin_frame(&fixture.snapshot.realm_id),
         )
         .unwrap();
         reopened.stage_frame(2, &rejoin).await.unwrap().finish();
@@ -1136,10 +1130,7 @@ pub(crate) mod tests {
                         Some(&frame),
                         None,
                         &Default::default(),
-                        &BTreeMap::from([(
-                            snapshot.realm_id.as_ref().unwrap().to_string(),
-                            &snapshot,
-                        )]),
+                        &BTreeMap::from([(snapshot.realm_id.to_string(), &snapshot)]),
                         &|| Ok(()),
                         None,
                         None,
@@ -1221,10 +1212,7 @@ pub(crate) mod tests {
                         Some(&frame),
                         None,
                         &Default::default(),
-                        &BTreeMap::from([(
-                            snapshot.realm_id.as_ref().unwrap().to_string(),
-                            &snapshot,
-                        )]),
+                        &BTreeMap::from([(snapshot.realm_id.to_string(), &snapshot)]),
                         &|| Ok(()),
                         None,
                         None,
@@ -1361,7 +1349,7 @@ pub(crate) mod tests {
                         None,
                         &Default::default(),
                         &BTreeMap::from([(
-                            fixture.snapshot.realm_id.as_ref().unwrap().to_string(),
+                            fixture.snapshot.realm_id.to_string(),
                             &fixture.snapshot,
                         )]),
                         &|| Ok(()),
@@ -1566,7 +1554,7 @@ pub(crate) mod tests {
                         None,
                         &Default::default(),
                         &BTreeMap::from([(
-                            fixture.snapshot.realm_id.as_ref().unwrap().to_string(),
+                            fixture.snapshot.realm_id.to_string(),
                             &fixture.snapshot
                         )]),
                         &|| Ok(()),
@@ -1605,7 +1593,7 @@ pub(crate) mod tests {
             }
             let frame: arkret_sdk::sync::AccountSubscribeFrame =
                 serde_json::from_str(&fixture.frame(true)).unwrap();
-            let realm = fixture.snapshot.realm_id.as_ref().unwrap().to_string();
+            let realm = fixture.snapshot.realm_id.to_string();
             let staged = index
                 .stage_current_install(
                     || Ok(0),
@@ -1725,10 +1713,7 @@ pub(crate) mod tests {
                     Some(&frame),
                     None,
                     &Default::default(),
-                    &BTreeMap::from([(
-                        fixture.snapshot.realm_id.as_ref().unwrap().to_string(),
-                        &fixture.snapshot,
-                    )]),
+                    &BTreeMap::from([(fixture.snapshot.realm_id.to_string(), &fixture.snapshot)]),
                     &|| Ok(()),
                     None,
                     None,
@@ -1918,7 +1903,7 @@ pub(crate) mod tests {
         for row in &mut snapshot.current_state_entries {
             *row = index
                 .ready_selector(
-                    snapshot.realm_id.as_ref().unwrap().as_str(),
+                    snapshot.realm_id.as_str(),
                     selector_of(row),
                     store.current_generation(),
                 )
@@ -1929,10 +1914,7 @@ pub(crate) mod tests {
         // Replaying a Full changes disclosure, not the already observed head.
         // Keep the latest accepted cut even when exercising an omitted crop.
         snapshot.visible_stream_heads = index
-            .progress_at(
-                snapshot.realm_id.as_ref().unwrap().as_str(),
-                store.current_generation(),
-            )
+            .progress_at(snapshot.realm_id.as_str(), store.current_generation())
             .await
             .unwrap()
             .signed_snapshot
@@ -2038,7 +2020,7 @@ pub(crate) mod tests {
         for entry in &mut snapshot.current_state_entries {
             *entry = index
                 .ready_selector(
-                    snapshot.realm_id.as_ref().unwrap().as_str(),
+                    snapshot.realm_id.as_str(),
                     selector_of(entry),
                     store.current_generation(),
                 )
@@ -2070,7 +2052,7 @@ pub(crate) mod tests {
         let mut entries = vec![("ak.message.create".into(), json!(original.event.payload))];
         entries.extend(policies.iter().map(|policy| {
             policy.validate().unwrap();
-            assert_eq!(policy.realm_id.as_ref(), snapshot.realm_id.as_ref());
+            assert_eq!(policy.realm_id.as_ref(), Some(&snapshot.realm_id));
             (
                 "ak.policy.set".into(),
                 json!({"policy_id":policy.id,"value":policy}),
@@ -2095,10 +2077,7 @@ pub(crate) mod tests {
         let previous = &later[later.len() - 2];
         assert_eq!(
             index
-                .progress_at(
-                    snapshot.realm_id.as_ref().unwrap().as_str(),
-                    store.current_generation()
-                )
+                .progress_at(snapshot.realm_id.as_str(), store.current_generation())
                 .await
                 .unwrap()
                 .signed_snapshot
@@ -2110,7 +2089,7 @@ pub(crate) mod tests {
         for row in &mut snapshot.current_state_entries {
             *row = index
                 .ready_selector(
-                    snapshot.realm_id.as_ref().unwrap().as_str(),
+                    snapshot.realm_id.as_str(),
                     selector_of(row),
                     store.current_generation(),
                 )
@@ -2200,7 +2179,7 @@ pub(crate) mod tests {
             if !matches!(selector_of(row), CurrentSelector::ObjectRedaction { .. }) {
                 *row = index
                     .ready_selector(
-                        snapshot.realm_id.as_ref().unwrap().as_str(),
+                        snapshot.realm_id.as_str(),
                         selector_of(row),
                         store.current_generation(),
                     )
@@ -2261,7 +2240,7 @@ pub(crate) mod tests {
             } else {
                 *current = index
                     .ready_selector(
-                        snapshot.realm_id.as_ref().unwrap().as_str(),
+                        snapshot.realm_id.as_str(),
                         selector_of(current),
                         store.current_generation(),
                     )
@@ -2315,7 +2294,7 @@ pub(crate) mod tests {
             purpose: arkret_wire::RealmSnapshotPurpose::FullRecovery,
             history_basis: None,
             snapshot_id: arkret_sdk::RealmSnapshotId::from_digest([0; 32]),
-            realm_id: Some(bundle.realm_id.clone()),
+            realm_id: bundle.realm_id.clone(),
             governance_generation: 0,
             visible_stream_heads: vec![arkret_sdk::CommitStreamHead {
                 stream_ref: create.commit.stream_ref.clone(),
@@ -2371,7 +2350,7 @@ pub(crate) mod tests {
         rows: Vec<arkret_sdk::CommittedEventView>,
         generation: u64,
     ) -> CurrentStage {
-        let realm = snapshot.realm_id.as_ref().unwrap().to_string();
+        let realm = snapshot.realm_id.to_string();
         let frame = serde_json::from_value(json!({"kind":"delta", "cursor":"ak:cursor:YQ", "realms":{&realm:{"current":{"realm_id":snapshot.realm_id,"governance_generation":"0","stream_heads":snapshot.visible_stream_heads,"entries":snapshot.current_state_entries},"committed_events":rows}}})).unwrap();
         index
             .stage_current_install(

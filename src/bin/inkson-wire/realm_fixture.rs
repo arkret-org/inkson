@@ -89,8 +89,8 @@ fn notification_deltas(
             source_ref: Some(NotificationSourceRef::Message(MessageId::from_event_id(
                 &full.event.event_id,
             ))),
-            strand_id: message.strand_id,
-            track_name: message.track_name,
+            strand_id: Some(message.strand_id),
+            track_name: Some(message.track_name),
             notification_kind: OrdinaryNotificationKind::Message,
             priority: NotificationPriority::Normal,
             preview: Some(BTreeMap::from([
@@ -1262,7 +1262,7 @@ impl Builder {
                     self.rows.iter().any(|row| matches!(row,
                                             CurrentState::Value {
                                                 selector: CurrentSelector::Strand { strand_id }, ..
-                    } if Some(strand_id)==message.strand_id.as_ref()
+                    } if strand_id==&message.strand_id
                                         )),
                     "fixture Message requires its exact existing Strand"
                 );
@@ -1587,7 +1587,7 @@ impl Builder {
             purpose: arkret_wire::RealmSnapshotPurpose::FullRecovery,
             history_basis: None,
             snapshot_id: RealmSnapshotId::from_digest([0; 32]),
-            realm_id: Some(last.event.require_realm_id().unwrap().clone()),
+            realm_id: last.event.require_realm_id().unwrap().clone(),
             governance_generation: 0,
             visible_stream_heads: vec![CommitStreamHead {
                 stream_ref: last.commit.stream_ref.clone(),
@@ -1651,7 +1651,7 @@ impl Builder {
         use arkret_models_collaboration::sync_frames::account_subscribe::RealmSyncEntry;
         use arkret_models_collaboration::sync_frames::account_sync::RealmStreamWindow;
         let current = AccountStateView {
-            realm_id: snapshot.realm_id.as_ref().unwrap().clone(),
+            realm_id: snapshot.realm_id.clone(),
             governance_generation: snapshot.governance_generation,
             stream_heads: snapshot.visible_stream_heads.clone(),
             entries: snapshot.current_state_entries.clone(),
@@ -1660,7 +1660,7 @@ impl Builder {
         // Garth stages shape/cut validation only here. Content IDs and real
         // signatures above are independent checks; live authentication occurs
         // when the browser consumes these through its bound own-Station client.
-        garth::replica::RealmReplica::new(snapshot.realm_id.as_ref().unwrap().clone())
+        garth::replica::RealmReplica::new(snapshot.realm_id.clone())
             .install_snapshot(snapshot.clone())?;
         ensure!(
             snapshot.snapshot_id
@@ -1688,7 +1688,7 @@ impl Builder {
                         .max()
                         .unwrap_or(0),
                     coverage: AccountCurrentCoverage {
-                        realm_id: snapshot.realm_id.as_ref().unwrap().clone(),
+                        realm_id: snapshot.realm_id.clone(),
                         stream_heads: snapshot.visible_stream_heads.clone(),
                         complete_for_authorized_streams: true,
                     },
@@ -1773,7 +1773,7 @@ pub(super) fn realm_list(input: Value) -> Result<Value> {
             .transpose()?
             .map(|profile| profile.title);
         items.push(AccountRealmView {
-            realm_id: fixture.snapshot.realm_id.as_ref().unwrap().clone(),
+            realm_id: fixture.snapshot.realm_id.clone(),
             revision: fixture.committed_events.len() as u64,
             activity_position: index as u64,
             membership: RealmListMembership::Join,
@@ -2160,9 +2160,7 @@ pub(super) fn build(input: Value) -> Result<Value> {
             builder.author::<event_spec::MessageCreate>(
                 &realm,
                 MessageCreatePayload::with_content(
-                    payload
-                        .strand_id
-                        .ok_or_else(|| anyhow::anyhow!("Shared message lacks Strand"))?,
+                    payload.strand_id,
                     "discussion",
                     ContentBlock::text("Independent current control needle"),
                 ),
@@ -2350,7 +2348,7 @@ pub(super) fn authority_bundle_for_request(input: Value) -> Result<Value> {
     let input: AuthorityBundleInput = serde_json::from_value(input)?;
     input.request.validate()?;
     ensure!(
-        input.fixture.snapshot.realm_id.as_ref().unwrap().clone() == input.request.realm_id,
+        input.fixture.snapshot.realm_id.clone() == input.request.realm_id,
         "authority bundle Realm mismatch"
     );
     ensure!(
@@ -2385,7 +2383,7 @@ fn authority_bundle_with_nonce(input: Value, nonce: Base64UrlString) -> Result<V
         .clone();
     let issued_at = chrono::Utc::now();
     let mut assertion = arkret_wire::RealmAuthorityCurrentAssertion {
-        realm_id: fixture.snapshot.realm_id.as_ref().unwrap().clone(),
+        realm_id: fixture.snapshot.realm_id.clone(),
         current_generation: 0,
         current_service_id: authority.service_id.clone(),
         last_handoff_ref: None,
@@ -2403,7 +2401,7 @@ fn authority_bundle_with_nonce(input: Value, nonce: Base64UrlString) -> Result<V
         &authority.signing_key,
     )?;
     let bundle = arkret_wire::RealmAuthorityBundle {
-        realm_id: fixture.snapshot.realm_id.as_ref().unwrap().clone(),
+        realm_id: fixture.snapshot.realm_id.clone(),
         genesis_event: genesis.event.clone(),
         genesis_commit: genesis.commit.clone(),
         producer_signer_fact: None,
@@ -2480,7 +2478,7 @@ pub(super) fn streams(input: Value) -> Result<Value> {
         next_cursor: None,
         has_more: false,
     };
-    page.validate(fixture.snapshot.realm_id.as_ref().unwrap())?;
+    page.validate(&fixture.snapshot.realm_id)?;
     serde_json::to_value(page).map_err(Into::into)
 }
 
@@ -2498,7 +2496,7 @@ pub(super) fn scan(input: Value) -> Result<Value> {
     let request = input.request;
     request.validate()?;
     ensure!(
-        request.stream_ref.realm_id() == fixture.snapshot.realm_id.as_ref(),
+        request.stream_ref.realm_id() == Some(&fixture.snapshot.realm_id),
         "scan fixture Realm mismatch"
     );
     use arkret_test_kit::commit_log::AuthorityCommitStore as _;
@@ -2534,7 +2532,7 @@ pub(super) fn signer_keys(input: Value) -> Result<Value> {
     );
     input.request.validate()?;
     ensure!(
-        input.request.stream_ref.realm_id() == fixture.snapshot.realm_id.as_ref(),
+        input.request.stream_ref.realm_id() == Some(&fixture.snapshot.realm_id),
         "signer query fixture Realm mismatch"
     );
     ensure!(
@@ -2657,7 +2655,7 @@ pub(super) fn strand_watch_current(input: Value) -> Result<Value> {
             &recipient.identity.account_id
         });
     ensure!(
-        input.request.realm_id == fixture.snapshot.realm_id.as_ref().unwrap().clone()
+        input.request.realm_id == fixture.snapshot.realm_id.clone()
             && input.request.watcher_actor_id == ActorId::account(account.clone()),
         "watch-current request does not name its complete authenticated Account and Realm"
     );
@@ -2754,7 +2752,7 @@ pub(super) fn exact_current(input: Value) -> Result<Value> {
     let fixture = validate_fixture(&input.fixture)?;
     require_fixture_readable(&fixture)?;
     ensure!(
-        input.request.stream_ref.realm_id() == fixture.snapshot.realm_id.as_ref(),
+        input.request.stream_ref.realm_id() == Some(&fixture.snapshot.realm_id),
         "exact current request belongs to another Realm"
     );
     if let ExactCurrentStateSelector::StrandWatch(selector) = &input.request.selector {
@@ -3183,7 +3181,7 @@ mod tests {
             "salt": 9, "title": "Watch Realm", "board": true,
         }))?)?;
         let request = StrandWatchTarget {
-            realm_id: initial.snapshot.realm_id.as_ref().unwrap().clone(),
+            realm_id: initial.snapshot.realm_id.clone(),
             strand_id: initial.ids["review"].parse()?,
             watcher_actor_id: ActorId::account(initial.identity.account_id.clone()),
         };
@@ -3317,7 +3315,7 @@ mod tests {
         let page: arkret_wire::RealmStreamPage = serde_json::from_value(streams(json!({
             "fixture": fixture, "limit": 1,
         }))?)?;
-        let realm = fixture.snapshot.realm_id.as_ref().unwrap();
+        let realm = &fixture.snapshot.realm_id;
         page.validate(realm)?;
         assert_eq!(page.streams.len(), 1);
         let row = &page.streams[0];

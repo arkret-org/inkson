@@ -24,7 +24,7 @@ impl PrivateFixture {
         let mut snapshot = frozen(&[CommittedEventView::Full(row.clone())]);
         let create = &self.rows[0];
         let account = create.event.actor_id.as_account_id().unwrap().clone();
-        snapshot.realm_id = Some(self.sidecar.clone());
+        snapshot.realm_id = self.sidecar.clone();
         snapshot.purpose = arkret_wire::RealmSnapshotPurpose::StreamHistory;
         snapshot.history_basis = Some(arkret_wire::RealmSnapshotHistoryBasis {
             account_id: account.clone(),

@@ -97,8 +97,8 @@ fn validate_own_observation(
         .find(|candidate| candidate.stream_ref == head.stream_ref)
         .ok_or_else(|| anyhow::anyhow!("watch current has no original Realm head"))?;
     anyhow::ensure!(
-        before.realm_id.as_ref() == Some(realm)
-            && after.realm_id.as_ref() == Some(realm)
+        &before.realm_id == realm
+            && &after.realm_id == realm
             && before.governance_generation == after.governance_generation
             && generation == after.governance_generation,
         "watch current observation crossed a Realm or governance generation"
@@ -400,7 +400,7 @@ mod tests {
             purpose: arkret_wire::RealmSnapshotPurpose::FullRecovery,
             history_basis: None,
             snapshot_id: arkret_sdk::RealmSnapshotId::from_digest([3; 32]),
-            realm_id: Some(bundle.realm_id.clone()),
+            realm_id: bundle.realm_id.clone(),
             governance_generation: bundle.current_assertion.current_generation,
             visible_stream_heads: vec![bundle.current_assertion.realm_stream_head.clone()],
             current_state_entries: vec![],

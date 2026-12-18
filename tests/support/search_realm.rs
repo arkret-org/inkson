@@ -146,7 +146,7 @@ pub fn policy_cases() -> Vec<(&'static str, Fixture, Vec<PolicyCheck>)> {
         let mut fixture = Fixture::new();
         let mut value = json!({
             "id":"ak:policy:0198ff00-0000-7000-8000-000000000001",
-            "schema":"ak.schema.policy.v1", "realm_id":fixture.snapshot.realm_id.as_ref().unwrap(),
+            "schema":"ak.schema.policy.v1", "realm_id":&fixture.snapshot.realm_id,
             "policy_kind":"retention", "default_effect":"allow",
             "created_by":fixture.actor, "created_at":canonical::format_timestamp_canonical(at(6)),
             "rules":[{"rule_id":"read","kind":"action","effect":"deny","actions":["ak.strand.read"]}]
@@ -160,7 +160,7 @@ pub fn policy_cases() -> Vec<(&'static str, Fixture, Vec<PolicyCheck>)> {
             "other_action" => value["rules"][0]["actions"] = json!(["ak.message.create"]),
             "other_strand" => {
                 value["rules"][0]["resources"] = json!([{
-                    "kind":"strand", "realm_id":fixture.snapshot.realm_id.as_ref().unwrap(),
+                    "kind":"strand", "realm_id":&fixture.snapshot.realm_id,
                     "resource_ref":StrandId::from_event_id(&fixture.originals[0].event.event_id)
                 }])
             }
@@ -342,8 +342,7 @@ pub fn disclosure_cases() -> Vec<(&'static str, Vec<DisclosureStep>)> {
         let mut steps = Vec::new();
         let mut push = |views: Vec<CommittedEventView>, visible: bool| {
             let mut frame: Value = serde_json::from_str(&fixture.frame(false)).unwrap();
-            frame["realms"][fixture.snapshot.realm_id.as_ref().unwrap().as_str()]["committed_events"] =
-                json!(views);
+            frame["realms"][fixture.snapshot.realm_id.as_str()]["committed_events"] = json!(views);
             steps.push(DisclosureStep {
                 frame: frame.to_string(),
                 snapshot: serde_json::to_string(&fixture.snapshot).unwrap(),
@@ -427,7 +426,7 @@ impl Fixture {
         let event = SignedEventFixtureBuilder::new(
             "ak.policy.set",
             ScopeRef::Realm {
-                realm_id: self.snapshot.realm_id.as_ref().unwrap().clone(),
+                realm_id: self.snapshot.realm_id.clone(),
             },
             self.actor.clone(),
             json!({"policy_id":policy.id,"value":policy}),
@@ -689,7 +688,7 @@ impl Fixture {
             purpose: arkret_wire::RealmSnapshotPurpose::FullRecovery,
             history_basis: None,
             snapshot_id: RealmSnapshotId::from_digest([0; 32]),
-            realm_id: Some(realm),
+            realm_id: realm,
             governance_generation: 0,
             visible_stream_heads: [&message]
                 .map(|full| CommitStreamHead {
@@ -741,9 +740,9 @@ impl Fixture {
     }
 
     pub fn frame(&self, include_originals: bool) -> String {
-        let realm = self.snapshot.realm_id.as_ref().unwrap().to_string();
+        let realm = self.snapshot.realm_id.to_string();
         json!({"kind":"delta","cursor":"ak:cursor:YQ","realms":{realm:{
-            "current":{"realm_id":self.snapshot.realm_id.as_ref().unwrap(),"governance_generation":"0","stream_heads":self.snapshot.visible_stream_heads,"entries":self.snapshot.current_state_entries},
+            "current":{"realm_id":&self.snapshot.realm_id,"governance_generation":"0","stream_heads":self.snapshot.visible_stream_heads,"entries":self.snapshot.current_state_entries},
             "committed_events":if include_originals { self.originals.clone() } else { vec![] }
         }}}).to_string()
     }
@@ -828,7 +827,7 @@ impl SearchAuthorizationCase {
 
     pub fn cached_originals_frame(&self) -> String {
         let mut frame: Value = serde_json::from_str(&self.fixture.frame(true)).unwrap();
-        frame["realms"][self.fixture.snapshot.realm_id.as_ref().unwrap().as_str()]
+        frame["realms"][self.fixture.snapshot.realm_id.as_str()]
             .as_object_mut()
             .unwrap()
             .remove("current");

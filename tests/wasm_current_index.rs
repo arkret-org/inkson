@@ -35,9 +35,7 @@ async fn account_scope_removal_requires_fresh_current_without_mixing_list_and_st
     index
         .commit_account_scope_change(
             1,
-            &search_realm::account_scope_removal_frame(
-                &fixture.snapshot.realm_id.as_ref().unwrap(),
-            ),
+            &search_realm::account_scope_removal_frame(&&fixture.snapshot.realm_id),
         )
         .await
         .unwrap();
@@ -56,7 +54,7 @@ async fn account_scope_removal_requires_fresh_current_without_mixing_list_and_st
     reopened
         .commit_account_scope_change(
             2,
-            &search_realm::account_scope_rejoin_frame(&fixture.snapshot.realm_id.as_ref().unwrap()),
+            &search_realm::account_scope_rejoin_frame(&&fixture.snapshot.realm_id),
         )
         .await
         .unwrap();

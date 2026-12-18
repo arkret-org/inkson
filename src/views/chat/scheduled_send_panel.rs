@@ -45,13 +45,7 @@ impl ScheduledSendPlanView {
         Self {
             scheduled_send_id: plan.value.scheduled_send_id.to_string(),
             account_data_key: plan.account_data_key.clone(),
-            strand_id: plan
-                .value
-                .message_payload
-                .strand_id
-                .as_ref()
-                .map(ToString::to_string)
-                .unwrap_or_default(),
+            strand_id: plan.value.message_payload.strand_id.to_string(),
             send_at: plan.value.send_at.clone(),
             body: plan_body_preview(&plan.value),
         }
@@ -93,13 +87,7 @@ pub(super) fn scheduled_send_panel(
         plan_store.read(|store| {
             crate::scheduled_send::staged_scheduled_send_plans(&plan_authority, store)
                 .iter()
-                .filter(|plan| {
-                    plan.value
-                        .message_payload
-                        .strand_id
-                        .as_ref()
-                        .is_some_and(|id| id.as_str() == plan_strand)
-                })
+                .filter(|plan| plan.value.message_payload.strand_id.as_str() == plan_strand)
                 .map(ScheduledSendPlanView::from_plan)
                 .collect::<Vec<_>>()
         })
@@ -165,50 +153,58 @@ pub(super) fn scheduled_send_panel(
                 let fence = crate::transport::auth::AuthoringSessionFence::capture();
                 let device = device_id.clone();
                 super::task::dispatch(async move {
-                let prepared = match crate::scheduled_send::prepare_scheduled_send_plan(
-                    &authority, None, &send_at, payload,
-                ).await {
-                    Ok(prepared) => prepared,
-                    Err(error) => {
-                        {
-                            let next_value = format!("{error:#}");
-                            status_msg.revise(|value| *value = next_value);
-                        };
+                    let prepared = match crate::scheduled_send::prepare_scheduled_send_plan(
+                        &authority, None, &send_at, payload,
+                    )
+                    .await
+                    {
+                        Ok(prepared) => prepared,
+                        Err(error) => {
+                            {
+                                let next_value = format!("{error:#}");
+                                status_msg.revise(|value| *value = next_value);
+                            };
+                            return;
+                        }
+                    };
+                    let Ok(fence) = fence else {
+                        return;
+                    };
+                    if fence.check().is_err()
+                        || !fence.belongs_to_account(&authority)
+                        || fence.signer.device_id() != Some(device.as_str())
+                    {
                         return;
                     }
-                };
-                let Ok(fence) = fence else { return; };
-                if fence.check().is_err() || !fence.belongs_to_account(&authority)
-                    || fence.signer.device_id() != Some(device.as_str()) { return; }
-                let scheduled_send_id = prepared.value.scheduled_send_id.to_string();
-                state_store.write(|value| {
-                    value.stage_scheduled_send_account_data_entry(
-                        &prepared.account_data_key,
-                        prepared.encrypted_entry.clone(),
-                    )
-                });
-                state_store.write(|value| {
-                    value.set_scheduled_send_target_realm(&scheduled_send_id, &realm_id)
-                });
-                {
-                    let next_value = String::new();
-                    draft.revise(|value| *value = next_value);
-                };
-                {
-                    let next_value = String::new();
-                    new_send_at.revise(|value| *value = next_value);
-                };
-                refresh.revise(|value| *value = value.wrapping_add(1));
-                {
-                    let next_value = crate::i18n::tr("chat.scheduled_send.created");
-                    status_msg.revise(|value| *value = next_value);
-                };
+                    let scheduled_send_id = prepared.value.scheduled_send_id.to_string();
+                    state_store.write(|value| {
+                        value.stage_scheduled_send_account_data_entry(
+                            &prepared.account_data_key,
+                            prepared.encrypted_entry.clone(),
+                        )
+                    });
+                    state_store.write(|value| {
+                        value.set_scheduled_send_target_realm(&scheduled_send_id, &realm_id)
+                    });
+                    {
+                        let next_value = String::new();
+                        draft.revise(|value| *value = next_value);
+                    };
+                    {
+                        let next_value = String::new();
+                        new_send_at.revise(|value| *value = next_value);
+                    };
+                    refresh.revise(|value| *value = value.wrapping_add(1));
+                    {
+                        let next_value = crate::i18n::tr("chat.scheduled_send.created");
+                        status_msg.revise(|value| *value = next_value);
+                    };
 
                     let result = crate::transport::auth::with_event_submitter(
                         &base,
                         api_token,
                         |submitter| async move {
-                        fence.check()?;
+                            fence.check()?;
                             crate::transport::account::put_scheduled_send_plan(
                                 &submitter,
                                 &prepared.value,

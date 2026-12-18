@@ -309,7 +309,7 @@ pub(crate) fn rebuild_with_closes(
         anyhow::ensure!(
             &sidecar.id == sidecar_id
                 && sidecar.source_realm_id.as_str() == realm
-                && snapshot.realm_id.is_none(),
+                && &snapshot.realm_id == sidecar_id,
             "Sidecar current selector differs from its value"
         );
         if &sidecar.controller_account_id != controller {

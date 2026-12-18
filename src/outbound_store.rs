@@ -2028,7 +2028,7 @@ impl OutboundQueueStore for InksonOutboundStore {
                         for attachment in &mut state.attachments {
                             if attachment.submitted_operation.is_none() && attachment.uploaded
                                 && attachment.scope == submission.event.scope_ref
-                                && Some(&attachment.strand_id) == payload.strand_id.as_ref()
+                                && attachment.strand_id == payload.strand_id
                                 && attachment.prepared.as_ref().is_some_and(|p| payload.blob_refs.iter().any(|r| r == p.blob_ref.as_str()))
                             {
                                 attachment.submitted_operation = Some(item.event_id().to_string());
@@ -2326,7 +2326,7 @@ mod tests {
             purpose: arkret_wire::RealmSnapshotPurpose::FullRecovery,
             history_basis: None,
             snapshot_id: RealmSnapshotId::from_digest([3; 32]),
-            realm_id: Some(event.require_realm_id().unwrap().clone()),
+            realm_id: event.require_realm_id().unwrap().clone(),
             governance_generation: 0,
             visible_stream_heads: vec![head],
             current_state_entries: vec![],

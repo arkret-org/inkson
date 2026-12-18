@@ -161,7 +161,7 @@ pub(crate) async fn reconcile(
         )
     });
     anyhow::ensure!(
-        snapshot.value()?.realm_id.as_ref() == Some(realm),
+        &snapshot.value()?.realm_id == realm,
         "history current Realm differs"
     );
     let input = idle::Input::capture(source, state, snapshot, &originals)?;

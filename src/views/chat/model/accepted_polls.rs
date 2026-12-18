@@ -78,7 +78,7 @@ fn content_block(
             let plaintext = store
                 .private_plaintext_for(
                     event.scope_ref.effective_scope_key().map_err(|_| ())?,
-                    payload.strand_id.as_ref().ok_or(())?.as_str(),
+                    payload.strand_id.as_str(),
                     &format!("message-content:{message_id}"),
                 )
                 .ok_or(())?;
@@ -157,10 +157,7 @@ pub(super) fn verified_poll_cards(
                     PollMessage {
                         original: input,
                         revisions: Vec::new(),
-                        strand_id: match payload.strand_id {
-                            Some(id) => id,
-                            None => continue,
-                        },
+                        strand_id: payload.strand_id,
                         original_unresolved: block.is_err(),
                         unresolved: block.is_err(),
                         block: block.ok().flatten(),

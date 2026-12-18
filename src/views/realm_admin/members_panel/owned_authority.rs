@@ -209,7 +209,7 @@ async fn join_basis(
         revision, value, ..
     } = genesis_rows[0];
     anyhow::ensure!(
-        snapshot.realm_id.as_ref() == Some(realm) && revision.stream_position == 0,
+        &snapshot.realm_id == realm && revision.stream_position == 0,
         "Realm Genesis current has another scope or revision"
     );
     let founding: arkret_sdk::RealmGenesis = serde_json::from_value(value.clone())?;

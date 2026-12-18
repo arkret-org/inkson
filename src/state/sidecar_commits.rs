@@ -17,7 +17,7 @@ fn private_stream(snapshot: &RealmStateSnapshot) -> Result<&arkret_sdk::RealmId,
     else {
         return Err("Private snapshot requires a Sidecar Realm stream".into());
     };
-    if snapshot.realm_id.as_ref() != Some(sidecar_id)
+    if &snapshot.realm_id != sidecar_id
         || snapshot.governance_generation != 0
         || snapshot.sidecar_history_definition().is_err()
         || !matches!(snapshot.retention_and_history_floor.stream_floors.as_slice(), [floor] if floor.stream_ref == head.stream_ref)

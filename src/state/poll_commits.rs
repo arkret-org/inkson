@@ -489,8 +489,8 @@ impl LocalStateStore {
                 },
                 actor_id: event.actor_id.clone(),
                 scope_ref: event.scope_ref.clone(),
-                strand_id: payload.strand_id.ok_or("project Message has no Strand")?,
-                track_name: payload.track_name.ok_or("project Message has no track")?,
+                strand_id: payload.strand_id,
+                track_name: payload.track_name,
             });
         }
         self.ensure_cached_loaded();

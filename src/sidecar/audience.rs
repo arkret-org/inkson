@@ -157,7 +157,7 @@ mod tests {
             )
         };
         let payload = message(first_proof.state()).unwrap().payload();
-        assert_eq!(payload.strand_id, Some(main.clone()));
+        assert_eq!(payload.strand_id, main.clone());
         assert_eq!(payload.audience_revision, Some(1));
         assert_eq!(
             payload.participant_authority_digest.as_ref(),
