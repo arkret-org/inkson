@@ -440,7 +440,7 @@ mod tests {
             bound_device_entry_state: None,
         };
         let recovery_key = crate::recovery_crypto::generate_recovery_key().unwrap();
-        let checkpoint = crate::identity::principal_registration::prepare_registration_checkpoint(
+        let checkpoint = crate::identity::principal_registration::prepare_registration_checkpoint_for_test(
             &handoff,
             &handoff.device_id,
             &recovery_key,

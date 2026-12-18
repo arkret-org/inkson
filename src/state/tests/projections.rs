@@ -278,7 +278,7 @@ fn retain_realm_tree_projections_prunes_per_realm_caches() {
     }
     // Independently keyed records that should follow the prune.
     let drop_marker = store
-        .build_read_cursor_candidate(
+        .build_read_cursor_candidate_for_test(
             "did:web:tester.example",
             "ak:device:01964137-0000-7000-8000-000000000001",
             DROP_A,
@@ -288,7 +288,7 @@ fn retain_realm_tree_projections_prunes_per_realm_caches() {
         .unwrap();
     store.seed_read_cursor_projection(drop_marker).unwrap();
     let keep_marker = store
-        .build_read_cursor_candidate(
+        .build_read_cursor_candidate_for_test(
             "did:web:tester.example",
             "ak:device:01964137-0000-7000-8000-000000000001",
             KEEP,

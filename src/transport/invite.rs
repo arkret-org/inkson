@@ -328,7 +328,7 @@ async fn request_principal_locator(
         .map_err(|error| {
             let unavailable = matches!(
                 &error,
-                arkret_sdk::http_client::Error::Api { status: 404, error }
+                arkret_sdk::http_client::Error::Api { status: 404, error, .. }
                     if error.code() == arkret_sdk::error_codes::ErrorCode::NOT_FOUND
             );
             let error = anyhow::Error::from(error);

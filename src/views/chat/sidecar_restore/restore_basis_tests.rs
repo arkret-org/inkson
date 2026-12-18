@@ -198,6 +198,7 @@ fn restore_retry_preserves_server_hint_and_rejects_permanent_failures() {
         anyhow::Error::new(arkret_sdk::http_client::Error::Api {
             status,
             error: Box::new(arkret_sdk::Problem::new(code, status, "fixture")),
+            retry_after: None,
         })
     };
     assert!(read_retry_hint(&problem(503, "temporarily_unavailable")).is_some());

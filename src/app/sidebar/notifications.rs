@@ -340,23 +340,30 @@ fn read_event(context: Rc<InksonContext>, item: &StoredNotification, status: Cag
         return;
     };
     let generation = context.session_generation.get_untracked();
-    let marker = context.state_store.read(|store| {
-        let mut marker = store.build_read_cursor_candidate(
-            account.authority.principal_id.to_string(),
-            account.device_id.to_string(),
-            realm,
-            item.strand_id().map(str::to_owned),
-            event,
-        )?;
-        marker.body.read_scope =
-            crate::navigation_notifications::event_read_scope(item, &store.load());
-        Ok::<_, anyhow::Error>(marker)
-    });
+    let realm = realm.to_owned();
+    let event = event.to_owned();
+    let topic = item.strand_id().map(str::to_owned);
+    let read_scope = context.state_store.read(|store|
+        crate::navigation_notifications::event_read_scope(item, &store.load())
+    );
     let base = context.base_url.get_untracked();
     let token = context.token.get_untracked();
     let worker = context.clone();
     let fence = crate::transport::auth::AuthoringSessionFence::capture();
     let _ = context.spawn(async move {
+        if !worker.session_matches(generation, &Some(account.clone())) {
+            return;
+        }
+        let marker = crate::state::LocalStateStore::build_read_cursor_candidate(
+            account.authority.principal_id.to_string(),
+            account.device_id.to_string(),
+            realm,
+            topic,
+            event,
+        ).await.map(|mut marker| {
+            marker.body.read_scope = read_scope;
+            marker
+        });
         let result =
             crate::transport::auth::with_event_submitter(&base, token, |submitter| async move {
                 let fence = fence?;

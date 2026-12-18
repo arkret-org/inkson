@@ -437,7 +437,7 @@ pub(super) async fn issue_recovery_completion_grant(
     )?;
     let outcome = match account_http.issue_recovery_completion_grant(&request).await {
         Ok(outcome) => outcome,
-        Err(arkret_sdk::http_client::Error::Api { status, error })
+        Err(arkret_sdk::http_client::Error::Api { status, error, .. })
             if status == 401
                 && error.status == 401
                 && error.code() == arkret_wire::ErrorCode::REAUTHENTICATION_REQUIRED

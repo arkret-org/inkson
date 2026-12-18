@@ -1061,27 +1061,24 @@ async fn submit_source_routed_sidecar_message(
     let (local_operation_id, message_id, event_id, status) = if let Some(accepted) = resumed {
         accepted
     } else {
-        let request_context = prior
-            .as_ref()
-            .map(|pending| pending.request_context.clone())
-            .unwrap_or(arkret_sdk::SidecarExchangeRequestContext {
+        let request_context = if let Some(pending) = prior.as_ref() {
+            pending.request_context.clone()
+        } else {
+            arkret_sdk::SidecarExchangeRequestContext {
                 source_track_ref: arkret_sdk::SidecarSourceTrackRef {
                     realm_id: view.sidecar.source_realm_id.clone(),
                     strand_id: arkret_sdk::StrandId::new(attached_source_strand_id.to_owned())?,
                     track_name: "discussion".to_owned(),
                 },
-                source_hlc: crate::signing_stamp::issue_protocol_hlc(
-                    controller_principal_id,
-                    device_id.as_str(),
-                    source_realm_id,
-                )?,
+                source_hlc: crate::signing_stamp::issue_protocol_hlc(source_realm_id).await?,
                 client_order_key: uuid_v7(),
                 addressed_agent_ids: addressed.clone(),
                 coordinator_agent_id: (addressed.len() > 1).then(|| addressed[0].clone()),
-                source_checkpoint_anchor_id: source_event_id
+                source_event_id: source_event_id
                     .filter(|anchor| !anchor.trim().is_empty())
                     .and_then(|anchor| arkret_sdk::EventId::new(anchor.to_owned()).ok()),
-            });
+            }
+        };
         let exchange_id = prior
             .as_ref()
             .map(|pending| pending.exchange_id.clone())

@@ -53,6 +53,7 @@ fn problem(status: u16, code: &str) -> arkret_sdk::http_client::Error {
     arkret_sdk::http_client::Error::Api {
         status,
         error: Box::new(arkret_sdk::Problem::new(code, status, "fixture")),
+        retry_after: None,
     }
 }
 

@@ -759,27 +759,38 @@ async move {
                         && !channel.is_private_sidecar
                 });
             if ordinary_chat {
-                let marker = state_store.read(|value| value.build_read_cursor_candidate(
+                let read_scope = state_store.read(|store| {
+                    let event = arkret_sdk::EventId::new(top_event.clone()).ok()?;
+                    let snapshot = store.load();
+                    Some(crate::navigation_notifications::message_thread_root(&snapshot,&event)
+                        .map(|root| arkret_sdk::ReadCursorScope::thread(root.as_str()))
+                        .unwrap_or_else(|| crate::state::read_scope_for_cursor(&realm, Some(&strand))))
+                });
+                if read_scope.as_ref().is_some_and(|scope| state_store.read(|store|
+                    crate::notification_sound::cursor_covers(&store.load(),&realm,&top_event,scope)
+                )) { return; }
+                let base = base.clone();
+                let credential = token.get();
+                let fence = crate::transport::auth::AuthoringSessionFence::capture();
+                let state_store = state_store.clone();
+                let realm = realm.clone();
+                let device = device.clone();
+                let authority_for_receipt = authority_for_receipt.clone();
+                let strand = strand.clone();
+                let top_event = top_event.clone();
+                spawn_effect(&effect_owner, async move {
+                  let Ok(fence) = fence else { return; };
+                  if fence.check().is_err() { return; }
+                let marker = crate::state::LocalStateStore::build_read_cursor_candidate(
                     authority_for_receipt.principal_id.to_string(),
                     device.to_string(),
                     realm.clone(),
                     Some(strand.clone()),
                     top_event.clone(),
-                ));
+                ).await;
                 if let Ok(mut marker) = marker {
-                    if let Some(root) = state_store.read(|store|crate::navigation_notifications::message_thread_root(&store.load(),&marker.body.position.event_id)) {
-                        marker.body.read_scope=arkret_sdk::ReadCursorScope::thread(root.as_str());
-                    }
+                    if let Some(scope) = read_scope { marker.body.read_scope = scope; }
                     if state_store.read(|store|crate::notification_sound::cursor_covers(&store.load(),&realm,&top_event,&marker.body.read_scope)) {return;}
-                    let base = base.clone();
-                    let credential = token.get();
-                    let fence = crate::transport::auth::AuthoringSessionFence::capture();
-                    spawn_effect(&effect_owner, {
-let state_store=state_store.clone();
-async move {
-                        let Ok(fence) = fence else {
-                            return;
-                        };
                         let result = crate::transport::auth::with_event_submitter(
                             &base,
                             credential,
@@ -807,9 +818,8 @@ async move {
                                 tracing::debug!(error = %error.display_diagnostic(), "visible Chat read cursor remains pending")
                             }
                         }
-                    }
-});
                 }
+            });
             }
             let Some(material) = plan.material else {
                 return;

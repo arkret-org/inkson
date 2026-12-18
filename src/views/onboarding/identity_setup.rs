@@ -177,13 +177,13 @@ async fn prepare_identity_binding_impl(
                 crate::identity::principal_registration::recover_registration_checkpoint_from_reservation(
                     handoff,
                     recovery_key,
-                )?
+                ).await?
             } else {
                 crate::identity::principal_registration::prepare_registration_checkpoint(
                     handoff,
                     device,
                     recovery_key,
-                )?
+                ).await?
             };
             (checkpoint, true)
         }

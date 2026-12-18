@@ -377,6 +377,7 @@ mod tests {
                 code,
                 "recovery policy Seal coverage is pending",
             )),
+            retry_after: None,
         })
     }
 
@@ -393,6 +394,7 @@ mod tests {
         let typed = anyhow::Error::new(arkret_sdk::http_client::Error::Api {
             status: 409,
             error: Box::new(typed),
+            retry_after: None,
         });
         assert!(is_pcr_genesis_already_accepted_error(&typed));
 
@@ -402,6 +404,7 @@ mod tests {
                 arkret_sdk::error_codes::ErrorCode::FAILED_PRECONDITION,
                 "pcr_genesis_conflict",
             )),
+            retry_after: None,
         });
         assert!(!is_pcr_genesis_already_accepted_error(&detail_only));
     }

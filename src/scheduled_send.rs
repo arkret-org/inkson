@@ -48,9 +48,8 @@ pub(crate) struct PreparedScheduledSendPlan {
     pub encrypted_entry: Value,
 }
 
-pub(crate) fn prepare_scheduled_send_plan(
+pub(crate) async fn prepare_scheduled_send_plan(
     authority: &arkret_sdk::AccountId,
-    device_id: &arkret_sdk::DeviceId,
     existing_scheduled_send_id: Option<&str>,
     send_at: &str,
     message_payload: arkret_sdk::MessageCreatePayload,
@@ -60,10 +59,7 @@ pub(crate) fn prepare_scheduled_send_plan(
             .map_err(|error| anyhow::anyhow!(error.to_string()))?,
         None => arkret_identifiers::ScheduledSendId::new_v7_at(crate::clock::now_unix_ms()),
     };
-    let hlc = crate::signing_stamp::issue_account_data_hlc(
-        authority.principal_id.as_str(),
-        device_id.as_str(),
-    )?;
+    let hlc = crate::signing_stamp::issue_station_scoped_hlc(&authority.station_id).await?;
     let value = crate::account_data::build_scheduled_send_value(
         scheduled_send_id.as_str(),
         send_at,

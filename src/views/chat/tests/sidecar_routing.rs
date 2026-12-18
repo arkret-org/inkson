@@ -399,7 +399,7 @@ fn routed_request_binding_travels_only_in_encrypted_metadata_plaintext() {
             .unwrap(),
         ],
         coordinator_agent_id: None,
-        source_checkpoint_anchor_id: None,
+        source_event_id: None,
     };
     let binding = arkret_sdk::SidecarEventExchangeBinding {
         schema: arkret_sdk::SchemaId::SIDECAR_EVENT_EXCHANGE_BINDING_V1.to_owned(),

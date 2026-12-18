@@ -419,7 +419,7 @@ fn navigation_notifications_update_on_processing_without_remounting_the_rail() {
     assert_eq!(inbox.badge("private-chats", 0), "1");
     assert_eq!(inbox.badge("realms", 0), "");
     context.state_store.write(|store| {
-        let marker=store.build_read_cursor_candidate("did:web:alice.example","ak:device:01964137-0000-7000-8000-000000000001",realm,None,message.source_event_id().unwrap()).unwrap();
+        let marker=store.build_read_cursor_candidate_for_test("did:web:alice.example","ak:device:01964137-0000-7000-8000-000000000001",realm,None,message.source_event_id().unwrap()).unwrap();
         assert!(store.ingest_read_cursor_update_message(&serde_json::json!({
             "kind":arkret_wire::ActorPrivateUpdateKind::READ_CURSOR_UPDATE,
             "content":{"actor_id":arkret_sdk::ActorId::account(crate::test_support::authority("did:web:alice.example")),"device_id":marker.device_id,"realm_id":realm,"read_scope":marker.body.read_scope,"position":marker.body.position},

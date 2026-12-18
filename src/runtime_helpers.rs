@@ -101,6 +101,7 @@ pub(crate) fn stream_error(error: anyhow::Error) -> garth::Error {
         return garth::Error::Api {
             status: status.as_u16(),
             error: Box::new(problem.clone()),
+            retry_after: None,
         };
     }
     garth::Error::Http(error.to_string())

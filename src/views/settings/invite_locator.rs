@@ -71,9 +71,9 @@ pub(super) async fn rotate_invite_locator(
     match result {
         // Expired/revoked locators cannot be rotated. Issue a fresh one only
         // after a definitive not_found; never retry an ambiguous write failure.
-        Err(arkret_sdk::http_client::Error::Api { status: 404, error })
-            if error.code() == arkret_sdk::error_codes::ErrorCode::NOT_FOUND =>
-        {
+        Err(arkret_sdk::http_client::Error::Api {
+            status: 404, error, ..
+        }) if error.code() == arkret_sdk::error_codes::ErrorCode::NOT_FOUND => {
             issue_invite_locator(client, &keys.issue).await
         }
         other => other.map_err(anyhow::Error::from),

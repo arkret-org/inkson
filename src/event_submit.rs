@@ -3090,6 +3090,7 @@ impl EventSubmitter {
                         Some(problem) => anyhow::Error::new(arkret_sdk::http_client::Error::Api {
                             status: problem.status,
                             error: problem,
+                            retry_after: None,
                         })
                         .context(context),
                         None => anyhow::anyhow!("{context}: {error}"),

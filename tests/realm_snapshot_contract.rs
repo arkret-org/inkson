@@ -75,6 +75,7 @@ fn snapshot_capacity_rejection_is_explicitly_actionable() {
     let error = anyhow::Error::new(arkret_sdk::http_client::Error::Api {
         status: 412,
         error: Box::new(problem),
+        retry_after: None,
     });
 
     assert_eq!(

@@ -229,6 +229,7 @@ pub(crate) fn is_wasm_indexeddb_required_secret_key(key: &str) -> bool {
         || scoped_prefix("recovery-policy.")
         || scoped_prefix("endpoint-authority/v1/")
         || scoped_prefix("endpoint-reconfirmation.")
+        || scoped_prefix("inkson.hlc.")
         || scoped_prefix(
             crate::identity::account_auth::PREPARED_IDENTITY_CREATION_REQUEST_SECRET_KEY_PREFIX,
         )

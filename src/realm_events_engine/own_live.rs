@@ -400,6 +400,7 @@ pub(super) async fn subscription<F: Fn() -> bool>(
                         401,
                         "subscription authorization ended",
                     )),
+                    retry_after: None,
                 }),
                 Kind::Quarantined => Err(protocol("subscription stream is quarantined")),
                 Kind::ResyncRequired => Ok(resume.reconnect(&frame)),
@@ -539,6 +540,7 @@ pub(super) async fn subscription<F: Fn() -> bool>(
                         401,
                         "subscription authorization ended",
                     )),
+                    retry_after: None,
                 });
             }
             Kind::Quarantined => return Err(protocol("subscription stream is quarantined")),

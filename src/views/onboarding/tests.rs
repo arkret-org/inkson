@@ -495,7 +495,7 @@ fn test_checkpoint(
     recovery_key: &str,
     stage: crate::state::PendingPrincipalRegistrationStage,
 ) -> crate::state::PendingPrincipalRegistration {
-    let mut checkpoint = crate::identity::principal_registration::prepare_registration_checkpoint(
+    let mut checkpoint = crate::identity::principal_registration::prepare_registration_checkpoint_for_test(
         handoff,
         &handoff.device_id,
         recovery_key,
@@ -900,7 +900,7 @@ fn renewed_handoff_reuses_the_server_reserved_identity() {
         Some("lease-1"),
         Some(1),
     );
-    let mut checkpoint = crate::identity::principal_registration::prepare_registration_checkpoint(
+    let mut checkpoint = crate::identity::principal_registration::prepare_registration_checkpoint_for_test(
         &old_handoff,
         &old_handoff.device_id,
         &recovery_key,
@@ -938,7 +938,7 @@ fn renewed_handoff_fails_closed_on_a_different_reservation() {
         Some("lease-1"),
         Some(1),
     );
-    let checkpoint = crate::identity::principal_registration::prepare_registration_checkpoint(
+    let checkpoint = crate::identity::principal_registration::prepare_registration_checkpoint_for_test(
         &old_handoff,
         &old_handoff.device_id,
         &recovery_key,
@@ -946,7 +946,7 @@ fn renewed_handoff_fails_closed_on_a_different_reservation() {
     .unwrap();
     let other_key = crate::recovery_crypto::generate_recovery_key().unwrap();
     let other_checkpoint =
-        crate::identity::principal_registration::prepare_registration_checkpoint(
+        crate::identity::principal_registration::prepare_registration_checkpoint_for_test(
             &old_handoff,
             &old_handoff.device_id,
             &other_key,
@@ -983,7 +983,7 @@ fn a_re_registered_handle_does_not_inherit_the_abandoned_draft() {
         Some("lease-1"),
         Some(1),
     );
-    let checkpoint = crate::identity::principal_registration::prepare_registration_checkpoint(
+    let checkpoint = crate::identity::principal_registration::prepare_registration_checkpoint_for_test(
         &old_handoff,
         &old_handoff.device_id,
         &recovery_key,
@@ -1013,7 +1013,7 @@ fn renewed_handoff_does_not_treat_account_handle_as_identity_evidence() {
         Some("lease-1"),
         Some(1),
     );
-    let checkpoint = crate::identity::principal_registration::prepare_registration_checkpoint(
+    let checkpoint = crate::identity::principal_registration::prepare_registration_checkpoint_for_test(
         &old_handoff,
         &old_handoff.device_id,
         &recovery_key,

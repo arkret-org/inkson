@@ -378,7 +378,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = crate::state::LocalStateStore::with_path(dir.path().join("state.json"));
         let mut marker = store
-            .build_read_cursor_candidate(
+            .build_read_cursor_candidate_for_test(
                 "did:web:bob.example",
                 "ak:device:01964137-0000-7000-8000-000000000001",
                 realm.to_string(),

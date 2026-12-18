@@ -852,6 +852,27 @@ impl ChatController {
     }
 
     pub fn save_message_private(self, context: ChatCommandContext, target_ref: String) {
+        let fence = crate::transport::auth::AuthoringSessionFence::capture();
+        super::task::dispatch(async move {
+            if let Ok(fence) = fence {
+                self.save_message_private_after_stamp(context, target_ref, fence)
+                    .await;
+            }
+        });
+    }
+
+    async fn save_message_private_after_stamp(
+        self,
+        context: ChatCommandContext,
+        target_ref: String,
+        fence: crate::transport::auth::AuthoringSessionFence,
+    ) {
+        if fence.check().is_err()
+            || !fence.belongs_to_account(&context.authority)
+            || fence.signer.device_id() != Some(context.device_id.as_str())
+        {
+            return;
+        }
         if self.private_saved_targets.get().contains(&target_ref) {
             {
                 let next_value = None;
@@ -875,24 +896,27 @@ impl ChatController {
                 return;
             }
         };
-        let hlc = match crate::signing_stamp::issue_account_data_hlc(
-            context.principal_id.as_str(),
-            context.device_id.as_str(),
-        ) {
-            Ok(hlc) => hlc,
-            Err(error) => {
-                {
-                    let next_value = format!("Private save failed: {error:#}");
-                    self.status_msg.revise(|value| *value = next_value);
-                };
-                {
-                    let next_value = None;
-                    self.message_context_menu
-                        .revise(|value| *value = next_value);
-                };
-                return;
-            }
-        };
+        let hlc =
+            match crate::signing_stamp::issue_station_scoped_hlc(&context.authority.station_id)
+                .await
+            {
+                Ok(hlc) => hlc,
+                Err(error) => {
+                    {
+                        let next_value = format!("Private save failed: {error:#}");
+                        self.status_msg.revise(|value| *value = next_value);
+                    };
+                    {
+                        let next_value = None;
+                        self.message_context_menu
+                            .revise(|value| *value = next_value);
+                    };
+                    return;
+                }
+            };
+        if fence.check().is_err() {
+            return;
+        }
         let item = match chat_saved_account_data_item(&namespace_key, &target_ref, hlc.as_str()) {
             Ok(item) => item,
             Err(error) => {
@@ -960,6 +984,9 @@ impl ChatController {
         let key = item.account_data_key;
         let status_msg = self.status_msg;
         super::task::dispatch(async move {
+            if fence.check().is_err() {
+                return;
+            }
             let result = match authed_api_with_sync(&base_url, api_token, wait_for)
                 .and_then(|api| api.event_submitter())
             {
@@ -3253,6 +3280,7 @@ mod composer_target_tests {
                 arkret_sdk::Problem::from_code("revision_unavailable", "fixture")
                     .with_retry_after_ms(Some(5_000)),
             ),
+            retry_after: None,
         });
         let mut backoff = garth::RetrySchedule::new(
             std::time::Duration::from_secs(1),
@@ -3266,6 +3294,7 @@ mod composer_target_tests {
         let denied = anyhow::Error::new(arkret_sdk::http_client::Error::Api {
             status: 403,
             error: Box::new(arkret_sdk::Problem::from_code("not_found", "fixture")),
+            retry_after: None,
         });
         assert!(watch_read_retry_delay(&denied, 1, &mut backoff).is_none());
         assert!(

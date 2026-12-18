@@ -1,101 +1,239 @@
 //! Inkson adapter for Garth's durable event-signing stamp allocator.
 
-#[cfg(not(test))]
-use anyhow::Context as _;
-use garth::StampScope;
+use arkret_sdk::hlc::HlcScope;
+use garth::{StampFloor, StampFloorUpdate};
 
-pub(crate) fn issue_protocol_hlc(
-    actor_id: &str,
-    device_id: &str,
-    realm_id: &str,
+pub(crate) async fn issue_protocol_hlc(realm_id: &str) -> anyhow::Result<arkret_sdk::Hlc> {
+    let realm = arkret_sdk::RealmId::new(realm_id.to_owned())?;
+    issue_hlc(HlcScope::Realm(realm.as_str())).await
+}
+
+/// Before the event-derived PCR/Realm exists, use the authenticated Station
+/// service coordinate, not a synthetic Realm or the active signing key.
+pub(crate) async fn issue_station_scoped_hlc(
+    station_id: &arkret_sdk::DidCoreId,
 ) -> anyhow::Result<arkret_sdk::Hlc> {
-    #[cfg(not(test))]
-    let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
-    #[cfg(not(test))]
-    let material = crate::secure_key_store::load_signing_seed(secure_store.as_ref())?
-        .context("active event signing seed is unavailable")?;
-    #[cfg(not(test))]
-    let local_node_secret = material.seed;
+    issue_hlc(HlcScope::Deployment(station_id.as_str())).await
+}
+
+const LOCAL_STAMP_FLOOR_KEY: &str = "inkson.hlc.local-node-floor.v1";
+
+async fn issue_hlc(scope: HlcScope<'_>) -> anyhow::Result<arkret_sdk::Hlc> {
     #[cfg(test)]
-    let local_node_secret = [0x49; 32];
-    issue_protocol_hlc_with_secret(actor_id, device_id, realm_id, &local_node_secret)
-}
-
-/// Allocate HLC metadata for account-data payloads before their transport
-/// resolves the holder's event-derived PCR. The constant is only a local
-/// allocator namespace and is never used as the account-data Event realm.
-pub(crate) fn issue_account_data_hlc(
-    actor_id: &str,
-    device_id: &str,
-) -> anyhow::Result<arkret_sdk::Hlc> {
-    issue_protocol_hlc(
-        actor_id,
-        device_id,
-        "ak:realm:ASyOHakrqmsRPkLKvhTD20V-YWCl-X7zYrlca5tdQLaR",
-    )
-}
-
-pub(crate) fn issue_protocol_hlc_with_secret(
-    actor_id: &str,
-    device_id: &str,
-    realm_id: &str,
-    local_node_secret: &[u8],
-) -> anyhow::Result<arkret_sdk::Hlc> {
-    let scope = StampScope {
-        service_id: None,
-        actor_id: crate::mls_api_helpers::principal_core_id(actor_id)?,
-        device_id: arkret_sdk::DeviceId::new(device_id.to_owned())?,
-        realm_id: arkret_sdk::RealmId::new(realm_id.to_owned())?,
-    };
-    let update = garth::StampFloorUpdate::IssueHlc {
-        now_ms: crate::clock::now_unix_ms(),
-    };
+    let store = TEST_STORE.with(Clone::clone);
     #[cfg(all(not(target_arch = "wasm32"), not(test)))]
-    let floor = native_stamp_store()?.advance_floor_sync(scope.clone(), update)?;
-    #[cfg(any(target_arch = "wasm32", test))]
-    let floor = memory_stamp_store().advance_floor_sync(scope.clone(), update)?;
-    garth::hlc_from_floor(&scope, local_node_secret, floor).map_err(Into::into)
+    let store = native_local_node_key_store()?;
+    #[cfg(all(target_arch = "wasm32", not(test)))]
+    let store = crate::secure_key_store::ensure_wasm_secure_key_store_ready("inkson").await?;
+    #[cfg(test)]
+    let store = &store;
+    #[cfg(not(test))]
+    let store = store.as_ref();
+
+    let secret = load_or_create_local_node_secret(store).await?;
+    let floor = advance_floor(store, crate::clock::now_unix_ms()).await?;
+    garth::hlc_from_scoped_floor(scope, &secret[..], floor).map_err(Into::into)
 }
 
-/// Allocate the first Realm-create HLC before the Event-derived Realm id
-/// exists. This constant is only a local allocator namespace; it is never
-/// written into the Event and does not predict or alias the resulting Realm.
-pub(crate) fn issue_realm_genesis_hlc_with_secret(
-    actor_id: &str,
-    device_id: &str,
-    local_node_secret: &[u8],
-) -> anyhow::Result<arkret_sdk::Hlc> {
-    issue_protocol_hlc_with_secret(
-        actor_id,
-        device_id,
-        "ak:realm:ASyOHakrqmsRPkLKvhTD20V-YWCl-X7zYrlca5tdQLaR",
-        local_node_secret,
-    )
+// One persistent floor for the instance, including all local accounts and tabs.
+// A broader partition than Realm is safe and avoids reusing a full tuple even
+// when two scopes happen to have the same 32-bit node suffix.
+async fn advance_floor(
+    store: &dyn crate::secure_key_store::SecureKeyStore,
+    now_ms: u64,
+) -> anyhow::Result<StampFloor> {
+    for _ in 0..32 {
+        let current = store
+            .read_secret_bytes_durable(LOCAL_STAMP_FLOOR_KEY)
+            .await?;
+        let previous = current.as_ref().map(|value| value.as_slice());
+        let floor: StampFloor = previous
+            .map(serde_json::from_slice)
+            .transpose()?
+            .unwrap_or_default();
+        let next = floor.apply(StampFloorUpdate::IssueHlc { now_ms })?;
+        let encoded = serde_json::to_vec(&next)?;
+        if store
+            .compare_exchange_secret_bytes_durable(LOCAL_STAMP_FLOOR_KEY, previous, &encoded)
+            .await?
+        {
+            return Ok(next);
+        }
+    }
+    anyhow::bail!("concurrent HLC floor update did not settle; retry the local operation")
+}
+
+type LocalNodeSecret = zeroize::Zeroizing<[u8; 32]>;
+
+const LOCAL_NODE_SECRET_KEY: &str = "inkson.hlc.local-node-secret.v1";
+
+async fn load_or_create_local_node_secret(
+    store: &dyn crate::secure_key_store::SecureKeyStore,
+) -> anyhow::Result<LocalNodeSecret> {
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    let decode = |encoded: &[u8]| -> anyhow::Result<LocalNodeSecret> {
+        let mut decoded = zeroize::Zeroizing::new(URL_SAFE_NO_PAD.decode(encoded)?);
+        anyhow::ensure!(
+            decoded.len() == 32 && decoded.iter().any(|byte| *byte != 0),
+            "invalid HLC instance secret"
+        );
+        let mut secret = zeroize::Zeroizing::new([0; 32]);
+        secret.copy_from_slice(&decoded);
+        zeroize::Zeroize::zeroize(&mut decoded);
+        Ok(secret)
+    };
+    if let Some(existing) = store
+        .read_secret_bytes_durable(LOCAL_NODE_SECRET_KEY)
+        .await?
+    {
+        return decode(existing.as_slice());
+    }
+    // An existing floor without its secret is damaged state, not first use.
+    // Re-read the secret once to distinguish that from a concurrent first issue.
+    if store
+        .read_secret_bytes_durable(LOCAL_STAMP_FLOOR_KEY)
+        .await?
+        .is_some()
+    {
+        let existing = store
+            .read_secret_bytes_durable(LOCAL_NODE_SECRET_KEY)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("durable HLC floor has lost its instance secret"))?;
+        return decode(existing.as_slice());
+    }
+    let mut candidate = zeroize::Zeroizing::new([0; 32]);
+    getrandom::fill(&mut candidate[..])
+        .map_err(|error| anyhow::anyhow!("could not generate HLC instance secret: {error}"))?;
+    anyhow::ensure!(
+        candidate.iter().any(|byte| *byte != 0),
+        "invalid generated HLC instance secret"
+    );
+    // Text encoding also supports the native iOS/Android secure host backend.
+    let encoded = zeroize::Zeroizing::new(URL_SAFE_NO_PAD.encode(&candidate[..]));
+    if store
+        .compare_exchange_secret_bytes_durable(LOCAL_NODE_SECRET_KEY, None, encoded.as_bytes())
+        .await?
+    {
+        return Ok(candidate);
+    }
+    let winner = store
+        .read_secret_bytes_durable(LOCAL_NODE_SECRET_KEY)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("durable HLC instance secret disappeared"))?;
+    decode(winner.as_slice())
+}
+
+#[cfg(all(target_arch = "wasm32", not(test)))]
+pub(crate) async fn initialize_local_node_secret(
+    store: &dyn crate::secure_key_store::SecureKeyStore,
+) -> anyhow::Result<()> {
+    load_or_create_local_node_secret(store).await.map(drop)
 }
 
 #[cfg(all(not(target_arch = "wasm32"), not(test)))]
-fn native_stamp_store() -> anyhow::Result<garth::FileStore> {
-    garth::FileStore::open(crate::state::app_data_dir().join("signing-stamps-v1.json"))
-        .map_err(Into::into)
+fn native_local_node_key_store() -> anyhow::Result<Box<dyn crate::secure_key_store::SecureKeyStore>>
+{
+    use crate::secure_key_store as stores;
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    return Ok(Box::new(stores::KeyringSecureKeyStore::new("inkson")));
+    #[cfg(target_os = "android")]
+    return stores::AndroidKeystoreSecureKeyStore::from_installed("inkson".to_owned())
+        .map(|store| Box::new(store) as Box<dyn stores::SecureKeyStore>)
+        .ok_or_else(|| anyhow::anyhow!("HLC instance secret requires Android Keystore"));
+    #[cfg(target_os = "ios")]
+    return stores::IosKeychainSecureKeyStore::from_installed("inkson".to_owned())
+        .map(|store| Box::new(store) as Box<dyn stores::SecureKeyStore>)
+        .ok_or_else(|| anyhow::anyhow!("HLC instance secret requires iOS Keychain"));
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "windows",
+        target_os = "android",
+        target_os = "ios"
+    )))]
+    anyhow::bail!("HLC instance secret requires a durable secure store")
 }
 
-#[cfg(any(target_arch = "wasm32", test))]
-fn memory_stamp_store() -> garth::MemoryStore {
-    thread_local! {
-        static STORE: garth::MemoryStore = garth::MemoryStore::new();
-    }
-    STORE.with(Clone::clone)
+#[cfg(test)]
+thread_local! {
+    static TEST_STORE: crate::secure_key_store::MemorySecureKeyStore =
+        crate::secure_key_store::MemorySecureKeyStore::new();
+}
+
+/// Unit-test fixtures execute the same async allocation against a ready
+/// in-memory adapter; production cannot select this adapter.
+#[cfg(test)]
+pub(crate) fn run_ready_test<T>(future: impl std::future::Future<Output = T>) -> T {
+    use futures_util::FutureExt as _;
+    future
+        .now_or_never()
+        .expect("test secure store operations are ready")
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
-    fn synchronous_local_hlc_issuance_is_monotonic() {
-        let actor = "ak:did_core:web:sync-stamp-test.example";
-        let device = "ak:device:01964137-0000-7000-8000-000000000021";
-        let realm = "ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19";
-        let first = super::issue_protocol_hlc_with_secret(actor, device, realm, &[7; 32]).unwrap();
-        let second = super::issue_protocol_hlc_with_secret(actor, device, realm, &[7; 32]).unwrap();
-        assert!(second.as_str() > first.as_str());
+    fn per_instance_floor_covers_restarts_and_shared_scopes() {
+        use super::{advance_floor, load_or_create_local_node_secret, run_ready_test};
+        use crate::secure_key_store::MemorySecureKeyStore;
+        let first = MemorySecureKeyStore::new();
+        let reopened = first.clone();
+        let secret = run_ready_test(load_or_create_local_node_secret(&first)).unwrap();
+        let restored = run_ready_test(load_or_create_local_node_secret(&reopened)).unwrap();
+        assert_eq!(&secret[..], &restored[..]);
+        let first = run_ready_test(advance_floor(&first, 1_000)).unwrap();
+        let second = run_ready_test(advance_floor(&reopened, 900)).unwrap();
+        assert_eq!(second.hlc_physical_ms, first.hlc_physical_ms);
+        assert!(second.hlc_logical > first.hlc_logical);
+    }
+    #[test]
+    fn malformed_persisted_secret_never_rotates_or_allocates() {
+        use super::{LOCAL_NODE_SECRET_KEY, load_or_create_local_node_secret, run_ready_test};
+        use crate::secure_key_store::{MemorySecureKeyStore, SecureKeyStore};
+        let store = MemorySecureKeyStore::new();
+        for bad in [
+            b"short".as_slice(),
+            b"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".as_slice(),
+        ] {
+            store
+                .store_secret_bytes(LOCAL_NODE_SECRET_KEY, bad)
+                .unwrap();
+            assert!(run_ready_test(load_or_create_local_node_secret(&store)).is_err());
+            assert_eq!(
+                store
+                    .get_secret_bytes(LOCAL_NODE_SECRET_KEY)
+                    .unwrap()
+                    .unwrap()
+                    .as_slice(),
+                bad
+            );
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn concurrent_instances_share_the_cas_winner_and_issue_distinct_floors() {
+        use super::{advance_floor, load_or_create_local_node_secret, run_ready_test};
+        use crate::secure_key_store::MemorySecureKeyStore;
+        use std::sync::Barrier;
+        let store = MemorySecureKeyStore::new();
+        let start = Barrier::new(2);
+        std::thread::scope(|scope| {
+            let worker = || {
+                let other_handle = store.clone();
+                start.wait();
+                let secret =
+                    run_ready_test(load_or_create_local_node_secret(&other_handle)).unwrap();
+                let floor = run_ready_test(advance_floor(&other_handle, 1_000)).unwrap();
+                (secret, floor)
+            };
+            let first = scope.spawn(worker);
+            let second = scope.spawn(worker);
+            let (first_secret, first_floor) = first.join().unwrap();
+            let (second_secret, second_floor) = second.join().unwrap();
+            assert_eq!(&first_secret[..], &second_secret[..]);
+            assert_eq!(first_floor.hlc_physical_ms, second_floor.hlc_physical_ms);
+            assert_ne!(first_floor.hlc_logical, second_floor.hlc_logical);
+        });
     }
 }

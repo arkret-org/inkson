@@ -1737,6 +1737,7 @@ impl InksonAccountProjector {
             return Err(garth::Error::Api {
                 status: status.as_u16(),
                 error: Box::new(envelope.clone()),
+                retry_after: None,
             });
         }
         if is_auth_expired_error(&error) || is_terminal_session_grant_error(&error) {
@@ -4536,6 +4537,7 @@ mod tests {
         anyhow::Error::new(garth::Error::Api {
             status: 409,
             error: Box::new(problem),
+            retry_after: None,
         })
         .context("session grant refresh")
     }
@@ -4670,6 +4672,7 @@ mod tests {
         let error = anyhow::Error::new(arkret_sdk::http_client::Error::Api {
             status: 401,
             error: Box::new(original.clone()),
+            retry_after: None,
         })
         .context("refresh local device view after durable Account checkpoint");
 
@@ -4678,7 +4681,7 @@ mod tests {
             garth::classify_error(&error),
             garth::RunErrorClass::Unauthorized
         );
-        let garth::Error::Api { status, error } = error else {
+        let garth::Error::Api { status, error, .. } = error else {
             panic!("the original structured denial was discarded");
         };
         assert_eq!(status, 401);
@@ -4703,6 +4706,7 @@ mod tests {
                 "auth_expired",
                 "captured old grant",
             )),
+            retry_after: None,
         })
         .context("post-commit Account work");
 
@@ -4727,6 +4731,7 @@ mod tests {
                 "auth_expired",
                 "old account denial",
             )),
+            retry_after: None,
         });
         assert!(projector.defer(error).is_err());
         assert_eq!(session.credential().as_deref(), Some("replacement"));

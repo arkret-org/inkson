@@ -113,12 +113,13 @@ fn callback_handoff_does_not_use_account_handle_as_identity_evidence() {
         "alice:auth.example",
     );
     let recovery_key = crate::recovery_crypto::generate_recovery_key().unwrap();
-    let checkpoint = crate::identity::principal_registration::prepare_registration_checkpoint(
-        &old_handoff,
-        &old_handoff.device_id,
-        &recovery_key,
-    )
-    .unwrap();
+    let checkpoint =
+        crate::identity::principal_registration::prepare_registration_checkpoint_for_test(
+            &old_handoff,
+            &old_handoff.device_id,
+            &recovery_key,
+        )
+        .unwrap();
     store
         .set_pending_principal_registration(Some(checkpoint))
         .unwrap();
@@ -298,12 +299,13 @@ async fn accepted_setup_reauthentication_restores_the_original_device_after_pend
         "alice:auth.example",
     );
     let recovery_key = crate::recovery_crypto::generate_recovery_key().unwrap();
-    let mut checkpoint = crate::identity::principal_registration::prepare_registration_checkpoint(
-        &handoff,
-        &handoff.device_id,
-        &recovery_key,
-    )
-    .unwrap();
+    let mut checkpoint =
+        crate::identity::principal_registration::prepare_registration_checkpoint_for_test(
+            &handoff,
+            &handoff.device_id,
+            &recovery_key,
+        )
+        .unwrap();
     let account = test_active_account(checkpoint.did.as_str(), &handoff.device_id);
     handoff.audience_id = account.authority.station_id.clone();
     let pending = crate::secure_key_store::PendingLocalStore::new(account.device_id.clone());
@@ -457,12 +459,13 @@ async fn retained_setup_reauthentication_rejects_a_foreign_holder_and_creation()
         "ak:request:019f0000-0000-7000-8000-000000000021",
         "alice:auth.example",
     );
-    let mut checkpoint = crate::identity::principal_registration::prepare_registration_checkpoint(
-        &handoff,
-        &handoff.device_id,
-        &crate::recovery_crypto::generate_recovery_key().unwrap(),
-    )
-    .unwrap();
+    let mut checkpoint =
+        crate::identity::principal_registration::prepare_registration_checkpoint_for_test(
+            &handoff,
+            &handoff.device_id,
+            &crate::recovery_crypto::generate_recovery_key().unwrap(),
+        )
+        .unwrap();
     checkpoint.stage = crate::state::PendingPrincipalRegistrationStage::Accepted;
     let account = test_active_account(checkpoint.did.as_str(), &handoff.device_id);
     handoff.audience_id = account.authority.station_id.clone();
@@ -538,6 +541,7 @@ fn api_exchange_error(status: u16, code: &str) -> garth::Error {
     garth::Error::Api {
         status,
         error: Box::new(arkret_sdk::Problem::from_code(code, "fixture")),
+        retry_after: None,
     }
 }
 

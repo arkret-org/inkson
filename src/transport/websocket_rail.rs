@@ -276,7 +276,7 @@ impl SharedConnection {
                     );
                     let failure = garth::Error::Api {
                         status: problem.status,
-                        error: Box::new(problem.clone()),
+                        error: Box::new(problem.clone()), retry_after: None,
                     };
                     // A bad resume handle retires only that handle. The
                     // consumer can reopen this selector after clearing it.
@@ -328,6 +328,7 @@ impl SharedConnection {
                     ChannelFailure::Remote(problem) => garth::Error::Api {
                         status: problem.status,
                         error: Box::new(problem.clone()),
+                        retry_after: None,
                     },
                 });
             }
@@ -1306,6 +1307,7 @@ mod tests {
                         403,
                         "refused",
                     )),
+                    retry_after: None,
                 })
             }
         }
@@ -1338,6 +1340,7 @@ mod tests {
                         403,
                         "refused",
                     )),
+                    retry_after: None,
                 })
             }
         }

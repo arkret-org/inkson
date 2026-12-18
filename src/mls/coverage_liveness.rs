@@ -575,6 +575,7 @@ mod tests {
         anyhow::Error::new(arkret_sdk::http_client::Error::Api {
             status: problem.status,
             error: Box::new(problem),
+            retry_after: None,
         })
     }
 

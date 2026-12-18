@@ -377,7 +377,7 @@ fn definitive_policy_refusal(error: &anyhow::Error) -> bool {
         return true;
     }
     error.chain().any(|cause| {
-        let Some(arkret_sdk::http_client::Error::Api { status, error }) =
+        let Some(arkret_sdk::http_client::Error::Api { status, error, .. }) =
             cause.downcast_ref::<arkret_sdk::http_client::Error>()
         else {
             return false;
@@ -466,6 +466,7 @@ mod tests {
             let error = anyhow::Error::new(arkret_sdk::http_client::Error::Api {
                 status,
                 error: Box::new(arkret_sdk::Problem::new(code, status, "test refusal")),
+                retry_after: None,
             })
             .context("original signed Policy request");
             assert_eq!(definitive_policy_refusal(&error), expected);

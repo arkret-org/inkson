@@ -717,7 +717,7 @@ pub(crate) fn sidecar_snapshot_read<T>(result: anyhow::Result<T>) -> anyhow::Res
         let temporary = crate::api_error::api_error_status_and_envelope(&error).is_some_and(|(status, problem)|
             status.as_u16() == 503 && problem.code() == arkret_sdk::error_codes::ErrorCode::REALM_STATE_SNAPSHOT_UNAVAILABLE)
             || error.chain().any(|cause| matches!(cause.downcast_ref::<garth::Error>(),
-                Some(garth::Error::Api { status: 503, error }) if error.code() == arkret_sdk::error_codes::ErrorCode::REALM_STATE_SNAPSHOT_UNAVAILABLE));
+                Some(garth::Error::Api { status: 503, error, .. }) if error.code() == arkret_sdk::error_codes::ErrorCode::REALM_STATE_SNAPSHOT_UNAVAILABLE));
         if temporary { anyhow::Error::new(SidecarSnapshotReadUnavailable(error)) } else { error }
     })
 }
@@ -1904,6 +1904,7 @@ pub(crate) mod tests {
                 arkret_sdk::error_codes::ErrorCode::REALM_STATE_SNAPSHOT_UNAVAILABLE,
                 "temporary cut read",
             )),
+            retry_after: None,
         })))
         .unwrap_err()
     }
@@ -2027,6 +2028,7 @@ pub(crate) mod tests {
                                     code,
                                     "not a retryable snapshot read",
                                 )),
+                                retry_after: None,
                             },
                         ))))
                     },
@@ -2090,6 +2092,7 @@ pub(crate) mod tests {
                             arkret_sdk::error_codes::ErrorCode::REALM_STATE_SNAPSHOT_UNAVAILABLE,
                             "unclassified submit outcome",
                         )),
+                        retry_after: None,
                     })))
                 },
                 || async {

@@ -608,6 +608,7 @@ mod retry_tests {
         let error = anyhow::Error::from(arkret_sdk::Error::Api {
             status: 429,
             error: Box::new(problem),
+            retry_after: None,
         })
         .context("fetch key backup with unlock proof");
         ApiCallError::Failed(error)

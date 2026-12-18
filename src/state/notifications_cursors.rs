@@ -41,8 +41,7 @@ impl LocalStateStore {
         let _ = self.flush();
     }
 
-    pub fn build_read_cursor_candidate(
-        &self,
+    pub async fn build_read_cursor_candidate(
         actor: impl Into<String>,
         device_id: impl Into<String>,
         realm_id: impl Into<String>,
@@ -57,7 +56,7 @@ impl LocalStateStore {
         let read_scope = read_scope_for_cursor(&realm_id, topic_id.as_deref());
         let position = ReadCursorPosition {
             event_id: arkret_sdk::EventId::new(event_id)?,
-            hlc: crate::signing_stamp::issue_protocol_hlc(&actor, &device_id, &realm_id)?,
+            hlc: crate::signing_stamp::issue_protocol_hlc(&realm_id).await?,
         };
         let marker = ReadMarkerRecord {
             body: ReadMarkerBody {
@@ -71,6 +70,20 @@ impl LocalStateStore {
             updated_at: Utc::now(),
         };
         Ok(marker)
+    }
+
+    #[cfg(test)]
+    pub fn build_read_cursor_candidate_for_test(
+        &self,
+        actor: impl Into<String>,
+        device_id: impl Into<String>,
+        realm_id: impl Into<String>,
+        topic_id: Option<String>,
+        event_id: impl Into<String>,
+    ) -> anyhow::Result<ReadMarkerRecord> {
+        crate::signing_stamp::run_ready_test(Self::build_read_cursor_candidate(
+            actor, device_id, realm_id, topic_id, event_id,
+        ))
     }
 
     pub fn apply_read_cursor_outcome(

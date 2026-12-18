@@ -1288,7 +1288,7 @@ mod tests {
                         .unwrap(),
                 ],
                 coordinator_agent_id: None,
-                source_checkpoint_anchor_id: None,
+                source_event_id: None,
             }),
         }
     }
@@ -1492,7 +1492,7 @@ mod tests {
                 crate::mls_api_helpers::principal_core_id(EXCHANGE_AGENT).unwrap(),
             ],
             coordinator_agent_id: None,
-            source_checkpoint_anchor_id: None,
+            source_event_id: None,
         }
     }
 

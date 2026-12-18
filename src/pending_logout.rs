@@ -392,7 +392,7 @@ fn account_logout_error_is_terminal(error: &arkret_sdk::http_client::Error) -> b
 
 fn account_logout_error_requires_repair(error: &arkret_sdk::http_client::Error) -> bool {
     match error {
-        arkret_sdk::http_client::Error::Api { status, error } => {
+        arkret_sdk::http_client::Error::Api { status, error, .. } => {
             matches!(
                 error.error_code(),
                 Some(
@@ -633,6 +633,7 @@ mod tests {
             let error = arkret_sdk::http_client::Error::Api {
                 status,
                 error: Box::new(arkret_sdk::Problem::from_code(code, "terminal")),
+                retry_after: None,
             };
             assert!(
                 account_logout_error_is_terminal(&error),
@@ -652,6 +653,7 @@ mod tests {
             let error = arkret_sdk::http_client::Error::Api {
                 status,
                 error: Box::new(arkret_sdk::Problem::from_code(code, "retryable")),
+                retry_after: None,
             };
             assert!(
                 !account_logout_error_is_terminal(&error),
@@ -685,6 +687,7 @@ mod tests {
                         arkret_sdk::ErrorCode::Unauthenticated.as_str(),
                         "session grant logout has no verifiable holder metadata",
                     )),
+                    retry_after: None,
                 }))
             })
             .await;
@@ -723,6 +726,7 @@ mod tests {
                     arkret_sdk::Problem::from_code("temporarily_unavailable", "dependency offline")
                         .with_retry_after_ms(Some(120_000)),
                 ),
+                retry_after: None,
             }))
         })
         .await;
@@ -902,6 +906,7 @@ mod tests {
                     code,
                     "not a completion receipt",
                 )),
+                retry_after: None,
             };
             assert!(!account_logout_error_is_terminal(&error));
             assert!(account_logout_error_requires_repair(&error));

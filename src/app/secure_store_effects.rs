@@ -71,6 +71,12 @@ pub(super) fn install(
             match crate::secure_key_store::initialize_wasm_secure_key_store_async("inkson").await {
                 Ok(Some(secure_store)) => {
                     trace_secure_store_bootstrap_stage("backend initialized");
+                    #[cfg(not(test))]
+                    if let Err(error) = crate::signing_stamp::initialize_local_node_secret(secure_store.as_ref()).await {
+                        tracing::error!(%error, "HLC instance security store could not be initialized; readiness withheld");
+                        secure_store_bootstrap.revise(|state| *state = SecureStoreBootstrap::AccountRestoreFailed);
+                        return;
+                    }
                     let account_scopes = state_store_for_secure_upgrade.read(|store| store.account_record_scopes_for_boot());
                     if let Err(error) =
                         LocalStateStore::prepare_account_records(account_scopes).await

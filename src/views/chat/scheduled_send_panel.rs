@@ -157,9 +157,17 @@ pub(super) fn scheduled_send_panel(
                 };
                 let payload =
                     arkret_sdk::MessageCreatePayload::with_content(strand, "discussion", content);
+                let realm_id = realm_id.clone();
+                let authority = authority.clone();
+                let state_store = state_store.clone();
+                let base = base_url.clone();
+                let api_token = token.get();
+                let fence = crate::transport::auth::AuthoringSessionFence::capture();
+                let device = device_id.clone();
+                super::task::dispatch(async move {
                 let prepared = match crate::scheduled_send::prepare_scheduled_send_plan(
-                    &authority, &device_id, None, &send_at, payload,
-                ) {
+                    &authority, None, &send_at, payload,
+                ).await {
                     Ok(prepared) => prepared,
                     Err(error) => {
                         {
@@ -169,6 +177,9 @@ pub(super) fn scheduled_send_panel(
                         return;
                     }
                 };
+                let Ok(fence) = fence else { return; };
+                if fence.check().is_err() || !fence.belongs_to_account(&authority)
+                    || fence.signer.device_id() != Some(device.as_str()) { return; }
                 let scheduled_send_id = prepared.value.scheduled_send_id.to_string();
                 state_store.write(|value| {
                     value.stage_scheduled_send_account_data_entry(
@@ -192,14 +203,12 @@ pub(super) fn scheduled_send_panel(
                     let next_value = crate::i18n::tr("chat.scheduled_send.created");
                     status_msg.revise(|value| *value = next_value);
                 };
-                let api_token = token.get();
-                let base = base_url.clone();
-                let status_msg = status_msg;
-                super::task::dispatch(async move {
+
                     let result = crate::transport::auth::with_event_submitter(
                         &base,
                         api_token,
                         |submitter| async move {
+                        fence.check()?;
                             crate::transport::account::put_scheduled_send_plan(
                                 &submitter,
                                 &prepared.value,
@@ -269,19 +278,30 @@ pub(super) fn scheduled_send_panel(
                                                     "discussion",
                                                     content,
                                                 );
+                                                let plan_id = plan_id.clone();
+                                                let plan_key = plan_key.clone();
+                                                let authority = authority.clone();
+                                                let state_store = state_store.clone();
+                                                let base = base.clone();
+                                                let api_token = token.get();
+                                                let fence = crate::transport::auth::AuthoringSessionFence::capture();
+                                                let device = device_id.clone();
+                                                super::task::dispatch(async move {
                                                  let prepared = match crate::scheduled_send::prepare_scheduled_send_plan(
                                                      &authority,
-                                                    &device_id,
                                                     Some(&plan_id),
                                                     &send_at,
                                                     payload,
-                                                ) {
+                                                ).await {
                                                     Ok(prepared) => prepared,
                                                     Err(error) => {
                                                         { let next_value = format!("{error:#}"); status_msg.revise(|value| *value = next_value); };
                                                         return;
                                                     }
                                                 };
+                                                let Ok(fence) = fence else { return; };
+                                                if fence.check().is_err() || !fence.belongs_to_account(&authority)
+                                                    || fence.signer.device_id() != Some(device.as_str()) { return; }
                                                 state_store.write(|value| value.stage_scheduled_send_account_data_entry(
                                                         &plan_key,
                                                         prepared.encrypted_entry.clone(),
@@ -289,14 +309,12 @@ pub(super) fn scheduled_send_panel(
                                                 { let next_value = None; editing_plan_id.revise(|value| *value = next_value); };
                                                 refresh.revise(|value|*value=value.wrapping_add(1));
                                                 { let next_value = crate::i18n::tr("chat.scheduled_send.updated"); status_msg.revise(|value| *value = next_value); };
-                                                let api_token = token.get();
-                                                let base = base.clone();
-                                                let status_msg = status_msg;
-                                                super::task::dispatch(async move {
+
                                                     let result = crate::transport::auth::with_event_submitter(
                                                         &base,
                                                         api_token,
                                                         |submitter| async move {
+                                                        fence.check()?;
                                                             crate::transport::account::put_scheduled_send_plan(
                                                                 &submitter,
                                                                 &prepared.value,

@@ -22,6 +22,7 @@ fn sdk_api_error(status: StatusCode, code: &str, detail: &str) -> anyhow::Error 
     arkret_sdk::Error::Api {
         status: status.as_u16(),
         error: Box::new(decode_problem(status, code, detail)),
+        retry_after: None,
     }
     .into()
 }
@@ -105,6 +106,7 @@ fn sdk_api_errors_use_same_classifiers() {
             StatusCode::TOO_MANY_REQUESTS,
             &rate_body,
         )),
+        retry_after: None,
     }
     .into();
     assert_eq!(rate_limited_retry_after(&rate_limited), Some(250));

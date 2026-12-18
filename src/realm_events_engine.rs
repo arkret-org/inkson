@@ -433,7 +433,7 @@ pub(crate) async fn verified_creator_create(
 
 fn creator_cut_changed<T>(result: &garth::Result<T>) -> bool {
     matches!(result, Err(garth::Error::AuthorityCutBehind))
-        || matches!(result, Err(garth::Error::Api { status: 503, error })
+        || matches!(result, Err(garth::Error::Api { status: 503, error, .. })
             if error.error_code() == Some(arkret_wire::ErrorCode::RealmStateSnapshotUnavailable))
 }
 

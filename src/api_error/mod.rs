@@ -39,17 +39,18 @@ pub(crate) fn api_error_status_and_envelope(
         if let Some(api_error) = cause.downcast_ref::<TransportClientError>() {
             return Some((api_error.status, &api_error.error));
         }
-        if let Some(arkret_sdk::Error::Api { status, error }) =
+        if let Some(arkret_sdk::Error::Api { status, error, .. }) =
             cause.downcast_ref::<arkret_sdk::Error>()
         {
             return Some((StatusCode::from_u16(*status).ok()?, error.as_ref()));
         }
-        if let Some(arkret_sdk::http_client::Error::Api { status, error }) =
+        if let Some(arkret_sdk::http_client::Error::Api { status, error, .. }) =
             cause.downcast_ref::<arkret_sdk::http_client::Error>()
         {
             return Some((StatusCode::from_u16(*status).ok()?, error.as_ref()));
         }
-        if let Some(garth::Error::Api { status, error }) = cause.downcast_ref::<garth::Error>() {
+        if let Some(garth::Error::Api { status, error, .. }) = cause.downcast_ref::<garth::Error>()
+        {
             return Some((StatusCode::from_u16(*status).ok()?, error.as_ref()));
         }
     }
@@ -351,6 +352,7 @@ mod tests {
         let error = anyhow::Error::new(arkret_sdk::http_client::Error::Api {
             status: 404,
             error: Box::new(Problem::from_code("not_found", "invite locator not found")),
+            retry_after: None,
         });
         assert_eq!(user_facing_error_key(&error), Some("error.not_found"));
         let error = error.context(InviteLocatorUnavailable);
@@ -378,6 +380,7 @@ mod tests {
         let error = anyhow::Error::new(arkret_sdk::http_client::Error::Api {
             status: 412,
             error: Box::new(envelope),
+            retry_after: None,
         });
 
         let displayed = display_with_reason_detail(&error);
@@ -393,6 +396,7 @@ mod tests {
                 "direct_conversation_unavailable",
                 "direct conversation is unavailable",
             )),
+            retry_after: None,
         });
 
         assert_eq!(display_with_reason_detail(&error), error.to_string());
@@ -420,6 +424,7 @@ mod tests {
         let error = anyhow::Error::new(arkret_sdk::http_client::Error::Api {
             status: 412,
             error: Box::new(envelope),
+            retry_after: None,
         });
 
         let friendly = display_user_facing(&error);
@@ -473,6 +478,7 @@ mod tests {
         let error = anyhow::Error::new(arkret_sdk::http_client::Error::Api {
             status: 409,
             error: Box::new(envelope),
+            retry_after: None,
         });
 
         assert_eq!(
@@ -498,6 +504,7 @@ mod tests {
         let error = anyhow::Error::new(arkret_sdk::http_client::Error::Api {
             status: 412,
             error: Box::new(envelope),
+            retry_after: None,
         });
 
         assert_eq!(
@@ -567,6 +574,7 @@ mod tests {
         anyhow::Error::new(arkret_sdk::http_client::Error::Api {
             status,
             error: Box::new(Problem::from_code(code, code)),
+            retry_after: None,
         })
     }
 
@@ -637,6 +645,7 @@ mod tests {
         anyhow::Error::new(arkret_sdk::http_client::Error::Api {
             status: envelope.status,
             error: Box::new(envelope),
+            retry_after: None,
         })
     }
 
@@ -717,6 +726,7 @@ mod tests {
                 arkret_sdk::error_codes::ErrorCode::FAILED_PRECONDITION,
                 "Agent has no claimable membership KeyPackage",
             )),
+            retry_after: None,
         });
         assert_eq!(
             user_facing_error_key(&error),
@@ -789,6 +799,7 @@ mod tests {
         anyhow::Error::new(garth::Error::from(arkret_sdk::http_client::Error::Api {
             status,
             error: Box::new(problem),
+            retry_after: None,
         }))
         .context("session grant refresh")
     }

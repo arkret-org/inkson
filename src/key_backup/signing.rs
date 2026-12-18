@@ -912,6 +912,7 @@ mod tests {
             let error = anyhow::Error::from(arkret_sdk::Error::Api {
                 status: 429,
                 error: Box::new(problem),
+                retry_after: None,
             })
             .context("fetch active secret_storage series tail");
             let mut results = std::collections::VecDeque::from([Err(error), Ok(7_u32)]);

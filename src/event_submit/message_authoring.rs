@@ -60,6 +60,7 @@ pub(crate) fn classify_submit_failure(error: &anyhow::Error) -> MessageAuthoring
         return garth::classify_message_authoring_error(&garth::Error::Api {
             status: status.as_u16(),
             error: Box::new(problem.clone()),
+            retry_after: None,
         });
     }
     MessageAuthoringFailure::SubmissionOutcomeUnknown {
@@ -544,6 +545,7 @@ mod tests {
         classify_submit_failure(&anyhow::Error::new(arkret_sdk::http_client::Error::Api {
             status: problem.status,
             error: Box::new(problem),
+            retry_after: None,
         }))
     }
 

@@ -1321,7 +1321,10 @@ fn account_data_conflict_snapshot(
     type_key: &str,
     error: &arkret_sdk::http_client::Error,
 ) -> anyhow::Result<Option<AccountDataSnapshot>> {
-    let arkret_sdk::http_client::Error::Api { status: 409, error } = error else {
+    let arkret_sdk::http_client::Error::Api {
+        status: 409, error, ..
+    } = error
+    else {
         return Ok(None);
     };
     if error.code() != "cas_conflict" {
@@ -1344,9 +1347,9 @@ pub(crate) async fn account_data_snapshot(
                 entry: Some(entry),
             })
         }
-        Err(arkret_sdk::http_client::Error::Api { status: 404, error }) => {
-            account_data_snapshot_from_details(type_key, &error.extensions)
-        }
+        Err(arkret_sdk::http_client::Error::Api {
+            status: 404, error, ..
+        }) => account_data_snapshot_from_details(type_key, &error.extensions),
         Err(error) => Err(error.into()),
     }
 }
@@ -1792,6 +1795,7 @@ mod tests {
                     .with_extension("current_revision", json!(8))
                     .with_extension("current_entry", current_entry),
             ),
+            retry_after: None,
         };
 
         let snapshot = account_data_conflict_snapshot("ak.client.ui_state", &error)
@@ -1822,6 +1826,7 @@ mod tests {
                         }),
                     ),
             ),
+            retry_after: None,
         };
 
         assert!(account_data_conflict_snapshot("ak.client.ui_state", &error).is_err());

@@ -11,7 +11,7 @@ use crate::state::{
     PendingAccountHandoff, PendingPrincipalRegistration, PendingPrincipalRegistrationStage,
 };
 
-pub fn prepare_registration_checkpoint(
+pub async fn prepare_registration_checkpoint(
     handoff: &PendingAccountHandoff,
     device_id: &str,
     recovery_key: &str,
@@ -49,12 +49,7 @@ pub fn prepare_registration_checkpoint(
             witness_policy: None,
         },
     )?;
-    let genesis_hlc = crate::signing_stamp::issue_realm_genesis_hlc_with_secret(
-        &draft.did,
-        device_id.trim(),
-        &key_material.root_seed,
-    )?
-    .to_string();
+    let genesis_hlc = crate::signing_stamp::issue_station_scoped_hlc(&handoff.audience_id).await?.to_string();
     let normalized_did_document = serde_json::from_value(draft.log_entry["state"].clone())
         .context("prepared did:webvh inception has no normalized DID document")?;
     let log_entry: BTreeMap<String, serde_json::Value> =
@@ -107,7 +102,7 @@ pub fn prepare_registration_checkpoint(
 /// identity-creation lease has been fenced. The DID operation is inherited
 /// byte-for-byte from the Account Authority reservation; only device, HPKE,
 /// DPoP and PCR-genesis material will be regenerated for the new holder.
-pub fn recover_registration_checkpoint_from_reservation(
+pub async fn recover_registration_checkpoint_from_reservation(
     handoff: &PendingAccountHandoff,
     recovery_key: &str,
 ) -> anyhow::Result<PendingPrincipalRegistration> {
@@ -154,12 +149,7 @@ pub fn recover_registration_checkpoint_from_reservation(
     let genesis_created_at = validated
         .did_version_time
         .context("reserved registration anchor has no native publication time")?;
-    let genesis_hlc = crate::signing_stamp::issue_realm_genesis_hlc_with_secret(
-        reserved.did.as_str(),
-        handoff.device_id.trim(),
-        &key_material.root_seed,
-    )?
-    .to_string();
+    let genesis_hlc = crate::signing_stamp::issue_station_scoped_hlc(&handoff.audience_id).await?.to_string();
     Ok(PendingPrincipalRegistration {
         station_url: handoff.station_url.clone(),
         gate_account_base_url: handoff.gate_account_base_url.clone(),
@@ -609,6 +599,23 @@ fn check_registration_result_binding(
 mod pcr_genesis_read_tests;
 
 #[cfg(test)]
+pub(crate) fn prepare_registration_checkpoint_for_test(
+    handoff: &PendingAccountHandoff,
+    device_id: &str,
+    recovery_key: &str,
+) -> anyhow::Result<PendingPrincipalRegistration> {
+    crate::signing_stamp::run_ready_test(prepare_registration_checkpoint(handoff, device_id, recovery_key))
+}
+
+#[cfg(test)]
+fn recover_registration_checkpoint_from_reservation_for_test(
+    handoff: &PendingAccountHandoff,
+    recovery_key: &str,
+) -> anyhow::Result<PendingPrincipalRegistration> {
+    crate::signing_stamp::run_ready_test(recover_registration_checkpoint_from_reservation(handoff, recovery_key))
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -622,7 +629,7 @@ mod tests {
             arkret_sdk::DidCoreId::new("ak:did_core:web:sdk-station.arkret.org").unwrap();
         handoff.trust_domain = "ak:trust_domain:arkret.org".to_owned();
         let checkpoint =
-            prepare_registration_checkpoint(&handoff, device_id, &recovery_key).unwrap();
+            prepare_registration_checkpoint_for_test(&handoff, device_id, &recovery_key).unwrap();
         let arkret_sdk::PrincipalRegistrationAnchor::WebvhRegistration { log_entries, .. } =
             &checkpoint.principal_registration_anchor;
         assert_eq!(log_entries[0]["parameters"]["portable"], true);
@@ -817,7 +824,7 @@ mod tests {
     fn prepared_register_request_advances_checkpoint_before_submission() {
         let key = crate::recovery_crypto::generate_recovery_key().unwrap();
         let handoff = handoff("ak:device:019f0000-0000-7000-8000-000000000001", 1);
-        let mut checkpoint = prepare_registration_checkpoint(
+        let mut checkpoint = prepare_registration_checkpoint_for_test(
             &handoff,
             "ak:device:019f0000-0000-7000-8000-000000000001",
             &key,
@@ -875,7 +882,7 @@ mod tests {
     #[test]
     fn replacement_device_reuses_reserved_did_and_new_fence() {
         let key = crate::recovery_crypto::generate_recovery_key().unwrap();
-        let first = prepare_registration_checkpoint(
+        let first = prepare_registration_checkpoint_for_test(
             &handoff("ak:device:019f0000-0000-7000-8000-000000000001", 1),
             "ak:device:019f0000-0000-7000-8000-000000000001",
             &key,
@@ -886,7 +893,7 @@ mod tests {
         renewed.reserved_identity =
             Some(arkret_sdk::ReservedIdentityCreation::from_anchor(anchor).unwrap());
 
-        let recovered = recover_registration_checkpoint_from_reservation(&renewed, &key).unwrap();
+        let recovered = recover_registration_checkpoint_from_reservation_for_test(&renewed, &key).unwrap();
 
         assert_eq!(recovered.did, first.did);
         assert_eq!(
@@ -901,7 +908,7 @@ mod tests {
     #[test]
     fn replacement_device_rejects_wrong_recovery_key() {
         let key = crate::recovery_crypto::generate_recovery_key().unwrap();
-        let first = prepare_registration_checkpoint(
+        let first = prepare_registration_checkpoint_for_test(
             &handoff("ak:device:019f0000-0000-7000-8000-000000000001", 1),
             "ak:device:019f0000-0000-7000-8000-000000000001",
             &key,
@@ -913,6 +920,6 @@ mod tests {
             Some(arkret_sdk::ReservedIdentityCreation::from_anchor(anchor).unwrap());
         let wrong = crate::recovery_crypto::generate_recovery_key().unwrap();
 
-        assert!(recover_registration_checkpoint_from_reservation(&renewed, &wrong).is_err());
+        assert!(recover_registration_checkpoint_from_reservation_for_test(&renewed, &wrong).is_err());
     }
 }

@@ -514,7 +514,7 @@ pub(crate) fn rebuild_with_closes(
                             )?,
                             exchange_id: binding.exchange_id.clone(),
                             source_track_ref: context.source_track_ref.clone(),
-                            source_event_id: context.source_checkpoint_anchor_id.clone(),
+                            source_event_id: context.source_event_id.clone(),
                             source_hlc: context.source_hlc.clone(),
                             client_order_key: context.client_order_key.clone(),
                             addressed_agent_ids: context.addressed_agent_ids.clone(),
