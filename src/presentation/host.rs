@@ -187,6 +187,18 @@ pub fn run_native() -> Result<(), Box<dyn std::error::Error>> {
             ))
     };
     shell.add_window(window, attributes);
+    #[cfg(all(windows, feature = "spec-conformance"))]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--cotest-playback")
+    {
+        std::thread::spawn(|| {
+            if let Err(error) = crate::views::call::probe_playback() {
+                eprintln!("Playback probe failed {error}");
+                std::process::exit(1);
+            }
+        });
+    }
     shell.run()?;
     if let Ok(stats) = images.stats() {
         tracing::debug!(

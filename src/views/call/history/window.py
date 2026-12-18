@@ -30,6 +30,30 @@ def check(status):
         raise OSError("audio device refused operation")
 
 
+def visible_parent():
+    api = c.WinDLL("user32")
+    parent = os.getppid()
+    handles = []
+
+    @c.WINFUNCTYPE(c.c_int, ptr, ptr)
+    def visit(hwnd, _):
+        pid = u32()
+        api.GetWindowThreadProcessId(ptr(hwnd), c.byref(pid))
+        if parent == pid.value and api.IsWindowVisible(ptr(hwnd)):
+            title = c.create_unicode_buffer(128)
+            api.GetWindowTextW(ptr(hwnd), title, len(title))
+            if title.value == "Inkson":
+                handles.append(ptr(hwnd))
+        return 1
+
+    for _ in range(300):
+        api.EnumWindows(visit, None)
+        if handles:
+            return handles[0]
+        time.sleep(.05)
+    raise TimeoutError("missing Inkson main window")
+
+
 def main():
     decoder = sys.argv[1]
     if not os.path.isabs(decoder):
@@ -58,9 +82,12 @@ def main():
     del ogg
     if not pcm or len(pcm) % 2 or stop.is_set():
         return
+    owner = None
     if sys.argv[2:] == ["--probe"]:
+        owner = visible_parent()
+        print("INKSON_MAIN_VISIBLE", os.getppid(), flush=True)
         # Keep the short reference tone in flight during the remote revocation round trip.
-        pcm = (pcm * (1 + 480000 // len(pcm)))[:480000]
+        pcm = (pcm * (1 + 1152000 // len(pcm)))[:1152000]
     root = tk.Tk()
     root.title("Inkson · 通话录音")
     root.geometry("380x156")
@@ -113,7 +140,9 @@ def main():
         c.memset(buf, 0, c.sizeof(buf))
         root.destroy()
     if revoked and notified and header.flags & 1 and not header.flags & 16:
-        print("WINDOW_STOPPED_RESET_CLOSED", flush=True)
+        if owner and visible_parent().value == owner.value:
+            print("WINDOW_STOPPED_RESET_CLOSED", flush=True)
+            c.WinDLL("user32").PostMessageW(owner, 0x0010, 0, 0)
 
 
 if __name__ == "__main__":
