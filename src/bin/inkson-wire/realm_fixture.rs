@@ -126,7 +126,7 @@ struct ManagedAgentFixture {
     provision: CommittedEventFullView,
     genesis: CommittedEventFullView,
     runtime_authorization: CommittedEventFullView,
-    runtime_proof: arkret_models_collaboration::agent_scope::AgentRuntimeKeyPossessionProof,
+    runtime_claim: arkret_wire::AgentRuntimeKeyClaim,
     requested_scope: AgentKeyScope,
 }
 
@@ -600,10 +600,6 @@ impl Builder {
         device_seed: &[u8; 32],
         device_id: &str,
     ) -> Result<ManagedAgentFixture> {
-        use arkret_models_collaboration::agent_operations::{
-            AgentPairingBootstrap, AgentPairingRuntimeIdentity,
-        };
-        use arkret_models_collaboration::agent_scope::agent_runtime_key_binding_digest;
         use arkret_models_identity::handle::HandleVisibility;
         let controller = self
             .actor
@@ -707,59 +703,25 @@ impl Builder {
         };
         self.verify_provision(request, device_seed, device_id)?;
         let method = DidUrl::new(format!("{did}#runtime-key-1")).map_err(anyhow::Error::msg)?;
-        let pairing_id =
-            OpaqueLocalId::new("fixture-assistant-pairing").map_err(anyhow::Error::msg)?;
-        let expires_at = at(65);
-        let bootstrap = AgentPairingBootstrap {
-            arkret_base_url: "https://server.local".into(),
-            service_id: controller.station_id.clone(),
-            agent_id: agent_id.clone(),
-            pairing_request_id: pairing_id.clone(),
-            pairing_code: "12345678".into(),
-            pairing_expires_at: expires_at,
-            runtime_identity: Some(AgentPairingRuntimeIdentity {
-                controller_account_id: controller.clone(),
-                verification_method: method.clone(),
-            }),
-        };
         let runtime_key = ed25519_dalek::SigningKey::from_bytes(&[44; 32]);
-        let candidate =
-            arkret_signatures::agent::RuntimeKeyRequestBuilder::new_with_verification_method(
-                &runtime_key,
-                bootstrap,
-                &method,
-            )
-            .proof_created_at(at(5))
-            .proof_expires_at(at(60))
-            .build_approval_request()?
-            .body;
-        let runtime_digest = agent_runtime_key_binding_digest(
-            &agent_id,
-            &pairing_id,
-            &method,
-            &candidate.public_key,
+        let runtime_claim = arkret_signatures::agent::build_agent_runtime_key_claim(
+            &runtime_key,
+            account_id.clone(),
+            controller.clone(),
+            pcr.clone(),
             None,
-        )?;
-        let transcript = candidate.proof_of_possession.validate_shape(
-            &agent_id,
-            &pairing_id,
-            &method,
-            &candidate.public_key,
-            &runtime_digest,
-            "12345678",
-            expires_at,
             at(5),
+            at(60),
         )?;
-        ensure!(
-            arkret_signatures::verify_detached_ed25519_signature(
-                &arkret_signatures::PublicKeyMaterial::Ed25519Raw {
-                    bytes: runtime_key.verifying_key().to_bytes().to_vec()
-                },
-                &transcript,
-                candidate.proof_of_possession.signature.as_str()
-            ),
-            "runtime candidate possession signature is invalid"
-        );
+        arkret_signatures::agent::verify_agent_runtime_key_claim(&runtime_claim, at(5))?;
+        let public_key = arkret_models_identity::AgentRuntimePublicKey {
+            kty: NonEmptyString::new(runtime_claim.public_key.kty.clone())
+                .map_err(anyhow::Error::msg)?,
+            verification_method: method.clone(),
+            algorithm: NonEmptyString::new(runtime_claim.public_key.algorithm.clone())
+                .map_err(anyhow::Error::msg)?,
+            key: runtime_claim.public_key.key.clone(),
+        };
         use arkret_signatures::endpoint_auth::candidate::EndpointCapabilityProposal;
         use arkret_signatures::endpoint_auth::sign_endpoint_input;
         let anchor = &self.identity.endpoint_auth_bundle.bundle.generation_entries[0].certificate;
@@ -772,7 +734,7 @@ impl Builder {
                 agent_id: agent_id.clone(),
                 key_id: arkret_wire::AgentKeyId::new("runtime-key-1")?,
                 verification_method: method.clone(),
-                signing_key: candidate.public_key.key.clone(),
+                signing_key: public_key.key.clone(),
                 agent_key_scope_digest: arkret_wire::Hash::new(canonical::canonical_sha256(
                     &requested_scope,
                 )?)?,
@@ -796,7 +758,7 @@ impl Builder {
             agent_id: agent_id.clone(),
             key_id: NonEmptyString::new("runtime-key-1").map_err(anyhow::Error::msg)?,
             verification_method: method,
-            public_key: candidate.public_key,
+            public_key,
             accountable_principal_id: controller.principal_id.clone(),
             agent_key_scope: requested_scope.clone(),
             audience: vec![controller.station_id.to_string()],
@@ -831,7 +793,7 @@ impl Builder {
             provision,
             genesis,
             runtime_authorization,
-            runtime_proof: candidate.proof_of_possession,
+            runtime_claim,
             requested_scope,
         })
     }

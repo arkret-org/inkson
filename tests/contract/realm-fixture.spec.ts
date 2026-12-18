@@ -288,7 +288,7 @@ test("Managed Agent native verification rejects altered delegation, possession a
     if (mutation === "resolution") agent.genesis.event.payload.object.initial_resolution.version_id = "forged";
     if (mutation === "birth signature") agent.genesis.event.payload.birth_anchor_assertion.signature = changedSignature(agent.genesis.event.payload.birth_anchor_assertion.signature);
     if (mutation === "delegation") agent.runtime_authorization.event.authorization_ref = `${agent.did}#other-controller`;
-    if (mutation === "possession signature") agent.runtime_proof.signature = changedSignature(agent.runtime_proof.signature);
+    if (mutation === "possession signature") agent.runtime_claim.proof_of_possession.signature = changedSignature(agent.runtime_claim.proof_of_possession.signature);
     if (mutation === "source commit") agent.provision.commit.event_id = fixture.committed_events[0].event.event_id;
     if (mutation === "runtime commit") agent.runtime_authorization.commit.signature.signature = changedSignature(agent.runtime_authorization.commit.signature.signature);
     const current = changed.snapshot.current_state_entries.find((row: any) => row.selector.kind === "member_state"
