@@ -1818,7 +1818,7 @@ pub(crate) struct TypingActorSnapshot {
 ///
 /// v1 removed the plaintext `ephemeral.events[]` bucket from Realm sync, so
 /// this no longer reads a Realm projection body: typing arrives as AEAD
-/// plaintext inside a `SignalEnvelope`, and `strand_id` / `typing` live in that
+/// plaintext inside a `SignalEnvelope`, and `target_ref` / `typing` live in that
 /// plaintext. The envelope's own `expires_at` is the TTL, and it is copied onto
 /// each stored body as `expires_at` when the Signal is decrypted.
 pub(crate) fn typing_actor_snapshot_from_signals(
@@ -1833,8 +1833,12 @@ pub(crate) fn typing_actor_snapshot_from_signals(
         if value_string_at(body, &["kind"]).unwrap_or_default() != "ak.typing" {
             continue;
         }
-        if body.get("typing").and_then(Value::as_bool) == Some(false)
-            || value_string_at(body, &["strand_id"]).unwrap_or_default() != strand_id
+        if body.get("typing").and_then(Value::as_bool) != Some(true)
+            || body.pointer("/target_ref/kind").and_then(Value::as_str) != Some("strand")
+            || body
+                .pointer("/target_ref/strand_id")
+                .and_then(Value::as_str)
+                != Some(strand_id)
         {
             continue;
         }

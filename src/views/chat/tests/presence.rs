@@ -62,7 +62,23 @@ fn presence_and_typing_require_the_canonical_actor_projection() {
     let mut body = presence_body(&alice, "online", 0);
     body["kind"] = json!("ak.typing");
     body["typing"] = json!(true);
-    body["strand_id"] = json!(strand);
+    let mut legacy = body.clone();
+    legacy["strand_id"] = json!(strand);
+    assert!(
+        typing_actor_snapshot_from_signals(&[legacy], strand, &other_station.to_string())
+            .actors
+            .is_empty()
+    );
+    body["target_ref"] = json!({"kind": "strand", "strand_id": strand});
+    assert!(
+        typing_actor_snapshot_from_signals(
+            &[body.clone()],
+            "another-strand",
+            &other_station.to_string()
+        )
+        .actors
+        .is_empty()
+    );
     assert_eq!(sync_presence_actor(&body), Some(alice.to_string()));
     assert_eq!(
         typing_actor_snapshot_from_signals(&[body.clone()], strand, &other_station.to_string())
