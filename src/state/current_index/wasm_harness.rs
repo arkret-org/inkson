@@ -141,7 +141,7 @@ impl CurrentIndexHarness {
             .read_search_page(&actor, None, now)
             .await
             .map_err(message)?;
-        Ok(page.recheck_at.map(|time| time.to_rfc3339()))
+        Ok(page.recheck_at.map(|time| time.format_rfc3339(false)))
     }
 
     /// Observe the current candidate version, including after cold recovery.
