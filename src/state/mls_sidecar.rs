@@ -43,6 +43,59 @@ fn attach_group_state_ref_to_snapshot(
 }
 
 impl LocalStateStore {
+    /// Reserve the original intent before its first network request. A second
+    /// caller or a resumed operation must use the same canonical request.
+    pub(crate) fn reserve_recovery_scope_intent(
+        &mut self,
+        account: &arkret_sdk::AccountId,
+        inventory: &arkret_models_crypto::ContentRecoveryInventory,
+        entry: &arkret_models_crypto::ContentRecoveryInventoryEntry,
+        digest: &arkret_sdk::Hash,
+    ) -> anyhow::Result<(
+        arkret_models_crypto::ContentRecoveryScopeCleanupRequestBody,
+        LocalStatePersistBarrier,
+    )> {
+        use arkret_models_crypto::ContentRecoveryScopeCleanupRequestBody;
+        self.ensure_cached_loaded();
+        anyhow::ensure!(
+            self.active_authority().as_ref() == Some(account)
+                && inventory.replacement.actor_id.as_account_id() == Some(account)
+                && inventory.entries.contains(entry)
+                && arkret_crypto::content_history::recovery_inventory_digest(inventory)? == *digest,
+            "recovery scope intent is outside the active account's prepared inventory"
+        );
+        let key = arkret_sdk::canonical::canonical_sha256(&(
+            &inventory.authorization_event_ref,
+            &entry.effective_scope,
+            &entry.genesis_event_ref,
+        ))?;
+        if let Some(held) = self.cached.recovery_scope_intents.get(&key) {
+            held.validate()?;
+            anyhow::ensure!(
+                held.inventory_digest == *digest
+                    && held.authorization_event_ref == inventory.authorization_event_ref
+                    && held.effective_scope == entry.effective_scope
+                    && held.genesis_event_ref == entry.genesis_event_ref,
+                "recovery scope intent conflicts with its durable original"
+            );
+            return Ok((held.clone(), self.begin_durable_flush()?));
+        }
+        let mut nonce = [0u8; 32];
+        getrandom::fill(&mut nonce).map_err(|err| anyhow::anyhow!("getrandom nonce: {err}"))?;
+        let request = ContentRecoveryScopeCleanupRequestBody {
+            authorization_event_ref: inventory.authorization_event_ref.clone(),
+            inventory_digest: digest.clone(),
+            effective_scope: entry.effective_scope.clone(),
+            genesis_event_ref: entry.genesis_event_ref.clone(),
+            nonce_base64url: arkret_sdk::canonical::base64url_encode(nonce),
+        };
+        request.validate()?;
+        self.cached
+            .recovery_scope_intents
+            .insert(key, request.clone());
+        Ok((request, self.begin_durable_flush()?))
+    }
+
     // ── MLS group state persistence ─────────────────────────────────
 
     /// Install the group a Welcome joined together with the signed
@@ -1652,6 +1705,68 @@ mod tests {
 
     fn checkpoint(epoch: u64, body: &[u8]) -> garth::mls::checkpoint::MlsLocalCheckpointEnvelope {
         garth::mls::checkpoint::encrypt_state(REALM, "AQID", epoch, body, "test-secret", &[7; 16])
+    }
+
+    #[tokio::test]
+    async fn recovery_scope_intent_keeps_the_first_nonce_across_restart() {
+        use arkret_models_crypto::{
+            ContentEndpoint, ContentRecoveryInventory, ContentRecoveryInventoryEntry,
+        };
+        let (mut store, path) = temp_store("recovery-scope-intent");
+        store.switch_test_account("did:web:alice.example");
+        let account = store.active_authority().unwrap();
+        let actor = arkret_sdk::ActorId::account(account.clone());
+        let authorization = event_id("aaaa");
+        let entry = ContentRecoveryInventoryEntry {
+            effective_scope: realm_scope(),
+            genesis_event_ref: event_id("bbbb"),
+        };
+        let inventory = ContentRecoveryInventory {
+            actor_id: actor.clone(),
+            replacement: ContentEndpoint {
+                actor_id: actor,
+                endpoint: arkret_wire::EndpointId::Device {
+                    device_id: arkret_sdk::DeviceId::new(
+                        "ak:device:01964137-0000-7000-8000-000000000001".to_owned(),
+                    )
+                    .unwrap(),
+                },
+                authorization_event_ref: authorization.clone(),
+                signature_key_base64url: arkret_sdk::canonical::base64url_encode([7; 32]),
+            },
+            authorization_event_ref: authorization.clone(),
+            pcr_cut: arkret_sdk::CommittedEventRef {
+                event_id: authorization,
+                commit_id: arkret_sdk::StreamCommitId::from_digest([8; 32]),
+                stream_ref: arkret_sdk::StreamRef::Realm {
+                    realm_id: arkret_sdk::RealmId::from_event_id(&event_id("cccc")),
+                },
+                stream_position: 2,
+            },
+            entries: vec![entry.clone()],
+        };
+        let digest = arkret_crypto::content_history::recovery_inventory_digest(&inventory).unwrap();
+        let (first, flush) = store
+            .reserve_recovery_scope_intent(&account, &inventory, &entry, &digest)
+            .unwrap();
+        flush.wait().await.unwrap();
+        drop(store);
+        let mut reopened = LocalStateStore::with_path(&path);
+        reopened.switch_test_account("did:web:alice.example");
+        let (repeated, flush) = reopened
+            .reserve_recovery_scope_intent(&account, &inventory, &entry, &digest)
+            .unwrap();
+        flush.wait().await.unwrap();
+        assert_eq!(repeated, first);
+        let mut changed = inventory;
+        changed.pcr_cut.stream_position += 1;
+        let changed_digest =
+            arkret_crypto::content_history::recovery_inventory_digest(&changed).unwrap();
+        assert!(
+            reopened
+                .reserve_recovery_scope_intent(&account, &changed, &entry, &changed_digest)
+                .is_err()
+        );
     }
 
     #[test]

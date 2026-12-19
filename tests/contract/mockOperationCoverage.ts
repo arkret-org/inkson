@@ -14,6 +14,7 @@ export const UNIMPLEMENTED_OPERATIONS = new Set<string>(
   "ak.edge.applet.third_party_location.read.resolve.v1",
   "ak.edge.applet.ghost.read.resolve.v1",
   "ak.edge.applet.transaction.command.submit.v1",
+  "ak.edge.capture_blob.command.upload.v1",
   "ak.edge.push.command.notify.v1",
   "ak.edge.push.registration.command.apply.v1",
   "ak.gate.account.authentication_handoff.exchange.create.v1",

@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   DEMO_REALM,
+  INVITED_REALM,
   mockArkretApi,
   validateMockResponseForOperation,
   validateMockSchema,
@@ -22,7 +23,7 @@ const mapping = JSON.parse(readFileSync(resolve(registryRoot, "operations-error-
   rules: { universal_codes: string };
   operations: Array<{ operation_id: string; operation_specific: string[] }>;
 };
-const descriptor = registry.codes.filter((entry) => entry.code === "capability_denied" && entry.status === "active");
+const descriptor = registry.codes.filter((entry) => entry.code === "not_found" && entry.status === "active");
 
 type Handler = ReturnType<ReturnType<typeof captureRouteHandler>["handler"]>;
 type Response = { status: number; contentType: string; body: Record<string, any> };
@@ -53,14 +54,14 @@ async function driveScan(handler: Handler, body: unknown): Promise<Response> {
   return fulfilled!;
 }
 
-test("Unapproved stream scans emit a registered closed capability Problem while accepted native scans keep their exact committed rows", async () => {
+test("Unapproved stream scans emit a uniform registered not_found Problem while accepted native scans keep their exact committed rows", async () => {
   expect(descriptor).toHaveLength(1);
   const code = descriptor[0];
-  expect(code.http_status).toBe(403);
+  expect(code.http_status).toBe(404);
   const operationMapping = mapping.operations.filter((entry) => entry.operation_id === OPERATION);
   expect(operationMapping).toHaveLength(1);
-  expect(operationMapping[0].operation_specific).not.toContain("not_found");
-  expect(mapping.rules.universal_codes.match(/[a-z][a-z0-9_]+/g)).toContain(code.code);
+  expect(operationMapping[0].operation_specific).toContain("not_found");
+  expect(mapping.rules.universal_codes.match(/[a-z][a-z0-9_]+/g)).toContain("capability_denied");
   const { page, handler } = captureRouteHandler();
   await mockArkretApi(page as never);
   const route = handler();
@@ -75,6 +76,7 @@ test("Unapproved stream scans emit a registered closed capability Problem while 
   // No empty scan, floor or Current rows are invented for the unapproved stream.
   expect(denied.body).not.toHaveProperty("committed_events");
   expect(denied.body).not.toHaveProperty("readable_floor");
+  expect(await driveScan(route, scanRequest(INVITED_REALM))).toEqual(denied);
   const knownRequest = scanRequest(DEMO_REALM);
   const accepted = await driveScan(route, knownRequest);
   expect(accepted.status).toBe(200);
@@ -99,15 +101,15 @@ test("Unapproved stream scans emit a registered closed capability Problem while 
   const operation = operations.find((entry) => entry.operation_id === OPERATION)!;
   const validate = (status: number, body: unknown, contentType = "application/problem+json") =>
     validateMockResponseForOperation(operation, status, body, contentType);
-  expect(() => validate(403, denied.body)).not.toThrow();
-  for (const wrongStatus of [200, 404, 500, 503]) {
+  expect(() => validate(404, denied.body)).not.toThrow();
+  for (const wrongStatus of [200, 403, 500, 503]) {
     expect(() => validate(wrongStatus, denied.body)).toThrow();
   }
   expect(() => validate(404, { error: { code: "not_found" } }, "application/json")).toThrow("application/problem+json");
   for (const body of [
-    { ...denied.body, status: 404 },
+    { ...denied.body, status: 403 },
     { ...denied.body, type: "https://arkret.org/problems/unregistered_scan_failure" },
-    { ...denied.body, type: "https://arkret.org/problems/not_found", title: "Not found" },
+    { ...denied.body, type: "https://arkret.org/problems/capability_denied" },
     { ...denied.body, title: "Wrong title" },
     { ...denied.body, detail: "" },
     { ...denied.body, detail: undefined },
@@ -115,11 +117,14 @@ test("Unapproved stream scans emit a registered closed capability Problem while 
     { ...denied.body, code: "unregistered_scan_failure" },
     { ...denied.body, unregistered_extension: true },
   ]) {
-    expect(() => validate(403, body)).toThrow();
+    expect(() => validate(404, body)).toThrow();
   }
-  expect(() => validate(403, denied.body, "application/json")).toThrow("application/problem+json");
-  expect(() => validate(403, denied.body, "text/plain")).toThrow("application/problem+json");
+  expect(() => validate(404, denied.body, "application/json")).toThrow("application/problem+json");
+  expect(() => validate(404, denied.body, "text/plain")).toThrow("application/problem+json");
   const unrelated = operations.find((entry) => entry.operation_id !== OPERATION && !entry.responses["403"] && !entry.responses.default)!;
   expect(unrelated).toBeDefined();
-  expect(() => validateMockResponseForOperation(unrelated, 403, denied.body, "application/problem+json")).not.toThrow();
+  const sessionCode = registry.codes.find(entry => entry.code === "capability_denied" && entry.status === "active")!;
+  const sessionProblem = { type: sessionCode.type_uri, title: sessionCode.title, status: sessionCode.http_status, detail: "Session lacks the operation" };
+  expect(() => validate(403, sessionProblem)).not.toThrow();
+  expect(() => validateMockResponseForOperation(unrelated, 403, sessionProblem, "application/problem+json")).not.toThrow();
 });

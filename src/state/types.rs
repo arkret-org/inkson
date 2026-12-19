@@ -1025,6 +1025,11 @@ pub struct ClientLocalState {
     /// retained here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovery_material_evidence: Option<RecoveryMaterialEvidence>,
+    /// Exact scope reconciliation intent, including the original nonce, kept
+    /// through failed precondition observations, restarts and delivery retries.
+    #[serde(default)]
+    pub recovery_scope_intents:
+        imbl::OrdMap<String, arkret_models_crypto::ContentRecoveryScopeCleanupRequestBody>,
     /// Persisted MLS group state snapshots, keyed by `realm_id`. Each
     /// entry is the encrypted envelope produced by
     /// [`garth::mls::checkpoint::encrypt_state`]; the boot path
@@ -1510,6 +1515,7 @@ impl Default for ClientLocalState {
             session_grant: None,
             pending_principal_registration: None,
             recovery_material_evidence: None,
+            recovery_scope_intents: imbl::OrdMap::new(),
             pending_account_handoff: None,
             mls_local_checkpoints: imbl::OrdMap::new(),
             mls_rejection_cleared_checkpoints: imbl::OrdMap::new(),

@@ -785,7 +785,7 @@
       ],
       "source_references": [
         "coland/crates/http/src/routing/mls/mls_roster_read.rs",
-        "arkret-rust-sdk/crates/sdk/src/mls_roster_authority.rs"
+        "arkret-rust-sdk/crates/mls/src/roster_authority.rs"
       ],
       "mock_test": {
         "file": "tests/contract/native-read-evidence.spec.ts",
@@ -1491,7 +1491,7 @@
       ],
       "source_references": [
         "coland/crates/http/src/routing/mls/mls_roster_read.rs",
-        "arkret-rust-sdk/crates/sdk/src/mls_roster_authority.rs"
+        "arkret-rust-sdk/crates/mls/src/roster_authority.rs"
       ],
       "mock_test": {
         "file": "tests/contract/native-read-evidence.spec.ts",
@@ -1637,6 +1637,84 @@
       "source_references": [
         "coland/crates/http/src/routing/identity/recovery/security_transaction_endpoints.rs",
         "coauth/crates/backend/src/handlers/arkret/recovery_authority.rs"
+      ],
+      "mock_test": null
+    },
+    {
+      "operation_id": "ak.edge.capture_blob.command.upload.v1",
+      "verification_need": "native_authority",
+      "reason": "The original media Service uploads frozen ciphertext and its bound artifact after an accepted normal Stop to the current governing Station. Independent service signatures, exact idempotency, ciphertext and producer admission are verified at the native Cadra and Coland boundary. A browser UI mock has no media Service credentials or custody and cannot produce this upload.",
+      "normative_documents": [
+        "zh/crypto-media/media-and-blob.md"
+      ],
+      "source_references": [
+        "cadra/src/delivery/ready.rs",
+        "coland/crates/http/src/routing/interop/capture_upload.rs"
+      ],
+      "mock_test": null
+    },
+    {
+      "operation_id": "ak.gate.account.security_rotation_approval.command.issue.v1",
+      "verification_need": "native_authority",
+      "reason": "Security rotation approval requires an authenticated issuer with the exact frozen transaction, approval role, time window, signature and once-only durable issuance. Exercise the independent Coauth service using native account and Station evidence.",
+      "normative_documents": [
+        "zh/crypto-media/device-lifecycle.md"
+      ],
+      "source_references": [
+        "coauth/crates/backend/src/handlers/arkret/security_rotation_approval.rs",
+        "arkret-rust-sdk/crates/http-client/src/endpoints/security.rs"
+      ],
+      "mock_test": null
+    },
+    {
+      "operation_id": "ak.peer.mls.removal_target.read.resolve.v1",
+      "verification_need": "native_authority",
+      "reason": "The remote governing Station must verify its actual peer service signature and the current original group and endpoint bindings. The client mock cannot assert the inter-Station trust and held MLS material or synthesize a valid native census.",
+      "normative_documents": [
+        "zh/crypto-media/encryption-and-audit.md"
+      ],
+      "source_references": [
+        "coland/crates/http/src/routing/mls/mls_removal_targets_read.rs",
+        "arkret-rust-sdk/crates/http-client/src/endpoints/mls.rs"
+      ],
+      "mock_test": null
+    },
+    {
+      "operation_id": "ak.self.endpoint_reconfirmation.command.exchange.v1",
+      "verification_need": "native_authority",
+      "reason": "The exact pre-registered endpoint must present current generation and independently verified holder proof. The exchange has durable one-time and session authorization effects that a browser mock cannot establish.",
+      "normative_documents": [
+        "zh/crypto-media/device-lifecycle.md"
+      ],
+      "source_references": [
+        "coland/crates/http/src/routing/identity/reconfirmation.rs",
+        "arkret-rust-sdk/crates/http-client/src/endpoints/reconfirmation.rs"
+      ],
+      "mock_test": null
+    },
+    {
+      "operation_id": "ak.self.endpoint_reconfirmation.command.register.v1",
+      "verification_need": "native_authority",
+      "reason": "Registration is tied to a newly accepted account generation, a durable pending endpoint and a valid session proof. Native identity state, exact key and replay checks are required before the endpoint confirmation can be used.",
+      "normative_documents": [
+        "zh/crypto-media/device-lifecycle.md"
+      ],
+      "source_references": [
+        "coland/crates/http/src/routing/identity/reconfirmation.rs",
+        "arkret-rust-sdk/crates/http-client/src/endpoints/reconfirmation.rs"
+      ],
+      "mock_test": null
+    },
+    {
+      "operation_id": "ak.self.mls.removal_target.read.resolve.v1",
+      "verification_need": "native_authority",
+      "reason": "The authenticated current member needs the exact winning MLS tree, accepted endpoint provenance, current authorization and exclusion fence. The browser has no independently admitted native target census. A synthetic positive result would not verify the governor’s original leaf provenance.",
+      "normative_documents": [
+        "zh/crypto-media/encryption-and-audit.md"
+      ],
+      "source_references": [
+        "coland/crates/http/src/routing/mls/mls_removal_targets_read.rs",
+        "arkret-rust-sdk/crates/http-client/src/endpoints/mls.rs"
       ],
       "mock_test": null
     }

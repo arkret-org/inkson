@@ -275,19 +275,18 @@ fn verify_retired_response(
 
 async fn retired(
     source: &OwnStationStateClient,
+    state: &StateStoreHandle,
     coverage: &HumanPcrCoverage,
     entry: &ContentRecoveryInventoryEntry,
     digest: &arkret_sdk::Hash,
 ) -> Result<ContentScopeCleanup> {
-    let mut nonce = [0u8; 32];
-    getrandom::fill(&mut nonce).map_err(|err| anyhow::anyhow!("getrandom nonce: {err}"))?;
-    let request = ContentRecoveryScopeCleanupRequestBody {
-        authorization_event_ref: coverage.inventory.authorization_event_ref.clone(),
-        inventory_digest: digest.clone(),
-        effective_scope: entry.effective_scope.clone(),
-        genesis_event_ref: entry.genesis_event_ref.clone(),
-        nonce_base64url: arkret_sdk::canonical::base64url_encode(nonce),
-    };
+    source.check_session()?;
+    let account = source.session()?.account_id().clone();
+    let (request, durable) = state.write(|store| {
+        store.reserve_recovery_scope_intent(&account, &coverage.inventory, entry, digest)
+    })?;
+    durable.wait().await?;
+    source.check_session()?;
     let response = source
         .http_client()?
         .self_mls_reconcile_recovery_scope(&request)
@@ -319,7 +318,7 @@ pub(super) async fn verify(
         source.check_session()?;
         match rekeyed(source, state, pcr, coverage, vault, entry, &digest).await {
             Ok(result) => results.push(result),
-            Err(rekey_error) => match retired(source, coverage, entry, &digest).await {
+            Err(rekey_error) => match retired(source, state, coverage, entry, &digest).await {
                 Ok(result) => results.push(result),
                 Err(retired_error) => pending.push(format!(
                     "{}: {rekey_error:#}; retired: {retired_error:#}",

@@ -388,6 +388,14 @@ const committedEventNotFoundDescriptor = (() => {
   }
   return descriptor;
 })();
+const streamScanNotFoundDescriptor = (() => {
+  const descriptor = activeMockErrorDescriptor("not_found");
+  const operations = mockOperationErrorMapping.operations.filter(operation => operation.operation_id === streamScanOperationId);
+  if (operations.length !== 1 || !operations[0].operation_specific.includes(descriptor.code)) {
+    throw new Error(`stream scan not_found is not registered for ${streamScanOperationId}`);
+  }
+  return descriptor;
+})();
 const streamScanCapabilityDeniedDescriptor = (() => {
   const descriptor = activeMockErrorDescriptor("capability_denied");
   const operations = mockOperationErrorMapping.operations.filter((operation) => operation.operation_id === streamScanOperationId);
@@ -785,6 +793,10 @@ export function validateMockResponseForOperation(
   // Other failures must resolve through the exact operation error mapping.
   if (snapshotReadOperations.has(operation.operation_id) && status === snapshotUnavailableDescriptor.http_status) {
     validateClosedMockProblem(snapshotUnavailableDescriptor, status, value, contentType);
+    return;
+  }
+  if (operation.operation_id === streamScanOperationId && status === streamScanNotFoundDescriptor.http_status) {
+    validateClosedMockProblem(streamScanNotFoundDescriptor, status, value, contentType);
     return;
   }
   if (operation.operation_id === streamScanOperationId && status === streamScanCapabilityDeniedDescriptor.http_status) {
@@ -2735,11 +2747,11 @@ export async function mockArkretApi(
         String((requestBody.stream_ref as Record<string, unknown>).realm_id);
       const fixture = nativeFixtures.get(requestedRealm);
       if (!fixture || !nativeReadable(fixture)) return json(route, {
-        type: streamScanCapabilityDeniedDescriptor.type_uri,
-        title: streamScanCapabilityDeniedDescriptor.title,
-        status: streamScanCapabilityDeniedDescriptor.http_status,
-        detail: "The requested stream is not readable by this fixture caller.",
-      }, streamScanCapabilityDeniedDescriptor.http_status, "application/problem+json");
+        type: streamScanNotFoundDescriptor.type_uri,
+        title: streamScanNotFoundDescriptor.title,
+        status: streamScanNotFoundDescriptor.http_status,
+        detail: "committed stream not found",
+      }, streamScanNotFoundDescriptor.http_status, "application/problem+json");
       return json(route, inksonWire("mock-realm-scan", { fixture, request: requestBody }));
     }
 

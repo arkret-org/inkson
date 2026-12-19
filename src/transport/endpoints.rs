@@ -149,6 +149,9 @@ impl MlsEndpoints<'_> {
             .manifest
             .validate_for_member_request(request)
             .map_err(anyhow::Error::from)?;
+        page.roster.validate_selection(
+            &request.with_accepted_genesis(page.roster.manifest.genesis_event_ref.clone()),
+        )?;
         Ok(page)
     }
 
@@ -192,17 +195,24 @@ impl MlsEndpoints<'_> {
                 .unverified_member_roster_authority_page(&next_request)
                 .await?;
             let page_number = u64::try_from(pages.len())?;
+            let page_count = page.roster.selected_page_count();
             if page.roster.page_index != page_number
-                || page_number >= page.roster.manifest.page_count
+                || page_number >= page_count
                 || pages.first().is_some_and(
                     |first: &arkret_sdk::MlsSelfRosterAuthorityReadResponseBody| {
-                        first.roster.manifest.page_count != page.roster.manifest.page_count
+                        first.roster.selected_page_count() != page_count
+                            || first
+                                .roster
+                                .installation
+                                .as_ref()
+                                .map(|view| &view.manifest)
+                                != page.roster.installation.as_ref().map(|view| &view.manifest)
+                            || first.roster.manifest.signature != page.roster.manifest.signature
                     },
                 )
             {
                 anyhow::bail!("MLS roster page order or count is inconsistent");
             }
-            let page_count = page.roster.manifest.page_count;
             let next_cursor = page.roster.next_cursor.clone();
             pages.push(page);
             match next_cursor {

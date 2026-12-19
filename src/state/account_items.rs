@@ -329,6 +329,7 @@ impl super::ClientLocalState {
             pending_account_handoff: _,
             pending_principal_registration: _,
             recovery_material_evidence: _,
+            recovery_scope_intents: _,
             mls_local_checkpoints: _,
             mls_rejection_cleared_checkpoints: _,
             mls_receive_recovery_checkpoints: _,
@@ -777,6 +778,15 @@ impl super::ClientLocalState {
             vec!["recovery_material_evidence".into()],
             Some(&old.recovery_material_evidence),
             Some(&self.recovery_material_evidence),
+        )?;
+        changes.map(
+            vec!["recovery_scope_intents".into()],
+            Some(&old.recovery_scope_intents),
+            Some(&self.recovery_scope_intents),
+            |changes, p, a, b| {
+                changes.scalar(p, a, b)?;
+                Ok(())
+            },
         )?;
         changes.map(
             vec!["mls_snapshots".into()],
