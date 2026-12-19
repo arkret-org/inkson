@@ -2134,6 +2134,7 @@ pub(super) fn build(input: Value) -> Result<Value> {
             builder.author::<event_spec::PolicySet>(
                 &realm,
                 arkret_sdk::PolicySetStatePayload {
+                    recovery_policy_cert: None,
                     policy_id: policy.id.clone(),
                     expected_commit_id: None,
                     value: arkret_sdk::PolicySetValue::Governance(Box::new(policy.clone())),

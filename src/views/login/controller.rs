@@ -25,8 +25,9 @@ impl LoginController {
         ui_locale: String,
         returning_principal: Option<arkret_sdk::Did>,
         persisted_account: Option<crate::config::ActiveAccountContext>,
-        reset_state_store: crate::presentation::SharedStateStore,
+        context: Rc<InksonContext>,
     ) {
+        let reset_state_store = context.state_store.clone();
         let state = self.state;
         let is_busy = state.busy;
         let auth_status = state.status;
@@ -323,6 +324,15 @@ impl LoginController {
                 reset_state_store.write(|store| store.set_dpop_device_key(None));
             }
             pending_store.activate();
+            #[cfg(not(target_arch = "wasm32"))]
+            match prepared_authorization.native_sign_in(&reset_state_store).await {
+                Ok(url) => complete_callback(context, state, Some(url)).await,
+                Err(error) => {
+                    is_busy.revise(|current| *current = false);
+                    auth_status.revise(|current| *current = error);
+                }
+            }
+            #[cfg(target_arch = "wasm32")]
             if let Err(error) = prepared_authorization.launch(&reset_state_store) {
                 is_busy.revise(|current| *current = false);
                 auth_status.revise(|current| *current = error);

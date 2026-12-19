@@ -207,7 +207,13 @@ pub fn persist_oidc_scaffold(payload: &PersistedOidcScaffold) -> anyhow::Result<
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub fn persist_oidc_scaffold(_payload: &PersistedOidcScaffold) -> anyhow::Result<()> {
+static NATIVE_LOGIN: std::sync::Mutex<Option<PersistedOidcScaffold>> = std::sync::Mutex::new(None);
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn persist_oidc_scaffold(payload: &PersistedOidcScaffold) -> anyhow::Result<()> {
+    *NATIVE_LOGIN
+        .lock()
+        .map_err(|_| anyhow::anyhow!("login lock"))? = Some(payload.clone());
     Ok(())
 }
 
@@ -231,8 +237,11 @@ pub fn restore_oidc_scaffold(state: &str) -> anyhow::Result<Option<PersistedOidc
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub fn restore_oidc_scaffold(_state: &str) -> anyhow::Result<Option<PersistedOidcScaffold>> {
-    Ok(None)
+pub fn restore_oidc_scaffold(state: &str) -> anyhow::Result<Option<PersistedOidcScaffold>> {
+    let slot = NATIVE_LOGIN
+        .lock()
+        .map_err(|_| anyhow::anyhow!("login lock"))?;
+    Ok(slot.as_ref().filter(|v| v.expected_state == state).cloned())
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -252,7 +261,13 @@ pub fn clear_persisted_oidc_scaffold(state: &str) -> anyhow::Result<()> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub fn clear_persisted_oidc_scaffold(_state: &str) -> anyhow::Result<()> {
+pub fn clear_persisted_oidc_scaffold(state: &str) -> anyhow::Result<()> {
+    let mut slot = NATIVE_LOGIN
+        .lock()
+        .map_err(|_| anyhow::anyhow!("login lock"))?;
+    if slot.as_ref().is_some_and(|v| v.expected_state == state) {
+        *slot = None;
+    }
     Ok(())
 }
 
@@ -287,6 +302,9 @@ pub fn clear_all_persisted_oidc_scaffolds() -> anyhow::Result<()> {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn clear_all_persisted_oidc_scaffolds() -> anyhow::Result<()> {
+    *NATIVE_LOGIN
+        .lock()
+        .map_err(|_| anyhow::anyhow!("login lock"))? = None;
     Ok(())
 }
 

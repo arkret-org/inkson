@@ -434,6 +434,59 @@ fn disabled_row(label: String) -> View {
     )
 }
 
+fn history_rows(
+    rows: Vec<(CurrentState, ArtifactRowState)>,
+    open: impl Fn(CurrentState) + Clone + 'static,
+) -> View {
+    use crate::i18n::tr;
+    widgets::stack(
+        "call-history",
+        rows.into_iter()
+            .map(|(row, state)| {
+                let open = open.clone();
+                let CurrentState::Value {
+                    selector, value, ..
+                } = &row;
+                let is_recording =
+                    matches!(selector, CurrentSelector::CallRecordingArtifact { .. });
+                let artifact = &value["details"]["artifact"];
+                let created = artifact["created_at"].as_str().unwrap_or_default();
+                let segment = match selector {
+                    CurrentSelector::CallRecordingArtifact { recording_id, .. }
+                    | CurrentSelector::CallTranscriptArtifact { recording_id, .. } => {
+                        recording_id.as_str()
+                    }
+                    _ => artifact["recording_id"].as_str().unwrap_or_default(),
+                };
+                match state {
+                    ArtifactRowState::Ready => {
+                        let action = if is_recording {
+                            tr("call.history_play")
+                        } else {
+                            tr("call.history_transcript")
+                        };
+                        button(format!("{action} · {created} · {segment}"), move || {
+                            open(row.clone())
+                        })
+                    }
+                    ArtifactRowState::Processing => {
+                        let status = tr("call.history_processing");
+                        disabled_row(format!("{status} · {segment}"))
+                    }
+                    ArtifactRowState::Failed => {
+                        let status = tr(if is_recording {
+                            "call.recording_failed"
+                        } else {
+                            "call.transcription_failed"
+                        });
+                        disabled_row(format!("{status} · {segment}"))
+                    }
+                }
+            })
+            .collect(),
+    )
+}
+
 pub(crate) fn panel(scope: &Scope, context: Rc<InksonContext>, parent: ScopeRef) -> View {
     use crate::i18n::tr;
     let selection = scope.cage(Selection::Closed);
@@ -545,59 +598,9 @@ pub(crate) fn panel(scope: &Scope, context: Rc<InksonContext>, parent: ScopeRef)
                 Output::List(rows) if rows.is_empty() => {
                     widgets::paragraph("muted", tr("call.history_empty"))
                 }
-                Output::List(rows) => widgets::stack(
-                    "call-history",
-                    rows.into_iter()
-                        .map(|(row, state)| {
-                            let CurrentState::Value {
-                                selector, value, ..
-                            } = &row;
-                            let is_recording =
-                                matches!(selector, CurrentSelector::CallRecordingArtifact { .. });
-                            let artifact = &value["details"]["artifact"];
-                            let created = artifact["created_at"].as_str().unwrap_or_default();
-                            let segment = match selector {
-                                CurrentSelector::CallRecordingArtifact { recording_id, .. }
-                                | CurrentSelector::CallTranscriptArtifact {
-                                    recording_id, ..
-                                } => recording_id.as_str(),
-                                _ => artifact["recording_id"].as_str().unwrap_or_default(),
-                            };
-                            match state {
-                                ArtifactRowState::Ready => {
-                                    let action = if is_recording {
-                                        tr("call.history_play")
-                                    } else {
-                                        tr("call.history_transcript")
-                                    };
-                                    button(
-                                        format!("{action} · {created} · {segment}"),
-                                        move || {
-                                            selection.revise(|next| {
-                                                *next = Selection::Open(
-                                                    Box::new(row.clone()),
-                                                    current_epoch,
-                                                )
-                                            })
-                                        },
-                                    )
-                                }
-                                ArtifactRowState::Processing => {
-                                    let status = tr("call.history_processing");
-                                    disabled_row(format!("{status} · {segment}"))
-                                }
-                                ArtifactRowState::Failed => {
-                                    let status = tr(if is_recording {
-                                        "call.recording_failed"
-                                    } else {
-                                        "call.transcription_failed"
-                                    });
-                                    disabled_row(format!("{status} · {segment}"))
-                                }
-                            }
-                        })
-                        .collect(),
-                ),
+                Output::List(rows) => history_rows(rows, move |row| {
+                    selection.revise(|next| *next = Selection::Open(Box::new(row), current_epoch));
+                }),
             },
         );
         widgets::stack(

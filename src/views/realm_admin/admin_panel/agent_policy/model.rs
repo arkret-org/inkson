@@ -305,6 +305,7 @@ impl Draft {
             extra: previous.map(|p| p.extra.clone()).unwrap_or_default(),
         };
         let payload = PolicySetStatePayload {
+            recovery_policy_cert: None,
             policy_id: id,
             expected_commit_id: Some(revision.map(|revision| revision.commit_id)),
             value: PolicySetValue::Governance(Box::new(value)),

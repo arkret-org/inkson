@@ -113,12 +113,34 @@ fn start_audio(audio: &[u8], probe: bool) -> anyhow::Result<Player> {
 }
 
 pub(super) fn view(scope: &Scope, source: Rc<String>) -> View {
-    playback_controls(scope, move || start(&source), false)
+    playback_controls(scope, move || start(&source))
 }
 
 #[cfg(all(feature = "spec-conformance", feature = "desktop"))]
 pub(crate) fn interactive_playback(scope: &Scope) -> View {
-    use std::io::Read;
+    fn frame<T: serde::de::DeserializeOwned>() -> anyhow::Result<T> {
+        use std::io::Read;
+        let mut input = std::io::stdin().lock();
+        let mut length = [0; 4];
+        input.read_exact(&mut length)?;
+        let size = u32::from_le_bytes(length) as usize;
+        ensure!((1..=262144).contains(&size));
+        let mut data = zeroize::Zeroizing::new(vec![0; size]);
+        input.read_exact(&mut data)?;
+        Ok(serde_json::from_slice(&data)?)
+    }
+    fn sign_in() -> anyhow::Result<CurrentState> {
+        println!("INKSON_LOGIN_REQUEST");
+        std::io::stdout().flush()?;
+        let (redirect, expected): (String, String) = frame()?;
+        crate::identity::account_auth::loopback::test_redirect(&redirect, &expected)?;
+        println!("INKSON_CALLBACK_OK");
+        std::io::stdout().flush()?;
+        let (stream, row): (StreamRef, CurrentState) = frame()?;
+        ensure!(ready(&row, &stream));
+        Ok(row)
+    }
+    let selected = Rc::new(RefCell::new(None));
     let state = scope.cage(0_u8);
     widgets::reactive_distinct(state, move |scope, phase| match phase {
         0 => widgets::stack(
@@ -133,45 +155,65 @@ pub(crate) fn interactive_playback(scope: &Scope) -> View {
             ],
         ),
         1 => {
+            let selected = selected.clone();
             let _ = scope.spawn(async move {
                 let (tx, rx) = tokio::sync::oneshot::channel();
                 std::thread::spawn(move || {
-                    println!("INKSON_LOGIN_REQUEST");
-                    let mut result = [0];
-                    let _ =
-                        tx.send(std::io::stdin().read_exact(&mut result).is_ok() && result == [1]);
+                    let _ = tx.send(sign_in().ok());
                 });
-                let accepted = rx.await.unwrap_or(false);
-                state.revise(|value| *value = if accepted { 2 } else { 3 });
+                *selected.borrow_mut() = rx.await.unwrap_or(None);
+                state.revise(|value| *value = if selected.borrow().is_some() { 2 } else { 3 });
             });
-            widgets::paragraph("muted", "正在通过 Coauth 登录…")
+            widgets::paragraph("muted", "正在等待系统浏览器回跳…")
         }
-        2 => widgets::stack(
-            "call-history-panel",
-            vec![
-                widgets::paragraph("muted", "Alice · 已登录 · 通话录音"),
-                playback_controls(
-                    scope,
-                    || {
-                        println!("INKSON_PLAY_SELECTED");
-                        std::io::stdout().flush()?;
-                        read_authorized_audio()
-                    },
-                    true,
-                ),
-            ],
-        ),
+        2 => {
+            let owner = scope.downgrade();
+            let player = Rc::new(RefCell::new(None::<Player>));
+            let reset = player.clone();
+            let _ = scope.on_cleanup(move || {
+                reset.borrow_mut().take();
+            });
+            let row = selected.borrow().clone().expect("authenticated row");
+            widgets::stack(
+                "call-history-panel",
+                vec![
+                    widgets::paragraph("muted", "Alice · 已登录 · 通话录音"),
+                    history_rows(vec![(row, ArtifactRowState::Ready)], move |row| {
+                        if state.get_untracked() != 2 || player.borrow().is_some() {
+                            return;
+                        }
+                        let CurrentState::Value { revision, .. } = row;
+                        println!("INKSON_PLAY_SELECTED={}", revision.commit_id);
+                        let _ = std::io::stdout().flush();
+                        let Ok(audio) = read_authorized_audio() else {
+                            state.revise(|value| *value = 4);
+                            return;
+                        };
+                        let Some(scope) = owner.upgrade() else {
+                            return;
+                        };
+                        *player.borrow_mut() = Some(audio);
+                        let handle = player.clone();
+                        if scope
+                            .spawn(async move {
+                                let _ = refresh_probe().await;
+                                handle.borrow_mut().take();
+                                state.revise(|value| *value = 4);
+                            })
+                            .is_err()
+                        {
+                            player.borrow_mut().take();
+                        }
+                    }),
+                ],
+            )
+        }
+        4 => widgets::paragraph("muted", "录音访问已结束"),
         _ => widgets::paragraph("muted", "登录失败"),
     })
 }
 
-fn playback_controls(
-    scope: &Scope,
-    launch: impl Fn() -> anyhow::Result<Player> + 'static,
-    interactive: bool,
-) -> View {
-    #[cfg(all(feature = "spec-conformance", feature = "desktop"))]
-    let owner = scope.downgrade();
+fn playback_controls(scope: &Scope, launch: impl Fn() -> anyhow::Result<Player> + 'static) -> View {
     let player = Rc::new(RefCell::new(None::<Player>));
     let cleanup = player.clone();
     let _ = scope.on_cleanup(move || {
@@ -183,25 +225,10 @@ fn playback_controls(
         vec![
             button(crate::i18n::tr("call.history_play"), move || {
                 let mut current = player.borrow_mut();
-                if interactive && current.is_some() {
-                    return;
-                }
                 current.take();
                 match launch() {
                     Ok(next) => {
                         *current = Some(next);
-                        #[cfg(all(feature = "spec-conformance", feature = "desktop"))]
-                        if interactive {
-                            let handle = player.clone();
-                            if let Some(scope) = owner.upgrade() {
-                                let _ = scope.spawn(async move {
-                                    let _ = refresh_probe().await;
-                                    handle.borrow_mut().take();
-                                });
-                            } else {
-                                current.take();
-                            }
-                        }
                         status.revise(|s| s.clear());
                     }
                     Err(_) => status.revise(|s| *s = crate::i18n::tr("call.history_unavailable")),
