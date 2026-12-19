@@ -1,8 +1,10 @@
 //! Browser acceptance host for an already connected SFU call.
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
+use arkret_wire::{MlsGroupValue, ScopeRef};
+use garth::call_capture::{CaptureSegment, CaptureState};
 use glory::prelude::*;
 use serde::Deserialize;
 use wasm_bindgen::prelude::*;
@@ -11,7 +13,7 @@ use super::media::{
     SfuMediaControls, connect_recovered_sfu, prepare_sfu_epoch_change, wait_for_media,
 };
 use super::surface::{CallSurface, Callbacks};
-use super::types::{CallStage, RecordingState, TranscriptionState};
+use super::types::CallStage;
 use crate::media::rtc::{DesiredMedia, JoinedMediaSession};
 use crate::presentation::{BootState, InksonContext, SharedStateStore};
 
@@ -26,13 +28,7 @@ thread_local! {
     static CAPTURE: RefCell<Option<CaptureObserver>> = const { RefCell::new(None) };
     static APP: RefCell<Option<glory::web::WebApp>> = const { RefCell::new(None) };
     static NEXT: RefCell<Option<zeroize::Zeroizing<Vec<u8>>>> = const {RefCell::new(None)};
-    static CUT: Cell<MediaCut> = const { Cell::new(MediaCut { epoch: 1, covered: true }) };
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct MediaCut {
-    epoch: u64,
-    covered: bool,
+    static CUT: RefCell<Option<MlsGroupValue>> = const {RefCell::new(None)};
 }
 
 #[derive(Deserialize)]
@@ -42,30 +38,51 @@ struct Options {
     token: String,
     participant: String,
     original_key: Vec<u8>,
+    group: MlsGroupValue,
+}
+
+fn read_group(json: &str) -> Result<MlsGroupValue, JsValue> {
+    serde_json::from_str(json).map_err(|_| JsValue::from_str("invalid synchronized group"))
 }
 
 #[wasm_bindgen(js_name = observeCallRecoveryEpoch)]
-pub fn observe_call_recovery_epoch(epoch: u32, covered: bool) {
-    assert!(!covered, "covered cuts require synchronized frame material");
-    NEXT.with(|slot| slot.borrow_mut().take());
-    CUT.set(MediaCut {
-        epoch: u64::from(epoch),
-        covered,
-    });
+pub fn observe_call_recovery_epoch(json: &str) -> Result<(), JsValue> {
+    let next = read_group(json)?;
+    CUT.with_borrow_mut(|slot| {
+        let old = slot.as_ref().ok_or("missing group")?;
+        let mut expected = old.clone();
+        expected.current_key_access_revision = next.current_key_access_revision;
+        if next != expected || next.current_key_access_revision <= old.current_key_access_revision {
+            return Err(JsValue::from_str("invalid pending group"));
+        }
+        NEXT.with_borrow_mut(Option::take);
+        *slot = Some(next);
+        Ok(())
+    })
 }
 
 #[wasm_bindgen(js_name = installCallRecoveryEpoch)]
-pub fn install_call_recovery_epoch(epoch: u32, key: Vec<u8>) -> Result<(), JsValue> {
-    let pending = CUT.get();
-    if pending.covered || pending.epoch != u64::from(epoch) || key.len() != 32 {
-        return Err(JsValue::from_str("unexpected recovery epoch or key length"));
-    }
-    NEXT.with(|slot| *slot.borrow_mut() = Some(zeroize::Zeroizing::new(key)));
-    CUT.set(MediaCut {
-        covered: true,
-        ..pending
-    });
-    Ok(())
+pub fn install_call_recovery_epoch(json: &str, key: Vec<u8>) -> Result<(), JsValue> {
+    let key = zeroize::Zeroizing::new(key);
+    let next = read_group(json)?;
+    CUT.with_borrow_mut(|slot| {
+        let old = slot.as_ref().ok_or("missing group")?;
+        if key.len() != 32
+            || old.covered_key_access_revision >= old.current_key_access_revision
+            || next.effective_scope != old.effective_scope
+            || next.genesis_event_ref != old.genesis_event_ref
+            || next.cipher_suite != old.cipher_suite
+            || next.epoch <= old.epoch
+            || next.current_mls_commit_event_ref == old.current_mls_commit_event_ref
+            || next.current_key_access_revision != old.current_key_access_revision
+            || next.covered_key_access_revision != next.current_key_access_revision
+        {
+            return Err(JsValue::from_str("invalid synchronized group"));
+        }
+        NEXT.with_borrow_mut(|material| *material = Some(key));
+        *slot = Some(next);
+        Ok(())
+    })
 }
 
 #[wasm_bindgen(js_name = mountCallRecoveryFixture)]
@@ -82,10 +99,13 @@ pub fn mount_call_recovery_fixture(root: web_sys::Element, options: &str) -> Res
     }
     APP.with(|app| app.borrow_mut().take());
     NEXT.with(|slot| slot.borrow_mut().take());
-    CUT.set(MediaCut {
-        epoch: 1,
-        covered: true,
-    });
+    if options.original_key.len() != 32
+        || options.group.covered_key_access_revision != options.group.current_key_access_revision
+        || !matches!(&options.group.effective_scope,ScopeRef::Call{parent_scope,..} if matches!(parent_scope.as_ref(),ScopeRef::Realm{..}))
+    {
+        return Err(JsValue::from_str("invalid initial group"));
+    }
+    CUT.with_borrow_mut(|slot| *slot = Some(options.group.clone()));
     root.set_inner_html("");
     let app = glory::web::launch_with(root, move |scope| fixture(scope, options))
         .map_err(|error| JsValue::from_str(&error.to_string()))?;
@@ -129,55 +149,84 @@ fn fixture(scope: &Scope, options: Options) -> crate::presentation::View {
     let _ = scope.on_cleanup(move || cleanup.borrow_mut().close());
     // The loopback fixture supplies capture acknowledgements. It does not
     // grant capture permissions or submit events on a user's behalf.
-    let recording = scope.cage(RecordingState::Off);
-    let transcription = scope.cage(TranscriptionState::Off);
+    use arkret_sdk::{CallCaptureResultStatus, RecordingCaptureKind};
+    let recording = scope.cage(CaptureState::default());
+    let transcription = scope.cage(CaptureState::default());
     let pending_capture = scope.cage(None::<String>);
     let mut callbacks = Callbacks::default();
-    callbacks.add("call-record-button", move || {
-        if recording.get().is_active_capture() {
-            recording.revise(|state| *state = RecordingState::Stopped);
-        } else {
-            pending_capture.revise(|kind| *kind = Some("recording".into()));
-        }
-    });
-    callbacks.add("call-transcribe-button", move || {
-        if transcription.get().is_active_capture() {
-            transcription.revise(|state| *state = TranscriptionState::Stopped);
-        } else {
-            pending_capture.revise(|kind| *kind = Some("transcript".into()));
-        }
-    });
+    let axis = move |name: &str| match name {
+        "recording" => Some((recording, RecordingCaptureKind::Recording)),
+        "transcript" => Some((transcription, RecordingCaptureKind::Transcript)),
+        _ => None,
+    };
+    for (button, name) in [
+        ("call-record-button", "recording"),
+        ("call-transcribe-button", "transcript"),
+    ] {
+        callbacks.add(button, move || {
+            let Some((slot, _)) = axis(name) else {
+                return;
+            };
+            let mut current = slot.get();
+            if current.is_active_capture() {
+                if let Some(segment) = current.segment().cloned() {
+                    current.committed_stop(&segment);
+                    slot.revise(|state| *state = current);
+                }
+            } else {
+                pending_capture.revise(|value| *value = Some(name.into()));
+            }
+        });
+    }
     callbacks.add("call-capture-cancel-button", move || {
         pending_capture.revise(|kind| *kind = None)
     });
+    let capture_call = session.ice_config.call_id.clone();
     callbacks.add("call-capture-confirm-button", move || {
-        match pending_capture.get().as_deref() {
-            Some("recording") => recording.revise(|state| *state = RecordingState::Pending),
-            Some("transcript") => {
-                transcription.revise(|state| *state = TranscriptionState::Pending)
-            }
-            _ => return,
-        }
+        let Some(name) = pending_capture.get() else {
+            return;
+        };
+        let Some((slot, kind)) = axis(&name) else {
+            return;
+        };
+        let Ok(id) = arkret_sdk::CallRecordingId::new(format!(
+            "fixture-{name}-{}",
+            crate::operation::uuid_v7()
+        )) else {
+            return;
+        };
+        slot.revise(|state| {
+            *state = CaptureState::pending(CaptureSegment {
+                epoch: 1,
+                call: capture_call.clone(),
+                kind,
+                id,
+            })
+        });
         pending_capture.revise(|kind| *kind = None);
     });
     CAPTURE.with(|slot| {
         *slot.borrow_mut() = Some(Box::new(move |event| {
-            match event {
-                "recording" if recording.get() == RecordingState::Pending => {
-                    recording.revise(|state| *state = RecordingState::Recording)
-                }
-                "transcript" if transcription.get() == TranscriptionState::Pending => {
-                    transcription.revise(|state| *state = TranscriptionState::Transcribing)
-                }
-                "ready" if recording.get() == RecordingState::Stopped => {
-                    recording.revise(|state| *state = RecordingState::Ready)
-                }
-                "failed" if transcription.get() == TranscriptionState::Stopped => {
-                    transcription.revise(|state| *state = TranscriptionState::Failed)
-                }
-                _ => return false,
+            let Some((name, receipt)) = event.split_once(':') else {
+                return false;
+            };
+            let Some((target, _)) = axis(name) else {
+                return false;
+            };
+            let mut state = target.get();
+            let Some(segment) = state.segment().cloned() else {
+                return false;
+            };
+            let changed = match receipt {
+                "active" => state.committed_start(&segment),
+                "ready" => state.observe_artifact(&segment, CallCaptureResultStatus::Ready),
+                "failed" => state.observe_artifact(&segment, CallCaptureResultStatus::Failed),
+                _ => false,
+            };
+            if changed {
+                target.revise(|value| *value = state);
             }
-            true
+            changed
         }))
     });
     let _ = scope.on_cleanup(|| CAPTURE.with(|slot| *slot.borrow_mut() = None));
@@ -244,20 +293,21 @@ async fn run(
     controls
         .status
         .revise(|value| *value = "connected".to_owned());
-    let mut paused = false;
+    let mut barrier = garth::call_recovery::EpochBarrier::new(session.epoch_id);
     while controls.active_call.try_get().is_ok() {
         crate::runtime_helpers::sleep_for(Duration::from_millis(100)).await;
         if controls.active_call.try_get().is_err() {
             break;
         }
-        let cut = CUT.get();
+        let Some(cut) = CUT.with_borrow(Clone::clone) else {
+            break;
+        };
         if !prepare_sfu_epoch_change(
             &transport,
             &controls,
-            &mut paused,
+            &mut barrier,
             session.epoch_id,
-            cut.epoch,
-            cut.covered,
+            &cut,
             false,
         ) {
             continue;
@@ -273,27 +323,32 @@ async fn run(
             &controls,
             &next,
             |_| {},
-            || CUT.get() == cut && controls.active_call.try_get().is_ok(),
+            || {
+                CUT.with_borrow(|slot| slot.as_ref() == Some(&cut))
+                    && controls.active_call.try_get().is_ok()
+            },
         )
         .await?
         {
             next.frame_key.zeroize();
             session = next;
-            paused = false;
+            barrier.connected();
         }
     }
     Ok(())
 }
 
 fn session(options: &Options) -> JoinedMediaSession {
-    let realm_id = arkret_sdk::RealmId::from_event_id(&arkret_sdk::EventId::from_digest(
-        arkret_sdk::DigestSuite::Sha256,
-        [17; 32],
-    ));
-    let call_id = arkret_sdk::CallId::from_event_id(&arkret_sdk::EventId::from_digest(
-        arkret_sdk::DigestSuite::Sha256,
-        [19; 32],
-    ));
+    let ScopeRef::Call {
+        parent_scope,
+        call_id,
+    } = &options.group.effective_scope
+    else {
+        unreachable!()
+    };
+    let ScopeRef::Realm { realm_id } = parent_scope.as_ref() else {
+        unreachable!()
+    };
     let actor_id = arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
         "ak:did_core:web:alice.example".parse().unwrap(),
         "ak:did_core:web:station.example".parse().unwrap(),
@@ -337,6 +392,6 @@ fn session(options: &Options) -> JoinedMediaSession {
         },
         realm_id: realm_id.to_string(),
         call_id: call_id.to_string(),
-        epoch_id: 1,
+        epoch_id: options.group.epoch,
     }
 }

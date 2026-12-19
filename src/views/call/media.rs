@@ -473,7 +473,9 @@ impl SfuMediaControls {
     }
 }
 
-type ExcludedEndpoint = (arkret_sdk::ActorId, Option<String>);
+use garth::call_recovery::{
+    CallMediaEpochCut, EpochBarrier, ExcludedEndpoint, FocusLeg, RecoveryAction,
+};
 
 pub(super) async fn connect_recovered_sfu(
     transport: &SharedTransport,
@@ -519,127 +521,51 @@ pub(super) async fn connect_recovered_sfu(
 pub(super) fn prepare_sfu_epoch_change(
     transport: &SharedTransport,
     controls: &SfuMediaControls,
-    paused: &mut bool,
+    barrier: &mut EpochBarrier,
     installed_epoch: u64,
-    candidate_epoch: u64,
-    authorization_covered: bool,
+    candidate: &arkret_wire::MlsGroupValue,
     pending_exclusion: bool,
 ) -> bool {
-    let needs_epoch =
-        candidate_epoch != installed_epoch || !authorization_covered || pending_exclusion;
-    if needs_epoch && !*paused {
+    let was_paused = barrier.paused();
+    let action = barrier.observe(
+        installed_epoch,
+        candidate.epoch,
+        candidate.current_key_access_revision,
+        candidate.covered_key_access_revision,
+        pending_exclusion,
+    );
+    if !was_paused && barrier.paused() {
         controls.pause(transport, "waiting for a verified MLS epoch");
-        *paused = true;
     }
-    *paused && authorization_covered && (!needs_epoch || candidate_epoch > installed_epoch)
+    action == RecoveryAction::Refresh
 }
 
-struct CallMediaEpochCut {
-    group: arkret_wire::MlsGroupValue,
-    authorization_revisions: Vec<arkret_wire::StreamCommitId>,
-    roster: arkret_models_collaboration::events_payloads::call::CallRosterCurrentValue,
-    scope_members: std::collections::BTreeSet<arkret_sdk::ActorId>,
-}
-
-impl CallMediaEpochCut {
-    fn authority(&self) -> garth::call_media_lease::RefreshAuthority<'_> {
-        garth::call_media_lease::RefreshAuthority {
-            group: &self.group,
-            revisions: &self.authorization_revisions,
-            members: &self.scope_members,
-        }
+fn focus_leg(session: &JoinedMediaSession) -> FocusLeg<'_> {
+    FocusLeg {
+        actor: &session.actor_id,
+        device: &session.device_id,
+        participant: &session.participant_id,
+        focus: &session.focus_id,
+        binding: &session.participant_binding,
     }
-
-    fn accepted_join(
-        &self,
-        session: &JoinedMediaSession,
-        expected: &arkret_wire::StreamCommitId,
-    ) -> Option<&arkret_wire::StreamCommitId> {
-        self.roster
-            .entries
-            .iter()
-            .find(|entry| {
-                &entry.source_commit.commit_id == expected
-                    && roster_entry_matches(&entry.value, session)
-            })
-            .map(|entry| &entry.source_commit.commit_id)
-    }
-}
-
-fn roster_entry_matches(delta: &arkret_sdk::CallRosterDelta, session: &JoinedMediaSession) -> bool {
-    matches!(delta, arkret_sdk::CallRosterDelta::Join { participant }
-        if participant.actor_id == session.actor_id && matches!(&participant.endpoint, arkret_wire::EndpointId::Device {device_id} if device_id.as_str()==session.device_id)
-        && participant.participant_id.as_deref() == Some(session.participant_id.as_str())
-        && participant.focus_id.as_deref() == Some(session.focus_id.as_str()))
 }
 
 fn call_media_epoch_cut(
     store: &crate::state::LocalStateStore,
     session: &JoinedMediaSession,
 ) -> Option<CallMediaEpochCut> {
-    use arkret_wire::{CurrentSelector, CurrentState};
-
     let view = store.call_product_view(&session.realm_id)?;
-    let scope = view.scope.clone();
-    let call_id = arkret_sdk::CallId::new(session.call_id.clone()).ok()?;
-    let group = crate::current_projection::current_mls_group(
-        &view.entries,
-        &crate::media::rtc::call_scope(&session.realm_id, &session.call_id)?,
-    )?;
-    let focus = view.call_focus(&call_id).ok()??;
-    if focus.session_focus.as_ref()?.as_str() != session.focus_id {
-        return None;
-    }
-    let roster = view.call_roster_current(&call_id).ok()??;
-    let scope_members = view
-        .complete_joined_members_for_call(&scope, &call_id)
+    let call = arkret_sdk::CallId::new(session.call_id.clone()).ok()?;
+    let members = view
+        .complete_joined_members_for_call(&view.scope, &call)
         .ok()??;
-    if !scope_members.contains(&session.actor_id)
-        || !roster
-            .entries
-            .iter()
-            .any(|entry| roster_entry_matches(&entry.value, session))
-    {
-        return None;
-    }
-    let mut authorization_revisions = Vec::new();
-    for CurrentState::Value {
-        selector,
-        revision,
-        value,
-        ..
-    } in &view.entries
-    {
-        if matches!(selector,
-            CurrentSelector::CallState { call_id: id }
-            | CurrentSelector::CallFocus { call_id: id }
-            | CurrentSelector::CallModeration { call_id: id } if id == &call_id)
-            || matches!(
-                selector,
-                CurrentSelector::RealmMediaService | CurrentSelector::RealmPolicyBundle
-            )
-        {
-            if matches!(selector, CurrentSelector::CallState { .. })
-                && !matches!(
-                    serde_json::from_value::<arkret_sdk::CallStateCurrentValue>(value.clone())
-                        .ok()?
-                        .to,
-                    arkret_sdk::CallLifecycleState::Connecting
-                        | arkret_sdk::CallLifecycleState::Active
-                )
-            {
-                return None;
-            }
-            authorization_revisions.push(revision.commit_id.clone());
-        }
-    }
-    authorization_revisions.sort_unstable();
-    Some(CallMediaEpochCut {
-        group,
-        authorization_revisions,
-        roster,
-        scope_members,
-    })
+    CallMediaEpochCut::resolve(
+        &view.scope,
+        &call,
+        &view.entries,
+        members,
+        focus_leg(session),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -668,7 +594,7 @@ pub(super) async fn renew_sfu_credentials(
     let mut rotation = crate::mls::call::CallRotation::default();
     let mut previous = store.read(|store| call_media_epoch_cut(store, &session));
     let mut exclusions = Vec::<ExcludedEndpoint>::new();
-    let mut paused = false;
+    let mut barrier = EpochBarrier::new(session.epoch_id);
     let still_active = || {
         leg.live()
             && controls.active_call.get() == join.call_id
@@ -679,7 +605,7 @@ pub(super) async fn renew_sfu_credentials(
         if !still_active() {
             return Ok(());
         }
-        if !paused
+        if !barrier.paused()
             && matches!(
                 transport.borrow().state(),
                 crate::rtc_transport::TransportState::Closed
@@ -687,27 +613,18 @@ pub(super) async fn renew_sfu_credentials(
             )
         {
             controls.pause(transport, "waiting for a current Call lease");
-            paused = true;
+            barrier.pause();
         }
         if let Some(cut) = store.read(|store| call_media_epoch_cut(store, &session)) {
-            if let Some(old) = &previous
-                && cut.group.current_key_access_revision > old.group.current_key_access_revision
-            {
-                for actor in old.scope_members.difference(&cut.scope_members) {
-                    let target = (actor.clone(), None);
-                    if !exclusions.contains(&target) {
-                        exclusions.push(target);
-                    }
-                }
-                collect_roster_endpoint_exclusions(&old.roster, &cut.roster, &mut exclusions);
+            if let Some(old) = &previous {
+                cut.collect_exclusions_since(old, &mut exclusions);
             }
             let resume = prepare_sfu_epoch_change(
                 transport,
                 controls,
-                &mut paused,
+                &mut barrier,
                 session.epoch_id,
-                cut.group.epoch,
-                cut.group.current_key_access_revision == cut.group.covered_key_access_revision,
+                cut.group(),
                 !exclusions.is_empty(),
             );
             if let Err(err) = rotation
@@ -716,8 +633,8 @@ pub(super) async fn renew_sfu_credentials(
                     token,
                     store,
                     join,
-                    &cut.roster.last_source.source_commit.commit_id,
-                    &cut.group,
+                    &cut.roster().last_source.source_commit.commit_id,
+                    cut.group(),
                 )
                 .await
             {
@@ -754,7 +671,7 @@ pub(super) async fn renew_sfu_credentials(
                         &device,
                     )
                     && exporter
-                        .current_governance_binding(&checkpoint, &cut.group)
+                        .current_governance_binding(&checkpoint, cut.group())
                         .is_ok()
                     && exporter
                         .excludes_call_endpoints(&exclusions)
@@ -781,7 +698,7 @@ pub(super) async fn renew_sfu_credentials(
                             continue;
                         }
                     };
-                    if next.epoch_id != cut.group.epoch
+                    if next.epoch_id != cut.group().epoch
                         || next.participant_id != session.participant_id
                         || next.connect_url != session.connect_url
                         || next.focus_id != session.focus_id
@@ -842,15 +759,15 @@ pub(super) async fn renew_sfu_credentials(
                     session = next;
                     session.frame_key.zeroize();
                     exclusions.clear();
-                    paused = false;
+                    barrier.connected();
                 }
             }
             previous = Some(cut);
-        } else if !paused {
+        } else if !barrier.paused() {
             controls.pause(transport, "waiting for current call authorization");
-            paused = true;
+            barrier.pause();
         }
-        if paused || arkret_canonical::Timestamp::now() < renew_at {
+        if barrier.paused() || arkret_canonical::Timestamp::now() < renew_at {
             continue;
         }
         let Some(expected) = previous.as_ref() else {
@@ -863,14 +780,14 @@ pub(super) async fn renew_sfu_credentials(
                         && call_media_epoch_cut(store, &session).is_some_and(|latest| {
                             latest.authority() == expected.authority()
                                 && leg.commit.borrow().as_ref().is_some_and(|commit| {
-                                    latest.accepted_join(&session, commit).is_some()
+                                    latest.accepted_join(focus_leg(&session), commit).is_some()
                                 })
                         })
                 })
         };
         if !can_renew() {
             controls.pause(transport, "waiting for a current Call lease");
-            paused = true;
+            barrier.pause();
             continue;
         }
         let api = crate::transport::auth::authed_api_ready(base, token.to_owned())
@@ -951,7 +868,7 @@ pub(super) async fn renew_sfu_credentials(
                 return Ok(());
             }
             controls.pause(transport, "waiting for verified credential refresh");
-            paused = true;
+            barrier.pause();
             continue;
         }
         session = next;
@@ -995,7 +912,7 @@ async fn finish_sfu_refresh(
                 latest.as_ref().map(CallMediaEpochCut::authority),
                 latest
                     .as_ref()
-                    .and_then(|cut| cut.accepted_join(next, &commit)),
+                    .and_then(|cut| cut.accepted_join(focus_leg(next), &commit)),
                 grant.as_ref(),
                 connected,
             );
@@ -1030,7 +947,7 @@ async fn finish_sfu_refresh(
     };
     controls.pause(transport, "reconnecting with verified credentials");
     let devices = refreshed
-        .roster
+        .roster()
         .effective_participants()
         .map_err(|error| error.to_string())?
         .iter()
@@ -1066,8 +983,8 @@ async fn finish_sfu_refresh(
                         && (!next.desired_media.screen || grant.screen)
                 })
                 && latest.is_some_and(|latest| {
-                    latest.roster.last_source.source_commit.commit_id
-                        == refreshed.roster.last_source.source_commit.commit_id
+                    latest.roster().last_source.source_commit.commit_id
+                        == refreshed.roster().last_source.source_commit.commit_id
                 })
         },
     )
@@ -1394,44 +1311,8 @@ pub(super) async fn bind_media_lease(
     Err("No current media lease for this call leg".into())
 }
 
-/// Record exact departed device endpoints so single-device revocation in a
-/// multi-device account still enforces leaf exclusion before resuming media.
-fn collect_roster_endpoint_exclusions(
-    old_roster: &arkret_sdk::CallRosterCurrentValue,
-    next_roster: &arkret_sdk::CallRosterCurrentValue,
-    exclusions: &mut Vec<ExcludedEndpoint>,
-) {
-    let active_endpoints = |roster: &arkret_sdk::CallRosterCurrentValue| {
-        let mut set = std::collections::BTreeSet::<(String, String)>::new();
-        for entry in &roster.entries {
-            if let arkret_sdk::CallRosterDelta::Join { participant } = &entry.value
-                && let arkret_sdk::EndpointId::Device { device_id } = &participant.endpoint
-            {
-                set.insert((participant.actor_id.to_string(), device_id.to_string()));
-            }
-        }
-        set
-    };
-    let next_set = active_endpoints(next_roster);
-    for entry in &old_roster.entries {
-        if let arkret_sdk::CallRosterDelta::Join { participant } = &entry.value
-            && let arkret_sdk::EndpointId::Device { device_id } = &participant.endpoint
-        {
-            let key = (participant.actor_id.to_string(), device_id.to_string());
-            if !next_set.contains(&key) {
-                let target = (participant.actor_id.clone(), Some(device_id.to_string()));
-                if !exclusions.contains(&target) {
-                    exclusions.push(target);
-                }
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod rekey_and_capture_ui_tests {
-    use crate::views::call::types::{RecordingState, TranscriptionState};
-
     #[test]
     fn verified_refresh_only_updates_watchers_of_its_own_leg() {
         let first = arkret_wire::StreamCommitId::from_digest([1; 32]);
@@ -1450,27 +1331,41 @@ mod rekey_and_capture_ui_tests {
 
     #[test]
     fn recording_and_transcription_states_cover_full_g03_2032_lifecycle() {
-        assert_eq!(RecordingState::Off.as_data_state(), "off");
-        assert_eq!(RecordingState::Pending.as_data_state(), "pending");
-        assert_eq!(RecordingState::Recording.as_data_state(), "recording");
-        assert_eq!(RecordingState::Stopped.as_data_state(), "stopped");
-        assert_eq!(RecordingState::Ready.as_data_state(), "ready");
-        assert_eq!(RecordingState::Failed.as_data_state(), "failed");
-        assert!(RecordingState::Recording.is_active_capture());
-        assert!(!RecordingState::Stopped.is_active_capture());
-        assert!(!RecordingState::Ready.is_active_capture());
-        assert!(!RecordingState::Failed.is_active_capture());
+        use arkret_sdk::{CallCaptureResultStatus, CallId, CallRecordingId, RecordingCaptureKind};
+        use garth::call_capture::{CapturePhase, CaptureSegment, CaptureState};
 
-        assert_eq!(TranscriptionState::Off.as_data_state(), "off");
-        assert_eq!(TranscriptionState::Pending.as_data_state(), "pending");
-        assert_eq!(
-            TranscriptionState::Transcribing.as_data_state(),
-            "transcribing"
-        );
-        assert_eq!(TranscriptionState::Stopped.as_data_state(), "stopped");
-        assert_eq!(TranscriptionState::Ready.as_data_state(), "ready");
-        assert_eq!(TranscriptionState::Failed.as_data_state(), "failed");
-        assert!(TranscriptionState::Transcribing.is_active_capture());
-        assert!(!TranscriptionState::Ready.is_active_capture());
+        assert_eq!(CaptureState::default().phase(), CapturePhase::Off);
+        for kind in [
+            RecordingCaptureKind::Recording,
+            RecordingCaptureKind::Transcript,
+        ] {
+            let segment = CaptureSegment {
+                epoch: 7,
+                call: CallId::from_event_id(&arkret_sdk::EventId::from_digest(
+                    arkret_sdk::DigestSuite::Sha256,
+                    [12; 32],
+                )),
+                kind,
+                id: CallRecordingId::new("segment-a").unwrap(),
+            };
+            let mut state = CaptureState::pending(segment.clone());
+            assert_eq!(state.phase(), CapturePhase::Pending);
+            assert!(state.is_active_capture());
+            assert!(state.committed_start(&segment));
+            assert_eq!(state.phase(), CapturePhase::Active);
+            assert!(state.is_active_capture());
+            assert!(state.committed_stop(&segment));
+            assert_eq!(state.phase(), CapturePhase::Stopped);
+            assert!(!state.is_active_capture());
+            for (result, phase) in [
+                (CallCaptureResultStatus::Ready, CapturePhase::Ready),
+                (CallCaptureResultStatus::Failed, CapturePhase::Failed),
+            ] {
+                let mut terminal = state.clone();
+                assert!(terminal.observe_artifact(&segment, result));
+                assert_eq!(terminal.phase(), phase);
+                assert!(!terminal.is_active_capture());
+            }
+        }
     }
 }

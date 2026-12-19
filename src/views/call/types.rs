@@ -26,65 +26,6 @@ impl CallStage {
     }
 }
 
-/// Recording marker.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RecordingState {
-    Off,
-    Pending,
-    Recording,
-    Stopped,
-    Ready,
-    Failed,
-}
-
-impl RecordingState {
-    pub fn as_data_state(self) -> &'static str {
-        match self {
-            RecordingState::Off => "off",
-            RecordingState::Pending => "pending",
-            RecordingState::Recording => "recording",
-            RecordingState::Stopped => "stopped",
-            RecordingState::Ready => "ready",
-            RecordingState::Failed => "failed",
-        }
-    }
-
-    pub fn is_active_capture(self) -> bool {
-        matches!(self, RecordingState::Pending | RecordingState::Recording)
-    }
-}
-
-/// Transcript capture marker.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TranscriptionState {
-    Off,
-    Pending,
-    Transcribing,
-    Stopped,
-    Ready,
-    Failed,
-}
-
-impl TranscriptionState {
-    pub fn as_data_state(self) -> &'static str {
-        match self {
-            TranscriptionState::Off => "off",
-            TranscriptionState::Pending => "pending",
-            TranscriptionState::Transcribing => "transcribing",
-            TranscriptionState::Stopped => "stopped",
-            TranscriptionState::Ready => "ready",
-            TranscriptionState::Failed => "failed",
-        }
-    }
-
-    pub fn is_active_capture(self) -> bool {
-        matches!(
-            self,
-            TranscriptionState::Pending | TranscriptionState::Transcribing
-        )
-    }
-}
-
 /// Roster entry for the participant grid.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CallParticipantView {

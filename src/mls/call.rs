@@ -10,6 +10,8 @@ use crate::media::rtc::MediaJoinRequest;
 use crate::runtime::input::StateStoreHandle;
 
 mod rotation;
+#[cfg(test)]
+pub(crate) use rotation::merge_verified_removal_targets;
 pub(crate) use rotation::{CallRotation, resolve_mls_governance_station};
 
 #[derive(PartialEq)]

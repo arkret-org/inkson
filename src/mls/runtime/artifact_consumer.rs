@@ -1681,10 +1681,11 @@ mod tests {
 
     #[tokio::test]
     async fn signed_roster_task_and_welcome_checkpoint_reopen_and_freeze_atomically() {
-        use crate::mls::roster_history::{RosterHistoryPhase, RosterHistoryTask};
         use garth::mls::checkpoint_port::{
             MlsCheckpointInstall, MlsCheckpointPort, MlsCheckpointStage,
         };
+
+        use crate::mls::roster_history::{RosterHistoryPhase, RosterHistoryTask};
         let fixture = arkret_schema_conformance::spec_json_artifact(
             "fixtures/mls-roster-client-roles-fixture.json",
         )
@@ -2338,7 +2339,7 @@ mod tests {
         first: &CommittedEventFullView,
         next: &CommittedEventFullView,
         basis: &arkret_wire::MlsGroupValue,
-    ) -> CommittedEventFullView {
+    ) -> (CommittedEventFullView, arkret_wire::MlsGroupValue) {
         let rows = recovery_signed_rows(
             [first, next]
                 .into_iter()
@@ -2372,7 +2373,7 @@ mod tests {
                 assert_eq!(installed, expected);
                 assert_eq!(tail.current, current);
                 server.join().unwrap();
-                installed[1].clone()
+                (installed[1].clone(), tail.current.clone())
             })
     }
 

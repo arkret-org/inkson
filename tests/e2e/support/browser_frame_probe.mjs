@@ -30,7 +30,14 @@ async function readBytes(count) {
   pending = pending.subarray(count);
   return value;
 }
-const firstEpoch = Number((await readBytes(8)).readBigUInt64BE());
+async function readGroup() {
+  const length = (await readBytes(4)).readUInt32BE();
+  assert(length > 0 && length <= 65536);
+  return JSON.parse((await readBytes(length)).toString("utf8"));
+}
+const firstGroup = await readGroup();
+const pendingGroup = await readGroup();
+const firstEpoch = Number(firstGroup.epoch);
 assert.equal(firstEpoch, 1);
 const oldKey = [...await readBytes(32)];
 const room = process.env.INKSON_JOINT_ROOM ?? "ak_call_2128dec11e2e003";
@@ -188,17 +195,17 @@ try {
     sender.on("pageerror", error => console.error("panel error", error.message.slice(0, 180)));
     sender.on("response", r => { if (!r.ok()) console.error("panel resource", new URL(r.url()).pathname, r.status()); });
     await sender.goto(origin + "/?__inkson_fixture=call-recovery");
-    await sender.evaluate(async ({ signal, credential, oldKey }) => {
+    await sender.evaluate(async ({ signal, credential, oldKey, firstGroup }) => {
       const app = await import("/assets/pkg/inkson.js");
       await app.default();
       app.mountCallRecoveryFixture(document.querySelector("#app"), JSON.stringify({
         url: "ws://127.0.0.1:" + signal, token: credential, participant: "sender",
-        original_key: oldKey,
+        original_key: oldKey, group: firstGroup,
       }));
       window.observeEpoch = app.observeCallRecoveryEpoch;
       window.installEpoch = app.installCallRecoveryEpoch;
       window.observeCapture = app.observeCallCaptureFixture;
-    }, { signal, credential: token("sender", true), oldKey });
+    }, { signal, credential: token("sender", true), oldKey, firstGroup });
   } else {
     await sender.evaluate(() => window.probe.publish());
   }
@@ -223,15 +230,17 @@ try {
       await control.click();
       await sender.locator(".call-capture-confirm-button").click();
       await badge.waitFor();
-      assert.equal(await observe(terminal), false);
-      assert.equal(await observe(start), true);
+      assert.equal(await observe(`${start}:${terminal}`), false);
+      assert.equal(await observe(`${start}:active`), true);
       await sender.locator(`.call-${kind}-notice`).waitFor();
       assert.equal(await control.getAttribute("aria-pressed"), "true");
       await control.click();
       await sender.locator(`.call-${kind}-finalizing`).waitFor();
       assert.equal(await control.getAttribute("aria-pressed"), "false");
-      assert.equal(await observe(terminal), true);
+      assert.equal(await observe(`${start}:${terminal}`), true);
       await sender.locator(`.call-${kind}-${terminal}`).waitFor();
+      assert.equal(await observe(`${start}:active`), false);
+      assert.equal(await observe(`${start}:${terminal === "ready" ? "failed" : "ready"}`), false);
       console.log(`Inkson ${kind} controls: cancel, confirm, pending, active, stop and ${terminal} with fixture acknowledgements`);
     }
     sender.setDefaultTimeout(30000);
@@ -252,10 +261,9 @@ try {
   }), true);
   assert(deniedJoins > 0);
   if (panel) {
-    await sender.evaluate(() => window.observeEpoch(1, false));
+    await sender.evaluate(group => window.observeEpoch(JSON.stringify(group)), pendingGroup);
     await sender.getByRole("status").filter({ hasText: "waiting for a verified MLS epoch" }).waitFor();
     await survivor.waitForFunction(() => !document.querySelector(".call-remote-media audio"));
-    await sender.evaluate(() => window.observeEpoch(2, false));
     await delay(700);
     assert.equal(await hasAudio(survivor), false, "panel published while the exclusion was unproven");
   } else {
@@ -263,12 +271,21 @@ try {
     await survivor.waitForFunction(() => !document.querySelector(".call-remote-media audio"));
   }
   console.log("AWAITING_CALL_SYNC");
-  const epoch = Number((await readBytes(8)).readBigUInt64BE());
+  const group = await readGroup();
+  assert.deepEqual(group.effective_scope, firstGroup.effective_scope);
+  assert.equal(group.covered_key_access_revision, pendingGroup.current_key_access_revision);
+  assert.notEqual(group.current_mls_commit_event_id, firstGroup.current_mls_commit_event_id);
+  const epoch = Number(group.epoch);
   assert.equal(epoch, firstEpoch + 1);
   const senderKey = [...await readBytes(32)];
   const survivorKey = [...await readBytes(32)];
   if (panel) {
-    await sender.evaluate(({ epoch, key }) => window.installEpoch(epoch, new Uint8Array(key)), { epoch, key: senderKey });
+    const install = state => sender.evaluate(({ state, key }) =>
+      window.installEpoch(JSON.stringify(state), new Uint8Array(key)), { state, key: senderKey });
+    await assert.rejects(install(firstGroup), /invalid synchronized group/);
+    await assert.rejects(install({ ...group, covered_key_access_revision: "0" }), /invalid synchronized group/);
+    await assert.rejects(install({ ...group, genesis_event_id: group.current_mls_commit_event_id }), /invalid synchronized group/);
+    await install(group);
     await sender.getByRole("status").filter({ hasText: "waiting for a verified MLS epoch" }).waitFor({ state: "hidden" });
   } else {
     const updatedSender = await endpoint("sender", senderKey);

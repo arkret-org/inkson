@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use garth::call_capture::{CaptureSegment, CaptureState};
 use glory::prelude::*;
 
 use super::media::{
@@ -16,10 +17,8 @@ use super::signaling::{
     apply_inbox_items, emit_async, emit_signal, end_call, relay_local_signals, spawn_reject,
 };
 use super::task::call_task;
-use super::types::{
-    CallParticipantView, CallStage, CallStartMode, RecordingState, SharedTransport,
-    TranscriptionState,
-};
+use super::types::{CallParticipantView, CallStage, CallStartMode, SharedTransport};
+use crate::identity::device_directory::session_cache_epoch;
 use crate::media::rtc::{DesiredMedia, MediaJoinRequest};
 use crate::presentation::{InksonContext, View};
 use crate::transport::auth::with_event_submitter;
@@ -76,14 +75,15 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
     let mic_muted = scope.cage(false);
     let camera_on = scope.cage(want_video);
     let screen_sharing = scope.cage(false);
-    let recording = scope.cage(RecordingState::Off);
-    let transcription = scope.cage(TranscriptionState::Off);
-    let recording_segment =
-        scope.cage(Option::<(arkret_sdk::CallId, arkret_sdk::CallRecordingId)>::None);
-    let transcript_segment =
-        scope.cage(Option::<(arkret_sdk::CallId, arkret_sdk::CallRecordingId)>::None);
+    let recording = scope.cage(CaptureState::default());
+    let transcription = scope.cage(CaptureState::default());
+    let capture_slot = move |kind| match kind {
+        arkret_sdk::RecordingCaptureKind::Recording => recording,
+        arkret_sdk::RecordingCaptureKind::Transcript => transcription,
+    };
     let pending_capture = scope.cage(Option::<String>::None);
-    let capture_confirmation = scope.cage(Option::<(String, String, arkret_sdk::AccountId)>::None);
+    let capture_confirmation =
+        scope.cage(Option::<(String, String, arkret_sdk::AccountId, u64)>::None);
     let mut participants = scope.cage((Vec::<CallParticipantView>::new)());
     let active_call_id = scope.cage(call_id.clone());
     let call_seq = scope.cage(0_u64);
@@ -1096,102 +1096,28 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
             let _ = revision.get();
             let realm = active_realm.get();
             let call = active_call_id.get();
-            let Ok(call_id) = arkret_sdk::CallId::new(call.clone()) else {
-                return;
-            };
+            let epoch = session_cache_epoch();
+            let call_id = arkret_sdk::CallId::new(call).ok();
             for kind in [
                 arkret_sdk::RecordingCaptureKind::Recording,
                 arkret_sdk::RecordingCaptureKind::Transcript,
             ] {
-                let saved = if kind == arkret_sdk::RecordingCaptureKind::Recording {
-                    recording_segment.get_untracked()
-                } else {
-                    transcript_segment.get_untracked()
-                };
-                let native = state_store.read(|store| {
-                    super::projection::current_capture_segment(store, &realm, &call, kind)
-                });
-                let no_active_segment = matches!(&native, Ok(None));
-                if let Ok(Some(id)) = native {
-                    let next = Some((call_id.clone(), id));
-                    if kind == arkret_sdk::RecordingCaptureKind::Recording {
-                        if recording_segment.get_untracked() != next {
-                            recording_segment.revise(|value| *value = next);
-                        }
-                        if recording.get_untracked() != RecordingState::Recording {
-                            recording.revise(|value| *value = RecordingState::Recording);
-                        }
-                    } else {
-                        if transcript_segment.get_untracked() != next {
-                            transcript_segment.revise(|value| *value = next);
-                        }
-                        if transcription.get_untracked() != TranscriptionState::Transcribing {
-                            transcription.revise(|value| *value = TranscriptionState::Transcribing);
-                        }
-                    }
-                } else if no_active_segment
-                    && saved
-                        .as_ref()
-                        .is_some_and(|(held_call, _)| held_call != &call_id)
-                {
-                    // Changing the displayed Call does not stop its old
-                    // segment. This complete view has no active new segment.
-                    if kind == arkret_sdk::RecordingCaptureKind::Recording {
-                        recording_segment.revise(|value| *value = None);
-                        recording.revise(|value| *value = RecordingState::Off);
-                    } else {
-                        transcript_segment.revise(|value| *value = None);
-                        transcription.revise(|value| *value = TranscriptionState::Off);
-                    }
-                } else if let Some((held_call, segment)) = saved
-                    && held_call == call_id
-                    && state_store
-                        .read(|store| {
-                            super::projection::current_capture_stopped(
-                                store, &realm, &call, &segment, kind,
-                            )
-                        })
-                        .unwrap_or(false)
-                {
-                    let artifact_status = state_store
-                        .read(|store| {
-                            super::projection::current_capture_artifact_status(
-                                store, &realm, &call, &segment, kind,
-                            )
-                        })
-                        .ok()
-                        .flatten();
-                    if kind == arkret_sdk::RecordingCaptureKind::Recording {
-                        let next_state = match artifact_status {
-                            Some(arkret_sdk::CallCaptureResultStatus::Ready) => {
-                                RecordingState::Ready
-                            }
-                            Some(arkret_sdk::CallCaptureResultStatus::Failed) => {
-                                RecordingState::Failed
-                            }
-                            Some(arkret_sdk::CallCaptureResultStatus::Pending) | None => {
-                                RecordingState::Stopped
-                            }
-                        };
-                        if recording.get_untracked() != next_state {
-                            recording.revise(|value| *value = next_state);
-                        }
-                    } else {
-                        let next_state = match artifact_status {
-                            Some(arkret_sdk::CallCaptureResultStatus::Ready) => {
-                                TranscriptionState::Ready
-                            }
-                            Some(arkret_sdk::CallCaptureResultStatus::Failed) => {
-                                TranscriptionState::Failed
-                            }
-                            Some(arkret_sdk::CallCaptureResultStatus::Pending) | None => {
-                                TranscriptionState::Stopped
-                            }
-                        };
-                        if transcription.get_untracked() != next_state {
-                            transcription.revise(|value| *value = next_state);
-                        }
-                    }
+                let slot = capture_slot(kind);
+                let previous = slot.get_untracked();
+                let next = call_id
+                    .as_ref()
+                    .map(|id| {
+                        state_store
+                            .read(|store| {
+                                super::projection::capture_state(
+                                    store, &realm, id, kind, epoch, &previous,
+                                )
+                            })
+                            .unwrap_or_else(|_| previous.for_call(epoch, id, kind))
+                    })
+                    .unwrap_or_default();
+                if previous != next {
+                    slot.revise(|state| *state = next);
                 }
             }
         });
@@ -1212,11 +1138,13 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                 last_error.revise(|value| *value = "active account is unavailable".to_owned());
                 return;
             };
+            let epoch = session_cache_epoch();
             if capture_confirmation.get_untracked()
                 != Some((
                     active_realm.get(),
                     active_call_id.get(),
                     account.authority.clone(),
+                    epoch,
                 ))
             {
                 pending_capture.revise(|value| *value = None);
@@ -1253,8 +1181,28 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                 let Ok(call_id) = arkret_sdk::CallId::new(call.clone()) else {
                     return;
                 };
-                let submitted_id = id.clone();
+                if epoch != session_cache_epoch()
+                    || active_call_id.get_untracked() != call
+                    || active_realm.get_untracked() != realm
+                {
+                    return;
+                }
+                let selected_realm = realm.clone();
                 let selected_call = call.clone();
+                let submitted_id = id.clone();
+                let segment = CaptureSegment {
+                    epoch,
+                    call: call_id,
+                    kind,
+                    id,
+                };
+                let slot = capture_slot(kind);
+                let before = slot.get_untracked();
+                if before.is_active_capture() {
+                    return;
+                }
+                let pending = CaptureState::pending(segment.clone());
+                slot.revise(|state| *state = pending.clone());
                 let result = with_event_submitter(&base, api_token, |sub| async move {
                     match kind {
                         arkret_sdk::RecordingCaptureKind::Recording => {
@@ -1284,11 +1232,16 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                     }
                 })
                 .await;
-                if active_call_id.get_untracked() != selected_call {
+                if epoch != session_cache_epoch()
+                    || active_call_id.get_untracked() != selected_call
+                    || active_realm.get_untracked() != selected_realm
+                    || slot.get_untracked() != pending
+                {
                     return;
                 }
                 match result {
                     Ok(progress) if progress.status == garth::SendQueueStatus::Rejected => {
+                        slot.revise(|state| *state = before);
                         last_error.revise(|value| {
                             *value = progress
                                 .rejection_reason_code
@@ -1298,23 +1251,9 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                     Ok(progress) => {
                         let committed =
                             crate::transport::media::capture_progress_is_committed(&progress);
-                        if kind == arkret_sdk::RecordingCaptureKind::Recording {
-                            recording_segment.revise(|value| *value = Some((call_id, id)));
-                            recording.revise(|value| {
-                                *value = if committed {
-                                    RecordingState::Recording
-                                } else {
-                                    RecordingState::Pending
-                                }
-                            });
-                        } else {
-                            transcript_segment.revise(|value| *value = Some((call_id, id)));
-                            transcription.revise(|value| {
-                                *value = if committed {
-                                    TranscriptionState::Transcribing
-                                } else {
-                                    TranscriptionState::Pending
-                                }
+                        if committed {
+                            slot.revise(|state| {
+                                state.committed_start(&segment);
                             });
                         }
                         status.revise(|value| {
@@ -1326,7 +1265,10 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                             .to_owned()
                         });
                     }
-                    Err(error) => last_error.revise(|value| *value = error.display()),
+                    Err(error) => {
+                        slot.revise(|state| *state = before);
+                        last_error.revise(|value| *value = error.display());
+                    }
                 }
             });
         }
@@ -1344,47 +1286,56 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
             let actor = arkret_sdk::ActorId::account(account.authority);
             let realm = active_realm.get();
             let call = active_call_id.get();
-            let saved = if kind == arkret_sdk::RecordingCaptureKind::Recording {
-                recording_segment.get()
-            } else {
-                transcript_segment.get()
+            let slot = capture_slot(kind);
+            let Some(saved) = slot.get().segment().cloned() else {
+                return;
             };
-            if saved
-                .as_ref()
-                .is_some_and(|(held_call, _)| held_call.as_str() != call)
+            if saved.epoch != session_cache_epoch()
+                || saved.call.as_str() != call
+                || saved.kind != kind
             {
                 last_error
                     .revise(|value| *value = "capture segment belongs to another Call".to_owned());
                 return;
             }
-            let segment = saved.map(|(_, segment)| segment);
+            let segment = saved.id.clone();
+            let selected_realm = realm.clone();
             let api_token = token.get();
             let base = base.clone();
             let selected_call = call.clone();
             status.revise(|value| *value = "capture Stop pending".to_owned());
             call_task(context.clone(), Some(task_scope.clone()), async move {
+                if saved.epoch != session_cache_epoch()
+                    || slot.get_untracked().segment() != Some(&saved)
+                    || active_call_id.get_untracked() != selected_call
+                    || active_realm.get_untracked() != selected_realm
+                {
+                    return;
+                }
                 let result = with_event_submitter(&base, api_token, |sub| async move {
                     crate::transport::media::submit_call_capture_stop(
                         &sub,
                         &realm,
                         &actor,
                         &call,
-                        segment.as_ref(),
+                        Some(&segment),
                         kind,
                     )
                     .await
                 })
                 .await;
-                if active_call_id.get_untracked() != selected_call {
+                if saved.epoch != session_cache_epoch()
+                    || active_call_id.get_untracked() != selected_call
+                    || active_realm.get_untracked() != selected_realm
+                    || slot.get_untracked().segment() != Some(&saved)
+                {
                     return;
                 }
                 match result {
                     Ok(outcome) if outcome.is_stopped() => {
-                        if kind == arkret_sdk::RecordingCaptureKind::Recording {
-                            recording.revise(|value| *value = RecordingState::Stopped);
-                        } else {
-                            transcription.revise(|value| *value = TranscriptionState::Stopped);
-                        }
+                        slot.revise(|state| {
+                            state.committed_stop(&saved);
+                        });
                         status.revise(|value| *value = "capture permission stopped".to_owned());
                     }
                     Ok(_) => status.revise(|value| *value = "capture Stop pending".to_owned()),
@@ -2099,7 +2050,12 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                 return;
             };
             capture_confirmation.revise(|value| {
-                *value = Some((active_realm.get(), active_call_id.get(), account.authority))
+                *value = Some((
+                    active_realm.get(),
+                    active_call_id.get(),
+                    account.authority,
+                    session_cache_epoch(),
+                ))
             });
             pending_capture.revise(|value| *value = Some("recording".to_owned()));
             status.revise(|value| *value = "confirm recording".to_owned());
@@ -2129,7 +2085,12 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                 return;
             };
             capture_confirmation.revise(|value| {
-                *value = Some((active_realm.get(), active_call_id.get(), account.authority))
+                *value = Some((
+                    active_realm.get(),
+                    active_call_id.get(),
+                    account.authority,
+                    session_cache_epoch(),
+                ))
             });
             pending_capture.revise(|value| *value = Some("transcript".to_owned()));
             status.revise(|value| *value = "confirm transcription".to_owned());
@@ -2215,6 +2176,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
         let _context = context.clone();
         let _task_scope = task_scope.clone();
         callbacks.add("call-capture-cancel-button", move || {
+            capture_confirmation.revise(|value| *value = None);
             {
                 let next_value = None;
                 pending_capture.revise(|value| *value = next_value);

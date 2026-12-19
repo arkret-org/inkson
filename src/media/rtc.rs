@@ -1982,6 +1982,25 @@ mod tests {
                 .unwrap()
         );
 
+        let mut remove_basis = base_current;
+        remove_basis.current_mls_commit_event_ref = accepted_commit.event.event_id.clone();
+        remove_basis.public_tree_ref =
+            serde_json::from_value(accepted_commit.event.payload["ratchet_tree_ref"].clone())
+                .unwrap();
+        let tree = arkret_sdk::base64url_decode(&alice_group.ratchet_tree().unwrap()).unwrap();
+        let installed_tree = arkret_sdk::BlobRef::from_bytes(&tree);
+        assert_eq!(remove_basis.public_tree_ref, installed_tree);
+        remove_basis.epoch = epoch;
+        remove_basis.current_key_access_revision = 1;
+
+        #[cfg(not(target_arch = "wasm32"))]
+        fn write_group(input: &mut impl std::io::Write, group: &arkret_wire::MlsGroupValue) {
+            let bytes = serde_json::to_vec(group).unwrap();
+            input
+                .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+                .unwrap();
+            input.write_all(&bytes).unwrap();
+        }
         // Do not even author the Remove until the real old track has
         // stopped. No replacement key is available to the browser yet.
         #[cfg(not(target_arch = "wasm32"))]
@@ -2000,7 +2019,10 @@ mod tests {
                 .spawn()
                 .unwrap();
             let input = child.stdin.as_mut().unwrap();
-            input.write_all(&epoch.to_be_bytes()).unwrap();
+            let mut initial = remove_basis.clone();
+            initial.current_key_access_revision = initial.covered_key_access_revision;
+            write_group(input, &initial);
+            write_group(input, &remove_basis);
             input.write_all(&key_alice_recomputed_by_bob).unwrap();
             let mut output = std::io::BufReader::new(child.stdout.as_mut().unwrap());
             loop {
@@ -2018,10 +2040,6 @@ mod tests {
         } else {
             None
         };
-        let mut remove_basis = base_current;
-        remove_basis.current_mls_commit_event_ref = accepted_commit.event.event_id.clone();
-        remove_basis.epoch = epoch;
-        remove_basis.current_key_access_revision = 1;
         let remove_binding = arkret_sdk::MlsGovernanceBindingPayload::new(
             effective_scope,
             Some(remove_basis.current_mls_commit_event_ref.clone()),
@@ -2030,28 +2048,81 @@ mod tests {
             1,
         )
         .unwrap();
-        let removed = if surviving_actor == BOB_ACTOR {
-            let leaves = alice_group.verified_leaf_bindings().unwrap();
-            let targeted = leaves
+        let leaves = alice_group.verified_leaf_bindings().unwrap();
+        let leaf_for = |endpoint: &arkret_sdk::MlsEndpointIdentity| {
+            leaves
                 .iter()
-                .find(|leaf| leaf.endpoint == bob_endpoint)
-                .unwrap();
-            assert_eq!(
-                leaves
-                    .iter()
-                    .filter(|leaf| leaf.actor_id == bob_actor)
-                    .count(),
-                2
-            );
-            alice_group.remove_members_by_leaf_indices_with_governance_binding(
-                &[targeted.leaf_index],
-                &remove_binding,
+                .find(|leaf| &leaf.endpoint == endpoint)
+                .unwrap()
+        };
+        let local = leaf_for(&alice_endpoint);
+        let targeted = leaf_for(&bob_endpoint);
+        let retained = leaf_for(&carol_endpoint);
+        assert_eq!(local.actor_id, alice_actor);
+        assert_eq!(targeted.actor_id, bob_actor);
+        assert_eq!(retained.actor_id == bob_actor, surviving_actor == BOB_ACTOR);
+        assert_ne!(targeted.leaf_index, retained.leaf_index);
+
+        // Model the Station projection from the accepted tree. Only the
+        // production verifier's result can drive the real MLS Remove.
+        let request = arkret_sdk::MlsRemovalTargetsReadRequestBody {
+            effective_scope: remove_basis.effective_scope.clone(),
+            genesis_event_ref: remove_basis.genesis_event_ref.clone(),
+            current_mls_commit_event_ref: remove_basis.current_mls_commit_event_ref.clone(),
+            caller_actor_id: alice_actor.clone(),
+            endpoint: arkret_wire::EndpointId::Device {
+                device_id: DeviceId::new(ALICE_DEVICE.to_owned()).unwrap(),
+            },
+            authorization_event_ref: local.device_authorize_event_id.clone().unwrap(),
+            recovery_authorization_event_ref: None,
+        };
+        let station = &alice_actor.as_account_id().unwrap().station_id;
+        let expected = arkret_sdk::MlsRemovalTargetsContext {
+            station_id: station,
+            governance_generation: accepted_commit.commit.governance_generation,
+            public_tree_ref: &installed_tree,
+            epoch: alice_group.epoch(),
+            current_key_access_revision: remove_basis.current_key_access_revision,
+            covered_key_access_revision: remove_basis.covered_key_access_revision,
+        };
+        let projection = arkret_sdk::MlsRemovalTargetsReadResponseBody {
+            effective_scope: request.effective_scope.clone(),
+            genesis_event_ref: request.genesis_event_ref.clone(),
+            current_mls_commit_event_ref: request.current_mls_commit_event_ref.clone(),
+            caller_actor_id: request.caller_actor_id.clone(),
+            endpoint: request.endpoint.clone(),
+            authorization_event_ref: request.authorization_event_ref.clone(),
+            recovery_authorization_event_ref: None,
+            public_tree_ref: remove_basis.public_tree_ref.clone(),
+            epoch: remove_basis.epoch,
+            current_key_access_revision: remove_basis.current_key_access_revision,
+            covered_key_access_revision: remove_basis.covered_key_access_revision,
+            removal_leaf_indices: vec![targeted.leaf_index],
+            governance_station_id: station.clone(),
+            governance_generation: accepted_commit.commit.governance_generation,
+        };
+        let verify = |response: &arkret_sdk::MlsRemovalTargetsReadResponseBody| {
+            crate::mls::call::merge_verified_removal_targets(
+                &[],
+                response,
+                &request,
+                &expected,
+                &leaves,
+                local.leaf_index,
             )
-        } else {
-            alice_group
-                .remove_members_by_actor_with_governance_binding(&[bob_actor], &remove_binding)
-        }
-        .unwrap();
+        };
+        let mut wrong_tree = projection.clone();
+        wrong_tree.public_tree_ref = arkret_sdk::BlobRef::from_bytes(b"another-call-tree");
+        assert!(verify(&wrong_tree).is_err());
+        let mut wrong_term = projection.clone();
+        wrong_term.governance_generation += 1;
+        assert!(verify(&wrong_term).is_err());
+        let indices = verify(&projection).unwrap();
+        assert_eq!(indices, vec![targeted.leaf_index]);
+        assert!(!indices.contains(&retained.leaf_index));
+        let removed = alice_group
+            .remove_members_by_leaf_indices_with_governance_binding(&indices, &remove_binding)
+            .unwrap();
         let public_material = alice_group
             .pending_public_group_state_bytes(&removed.commit, &remove_binding)
             .unwrap();
@@ -2063,7 +2134,7 @@ mod tests {
             public_material,
         );
         #[cfg(not(target_arch = "wasm32"))]
-        let winning_remove = crate::mls::runtime::call_rotation_sync(
+        let (winning_remove, synchronized_group) = crate::mls::runtime::call_rotation_sync(
             &accepted_commit,
             &winning_remove,
             &remove_basis,
@@ -2137,7 +2208,8 @@ mod tests {
         if let Some(mut child) = browser {
             use std::io::Write as _;
             let mut input = child.stdin.take().unwrap();
-            input.write_all(&next_exporter_epoch.to_be_bytes()).unwrap();
+            assert_eq!(synchronized_group.epoch, next_exporter_epoch);
+            write_group(&mut input, &synchronized_group);
             input.write_all(&next_key).unwrap();
             input.write_all(&receiver_key).unwrap();
             drop(input);

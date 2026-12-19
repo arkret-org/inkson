@@ -3,9 +3,10 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use garth::call_capture::{CapturePhase, CaptureState};
 use glory::prelude::*;
 
-use super::types::{CallParticipantView, CallStage, RecordingState, TranscriptionState};
+use super::types::{CallParticipantView, CallStage};
 use crate::presentation::{InksonContext, View, widgets};
 
 type Callback = Rc<RefCell<Box<dyn FnMut()>>>;
@@ -113,8 +114,8 @@ pub(super) struct CallSurface {
     pub mic_muted: Cage<bool>,
     pub camera_on: Cage<bool>,
     pub screen_sharing: Cage<bool>,
-    pub recording: Cage<RecordingState>,
-    pub transcription: Cage<TranscriptionState>,
+    pub recording: Cage<CaptureState>,
+    pub transcription: Cage<CaptureState>,
     pub pending_capture: Cage<Option<String>>,
     pub participants: Cage<Vec<CallParticipantView>>,
     pub active_call_id: Cage<String>,
@@ -588,60 +589,63 @@ pub(super) fn surface(
                 block(
                     "call-active-panel",
                     vec![
-                        widgets::reactive_distinct(
-                            state.recording,
-                            |_, recording| match recording {
-                                RecordingState::Off => widgets::empty(),
-                                RecordingState::Pending => label(
+                        widgets::reactive_distinct(state.recording, |_, recording| match recording
+                            .phase()
+                        {
+                            CapturePhase::Off => widgets::empty(),
+                            CapturePhase::Pending => label(
+                                "badge call-recording-status",
+                                crate::i18n::tr("call.recording_pending"),
+                            ),
+                            CapturePhase::Active => block(
+                                "call-capture-notice call-recording-notice",
+                                vec![label(
                                     "badge call-recording-status",
-                                    crate::i18n::tr("call.recording_pending"),
-                                ),
-                                RecordingState::Recording => block(
-                                    "call-capture-notice call-recording-notice",
-                                    vec![label(
-                                        "badge call-recording-status",
-                                        crate::i18n::tr("call.recording_active"),
-                                    )],
-                                ),
-                                RecordingState::Stopped => label(
-                                    "badge call-recording-status call-recording-finalizing",
-                                    crate::i18n::tr("call.recording_stopped"),
-                                ),
-                                RecordingState::Ready => label(
-                                    "badge call-recording-status call-recording-ready",
-                                    crate::i18n::tr("call.recording_ready"),
-                                ),
-                                RecordingState::Failed => label(
-                                    "badge call-recording-status call-recording-failed",
-                                    crate::i18n::tr("call.recording_failed"),
-                                ),
-                            },
-                        ),
+                                    crate::i18n::tr("call.recording_active"),
+                                )],
+                            ),
+                            CapturePhase::Stopped => label(
+                                "badge call-recording-status call-recording-finalizing",
+                                crate::i18n::tr("call.recording_stopped"),
+                            ),
+                            CapturePhase::Ready => label(
+                                "badge call-recording-status call-recording-ready",
+                                crate::i18n::tr("call.recording_ready"),
+                            ),
+                            CapturePhase::Failed => label(
+                                "badge call-recording-status call-recording-failed",
+                                crate::i18n::tr("call.recording_failed"),
+                            ),
+                        }),
                         widgets::reactive_distinct(state.transcription, |_, transcription| {
-                            match transcription {
-                                TranscriptionState::Off => widgets::empty(),
-                                TranscriptionState::Pending => label(
+                            match transcription.phase() {
+                                CapturePhase::Off => widgets::empty(),
+                                CapturePhase::Pending => label(
                                     "badge call-transcription-status",
                                     crate::i18n::tr("call.transcription_pending"),
                                 ),
-                                TranscriptionState::Transcribing => block(
+                                CapturePhase::Active => block(
                                     "call-capture-notice call-transcription-notice",
                                     vec![label(
                                         "badge call-transcription-status",
                                         crate::i18n::tr("call.transcription_active"),
                                     )],
                                 ),
-                                TranscriptionState::Stopped => label(
+                                CapturePhase::Stopped => label(
                                     "badge call-transcription-status call-transcription-finalizing",
                                     crate::i18n::tr("call.transcription_stopped"),
                                 ),
-                                TranscriptionState::Ready | TranscriptionState::Failed => label(
+                                CapturePhase::Ready | CapturePhase::Failed => label(
                                     &format!(
                                         "badge call-transcription-status call-transcription-{}",
-                                        transcription.as_data_state()
+                                        if transcription.phase() == CapturePhase::Ready {
+                                            "ready"
+                                        } else {
+                                            "failed"
+                                        }
                                     ),
                                     crate::i18n::tr(
-                                        if transcription == TranscriptionState::Ready {
+                                        if transcription.phase() == CapturePhase::Ready {
                                             "call.transcription_ready"
                                         } else {
                                             "call.transcription_failed"

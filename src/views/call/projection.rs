@@ -33,63 +33,24 @@ pub(super) fn capture_start_available(
     Ok(())
 }
 
-pub(super) fn current_capture_segment(
+pub(super) fn capture_state(
     store: &crate::state::LocalStateStore,
     realm: &str,
-    call: &str,
+    call: &arkret_sdk::CallId,
     kind: arkret_sdk::RecordingCaptureKind,
-) -> anyhow::Result<Option<arkret_sdk::CallRecordingId>> {
+    epoch: u64,
+    previous: &garth::call_capture::CaptureState,
+) -> anyhow::Result<garth::call_capture::CaptureState> {
     let view = store
         .call_product_view(realm)
-        .ok_or_else(|| anyhow::anyhow!("Capture segment has no complete trusted current view"))?;
-    let ids = garth::call_capture::active_capture_segments(
+        .ok_or_else(|| anyhow::anyhow!("Capture has no complete trusted current view"))?;
+    Ok(garth::call_capture::project_capture(
         &view.scope,
-        &arkret_sdk::CallId::new(call.to_owned())?,
+        call,
         &view.entries,
         kind,
-    )?;
-    anyhow::ensure!(
-        ids.len() <= 1,
-        "Multiple native capture segments require an explicit segment selection"
-    );
-    Ok(ids.into_iter().next())
-}
-
-pub(super) fn current_capture_stopped(
-    store: &crate::state::LocalStateStore,
-    realm: &str,
-    call: &str,
-    segment: &arkret_sdk::CallRecordingId,
-    kind: arkret_sdk::RecordingCaptureKind,
-) -> anyhow::Result<bool> {
-    let view = store
-        .call_product_view(realm)
-        .ok_or_else(|| anyhow::anyhow!("Capture Stop has no complete trusted current view"))?;
-    Ok(garth::call_capture::capture_segment_is_stopped(
-        &view.scope,
-        &arkret_sdk::CallId::new(call.to_owned())?,
-        &view.entries,
-        segment,
-        kind,
-    )?)
-}
-
-pub(super) fn current_capture_artifact_status(
-    store: &crate::state::LocalStateStore,
-    realm: &str,
-    call: &str,
-    segment: &arkret_sdk::CallRecordingId,
-    kind: arkret_sdk::RecordingCaptureKind,
-) -> anyhow::Result<Option<arkret_sdk::CallCaptureResultStatus>> {
-    let view = store
-        .call_product_view(realm)
-        .ok_or_else(|| anyhow::anyhow!("Capture artifact has no complete trusted current view"))?;
-    let call_id = arkret_sdk::CallId::new(call.to_owned())?;
-    Ok(garth::call_capture::artifact_status(
-        &view.entries,
-        &call_id,
-        segment,
-        kind,
+        epoch,
+        previous,
     )?)
 }
 
