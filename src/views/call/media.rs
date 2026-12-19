@@ -955,6 +955,7 @@ pub(super) async fn renew_sfu_credentials(
             continue;
         }
         session = next;
+        session.frame_key.zeroize();
         renew_at = next_sfu_renewal(&session);
     }
 }
