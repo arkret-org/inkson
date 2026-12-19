@@ -50,7 +50,7 @@ pub(crate) fn backup_matches_summary(
         && backup.supersedes_digest == summary.supersedes_digest
         && backup.created_at == summary.created_at
         && backup.updated_at == summary.updated_at
-        && backup.expires_at.flatten() == summary.expires_at
+        && backup.expires_at == summary.expires_at
         && backup.encryption.recipient_method == summary.encryption.recipient_method
         && backup.encryption.recipient_key_ref == summary.encryption.recipient_key_ref
 }
@@ -256,11 +256,7 @@ pub(crate) fn key_backup_unlock_retry_delay(error: &anyhow::Error) -> Option<std
         .downcast_ref::<KeyBackupUnlockBackoff>()
         .map(KeyBackupUnlockBackoff::retry_after_ms)
         .or_else(|| crate::api_error::rate_limited_retry_after(error))?;
-    Some(std::time::Duration::from_millis(if delay == 0 {
-        60_000
-    } else {
-        delay
-    }))
+    Some(std::time::Duration::from_millis(delay))
 }
 
 async fn retry_key_backup_unlock<T, F, R, W, S>(mut fetch: F, mut wait: W) -> anyhow::Result<T>
@@ -270,6 +266,8 @@ where
     W: FnMut(std::time::Duration) -> S,
     S: std::future::Future<Output = ()>,
 {
+    let mut backoff = arkret_retry::RetrySchedule::arkret_default();
+    let started = web_time::Instant::now();
     loop {
         let error = match fetch().await {
             Ok(body) => return Ok(body),
@@ -278,6 +276,13 @@ where
         let Some(delay) = key_backup_unlock_retry_delay(&error) else {
             return Err(error);
         };
+        if backoff.exhausted() {
+            return Err(error);
+        }
+        let delay = backoff.next_delay_with_hint(Some(delay));
+        if delay > arkret_retry::SPEC_RETRY_WINDOW.saturating_sub(started.elapsed()) {
+            return Err(error);
+        }
         wait(delay).await;
     }
 }
@@ -458,11 +463,7 @@ fn key_backup_unlock_backoff_remaining_ms(scope: &str) -> Option<u64> {
 }
 
 fn note_key_backup_unlock_backoff(scope: &str, retry_after_ms: u64) {
-    let delay = if retry_after_ms == 0 {
-        60_000
-    } else {
-        retry_after_ms.max(1_000)
-    };
+    let delay = retry_after_ms.max(1_000);
     let until_ms = crate::clock::now_unix_ms().saturating_add(delay);
     KEY_BACKUP_UNLOCK_BACKOFFS.with(|backoffs| backoffs.borrow_mut().note_until(scope, until_ms));
 }
@@ -910,11 +911,11 @@ mod tests {
         let no_hint_scope = "server|principal=no-hint";
         note_key_backup_unlock_backoff(no_hint_scope, 0);
         let remaining = key_backup_unlock_backoff_remaining_ms(no_hint_scope).unwrap();
-        assert!(remaining > 59_000 && remaining <= 60_000);
+        assert!(remaining > 0 && remaining <= 1_000);
     }
     #[tokio::test]
     async fn backup_predecessor_download_waits_on_typed_rate_limits_only() {
-        for (hint, expected) in [(Some(250), 250), (None, 60_000)] {
+        for (hint, expected) in [(Some(250), 250_u128), (None, 0), (Some(4200), 4200)] {
             let mut problem = arkret_sdk::Problem::new("rate_limited", 429, "slow down");
             if let Some(delay) = hint {
                 problem = problem.with_extension("retry_after_ms", serde_json::json!(delay));
@@ -937,7 +938,8 @@ mod tests {
             .await
             .unwrap();
             assert_eq!(body, 7);
-            assert_eq!(waits, vec![std::time::Duration::from_millis(expected)]);
+            assert_eq!(waits.len(), 1);
+            assert!((expected.max(1_000)..=expected.max(1_200)).contains(&waits[0].as_millis()));
             assert!(results.is_empty());
         }
         let backoff = anyhow::Error::from(KeyBackupUnlockBackoff {

@@ -254,7 +254,6 @@ pub(super) fn verify_envelope_authorization(
         authorization.not_before <= body.created_at
             && authorization
                 .expires_at
-                .flatten()
                 .is_none_or(|end| body.created_at < end),
         "backup envelope was signed outside its accepted authorization window"
     );

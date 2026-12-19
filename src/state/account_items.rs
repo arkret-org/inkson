@@ -311,6 +311,7 @@ impl super::ClientLocalState {
             realm_watch_levels: _,
             muted_notification_kinds: _,
             notification_dnd_settings: _,
+            notification_push_rules: _,
             read_receipt_default_send: _,
             read_receipt_default_display: _,
             read_receipt_realm_overrides: _,
@@ -648,6 +649,11 @@ impl super::ClientLocalState {
                 changes.scalar(p, a, b)?;
                 Ok(())
             },
+        )?;
+        changes.scalar(
+            vec!["notification_push_rules".into()],
+            Some(&old.notification_push_rules),
+            Some(&self.notification_push_rules),
         )?;
         changes.scalar(
             vec!["notification_dnd_settings".into()],

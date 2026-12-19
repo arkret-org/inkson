@@ -10,16 +10,14 @@ pub use chime::{
 };
 use serde_json::Value;
 
-pub fn push_rules_from_account_data(
+/// None means no replacement, including on decryption and validation errors.
+pub(crate) fn verified_push_rules_update(
     authority: &arkret_sdk::AccountId,
     entries: &[arkret_sdk::Event],
 ) -> Option<PushRulesConfiguration> {
     let value = encrypted_account_data_content(authority, entries, AccountDataKey::PUSH_RULES)?;
     match parse_push_rules(&value) {
         Ok(config) => Some(config),
-        // A rejected rule set is not "no rules": evaluation must fall back to
-        // the built-in policy, and the reason must be visible rather than
-        // silently collapsed. v1 accepts client-evaluated rules only.
         Err(rejection) => {
             let code = rejection.wire_code();
             let reason = match &rejection {
@@ -30,7 +28,7 @@ pub fn push_rules_from_account_data(
             tracing::warn!(
                 %code,
                 %reason,
-                "ignoring unusable ak.push_rules account_data; using built-in notification policy"
+                "ignoring unusable ak.push_rules account_data; retaining last verified notification policy"
             );
             None
         }
@@ -55,5 +53,69 @@ fn encrypted_account_data_content(
             tracing::warn!(%error, %account_data_key, "ignoring undecryptable notification account_data");
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use base64::Engine as _;
+    use serde_json::json;
+
+    use crate::state::LocalStateStore;
+
+    #[test]
+    fn invalid_push_updates_preserve_durable_mute_until_authorized_delete() {
+        let _secure = crate::secure_key_store::DefaultSecureKeyStoreTestGuard::replace(
+            std::sync::Arc::new(crate::secure_key_store::MemorySecureKeyStore::new()),
+        );
+        let directory = tempfile::tempdir().unwrap();
+        let open = || LocalStateStore::with_path(directory.path().join("state.json"));
+        let authority = crate::test_support::authority("did:web:push-rules.example");
+        let actor = arkret_sdk::ActorId::account(authority.clone());
+        let key = arkret_wire::AccountDataKey::PUSH_RULES;
+        crate::mls::runtime::store_account_mls_secret(
+            crate::secure_key_store::default_secure_key_store("inkson").as_ref(),
+            &authority,
+            &base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([7u8; 32]),
+        )
+        .unwrap();
+        let apply = |payload: serde_json::Value| {
+            let event: arkret_sdk::Event = serde_json::from_value(json!({
+                "event_id":"ak:event:AcsFZ3o2tOdN3EFpNceeLV-aI3jZkB9S34_4YIwJ5DLy",
+                "kind":"ak.account_data.set",
+                "scope_ref":{"kind":"realm","realm_id":"ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19"},
+                "actor_id":actor,
+                "created_at":"2026-09-27T00:00:00.000Z",
+                "payload":payload
+            })).unwrap();
+            crate::sync_engine::apply_account_data_entries(&mut open(), &[event], &authority)
+                .unwrap();
+        };
+        let mute = json!({"rules":[{"rule_id":"mute","kind":"override","enabled":true,"evaluation_locus":"client","conditions":[],"actions":["dont_notify"]}]});
+        for (revision, (secret, doc)) in [
+            (7, mute.clone()),
+            (7, json!({"rules":[{}]})),
+            (8, json!({"rules":[]})),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let encrypted = arkret_sdk::account_data_crypto::seal_account_data_value(
+                &[secret; 32],
+                &actor,
+                key,
+                &doc,
+            )
+            .unwrap();
+            apply(
+                json!({"key":key,"expected_server_revision":revision,"encrypted_payload":encrypted}),
+            );
+            assert_eq!(
+                open().load().notification_push_rules,
+                Some(chime::parse_push_rules(&mute).unwrap())
+            );
+        }
+        apply(json!({"key":key,"expected_server_revision":3,"tombstone":true}));
+        assert!(open().load().notification_push_rules.is_none());
     }
 }

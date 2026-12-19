@@ -226,9 +226,8 @@ pub fn encrypt_account_data_value(
     plaintext: &Value,
 ) -> anyhow::Result<Value> {
     if account_data_key == arkret_wire::AccountDataKey::PUSH_RULES {
-        let rules: crate::notification_rules::PushRulesConfiguration =
-            serde_json::from_value(plaintext.clone())?;
-        rules.validate().map_err(anyhow::Error::msg)?;
+        crate::notification_rules::parse_push_rules(plaintext)
+            .map_err(|rejection| anyhow::anyhow!("{}", rejection.wire_code()))?;
     }
     let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
     let account_secret =

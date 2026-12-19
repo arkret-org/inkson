@@ -4059,6 +4059,17 @@ pub(crate) fn apply_account_data_entries(
             }
             continue;
         }
+        if account_data_key == AccountDataKey::PUSH_RULES {
+            if entry.payload.get("tombstone").and_then(Value::as_bool) == Some(true) {
+                store.install_verified_push_rules(None)?;
+            } else if let Some(rules) = crate::notification_rules::verified_push_rules_update(
+                authority,
+                std::slice::from_ref(entry),
+            ) {
+                store.install_verified_push_rules(Some(rules))?;
+            }
+            continue;
+        }
         if account_data_key == AccountDataKey::DND_SCHEDULE {
             match crate::account_data::decrypt_account_data_entry(
                 authority,

@@ -406,9 +406,8 @@ pub(super) fn direct_authority(
                         let outcome = response?;
                         let delay = match &outcome {
                             arkret_sdk::direct_conversation::DirectConversationResolveResponseBody::TemporarilyUnavailable { retry_after_ms } => {
-                                Some(std::time::Duration::from_millis(
-                                    retry_after_ms.unwrap_or(500).clamp(250, 30_000),
-                                ))
+                                let wait = retry_after_ms.unwrap_or(1_000).max(1_000);
+                                (wait <= 30_000).then(|| std::time::Duration::from_millis(wait))
                             }
                             _ => None,
                         };

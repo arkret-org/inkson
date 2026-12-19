@@ -515,7 +515,7 @@ pub(crate) fn key_backup_summary_fixture(body: &serde_json::Value) -> arkret_sdk
         series_sequence: backup.series_sequence,
         supersedes_id: backup.supersedes_id,
         supersedes_digest: backup.supersedes_digest,
-        expires_at: backup.expires_at.flatten(),
+        expires_at: backup.expires_at,
         created_at: backup.created_at,
         updated_at: backup.updated_at,
         ciphertext_digest: backup.ciphertext_digest,

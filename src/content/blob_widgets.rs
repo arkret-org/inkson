@@ -492,6 +492,44 @@ async fn save_bytes(
     Ok(())
 }
 
+// The UI resource owns the only strong reference. Alerts can use authenticated
+// full text while the resource is live, without storing plaintext on disk.
+struct LiveLongText {
+    account: arkret_sdk::AccountId,
+    device: arkret_sdk::DeviceId,
+    blob: String,
+    text: String,
+}
+
+thread_local! {
+    static LIVE_TEXT: std::cell::RefCell<Vec<std::rc::Weak<LiveLongText>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub(crate) fn loaded_long_text(
+    store: &crate::state::LocalStateStore,
+    blob: &str,
+) -> Option<String> {
+    let grant = store.session_grant()?;
+    if store.active_authority().as_ref() != Some(&grant.account_id)
+        || grant
+            .grant_expires_at
+            .is_some_and(|expiry| expiry <= arkret_canonical::Timestamp::now())
+    {
+        return None;
+    }
+    LIVE_TEXT.with_borrow(|entries| {
+        entries
+            .iter()
+            .filter_map(std::rc::Weak::upgrade)
+            .find(|entry| {
+                entry.blob == blob
+                    && entry.account == grant.account_id
+                    && entry.device == grant.device_id
+            })
+            .map(|entry| entry.text.clone())
+    })
+}
+
 pub(super) fn long_text(
     scope: &Scope,
     context: Rc<InksonContext>,
@@ -501,16 +539,30 @@ pub(super) fn long_text(
 ) -> View {
     let source = widgets::resource(scope, move || {
         let request = blob_bytes(context.clone(), blob.clone());
+        let account = context.active_account.get();
+        let blob = blob.clone();
         async move {
             let bytes = request.await?;
+            let account = account.ok_or_else(|| "No active account for long text".to_owned())?;
             let text = String::from_utf8(bytes)
                 .map_err(|error| format!("Long text is not UTF-8: {error}"))?;
-            arkret_sdk::normalize_long_text(&text).map_err(|error| error.to_string())
+            let text = arkret_sdk::normalize_long_text(&text).map_err(|error| error.to_string())?;
+            let entry = Rc::new(LiveLongText {
+                account: account.authority,
+                device: account.device_id,
+                blob,
+                text,
+            });
+            LIVE_TEXT.with_borrow_mut(|entries| {
+                entries.retain(|item| item.strong_count() > 0);
+                entries.push(Rc::downgrade(&entry));
+            });
+            Ok(entry)
         }
     });
     widgets::reactive(source.data, move |_, loaded| {
         let (value, error) = match loaded {
-            Some(Ok(text)) => (text, None),
+            Some(Ok(entry)) => (entry.text.clone(), None),
             Some(Err(error)) => (fallback.clone(), Some(error)),
             None => (fallback.clone(), None),
         };
