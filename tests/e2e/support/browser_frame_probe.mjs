@@ -78,7 +78,7 @@ const server = createServer(async (req, res) => {
           return;
         }
         if (result.status !== 403) {
-          console.error("Coland admission returned", result.status, "for", claim.operation, await result.text());
+          console.error("Coland admission returned", result.status, "for", claim.operation, JSON.stringify(claim.media), claim.room.length, claim.identity.length, await result.text());
           res.writeHead(503).end();
           return;
         }
@@ -140,19 +140,20 @@ try {
   async function endpoint(identity, localKey, remoteKey) {
     const page = await browser.newPage({ permissions: ["microphone"] });
     await page.goto(origin);
-    await page.evaluate(async ({ identity, credential, localKey, remoteKey, signal }) => {
+    await page.evaluate(async ({ identity, credential, localKey, remoteKey, signal, firstIndex, nextIndex }) => {
       const m = await import("/assets/livekit_shim.js");
       const connect = () => m.arkretLivekitJoin("ws://127.0.0.1:" + signal, credential, { iceServers: [] });
       const handle = await connect();
       await m.arkretLivekitSetE2EEKey(handle, identity, new Uint8Array(localKey), 0);
       if (remoteKey) {
-        await m.arkretLivekitSetE2EEKey(handle, "sender", new Uint8Array(remoteKey), 0);
+        await m.arkretLivekitSetE2EEKey(handle, "sender", new Uint8Array(remoteKey), firstIndex);
         m.arkretLivekitAdmit(handle, "sender");
       }
       let audioContext, analyser, currentTrack;
       window.probe = { connect, close: () => m.arkretLivekitLeave(handle),
         publish: () => m.arkretLivekitPublish(handle, { audio: true }),
-        setRemoteKey: key => m.arkretLivekitSetE2EEKey(handle, "sender", new Uint8Array(key), 0),
+        admitSender: () => m.arkretLivekitAdmit(handle, "sender"),
+        setRemoteKey: key => m.arkretLivekitSetE2EEKey(handle, "sender", new Uint8Array(key), nextIndex),
         async level() {
           const track = document.querySelector(".call-remote-media audio")?.srcObject?.getAudioTracks()[0];
           if (!track) return 0;
@@ -168,7 +169,7 @@ try {
           analyser.getFloatTimeDomainData(samples);
           return samples.reduce((peak, sample) => Math.max(peak, Math.abs(sample)), 0);
         } };
-    }, { identity, credential: token(identity, identity === "sender"), localKey, remoteKey, signal });
+    }, { identity, credential: token(identity, identity === "sender"), localKey, remoteKey, signal, firstIndex: panel ? 1 : 0, nextIndex: panel ? 2 : 0 });
     return page;
   }
   const survivor = await endpoint("survivor", oldKey, oldKey);
@@ -176,6 +177,8 @@ try {
   const hasAudio = async page => (await page.evaluate(() => window.probe.level())) > 0.005;
   const sender = panel ? await browser.newPage({ permissions: ["microphone"] }) : await endpoint("sender", oldKey);
   if (panel) {
+    sender.on("pageerror", error => console.error("panel error", error.message.slice(0, 180)));
+    sender.on("response", r => { if (!r.ok()) console.error("panel resource", new URL(r.url()).pathname, r.status()); });
     await sender.goto(origin + "/?__inkson_fixture=call-recovery");
     await sender.evaluate(async ({ signal, credential, oldKey, senderKey }) => {
       const app = await import("/assets/pkg/inkson.js");
@@ -185,12 +188,45 @@ try {
         original_key: oldKey, recovered_key: senderKey,
       }));
       window.observeEpoch = app.observeCallRecoveryEpoch;
+      window.observeCapture = app.observeCallCaptureFixture;
     }, { signal, credential: token("sender", true), oldKey, senderKey });
   } else {
     await sender.evaluate(() => window.probe.publish());
   }
   await waitFor(async () => await hasAudio(survivor) && await hasAudio(old),
-    "Inkson's browser transport did not decode the original encrypted audio");
+    "Inkson's browser transport did not decode the original encrypted audio", 15000).catch(async error => {
+      if (panel) console.error("panel state", await sender.getByRole("status").allTextContents());
+      throw error;
+    });
+  if (panel && process.env.INKSON_JOINT_CAPTURE_UI === "1") {
+    sender.setDefaultTimeout(7000);
+    const observe = state => sender.evaluate(event => window.observeCapture(event), state);
+    for (const [button, kind, start, terminal] of [
+      ["record", "recording", "recording", "ready"],
+      ["transcribe", "transcription", "transcript", "failed"],
+    ]) {
+      const control = sender.locator(`.call-${button}-button`);
+      const badge = sender.locator(`.call-${kind}-status`);
+      await control.click();
+      await sender.locator(".call-capture-cancel-button").click();
+      await sender.locator(".call-capture-confirmation").waitFor({ state: "hidden" });
+      assert.equal(await badge.count(), 0);
+      await control.click();
+      await sender.locator(".call-capture-confirm-button").click();
+      await badge.waitFor();
+      assert.equal(await observe(terminal), false);
+      assert.equal(await observe(start), true);
+      await sender.locator(`.call-${kind}-notice`).waitFor();
+      assert.equal(await control.getAttribute("aria-pressed"), "true");
+      await control.click();
+      await sender.locator(`.call-${kind}-finalizing`).waitFor();
+      assert.equal(await control.getAttribute("aria-pressed"), "false");
+      assert.equal(await observe(terminal), true);
+      await sender.locator(`.call-${kind}-${terminal}`).waitFor();
+      console.log(`Inkson ${kind} controls: cancel, confirm, pending, active, stop and ${terminal} with fixture acknowledgements`);
+    }
+    sender.setDefaultTimeout(30000);
+  }
   if (signalDir) {
     await writeFile(resolve(signalDir, "receiving"), "initial media verified");
     await waitFor(async () => {
@@ -221,6 +257,12 @@ try {
     const updatedSender = await endpoint("sender", senderKey);
     await updatedSender.evaluate(() => window.probe.publish());
   }
+  // Disconnect removed the previous subscription. Give the surviving
+  // receiver the old bytes at the new slot to isolate key material from index.
+  await survivor.evaluate(async key => {
+    await window.probe.setRemoteKey(key);
+    window.probe.admitSender();
+  }, oldKey);
   await survivor.waitForFunction(() => !!document.querySelector(".call-remote-media audio"));
   await delay(1500);
   for (let i = 0; i < 10; i++) {

@@ -15,7 +15,15 @@ use super::types::{CallStage, RecordingState, TranscriptionState};
 use crate::media::rtc::{DesiredMedia, JoinedMediaSession};
 use crate::presentation::{BootState, InksonContext, SharedStateStore};
 
+type CaptureObserver = Box<dyn Fn(&str) -> bool>;
+
+#[wasm_bindgen(js_name = observeCallCaptureFixture)]
+pub fn observe_call_capture_fixture(event: &str) -> bool {
+    CAPTURE.with(|slot| slot.borrow().as_ref().is_some_and(|observe| observe(event)))
+}
+
 thread_local! {
+    static CAPTURE: RefCell<Option<CaptureObserver>> = const { RefCell::new(None) };
     static APP: RefCell<Option<glory::web::WebApp>> = const { RefCell::new(None) };
     static CUT: Cell<MediaCut> = const { Cell::new(MediaCut { epoch: 1, covered: true }) };
 }
@@ -102,6 +110,60 @@ fn fixture(scope: &Scope, options: Options) -> crate::presentation::View {
     };
     let cleanup = transport.clone();
     let _ = scope.on_cleanup(move || cleanup.borrow_mut().close());
+    // The loopback fixture supplies capture acknowledgements. It does not
+    // grant capture permissions or submit events on a user's behalf.
+    let recording = scope.cage(RecordingState::Off);
+    let transcription = scope.cage(TranscriptionState::Off);
+    let pending_capture = scope.cage(None::<String>);
+    let mut callbacks = Callbacks::default();
+    callbacks.add("call-record-button", move || {
+        if recording.get().is_active_capture() {
+            recording.revise(|state| *state = RecordingState::Stopped);
+        } else {
+            pending_capture.revise(|kind| *kind = Some("recording".into()));
+        }
+    });
+    callbacks.add("call-transcribe-button", move || {
+        if transcription.get().is_active_capture() {
+            transcription.revise(|state| *state = TranscriptionState::Stopped);
+        } else {
+            pending_capture.revise(|kind| *kind = Some("transcript".into()));
+        }
+    });
+    callbacks.add("call-capture-cancel-button", move || {
+        pending_capture.revise(|kind| *kind = None)
+    });
+    callbacks.add("call-capture-confirm-button", move || {
+        match pending_capture.get().as_deref() {
+            Some("recording") => recording.revise(|state| *state = RecordingState::Pending),
+            Some("transcript") => {
+                transcription.revise(|state| *state = TranscriptionState::Pending)
+            }
+            _ => return,
+        }
+        pending_capture.revise(|kind| *kind = None);
+    });
+    CAPTURE.with(|slot| {
+        *slot.borrow_mut() = Some(Box::new(move |event| {
+            match event {
+                "recording" if recording.get() == RecordingState::Pending => {
+                    recording.revise(|state| *state = RecordingState::Recording)
+                }
+                "transcript" if transcription.get() == TranscriptionState::Pending => {
+                    transcription.revise(|state| *state = TranscriptionState::Transcribing)
+                }
+                "ready" if recording.get() == RecordingState::Stopped => {
+                    recording.revise(|state| *state = RecordingState::Ready)
+                }
+                "failed" if transcription.get() == TranscriptionState::Stopped => {
+                    transcription.revise(|state| *state = TranscriptionState::Failed)
+                }
+                _ => return false,
+            }
+            true
+        }))
+    });
+    let _ = scope.on_cleanup(|| CAPTURE.with(|slot| *slot.borrow_mut() = None));
     let realm_id = session.realm_id.clone();
     let actor_id = session.actor_id.to_string();
     let device_id = session.device_id.clone();
@@ -125,9 +187,9 @@ fn fixture(scope: &Scope, options: Options) -> crate::presentation::View {
             mic_muted,
             camera_on,
             screen_sharing,
-            recording: scope.cage(RecordingState::Off),
-            transcription: scope.cage(TranscriptionState::Off),
-            pending_capture: scope.cage(None),
+            recording,
+            transcription,
+            pending_capture,
             participants: scope.cage(vec![]),
             active_call_id: active_call,
             active_realm: scope.cage(realm_id),
@@ -137,7 +199,7 @@ fn fixture(scope: &Scope, options: Options) -> crate::presentation::View {
             media_plaintext_confirmed: scope.cage(false),
             call_seq: scope.cage(0),
         },
-        Callbacks::default(),
+        callbacks,
         scope.bond(|| false),
         actor_id,
         device_id,

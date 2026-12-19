@@ -1730,11 +1730,20 @@ mod tests {
 
     #[test]
     fn receiver_recomputes_remote_sender_frame_key_cross_member() {
+        verify_media_rotation(CAROL_ACTOR);
+    }
+
+    #[test]
+    fn removing_one_device_preserves_its_siblings_new_epoch_audio() {
+        verify_media_rotation(BOB_ACTOR);
+    }
+
+    fn verify_media_rotation(surviving_actor: &str) {
         use arkret_sdk::{ArkretMlsIdentity, DeviceId};
 
         let alice_actor = crate::test_support::account_actor(ALICE_ACTOR);
         let bob_actor = crate::test_support::account_actor(BOB_ACTOR);
-        let carol_actor = crate::test_support::account_actor(CAROL_ACTOR);
+        let carol_actor = crate::test_support::account_actor(surviving_actor);
         let alice_identity = ArkretMlsIdentity::new_test_human_device(
             alice_actor.clone(),
             DeviceId::new(ALICE_DEVICE.to_owned()).unwrap(),
@@ -1822,7 +1831,11 @@ mod tests {
         alice_group
             .install_accepted_commit(&accepted_commit, &base_current)
             .unwrap();
-        let endpoints = vec![alice_endpoint.clone(), bob_endpoint, carol_endpoint.clone()];
+        let endpoints = vec![
+            alice_endpoint.clone(),
+            bob_endpoint.clone(),
+            carol_endpoint.clone(),
+        ];
         alice_group
             .install_test_leaf_bindings(endpoints.clone())
             .unwrap();
@@ -1964,9 +1977,28 @@ mod tests {
             1,
         )
         .unwrap();
-        let removed = alice_group
-            .remove_members_by_actor_with_governance_binding(&[bob_actor], &remove_binding)
-            .unwrap();
+        let removed = if surviving_actor == BOB_ACTOR {
+            let leaves = alice_group.verified_leaf_bindings().unwrap();
+            let targeted = leaves
+                .iter()
+                .find(|leaf| leaf.endpoint == bob_endpoint)
+                .unwrap();
+            assert_eq!(
+                leaves
+                    .iter()
+                    .filter(|leaf| leaf.actor_id == bob_actor)
+                    .count(),
+                2
+            );
+            alice_group.remove_members_by_leaf_indices_with_governance_binding(
+                &[targeted.leaf_index],
+                &remove_binding,
+            )
+        } else {
+            alice_group
+                .remove_members_by_actor_with_governance_binding(&[bob_actor], &remove_binding)
+        }
+        .unwrap();
         let public_material = alice_group
             .pending_public_group_state_bytes(&removed.commit, &remove_binding)
             .unwrap();
@@ -2017,7 +2049,7 @@ mod tests {
         let next_key = derive_frame_key(&next_exporter, &new_context).unwrap();
         let carol_store = crate::secure_key_store::MemorySecureKeyStore::new();
         let carol_exporter =
-            exporter_from_group(&carol_store, &carol_group, CAROL_ACTOR, CAROL_DEVICE);
+            exporter_from_group(&carol_store, &carol_group, surviving_actor, CAROL_DEVICE);
         assert!(
             carol_exporter
                 .excludes_call_endpoints(&removed_endpoint)
