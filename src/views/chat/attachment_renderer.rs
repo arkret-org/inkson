@@ -197,7 +197,8 @@ async fn load_verified_attachment(
     descriptor: &EncryptedAttachment,
 ) -> anyhow::Result<std::rc::Rc<crate::attachments::artifact::Artifact>> {
     anyhow::ensure!(
-        matches!(descriptor, EncryptedAttachment::Stream(s) if s.encryption_algorithm == arkret_models_crypto::StreamEncryptionAlgorithm::MlsExporterAeadXchacha20poly1305Stream),
+        matches!(descriptor, EncryptedAttachment::WholeFile(_))
+            || matches!(descriptor, EncryptedAttachment::Stream(s) if s.encryption_algorithm == arkret_models_crypto::StreamEncryptionAlgorithm::MlsExporterAeadXchacha20poly1305Stream),
         "unsupported_attachment_scheme"
     );
     if source.content.kind == arkret_sdk::ContentBlockKind::LongText {
@@ -236,7 +237,7 @@ async fn load_verified_attachment(
         original.full()?.event.scope_ref == source.scope,
         "attachment original scope differs"
     );
-    let (context, key) = crate::attachments::read_attachment_key(
+    let (context, root_context, key) = crate::attachments::read_attachment_key(
         &own,
         &store,
         &account.authority,
@@ -257,64 +258,9 @@ async fn load_verified_attachment(
             }
         })
     };
-    let EncryptedAttachment::Stream(stream) = descriptor else {
-        anyhow::bail!("unsupported_attachment_scheme");
-    };
-    let segments =
-        crate::attachments::received::Segments::new(stream.size_bytes, stream.segment_bytes)?;
-    let cache_key = arkret_sdk::canonical::canonical_sha256(&(
-        generation,
-        &base,
-        &account.authority,
-        &account.device_id,
-        &source.scope,
-        &source.source,
-        &source.content,
-        descriptor,
-        &context,
-    ))?;
-    let mut verifier = arkret_crypto::blob_aead::StreamDecryptor::new(descriptor, &key, &resolver)?;
-    let reference = stream.blob_ref.clone();
-    let current = active.clone();
-    let block = source.content.clone();
-    let staged = session
-        .received_attachments
-        .get(cache_key.clone(), async move {
-            let mut staged =
-                crate::attachments::artifact::Builder::new("application/octet-stream", false)?;
-            let mut text =
-                (block.kind == arkret_sdk::ContentBlockKind::LongText).then(TextIntegrity::new);
-            for batch in segments.batches() {
-                anyhow::ensure!(current(), "attachment session changed");
-                let bytes = clients
-                    .blob()
-                    .download_attachment_range(
-                        &reference,
-                        segments.offset(batch.start),
-                        segments.length(&batch),
-                        segments.total(),
-                    )
-                    .await?;
-                anyhow::ensure!(current(), "attachment session changed");
-                for (index, part) in segments.parts(batch, &bytes) {
-                    let plaintext = zeroize::Zeroizing::new(verifier.push_segment(index, part)?);
-                    if let Some(text) = &mut text {
-                        text.push(&plaintext)?;
-                    }
-                }
-                staged.push(&bytes)?;
-            }
-            verifier.finish()?;
-            if let Some(text) = text {
-                text.finish(&block)?;
-            }
-            Ok(staged)
-        })
-        .await?;
-    anyhow::ensure!(active(), "attachment session changed");
     let inline = match source.content.kind {
         arkret_sdk::ContentBlockKind::Image => matches!(
-            stream.media_type.as_str(),
+            descriptor.media_type(),
             "image/png"
                 | "image/jpeg"
                 | "image/gif"
@@ -323,32 +269,108 @@ async fn load_verified_attachment(
                 | "image/bmp"
                 | "image/x-icon"
         ),
-        arkret_sdk::ContentBlockKind::Audio => stream.media_type.starts_with("audio/"),
-        arkret_sdk::ContentBlockKind::Video => stream.media_type.starts_with("video/"),
+        arkret_sdk::ContentBlockKind::Audio => descriptor.media_type().starts_with("audio/"),
+        arkret_sdk::ContentBlockKind::Video => descriptor.media_type().starts_with("video/"),
         _ => false,
     };
-    let mut builder = crate::attachments::artifact::Builder::new(&stream.media_type, inline)?;
-    let mut verified = arkret_crypto::blob_aead::StreamDecryptor::new(descriptor, &key, &resolver)?;
-    let replay = async {
-        for batch in segments.batches() {
-            anyhow::ensure!(active(), "attachment session changed");
-            let bytes = segments.read(&staged, &batch).await?;
-            for (index, part) in segments.parts(batch, &bytes) {
-                let plaintext = zeroize::Zeroizing::new(verified.push_segment(index, part)?);
-                builder.push(&plaintext)?;
+    let mut builder = crate::attachments::artifact::Builder::new(descriptor.media_type(), inline)?;
+    if let EncryptedAttachment::Stream(stream) = descriptor {
+        let segments =
+            crate::attachments::received::Segments::new(stream.size_bytes, stream.segment_bytes)?;
+        let cache_key = arkret_sdk::canonical::canonical_sha256(&(
+            generation,
+            &base,
+            &account.authority,
+            &account.device_id,
+            &source.scope,
+            &source.source,
+            &source.content,
+            descriptor,
+            &context,
+        ))?;
+        let mut verifier =
+            arkret_crypto::blob_aead::StreamDecryptor::new(descriptor, &key, &resolver)?;
+        let reference = stream.blob_ref.clone();
+        let current = active.clone();
+        let block = source.content.clone();
+        let staged = session
+            .received_attachments
+            .get(cache_key.clone(), async move {
+                let mut staged =
+                    crate::attachments::artifact::Builder::new("application/octet-stream", false)?;
+                let mut text =
+                    (block.kind == arkret_sdk::ContentBlockKind::LongText).then(TextIntegrity::new);
+                for batch in segments.batches() {
+                    anyhow::ensure!(current(), "attachment session changed");
+                    let bytes = clients
+                        .blob()
+                        .download_attachment_range(
+                            &reference,
+                            segments.offset(batch.start),
+                            segments.length(&batch),
+                            segments.total(),
+                        )
+                        .await?;
+                    anyhow::ensure!(current(), "attachment session changed");
+                    for (index, part) in segments.parts(batch, &bytes) {
+                        let plaintext =
+                            zeroize::Zeroizing::new(verifier.push_segment(index, part)?);
+                        if let Some(text) = &mut text {
+                            text.push(&plaintext)?;
+                        }
+                    }
+                    staged.push(&bytes)?;
+                }
+                verifier.finish()?;
+                if let Some(text) = text {
+                    text.finish(&block)?;
+                }
+                Ok(staged)
+            })
+            .await?;
+        anyhow::ensure!(active(), "attachment session changed");
+        let mut verified =
+            arkret_crypto::blob_aead::StreamDecryptor::new(descriptor, &key, &resolver)?;
+        let replay = async {
+            for batch in segments.batches() {
+                anyhow::ensure!(active(), "attachment session changed");
+                let bytes = segments.read(&staged, &batch).await?;
+                for (index, part) in segments.parts(batch, &bytes) {
+                    let plaintext = zeroize::Zeroizing::new(verified.push_segment(index, part)?);
+                    builder.push(&plaintext)?;
+                }
             }
+            verified.finish()?;
+            anyhow::ensure!(
+                builder.size() == stream.size_bytes,
+                "attachment result changed"
+            );
+            Ok::<_, anyhow::Error>(())
         }
-        verified.finish()?;
-        anyhow::ensure!(
-            builder.size() == stream.size_bytes,
-            "attachment result changed"
-        );
-        Ok::<_, anyhow::Error>(())
-    }
-    .await;
-    if let Err(error) = replay {
-        session.received_attachments.discard(&cache_key, &staged);
-        return Err(error);
+        .await;
+        if let Err(error) = replay {
+            session.received_attachments.discard(&cache_key, &staged);
+            return Err(error);
+        }
+    } else {
+        // Whole-file AEAD authenticates the complete object before any release.
+        let total = descriptor
+            .size_bytes()
+            .checked_add(16)
+            .filter(|n| *n <= 64 * 1024 * 1024)
+            .ok_or_else(|| anyhow::anyhow!("whole-file attachment exceeds local limit"))?;
+        let bytes = clients
+            .blob()
+            .download_attachment_range(descriptor.blob_ref(), 0, usize::try_from(total)?, total)
+            .await?;
+        anyhow::ensure!(active(), "attachment session changed");
+        let (plaintext, _) = arkret_crypto::blob_aead::open_whole_file_attachment(
+            &bytes,
+            descriptor,
+            &key,
+            &root_context,
+        )?;
+        builder.push(&zeroize::Zeroizing::new(plaintext))?;
     }
     // Re-read authority at release: a transfer or local replay may span revocation.
     let current_original =
@@ -358,7 +380,7 @@ async fn load_verified_attachment(
         current_original.full()?.event.scope_ref == source.scope,
         "attachment original scope differs"
     );
-    let (current_context, current_key) = crate::attachments::read_attachment_key(
+    let (current_context, current_root, current_key) = crate::attachments::read_attachment_key(
         &own,
         &store,
         &account.authority,
@@ -369,9 +391,20 @@ async fn load_verified_attachment(
     )
     .await?;
     anyhow::ensure!(
-        active() && current_context == context && *current_key == *key,
+        active()
+            && current_context == context
+            && root_context == current_root
+            && *current_key == *key,
         "attachment authorization changed"
     );
+    let actor = arkret_sdk::ActorId::account(account.authority.clone());
+    let endpoint = arkret_sdk::EndpointId::Device {
+        device_id: account.device_id.clone(),
+    };
+    let secure = crate::secure_key_store::default_secure_key_store("inkson");
+    garth::mls::content_roots::ContentRootVault::new(secure.as_ref(), &actor, &endpoint)
+        .bind_authenticated_attachment(&context, descriptor.blob_ref())
+        .await?;
     let artifact = builder.finish().await?;
     current_original.full()?;
     anyhow::ensure!(active(), "attachment session changed");

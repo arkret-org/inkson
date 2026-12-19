@@ -17,6 +17,7 @@ pub(crate) async fn read_attachment_key(
     descriptor: &arkret_models_crypto::EncryptedAttachment,
 ) -> anyhow::Result<(
     arkret_models_crypto::AttachmentContentKeyContext,
+    arkret_models_crypto::ContentRootContext,
     zeroize::Zeroizing<[u8; 32]>,
 )> {
     let active = require_reader(source, state)?;
@@ -72,12 +73,17 @@ pub(crate) async fn read_attachment_key(
         anyhow::anyhow!("attachment descriptor differs from authenticated original")
     })?;
     let retained = held(source, state, &vault, account, device, full, &path).await?;
-    let RetainedHistoryKeyContext::Attachment { context, .. } = &retained.context else {
+    let RetainedHistoryKeyContext::Attachment {
+        context,
+        root_context,
+    } = &retained.context
+    else {
         anyhow::bail!("attachment selected key type differs");
     };
     let key = retained.key()?;
     Ok((
         context.clone(),
+        root_context.clone(),
         zeroize::Zeroizing::new(key.as_slice().try_into()?),
     ))
 }

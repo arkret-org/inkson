@@ -13,7 +13,11 @@ pub(crate) async fn read_attachment_key(
     original: &garth::own_station_results::OwnStationWindowDependency,
     expected: &arkret_sdk::ContentBlock,
     descriptor: &EncryptedAttachment,
-) -> anyhow::Result<(AttachmentContentKeyContext, zeroize::Zeroizing<[u8; 32]>)> {
+) -> anyhow::Result<(
+    AttachmentContentKeyContext,
+    arkret_models_crypto::ContentRootContext,
+    zeroize::Zeroizing<[u8; 32]>,
+)> {
     anyhow::ensure!(
         source.session()?.account_id() == account
             && original.session()?.account_id() == account
@@ -60,6 +64,46 @@ fn ensure_reader(
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whole_file_receive_uses_the_authenticated_parent_and_rejects_substitution() {
+        let fixture =
+            arkret_schema_conformance::spec_json_artifact("fixtures/content-history-fixture.json")
+                .unwrap();
+        let receive = &fixture["attachment_key_receive"];
+        let root = serde_json::from_value(fixture["kat"]["root_context"].clone()).unwrap();
+        let parent =
+            arkret_sdk::ContentBlock::from_value(receive["parent_plaintext"].clone()).unwrap();
+        parent.validate_media_carrier(true).unwrap();
+        assert_eq!(parent.parts.len(), 2);
+        for (index, part) in parent.parts.iter().enumerate() {
+            let object = &receive["objects"][index];
+            let descriptor = part.rendered_encrypted_attachment().unwrap().unwrap();
+            require_original_descriptor(&parent, part, &descriptor).unwrap();
+            let key: [u8; 32] = hex::decode(object["key_hex"].as_str().unwrap())
+                .unwrap()
+                .try_into()
+                .unwrap();
+            let mut ciphertext = arkret_canonical::base64url_decode(
+                object["ciphertext_base64url"].as_str().unwrap(),
+            )
+            .unwrap();
+            let open = |bytes: &[u8]| {
+                arkret_crypto::blob_aead::open_whole_file_attachment(
+                    bytes,
+                    &descriptor,
+                    &key,
+                    &root,
+                )
+            };
+            assert_eq!(
+                hex::encode(open(&ciphertext).unwrap().0),
+                object["plaintext_hex"].as_str().unwrap()
+            );
+            ciphertext[0] ^= 1;
+            assert!(open(&ciphertext).is_err());
+        }
+    }
 
     #[test]
     fn descriptor_and_rendered_content_must_both_match_the_original() {
@@ -123,6 +167,10 @@ mod tests {
             .with_part(arkret_sdk::ContentBlock::markdown_text("original caption"))
             .with_part(expected.clone());
         require_original_descriptor(&original, &expected, &descriptor).unwrap();
+        let card = arkret_sdk::ContentBlock::from_value(serde_json::json!({
+            "kind":"ak.content.forwarded","body":"snapshot","forwarded":{"forwarded_messages":[{"snapshot_content":original}]}
+        })).unwrap();
+        require_original_descriptor(&card, &expected, &descriptor).unwrap();
         let mut substituted = expected.clone();
         substituted.body = "a different rendered attachment".into();
         assert!(require_original_descriptor(&original, &substituted, &descriptor).is_err());
@@ -149,7 +197,19 @@ pub(crate) fn require_original_descriptor(
     descriptor: &EncryptedAttachment,
 ) -> anyhow::Result<()> {
     fn contains(original: &arkret_sdk::ContentBlock, expected: &arkret_sdk::ContentBlock) -> bool {
-        original == expected || original.parts.iter().any(|part| contains(part, expected))
+        original == expected
+            || original.parts.iter().any(|part| contains(part, expected))
+            || (original.kind == arkret_sdk::ContentBlockKind::Forwarded
+                && original
+                    .extra
+                    .get("forwarded")
+                    .and_then(|bundle| bundle["forwarded_messages"].as_array())
+                    .is_some_and(|entries| {
+                        entries.iter().any(|entry| {
+                            arkret_sdk::ContentBlock::from_value(entry["snapshot_content"].clone())
+                                .is_ok_and(|snapshot| contains(&snapshot, expected))
+                        })
+                    }))
     }
     anyhow::ensure!(
         contains(original, expected)
