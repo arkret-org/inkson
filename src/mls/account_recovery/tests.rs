@@ -184,7 +184,12 @@ fn backup_restore_rejects_foreign_account_and_missing_current_state() {
 #[test]
 fn wrap_then_unwrap_round_trips_the_secret() {
     let body = wrap();
-    let recovered = decrypt_mls_account_secret_backup(PASSPHRASE, &body).unwrap();
+    let recovered = decrypt_mls_account_secret_backup(
+        &ed25519_dalek::SigningKey::from_bytes(&[42; 32]).verifying_key(),
+        PASSPHRASE,
+        &body,
+    )
+    .unwrap();
     assert_eq!(recovered.0, ACCOUNT_SECRET.as_bytes());
     assert_eq!(
         recovered.1,
@@ -224,7 +229,11 @@ fn account_secret_without_plaintext_generation_fails_closed() {
 #[test]
 fn wrong_passphrase_fails_to_unwrap() {
     let body = wrap();
-    let result = decrypt_mls_account_secret_backup(b"incorrect horse", &body);
+    let result = decrypt_mls_account_secret_backup(
+        &ed25519_dalek::SigningKey::from_bytes(&[42; 32]).verifying_key(),
+        b"incorrect horse",
+        &body,
+    );
     assert!(result.is_err());
 }
 
@@ -243,7 +252,12 @@ fn put_body_has_expected_item_identifiers() {
     assert!(body.get("backup_kind").is_none());
     // item_kind must be one both validators' allowlists accept.
     assert_eq!(body["contents"][0].as_object().unwrap().len(), 3);
-    let (_, generation) = decrypt_mls_account_secret_backup(PASSPHRASE, &body).unwrap();
+    let (_, generation) = decrypt_mls_account_secret_backup(
+        &ed25519_dalek::SigningKey::from_bytes(&[42; 32]).verifying_key(),
+        PASSPHRASE,
+        &body,
+    )
+    .unwrap();
     assert_eq!(
         generation,
         crate::mls::runtime::ACCOUNT_MLS_SECRET_CURRENT_VERSION
@@ -298,7 +312,12 @@ fn real_encrypt_build_validate_decrypt_round_trips_end_to_end() {
     );
 
     // 3. The full decrypt path recovers the original secret bytes.
-    let recovered = decrypt_mls_account_secret_backup(PASSPHRASE, &body).unwrap();
+    let recovered = decrypt_mls_account_secret_backup(
+        &ed25519_dalek::SigningKey::from_bytes(&[42; 32]).verifying_key(),
+        PASSPHRASE,
+        &body,
+    )
+    .unwrap();
     assert_eq!(recovered.0, ACCOUNT_SECRET.as_bytes());
 }
 
@@ -343,7 +362,12 @@ fn round_trips_even_when_random_bytes_would_need_url_safe_alphabet() {
             .unwrap_or_else(|err| panic!("iteration {i}: envelope must validate: {err}"));
 
         if i == 0 || i == 31 {
-            let recovered = decrypt_mls_account_secret_backup(PASSPHRASE, &body).unwrap();
+            let recovered = decrypt_mls_account_secret_backup(
+                &ed25519_dalek::SigningKey::from_bytes(&[42; 32]).verifying_key(),
+                PASSPHRASE,
+                &body,
+            )
+            .unwrap();
             assert_eq!(recovered.0, secret.as_bytes(), "iteration {i}: round-trip");
         }
     }
@@ -497,9 +521,13 @@ fn verify_series_chain_accepts_well_formed_successor() {
         Some(&source_commit_ref)
     );
     assert_eq!(
-        decrypt_mls_account_secret_backup(PASSPHRASE, &successor_wire)
-            .unwrap()
-            .0,
+        decrypt_mls_account_secret_backup(
+            &ed25519_dalek::SigningKey::from_bytes(&[42; 32]).verifying_key(),
+            PASSPHRASE,
+            &successor_wire
+        )
+        .unwrap()
+        .0,
         ACCOUNT_SECRET.as_bytes(),
         "successor plaintext identity must decrypt under its final series metadata"
     );
@@ -530,6 +558,7 @@ fn recovery_public_key_backup_policy_ref_is_enforced_on_open() {
 
     // Matching policy → opens.
     let (secret, _version) = open_mls_account_secret_recovery_public_key_backup(
+        &ed25519_dalek::SigningKey::from_bytes(&[42; 32]).verifying_key(),
         &recovery_sk,
         &body,
         ("ak:policy:01964137-0000-7000-8000-0000000000a1", 3),
@@ -540,6 +569,7 @@ fn recovery_public_key_backup_policy_ref_is_enforced_on_open() {
     // Stale policy version → rejected before import.
     assert!(
         open_mls_account_secret_recovery_public_key_backup(
+            &ed25519_dalek::SigningKey::from_bytes(&[42; 32]).verifying_key(),
             &recovery_sk,
             &body,
             ("ak:policy:01964137-0000-7000-8000-0000000000a1", 2),
@@ -551,6 +581,7 @@ fn recovery_public_key_backup_policy_ref_is_enforced_on_open() {
     // Different policy id → rejected.
     assert!(
         open_mls_account_secret_recovery_public_key_backup(
+            &ed25519_dalek::SigningKey::from_bytes(&[42; 32]).verifying_key(),
             &recovery_sk,
             &body,
             ("ak:policy:01964137-0000-7000-8000-0000000000a2", 3),
@@ -609,6 +640,7 @@ fn recovery_public_key_successor_is_sealed_with_final_series_metadata() {
     assert_eq!(successor.supersedes_id.as_ref(), Some(&genesis.backup_id));
     let successor_wire = key_backup_wire(&successor);
     let (secret, version) = open_mls_account_secret_recovery_public_key_backup(
+        &ed25519_dalek::SigningKey::from_bytes(&[42; 32]).verifying_key(),
         &recovery_sk,
         &successor_wire,
         recovery_policy_ref,
@@ -644,6 +676,7 @@ fn recovery_public_key_backup_without_policy_ref_rejected_when_policy_expected()
     // SEC-05: with an expected policy and no ref on the envelope → fail closed.
     assert!(
         open_mls_account_secret_recovery_public_key_backup(
+            &ed25519_dalek::SigningKey::from_bytes(&[42; 32]).verifying_key(),
             &recovery_sk,
             &body,
             ("ak:policy:01964137-0000-7000-8000-0000000000a1", 3),

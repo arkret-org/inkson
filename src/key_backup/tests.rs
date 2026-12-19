@@ -207,9 +207,12 @@ fn successor_binds_the_current_device_without_breaking_the_series() {
         successor.source_commit_ref.as_ref(),
         Some(&source_commit_ref)
     );
-    let opened =
-        open_passphrase_kdf_backup_body(b"correct horse battery staple", &wire(&successor))
-            .expect("current-device successor must remain decryptable");
+    let opened = open_passphrase_kdf_backup_body(
+        &ed25519_dalek::SigningKey::from_bytes(&[42; 32]).verifying_key(),
+        b"correct horse battery staple",
+        &wire(&successor),
+    )
+    .expect("current-device successor must remain decryptable");
     assert_eq!(plaintext_secret(&opened), b"second");
 }
 
@@ -370,11 +373,20 @@ fn recovery_vault_round_trips_through_open() {
     let body = build_recovery_vault_backup_body(BACKUP_ID, ACTOR, DEVICE, &root, b"secret payload")
         .unwrap();
     let body = wire(&body);
-    let recovered =
-        open_passphrase_kdf_backup_body(b"correct horse battery staple", &body).unwrap();
+    let recovered = open_passphrase_kdf_backup_body(
+        &ed25519_dalek::SigningKey::from_bytes(&[42; 32]).verifying_key(),
+        b"correct horse battery staple",
+        &body,
+    )
+    .unwrap();
     assert_eq!(plaintext_secret(&recovered), b"secret payload");
     // Wrong passphrase fails fast via key_commitment.
-    let err = open_passphrase_kdf_backup_body(b"wrong", &body).unwrap_err();
+    let err = open_passphrase_kdf_backup_body(
+        &ed25519_dalek::SigningKey::from_bytes(&[42; 32]).verifying_key(),
+        b"wrong",
+        &body,
+    )
+    .unwrap_err();
     assert!(err.to_string().contains("key_commitment mismatch"));
 }
 
@@ -387,7 +399,12 @@ fn open_refuses_tampered_ciphertext() {
     // Sanity: the untampered body opens with the correct passphrase.
     assert_eq!(
         plaintext_secret(
-            &open_passphrase_kdf_backup_body(b"correct horse battery staple", &body).unwrap()
+            &open_passphrase_kdf_backup_body(
+                &ed25519_dalek::SigningKey::from_bytes(&[42; 32]).verifying_key(),
+                b"correct horse battery staple",
+                &body
+            )
+            .unwrap()
         ),
         b"secret payload"
     );
@@ -398,8 +415,12 @@ fn open_refuses_tampered_ciphertext() {
             .unwrap();
     let other = wire(&other);
     body["ciphertext"] = other["ciphertext"].clone();
-    open_passphrase_kdf_backup_body(b"correct horse battery staple", &body)
-        .expect_err("tampered ciphertext must be rejected");
+    open_passphrase_kdf_backup_body(
+        &ed25519_dalek::SigningKey::from_bytes(&[42; 32]).verifying_key(),
+        b"correct horse battery staple",
+        &body,
+    )
+    .expect_err("tampered ciphertext must be rejected");
 }
 
 #[test]
@@ -500,10 +521,22 @@ fn recovery_public_key_backup_round_trips_and_validates() {
 
     // The recovery private key opens it (the fresh-device restore path);
     // a different recovery key cannot.
-    let opened = open_recovery_public_key_backup_body(&sk, &wire_body).unwrap();
+    let opened = open_recovery_public_key_backup_body(
+        &ed25519_dalek::SigningKey::from_bytes(&[42; 32]).verifying_key(),
+        &sk,
+        &wire_body,
+    )
+    .unwrap();
     assert_eq!(plaintext_secret(&opened), &[42; 32]);
     let (other_sk, _other_pk) = crate::hpke_backup::generate_recovery_keypair().unwrap();
-    assert!(open_recovery_public_key_backup_body(&other_sk, &wire_body).is_err());
+    assert!(
+        open_recovery_public_key_backup_body(
+            &ed25519_dalek::SigningKey::from_bytes(&[42; 32]).verifying_key(),
+            &other_sk,
+            &wire_body
+        )
+        .is_err()
+    );
 }
 
 #[test]

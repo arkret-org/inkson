@@ -4,7 +4,9 @@ use std::fmt;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 #[cfg(test)]
-use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+use ed25519_dalek::Signature;
+#[cfg(test)]
+use ed25519_dalek::VerifyingKey;
 use serde_json::Value;
 
 use super::required_str_anyhow;
@@ -96,23 +98,8 @@ pub fn verify_key_backup_auth_data(
     backup: &arkret_sdk::KeyBackup,
     verifying_key: &VerifyingKey,
 ) -> Result<(), String> {
-    backup.validate().map_err(|error| error.to_string())?;
-    let auth = &backup.signature_proof;
-    if auth.signature_algorithm != arkret_sdk::KeyBackupSignatureAlgorithm::Ed25519 {
-        return Err("signature_proof.signature_algorithm must be Ed25519".to_owned());
-    }
-    let sig_bytes: [u8; 64] = B64
-        .decode(auth.signature.as_str())
-        .ok()
-        .and_then(|bytes| bytes.try_into().ok())
-        .ok_or_else(|| "signature_proof.signature must be 64-byte base64url".to_owned())?;
-    let signature = Signature::from_bytes(&sig_bytes);
-    let payload = backup
-        .signing_payload_bytes()
-        .map_err(|error| error.to_string())?;
-    verifying_key
-        .verify(&payload, &signature)
-        .map_err(|_| "untrusted_backup_signature: signature does not verify".to_owned())
+    arkret_crypto::backup::verify_key_backup_signature(verifying_key, backup)
+        .map_err(|error| error.to_string())
 }
 
 pub fn build_key_backup_unlock_proof(

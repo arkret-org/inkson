@@ -541,7 +541,7 @@ mod tests {
         }
         // The local backup can still look active after a newer durable revocation.
         let store = crate::secure_key_store::default_secure_key_store("inkson");
-        garth::endpoint_auth::record_revocation(store.as_ref(), &account, &device)
+        garth::endpoint_auth::record_revocation(store.as_ref(), &account, &device, now)
             .await
             .unwrap();
         assert!(!restore_retained_message_authority(

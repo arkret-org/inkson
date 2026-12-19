@@ -24,8 +24,11 @@ pub fn restore_envelope(
 ) -> Result<arkret_sdk::ArkretMlsGroup, RestoreError> {
     let bytes = decrypt_with_epoch_check(envelope, snapshot_secret, current_epoch_floor)?;
     let record = MlsLocalCheckpointEnvelope::restore_state_record(&bytes)?;
-    arkret_sdk::ArkretMlsGroup::restore_from_state_record(&record)
-        .map_err(|err| RestoreError::Provider(err.to_string()))
+    #[cfg(not(test))]
+    let restore = arkret_sdk::ArkretMlsGroup::restore_from_state_record;
+    #[cfg(test)]
+    let restore = arkret_sdk::ArkretMlsGroup::restore_test_codec_group;
+    restore(&record).map_err(|err| RestoreError::Provider(err.to_string()))
 }
 
 #[cfg(test)]

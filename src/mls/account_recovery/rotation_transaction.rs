@@ -95,6 +95,9 @@ pub(crate) fn prepare_rotation_backup_material(
     )?;
     // Open the exact replacement envelope before admitting any irreversible effect.
     let (restored, version) = super::backup_body::decrypt_mls_account_secret_backup(
+        &signer
+            .verifying_key()
+            .context("missing rotation signer public key")?,
         normalized.as_bytes(),
         &serde_json::to_value(&account_body)?,
     )?;
@@ -511,6 +514,11 @@ async fn drive_security_rotation(
                 secure_store.as_ref(),
                 authority,
                 &revoke.device_id,
+                rotation
+                    .revoke_command_outcome
+                    .as_ref()
+                    .context("accepted rotation lacks revoke decision")?
+                    .decided_at,
             )
             .await?;
             crate::identity::device_directory::invalidate_actor(&authority.to_string());

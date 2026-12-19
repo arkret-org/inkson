@@ -238,7 +238,7 @@ impl UnlockController {
                                         &api, secure, authority, &device_id,
                                         payload, recovery_private_key, policy, verified_history,
                                     ).await?;
-                                    crate::mls::account_recovery::restore_mls_account_secret_with_recovery_key_from_payload(
+                                    crate::mls::account_recovery::restore_mls_account_secret_with_recovery_key_from_payload(&api,
                                         payload,
                                         secure,
                                         authority,

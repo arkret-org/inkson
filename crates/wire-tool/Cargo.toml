@@ -4,6 +4,8 @@ version = "0.3.0"
 edition = "2024"
 rust-version = "1.99"
 publish = false
+autobins = false
+autolib = false
 
 [[bin]]
 name = "inkson-wire"

@@ -605,6 +605,8 @@ export function inksonWire<T>(command: InksonWireCommand, input: unknown): T {
             "--quiet",
             "--profile",
             "joint-e2e",
+            "--package",
+            "inkson-wire-tool",
             "--features",
             "spec-conformance",
             "--bin",

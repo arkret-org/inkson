@@ -970,7 +970,7 @@ pub(super) fn two_member_group_with_bob_snapshot(
     // Recovery must merge the exact staged own Commit after serialization,
     // without a moving current result or a new Add/KeyPackage claim.
     let staged = alice_group.export_state_record().unwrap();
-    let mut recovered = arkret_sdk::ArkretMlsGroup::restore_from_state_record(&staged).unwrap();
+    let mut recovered = arkret_sdk::ArkretMlsGroup::restore_test_codec_group(&staged).unwrap();
     let wrong_base = arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [0x53; 32]);
     assert!(
         recovered

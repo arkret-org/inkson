@@ -481,9 +481,6 @@ dependencies = [
  "arkret-schema",
  "arkret-signatures",
  "arkret-wire",
- "ed25519-dalek",
- "jiff",
- "serde",
  "serde_json",
  "thiserror 2.0.21",
  "url",
@@ -565,7 +562,6 @@ dependencies = [
  "arkret-models-identity",
  "arkret-models-kernel",
  "arkret-wire",
- "jiff",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -654,7 +650,6 @@ version = "0.3.0"
 dependencies = [
  "atomic-write-file",
  "chacha20poly1305",
- "futures-util",
  "getrandom 0.4.3",
  "hkdf",
  "libc",
@@ -692,8 +687,6 @@ dependencies = [
  "arkret-signatures",
  "arkret-wire",
  "ed25519-dalek",
- "hkdf",
- "hmac",
  "jiff",
  "openmls",
  "openmls_basic_credential",
@@ -701,10 +694,8 @@ dependencies = [
  "openmls_traits",
  "serde",
  "serde_json",
- "sha2 0.11.1",
  "thiserror 2.0.21",
  "tls_codec",
- "unicode-normalization",
  "uuid",
  "zeroize",
 ]
@@ -745,8 +736,6 @@ dependencies = [
  "sha2 0.11.1",
  "thiserror 2.0.21",
  "unicode-normalization",
- "uuid",
- "zeroize",
 ]
 
 [[package]]
@@ -887,7 +876,6 @@ dependencies = [
  "arkret-models-identity",
  "arkret-models-kernel",
  "arkret-push",
- "arkret-schema",
  "arkret-wire",
  "base64 0.23.1",
  "ed25519-dalek",
@@ -952,6 +940,7 @@ dependencies = [
  "url",
  "uuid",
  "web-time",
+ "zeroize",
 ]
 
 [[package]]
@@ -11267,6 +11256,7 @@ version = "1.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e13084392c5e4bc371903e2935a5eaeed24905a7511356b883835e18a78f6879"
 dependencies = [
+ "serde",
  "zeroize_derive",
 ]
 

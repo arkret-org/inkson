@@ -11,7 +11,7 @@ repository = "https://github.com/arkret-org/inkson"
 [workspace]
 resolver = "3"
 members = ["crates/wire-tool"]
-default-members = [".", "crates/wire-tool"]
+default-members = ["."]
 
 [workspace.lints.rust]
 unsafe_code = "deny"
@@ -87,9 +87,7 @@ desktop = [
     "dep:wingy-win32", "dep:embed-resource", "dep:tracing-subscriber",
 ]
 web = ["app", "glory/web"]
-# Deferred protocol surfaces are compiled by default for unit coverage but
-# hidden from the local 1.0 UI unless explicitly opted in.
-# Retained for existing build invocations. Access is checked per Realm.
+# Explicitly selected by the wire harness and joint client tests.
 spec-conformance = []
 # Test-only wasm escape hatch for Playwright/cotest fixtures that must inject a
 # real session grant and grant-binding seed before IndexedDB is ready. Production

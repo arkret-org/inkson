@@ -93,7 +93,7 @@ Browser workflow verification uses Playwright with mocked Arkret HTTP endpoints:
 
 ```powershell
 $inksonMetadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
-cargo build --locked --profile joint-e2e --no-default-features --features spec-conformance --bin inkson-wire
+cargo build --locked --profile joint-e2e --no-default-features --package inkson-wire-tool --features spec-conformance --bin inkson-wire
 $env:INKSON_WIRE_BIN = Join-Path $inksonMetadata.target_directory "joint-e2e/inkson-wire.exe"
 npm ci
 npm run e2e

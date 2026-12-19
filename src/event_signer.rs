@@ -383,11 +383,15 @@ impl InksonEventSigner {
 
     /// The independently captured Ed25519 public key, without exporting a seed.
     pub fn public_key_multibase(&self) -> Option<String> {
+        self.verifying_key()
+            .map(|key| crate::identity::did_key::encode_ed25519_did_key_multibase(&key))
+    }
+
+    pub(crate) fn verifying_key(&self) -> Option<ed25519_dalek::VerifyingKey> {
         self.verification_public_key
             .ed25519_bytes()
             .ok()
             .and_then(|bytes| ed25519_dalek::VerifyingKey::from_bytes(&bytes).ok())
-            .map(|key| crate::identity::did_key::encode_ed25519_did_key_multibase(&key))
     }
 
     /// The captured raw 32-byte Ed25519 public key as
@@ -1581,7 +1585,8 @@ mod tests {
                 .executed_by
                 .as_ref()
                 .unwrap()
-                .signing_principal_id().unwrap()
+                .signing_principal_id()
+                .unwrap()
                 .as_str(),
             "ak:did_core:web:controller.example"
         );

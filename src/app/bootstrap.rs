@@ -947,7 +947,7 @@ mod tests {
                 let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
                     .decode(store.get_secret(key).unwrap().unwrap())
                     .unwrap();
-                arkret_sdk::ArkretMlsIdentity::restore_from_private_state(
+                arkret_sdk::ArkretMlsIdentity::restore_test_codec_identity(
                     arkret_sdk::ActorId::account(account.clone()),
                     arkret_sdk::MlsEndpointIdentity::HumanDevice {
                         principal_id: account.principal_id.clone(),

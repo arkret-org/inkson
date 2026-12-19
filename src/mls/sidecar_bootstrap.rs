@@ -1442,7 +1442,7 @@ pub(crate) mod tests {
             .unwrap();
         f.remaining.install_test_leaf_bindings(endpoints).unwrap();
         f.remaining =
-            ArkretMlsGroup::restore_from_state_record(&f.remaining.export_state_record().unwrap())
+            ArkretMlsGroup::restore_test_codec_group(&f.remaining.export_state_record().unwrap())
                 .unwrap();
         assert_eq!(f.paused.epoch(), 2);
         let leaves = recovered.verified_leaf_bindings().unwrap();
@@ -1688,7 +1688,7 @@ pub(crate) mod tests {
             .export_secret("sidecar-repair-test", b"rotation", 32)
             .unwrap();
         let mut old_peer =
-            ArkretMlsGroup::restore_from_state_record(&f.paused.export_state_record().unwrap())
+            ArkretMlsGroup::restore_test_codec_group(&f.paused.export_state_record().unwrap())
                 .unwrap();
         let next = binding(
             &f.scope,

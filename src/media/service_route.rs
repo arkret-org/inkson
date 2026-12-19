@@ -402,38 +402,26 @@ async fn fetch_current_service_material(
                 .await
                 .context("did:webvh current document fetch failed")?;
                 let mut resolver = DidWebvhResolver::new();
-                resolver.insert_from_https_response(
+                let witness_url = DidWebvhResolver::witness_url(did)?;
+                let witness =
+                    super::http_fetch::fetch_did_bytes(http, &witness_url, ROUTE_FETCH_MAX_BYTES)
+                        .await
+                        .map(|(_, body)| body);
+                let (entries, witnesses) = resolver.insert_verified(
                     did,
                     arkret_identity::DidWebvhDocumentHttpResponse {
                         url: doc_url,
                         content_type: doc_type,
                         body: doc_body,
                     },
-                )?;
-                let verified_log =
-                    arkret_identity::verify_did_webvh_v1_chain_bytes(did, &log_body)?;
-                resolver.ingest_log(
-                    did,
                     arkret_identity::DidWebvhLogHttpResponse {
                         url: log_url,
                         content_type: log_type,
                         body: log_body,
                     },
+                    witness.as_deref(),
                 )?;
-                let mut witness_records = Vec::new();
-                let witness_url = DidWebvhResolver::witness_url(did)?;
-                if let Some((_, bytes)) =
-                    super::http_fetch::fetch_did_bytes(http, &witness_url, ROUTE_FETCH_MAX_BYTES)
-                        .await
-                {
-                    resolver.ingest_witness_records(did, &bytes)?;
-                    witness_records = serde_json::from_slice(&bytes)?;
-                }
-                return Ok((
-                    resolver.resolve_did(did)?,
-                    verified_log.raw_entries,
-                    witness_records,
-                ));
+                return Ok((resolver.resolve_did(did)?, entries, witnesses));
             }
             _ => anyhow::bail!("unsupported service DID method"),
         }

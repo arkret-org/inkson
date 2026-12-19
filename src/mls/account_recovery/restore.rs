@@ -356,6 +356,7 @@ async fn hydrate_mls_restore_payload_with_unlock_proof(
 /// Import the account checkpoint secret from a complete authenticated backup list.
 /// This never installs MLS private state or marks historical content as recovered.
 pub async fn restore_mls_account_secret_with_passphrase_from_payload(
+    api: &crate::transport::TransportClient,
     list_payload: &Value,
     secure_store: &dyn crate::secure_key_store::SecureKeyStore,
     authority: &arkret_sdk::AccountId,
@@ -384,7 +385,8 @@ pub async fn restore_mls_account_secret_with_passphrase_from_payload(
             .map(serde_json::from_value::<arkret_models_crypto::KeyBackup>)
             .collect::<std::result::Result<Vec<_>, _>>()?;
         verify_series_chain(&tail, &chain).map_err(|error| anyhow!("{error}"))?;
-        let keybag = decrypt_account_secret_keybag(passphrase, &secret_body)?;
+        let trusted_key = accepted_backup_key(api, authority, list_payload, &tail).await?;
+        let keybag = decrypt_account_secret_keybag(&trusted_key, passphrase, &secret_body)?;
         crate::mls::runtime::replace_account_mls_secret_versions(
             secure_store,
             authority,
@@ -418,6 +420,7 @@ pub async fn restore_mls_account_secret_with_passphrase_from_payload(
 /// Open the policy-bound account checkpoint secret with the backup HPKE key.
 /// Historical originals and fresh MLS membership require their own verification.
 pub async fn restore_mls_account_secret_with_recovery_key_from_payload(
+    api: &crate::transport::TransportClient,
     list_payload: &Value,
     secure_store: &dyn crate::secure_key_store::SecureKeyStore,
     authority: &arkret_sdk::AccountId,
@@ -436,7 +439,15 @@ pub async fn restore_mls_account_secret_with_recovery_key_from_payload(
         super::upload::active_recovery_backup_recipient(policy, authority, actor_id, &public)?;
     let secret_body = select_mls_account_secret_backup_for_recipient(list_payload, &recipient)
         .ok_or_else(|| anyhow!("no account-secret backup for this active recovery recipient"))?;
+    let trusted_key = accepted_backup_key(
+        api,
+        authority,
+        list_payload,
+        &serde_json::from_value(secret_body.clone())?,
+    )
+    .await?;
     let keybag = open_account_secret_keybag(
+        &trusted_key,
         recovery_private_key,
         &secret_body,
         (policy_id.as_str(), revision),
@@ -479,6 +490,7 @@ pub async fn auto_restore_mls_account_secret_with_passphrase(
     // Fetch complete material before importing the account checkpoint key.
     let payload = fetch_mls_restore_payload_with_unlock_proof(api, actor_id, device_id).await?;
     restore_mls_account_secret_with_passphrase_from_payload(
+        api,
         &payload,
         secure_store,
         authority,
@@ -513,4 +525,23 @@ pub fn mls_backup_prompt_required(
         crate::mls::runtime::load_account_mls_secret(secure_store, authority),
         Ok(Some(_))
     )
+}
+
+async fn accepted_backup_key(
+    api: &crate::transport::TransportClient,
+    authority: &arkret_sdk::AccountId,
+    payload: &Value,
+    backup: &arkret_sdk::KeyBackup,
+) -> Result<ed25519_dalek::VerifyingKey> {
+    let http = api.sdk_http_client()?;
+    let source = crate::transport::own_station_results::client_for_http(&http).await?;
+    let state = super::current_basis::state_from_payload(payload)?;
+    super::current_basis::verify_envelope_source(
+        &http,
+        &source,
+        authority,
+        &state.control_realm_id,
+        backup,
+    )
+    .await
 }

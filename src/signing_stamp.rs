@@ -5,7 +5,7 @@ use garth::{StampFloor, StampFloorUpdate};
 
 pub(crate) async fn issue_protocol_hlc(realm_id: &str) -> anyhow::Result<arkret_sdk::Hlc> {
     let realm = arkret_sdk::RealmId::new(realm_id.to_owned())?;
-    issue_hlc(HlcScope::Realm(realm.as_str())).await
+    issue_hlc(HlcScope::Realm(&realm)).await
 }
 
 /// Before the event-derived PCR/Realm exists, use the authenticated Station
@@ -13,7 +13,7 @@ pub(crate) async fn issue_protocol_hlc(realm_id: &str) -> anyhow::Result<arkret_
 pub(crate) async fn issue_station_scoped_hlc(
     station_id: &arkret_sdk::DidCoreId,
 ) -> anyhow::Result<arkret_sdk::Hlc> {
-    issue_hlc(HlcScope::Deployment(station_id.as_str())).await
+    issue_hlc(HlcScope::Deployment(station_id)).await
 }
 
 const LOCAL_STAMP_FLOOR_KEY: &str = "inkson.hlc.local-node-floor.v1";

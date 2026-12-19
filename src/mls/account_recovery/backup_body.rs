@@ -163,10 +163,11 @@ pub fn build_mls_account_secret_backup_successor_body_with_kek_and_version(
 /// `key_commitment`, recomputes the spec §7.5 deterministic nonce, binds the
 /// AEAD AAD, then decrypts.
 pub fn decrypt_mls_account_secret_backup(
+    trusted_key: &ed25519_dalek::VerifyingKey,
     passphrase: &[u8],
     body: &Value,
 ) -> Result<(Vec<u8>, u64)> {
-    let items = decrypt_account_secret_keybag(passphrase, body)?;
+    let items = decrypt_account_secret_keybag(trusted_key, passphrase, body)?;
     let latest = items
         .secrets
         .last()
@@ -253,12 +254,17 @@ pub fn ensure_recovery_public_key_backup_policy_matches(
 /// The envelope's `recovery_policy_ref` must match the accepted policy before
 /// the HPKE open.
 pub fn open_mls_account_secret_recovery_public_key_backup(
+    trusted_key: &ed25519_dalek::VerifyingKey,
     recovery_private_key: &[u8],
     body: &Value,
     expected_recovery_policy_ref: (&str, u64),
 ) -> Result<(String, u64)> {
-    let items =
-        open_account_secret_keybag(recovery_private_key, body, expected_recovery_policy_ref)?;
+    let items = open_account_secret_keybag(
+        trusted_key,
+        recovery_private_key,
+        body,
+        expected_recovery_policy_ref,
+    )?;
     let latest = items
         .secrets
         .last()
@@ -330,19 +336,26 @@ fn account_secret_keybag(
 }
 
 pub(super) fn decrypt_account_secret_keybag(
+    trusted_key: &ed25519_dalek::VerifyingKey,
     passphrase: &[u8],
     body: &Value,
 ) -> Result<RecoveredAccountKeybag> {
-    account_secret_keybag(open_passphrase_kdf_backup_body(passphrase, body)?)
+    account_secret_keybag(open_passphrase_kdf_backup_body(
+        trusted_key,
+        passphrase,
+        body,
+    )?)
 }
 
 pub(super) fn open_account_secret_keybag(
+    trusted_key: &ed25519_dalek::VerifyingKey,
     private_key: &[u8],
     body: &Value,
     policy: (&str, u64),
 ) -> Result<RecoveredAccountKeybag> {
     ensure_recovery_public_key_backup_policy_matches(body, policy)?;
     account_secret_keybag(crate::key_backup::open_recovery_public_key_backup_body(
+        trusted_key,
         private_key,
         body,
     )?)

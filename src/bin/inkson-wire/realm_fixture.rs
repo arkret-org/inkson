@@ -242,21 +242,19 @@ impl Builder {
         )?;
         let did = Did::new(inception.did.clone())?;
         let mut resolver = arkret_identity::DidWebvhResolver::new();
-        resolver.insert_from_https_response(
+        resolver.insert_verified(
             &did,
             arkret_identity::DidWebvhDocumentHttpResponse {
                 url: arkret_identity::DidWebvhResolver::document_url(&did)?,
                 content_type: "application/json".into(),
                 body: serde_json::to_vec(&inception.log_entry["state"])?,
             },
-        )?;
-        resolver.ingest_log(
-            &did,
             arkret_identity::DidWebvhLogHttpResponse {
                 url: arkret_identity::DidWebvhResolver::log_url(&did)?,
                 content_type: "application/jsonl".into(),
                 body: serde_json::to_vec(&inception.log_entry)?,
             },
+            None,
         )?;
         resolver.resolve_did(&did)?;
         let principal = arkret_wire::project_did_to_core_id(&did)?;

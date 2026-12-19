@@ -124,12 +124,13 @@ pub fn build_passphrase_kdf_backup_successor_body(
 /// `passphrase_kdf` envelope and `open_vault` it with `passphrase`. Verifies the
 /// `key_commitment` and recomputes the deterministic nonce.
 pub fn open_passphrase_kdf_backup_body(
+    trusted_key: &ed25519_dalek::VerifyingKey,
     passphrase: &[u8],
     body: &Value,
 ) -> anyhow::Result<arkret_sdk::KeyBackupPlaintext> {
     let envelope: arkret_models_crypto::KeyBackup = serde_json::from_value(body.clone())
         .map_err(|error| anyhow::anyhow!("parse key backup: {error}"))?;
-    arkret_crypto::backup::decrypt_key_backup_envelope(passphrase, &envelope)
+    arkret_crypto::backup::decrypt_key_backup_envelope(trusted_key, passphrase, &envelope)
         .map_err(|error| anyhow::anyhow!("decrypt key backup: {error}"))
 }
 
@@ -376,12 +377,13 @@ fn build_recovery_public_key_backup_body_for_items_and_index_in_series(
 /// Spec §7.5.2 reader: rebuild the HPKE `info` + `aad` from a stored
 /// `recovery_public_key` envelope and HPKE-open it with `recovery_private_key`.
 pub fn open_recovery_public_key_backup_body(
+    trusted_key: &ed25519_dalek::VerifyingKey,
     recovery_private_key: &[u8],
     body: &Value,
 ) -> anyhow::Result<arkret_sdk::KeyBackupPlaintext> {
     let body = serde_json::from_value::<KeyBackup>(body.clone())
         .map_err(|error| anyhow::anyhow!("typed recovery_public_key backup: {error}"))?;
-    body.validate()?;
+    arkret_crypto::backup::verify_key_backup_signature(trusted_key, &body)?;
     let enc_b64 = body.encryption.aead.enc.as_ref().ok_or_else(|| {
         anyhow::anyhow!("recovery_public_key envelope missing encryption.aead.enc")
     })?;

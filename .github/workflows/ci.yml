@@ -362,7 +362,7 @@ jobs:
         working-directory: inkson
         run: |
           cargo metadata --locked --no-deps --format-version 1 > "$RUNNER_TEMP/inkson-e2e-metadata.json"
-          cargo build --locked --profile joint-e2e --features spec-conformance --bin inkson-wire --message-format=json-render-diagnostics > "$RUNNER_TEMP/inkson-e2e-build.jsonl"
+          cargo build --locked --profile joint-e2e --package inkson-wire-tool --features spec-conformance --bin inkson-wire --message-format=json-render-diagnostics > "$RUNNER_TEMP/inkson-e2e-build.jsonl"
           python3 - <<'PY'
           import json
           import os
@@ -387,7 +387,7 @@ jobs:
 
       - name: Native E2E fixture Clippy
         working-directory: inkson
-        run: cargo clippy --locked --profile joint-e2e --features spec-conformance --bin inkson-wire -- -D warnings
+        run: cargo clippy --locked --profile joint-e2e --package inkson-wire-tool --features spec-conformance --bin inkson-wire -- -D warnings
 
       - name: Native fixture and response contracts
         working-directory: inkson

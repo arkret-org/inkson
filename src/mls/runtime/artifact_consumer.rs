@@ -316,7 +316,11 @@ pub(crate) async fn install_accepted_welcome(
     )
     .map_err(describe)?
     .ok_or_else(|| "accepted Welcome KeyPackage private state is unavailable".to_owned())?;
-    let identity = arkret_sdk::ArkretMlsIdentity::restore_from_private_state(
+    #[cfg(not(test))]
+    let restore = arkret_sdk::ArkretMlsIdentity::restore_from_private_state;
+    #[cfg(test)]
+    let restore = arkret_sdk::ArkretMlsIdentity::restore_test_codec_identity;
+    let identity = restore(
         delivery.recipient_actor_id.clone(),
         endpoint.clone(),
         &private_state,
@@ -2132,7 +2136,7 @@ mod tests {
         );
         let pending = serde_json::to_vec(&group.export_state_record().unwrap()).unwrap();
         let restore = || {
-            arkret_sdk::ArkretMlsGroup::restore_from_state_record(
+            arkret_sdk::ArkretMlsGroup::restore_test_codec_group(
                 &serde_json::from_slice(&pending).unwrap(),
             )
             .unwrap()
@@ -2179,7 +2183,7 @@ mod tests {
             )
             .is_err()
         );
-        let mut unstaged = arkret_sdk::ArkretMlsGroup::restore_from_state_record(&before).unwrap();
+        let mut unstaged = arkret_sdk::ArkretMlsGroup::restore_test_codec_group(&before).unwrap();
         assert!(
             install_staged_outbound_commit(&mut unstaged, &accepted, &base, &account, &device, &[])
                 .is_err()

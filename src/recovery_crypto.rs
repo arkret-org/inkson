@@ -16,16 +16,21 @@ pub const IDENTITY_RECOVERY_ENTROPY_BYTES: usize = 32;
 /// Generate a fresh 24-word BIP-39 identity recovery secret.
 pub fn generate_recovery_key() -> Result<String> {
     arkret_crypto::identity_root::generate_bip39_identity_recovery_mnemonic()
+        .map(|mut words| std::mem::take(&mut *words))
         .map_err(|error| anyhow!("recovery key generation: {error}"))
 }
 
 #[cfg(test)]
 pub fn format_recovery_key(bytes: &[u8]) -> String {
-    arkret_crypto::identity_root::format_bip39_identity_recovery_mnemonic(bytes).unwrap_or_default()
+    arkret_crypto::identity_root::format_bip39_identity_recovery_mnemonic(bytes)
+        .map(|mut words| std::mem::take(&mut *words))
+        .unwrap_or_default()
 }
 
 pub fn normalize_recovery_key_input(input: &str) -> Option<String> {
-    arkret_crypto::identity_root::normalize_bip39_identity_recovery_mnemonic(input).ok()
+    arkret_crypto::identity_root::normalize_bip39_identity_recovery_mnemonic(input)
+        .ok()
+        .map(|mut words| std::mem::take(&mut *words))
 }
 
 pub fn recovery_key_confirmation_matches(recovery_key: &str, confirmation: &str) -> bool {
