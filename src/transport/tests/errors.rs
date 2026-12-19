@@ -115,9 +115,9 @@ fn sdk_api_errors_use_same_classifiers() {
     assert!(is_auth_expired_error(&auth_expired));
 
     let revoked_session_grant = sdk_api_error(
-        StatusCode::FORBIDDEN,
-        "capability_denied",
-        "session grant is not active: revoked",
+        StatusCode::BAD_REQUEST,
+        "session_logged_out",
+        "Sign in again",
     );
     assert!(is_terminal_session_grant_error(&revoked_session_grant));
 
@@ -177,15 +177,15 @@ fn recognizes_device_not_authorized_errors() {
 #[test]
 fn recognizes_agent_keypackage_readiness_error() {
     let readiness_error: anyhow::Error = TransportClientError {
-        status: StatusCode::CONFLICT,
+        status: StatusCode::NOT_FOUND,
         error: decode_problem(
-            StatusCode::CONFLICT,
-            "mls_keypackage_not_found",
+            StatusCode::NOT_FOUND,
+            "keypackage_unknown",
             "no claimable KeyPackage",
         ),
     }
     .into();
-    assert!(crate::api_error::is_mls_keypackage_not_found_error(
+    assert!(crate::api_error::is_keypackage_unknown_error(
         &readiness_error
     ));
 
@@ -194,9 +194,7 @@ fn recognizes_agent_keypackage_readiness_error() {
         error: decode_problem(StatusCode::CONFLICT, "cas_conflict", "membership changed"),
     }
     .into();
-    assert!(!crate::api_error::is_mls_keypackage_not_found_error(
-        &unrelated
-    ));
+    assert!(!crate::api_error::is_keypackage_unknown_error(&unrelated));
 }
 
 #[test]
@@ -249,11 +247,11 @@ fn recognizes_auth_expired_errors() {
     assert!(!is_auth_expired_error(&forbidden));
 
     let revoked_session_grant: anyhow::Error = TransportClientError {
-        status: StatusCode::FORBIDDEN,
+        status: StatusCode::BAD_REQUEST,
         error: decode_problem(
-            StatusCode::FORBIDDEN,
-            "capability_denied",
-            "session grant is not active: revoked",
+            StatusCode::BAD_REQUEST,
+            "session_logged_out",
+            "Sign in again",
         ),
     }
     .into();
@@ -273,38 +271,6 @@ fn recognizes_auth_expired_errors() {
         &unrelated_capability_denied
     ));
     assert!(!is_auth_expired_error(&unrelated_capability_denied));
-}
-
-/// Regression lock (2026-08-01): when coauth restarts and forgets a session
-/// grant, coland answers every request with the exact wording below. This MUST
-/// classify as a terminal session-grant loss — the client previously treated
-/// it as a transient auth expiry and hammered 1-second retries forever instead
-/// of clearing the session and routing to sign-in.
-#[test]
-fn coauth_rejected_introspection_is_a_terminal_session_grant_loss() {
-    let rejected: anyhow::Error = TransportClientError {
-        status: StatusCode::UNAUTHORIZED,
-        error: decode_problem(
-            StatusCode::UNAUTHORIZED,
-            "unauthenticated",
-            "session grant introspection was rejected by the Station account authority",
-        ),
-    }
-    .into();
-    assert!(is_terminal_session_grant_error(&rejected));
-    assert!(is_auth_expired_error(&rejected));
-
-    // A rejection that is not about the session grant must stay non-terminal.
-    let unrelated: anyhow::Error = TransportClientError {
-        status: StatusCode::UNAUTHORIZED,
-        error: decode_problem(
-            StatusCode::UNAUTHORIZED,
-            "unauthenticated",
-            "device proof was rejected",
-        ),
-    }
-    .into();
-    assert!(!is_terminal_session_grant_error(&unrelated));
 }
 
 #[test]

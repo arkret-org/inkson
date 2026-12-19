@@ -178,10 +178,17 @@ fn parse_rich_message_body(body: &str, declared_markdown: bool) -> Vec<ContentBl
         push_text_chunk(&chunk, out, declared_markdown);
     };
 
-    let mut code = MdParser::new(body)
+    let mut code = MdParser::new_ext(body, markdown_options())
         .into_offset_iter()
         .filter_map(|(event, range)| {
-            matches!(event, Event::Start(Tag::CodeBlock(_) | Tag::HtmlBlock)).then_some(range)
+            matches!(
+                event,
+                Event::Start(Tag::CodeBlock(_) | Tag::HtmlBlock)
+                    | Event::Code(_)
+                    | Event::Html(_)
+                    | Event::InlineHtml(_)
+            )
+            .then_some(range)
         })
         .collect::<Vec<_>>()
         .into_iter()
@@ -349,9 +356,23 @@ fn classify_blob_ref(blob_ref: &str) -> ContentBlock {
 /// the original visible text.
 fn extract_bare_urls(chunk: &str) -> Vec<String> {
     let mut urls: Vec<String> = Vec::new();
-    for token in chunk.split_whitespace() {
-        if is_bare_url(token) {
-            urls.push(strip_trailing_punct(token).to_owned());
+    let mut skip_until = 0;
+    for (event, range) in MdParser::new_ext(chunk, markdown_options()).into_offset_iter() {
+        if range.start < skip_until {
+            continue;
+        }
+        match event {
+            Event::Start(
+                Tag::CodeBlock(_) | Tag::HtmlBlock | Tag::Link { .. } | Tag::Image { .. },
+            ) => {
+                skip_until = range.end;
+            }
+            Event::Text(text) => {
+                for token in text.split_whitespace().filter(|token| is_bare_url(token)) {
+                    urls.push(strip_trailing_punct(token).to_owned());
+                }
+            }
+            _ => {}
         }
     }
     urls
@@ -896,6 +917,12 @@ mod tests {
             "raw HTML leaked through: {html}"
         );
         assert!(html.contains("&lt;script&gt;"));
+    }
+
+    #[test]
+    fn bare_previews_only_use_prose() {
+        let prose = "    https://a.example/indented\n\n`https://a.example/inline` [https://a.example/link](https://a.example/target) https://a.example/plain";
+        assert_eq!(extract_bare_urls(prose), vec!["https://a.example/plain"]);
     }
 
     #[test]

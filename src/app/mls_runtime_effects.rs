@@ -363,7 +363,7 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
                 // publish is deduped on `seen_publish_key` (set before the spawn).
                 // Failures clear that key after bounded backoff below; otherwise a
                 // single transient error would leave every later invite stuck at
-                // `mls_keypackage_not_found`.
+                // `keypackage_unknown`.
                 // Reading both signals subscribes this effect, so it re-fires and
                 // publishes once the device becomes authorized.
                 if !device_authorization_check_complete.get() || needs_device_authorization.get() {

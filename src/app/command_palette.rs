@@ -109,6 +109,19 @@ pub(super) fn command_palette(
         let context = context.clone();
         let ui = ui.clone();
         move || {
+            if !ui.search_open.get() {
+                let results = sapid::CommandResults {
+                    actions: Vec::new(),
+                    groups: Vec::new(),
+                };
+                return (
+                    sapid::CommandResponse {
+                        query: String::new(),
+                        results,
+                    },
+                    std::collections::BTreeMap::new(),
+                );
+            }
             let query = ui.search_query.get();
             let _ = context.locale.get();
             let _ = context.state_revision.get();

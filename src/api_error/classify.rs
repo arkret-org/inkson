@@ -29,32 +29,14 @@ pub(crate) fn is_realm_bootstrap_temporarily_unavailable_detail(detail: Option<&
     })
 }
 
-pub fn is_mls_keypackage_not_found_error(error: &anyhow::Error) -> bool {
-    api_error_status_and_envelope(error).is_some_and(|(_, envelope)| {
-        envelope.code() == "mls_keypackage_not_found"
-            || envelope.detail.contains("mls_keypackage_not_found")
-            || envelope
-                .extensions
-                .get("reason_code")
-                .and_then(serde_json::Value::as_str)
-                == Some("mls_keypackage_not_found")
+pub fn is_keypackage_unknown_error(error: &anyhow::Error) -> bool {
+    api_error_status_and_envelope(error).is_some_and(|(status, envelope)| {
+        status == StatusCode::NOT_FOUND
+            && envelope.code() == arkret_sdk::error_codes::ErrorCode::KEYPACKAGE_UNKNOWN
     })
 }
 
-/// True when the server has *definitively* told us the session is dead.
-///
-/// We require an explicit error envelope code that names session loss
-/// (`auth_expired`, `unauthenticated`, `soft_logged_out`)
-/// on HTTP 401, or a session-grant-specific terminal denial such as
-/// `capability_denied` / `session grant is not active: revoked`.
-///
-/// A bare 401 with no structured envelope is treated as a transient denial
-/// — the caller should surface it to the user and let them retry rather
-/// than wiping their session, persisted config, and bouncing them to the
-/// sign-in page. The auto-retry layer in `send_with_retry` has already had
-/// its shot before any error reaches the UI, so the residual 401 is most
-/// often a reverse-proxy hiccup, a clock skew, or a server-side temp deny
-/// — not a permanently dead token.
+/// Only typed authentication errors indicate expiry. A bare 401 can come from a proxy.
 pub fn is_auth_expired_error(error: &anyhow::Error) -> bool {
     if is_terminal_session_grant_error(error) || is_device_revoked_error(error) {
         return true;
@@ -177,12 +159,7 @@ pub(crate) fn invite_live_target_occupied_details(
     })
 }
 
-/// True when the error envelope says the persisted coauth session grant
-/// itself is terminal (revoked, expired, locked, suspended, or otherwise
-/// not active). Coland currently maps these through `capability_denied`
-/// because the failure happens in the session-grant capability bridge, but
-/// the client must treat them as session loss, not as an ordinary Space/
-/// Strand capability denial.
+/// Only an explicit logout ends the session outside the refresh flow.
 pub fn is_terminal_session_grant_error(error: &anyhow::Error) -> bool {
     api_error_status_and_envelope(error)
         .is_some_and(|(status, envelope)| is_terminal_session_grant_api_error(status, envelope))
@@ -230,14 +207,8 @@ fn terminal_session_grant_replay_error(status: StatusCode, envelope: &Problem) -
 }
 
 fn is_terminal_session_grant_api_error(status: StatusCode, envelope: &Problem) -> bool {
-    let code = envelope.code();
-    let message = envelope.detail.to_ascii_lowercase();
-    (status == StatusCode::FORBIDDEN || status == StatusCode::UNAUTHORIZED)
-        && (code == arkret_sdk::error_codes::ErrorCode::CAPABILITY_DENIED
-            || code.ends_with(".capability_denied")
-            || code == arkret_sdk::error_codes::ErrorCode::UNAUTHENTICATED
-            || code == arkret_sdk::error_codes::ErrorCode::AUTH_EXPIRED)
-        && terminal_session_grant_message(&message)
+    status == StatusCode::BAD_REQUEST
+        && envelope.code() == arkret_sdk::error_codes::ErrorCode::SESSION_LOGGED_OUT
 }
 
 fn terminal_session_grant_refresh_code(code: &str) -> bool {
@@ -249,21 +220,6 @@ fn terminal_session_grant_refresh_code(code: &str) -> bool {
         arkret_sdk::error_codes::ErrorCode::DID_PROOF_REQUIRED,
     ]
     .contains(&code)
-}
-
-fn terminal_session_grant_message(message: &str) -> bool {
-    message.contains("session grant")
-        && (message.contains("revoked")
-            || message.contains("not active")
-            || message.contains("expired")
-            || message.contains("locked")
-            || message.contains("suspended")
-            // coland's introspection wording when the private authentication process no longer
-            // recognizes the grant at all (e.g. coauth restarted and lost
-            // it): "session grant introspection was rejected by the Auth
-            // Server". Without this arm the client kept the dead grant and
-            // retried every second instead of routing to sign-in.
-            || message.contains("rejected"))
 }
 
 /// Recognise a `rate_limited` (HTTP 429) error envelope from the

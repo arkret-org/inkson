@@ -679,7 +679,7 @@ impl RealmMembersController {
                     error = %err.display_diagnostic(),
                     "Agent add failed",
                 );
-                let message = if crate::api_error::is_mls_keypackage_not_found_error(err.inner()) {
+                let message = if crate::api_error::is_keypackage_unknown_error(err.inner()) {
                     "agent add failed: Agent runtime has not completed E2EE KeyPackage publication"
                         .to_owned()
                 } else {

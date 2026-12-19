@@ -871,7 +871,7 @@ pub(crate) async fn bootstrap_mls_welcome_for_scope(
     if applied > 0 {
         // Joining consumed one of this device's published single-use
         // KeyPackages, so refill the inventory before the next invite can
-        // fail with `mls_keypackage_not_found`.
+        // fail with `keypackage_unknown`.
         ensure_local_mls_key_package_inventory(
             base_url.clone(),
             session_credential.clone(),

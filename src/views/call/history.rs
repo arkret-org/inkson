@@ -2,8 +2,6 @@
 //! does not grant Blob access or make a pending result playable.
 #[cfg(target_os = "windows")]
 mod desktop;
-#[cfg(all(windows, feature = "spec-conformance", feature = "desktop"))]
-pub(crate) use desktop::{interactive_playback, probe_playback};
 use std::rc::Rc;
 
 use anyhow::{Context as _, ensure};
@@ -12,6 +10,8 @@ use arkret_sdk::{
     ActorId, CallRecordingState, CallTranscriptState, CommittedEventView, CurrentSelector,
     CurrentState, EndpointId, EventKind, ScopeRef, StreamRef,
 };
+#[cfg(all(windows, feature = "spec-conformance", feature = "desktop"))]
+pub(crate) use desktop::{interactive_playback, probe_playback};
 use garth::mls::content_roots::{AcceptedCaptureHistory, ContentRootVault};
 use garth::own_station_results::{OwnStationReplica, consume_bound_snapshot};
 use glory::prelude::*;
@@ -78,16 +78,13 @@ fn open_capture_access_retained(
     let Ok(stream) = StreamRef::from_scope(parent, None) else {
         return false;
     };
-    if let Some(view) = store.call_product_view(realm_id.as_str())
-        && !view.entries.is_empty()
-        && !view
-            .entries
-            .iter()
-            .any(|entry| entry == row && ready(entry, &stream))
-    {
-        return false;
-    }
-    true
+    store
+        .call_product_view(realm_id.as_str())
+        .is_some_and(|view| {
+            view.entries
+                .iter()
+                .any(|entry| entry == row && ready(entry, &stream))
+        })
 }
 
 async fn load(
