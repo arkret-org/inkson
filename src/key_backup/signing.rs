@@ -251,7 +251,7 @@ pub async fn fetch_key_backup_with_device_unlock_proof(
     .await
 }
 
-pub(crate) fn key_backup_unlock_retry_delay(error: &anyhow::Error) -> Option<std::time::Duration> {
+fn key_backup_unlock_retry_delay(error: &anyhow::Error) -> Option<std::time::Duration> {
     let delay = error
         .downcast_ref::<KeyBackupUnlockBackoff>()
         .map(KeyBackupUnlockBackoff::retry_after_ms)
@@ -259,10 +259,14 @@ pub(crate) fn key_backup_unlock_retry_delay(error: &anyhow::Error) -> Option<std
     Some(std::time::Duration::from_millis(delay))
 }
 
-async fn retry_key_backup_unlock<T, F, R, W, S>(mut fetch: F, mut wait: W) -> anyhow::Result<T>
+pub(crate) async fn retry_key_backup_unlock<T, E, F, R, W, S>(
+    mut fetch: F,
+    mut wait: W,
+    error_ref: fn(&E) -> &anyhow::Error,
+) -> Result<T, E>
 where
     F: FnMut() -> R,
-    R: std::future::Future<Output = anyhow::Result<T>>,
+    R: std::future::Future<Output = Result<T, E>>,
     W: FnMut(std::time::Duration) -> S,
     S: std::future::Future<Output = ()>,
 {
@@ -273,7 +277,7 @@ where
             Ok(body) => return Ok(body),
             Err(error) => error,
         };
-        let Some(delay) = key_backup_unlock_retry_delay(&error) else {
+        let Some(delay) = key_backup_unlock_retry_delay(error_ref(&error)) else {
             return Err(error);
         };
         if backoff.exhausted() {
@@ -308,6 +312,7 @@ pub(crate) async fn fetch_key_backup_with_device_unlock_proof_retrying(
             )
         },
         crate::runtime_helpers::sleep_for,
+        |error| error,
     )
     .await
 }
@@ -934,6 +939,7 @@ mod tests {
                     waits.push(delay);
                     std::future::ready(())
                 },
+                |error| error,
             )
             .await
             .unwrap();
@@ -951,12 +957,13 @@ mod tests {
             Some(std::time::Duration::from_millis(900))
         );
         let mut waited = false;
-        let rejected = retry_key_backup_unlock::<(), _, _, _, _>(
+        let rejected = retry_key_backup_unlock::<(), _, _, _, _, _>(
             || std::future::ready(Err(anyhow::anyhow!("signature invalid"))),
             |_| {
                 waited = true;
                 std::future::ready(())
             },
+            |error| error,
         )
         .await;
         assert!(rejected.is_err());

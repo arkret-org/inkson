@@ -38,22 +38,25 @@ where
     W: FnMut(Duration) -> S,
     S: Future<Output = ()>,
 {
-    loop {
-        #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
-        tracing::warn!(target: "mls_unlock", "MLS unlock: recovery fetch attempt");
-        let error = match mls_unlock_fetch_with_timeout(fetch()).await {
-            Ok(value) => return Ok(value),
-            Err(error) => error,
-        };
-        let Some(delay) = crate::key_backup::key_backup_unlock_retry_delay(error.inner()) else {
-            return Err(error);
-        };
-        #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
-        tracing::warn!(target: "mls_unlock", delay_ms = delay.as_millis() as u64, "MLS unlock: retry wait started");
-        wait(delay).await;
-        #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
-        tracing::warn!(target: "mls_unlock", "MLS unlock: retry wait completed");
-    }
+    crate::key_backup::retry_key_backup_unlock(
+        || {
+            #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
+            tracing::warn!(target: "mls_unlock", "MLS unlock: recovery fetch attempt");
+            mls_unlock_fetch_with_timeout(fetch())
+        },
+        |delay| {
+            #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
+            tracing::warn!(target: "mls_unlock", delay_ms = delay.as_millis() as u64, "MLS unlock: retry wait started");
+            let pending = wait(delay);
+            async move {
+                pending.await;
+                #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
+                tracing::warn!(target: "mls_unlock", "MLS unlock: retry wait completed");
+            }
+        },
+        ApiCallError::inner,
+    )
+    .await
 }
 
 #[derive(Clone)]
@@ -616,7 +619,7 @@ mod retry_tests {
 
     #[tokio::test]
     async fn rate_limit_waits_then_resumes_but_terminal_errors_stop() {
-        for (hint, expected) in [(Some(250), 250), (None, 60_000)] {
+        for (hint, expected) in [(Some(250), 1_000), (None, 1_000), (Some(5_000), 5_000)] {
             let mut results = std::collections::VecDeque::from([Err(rate_limit(hint)), Ok(7_u32)]);
             let mut delays = Vec::new();
             let restored = mls_unlock_fetch_with_retry(
@@ -629,9 +632,16 @@ mod retry_tests {
             .await
             .unwrap();
             assert_eq!(restored, 7);
-            assert_eq!(delays, vec![Duration::from_millis(expected)]);
+            assert_eq!(delays.len(), 1);
+            assert!((expected..=expected.max(1_200)).contains(&delays[0].as_millis()));
             assert!(results.is_empty());
         }
+        let over_budget = mls_unlock_fetch_with_retry::<(), _, _, _, _>(
+            || std::future::ready(Err(rate_limit(Some(301_000)))),
+            |_| async { panic!("must not wait beyond the retry window") },
+        )
+        .await;
+        assert!(over_budget.is_err());
         let mut waited = false;
         let rejected = mls_unlock_fetch_with_retry::<(), _, _, _, _>(
             || {

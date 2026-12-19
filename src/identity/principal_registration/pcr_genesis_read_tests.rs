@@ -84,7 +84,7 @@ pub(super) async fn assert_original_read(
         log_entries,
         ..
     } = anchor;
-    let document = json!({"did_document":normalized_did_document});
+    let document = json!({"did_document":normalized_did_document.to_w3c().unwrap()});
     let logs = json!({"did":anchor.did(),"method":arkret_sdk::DidMethodUri::Webvh,"native_history_supported":true,"entries":log_entries,"has_more":false});
     for case in [
         "valid",

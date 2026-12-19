@@ -93,8 +93,8 @@ async fn incompatible_history_keeps_neighbors_and_survives_an_incremental_write_
     let display: crate::state::MemberHandleCacheEntry = serde_json::from_value(serde_json::json!({
         "subject_account_id": crate::test_support::authority_at_station(
             "did:web:alice.example", "ak:did_core:web:station.example"),
-        "fetched_at": "2026-01-01T00:00:00Z",
-        "cache_expires_at": "2026-01-02T00:00:00Z"
+        "fetched_at": "2026-01-01T00:00:00.000Z",
+        "cache_expires_at": "2026-01-02T00:00:00.000Z"
     }))
     .unwrap();
     initial
