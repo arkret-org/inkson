@@ -207,27 +207,87 @@ pub(super) fn push_presence_visibility_account_data(
     };
 }
 
-/// Project the local per-realm watch levels into a spec-conformant
-/// `ak.push_rules` body (push-notifications.md §4) and sync it to coland.
-///
-/// Every emitted rule carries the MUST-on-wire `kind` (§4.2) and
-/// `evaluation_locus` (§4.3) fields. The rule chain is ordered highest
-/// priority first (first match wins):
-///
-/// 1. `override.priority` — critical/high/urgent always notify.
-/// 2. `override.mute-realm.{id}` — a `muted` realm suppresses *everything*, placed above the
-///    mention rule so even direct mentions are silenced (§4.3.2: `watch_state=muted` MUST converge
-///    to `dont_notify`).
-/// 3. `override.mention` — direct mentions notify (client locus: in an E2EE realm the mention lives
-///    in ciphertext, §4.5).
-/// 4. `underride.realm-mentions-only.{id}` — a `mentions_only` realm suppresses non-mention traffic
-///    (placed after the mention rule so mentions still get through). `participating` degrades to
-///    the same server-side rule offline (the server can't read the receiver watch cell to tell
-///    participation apart); the full `participating` semantics are resolved locally online via the
-///    watch gate in `notification_rules`.
-/// 5. `underride.realm-all.{id}` — an `all` realm notifies on every event.
-/// 6. `default.notify` — global catch-all: unset realms notify (the same baseline the in-app drawer
-///    uses for non-muted realms).
+const PRIORITIES: [&str; 4] = ["critical", "high", "priority", "urgent"];
+
+fn priority_rule_id(priority: &str) -> String {
+    format!("override.priority.{priority}")
+}
+
+/// Each field_match takes one string and each DND exception names one rule.
+fn watch_rules(
+    levels: &std::collections::BTreeMap<String, WatchLevel>,
+) -> arkret_sdk::push::PushRulesConfiguration {
+    use arkret_sdk::push::{
+        PushCondition as Condition, PushRule, PushRuleAction as Action, PushRuleKind as Kind,
+    };
+    let mut rules = Vec::new();
+    let mut push = |rule_id: String, kind, conditions, actions| {
+        rules.push(PushRule {
+            rule_id,
+            kind,
+            enabled: true,
+            evaluation_locus: "client".into(),
+            conditions,
+            actions,
+        })
+    };
+    let realm_match = |id: &str| {
+        vec![Condition::FieldMatch {
+            field: "scope_ref.realm_id".into(),
+            pattern: id.to_owned(),
+        }]
+    };
+    for (realm, level) in levels {
+        if *level == WatchLevel::Muted {
+            push(
+                format!("override.mute-realm.{realm}"),
+                Kind::Override,
+                realm_match(realm),
+                vec![Action::DontNotify],
+            );
+        }
+    }
+    for priority in PRIORITIES {
+        push(
+            priority_rule_id(priority),
+            Kind::Override,
+            vec![Condition::FieldMatch {
+                field: "priority".into(),
+                pattern: priority.into(),
+            }],
+            vec![Action::Notify, Action::Highlight, Action::SoundCritical],
+        );
+    }
+    push(
+        "override.mention".into(),
+        Kind::Override,
+        vec![Condition::MentionsActor {}],
+        vec![Action::Notify, Action::Highlight],
+    );
+    for (realm, level) in levels {
+        let (name, action) = match level {
+            WatchLevel::Muted => continue,
+            WatchLevel::All => ("realm-all", Action::Notify),
+            WatchLevel::MentionsOnly | WatchLevel::Participating => {
+                ("realm-mentions-only", Action::DontNotify)
+            }
+        };
+        push(
+            format!("underride.{name}.{realm}"),
+            Kind::Underride,
+            realm_match(realm),
+            vec![action],
+        );
+    }
+    push(
+        "default.notify".into(),
+        Kind::Underride,
+        vec![],
+        vec![Action::Notify],
+    );
+    arkret_sdk::push::PushRulesConfiguration { rules }
+}
+
 pub(super) fn push_notification_rules_account_data(
     context: Rc<InksonContext>,
     base_url: String,
@@ -237,81 +297,10 @@ pub(super) fn push_notification_rules_account_data(
     if api_token.trim().is_empty() {
         return;
     }
-    let mut rules = vec![json!({
-        "rule_id": "override.priority",
-        "kind": "override",
-        "enabled": true,
-        "evaluation_locus": "client",
-        "conditions": [
-            {"kind": "field_match", "field": "priority", "pattern": ["critical", "high", "urgent", "priority"]}
-        ],
-        "actions": ["notify", "highlight", "sound_critical"]
-    })];
-    // (2) muted realms — above the mention rule.
-    for (realm_id, level) in &realm_watch_levels {
-        if *level == WatchLevel::Muted {
-            rules.push(json!({
-                "rule_id": format!("override.mute-realm.{realm_id}"),
-                "kind": "override",
-                "enabled": true,
-                "evaluation_locus": "client",
-                "conditions": [
-                    {"kind": "field_match", "field": "scope_ref.realm_id", "pattern": realm_id}
-                ],
-                "actions": ["dont_notify"]
-            }));
-        }
-    }
-    // (3) global mention rule.
-    rules.push(json!({
-        "rule_id": "override.mention",
-        "kind": "override",
-        "enabled": true,
-        "evaluation_locus": "client",
-        "conditions": [{"kind": "mentions_actor"}],
-        "actions": ["notify", "highlight"]
-    }));
-    // (4) mentions_only / participating realms — suppress non-mention traffic.
-    for (realm_id, level) in &realm_watch_levels {
-        if matches!(level, WatchLevel::MentionsOnly | WatchLevel::Participating) {
-            rules.push(json!({
-                "rule_id": format!("underride.realm-mentions-only.{realm_id}"),
-                "kind": "underride",
-                "enabled": true,
-                "evaluation_locus": "client",
-                "conditions": [
-                    {"kind": "field_match", "field": "scope_ref.realm_id", "pattern": realm_id}
-                ],
-                "actions": ["dont_notify"]
-            }));
-        }
-    }
-    // (5) all-traffic realms.
-    for (realm_id, level) in &realm_watch_levels {
-        if *level == WatchLevel::All {
-            rules.push(json!({
-                "rule_id": format!("underride.realm-all.{realm_id}"),
-                "kind": "underride",
-                "enabled": true,
-                "evaluation_locus": "client",
-                "conditions": [
-                    {"kind": "field_match", "field": "scope_ref.realm_id", "pattern": realm_id}
-                ],
-                "actions": ["notify"]
-            }));
-        }
-    }
-    // (6) global catch-all.
-    rules.push(json!({
-        "rule_id": "default.notify",
-        "kind": "underride",
-        "enabled": true,
-        "evaluation_locus": "client",
-        "conditions": [],
-        "actions": ["notify"]
-    }));
-    let body = json!({ "rules": rules });
-    let body = match encrypted_account_data_value(AccountDataKey::PUSH_RULES, &body) {
+    let body = serde_json::to_value(watch_rules(&realm_watch_levels))
+        .map_err(anyhow::Error::from)
+        .and_then(|value| encrypted_account_data_value(AccountDataKey::PUSH_RULES, &value));
+    let body = match body {
         Ok(body) => body,
         Err(err) => {
             tracing::warn!("ak.account_data.set for ak.push_rules skipped: {}", err);
@@ -358,7 +347,7 @@ pub(super) fn save_dnd_edits(
                 all_day: false,
                 periods: Vec::new(),
             },
-            exceptions: vec!["override.priority".to_owned()],
+            exceptions: PRIORITIES.map(priority_rule_id).into(),
         });
     if let Some(enabled) = enabled {
         settings.enabled = enabled;

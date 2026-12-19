@@ -24,30 +24,13 @@ pub fn push_rules_from_account_data(
             let code = rejection.wire_code();
             let reason = match &rejection {
                 PushRulesRejection::UnsupportedFeature { reason }
+                | PushRulesRejection::ParamInvalid { reason }
                 | PushRulesRejection::Malformed { reason } => reason.as_str(),
             };
             tracing::warn!(
                 %code,
                 %reason,
                 "ignoring unusable ak.push_rules account_data; using built-in notification policy"
-            );
-            None
-        }
-    }
-}
-
-pub fn dnd_settings_from_account_data(
-    authority: &arkret_sdk::AccountId,
-    entries: &[arkret_sdk::Event],
-) -> Option<DndSettings> {
-    let value = encrypted_account_data_content(authority, entries, AccountDataKey::DND_SCHEDULE)?;
-    match parse_dnd_settings(&value) {
-        Ok(settings) => Some(settings),
-        Err(rejection) => {
-            tracing::warn!(
-                code = rejection.wire_code(),
-                reason = %rejection.reason,
-                "ignoring invalid ak.dnd_schedule account_data; retaining the last valid setting"
             );
             None
         }

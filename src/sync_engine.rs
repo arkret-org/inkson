@@ -3966,14 +3966,17 @@ pub(crate) fn apply_account_data_entries(
                 account_data_key,
                 &entry.payload,
             ) {
-                Ok(content) => match crate::notification_rules::parse_dnd_settings(&content) {
-                    Ok(settings) => store.set_notification_dnd_settings(Some(settings)),
-                    Err(rejection) => tracing::warn!(
-                        code = rejection.wire_code(),
-                        reason = %rejection.reason,
-                        "sync engine: ignoring invalid ak.dnd_schedule; retaining the last valid setting"
-                    ),
-                },
+                Ok(content) => {
+                    let mut current = store.notification_dnd_settings();
+                    match chime::apply_dnd_update(&mut current, &content) {
+                        Ok(()) => store.set_notification_dnd_settings(current),
+                        Err(rejection) => tracing::warn!(
+                            code = rejection.wire_code(),
+                            reason = %rejection.reason,
+                            "sync engine: ignoring invalid ak.dnd_schedule; retaining the last valid setting"
+                        ),
+                    }
+                }
                 Err(error) => {
                     tracing::warn!("sync engine: ignoring undecryptable ak.dnd_schedule: {error}")
                 }
