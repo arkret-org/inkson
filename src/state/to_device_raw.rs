@@ -641,8 +641,12 @@ impl LocalStateStore {
                 store.cached.to_device_receipts = receipts;
                 for message in messages {
                     if !to_device_message_expired(&message, now) {
-                        store.ingest_read_cursor_update_message(&message);
+                        store.ingest_read_cursor_update_message(&message)?;
                         store.ingest_invite_delivery_update_message(&message);
+                    } else if message["kind"].as_str()
+                        == Some(arkret_wire::ActorPrivateUpdateKind::READ_CURSOR_UPDATE)
+                    {
+                        store.read_cursor_refresh_requested = true;
                     }
                     store.cached.to_device_inbox.push(message);
                 }

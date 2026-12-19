@@ -104,6 +104,11 @@ pub(crate) fn private_strand_event_field_value(
         warn_pending("Strand verified envelope or receive state is unavailable");
         None
     })?;
+    if field_path.ends_with("encrypted_content") {
+        let block: arkret_sdk::ContentBlock = serde_json::from_slice(&plaintext).ok()?;
+        block.validate_media_carrier(true).ok()?;
+        return block.to_value().ok();
+    }
     serde_json::from_slice(&plaintext).ok()
 }
 

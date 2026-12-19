@@ -59,6 +59,7 @@ impl LocalStateStore {
             hlc: crate::signing_stamp::issue_protocol_hlc(&realm_id).await?,
         };
         let marker = ReadMarkerRecord {
+            winner_sequence: 0,
             body: ReadMarkerBody {
                 schema: SchemaId::READ_CURSOR_V1.to_owned(),
                 realm_id: realm_id.clone(),
@@ -97,7 +98,12 @@ impl LocalStateStore {
                 "read cursor belongs to another account"
             );
         }
+        anyhow::ensure!(
+            outcome.winner_sequence > 0,
+            "invalid read cursor winner sequence"
+        );
         let marker = ReadMarkerRecord {
+            winner_sequence: outcome.winner_sequence,
             body: ReadMarkerBody {
                 schema: SchemaId::READ_CURSOR_V1.to_owned(),
                 realm_id: outcome.realm_id.to_string(),
@@ -108,6 +114,20 @@ impl LocalStateStore {
             device_id: outcome.device_id.to_string(),
             updated_at: outcome.updated_at,
         };
+        let key = read_cursor_key(&marker.body.realm_id, &marker.body.read_scope);
+        if let Some(current) = self.cached.read_cursors.get(&key) {
+            anyhow::ensure!(
+                current.actor == marker.actor,
+                "read cursor account mismatch"
+            );
+            if current.winner_sequence == marker.winner_sequence && current != &marker {
+                self.read_cursor_refresh_requested = true;
+                anyhow::bail!("conflicting read cursor projections at the same winner sequence");
+            }
+            if current.winner_sequence >= marker.winner_sequence {
+                return Ok(current.clone());
+            }
+        }
         self.replace_read_cursor_projection(marker.clone());
         self.flush()?;
         Ok(marker)
@@ -157,65 +177,34 @@ impl LocalStateStore {
             .max_by(|left, right| left.updated_at.cmp(&right.updated_at))
     }
 
-    pub(crate) fn ingest_read_cursor_update_message(&mut self, message: &Value) -> bool {
-        if message
-            .get("kind")
-            .or_else(|| message.get("type"))
-            .and_then(Value::as_str)
-            != Some(arkret_wire::ActorPrivateUpdateKind::READ_CURSOR_UPDATE)
+    pub(crate) fn ingest_read_cursor_update_message(
+        &mut self,
+        message: &Value,
+    ) -> anyhow::Result<()> {
+        if message["kind"].as_str() != Some(arkret_wire::ActorPrivateUpdateKind::READ_CURSOR_UPDATE)
         {
-            return false;
+            return Ok(());
         }
-        let content = message.get("content").unwrap_or(message);
-        let Some(actor_id) = content
-            .get("actor_id")
-            .and_then(|value| serde_json::from_value::<arkret_sdk::ActorId>(value.clone()).ok())
-        else {
-            return false;
-        };
-        let Some(device_id) = content.get("device_id").and_then(Value::as_str) else {
-            return false;
-        };
-        let Some(realm_id) = content.get("realm_id").and_then(Value::as_str) else {
-            return false;
-        };
-        let Some(read_scope_value) = content.get("read_scope") else {
-            return false;
-        };
-        let Some(position_value) = content.get("position") else {
-            return false;
-        };
-        let Ok(read_scope) = serde_json::from_value::<ReadCursorScope>(read_scope_value.clone())
-        else {
-            return false;
-        };
-        let Ok(position) = serde_json::from_value::<ReadCursorPosition>(position_value.clone())
-        else {
-            return false;
-        };
-        let updated_at = content
-            .get("updated_at")
-            .and_then(Value::as_str)
-            .and_then(|value| value.parse::<arkret_canonical::Timestamp>().ok())
-            .map(|value| value)
-            .unwrap_or_else(arkret_canonical::Timestamp::now);
-        let Some(principal) = actor_id.signing_principal_id() else { return false; };
-        let marker = ReadMarkerRecord {
-            body: ReadMarkerBody {
-                schema: SchemaId::READ_CURSOR_V1.to_owned(),
-                realm_id: realm_id.to_owned(),
-                read_scope: read_scope.clone(),
-                position,
-            },
-            actor: principal.as_str().to_owned(),
-            device_id: device_id.to_owned(),
-            updated_at,
-        };
-        // This account-stream update is emitted only after Coland has applied
-        // the causal read-cursor reducer. Its payload is the persisted winner,
-        // so the client must not run a second, HLC-only merge.
-        self.replace_read_cursor_projection(marker);
-        true
+        let envelope: arkret_sdk::DeviceMessageEnvelope = serde_json::from_value(message.clone())?;
+        let grant = self
+            .session_grant()
+            .ok_or_else(|| anyhow::anyhow!("read cursor requires an active session"))?;
+        anyhow::ensure!(
+            self.active_authority().as_ref() == Some(&grant.account_id)
+                && grant.account_id == envelope.recipient_account_id
+                && grant.device_id == envelope.recipient_device_id
+                && grant
+                    .grant_expires_at
+                    .is_none_or(|expiry| expiry > arkret_canonical::Timestamp::now()),
+            "read cursor recipient outside active session"
+        );
+        let marker = arkret_models_kernel::device_messages::decode_read_cursor_update(
+            &envelope.content,
+            &grant.account_id,
+        )
+        .map_err(anyhow::Error::msg)?;
+        self.apply_read_cursor_outcome((arkret_sdk::ActorId::account(grant.account_id), marker))?;
+        Ok(())
     }
 
     // ── Per-realm watch level (spec push-notifications.md §4.3.2) ──

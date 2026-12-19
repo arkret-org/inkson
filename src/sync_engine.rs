@@ -367,6 +367,7 @@ impl AccountTransportProvider {
 /// read directly.
 struct InksonAccountProjector {
     private_subscription: std::sync::Arc<()>,
+    read_cursor_baseline: std::sync::atomic::AtomicBool,
     blocklist_catchup: crate::state::BlocklistCatchup,
     ctx: SyncEngineContext,
     generation: crate::runtime::input::ValueReader<u64>,
@@ -595,6 +596,7 @@ impl NativeAccountHost {
             pending_device_pull: Default::default(),
             removal_schedule: std::sync::Mutex::new(RemovalSchedule::default()),
             private_subscription: Default::default(),
+            read_cursor_baseline: Default::default(),
             recovery_history: tokio::sync::Mutex::new(None),
             transport: crate::transport::websocket_rail::StreamRail::select(
                 &crate::transport::websocket_rail::WebSocketRail::default(),
@@ -1013,6 +1015,78 @@ fn to_device_window_safe_for_ingest_ack(window: Option<(bool, bool)>) -> bool {
 }
 
 impl InksonAccountProjector {
+    // Run only after the authenticated subscription is attached. Collect one
+    // complete cut before exposing any row, then merge concurrent deliveries.
+    async fn refresh_read_cursors(&self) -> garth::Result<()> {
+        if self
+            .read_cursor_baseline
+            .load(std::sync::atomic::Ordering::Acquire)
+            && !self
+                .ctx
+                .state_store
+                .read(|store| store.read_cursor_refresh_requested)
+        {
+            return Ok(());
+        }
+        let mut query = arkret_wire::cursor::PageQuery {
+            cursor: None,
+            limit: Some(200),
+        };
+        let mut markers = Vec::new();
+        let mut previous = None;
+        let mut seen = std::collections::BTreeSet::new();
+        loop {
+            if !self.fence() {
+                return Ok(());
+            }
+            let page = self
+                .transport
+                .http()
+                .http()
+                .read_cursor_list(None, &query)
+                .await
+                .map_err(|error| garth::Error::Http(error.to_string()))?;
+            for marker in page.markers {
+                let key = marker
+                    .sort_key()
+                    .map_err(|error| garth::Error::Protocol(error.to_string()))?;
+                if previous.as_ref().is_some_and(|last| last >= &key) {
+                    return Err(garth::Error::Protocol("read cursor pages overlap".into()));
+                }
+                previous = Some(key);
+                markers.push(marker);
+            }
+            let Some(cursor) = page.next_cursor else {
+                break;
+            };
+            if !seen.insert(cursor.clone()) {
+                return Err(garth::Error::Protocol("read cursor page cycle".into()));
+            }
+            query.cursor = Some(cursor);
+        }
+        if !self.fence() {
+            return Ok(());
+        }
+        let actor = arkret_sdk::ActorId::account(self.ctx.account.authority.clone());
+        self.ctx
+            .state_store
+            .write(|store| {
+                store.verified_projection_transaction(|store| {
+                    for marker in markers {
+                        store
+                            .apply_read_cursor_outcome((actor.clone(), marker))
+                            .map_err(|error| error.to_string())?;
+                    }
+                    store.read_cursor_refresh_requested = false;
+                    Ok(())
+                })
+            })
+            .map_err(garth::Error::Protocol)?;
+        self.read_cursor_baseline
+            .store(true, std::sync::atomic::Ordering::Release);
+        Ok(())
+    }
+
     fn active(&self) -> bool {
         !self.ctx.effect.is_cancelled()
             && self.ctx.session.generation() == self.session_generation
@@ -1806,6 +1880,12 @@ impl AccountBatchProjector for InksonAccountProjector {
             Ok(())
         }
         .await;
+        if reset {
+            self.read_cursor_baseline
+                .store(false, std::sync::atomic::Ordering::Release);
+        } else if durable.is_ok() {
+            self.refresh_read_cursors().await?;
+        }
         // The SDK consumes catchup_complete/checkpoint control frames. The
         // validated batch reaches this boundary after its checkpoint is durable.
         let result = self
@@ -2154,6 +2234,7 @@ pub async fn run_sync_engine(
             pending_device_pull: pending_device_pull.clone(),
             removal_schedule: std::sync::Mutex::new(RemovalSchedule::default()),
             private_subscription: Default::default(),
+            read_cursor_baseline: Default::default(),
             recovery_history: tokio::sync::Mutex::new(None),
             transport,
         };
@@ -4264,6 +4345,7 @@ mod tests {
             pending_device_pull: Default::default(),
             removal_schedule: std::sync::Mutex::new(Default::default()),
             private_subscription: Default::default(),
+            read_cursor_baseline: Default::default(),
             recovery_history: tokio::sync::Mutex::new(None),
             transport: crate::transport::websocket_rail::StreamRail::select(
                 &crate::transport::websocket_rail::WebSocketRail::default(),

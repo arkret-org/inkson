@@ -1692,7 +1692,8 @@ pub(super) mod tests {
             arkret_schema_conformance::spec_json_artifact("fixtures/content-history-fixture.json")
                 .unwrap();
         let attachment = fixture["attachment_key_receive"]["parent_plaintext"].clone();
-        for item in attachment["attachments"].as_array().unwrap() {
+        for part in attachment["parts"].as_array().unwrap() {
+            let item = &part["attachment"];
             assert!(item.get("nonce").is_none() && item.get("nonce_prefix").is_none());
         }
         let (rows, snapshot, key) = content_burst_fixture_with(false, Some(attachment));

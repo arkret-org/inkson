@@ -1696,7 +1696,6 @@ pub async fn submit_read_cursor_advance(
     );
     let actor_id = event.actor_id.clone();
     let expected_id = event.event_id.clone();
-    let expected_device = marker.device_id.clone();
     let expected_scope = marker.body.read_scope.clone();
     let expected_realm = marker.body.realm_id.clone();
     let body = arkret_wire::ActorPrivateEventSubmitRequestBody::new(event);
@@ -1711,7 +1710,6 @@ pub async fn submit_read_cursor_advance(
         } => {
             anyhow::ensure!(
                 accepted_event_id == expected_id
-                    && marker.device_id.as_str() == expected_device
                     && marker.realm_id.as_str() == expected_realm
                     && marker.read_scope == expected_scope,
                 "read cursor acknowledgement differs from submitted Event"
