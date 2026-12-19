@@ -39,8 +39,9 @@ pub(crate) async fn install_welcome_roster_from_service(
         .unverified_member_roster_authority_pages(&request)
         .await
         .map_err(|error| error.to_string())?;
-    let peer = arkret_sdk::verify_mls_member_roster_authority_pages(&pages, &request)
+    let verified = arkret_sdk::VerifiedMlsMemberRoster::verify(&pages, &request)
         .map_err(|error| error.to_string())?;
+    let peer = verified.peer_request().clone();
     session
         .check_session_identity()
         .map_err(|error| error.to_string())?;
@@ -90,10 +91,9 @@ pub(crate) async fn install_welcome_roster_from_service(
         garth::endpoint_auth::retained_pins(store.as_ref(), owner)
     })
     .map_err(|error| error.to_string())?;
-    arkret_sdk::install_verified_mls_self_roster_bindings_with_recovery(
+    arkret_sdk::install_verified_member_roster_bindings(
         group,
-        &pages,
-        &request,
+        verified,
         &material,
         &recovery_material,
     )?;
