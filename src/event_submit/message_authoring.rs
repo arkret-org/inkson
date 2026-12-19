@@ -126,17 +126,23 @@ impl EventSubmitter {
         message: &MessageAuthoringIntent,
         created_at: arkret_canonical::Timestamp,
     ) -> anyhow::Result<arkret_sdk::EventIntent> {
-        let operation = crate::operation::TypedOperationBuilder::new_for_actor::<
-            arkret_sdk::event_spec::MessageCreate,
-        >(
-            scope.clone(),
+        // The local plaintext contains protected descriptors and has no wire
+        // representation until MLS sealing. Freeze only the signed outer header.
+        let arkret_sdk::MessageAuthoringContent::Plaintext { content, .. } = &message.content
+        else {
+            anyhow::bail!("message already sealed");
+        };
+        content.validate_media_carrier(true)?;
+        anyhow::ensure!(
+            message.blob_refs == content.referenced_blobs()?,
+            "attachment refs changed"
+        );
+        let draft = arkret_sdk::EventContentDraft::<arkret_sdk::event_spec::MessageCreate>::new(
+            scope,
             arkret_sdk::ActorId::account(self.authority()?.clone()),
-            message.payload_for_scope(&scope),
-        )
-        .target_ref(message.strand_id.as_str())
-        .created_at(created_at)
-        .build_sdk_event("inkson")?;
-        self.prepare_content_intent(operation.intent()).await
+            created_at,
+        )?;
+        self.prepare_content_intent(draft.intent()).await
     }
     /// Freeze one ordinary message against the target this client verified.
     ///

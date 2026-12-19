@@ -7,6 +7,7 @@ pub(super) fn render_protocol_content(
     scope: &Scope,
     context: Rc<crate::presentation::InksonContext>,
     source: &AuthenticatedMessageContent,
+    actor: Option<&arkret_sdk::ActorId>,
     source_committed: bool,
     mentions: &[MentionNode],
     base_url: &str,
@@ -27,6 +28,7 @@ pub(super) fn render_protocol_content(
                             content: part.clone(),
                             ..source.clone()
                         },
+                        actor,
                         source_committed,
                         mentions,
                         base_url,
@@ -35,6 +37,56 @@ pub(super) fn render_protocol_content(
                 })
                 .collect(),
         );
+    }
+    if content.kind == arkret_sdk::ContentBlockKind::Forwarded {
+        use crate::i18n::{tr, tr_args};
+        use crate::presentation::widgets::paragraph;
+        // Only the enclosing Event authenticates a sender. A source hint must
+        // never initiate a network lookup or provide a display identity.
+        let header = actor.map_or_else(
+            || tr("content.forwarded.snapshot"),
+            |actor| tr_args("content.forwarded.by", &[("actor", actor.to_string())]),
+        );
+        let mut rows = vec![paragraph("forwarded-header", header)];
+        if let Some(comment) = content
+            .extra
+            .get("comment")
+            .and_then(|v| v["body"].as_str())
+        {
+            rows.push(paragraph("forwarded-comment", comment.to_owned()));
+        }
+        if let Some(entries) = content
+            .extra
+            .get("forwarded")
+            .and_then(|v| v["forwarded_messages"].as_array())
+        {
+            for entry in entries {
+                if let Some(label) = entry["claimed_sender_label"].as_str() {
+                    rows.push(paragraph(
+                        "forwarded-claim",
+                        tr_args("content.forwarded.claim", &[("label", label.to_owned())]),
+                    ));
+                }
+                if let Ok(snapshot) =
+                    arkret_sdk::ContentBlock::from_value(entry["snapshot_content"].clone())
+                {
+                    rows.push(render_protocol_content(
+                        scope,
+                        context.clone(),
+                        &AuthenticatedMessageContent {
+                            content: snapshot,
+                            ..source.clone()
+                        },
+                        actor,
+                        source_committed,
+                        &[],
+                        base_url,
+                        image_visible,
+                    ));
+                }
+            }
+        }
+        return super::native::block("forwarded-snapshot", rows);
     }
     match content.rendered_encrypted_attachment() {
         Ok(Some(descriptor)) => {

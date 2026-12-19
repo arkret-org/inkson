@@ -596,6 +596,9 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("content.attachment.full_text", "阅读全文");
     dict.set("content.attachment.load_audio", "加载音频：{name}");
     dict.set("content.attachment.load_video", "加载视频：{name}");
+    dict.set("content.forwarded.snapshot", "转发快照");
+    dict.set("content.forwarded.by", "由 {actor} 转发的快照");
+    dict.set("content.forwarded.claim", "标注来源（未经验证）：{label}");
     dict.set("content.attachment.load_image", "加载图片：{name}");
     dict.set("content.attachment.waiting_material", "等待恢复密钥同步…");
     dict.set("content.attachment.outside_grant", "未在历史授权范围内");

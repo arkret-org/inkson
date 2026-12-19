@@ -1035,17 +1035,35 @@ impl InksonAccountProjector {
         let mut markers = Vec::new();
         let mut previous = None;
         let mut seen = std::collections::BTreeSet::new();
+        let mut restarted = false;
         loop {
             if !self.fence() {
                 return Ok(());
             }
-            let page = self
+            let page = match self
                 .transport
                 .http()
                 .http()
                 .read_cursor_list(None, &query)
                 .await
-                .map_err(|error| garth::Error::Http(error.to_string()))?;
+            {
+                Ok(page) => page,
+                Err(error)
+                    if !restarted
+                        && query.cursor.is_some()
+                        && error.error_code() == Some(arkret_wire::ErrorCode::CursorExpired) =>
+                {
+                    // Never splice two frozen cuts. Bound immediate retries if the
+                    // service repeatedly expires pages before the cut is complete.
+                    restarted = true;
+                    query.cursor = None;
+                    markers.clear();
+                    previous = None;
+                    seen.clear();
+                    continue;
+                }
+                Err(error) => return Err(garth::Error::Http(error.to_string())),
+            };
             for marker in page.markers {
                 let key = marker
                     .sort_key()

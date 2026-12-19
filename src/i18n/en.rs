@@ -971,6 +971,9 @@ pub fn english_translations() -> TranslationDict {
     dict.set("content.attachment.full_text", "Read full text");
     dict.set("content.attachment.load_audio", "Load audio: {name}");
     dict.set("content.attachment.load_video", "Load video: {name}");
+    dict.set("content.forwarded.snapshot", "Forwarded snapshot");
+    dict.set("content.forwarded.by", "Snapshot forwarded by {actor}");
+    dict.set("content.forwarded.claim", "Claimed source (unverified): {label}");
     dict.set("content.attachment.load_image", "Load image: {name}");
     dict.set(
         "content.attachment.waiting_material",
