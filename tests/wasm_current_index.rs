@@ -446,6 +446,10 @@ async fn search_requires_active_strand_and_current_realm_evidence() {
             "initial {scenario}"
         );
         fixture.change(scenario);
+        if matches!(scenario, "wrong_id" | "wrong_realm" | "wrong_schema") {
+            assert!(serde_json::to_value(&fixture.snapshot).is_err());
+            continue;
+        }
         index
             .commit_snapshot(
                 1,

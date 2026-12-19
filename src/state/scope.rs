@@ -144,6 +144,11 @@ impl LocalStateStore {
         let preserved_grant = self.cached.session_grant.clone();
         let preserved_dpop = self.cached.dpop_device_key.clone();
         let preserved_recovery_material = self.cached.recovery_material_evidence.clone();
+        // Verified recovery and roster work belongs to the device, not a
+        // disposable projection. In particular, clearing cached projections
+        // must never lift a durable roster conflict or replace a frozen intent.
+        let preserved_recovery_intents = self.cached.recovery_scope_intents.clone();
+        let preserved_roster_histories = self.cached.mls_roster_histories.clone();
         // The MLS receive-chain overlay is account-scoped state —
         // wipe it so a stale decrypt write-back can't resurrect old snapshots.
         *self.lock_mls_receive_overlay() = MlsReceiveOverlay::default();
@@ -155,6 +160,8 @@ impl LocalStateStore {
             session_grant: preserved_grant,
             dpop_device_key: preserved_dpop,
             recovery_material_evidence: preserved_recovery_material,
+            recovery_scope_intents: preserved_recovery_intents,
+            mls_roster_histories: preserved_roster_histories,
             composer_drafts: preserved_drafts,
             ..ClientLocalState::default()
         };

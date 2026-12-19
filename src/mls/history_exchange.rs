@@ -152,6 +152,9 @@ pub(crate) async fn reconcile(
     let scope = ScopeRef::Realm {
         realm_id: realm.clone(),
     };
+    if state.read(|store| store.roster_history_frozen(&scope, None)) {
+        return Ok(());
+    }
     pending::expire_request(&vault, &scope, crate::clock::now_utc()).await?;
     let (cache, originals, mut controls) = state.read(|store| {
         (

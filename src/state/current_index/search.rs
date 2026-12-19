@@ -1636,6 +1636,10 @@ pub(crate) mod tests {
                 "initial {scenario}"
             );
             fixture.change(scenario);
+            if matches!(scenario, "wrong_id" | "wrong_realm" | "wrong_schema") {
+                assert!(serde_json::to_value(&fixture.snapshot).is_err());
+                continue;
+            }
             let frame = serde_json::from_str(&fixture.frame(false)).unwrap();
             index
                 .stage_current_install(
@@ -2351,7 +2355,7 @@ pub(crate) mod tests {
         generation: u64,
     ) -> CurrentStage {
         let realm = snapshot.realm_id.to_string();
-        let frame = serde_json::from_value(json!({"kind":"delta", "cursor":"ak:cursor:YQ", "realms":{&realm:{"current":{"realm_id":snapshot.realm_id,"governance_generation":"0","stream_heads":snapshot.visible_stream_heads,"entries":snapshot.current_state_entries},"committed_events":rows}}})).unwrap();
+        let frame = serde_json::from_value(json!({"kind":"delta", "cursor":"ak:cursor:YQ", "realms":{&realm:{"current":{"realm_id":snapshot.realm_id,"governance_generation":"0","stream_heads":snapshot.visible_stream_heads,"entries":snapshot.current_state_entries.iter().map(|entry| entry.compact_for_realm(&snapshot.realm_id).unwrap()).collect::<Vec<_>>()},"committed_events":rows}}})).unwrap();
         index
             .stage_current_install(
                 || Ok(generation),
@@ -2503,6 +2507,10 @@ pub(crate) mod tests {
             snapshot.visible_stream_heads[0].stream_position += 1;
             snapshot.visible_stream_heads[0].commit_id =
                 arkret_sdk::StreamCommitId::from_digest([83; 32]);
+            if scenario == "wrong_scope" {
+                assert!(serde_json::to_value(&snapshot).is_err());
+                continue;
+            }
             FixtureStation::did_web().sign_snapshot(&mut snapshot);
             let rows = if scenario == "withheld" {
                 vec![serde_json::from_value(json!({"commit":originals[0].commit,"event_disclosure":{"status":"withheld"}})).unwrap()]

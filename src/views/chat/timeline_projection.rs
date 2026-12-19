@@ -15,6 +15,42 @@ pub(super) fn project_member_rows(
     rows: &mut Vec<ChatMessage>,
     now: arkret_canonical::Timestamp,
 ) -> Option<arkret_canonical::Timestamp> {
+    if let Ok(realm_id) = arkret_sdk::RealmId::new(realm) {
+        use arkret_event_draft::EventContentEnvelopesExt as _;
+        let scope = arkret_sdk::ScopeRef::realm(realm_id);
+        if store.roster_history_frozen(&scope, None) {
+            let originals = store
+                .encrypted_originals_for(realm)
+                .into_iter()
+                .map(|event| (event.event_id.clone(), event))
+                .collect::<std::collections::BTreeMap<_, _>>();
+            for row in rows
+                .iter_mut()
+                .filter(|row| !row.pending && !row.failed && !row.redacted)
+            {
+                let disputed = row
+                    .protocol_content
+                    .as_ref()
+                    .and_then(|content| originals.get(&content.source))
+                    .and_then(|event| event.event_content_envelopes().ok())
+                    .is_none_or(|slots| {
+                        slots.iter().any(|slot| {
+                            store.roster_history_frozen(
+                                &scope,
+                                Some(slot.envelope.encryption_context.epoch()),
+                            )
+                        })
+                    });
+                if disputed {
+                    row.body.clear();
+                    row.revisions.clear();
+                    row.protocol_content = None;
+                    row.mentions.clear();
+                    row.crypto_state = MessageCryptoState::KeyMissing;
+                }
+            }
+        }
+    }
     let Some(cut) = store.member_read_grants(account, realm) else {
         rows.clear();
         return None;

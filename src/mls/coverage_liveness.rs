@@ -340,7 +340,6 @@ mod tests {
                     "selector":{"kind":"mls_group","scope_ref":scope},
                     "revision":{"commit_id":commit,"stream_position":1},
                     "value":{
-                        "effective_scope":scope,
                         "genesis_event_id":arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256,[1;32]),
                         "cipher_suite":"MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519",
                         "current_mls_commit_event_id":arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256,[2;32]),

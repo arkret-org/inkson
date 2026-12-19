@@ -245,6 +245,9 @@ pub(crate) fn encrypted_payload_from_verified_original(
         return None;
     }
     let scope = &event.scope_ref;
+    if state.roster_history_frozen(scope, Some(envelope.encryption_context.epoch())) {
+        return None;
+    }
     let material = crate::mls::content_roots::material_from_accepted_original(
         state, secure, account, device, event, envelope,
     )?;
@@ -280,7 +283,18 @@ pub fn decrypt_application_payload_for_scope_from_verified_sender(
     verified_sender_domain: &[u8],
 ) -> Option<Vec<u8>> {
     let payload = bound_payload.payload();
-    if payload.content_type == crate::state::archived_identity_link::RETIRED_CONTENT_TYPE {
+    if state_store.roster_history_frozen(
+        effective_scope,
+        Some(
+            payload
+                .pre_encryption_header
+                .material
+                .content_context
+                .root_context
+                .epoch,
+        ),
+    ) || payload.content_type == crate::state::archived_identity_link::RETIRED_CONTENT_TYPE
+    {
         return None;
     }
     let plaintext = decrypt_application_payload_for_scope_internal(
@@ -345,7 +359,17 @@ fn decrypt_application_payload_for_scope_internal(
     effective_scope: &arkret_sdk::ScopeRef,
     verified_sender_domain: Option<&[u8]>,
 ) -> Option<Vec<u8>> {
-    if payload.content_type == crate::state::archived_identity_link::RETIRED_CONTENT_TYPE
+    if state_store.roster_history_frozen(
+        effective_scope,
+        Some(
+            payload
+                .pre_encryption_header
+                .material
+                .content_context
+                .root_context
+                .epoch,
+        ),
+    ) || payload.content_type == crate::state::archived_identity_link::RETIRED_CONTENT_TYPE
         || state_store.realm_projection_has_retired_minimal_metadata_marker(realm_id)
         || effective_scope.effective_scope_key().ok()? != realm_id
         || !matches!(effective_scope, arkret_sdk::ScopeRef::Realm { .. })

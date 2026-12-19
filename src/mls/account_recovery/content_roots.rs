@@ -41,6 +41,60 @@ pub(crate) async fn restore_replacement_pcr(
     device: &arkret_sdk::DeviceId,
     private: &[u8],
 ) -> anyhow::Result<Option<RecoveredPcr>> {
+    drive_replacement_pcr(api, secure, state, account, device, Some(private)).await
+}
+
+fn resume_key(account: &AccountId, device: &arkret_sdk::DeviceId) -> anyhow::Result<String> {
+    Ok(format!(
+        "content-history-checkpoint/v1/resume/{}",
+        arkret_canonical::canonical_sha256(&(account, device))?
+    ))
+}
+
+pub(crate) async fn has_recovery_resume_intent(
+    secure: &dyn crate::secure_key_store::SecureKeyStore,
+    account: &AccountId,
+    device: &arkret_sdk::DeviceId,
+) -> anyhow::Result<bool> {
+    Ok(secure
+        .read_secret_bytes_durable(&resume_key(account, device)?)
+        .await?
+        .is_some_and(|bytes| !bytes.is_empty()))
+}
+
+/// Resume only a recovery explicitly initiated by this device. The signed
+/// pending original is retained before network submission; recovery words
+/// are never stored or required again solely to finish scope cleanup.
+pub(crate) async fn resume_replacement_pcr(
+    api: &crate::transport::TransportClient,
+    secure: &dyn crate::secure_key_store::SecureKeyStore,
+    state: &crate::runtime::input::StateStoreHandle,
+    account: &AccountId,
+    device: &arkret_sdk::DeviceId,
+) -> anyhow::Result<Option<RecoveredPcr>> {
+    drive_replacement_pcr(api, secure, state, account, device, None).await
+}
+
+async fn drive_replacement_pcr(
+    api: &crate::transport::TransportClient,
+    secure: &dyn crate::secure_key_store::SecureKeyStore,
+    state: &crate::runtime::input::StateStoreHandle,
+    account: &AccountId,
+    device: &arkret_sdk::DeviceId,
+    private: Option<&[u8]>,
+) -> anyhow::Result<Option<RecoveredPcr>> {
+    use arkret_event_draft::EventPayloadExt as _;
+    let key = resume_key(account, device)?;
+    let held = secure.read_secret_bytes_durable(&key).await?;
+    let resume = if private.is_none() {
+        let Some(bytes) = held.as_ref().filter(|bytes| !bytes.is_empty()) else {
+            return Ok(None);
+        };
+        Some(serde_json::from_slice::<arkret_sdk::Event>(bytes)?)
+    } else {
+        None
+    };
+
     let http = api.sdk_http_client()?;
     let source = crate::transport::own_station_results::client_for_http(&http).await?;
     let trust = super::rotation_transaction::current_controller_backup_trust_anchor(
@@ -49,25 +103,38 @@ pub(crate) async fn restore_replacement_pcr(
         device.as_str(),
     )
     .await?;
+    if let Some(original) = &resume {
+        let pending = original.as_mls_history_recovery()?;
+        if pending.replacement.authorization_event_ref != trust.authorize_event_id {
+            if let Some(bytes) = held.as_ref() {
+                secure
+                    .compare_exchange_secret_bytes_durable(&key, Some(bytes.as_slice()), b"")
+                    .await?;
+            }
+            return Ok(None);
+        }
+    }
     let principal = source.current_principal(account).await?;
     let pcr =
         garth::own_station_results::read_own_station_human_pcr_genesis(&source, principal).await?;
     let Some(coverage) = pcr
-        .replacement_coverage(device, &trust.authorize_event_id)
+        .replacement_coverage_durable(device, &trust.authorize_event_id, secure)
         .await?
     else {
         return Ok(None);
     };
-    let policy = crate::recovery_flow::fetch_active_recovery_policy(api)
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("replacement history has no active recovery policy"))?;
-    let public = arkret_crypto::hpke::x25519_public_key(private)?;
-    super::upload::active_recovery_backup_recipient(
-        &policy,
-        account,
-        account.principal_id.as_str(),
-        &public,
-    )?;
+    if let Some(private) = private {
+        let policy = crate::recovery_flow::fetch_active_recovery_policy(api)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("replacement history has no active recovery policy"))?;
+        let public = arkret_crypto::hpke::x25519_public_key(private)?;
+        super::upload::active_recovery_backup_recipient(
+            &policy,
+            account,
+            account.principal_id.as_str(),
+            &public,
+        )?;
+    }
     let actor = arkret_sdk::ActorId::account(account.clone());
     let endpoint = EndpointId::Device {
         device_id: device.clone(),
@@ -81,8 +148,8 @@ pub(crate) async fn restore_replacement_pcr(
         cleanup_blob_ref: None,
         replacement: coverage.inventory.replacement.clone(),
     };
-    let publish =
-        async |checkpoint: arkret_models_crypto::ContentRecoveryCheckpoint| -> anyhow::Result<()> {
+    let freeze =
+        async |checkpoint: arkret_models_crypto::ContentRecoveryCheckpoint| -> anyhow::Result<arkret_sdk::Event> {
             let operation = crate::operation::TypedOperationBuilder::new_for_actor::<
                 arkret_sdk::event_spec::MlsHistoryRecovery,
             >(
@@ -96,26 +163,34 @@ pub(crate) async fn restore_replacement_pcr(
                 .with_authority(account.clone())
                 .author_for_direct_submission(&operation)
                 .await?;
-            let frozen = vault.freeze_recovery_checkpoint(authored.event()).await?;
-            crate::mls::history_exchange::publish(&source, state, &frozen).await?;
-            let original = pcr.read_original(&frozen.event_id).await.map_err(|_| {
-                anyhow::Error::new(UnavailableHistoryItem::Original(frozen.event_id.clone()))
-            })?;
-            let accepted = original.full()?;
-            anyhow::ensure!(
-                accepted.event == frozen,
-                "accepted recovery checkpoint differs from frozen original"
-            );
-            use arkret_event_draft::EventPayloadExt as _;
-            if frozen.as_mls_history_recovery()?.state
-                == arkret_models_crypto::ContentRecoveryState::Ready
-            {
-                vault.retain_ready_checkpoint(accepted).await?;
-            }
-            Ok(())
+            Ok(vault.freeze_recovery_checkpoint(authored.event()).await?)
         };
-    publish(pending.clone()).await?;
-    let originals = 0;
+    let publish = async |frozen: &arkret_sdk::Event| -> anyhow::Result<()> {
+        crate::mls::history_exchange::publish(&source, state, frozen).await?;
+        let original = pcr.read_original(&frozen.event_id).await.map_err(|_| {
+            anyhow::Error::new(UnavailableHistoryItem::Original(frozen.event_id.clone()))
+        })?;
+        let accepted = original.full()?;
+        anyhow::ensure!(
+            accepted.event == *frozen,
+            "accepted recovery checkpoint differs from frozen original"
+        );
+        use arkret_event_draft::EventPayloadExt as _;
+        if frozen.as_mls_history_recovery()?.state
+            == arkret_models_crypto::ContentRecoveryState::Ready
+        {
+            vault.retain_ready_checkpoint(accepted).await?;
+        }
+        Ok(())
+    };
+    // replacement_coverage independently authenticated every native PCR
+    // original from position zero through this exact registered cut.
+    let originals = coverage
+        .inventory
+        .pcr_cut
+        .stream_position
+        .checked_add(1)
+        .ok_or_else(|| anyhow::anyhow!("invalid verified PCR position"))?;
     anyhow::ensure!(
         trust
             == super::rotation_transaction::current_controller_backup_trust_anchor(
@@ -128,12 +203,56 @@ pub(crate) async fn restore_replacement_pcr(
     );
     source.check_session()?;
     let cleanup = async {
-        let (reference, _digest) = cleanup::verify(&source, state, &pcr, &coverage, &vault).await?;
+        if progress::verified_ready(&pcr, &coverage, &vault, originals).await? {
+            if let Some(bytes) = held.as_ref() {
+                secure
+                    .compare_exchange_secret_bytes_durable(&key, Some(bytes.as_slice()), b"")
+                    .await?;
+            }
+            return Ok(());
+        }
+        let frozen = if let Some(original) = resume {
+            anyhow::ensure!(
+                original.as_mls_history_recovery()? == pending
+                    && vault.freeze_recovery_checkpoint(&original).await? == original,
+                "retained pending recovery differs from the verified current episode"
+            );
+            original
+        } else {
+            freeze(pending.clone()).await?
+        };
+        let bytes = arkret_canonical::canonical_json_bytes(&frozen)?;
+        source.check_session()?;
+        if private.is_some() {
+            secure
+                .compare_exchange_secret_bytes_durable(
+                    &key,
+                    held.as_ref().map(|bytes| bytes.as_slice()),
+                    &bytes,
+                )
+                .await?;
+        }
+        let retained = secure
+            .read_secret_bytes_durable(&key)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("pending recovery resume intent missing"))?;
+        anyhow::ensure!(
+            retained.as_slice() == bytes,
+            "pending recovery resume intent changed"
+        );
+        publish(&frozen).await?;
+        let (reference, _digest) =
+            cleanup::verify(&source, state, &pcr, &coverage, &vault, secure).await?;
         let mut ready = pending;
         ready.state = arkret_models_crypto::ContentRecoveryState::Ready;
         ready.cleanup_blob_ref = Some(reference);
         ready.restored_event_count = originals;
-        publish(ready).await
+        let ready = freeze(ready).await?;
+        publish(&ready).await?;
+        secure
+            .compare_exchange_secret_bytes_durable(&key, Some(&bytes), b"")
+            .await?;
+        Ok(())
     }
     .await;
     Ok(Some(RecoveredPcr {
@@ -671,6 +790,60 @@ mod tests {
     };
     use arkret_models_crypto::{KeyBackup, KeyBackupPlaintext, SecretStorageEntry};
     use ed25519_dalek::{Signer as _, Verifier as _};
+
+    #[tokio::test]
+    async fn recovery_resume_intent_remains_endpoint_scoped_and_clears_by_exact_cas() {
+        use crate::secure_key_store::SecureKeyStore as _;
+        let original = crate::test_support::AccountFixture::new("did:web:recovery.example").build();
+        let other = crate::test_support::AccountFixture::new("did:web:other.example").build();
+        let store = garth::MemorySecureKeyStore::new();
+        let key = super::resume_key(&original.authority, &original.device_id).unwrap();
+        assert!(
+            !super::has_recovery_resume_intent(&store, &original.authority, &original.device_id)
+                .await
+                .unwrap()
+        );
+        let frozen = b"retained signed recovery checkpoint";
+        assert!(
+            store
+                .compare_exchange_secret_bytes_durable(&key, None, frozen)
+                .await
+                .unwrap()
+        );
+        let reopened = store.clone();
+        assert!(
+            super::has_recovery_resume_intent(&reopened, &original.authority, &original.device_id)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !super::has_recovery_resume_intent(&reopened, &other.authority, &other.device_id)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !reopened
+                .compare_exchange_secret_bytes_durable(&key, Some(b"stale"), b"")
+                .await
+                .unwrap()
+        );
+        assert!(
+            super::has_recovery_resume_intent(&reopened, &original.authority, &original.device_id)
+                .await
+                .unwrap()
+        );
+        assert!(
+            reopened
+                .compare_exchange_secret_bytes_durable(&key, Some(frozen), b"")
+                .await
+                .unwrap()
+        );
+        assert!(
+            !super::has_recovery_resume_intent(&store, &original.authority, &original.device_id)
+                .await
+                .unwrap()
+        );
+    }
 
     #[test]
     fn mnemonic_opens_fresh_root_blocks_but_retained_daily_secret_cannot() {

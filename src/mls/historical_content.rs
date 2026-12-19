@@ -52,6 +52,16 @@ impl std::fmt::Debug for HistoricalContentRosters {
 }
 
 impl HistoricalContentRosters {
+    pub(crate) fn freeze_roster_scope(&self, scope: &arkret_sdk::ScopeRef, from_epoch: u64) {
+        self.with_epochs(|epochs| {
+            epochs.retain(|_, entry| {
+                let context = entry.roster.root_context();
+                &context.effective_scope != scope || context.epoch < from_epoch
+            });
+            self.note_keys_changed();
+        });
+    }
+
     pub(crate) fn note_keys_changed(&self) {
         self.idle_history_exchanges.clear();
         self.content_key_revision.fetch_add(1, Ordering::Release);
@@ -322,6 +332,12 @@ pub(crate) async fn read_public_epoch(
 ) -> anyhow::Result<arkret_sdk::VerifiedMlsHistoricalContentRoster> {
     // The read target must be a cut where this reader is authorized. It is
     // independent of the old content epoch and needs no private checkpoint.
+    anyhow::ensure!(
+        !state.read(
+            |store| store.roster_history_frozen(&context.effective_scope, Some(context.epoch))
+        ),
+        "disputed historical roster is suspended"
+    );
     let input = crate::mls::send_gate::MlsSendGateInput::capture(state, &context.effective_scope);
     let current = crate::mls::send_gate::read_durable_mls_current(&input, &context.effective_scope)
         .await?

@@ -45,7 +45,7 @@ pub(crate) async fn personal_history_progress(
         return Ok(Some(PersonalHistoryProgress::Preparing));
     }
     let coverage = pcr
-        .replacement_coverage(device, &trust.authorize_event_id)
+        .replacement_coverage_durable(device, &trust.authorize_event_id, secure)
         .await?
         .ok_or_else(|| anyhow::anyhow!("replacement no longer matches the recovery episode"))?;
     ensure!(
@@ -53,47 +53,62 @@ pub(crate) async fn personal_history_progress(
         "prepared inventory changed"
     );
     let vault = ContentRootVault::new(secure, &actor, &endpoint);
-    let restored = 0;
-    let total = 0;
+    // The coverage read above verifies the complete native prefix before
+    // returning. The signed isolation checkpoint tracks a separate outcome.
+    let total = coverage
+        .inventory
+        .pcr_cut
+        .stream_position
+        .checked_add(1)
+        .context("invalid verified PCR position")?;
+    let restored = total;
     source.check_session()?;
     Ok(Some(PersonalHistoryProgress::Prepared {
         restored,
         total,
         groups: coverage.inventory.entries.len(),
-        cleanup_verified: if let Some(id) =
-            vault.ready_checkpoint(&trust.authorize_event_id).await?
-        {
-            use arkret_event_draft::EventPayloadExt as _;
-            let original = pcr.read_original(&id).await.map_err(|_| {
-                anyhow::Error::new(super::UnavailableHistoryItem::Original(id.clone()))
-            })?;
-            let signed = original.full()?.event.as_mls_history_recovery()?;
-            ensure!(
-                signed.state == arkret_models_crypto::ContentRecoveryState::Ready
-                    && signed.inventory_blob_ref == coverage.inventory_blob_ref
-                    && signed.replacement == coverage.inventory.replacement
-                    && signed.pcr_cut == coverage.inventory.pcr_cut
-                    && signed.restored_event_count == total,
-                "stored ready checkpoint differs from the current recovery"
-            );
-            let reference = signed
-                .cleanup_blob_ref
-                .context("ready checkpoint lacks cleanup evidence")?;
-            if let Some(bytes) = vault.recovered_blob(&reference).await? {
-                let cleanup = serde_json::from_slice(&bytes)?;
-                let _digest = arkret_crypto::content_history::recovery_cleanup_digest(
-                    &coverage.inventory,
-                    &cleanup,
-                )?;
-                restored == total
-            } else {
-                return Err(anyhow::Error::new(super::UnavailableHistoryItem::Blob {
-                    reference,
-                    event: id,
-                }));
-            }
-        } else {
-            false
-        },
+        cleanup_verified: verified_ready(&pcr, &coverage, &vault, total).await?,
     }))
+}
+
+/// A previously accepted isolation result stays bound to its original episode.
+/// Local control history has to be verified independently before this call.
+pub(super) async fn verified_ready(
+    pcr: &garth::own_station_results::OwnStationHumanPcrGenesis,
+    coverage: &garth::own_station_results::HumanPcrCoverage,
+    vault: &ContentRootVault<'_>,
+    total: u64,
+) -> Result<bool> {
+    use arkret_event_draft::EventPayloadExt as _;
+    let Some(id) = vault
+        .ready_checkpoint(&coverage.inventory.authorization_event_ref)
+        .await?
+    else {
+        return Ok(false);
+    };
+    let original = pcr
+        .read_original(&id)
+        .await
+        .map_err(|_| anyhow::Error::new(super::UnavailableHistoryItem::Original(id.clone())))?;
+    let signed = original.full()?.event.as_mls_history_recovery()?;
+    ensure!(
+        signed.state == arkret_models_crypto::ContentRecoveryState::Ready
+            && signed.inventory_blob_ref == coverage.inventory_blob_ref
+            && signed.replacement == coverage.inventory.replacement
+            && signed.pcr_cut == coverage.inventory.pcr_cut
+            && signed.restored_event_count <= total,
+        "stored ready checkpoint differs from the current recovery"
+    );
+    let reference = signed
+        .cleanup_blob_ref
+        .context("ready checkpoint lacks cleanup evidence")?;
+    let bytes = vault.recovered_blob(&reference).await?.ok_or_else(|| {
+        anyhow::Error::new(super::UnavailableHistoryItem::Blob {
+            reference,
+            event: id,
+        })
+    })?;
+    let cleanup = serde_json::from_slice(&bytes)?;
+    arkret_crypto::content_history::recovery_cleanup_digest(&coverage.inventory, &cleanup)?;
+    Ok(true)
 }

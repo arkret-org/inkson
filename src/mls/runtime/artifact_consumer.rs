@@ -335,7 +335,7 @@ pub(crate) async fn install_accepted_welcome(
     )
     .map_err(describe)?;
 
-    crate::mls::roster_install::install_welcome_roster_from_service(
+    let roster_history = crate::mls::roster_install::install_initial_welcome_roster_from_service(
         api,
         state,
         &mut group,
@@ -364,6 +364,7 @@ pub(crate) async fn install_accepted_welcome(
         claim.record.last_resort != Some(true),
         accepted_source,
         authority,
+        roster_history,
     )
     .await?;
     if claim.record.last_resort != Some(true) {
@@ -1296,6 +1297,7 @@ async fn persist_installed_group(
     garth::mls::checkpoint_port::install_checkpoint(
         crate::mls::checkpoint_port::CheckpointPort {
             single_use_welcome: false,
+            roster_history: None,
             state,
             guard: |_: &crate::state::LocalStateStore| Ok(()),
         },
@@ -1324,6 +1326,7 @@ async fn persist_joined_welcome(
     single_use: bool,
     accepted_source: &AcceptedWelcomeCommit,
     authority: &arkret_sdk::AccountId,
+    roster_history: Option<crate::mls::roster_history::RosterHistoryTask>,
 ) -> Result<MlsInstallOutcome, String> {
     let envelope = sealed_checkpoint(transition, group, snapshot_secret)?;
     record_joined_welcome_guarded(
@@ -1333,6 +1336,7 @@ async fn persist_joined_welcome(
         &accepted_event_id,
         consume,
         single_use,
+        roster_history,
         |store| accepted_source.check_install(store, authority),
     )
     .await?;
@@ -1358,6 +1362,7 @@ async fn record_joined_welcome(
         accepted_event_id,
         consume,
         false,
+        None,
         |_| Ok(()),
     )
     .await
@@ -1370,6 +1375,7 @@ async fn record_joined_welcome_guarded(
     accepted_event_id: &arkret_sdk::EventId,
     consume: &arkret_sdk::RecipientMlsDurableReceipt,
     single_use_welcome: bool,
+    roster_history: Option<crate::mls::roster_history::RosterHistoryTask>,
     guard: impl FnOnce(&crate::state::LocalStateStore) -> Result<(), String> + garth::MaybeSend,
 ) -> Result<(), String> {
     garth::mls::checkpoint_port::install_checkpoint(
@@ -1377,6 +1383,7 @@ async fn record_joined_welcome_guarded(
             state,
             guard,
             single_use_welcome,
+            roster_history,
         },
         garth::mls::checkpoint_port::MlsCheckpointInstall {
             scope: scope.clone(),
@@ -1647,6 +1654,7 @@ mod tests {
         let (state, shared) = handle(crate::state::LocalStateStore::with_path(&path));
         let stage = crate::mls::checkpoint_port::CheckpointPort {
             single_use_welcome: false,
+            roster_history: None,
             state: &state,
             guard: |_: &crate::state::LocalStateStore| Ok(()),
         }
@@ -1669,6 +1677,138 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn signed_roster_task_and_welcome_checkpoint_reopen_and_freeze_atomically() {
+        use crate::mls::roster_history::{RosterHistoryPhase, RosterHistoryTask};
+        use garth::mls::checkpoint_port::{
+            MlsCheckpointInstall, MlsCheckpointPort, MlsCheckpointStage,
+        };
+        let fixture = arkret_schema_conformance::spec_json_artifact(
+            "fixtures/mls-roster-client-roles-fixture.json",
+        )
+        .unwrap();
+        let page: arkret_sdk::MlsSelfRosterAuthorityReadResponseBody = serde_json::from_value(
+            fixture["schema_validation_cases"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|case| case["name"] == "signed_installation_genesis")
+                .unwrap()["instance"]
+                .clone(),
+        )
+        .unwrap();
+        let manifest = &page.roster.manifest;
+        let account = manifest.caller_actor_id.as_account_id().unwrap().clone();
+        let scope = manifest.effective_scope.clone();
+        let target = manifest.target_commit_event_ref.clone();
+        let selector = arkret_sdk::MlsMemberRosterAuthorityReadRequestBody {
+            installation_nonce: Some(
+                page.roster
+                    .installation
+                    .as_ref()
+                    .unwrap()
+                    .manifest
+                    .installation_nonce
+                    .clone(),
+            ),
+            full_manifest_digest: None,
+            effective_scope: scope.clone(),
+            target_commit_event_ref: target.clone(),
+            target_epoch: manifest.target_epoch,
+            caller_actor_id: manifest.caller_actor_id.clone(),
+            cursor: None,
+        };
+        arkret_sdk::VerifiedMlsMemberRoster::verify(std::slice::from_ref(&page), &selector)
+            .unwrap();
+        let profile = crate::test_support::AccountFixture::new("did:web:bob.example")
+            .station(account.station_id.as_str())
+            .build();
+        assert_eq!(profile.authority, account);
+        // The signature KAT has a synthetic Genesis reference. This test
+        // exercises the production account-store transaction and exact signed
+        // evidence, independently of the native RFC Welcome tests.
+        let task = RosterHistoryTask {
+            account: account.clone(),
+            device: profile.device_id.clone(),
+            installation: selector,
+            excerpt: std::sync::Arc::new(vec![page]),
+            full_prefix: Default::default(),
+            ancestry: Default::default(),
+            installation_verification: Default::default(),
+            claims: Default::default(),
+            conflicting_claim: None,
+            phase: RosterHistoryPhase::Pending,
+            revision: 0,
+            paused_reason: None,
+        };
+        let path = temp_path("roster-checkpoint-atomic").with_extension("json");
+        let mut store = crate::state::LocalStateStore::with_path(&path);
+        store.switch_active_account(&profile).unwrap();
+        let (state, shared) = handle(store);
+        let checkpoint = garth::mls::checkpoint::encrypt_state(
+            &scope.effective_scope_key().unwrap(),
+            scope.canonical_mls_group_id().unwrap().as_str(),
+            0,
+            b"sealed test state",
+            "test-secret",
+            &[9; 16],
+        );
+        let mut consume = consume_command();
+        consume.effective_scope = scope.clone();
+        consume.mls_epoch = 0;
+        consume.recipient_id = account.station_id.clone();
+        consume.recipient = arkret_sdk::RecipientMlsDurableSigner::Device {
+            recipient_account_id: account,
+            recipient_device_id: profile.device_id.clone(),
+            device_verification_method: arkret_sdk::DidUrl::new("did:web:bob.example#device")
+                .unwrap(),
+        };
+        let mut stage = crate::mls::checkpoint_port::CheckpointPort {
+            state: &state,
+            guard: |_: &crate::state::LocalStateStore| Ok(()),
+            single_use_welcome: false,
+            roster_history: Some(task),
+        }
+        .stage(MlsCheckpointInstall {
+            scope: scope.clone(),
+            checkpoint,
+            accepted_event_id: target.clone(),
+            consume: Some(consume),
+        })
+        .unwrap();
+        stage.make_durable().await.unwrap();
+        stage.publish().unwrap();
+        drop(shared);
+        let mut reopened = crate::state::LocalStateStore::with_path(&path);
+        reopened.switch_active_account(&profile).unwrap();
+        assert!(reopened.mls_checkpoint_for_scope(&scope).is_some());
+        assert_eq!(reopened.roster_history_tasks().len(), 1);
+        let mut task = reopened.roster_history_tasks().pop().unwrap();
+        assert_eq!(task.installation.target_commit_event_ref, target);
+        task.phase = RosterHistoryPhase::Frozen("verified original conflict".into());
+        reopened
+            .persist_roster_history_progress(task)
+            .unwrap()
+            .unwrap()
+            .wait()
+            .await
+            .unwrap();
+        drop(reopened);
+        let mut reopened = crate::state::LocalStateStore::with_path(&path);
+        reopened.switch_active_account(&profile).unwrap();
+        assert!(reopened.roster_history_frozen(&scope, None));
+        assert!(reopened.mls_checkpoint_for_scope(&scope).is_none());
+        reopened.clear_account_scoped();
+        assert!(reopened.roster_history_frozen(&scope, None));
+        let (state, _) = handle(reopened);
+        assert!(
+            crate::mls::read_durable_checkpoint(&state, &scope)
+                .await
+                .is_err()
+        );
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
     async fn checkpoint_adapter_rejects_late_completion_after_generation_replacement() {
         use garth::mls::checkpoint_port::{
             MlsCheckpointInstall, MlsCheckpointPort, MlsCheckpointStage,
@@ -1677,6 +1817,7 @@ mod tests {
         let (state, _) = handle(crate::state::LocalStateStore::with_path(&path));
         let mut stage = crate::mls::checkpoint_port::CheckpointPort {
             single_use_welcome: false,
+            roster_history: None,
             state: &state,
             guard: |_: &crate::state::LocalStateStore| Ok(()),
         }
@@ -2470,6 +2611,7 @@ mod tests {
             &item.event.event_id,
             &consume_command(),
             false,
+            None,
             |store| accepted.check_install(store, &authority()),
         )
         .await

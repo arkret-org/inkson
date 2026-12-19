@@ -10,7 +10,7 @@ use crate::media::rtc::MediaJoinRequest;
 use crate::runtime::input::StateStoreHandle;
 
 mod rotation;
-pub(crate) use rotation::CallRotation;
+pub(crate) use rotation::{CallRotation, resolve_mls_governance_station};
 
 #[derive(PartialEq)]
 struct Leg {
@@ -38,7 +38,10 @@ impl Leg {
                     verification_method: installed,
                     ..
                 },
-            ) => self.actor.signing_principal_id() == Some(agent_id) && installed == verification_method,
+            ) => {
+                self.actor.signing_principal_id() == Some(agent_id)
+                    && installed == verification_method
+            }
             _ => false,
         }
     }

@@ -741,7 +741,7 @@ impl Fixture {
     pub fn frame(&self, include_originals: bool) -> String {
         let realm = self.snapshot.realm_id.to_string();
         json!({"kind":"delta","cursor":"ak:cursor:YQ","realms":{realm:{
-            "current":{"realm_id":&self.snapshot.realm_id,"governance_generation":"0","stream_heads":self.snapshot.visible_stream_heads,"entries":self.snapshot.current_state_entries},
+            "current":{"realm_id":&self.snapshot.realm_id,"governance_generation":"0","stream_heads":self.snapshot.visible_stream_heads,"entries":self.snapshot.current_state_entries.iter().map(|entry| entry.compact_for_realm(&self.snapshot.realm_id).unwrap()).collect::<Vec<_>>()},
             "committed_events":if include_originals { self.originals.clone() } else { vec![] }
         }}}).to_string()
     }
@@ -775,6 +775,10 @@ impl Fixture {
             _ => panic!("unknown Strand search scenario"),
         }
         self.snapshot.created_at = at(11);
+        if matches!(scenario, "wrong_id" | "wrong_realm" | "wrong_schema") {
+            assert!(serde_json::to_value(&self.snapshot).is_err());
+            return;
+        }
         seal(&mut self.snapshot);
     }
 }
@@ -844,7 +848,7 @@ pub fn authorization_cases() -> Vec<SearchAuthorizationCase> {
         "wrong_strand_realm",
     ]
     .into_iter()
-    .map(|name| {
+    .filter_map(|name| {
         let mut fixture = Fixture::new();
         let mut requester = fixture.actor.clone();
         let malformed_current = name == "missing_strand" || name.starts_with("wrong_strand_");
@@ -895,20 +899,22 @@ pub fn authorization_cases() -> Vec<SearchAuthorizationCase> {
                         _ => unreachable!(),
                     }
                 }
-                // Preserve valid original signatures while signing the exact
-                // misbound current cut that the reader must refuse.
+                if name.starts_with("wrong_strand_") {
+                    assert!(serde_json::to_value(&fixture.snapshot).is_err());
+                    return None;
+                }
                 seal(&mut fixture.snapshot);
             }
             "matched" => {}
             _ => unreachable!(),
         }
-        SearchAuthorizationCase {
+        Some(SearchAuthorizationCase {
             name,
             fixture,
             requester,
             visible: name == "matched",
             malformed_current,
-        }
+        })
     })
     .collect()
 }

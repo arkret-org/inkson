@@ -229,6 +229,14 @@ pub(crate) async fn resolve_mls_send_gate(
     input: &MlsSendGateInput,
     scope: &arkret_sdk::ScopeRef,
 ) -> Result<MlsSendGate, MlsSendGateBlocked> {
+    if input
+        .store
+        .read(|store| store.roster_history_frozen(scope, None))
+    {
+        return Err(MlsSendGateBlocked::NotReady(
+            "MLS roster verification has suspended this group".into(),
+        ));
+    }
     if let arkret_sdk::ScopeRef::Realm { realm_id } = scope
         && input.store.read(|store| {
             store.is_known_sidecar(realm_id.as_str())

@@ -1030,6 +1030,10 @@ pub struct ClientLocalState {
     #[serde(default)]
     pub recovery_scope_intents:
         imbl::OrdMap<String, arkret_models_crypto::ContentRecoveryScopeCleanupRequestBody>,
+    /// Signed foreground and frozen history tasks for the device's MLS groups.
+    #[serde(default)]
+    pub(crate) mls_roster_histories:
+        imbl::OrdMap<String, crate::mls::roster_history::RosterHistoryTask>,
     /// Persisted MLS group state snapshots, keyed by `realm_id`. Each
     /// entry is the encrypted envelope produced by
     /// [`garth::mls::checkpoint::encrypt_state`]; the boot path
@@ -1516,6 +1520,7 @@ impl Default for ClientLocalState {
             pending_principal_registration: None,
             recovery_material_evidence: None,
             recovery_scope_intents: imbl::OrdMap::new(),
+            mls_roster_histories: imbl::OrdMap::new(),
             pending_account_handoff: None,
             mls_local_checkpoints: imbl::OrdMap::new(),
             mls_rejection_cleared_checkpoints: imbl::OrdMap::new(),

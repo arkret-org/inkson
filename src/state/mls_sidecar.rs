@@ -96,6 +96,126 @@ impl LocalStateStore {
         Ok((request, self.begin_durable_flush()?))
     }
 
+    pub(crate) fn roster_history_tasks(
+        &self,
+    ) -> Vec<crate::mls::roster_history::RosterHistoryTask> {
+        self.load().mls_roster_histories.values().cloned().collect()
+    }
+
+    pub(crate) fn roster_history_frozen(
+        &self,
+        scope: &arkret_sdk::ScopeRef,
+        epoch: Option<u64>,
+    ) -> bool {
+        use crate::mls::roster_history::RosterHistoryPhase;
+        self.load().mls_roster_histories.values().any(|task| {
+            task.scope() == scope
+                && (matches!(
+                    task.phase,
+                    RosterHistoryPhase::Frozen(_) | RosterHistoryPhase::Suspended(_)
+                ) || task.verify_installation().is_err())
+                && epoch.is_none_or(|value| value >= task.installation.target_epoch)
+        })
+    }
+
+    pub(crate) fn persist_roster_history_progress(
+        &mut self,
+        mut task: crate::mls::roster_history::RosterHistoryTask,
+    ) -> Result<Option<LocalStatePersistBarrier>, String> {
+        self.ensure_cached_loaded();
+        if self.active_authority().as_ref() != Some(&task.account) || self.current_reset_required()
+        {
+            return Err("roster history account changed before persistence".into());
+        }
+        let key = task.key()?;
+        let Some(current) = self.cached.mls_roster_histories.get(&key) else {
+            return Ok(None);
+        };
+        use crate::mls::roster_history::RosterHistoryPhase;
+        if !matches!(current.phase, RosterHistoryPhase::Pending) {
+            return Ok(None);
+        }
+        if current.revision != task.revision {
+            if !matches!(
+                task.phase,
+                RosterHistoryPhase::Frozen(_) | RosterHistoryPhase::Suspended(_)
+            ) {
+                return Ok(None);
+            }
+            let phase = task.phase;
+            let conflict = task.conflicting_claim;
+            task = current.clone();
+            task.phase = phase;
+            task.conflicting_claim = conflict;
+        }
+        task.revision = task
+            .revision
+            .checked_add(1)
+            .ok_or("roster history revision exhausted")?;
+        if matches!(
+            task.phase,
+            RosterHistoryPhase::Frozen(_) | RosterHistoryPhase::Suspended(_)
+        ) {
+            self.historical_content_rosters
+                .freeze_roster_scope(task.scope(), task.installation.target_epoch);
+        }
+        self.cached.mls_roster_histories.insert(key, task);
+        self.begin_durable_flush()
+            .map(Some)
+            .map_err(|e| e.to_string())
+    }
+
+    pub(crate) fn observe_roster_claims(
+        &mut self,
+        scope: &arkret_sdk::ScopeRef,
+        claims: &std::collections::BTreeMap<String, crate::mls::roster_history::ClaimEvidence>,
+    ) -> Result<Option<(LocalStatePersistBarrier, bool)>, String> {
+        use crate::mls::roster_history::RosterHistoryPhase;
+        self.ensure_cached_loaded();
+        let mut updated = false;
+        let mut frozen = false;
+        let selected = self
+            .cached
+            .mls_roster_histories
+            .iter()
+            .filter(|(_, task)| task.scope() == scope)
+            .map(|(key, task)| (key.clone(), task.clone()))
+            .collect::<Vec<_>>();
+        for (key, mut task) in selected {
+            if matches!(
+                task.phase,
+                RosterHistoryPhase::Frozen(_) | RosterHistoryPhase::Suspended(_)
+            ) {
+                frozen = true;
+                continue;
+            }
+            if claims
+                .iter()
+                .all(|(claim, digest)| task.claims.get(claim) == Some(digest))
+            {
+                continue;
+            }
+            if task.observe_claims(claims.clone()).is_err() {
+                self.historical_content_rosters
+                    .freeze_roster_scope(task.scope(), task.installation.target_epoch);
+                frozen = true;
+            }
+            task.revision = task
+                .revision
+                .checked_add(1)
+                .ok_or("roster history revision exhausted")?;
+            self.cached.mls_roster_histories.insert(key, task);
+            updated = true;
+        }
+        if updated || frozen {
+            return self
+                .begin_durable_flush()
+                .map(|barrier| Some((barrier, frozen)))
+                .map_err(|e| e.to_string());
+        }
+        Ok(None)
+    }
+
     // ── MLS group state persistence ─────────────────────────────────
 
     /// Install the group a Welcome joined together with the signed
@@ -110,8 +230,30 @@ impl LocalStateStore {
         accepted_event_id: &arkret_sdk::EventId,
         consume: &arkret_sdk::RecipientMlsDurableReceipt,
         single_use: bool,
+        roster_history: Option<crate::mls::roster_history::RosterHistoryTask>,
     ) -> Result<LocalStatePersistBarrier, String> {
         self.ensure_cached_loaded();
+        let history_key = roster_history
+            .as_ref()
+            .map(|task| {
+                if task.scope() != effective_scope
+                    || task.installation.target_commit_event_ref != *accepted_event_id
+                    || task.installation.target_epoch != envelope.epoch
+                    || self.active_authority().as_ref() != Some(&task.account)
+                {
+                    return Err(
+                        "roster verification task differs from the accepted checkpoint".to_owned(),
+                    );
+                }
+                let key = task.key()?;
+                if self.cached.mls_roster_histories.contains_key(&key) {
+                    return Err(
+                        "roster installation already has a durable verification task".to_owned(),
+                    );
+                }
+                Ok(key)
+            })
+            .transpose()?;
         let claim_id = consume.claim_id.as_str().to_owned();
         let signed = arkret_sdk::canonical::canonical_json_string(consume)
             .map_err(|error| format!("KeyPackage consume command encoding: {error}"))?;
@@ -176,6 +318,9 @@ impl LocalStateStore {
         self.cached
             .mls_pending_keypackage_consumes
             .insert(claim_id, signed);
+        if let Some((key, task)) = history_key.zip(roster_history) {
+            self.cached.mls_roster_histories.insert(key, task);
+        }
         self.begin_durable_flush()
             .map_err(|error| error.to_string())
     }
@@ -549,6 +694,9 @@ impl LocalStateStore {
         &self,
         effective_scope: &arkret_sdk::ScopeRef,
     ) -> Option<garth::mls::checkpoint::MlsLocalCheckpointEnvelope> {
+        if self.roster_history_frozen(effective_scope, None) {
+            return None;
+        }
         let key = mls_scope_checkpoint_key(effective_scope).ok()?;
         let prefix = format!("{key}\u{1f}");
         self.with_mls_receive_fields(|state, overlay| {
@@ -680,6 +828,9 @@ impl LocalStateStore {
         effective_scope: &arkret_sdk::ScopeRef,
         group_id: &str,
     ) -> Option<garth::mls::checkpoint::MlsLocalCheckpointEnvelope> {
+        if self.roster_history_frozen(effective_scope, None) {
+            return None;
+        }
         let key = mls_scope_checkpoint_key_for_group(effective_scope, group_id).ok()?;
         self.with_mls_receive_fields(|state, overlay| {
             overlay
@@ -705,6 +856,9 @@ impl LocalStateStore {
         group_id: &str,
         epoch: u64,
     ) -> Option<garth::mls::checkpoint::MlsLocalCheckpointEnvelope> {
+        if self.roster_history_frozen(effective_scope, Some(epoch)) {
+            return None;
+        }
         let scope_key = mls_scope_checkpoint_key_for_group(effective_scope, group_id).ok()?;
         let history_key = historical_mls_state_key(&scope_key, group_id, epoch);
         self.with_unoverlaid_account_fields(|state| {

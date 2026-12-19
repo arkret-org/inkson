@@ -1827,7 +1827,12 @@ pub fn english_translations() -> TranslationDict {
         "settings.personal_history.preparing",
         "This device is authorized. Your home station is preparing the recovery inventory.",
     );
-    dict.set("settings.personal_history.progress", "This device is authorized. It has opened and saved {restored}/{total} personal originals. Security cleanup requires checking each of the {groups} groups in the inventory.");
+    dict.set(
+        "chat.roster_history.progress",
+        "Verifying historical roster ({verified}/{total} originals)",
+    );
+    dict.set("chat.roster_history.frozen", "Roster evidence is unconfirmed or conflicting. Sending and disputed content are paused until security repair is verified.");
+    dict.set("settings.personal_history.progress", "This device is authorized. It has verified and retained {restored}/{total} personal PCR originals. Security cleanup requires checking each of the {groups} groups in the inventory.");
     dict.set(
         "settings.personal_history.restore",
         "Restore history with recovery words",

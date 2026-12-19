@@ -1706,7 +1706,15 @@ pub fn chinese_translations() -> TranslationDict {
         "settings.personal_history.preparing",
         "替换设备已获授权。归属站正在核对恢复清单。",
     );
-    dict.set("settings.personal_history.progress", "替换设备已获授权。本机已解密并保存 {restored}/{total} 条个人原件。安全收尾需逐项核对清单中的 {groups} 个群。");
+    dict.set(
+        "chat.roster_history.progress",
+        "历史名册核对中（{verified}/{total} 条原件）",
+    );
+    dict.set(
+        "chat.roster_history.frozen",
+        "群名册核验未能确认或发现冲突，已暂停本群收发。请完成安全修复后再继续。",
+    );
+    dict.set("settings.personal_history.progress", "替换设备已获授权。本机已核验并保存 {restored}/{total} 条本人 PCR 原件。安全收尾需逐项核对清单中的 {groups} 个群。");
     dict.set("settings.personal_history.restore", "用恢复词取回历史");
     dict.set("settings.personal_history.refresh", "重新核对进度");
     dict.set(

@@ -14,6 +14,8 @@ use garth::own_station_results::{HumanPcrCoverage, OwnStationHumanPcrGenesis};
 
 use crate::runtime::input::StateStoreHandle;
 
+mod rekey;
+
 async fn original(
     source: &OwnStationStateClient,
     pcr: &OwnStationHumanPcrGenesis,
@@ -310,6 +312,7 @@ pub(super) async fn verify(
     pcr: &OwnStationHumanPcrGenesis,
     coverage: &HumanPcrCoverage,
     vault: &ContentRootVault<'_>,
+    secure: &dyn crate::secure_key_store::SecureKeyStore,
 ) -> Result<(arkret_sdk::BlobRef, arkret_sdk::Hash)> {
     let digest = arkret_crypto::content_history::recovery_inventory_digest(&coverage.inventory)?;
     let mut results = Vec::new();
@@ -320,10 +323,42 @@ pub(super) async fn verify(
             Ok(result) => results.push(result),
             Err(rekey_error) => match retired(source, state, coverage, entry, &digest).await {
                 Ok(result) => results.push(result),
-                Err(retired_error) => pending.push(format!(
-                    "{}: {rekey_error:#}; retired: {retired_error:#}",
-                    entry.genesis_event_ref
-                )),
+                Err(retired_error) => {
+                    let eligible = retired_error
+                        .downcast_ref::<arkret_sdk::http_client::Error>()
+                        .is_some_and(|error| {
+                            matches!(
+                                error,
+                                arkret_sdk::http_client::Error::Api { status: 409, .. }
+                            ) && error.error_code()
+                                == Some(arkret_wire::ErrorCode::FailedPrecondition)
+                        });
+                    if eligible {
+                        if let Err(error) =
+                            rekey::advance(source, state, secure, pcr, coverage, entry, &digest)
+                                .await
+                        {
+                            pending.push(format!(
+                                "{}: ordinary rekey pending: {error:#}",
+                                entry.genesis_event_ref
+                            ));
+                        } else {
+                            match rekeyed(source, state, pcr, coverage, vault, entry, &digest).await
+                            {
+                                Ok(result) => results.push(result),
+                                Err(error) => pending.push(format!(
+                                    "{}: ordinary rekey pending: {error:#}",
+                                    entry.genesis_event_ref
+                                )),
+                            }
+                        }
+                    } else {
+                        pending.push(format!(
+                            "{}: {rekey_error:#}; retired: {retired_error:#}",
+                            entry.genesis_event_ref
+                        ));
+                    }
+                }
             },
         }
     }

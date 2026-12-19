@@ -9,6 +9,7 @@ pub(super) struct CheckpointPort<'a, F> {
     pub state: &'a StateStoreHandle,
     pub guard: F,
     pub single_use_welcome: bool,
+    pub roster_history: Option<crate::mls::roster_history::RosterHistoryTask>,
 }
 
 pub(super) struct StagedCheckpoint<'a> {
@@ -44,6 +45,7 @@ where
                         &install.accepted_event_id,
                         consume,
                         self.single_use_welcome,
+                        self.roster_history,
                     ),
                     None => store.install_accepted_mls_transition(
                         &install.scope,
@@ -98,14 +100,20 @@ pub(crate) async fn read_durable_checkpoint(
     state: &StateStoreHandle,
     scope: &arkret_sdk::ScopeRef,
 ) -> anyhow::Result<Option<garth::mls::checkpoint::MlsLocalCheckpointEnvelope>> {
-    let mut read = state.read(LocalStateStore::capture_committed_account_read)?;
+    let mut read = state.read(|store| {
+        anyhow::ensure!(
+            !store.roster_history_frozen(scope, None),
+            "MLS group is frozen by independently verified roster evidence"
+        );
+        store.capture_committed_account_read()
+    })?;
     for _ in 0..COMMITTED_READ_ATTEMPTS {
         let checkpoint = read.checkpoint_for_scope(scope).await;
         let changed = checkpoint
             .as_ref()
             .err()
             .is_some_and(crate::state::CommittedAccountRead::root_changed);
-        if let Some(next) = next_committed_read(state, &read, changed)? {
+        if let Some(next) = next_committed_read(state, &read, changed, Some(scope))? {
             read = next;
             continue;
         }
@@ -124,7 +132,7 @@ pub(crate) async fn read_durable_consumes(
             .as_ref()
             .err()
             .is_some_and(crate::state::CommittedAccountRead::root_changed);
-        if let Some(next) = next_committed_read(state, &read, changed)? {
+        if let Some(next) = next_committed_read(state, &read, changed, None)? {
             read = next;
             continue;
         }
@@ -139,11 +147,16 @@ fn next_committed_read(
     state: &StateStoreHandle,
     read: &crate::state::CommittedAccountRead,
     root_changed: bool,
+    scope: Option<&arkret_sdk::ScopeRef>,
 ) -> anyhow::Result<Option<crate::state::CommittedAccountRead>> {
     state.read(|store| {
         anyhow::ensure!(
             read.same_session(store),
             "MLS committed read belongs to a replaced session"
+        );
+        anyhow::ensure!(
+            scope.is_none_or(|scope| !store.roster_history_frozen(scope, None)),
+            "MLS group was frozen during the committed read"
         );
         if !root_changed && read.matches(store) {
             // A stable-root error remains an error, including corrupt or
@@ -197,6 +210,7 @@ pub mod wasm_harness {
             garth::mls::checkpoint_port::install_checkpoint(
                 CheckpointPort {
                     single_use_welcome: false,
+                    roster_history: None,
                     state: &self.state,
                     guard: |_: &LocalStateStore| Ok(()),
                 },

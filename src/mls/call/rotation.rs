@@ -303,7 +303,7 @@ impl CallRotation {
                 .unverified_removal_targets(&request)
                 .await?;
             let (station_id, generation) =
-                resolve_call_governance_station(&api, &scope, account).await?;
+                resolve_mls_governance_station(api.http(), &scope, account).await?;
             let ctx = arkret_sdk::MlsRemovalTargetsContext {
                 station_id: &station_id,
                 governance_generation: generation,
@@ -383,18 +383,17 @@ impl CallRotation {
     }
 }
 
-async fn resolve_call_governance_station(
-    api: &crate::transport::TransportClient,
+pub(crate) async fn resolve_mls_governance_station(
+    http: &arkret_sdk::http_client::Client,
     scope: &arkret_sdk::ScopeRef,
     account: &AccountId,
 ) -> Result<(arkret_sdk::DidCoreId, u64)> {
-    let http = api.http();
     match scope.authority_scope() {
         arkret_sdk::ScopeRef::Realm { realm_id } => {
             let own = crate::transport::own_station_results::client_for_http(http).await?;
             let genesis = own.committed_event_get(&realm_id.event_id()).await?;
             if genesis.session() != own.session()? || genesis.request() != &realm_id.event_id() {
-                anyhow::bail!("Call genesis belongs to another request or session");
+                anyhow::bail!("MLS genesis belongs to another request or session");
             }
             let is_sidecar = genesis.value().is_ok_and(|row| {
                 row.reducer_input()
@@ -409,7 +408,7 @@ async fn resolve_call_governance_station(
                 realm_id: realm_id.clone(),
                 nonce: arkret_sdk::Base64UrlString::new(crate::random::base64url_token(
                     32,
-                    "Call governance nonce unavailable",
+                    "MLS governance nonce unavailable",
                 )?)
                 .map_err(anyhow::Error::msg)?,
             };
@@ -418,7 +417,7 @@ async fn resolve_call_governance_station(
                 .await?;
             ensure!(
                 bundle.realm_id == *realm_id,
-                "Call authority belongs to another Realm"
+                "MLS authority belongs to another Realm"
             );
             let keys =
                 garth::fetch_historical_station_key_directory(http, &bundle, None, None).await?;
@@ -433,7 +432,7 @@ async fn resolve_call_governance_station(
                 verified.current_generation(),
             ))
         }
-        _ => anyhow::bail!("Unsupported Call authority scope"),
+        _ => anyhow::bail!("Unsupported MLS authority scope"),
     }
 }
 

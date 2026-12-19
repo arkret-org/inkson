@@ -3902,14 +3902,20 @@ mod tests {
         value["realm_id"] = json!(arkret_sdk::RealmId::from_event_id(&event));
         // A Realm source cannot assert a Strand in a different Realm, even at a
         // complete cut. This trusted-storage fixture claims no native signature.
-        forged_store
-            .stage_frame(
-                0,
-                &frame(vec![forged_row], Some(baseline(CURSORS[0], 1, true))),
-            )
-            .await
+        assert!(forged_row.compact_for_realm(&realm).is_err());
+        let mut forged = frame(vec![make_row(1)], Some(baseline(CURSORS[0], 1, true)));
+        forged
+            .realms
+            .as_mut()
             .unwrap()
-            .finish();
+            .entries
+            .get_mut(REALM)
+            .unwrap()
+            .current
+            .as_mut()
+            .unwrap()
+            .entries = vec![forged_row];
+        assert!(forged_store.stage_frame(0, &forged).await.is_err());
         assert!(
             forged_store
                 .read_strand_ready(&realm, &strand_id)
@@ -4211,7 +4217,7 @@ mod tests {
         serde_json::from_value(json!({
             "selector":{"kind":"realm_profile"},
             "revision":{"commit_id":commit_at(revision),"stream_position":revision},
-            "value":if removed{json!({"status":"removed"})}else{json!({"status":"value","value":null})}
+            "value":{"schema":"ak.schema.realm_profile.v1","title":if removed {"Changed"} else {"Initial"}}
         })).unwrap()
     }
     fn mls_group_row(realm: &str, revision: u64) -> CurrentState {
@@ -4331,12 +4337,13 @@ mod tests {
             .as_ref()
             .map(|value| value["coverage"]["stream_heads"].clone())
             .unwrap_or_else(|| json!([]));
-        let mut entry = json!({"current":{
-            "realm_id":realm,
-            "governance_generation":"1",
-            "stream_heads":stream_heads,
-            "entries":entries
-        }});
+        let current = arkret_models_collaboration::sync_frames::current_states::AccountStateView {
+            realm_id: realm.parse().unwrap(),
+            governance_generation: 1,
+            stream_heads: serde_json::from_value(stream_heads).unwrap(),
+            entries,
+        };
+        let mut entry = json!({"current":current});
         if let Some(baseline) = baseline {
             entry["baseline"] = baseline;
         }
@@ -4430,7 +4437,13 @@ mod tests {
                 commit_id: COMMIT.parse().unwrap(),
                 stream_position: 1,
             },
-            value: json!({"status":"value","value":null}),
+            value: json!({
+                "profile":"ak.profile.mimi_interop.v1",
+                "mimi_room_uri":"mimi://mimi.example.com/rooms/01JSMIMI",
+                "binding_scope":{"realm_id":REALM,"strand_id":arkret_sdk::StrandId::from_event_id(&arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256,[77;32]))},
+                "hub_provider_id":"ak:did_core:web:mimi.example.com",
+                "local_provider_role":"hub","status":"accepted"
+            }),
         };
         let selector = selector_of(&entry).clone();
         let target = target_of(&selector);
@@ -5074,12 +5087,30 @@ mod tests {
         };
         let mut wrong = serde_json::to_value(mls_group_row(REALM, 1)).unwrap();
         wrong["value"]["effective_scope"]["realm_id"] = json!(OTHER_REALM);
-        let wrong = serde_json::from_value(wrong).unwrap();
-        index
-            .stage_frame(0, &frame(vec![wrong], Some(baseline(CURSORS[0], 1, true))))
-            .await
+        let wrong: CurrentState = serde_json::from_value(wrong).unwrap();
+        assert!(
+            wrong
+                .compact_for_realm(&scope.require_realm_id().unwrap())
+                .is_err()
+        );
+        // Independently exercise the local durable-index boundary. The invalid
+        // value cannot be emitted by the compact wire serializer.
+        let mut candidate = frame(
+            vec![mls_group_row(REALM, 1)],
+            Some(baseline(CURSORS[0], 1, true)),
+        );
+        candidate
+            .realms
+            .as_mut()
             .unwrap()
-            .finish();
+            .entries
+            .get_mut(REALM)
+            .unwrap()
+            .current
+            .as_mut()
+            .unwrap()
+            .entries = vec![wrong];
+        assert!(index.stage_frame(0, &candidate).await.is_err());
         assert!(index.read_mls_group_ready(&scope).await.is_err());
     }
     #[tokio::test]

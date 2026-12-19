@@ -42,6 +42,179 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
     let needs_mls_backup = context.needs_mls_backup;
     let active_account = context.active_account;
     let owned_agents_rev = context.owned_agents_rev;
+    // Continue one frozen roster page or original per turn. Alternate the
+    // open Realm with the round-robin queue so inactive groups also advance.
+    {
+        let task_scope = scope.clone();
+        let state = context.state_store.clone();
+        let revision = realm_live_epoch;
+        if let Err(error) = crate::runtime_helpers::spawn_owned(&task_scope, async move {
+            use crate::mls::roster_history::RosterHistoryPhase;
+            let mut next = 0_usize;
+            let mut prioritize_open = true;
+            loop {
+                crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(3)).await;
+                if !secure_store_bootstrap_ready.get_untracked()
+                    || !sync_bootstrap_complete.get_untracked()
+                {
+                    continue;
+                }
+                let Some(account) = active_account.get_untracked().clone() else {
+                    continue;
+                };
+                let credential = token.get_untracked().clone();
+                if credential.trim().is_empty() {
+                    continue;
+                }
+                let mut tasks = state
+                    .read(|store| store.roster_history_tasks())
+                    .into_iter()
+                    .filter(|task| {
+                        task.account == account.authority
+                            && task.device == account.device_id
+                            && matches!(task.phase, RosterHistoryPhase::Pending)
+                    })
+                    .collect::<Vec<_>>();
+                if tasks.is_empty() {
+                    continue;
+                }
+                let open = selected_realm_id.get_untracked().clone();
+                let selected = tasks.iter().position(|task| {
+                    task.scope()
+                        .realm_id()
+                        .is_some_and(|realm| realm.as_str() == open)
+                });
+                let index = if prioritize_open {
+                    selected.unwrap_or(next % tasks.len())
+                } else {
+                    let index = next % tasks.len();
+                    next = next.wrapping_add(1);
+                    index
+                };
+                prioritize_open = !prioritize_open;
+                let mut task = tasks.swap_remove(index);
+                let api = match crate::transport::auth::authed_api_ready(
+                    account.server_url.as_str(),
+                    credential,
+                )
+                .await
+                {
+                    Ok(api) => api,
+                    Err(_) => continue,
+                };
+                if let Err(error) = crate::mls::roster_history::advance(&api, &mut task).await {
+                    task.paused_reason = Some(error);
+                }
+                if active_account
+                    .get_untracked()
+                    .as_ref()
+                    .is_none_or(|current| {
+                        current.authority != account.authority
+                            || current.device_id != account.device_id
+                    })
+                {
+                    continue;
+                }
+                match state.write(|store| store.persist_roster_history_progress(task)) {
+                    Ok(Some(barrier)) => {
+                        if barrier.wait().await.is_ok() {
+                            let current = revision.get_untracked().saturating_add(1);
+                            revision.revise(|value| *value = current);
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        tracing::debug!(%error, "MLS roster background progress remains pending")
+                    }
+                }
+            }
+        }) {
+            task_scope.report_error(error);
+        }
+    }
+    // Resume only a signed, locally retained recovery intent. The word-
+    // protected initial entry point remains the sole way to create it.
+    {
+        let state = context.state_store.clone();
+        let task_scope = scope.clone();
+        let revision = realm_live_epoch;
+        if let Err(error) = crate::runtime_helpers::spawn_owned(&task_scope, async move {
+            loop {
+                crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(15)).await;
+                if !secure_store_bootstrap_ready.get_untracked()
+                    || !sync_bootstrap_complete.get_untracked()
+                {
+                    continue;
+                }
+                let Some(account) = active_account.get_untracked().clone() else {
+                    continue;
+                };
+                let credential = token.get_untracked().clone();
+                if credential.trim().is_empty() {
+                    continue;
+                }
+                let secure = crate::secure_key_store::default_secure_key_store("inkson");
+                if !crate::mls::account_recovery::has_recovery_resume_intent(
+                    secure.as_ref(),
+                    &account.authority,
+                    &account.device_id,
+                )
+                .await
+                .unwrap_or(false)
+                {
+                    continue;
+                }
+                if crate::mls::runtime::load_device_checkpoint_secret(
+                    secure.as_ref(),
+                    &account.authority,
+                    &account.device_id,
+                )
+                .is_err()
+                {
+                    continue;
+                }
+                let api = match crate::transport::auth::authed_api_ready(
+                    account.server_url.as_str(),
+                    credential,
+                )
+                .await
+                {
+                    Ok(api) => api,
+                    Err(_) => continue,
+                };
+                let result = crate::mls::account_recovery::resume_replacement_pcr(
+                    &api,
+                    secure.as_ref(),
+                    &state.handle(),
+                    &account.authority,
+                    &account.device_id,
+                )
+                .await;
+                match result {
+                    Ok(Some(progress)) => {
+                        if let Err(error) = progress.cleanup {
+                            tracing::debug!(%error, "Native recovery cleanup remains pending");
+                        }
+                        if active_account
+                            .get_untracked()
+                            .as_ref()
+                            .is_some_and(|current| {
+                                current.authority == account.authority
+                                    && current.device_id == account.device_id
+                            })
+                        {
+                            let next = revision.get_untracked().saturating_add(1);
+                            revision.revise(|value| *value = next);
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(error) => tracing::debug!(%error, "Native recovery continuation deferred"),
+                }
+            }
+        }) {
+            task_scope.report_error(error);
+        }
+    }
     // Agent creation is an explicit durable intent. Discovery runs on every
     // route and reads current identity without subscribing to its own writes.
     {

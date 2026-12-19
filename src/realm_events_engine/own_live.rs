@@ -3218,7 +3218,7 @@ pub(super) mod tests {
         let frame = serde_json::from_value(serde_json::json!({"kind":"delta",
         "realms":{snapshot.realm_id.as_str():{"current":{
             "realm_id":snapshot.realm_id,"governance_generation":"0",
-            "stream_heads":snapshot.visible_stream_heads,"entries":snapshot.current_state_entries
+            "stream_heads":snapshot.visible_stream_heads,"entries":snapshot.current_state_entries.iter().map(|entry| entry.compact_for_realm(&snapshot.realm_id).unwrap()).collect::<Vec<_>>()
         }}}}))
         .unwrap();
         let abandoned = index
@@ -3955,7 +3955,7 @@ pub(super) mod tests {
                     "kind":"delta", "cursor":"ak:cursor:YQ", "sidecar_windows":[{"window":private_window,"committed_events":[]}],"realms":{realm.as_str():{
                         "streams":windows, "committed_events":rows,
                         "current":{"realm_id":realm,"governance_generation":"0",
-                            "stream_heads":snapshot.visible_stream_heads,"entries":snapshot.current_state_entries}
+                            "stream_heads":snapshot.visible_stream_heads,"entries":snapshot.current_state_entries.iter().map(|entry| entry.compact_for_realm(&snapshot.realm_id).unwrap()).collect::<Vec<_>>()}
                     }}
                 }))
                 .unwrap();

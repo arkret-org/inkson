@@ -2224,7 +2224,7 @@ mod tests {
             };
             serde_json::from_value::<arkret_sdk::sync::AccountSubscribeFrame>(json!({
                 "kind":"delta", "cursor":if position == 1 {"ak:cursor:YQ"} else {"ak:cursor:Yg"}, "realms": {realm.to_string(): {
-                    "current":{"realm_id":realm,"governance_generation":"1","stream_heads":[head],"entries":entries},
+                    "current":{"realm_id":realm,"governance_generation":"1","stream_heads":[head],"entries":entries.iter().map(|entry| entry.compact_for_realm(&realm).unwrap()).collect::<Vec<_>>()},
                     "baseline":{"snapshot_cursor":if position == 1 {"ak:cursor:Yg"} else {"ak:cursor:Yw"}, "cut_revision":position,
                         "coverage":{"realm_id":realm,"stream_heads":[head],"complete_for_authorized_streams":true},"complete":true}
                 }}

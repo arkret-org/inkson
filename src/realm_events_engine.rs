@@ -1739,7 +1739,7 @@ mod tests {
                 "realms": {realm.as_str(): {"current": {
                     "realm_id": realm, "governance_generation": "0",
                     "stream_heads": snapshot.visible_stream_heads,
-                    "entries": snapshot.current_state_entries,
+                    "entries": snapshot.current_state_entries.iter().map(|entry| entry.compact_for_realm(&snapshot.realm_id).unwrap()).collect::<Vec<_>>(),
                 }}}
             }))
             .unwrap();
@@ -1794,7 +1794,30 @@ mod tests {
                     )
                 })
                 .unwrap();
-            set_row_value(row, json!({"purpose": "direct_conversation"}));
+            let arkret_wire::CurrentState::Value { value, .. } = row;
+            let original = value.clone();
+            *value = json!({"purpose": "direct_conversation"});
+            assert!(serde_json::to_value(&tampered).is_err());
+            let row = tampered
+                .current_state_entries
+                .iter_mut()
+                .find(|row| {
+                    matches!(
+                        row,
+                        arkret_wire::CurrentState::Value {
+                            selector: arkret_wire::CurrentSelector::RealmGenesis,
+                            ..
+                        }
+                    )
+                })
+                .unwrap();
+            let mut changed = original;
+            changed["purpose"] = json!(if direct {
+                "collaboration"
+            } else {
+                "direct_conversation"
+            });
+            set_row_value(row, changed);
             station.sign_snapshot(&mut tampered);
             let (client, server) = crate::transport::own_station_results::test_http::client(
                 &account,
@@ -2864,11 +2887,13 @@ mod tests {
             value,
         };
         let genesis = serde_json::to_value(&bundle.genesis_event.payload).unwrap();
+        let mut genesis_value = genesis["object"].clone();
+        genesis_value["schema"] = json!(arkret_wire::SchemaId::REALM_GENESIS_V1);
         let mut rows = vec![
             row(
                 CurrentSelector::RealmGenesis,
                 &bundle.genesis_commit,
-                genesis["object"].clone(),
+                genesis_value,
             ),
             row(
                 CurrentSelector::RealmAuthorityRoot,
@@ -4027,6 +4052,10 @@ mod tests {
                 stream_position: accepted.commit.stream_position,
             },
             value: json!({
+                "schema":arkret_wire::SchemaId::RELATION_V1,
+                "realm_id":realm_id,
+                "relation_kind":"references",
+                "from_ref":realm_id,
                 "id":arkret_wire::RelationId::from_event_id(&accepted.event.event_id),
                 "effective_scope":accepted.event.scope_ref,
                 "to_ref":realm_id,
@@ -4052,11 +4081,13 @@ mod tests {
             ("relation_kind", json!("references")),
             ("from_ref", json!(realm_id)),
         ] {
-            let mut invalid = valid.clone();
-            invalid[field] = duplicate;
-            let mut rejected = rows.clone();
-            set_row_value(rejected.last_mut().unwrap(), invalid);
-            assert!(validate(&rejected).is_err(), "repeated {field}");
+            let mut compact = rows.last().unwrap().compact_for_realm(&realm_id).unwrap();
+            let arkret_wire::CurrentState::Value { value, .. } = &mut compact;
+            value[field] = duplicate;
+            assert!(
+                compact.materialize_for_realm(&realm_id).is_err(),
+                "repeated {field}"
+            );
         }
         for invalid in [
             {
@@ -4253,7 +4284,11 @@ mod tests {
             accepted_direct_message_final(&event, arkret_sdk::DigestSuite::Sha256, &store)
                 .expect("direct final is bindable");
         assert_eq!(
-            final_event.actor_id.signing_principal_id().unwrap().as_str(),
+            final_event
+                .actor_id
+                .signing_principal_id()
+                .unwrap()
+                .as_str(),
             ACTOR_ID
         );
         assert_eq!(
