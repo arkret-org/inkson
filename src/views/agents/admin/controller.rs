@@ -10,13 +10,7 @@
 use super::*;
 
 pub(super) enum RuntimeAuthorization {
-    Claim(
-        Box<(
-            VerifiedAgentKeyClaim,
-            arkret_signatures::endpoint_auth::candidate::EndpointCapabilityProposal,
-            String,
-        )>,
-    ),
+    Claim(Box<garth::agent_runtime::ReviewedRuntimeKey>),
     Reconfirm(String),
 }
 
@@ -1052,8 +1046,8 @@ impl AgentAdminController {
         let _ = scope.owner().spawn(async move {
             let (claim, fingerprint) = match &command {
                 RuntimeAuthorization::Claim(data) => (
-                    Some(data.0.claim().clone()),
-                    short_protocol_id(data.0.public_key_digest().as_str()),
+                    Some(data.verified().claim().clone()),
+                    short_protocol_id(data.verified().public_key_digest().as_str()),
                 ),
                 RuntimeAuthorization::Reconfirm(key) => (None, short_protocol_id(key)),
             };
@@ -1065,34 +1059,25 @@ impl AgentAdminController {
                         let key_state =
                             garth::agent_runtime::refresh_reviewed_state(&http, &key_state).await?;
                         fence.check()?;
-                        let (verified, proposal, response) = match command {
+                        let reviewed = match command {
                             RuntimeAuthorization::Claim(data) => *data,
                             RuntimeAuthorization::Reconfirm(key) => {
                                 return reconfirm_authorization(&http, &key_state, &key, &fence)
                                     .await;
                             }
                         };
-                        let arkret_wire::EndpointSubject::OwnedAgentRuntime { key_id, .. } =
-                            &proposal.endpoint_subject
-                        else {
-                            anyhow::bail!("invalid runtime candidate")
-                        };
-                        let key_id = arkret_wire::NonEmptyString::new(key_id.as_str())
-                            .map_err(anyhow::Error::msg)?;
-                        verified.check_current(&key_state, crate::clock::now_utc_millis())?;
-                        let subject = runtime_subject(&verified, &key_state, key_id.as_str())?;
+                        let proof = reviewed
+                            .proof_for_issuance(&key_state, crate::clock::now_utc_millis())?;
                         let certificate = crate::identity::endpoint_issuance::issue(
                             &http,
                             &key_state.controller_account_id,
-                            subject,
-                            &proposal,
-                            serde_json::from_str(response.trim())?,
+                            proof.proposal.endpoint_subject.clone(),
+                            &proof.proposal,
+                            proof.clone(),
                         )
                         .await?;
-                        Ok(garth::agent_runtime::authorize_runtime_key(
-                            &verified,
+                        Ok(reviewed.finish(
                             &key_state,
-                            key_id,
                             certificate,
                             crate::clock::now_utc_millis(),
                         )?)

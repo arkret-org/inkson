@@ -3044,6 +3044,18 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("agents.key.verified", "持钥证明与目标已核验");
     dict.set("agents.key.details_toggle", "展开完整标识与指纹");
     dict.set("agents.key.replaces", "将被替换的密钥");
+    dict.set(
+        "agents.key.exchange_instructions",
+        "将请求发给 Agent 运行端，粘贴其签名响应后再确认授权。",
+    );
+    dict.set(
+        "agents.key.response_invalid",
+        "签名响应无效、已过期或与当前请求不符。请重新核对请求。",
+    );
+    dict.set(
+        "agents.key.response_verified",
+        "已核验运行端对本次请求的签名",
+    );
     dict.set("agents.key.sign_authorize", "签名并授权");
     dict.set("agents.key.submitting", "待接纳…");
     dict.set("agents.key.accepted", "已接纳");

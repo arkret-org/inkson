@@ -3492,6 +3492,12 @@ pub fn english_translations() -> TranslationDict {
         "Full identifiers & fingerprint",
     );
     dict.set("agents.key.replaces", "Replaces active key");
+    dict.set("agents.key.exchange_instructions", "Send this request to the Agent runtime and paste its signed response before authorizing the key.");
+    dict.set("agents.key.response_invalid", "The response is invalid, expired, or for a different request. Check the request and try again.");
+    dict.set(
+        "agents.key.response_verified",
+        "Runtime signature verified for this request",
+    );
     dict.set("agents.key.sign_authorize", "Sign & authorize");
     dict.set("agents.key.submitting", "Awaiting acceptance…");
     dict.set("agents.key.accepted", "Authorized");

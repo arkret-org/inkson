@@ -24,12 +24,13 @@ use crate::transport::auth::{with_authed_sdk_client, with_event_submitter};
 use crate::views::helpers::short_protocol_id;
 use crate::views::settings::widgets::*;
 
+mod confirmation;
 mod controller;
 mod key_auth;
 mod model;
 
 use controller::*;
-use garth::agent_runtime::{VerifiedAgentKeyClaim, runtime_subject, verify_imported_agent_claim};
+use garth::agent_runtime::{runtime_subject, verify_imported_agent_claim};
 use key_auth::*;
 use model::*;
 
@@ -1261,39 +1262,9 @@ fn runtime_key_section(scope: &Scope, state: &AgentPage, key_state: KeyState, id
                         }
                     }
                     Ok(valid) => {
-                        let mut detail_items = vec![
-                            paragraph(
-                                "mono muted",
-                                format!("Agent: {}", valid.claim().agent_account_id),
-                            ),
-                            paragraph(
-                                "mono muted",
-                                format!("Controller: {}", valid.claim().controller_account_id),
-                            ),
-                            paragraph(
-                                "mono muted",
-                                format!("PCR: {}", valid.claim().principal_control_realm_id),
-                            ),
-                            paragraph(
-                                "mono muted",
-                                format!("SHA-256: {}", valid.public_key_digest()),
-                            ),
-                        ];
-                        if !valid.replaces_keys().is_empty() {
-                            detail_items.push(paragraph(
-                                "muted",
-                                format!(
-                                    "{}: {}",
-                                    crate::i18n::tr("agents.key.replaces"),
-                                    valid.replaces_keys().join(", ")
-                                ),
-                            ));
-                        }
-                        let mut detail_box = Some(stack("nested-card", detail_items));
                         let submit_state = state.clone();
                         let submit_key_state = key_state.clone();
                         let submit_id = id.clone();
-                        let submit_valid = valid.clone();
                         let runtime_key_id = format!("agent-key-{}", crate::operation::uuid_v7());
                         let proposal = match runtime_subject(&valid, &key_state, &runtime_key_id)
                             .map_err(anyhow::Error::from)
@@ -1306,102 +1277,32 @@ fn runtime_key_section(scope: &Scope, state: &AgentPage, key_state: KeyState, id
                             Ok(proposal) => proposal,
                             Err(error) => return paragraph("callout danger", error.to_string()),
                         };
-                        let exchange = match valid
-                            .candidate(&key_state, proposal.clone(), crate::clock::now_utc_millis())
-                            .map_err(anyhow::Error::from)
-                            .and_then(|candidate| Ok(serde_json::to_string(&candidate)?))
-                        {
-                            Ok(exchange) => exchange,
+                        let pending = match valid.candidate(
+                            &key_state,
+                            proposal,
+                            crate::clock::now_utc_millis(),
+                        ) {
+                            Ok(pending) => pending,
                             Err(error) => return paragraph("callout danger", error.to_string()),
                         };
-                        let signed_response = scope.cage(String::new());
-                        stack(
-                            "agent-key-verified-box",
-                            vec![
-                                paragraph(
-                                    "muted",
-                                    "Send this request to the Agent runtime. Paste its signed response below before authorizing the key.",
-                                ),
-                                paragraph("mono", exchange),
-                                Box::new(
-                                    sapid::text_field()
-                                        .unstyled()
-                                        .class("input mono agent-key-candidate")
-                                        .multiline(true)
-                                        .value(signed_response)
-                                        .on_value_change(move |next| {
-                                            signed_response.revise(|v| *v = next)
-                                        }),
-                                ),
-                                line(
-                                    "event-head",
-                                    vec![
-                                        paragraph(
-                                            "badge green",
-                                            context.translated(scope, "agents.key.verified"),
-                                        ),
-                                        paragraph(
-                                            "mono",
-                                            short_protocol_id(valid.public_key_digest().as_str()),
-                                        ),
-                                    ],
-                                ),
-                                Box::new(
-                                    sapid::collapsible(format!(
-                                        "agent-key-details-{}",
-                                        scope.id().slot()
-                                    ))
-                                    .unstyled()
-                                    .class("agent-key-details-collapsible")
-                                    .label(context.translated(scope, "agents.key.details_toggle"))
-                                    .default_open(false)
-                                    .content(move || detail_box.take().unwrap_or_else(empty)),
-                                ),
-                                line(
-                                    "actions",
-                                    vec![
-                                        action(
-                                            scope,
-                                            context.clone(),
-                                            "agent-key-authorize-cancel",
-                                            "common.cancel",
-                                            "secondary",
-                                            true,
-                                            move || {
-                                                claim_input.revise(String::clear);
-                                                import_open.revise(|v| *v = false);
-                                            },
-                                        ),
-                                        action(
-                                            scope,
-                                            context.clone(),
-                                            "agent-key-authorize-submit",
-                                            "agents.key.sign_authorize",
-                                            "primary",
-                                            scope.bond(move || {
-                                                !busy.get()
-                                                    && !signed_response.get().trim().is_empty()
-                                            }),
-                                            move || {
-                                                submit_state
-                                                    .controller
-                                                    .clone()
-                                                    .authorize_agent_runtime_key(
-                                                        submit_state.context.base_url.get(),
-                                                        submit_state.context.token.get(),
-                                                        submit_id.clone(),
-                                                        submit_key_state.clone(),
-                                                        RuntimeAuthorization::Claim(Box::new((
-                                                            submit_valid.clone(),
-                                                            proposal.clone(),
-                                                            signed_response.get_untracked(),
-                                                        ))),
-                                                    );
-                                            },
-                                        ),
-                                    ],
-                                ),
-                            ],
+                        confirmation::view(
+                            scope,
+                            context.clone(),
+                            pending,
+                            busy,
+                            move || {
+                                claim_input.revise(String::clear);
+                                import_open.revise(|v| *v = false);
+                            },
+                            move |approval| {
+                                submit_state.controller.clone().authorize_agent_runtime_key(
+                                    submit_state.context.base_url.get(),
+                                    submit_state.context.token.get(),
+                                    submit_id.clone(),
+                                    submit_key_state.clone(),
+                                    RuntimeAuthorization::Claim(Box::new(approval)),
+                                );
+                            },
                         )
                     }
                 }

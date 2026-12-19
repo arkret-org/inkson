@@ -31,7 +31,7 @@ pub(crate) fn harness() -> (App, Rc<InksonContext>, tempfile::TempDir) {
     );
     (app, context, directory)
 }
-fn nodes(app: &App) -> Vec<NodeId> {
+pub(crate) fn nodes(app: &App) -> Vec<NodeId> {
     let tree = app.tree();
     let mut pending = tree.roots().to_vec();
     let mut nodes = vec![];
@@ -41,7 +41,7 @@ fn nodes(app: &App) -> Vec<NodeId> {
     }
     nodes
 }
-fn class(app: &App, class: &str) -> NodeId {
+pub(crate) fn class(app: &App, class: &str) -> NodeId {
     nodes(app)
         .into_iter()
         .find(|id| {
@@ -56,13 +56,13 @@ fn class(app: &App, class: &str) -> NodeId {
         })
         .unwrap_or_else(|| panic!("missing settings class {class}"))
 }
-fn enabled(app: &App, id: NodeId) -> bool {
+pub(crate) fn enabled(app: &App, id: NodeId) -> bool {
     match app.tree().node(id).unwrap().descriptor.view().props {
         Props::Button(value) => value.enabled,
         _ => panic!("real Button required"),
     }
 }
-fn type_into(app: &App, class_name: &str, value: &str) {
+pub(crate) fn type_into(app: &App, class_name: &str, value: &str) {
     let root = class(app, class_name);
     let input = if matches!(
         app.tree().node(root).unwrap().descriptor.view().props,

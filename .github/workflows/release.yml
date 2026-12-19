@@ -69,7 +69,7 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/garth
           path: arkret-org/garth
-          ref: ${{ github.ref_type == 'tag' && 'cbe3f1ef407b7bd7d51d2a7a12605c543f33ecda' || 'main' }}
+          ref: ${{ github.ref_type == 'tag' && '4e9263dd6cedea8cfa734a944577018e0c0c4deb' || 'main' }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - name: Checkout chime
         uses: actions/checkout@v7
