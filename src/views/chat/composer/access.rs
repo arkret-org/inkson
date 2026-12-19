@@ -78,15 +78,10 @@ fn review(
         let result = async {
             let api = crate::transport::auth::authed_api_ready(&base, token).await?;
             let http = api.sdk_http_client()?;
-            let mut view = http.sidecar_get(&session.sidecar_id).await?;
-            view.validate()?;
+            let mut view =
+                garth::sidecar_query::get(&http, &owner, &session.sidecar_id, Some(&project))
+                    .await?;
             fence.check()?;
-            anyhow::ensure!(
-                view.sidecar.controller_account_id == owner
-                    && view.sidecar.id == session.sidecar_id
-                    && view.sidecar.source_realm_id.as_str() == project,
-                "Private stream changed"
-            );
             if upgrade || (view.mls_context.is_none() && !crate::sidecar::is_plaintext(&view)) {
                 if upgrade {
                     anyhow::ensure!(

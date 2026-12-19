@@ -134,7 +134,7 @@ pub(super) struct MemberAgentRow {
     pub(super) runtime_state: String,
     pub(super) mention_policy: AgentMentionPolicy,
     pub(super) selection: ParticipationBits,
-    pub(super) expected_version: Option<u64>,
+    pub(super) replace_input: Option<garth::agent_participation::ReplaceInput>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -290,21 +290,27 @@ pub(super) fn member_agent_row_from_value(
         .to_owned(),
         mention_policy: AgentMentionPolicy::Unknown,
         selection: ParticipationBits::NONE,
-        expected_version: None,
+        replace_input: None,
     })
 }
 
-pub(super) fn mention_state_from_entries(
-    entries: &[AgentParticipationView],
+pub(super) fn mention_state_from_view(
+    controller: &arkret_sdk::AccountId,
+    view: &arkret_sdk::AgentParticipationResponseBody,
     realm_id: &str,
-) -> (AgentMentionPolicy, ParticipationBits, Option<u64>) {
-    let entry = entries.iter().find(|entry| {
-        matches!(
-            &entry.target_scope,
-            ParticipationScope::Realm { realm_id: target } if target.as_str() == realm_id
-        )
-    });
-    let (selection, version) = crate::transport::account::participation_edit_state(entry);
+) -> (
+    AgentMentionPolicy,
+    ParticipationBits,
+    Option<garth::agent_participation::ReplaceInput>,
+) {
+    let Ok(realm_id) = arkret_sdk::RealmId::new(realm_id) else {
+        return (AgentMentionPolicy::Unknown, ParticipationBits::NONE, None);
+    };
+    let (selection, version) = garth::agent_participation::edit_selection(
+        controller,
+        view,
+        &ParticipationScope::Realm { realm_id },
+    );
     let policy = if selection.third_party_mention_delivery_allowed {
         AgentMentionPolicy::Allowed
     } else {

@@ -892,13 +892,15 @@ pub(super) fn route_to_owned_sidecar(
                         let api =
                             crate::transport::auth::authed_api_ready(&base_url, api_token.clone())
                                 .await?;
-                        let view = api.sdk_http_client()?.sidecar_get(&sidecar_id).await?;
-                        crate::sidecar::validate_sidecar_view(&view)?;
+                        let view = garth::sidecar_query::get(
+                            &api.sdk_http_client()?,
+                            &authority,
+                            &sidecar_id,
+                            Some(&realm_id),
+                        )
+                        .await?;
                         anyhow::ensure!(
-                            view.sidecar.id == sidecar_id
-                                && view.sidecar.source_realm_id.as_str() == realm_id
-                                && view.sidecar.controller_account_id == authority
-                                && view.participant_authority == sidecar_view.participant_authority
+                            view.participant_authority == sidecar_view.participant_authority
                                 && view.audience_state.audience_revision
                                     == sidecar_view.audience_state.audience_revision
                                 && view.sidecar.encryption_mode
@@ -1652,10 +1654,14 @@ fn send_sidecar_message_with_hosted(
             match crate::transport::auth::authed_api_with_sync(&base_url, api_token.clone(), None)
                 .and_then(|api| api.sdk_http_client())
             {
-                Ok(http) => http
-                    .sidecar_get(&session.sidecar_id)
-                    .await
-                    .map_err(anyhow::Error::from),
+                Ok(http) => garth::sidecar_query::get(
+                    &http,
+                    &authority,
+                    &session.sidecar_id,
+                    Some(&session.source_realm_id),
+                )
+                .await
+                .map_err(anyhow::Error::from),
                 Err(error) => Err(error),
             };
         let outcome = match view {

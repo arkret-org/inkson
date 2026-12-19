@@ -750,142 +750,63 @@ async fn ensure_owned_agent_direct_reply(
         realm_id,
         strand_id,
     };
-    let existing = api
-        .http()
-        .agent_participation_get(agent_id)
-        .await
-        .map_err(anyhow::Error::from)?;
-    anyhow::ensure!(
-        existing.agent_id.as_str() == agent_id,
-        "Participation belongs to another Agent"
-    );
-    // Opening an already configured DM does not repeat its participation
-    // update. Policy changes do not advance the MLS key-access revision.
-    if !owned_agent_reply_update_needed(&existing, &scope) {
-        return Ok(());
-    }
-    let entry = existing
-        .participation_entries
-        .iter()
-        .find(|entry| entry.target_scope == scope);
-    let (mut selection, expected_version) = participation_edit_state(entry);
-    selection.message_creation_allowed = true;
-    let expected_version = expected_version
-        .ok_or_else(|| anyhow::anyhow!("Agent reply preference has no next version"))?;
     let submitter = api.event_submitter()?;
-    anyhow::ensure!(
-        submitter.authority()? == controller
-            && epoch == crate::identity::device_directory::session_cache_epoch(),
-        "Direct Conversation session changed before authoring participation"
-    );
-    let updated = set_agent_participation(
+    set_agent_participation(
         &submitter,
         agent_id,
-        scope.clone(),
-        selection,
-        expected_version,
+        scope,
+        garth::agent_participation::Change::EnableReplies,
+        || {
+            anyhow::ensure!(
+                submitter.authority()? == controller
+                    && epoch == crate::identity::device_directory::session_cache_epoch(),
+                "Direct Conversation session changed before authoring participation"
+            );
+            Ok(())
+        },
     )
     .await?;
-    if updated
-        .as_ref()
-        .is_some_and(|current| !participation_reply_is_effective(current, &scope))
-    {
-        anyhow::bail!("owned-Agent Direct Conversation reply participation remains disabled");
-    }
     Ok(())
 }
 
-/// Keep editable bits and the server's corresponding compare-and-swap input together.
-pub(crate) fn participation_edit_state(
-    entry: Option<&arkret_sdk::AgentParticipationView>,
-) -> (arkret_sdk::ParticipationBits, Option<u64>) {
-    match entry {
-        Some(entry) => (
-            entry.selection,
-            entry
-                .next_replace_input
-                .as_ref()
-                .map(|input| input.expected_version),
-        ),
-        None => (arkret_sdk::ParticipationBits::NONE, Some(0)),
-    }
-}
-
-/// The signed Event receipt establishes acceptance. A separate read may be
-/// ahead of it or may not have caught up yet.
+/// Bind Garth's controller intent to this device's active signer and UI session.
 pub(crate) async fn set_agent_participation(
     submitter: &EventSubmitter,
     agent_id: &str,
     scope: arkret_sdk::ParticipationScope,
-    selection: arkret_sdk::ParticipationBits,
-    expected_server_revision: u64,
-) -> anyhow::Result<Option<arkret_sdk::AgentParticipationResponseBody>> {
+    change: garth::agent_participation::Change,
+    check: impl Fn() -> anyhow::Result<()>,
+) -> anyhow::Result<garth::agent_participation::Outcome> {
     let fence = crate::transport::auth::AuthoringSessionFence::capture()?;
-    let payload =
-        arkret_models_collaboration::events_payloads::agent::AgentParticipationSetPayload {
-            agent_id: arkret_sdk::DidCoreId::new(agent_id)?,
-            target_scope: scope.clone(),
-            selection,
-            expected_server_revision,
-        };
-    let draft = crate::operation::TypedOperationBuilder::new_for_actor::<
-        arkret_sdk::event_spec::AgentParticipationSet,
-    >(
-        arkret_sdk::ScopeRef::Realm {
-            realm_id: scope.realm_id().clone(),
-        },
-        arkret_sdk::ActorId::account(submitter.authority()?.clone()),
-        payload,
-    )
-    .build_sdk_event("inkson")?;
-    let event = submitter
-        .author_independent_events(vec![draft.into_intent()])
-        .await?
-        .into_iter()
-        .next()
-        .ok_or_else(|| anyhow::anyhow!("Participation Event was not authored"))?
-        .into_event();
-    fence.check()?;
-    let body = submitter
-        .verify_publication(arkret_wire::ActorPrivateEventSubmitRequestBody::new(event))?;
     let http = submitter.http();
-    // The SDK verifies the kind, accepted Event ID and exact CAS successor.
-    let result = http.submit_actor_private_event(&body).await;
-    crate::identity::agent_participation::forget(http.base_url().as_str(), agent_id);
-    let arkret_wire::ActorPrivateEventSubmitResponseBody::AgentParticipationSet {
-        revision, ..
-    } = result?
-    else {
-        anyhow::bail!("Participation receipt belongs to another Event kind");
-    };
-    fence.check()?;
-    let current = http.agent_participation_get(agent_id).await;
-    fence.check()?;
-    Ok(current.ok().filter(|view| {
-        view.agent_id.as_str() == agent_id
-            && view.participation_entries.iter().any(|entry| {
-                entry.target_scope == scope
-                    && (entry.version > revision
-                        || (entry.version == revision && entry.selection == selection))
-            })
-    }))
-}
-
-fn participation_reply_is_effective(
-    outcome: &arkret_sdk::AgentParticipationResponseBody,
-    scope: &arkret_sdk::ParticipationScope,
-) -> bool {
-    outcome
-        .participation_entries
-        .iter()
-        .any(|entry| &entry.target_scope == scope && entry.selection.message_creation_allowed)
-}
-
-fn owned_agent_reply_update_needed(
-    outcome: &arkret_sdk::AgentParticipationResponseBody,
-    scope: &arkret_sdk::ParticipationScope,
-) -> bool {
-    !participation_reply_is_effective(outcome, scope)
+    let controller = submitter.authority()?;
+    garth::agent_participation::apply(
+        http,
+        garth::agent_participation::Target {
+            controller,
+            agent: agent_id,
+            scope,
+        },
+        change,
+        || {
+            fence.check()?;
+            check()
+        },
+        async |intent| {
+            let event = submitter
+                .author_independent_events(vec![intent])
+                .await?
+                .into_iter()
+                .next()
+                .ok_or_else(|| anyhow::anyhow!("Participation Event was not authored"))?
+                .into_event();
+            fence.check()?;
+            submitter
+                .verify_publication(arkret_wire::ActorPrivateEventSubmitRequestBody::new(event))
+        },
+        || crate::identity::agent_participation::forget(http.base_url().as_str(), agent_id),
+    )
+    .await
 }
 
 /// List the holder-private consent cells visible to the authenticated
@@ -1899,40 +1820,6 @@ mod tests {
         assert_eq!(account.handle, "");
         assert_eq!(account.display_name, None);
         assert_eq!(account.created_at, "");
-    }
-
-    #[test]
-    fn effective_owned_agent_reply_does_not_request_another_governance_write() {
-        let scope = arkret_sdk::ParticipationScope::Strand {
-            realm_id: arkret_sdk::RealmId::new(
-                "ak:realm:ASZ8VNF9qzH4Hcjd-1qOOKONYlZmfQOIRvMYdkQ0XXBH",
-            )
-            .expect("realm id"),
-            strand_id: arkret_sdk::StrandId::new(
-                "ak:strand:AcsXlJSItqSzy43Swu0nFz2ijj4Yaf0RgjmoTeivRt8M",
-            )
-            .expect("strand id"),
-        };
-        let outcome: arkret_sdk::AgentParticipationResponseBody = serde_json::from_value(json!({
-            "agent_id": "ak:did_core:web:agent.example",
-            "participation_entries": [{
-                "target_scope": scope,
-                "selection": {
-                    "message_creation_allowed": true,
-                    "reaction_addition_allowed": false,
-                    "reaction_removal_allowed": false,
-                    "third_party_mention_delivery_allowed": false,
-                    "acting_on_behalf_allowed": false
-                },
-                "revision": "1",
-                "next_replace_input": {
-                    "expected_server_revision": "1"
-                }
-            }]
-        }))
-        .expect("participation outcome");
-
-        assert!(!owned_agent_reply_update_needed(&outcome, &scope));
     }
 
     #[test]

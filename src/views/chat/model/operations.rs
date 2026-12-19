@@ -613,31 +613,6 @@ pub(crate) async fn send_ordinary_chat_message(
     .await
 }
 
-pub(crate) fn sidecar_plaintext_message_intent(
-    main: &arkret_sdk::StrandId,
-    content: arkret_sdk::ContentBlock,
-    binding: arkret_sdk::SidecarEventExchangeBinding,
-    audience: &arkret_models_collaboration::sidecar::SidecarAudienceState,
-) -> anyhow::Result<arkret_sdk::MessageAuthoringIntent> {
-    anyhow::ensure!(
-        !audience.confirmation_pending
-            && audience.encryption_mode == arkret_sdk::SidecarEncryptionMode::PlaintextAllowed,
-        "Private plaintext requires a confirmed audience"
-    );
-    let mut intent = chat_message_authoring_intent(
-        main.as_str(),
-        arkret_sdk::MessageAuthoringContent::Plaintext {
-            content,
-            metadata: None,
-        },
-        None,
-    )?;
-    intent.sidecar_exchange_binding = Some(binding);
-    intent.participant_authority_digest = Some(audience.participant_authority_digest.clone());
-    intent.audience_revision = Some(audience.audience_revision);
-    Ok(intent)
-}
-
 pub(crate) async fn send_sidecar_plaintext_message(
     api: &TransportClient,
     state_store: crate::runtime::input::StateStoreHandle,
@@ -657,13 +632,13 @@ pub(crate) async fn send_sidecar_plaintext_message(
             "Private audience changed before signing"
         )));
     }
-    let intent = sidecar_plaintext_message_intent(
+    let intent = garth::sidecar_send::plaintext_intent(
         &view.main_strand_id,
         content,
         binding,
         &view.audience_state,
     )
-    .map_err(refused)?;
+    .map_err(|error| refused(error.into()))?;
     let submitter = api
         .event_submitter()
         .map_err(refused)?

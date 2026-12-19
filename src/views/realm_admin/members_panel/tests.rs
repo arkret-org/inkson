@@ -107,7 +107,7 @@ fn agent(id: &str, controller: &str, name: &str) -> MemberAgentRow {
         status: "active".to_owned(),
         runtime_state: "ready".to_owned(),
         mention_policy: AgentMentionPolicy::Allowed,
-        expected_version: Some(1),
+        replace_input: None,
         selection: ParticipationBits {
             message_creation_allowed: false,
             reaction_addition_allowed: false,
@@ -936,6 +936,25 @@ fn projected_membership_uses_positive_limited_roster_without_claiming_completene
         membership.joined,
         BTreeSet::from([actor_key("ak:did_core:web:bob.example")])
     );
+}
+
+fn mention_state_from_entries(
+    entries: &[AgentParticipationView],
+    realm: &str,
+) -> (AgentMentionPolicy, ParticipationBits, Option<u64>) {
+    let view = arkret_sdk::AgentParticipationResponseBody {
+        agent_id: arkret_sdk::DidCoreId::new(
+            "ak:did_core:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG",
+        )
+        .unwrap(),
+        participation_entries: entries.to_vec(),
+    };
+    let controller = arkret_sdk::AccountId::new(
+        arkret_sdk::DidCoreId::new("ak:did_core:web:owner.example").unwrap(),
+        arkret_sdk::DidCoreId::new("ak:did_core:web:station.example").unwrap(),
+    );
+    let (policy, selection, input) = mention_state_from_view(&controller, &view, realm);
+    (policy, selection, input.map(|input| input.version()))
 }
 
 #[test]

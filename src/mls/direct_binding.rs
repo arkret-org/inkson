@@ -1220,9 +1220,36 @@ mod tests {
         .sign_verifiable(&signer)
         .unwrap()
         .expect_verifiable();
+        let governance = arkret_sdk::MlsGovernanceBindingPayload::realm(
+            create.require_realm_id().unwrap(),
+            Some(create.event_id.clone()),
+            0,
+            1,
+            0,
+        )
+        .unwrap();
+        let bytes = [1_u8, 2, 3, 4];
+        let envelope = arkret_sdk::MlsCommitEnvelope {
+            group_id: governance.mls_group_id().unwrap(),
+            epoch: 1,
+            commit: arkret_sdk::base64url_encode(bytes),
+            commit_digest: arkret_sdk::Hash::new(arkret_sdk::canonical::sha256_digest(bytes))
+                .unwrap(),
+            ratchet_tree: None,
+        };
+        let (info, tree) = crate::test_support::content::public_refs(b"group info", b"tree");
+        let commit = arkret_sdk::MlsCommitPayload::new(
+            create.event_id.clone(),
+            0,
+            &envelope,
+            governance,
+            info,
+            tree,
+        )
+        .unwrap();
         let intent: crate::operation::EventIntent = serde_json::from_value(json!({
             "kind":"ak.mls.commit", "scope_ref":{"kind":"realm","realm_id":create.require_realm_id().unwrap()},
-            "actor_id":founder, "created_at":"2026-05-19T00:00:00.000Z", "payload":{}
+            "actor_id":founder, "created_at":"2026-05-19T00:00:00.000Z", "payload":commit
         }))
         .unwrap();
         let coordinates: arkret_sdk::direct_conversation::DirectConversationCoordinates =
@@ -1302,6 +1329,7 @@ mod tests {
         ));
         assert!(mls_authoring_intent(&intent, &other, &provisional).is_err());
         let binding = arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [3; 32]);
+        let strand = coordinates.main_strand_id.clone();
         let mut bound_coordinates = coordinates;
         bound_coordinates.binding_event_ref = Some(binding.clone());
         let found = arkret_sdk::direct_conversation::DirectConversationResolveResponseBody::Found {
@@ -1320,6 +1348,11 @@ mod tests {
         );
         let mut message = serde_json::to_value(&intent).unwrap();
         message["kind"] = json!("ak.message.create");
+        message["payload"] = json!(arkret_sdk::MessageCreatePayload::with_content(
+            strand,
+            "discussion",
+            arkret_sdk::ContentBlock::text("message"),
+        ));
         let message: crate::operation::EventIntent = serde_json::from_value(message).unwrap();
         for (source, reference, role) in [
             (

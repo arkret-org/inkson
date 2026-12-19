@@ -155,7 +155,6 @@ pub(super) fn project_member_rows(
 
 #[cfg(test)]
 thread_local! {
-    pub(super) static WEAVE_HEAD_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static ORDINARY_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -252,95 +251,6 @@ pub(super) fn timeline_projection_basis(
         }
     });
     scope.bond(move || published.get())
-}
-
-/// Merge display heads only: neither wall clocks nor Event IDs may reverse the
-/// accepted order within an ordinary or native Sidecar stream. Explicit source
-/// anchors remain lower bounds, rather than pinning every private row forever
-/// behind future ordinary messages.
-pub(super) fn interleave_private_timeline_rows(
-    rows: Vec<ChatMessage>,
-    projections: &std::collections::BTreeMap<String, &arkret_sdk::SidecarExchangeProjection>,
-) -> Vec<ChatMessage> {
-    use std::collections::{BTreeMap, BTreeSet, VecDeque};
-    let mut ordinary = VecDeque::new();
-    let mut private = BTreeMap::<String, VecDeque<ChatMessage>>::new();
-    for row in rows {
-        if let Some(projection) = projections.get(&row.id) {
-            private
-                .entry(projection.realm_id.to_string())
-                .or_default()
-                .push_back(row);
-        } else {
-            ordinary.push_back(row);
-        }
-    }
-    let mut shown_source_ids = BTreeSet::new();
-    let mut available = BTreeSet::new();
-    let mut blocked = BTreeMap::<String, Vec<String>>::new();
-    let mut pending_heads = private.keys().cloned().collect::<VecDeque<_>>();
-    let mut merged = Vec::new();
-    while !ordinary.is_empty() || !available.is_empty() || !pending_heads.is_empty() {
-        while let Some(stream_id) = pending_heads.pop_front() {
-            #[cfg(test)]
-            WEAVE_HEAD_VISITS.with(|count| count.set(count.get() + 1));
-            let Some(row) = private.get(&stream_id).and_then(|stream| stream.front()) else {
-                continue;
-            };
-            let Some(projection) = projections.get(&row.id) else {
-                continue;
-            };
-            if let Some(anchor) = projection
-                .source_event_id
-                .as_ref()
-                .filter(|anchor| !shown_source_ids.contains(anchor.as_str()))
-            {
-                blocked
-                    .entry(anchor.to_string())
-                    .or_default()
-                    .push(stream_id);
-                continue;
-            }
-            let time = row
-                .created_at
-                .map(|at| at.as_millisecond())
-                .unwrap_or_else(|| projection.source_hlc.components().physical_ms as i64);
-            available.insert((
-                time,
-                projection.source_hlc.clone(),
-                projection.client_order_key.clone(),
-                projection.exchange_id.to_string(),
-                row.id.clone(),
-                stream_id,
-            ));
-        }
-        let private_precedes = available.first().is_some_and(|head| {
-            ordinary.front().is_none_or(|row| {
-                row.created_at
-                    .is_some_and(|at| head.0 <= at.as_millisecond())
-            })
-        });
-        if private_precedes {
-            let Some(head) = available.pop_first() else {
-                continue;
-            };
-            let stream_id = head.5;
-            if let Some(row) = private.get_mut(&stream_id).and_then(VecDeque::pop_front) {
-                merged.push(row);
-                pending_heads.push_back(stream_id);
-            }
-        } else if let Some(row) = ordinary.pop_front() {
-            if let Some(streams) = blocked.remove(&row.id) {
-                pending_heads.extend(streams);
-            }
-            shown_source_ids.insert(row.id.clone());
-            merged.push(row);
-        } else {
-            // Missing anchors cannot authorize an otherwise hidden private row.
-            break;
-        }
-    }
-    merged
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

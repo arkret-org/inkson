@@ -2,12 +2,14 @@
 //! accepted-carrier seams isolate MLS restoration and producer verification;
 //! Station admission itself is covered by the native replay suite.
 
+use arkret_sdk::{EventId, EventKind, ScopeRef};
+
 use super::*;
 use crate::secure_key_store::MemorySecureKeyStore;
 use crate::test_support as fixture;
 
-const AGENT_DID: &str = "did:web:fold-agent.example";
-const AGENT_METHOD: &str = "did:web:fold-agent.example#runtime";
+const AGENT_DID: &str = "did:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG";
+const AGENT_METHOD: &str = "did:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG#runtime";
 const AGENT_SEED: [u8; 32] = [31; 32];
 
 fn agent_time() -> arkret_canonical::Timestamp {

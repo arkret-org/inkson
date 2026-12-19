@@ -1166,12 +1166,17 @@ mod agent_authorization_tests {
 
     #[test]
     fn same_key_reauthorization_cannot_replace_the_accepted_leaf_authorization() {
-        let actor = crate::test_support::account_actor("did:web:agent.example");
+        let actor = crate::test_support::account_actor(
+            "did:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG",
+        );
         let authorization =
             arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [51; 32]);
         let replacement =
             arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [52; 32]);
-        let method = arkret_sdk::DidUrl::new("did:web:agent.example#runtime").unwrap();
+        let method = arkret_sdk::DidUrl::new(
+            "did:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG#runtime",
+        )
+        .unwrap();
         let signing = ed25519_dalek::SigningKey::from_bytes(&[31; 32]);
         let key = signing.verifying_key().to_bytes();
         let identity = arkret_sdk::ArkretMlsIdentity::new_test_agent(

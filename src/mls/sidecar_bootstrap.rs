@@ -114,12 +114,16 @@ async fn ensure_sidecar_mls_genesis(
     trace_preparation_stage("genesis_outbound_drain_finished");
     guard()?;
     let http = api.sdk_http_client()?;
-    let view = http.sidecar_get(&expected.sidecar.id).await?;
+    let view = garth::sidecar_query::get(
+        &http,
+        authority,
+        &expected.sidecar.id,
+        Some(expected.sidecar.source_realm_id.as_str()),
+    )
+    .await?;
     guard()?;
     anyhow::ensure!(
-        view.sidecar.id == expected.sidecar.id
-            && view.sidecar.source_realm_id == expected.sidecar.source_realm_id
-            && view.participant_authority == expected.participant_authority,
+        view.participant_authority == expected.participant_authority,
         "Sidecar current changed the exact handshake scope"
     );
     let binding = genesis_binding(&view, authority)?;
@@ -293,16 +297,20 @@ async fn ensure_sidecar_mls_genesis(
     publish_genesis(state, &scope, &accepted).await?;
     trace_preparation_stage("genesis_publish_finished");
     guard()?;
-    let current = http.sidecar_get(&view.sidecar.id).await?;
+    let current = garth::sidecar_query::get(
+        &http,
+        authority,
+        &view.sidecar.id,
+        Some(view.sidecar.source_realm_id.as_str()),
+    )
+    .await?;
     guard()?;
     genesis_binding(&current, authority)?;
     anyhow::ensure!(
-        current.sidecar.id == view.sidecar.id
-            && current.sidecar.source_realm_id == view.sidecar.source_realm_id
-            && current
-                .mls_context
-                .as_ref()
-                .is_some_and(|c| c.genesis_event_ref == accepted),
+        current
+            .mls_context
+            .as_ref()
+            .is_some_and(|c| c.genesis_event_ref == accepted),
         "Sidecar current has not converged to its accepted Genesis"
     );
     Ok(current)
@@ -447,7 +455,7 @@ async fn reconcile_existing_sidecar_leaves(
     guard()?;
     let request_epoch = crate::identity::device_directory::session_cache_epoch();
     let http = api.sdk_http_client()?;
-    let view = http.sidecar_get(sidecar_id).await?;
+    let view = garth::sidecar_query::get(&http, authority, sidecar_id, None).await?;
     guard()?;
     genesis_binding(&view, authority)?;
     let scope = arkret_sdk::ScopeRef::Realm {
@@ -535,12 +543,17 @@ async fn reconcile_existing_sidecar_leaves(
         guard()?;
         trace_preparation_stage("roster_private_tail_recovery_finished");
     }
-    let after = http.sidecar_get(sidecar_id).await?;
+    let after = garth::sidecar_query::get(
+        &http,
+        authority,
+        sidecar_id,
+        Some(view.sidecar.source_realm_id.as_str()),
+    )
+    .await?;
     guard()?;
     genesis_binding(&after, authority)?;
     anyhow::ensure!(
-        after.sidecar.id == view.sidecar.id
-            && after.participant_authority == view.participant_authority
+        after.participant_authority == view.participant_authority
             && after
                 .mls_context
                 .as_ref()
@@ -780,7 +793,13 @@ async fn reconcile_sidecar_mls_attempt(
         .await?;
     trace_preparation_stage("roster_repair_finished");
     guard()?;
-    view = http.sidecar_get(&expected.sidecar.id).await?;
+    view = garth::sidecar_query::get(
+        &http,
+        authority,
+        &expected.sidecar.id,
+        Some(expected.sidecar.source_realm_id.as_str()),
+    )
+    .await?;
     guard()?;
     genesis_binding(&view, authority)?;
     anyhow::ensure!(
@@ -835,7 +854,13 @@ async fn reconcile_sidecar_mls_attempt(
     for (agent, target_device) in targets {
         // Revalidate the exact scope and controller on each cut. A removed
         // Agent is never claimed from an earlier displayed desired set.
-        view = http.sidecar_get(&expected.sidecar.id).await?;
+        view = garth::sidecar_query::get(
+            &http,
+            authority,
+            &expected.sidecar.id,
+            Some(expected.sidecar.source_realm_id.as_str()),
+        )
+        .await?;
         guard()?;
         genesis_binding(&view, authority)?;
         anyhow::ensure!(
@@ -918,7 +943,13 @@ async fn reconcile_sidecar_mls_attempt(
             Ok(())
         };
         guard()?;
-        let after = http.sidecar_get(&expected.sidecar.id).await?;
+        let after = garth::sidecar_query::get(
+            &http,
+            authority,
+            &expected.sidecar.id,
+            Some(expected.sidecar.source_realm_id.as_str()),
+        )
+        .await?;
         guard()?;
         genesis_binding(&after, authority)?;
         anyhow::ensure!(
@@ -1024,9 +1055,14 @@ async fn reconcile_sidecar_mls_attempt(
     guard()?;
     // A controller current read reports actual recipient consume/readiness;
     // local staging or a successful Commit never substitutes for that gate.
-    http.sidecar_get(&expected.sidecar.id)
-        .await
-        .map_err(Into::into)
+    garth::sidecar_query::get(
+        &http,
+        authority,
+        &expected.sidecar.id,
+        Some(expected.sidecar.source_realm_id.as_str()),
+    )
+    .await
+    .map_err(Into::into)
 }
 
 #[cfg(test)]

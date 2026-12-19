@@ -1,6 +1,3 @@
-use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
-
 use super::*;
 
 fn attach_request() -> arkret_models_collaboration::sidecar_operations::SidecarEnsureJournalEntry {
@@ -23,7 +20,7 @@ fn attach_request() -> arkret_models_collaboration::sidecar_operations::SidecarE
         json!(arkret_sdk::ScopeRef::Realm{realm_id: realm_id.clone()}),
         owner,
         "2026-07-08T01:44:39.000Z",
-        json!({"object":arkret_sdk::Strand::new_create(realm_id,"Main",create_event.actor_id.clone())}),
+        json!({"object":arkret_models_collaboration::sidecar_operations::main_strand(realm_id,create_event.actor_id.clone(),"2026-07-08T01:44:39.000Z".parse().unwrap())}),
     )).unwrap();
     arkret_models_collaboration::sidecar_operations::SidecarEnsureJournalEntry {
         idempotency_key: arkret_sdk::IdempotencyKey::new("sidecar-frozen-fixture").unwrap(),
@@ -49,14 +46,6 @@ fn accepted(
     }
 }
 
-fn problem(status: u16, code: &str) -> arkret_sdk::http_client::Error {
-    arkret_sdk::http_client::Error::Api {
-        status,
-        error: Box::new(arkret_sdk::Problem::new(code, status, "fixture")),
-        retry_after: None,
-    }
-}
-
 #[test]
 fn private_creation_restores_both_original_proofs_and_idempotency_key() {
     let pending = PendingNativeSidecarCommit {
@@ -69,85 +58,4 @@ fn private_creation_restores_both_original_proofs_and_idempotency_key() {
     accepted(&restored.request)
         .validate_for_request(&pending.request)
         .unwrap();
-}
-
-#[tokio::test]
-async fn sidecar_cut_conflict_and_lost_response_replay_the_original_proofs_and_keys() {
-    let request = attach_request();
-    let expected = serde_json::to_vec(&request).unwrap();
-    let calls = RefCell::new(Vec::new());
-    let responses = RefCell::new(VecDeque::from([
-        Err(problem(503, "temporarily_unavailable")),
-        Err(arkret_sdk::http_client::Error::Http(
-            "lost accepted response".into(),
-        )),
-        Ok(accepted(&request)),
-    ]));
-    let outcome = submit_frozen_sidecar_ensure(
-        &request,
-        || Ok(()),
-        |request| {
-            calls
-                .borrow_mut()
-                .push(serde_json::to_vec(request).unwrap());
-            std::future::ready(responses.borrow_mut().pop_front().unwrap())
-        },
-    )
-    .await
-    .unwrap();
-    assert_eq!(
-        *calls.borrow(),
-        vec![expected.clone(), expected.clone(), expected]
-    );
-    outcome.validate_for_request(&request).unwrap();
-}
-
-#[tokio::test]
-async fn sidecar_replay_stops_on_terminal_problems_and_after_its_bounded_attempts() {
-    for (status, code, expected_calls) in [
-        (403, "forbidden", 1),
-        (409, "failed_precondition", 1),
-        (503, "internal_error", 1),
-        (503, "temporarily_unavailable", 3),
-    ] {
-        let request = attach_request();
-        let calls = Cell::new(0);
-        assert!(
-            submit_frozen_sidecar_ensure(
-                &request,
-                || Ok(()),
-                |_| {
-                    calls.set(calls.get() + 1);
-                    std::future::ready(Err(problem(status, code)))
-                },
-            )
-            .await
-            .is_err()
-        );
-        assert_eq!(calls.get(), expected_calls);
-    }
-}
-
-#[tokio::test]
-async fn sidecar_replay_stops_before_sending_after_session_replacement() {
-    let request = attach_request();
-    let active = Cell::new(true);
-    let calls = Cell::new(0);
-    assert!(
-        submit_frozen_sidecar_ensure(
-            &request,
-            || {
-                anyhow::ensure!(active.get(), "session replaced");
-                Ok(())
-            },
-            |_| {
-                calls.set(calls.get() + 1);
-                active.set(false);
-                std::future::ready(Err(problem(503, "temporarily_unavailable")))
-            },
-        )
-        .await
-        .is_err()
-    );
-    assert_eq!(calls.get(), 1);
 }

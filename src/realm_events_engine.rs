@@ -1452,7 +1452,7 @@ mod tests {
     #[test]
     fn signed_sidecar_history_binds_the_defining_create_and_its_closed_value() {
         use arkret_models_collaboration::sidecar::SidecarHistorySnapshotExt as _;
-        let (snapshot, rows) = private_cut(1);
+        let (snapshot, rows) = private_cut(2);
         let CommittedEventView::Full(original) = &rows[0] else {
             unreachable!()
         };
@@ -3165,7 +3165,7 @@ mod tests {
             serde_json::from_value(native[0].event.payload["object"]["source_realm_id"].clone())
                 .unwrap();
         let source_strand = serde_json::from_value(
-            native[1].event.payload["source_context_ref"]["strand_id"].clone(),
+            native[2].event.payload["source_context_ref"]["strand_id"].clone(),
         )
         .unwrap();
         let directory = std::env::temp_dir().join(format!(
@@ -3268,7 +3268,7 @@ mod tests {
                 .verified_sidecar_inputs(sidecar.as_str())
                 .unwrap()
                 .1[sidecar.as_str()],
-            native[..2]
+            native[..3]
         );
         let old = snapshot;
         let snapshot = next;
@@ -3380,14 +3380,14 @@ mod tests {
                 .verified_sidecar_inputs(sidecar.as_str())
                 .unwrap()
                 .1[sidecar.as_str()],
-            native[..2],
+            native[..3],
             "the old complete cut still exposes only its exact prefix"
         );
         let live_follow = own_live::tests::refresh_fixture_accepted_sidecar_current(
             live_follow,
             &snapshot,
             &controller,
-            &native[2].commit,
+            &native[3].commit,
         )
         .await;
         assert_eq!(
@@ -3404,10 +3404,10 @@ mod tests {
         ahead.ingest_verified_message_history(&page).unwrap();
         assert_eq!(
             ahead.verified_sidecar_inputs(sidecar.as_str()).unwrap().1[sidecar.as_str()],
-            native[..2]
+            native[..3]
         );
         let stream_key = serde_json::to_string(&stream).unwrap();
-        assert_eq!(ahead.load().verified_sidecar_history[&stream_key].len(), 3);
+        assert_eq!(ahead.load().verified_sidecar_history[&stream_key].len(), 4);
         let mut failed = open(directory.join("failed-cut.json"));
         failed.save(before_new_cut.clone());
         failed
@@ -3465,7 +3465,7 @@ mod tests {
                 .verified_sidecar_inputs(sidecar.as_str())
                 .unwrap()
                 .1[sidecar.as_str()],
-            native[..2]
+            native[..3]
         );
         println!(
             "SYNC_CHECKPOINT_CASE {}",

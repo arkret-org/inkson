@@ -338,8 +338,13 @@ pub(super) fn users_panel(
                                 &base,
                                 token,
                                 move |submitter| async move {
-                                    let view = submitter.http().sidecar_get(&sidecar_id).await?;
-                                    view.validate()?;
+                                    let view = garth::sidecar_query::get(
+                                        submitter.http(),
+                                        &authority,
+                                        &sidecar_id,
+                                        Some(&session.source_realm_id),
+                                    )
+                                    .await?;
                                     let operation =
                                         super::sidecar_actions::build_solo_begin_operation(
                                             arkret_sdk::ActorId::account(authority),

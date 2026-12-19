@@ -237,17 +237,9 @@ pub(super) fn sidecar_reconciliation(
                         crate::transport::auth::authed_api_ready(&base_url, credential.clone())
                             .await?;
                     fence.check()?;
-                    let view = api
-                        .sdk_http_client()?
-                        .sidecar_get(&session.sidecar_id)
-                        .await?;
-                    crate::sidecar::validate_sidecar_view(&view)?;
-                    anyhow::ensure!(
-                        view.sidecar.id == session.sidecar_id
-                            && view.sidecar.source_realm_id.as_str() == realm_id
-                            && view.sidecar.controller_account_id == authority,
-                        "Sidecar reconciliation changed its private scope or controller"
-                    );
+                    let view = garth::sidecar_query::get(
+                        &api.sdk_http_client()?, &authority, &session.sidecar_id, Some(&realm_id),
+                    ).await?;
                     if prepared || crate::sidecar::is_plaintext(&view) {
                         Ok::<_, anyhow::Error>(view)
                     } else {
@@ -373,18 +365,10 @@ pub(super) fn sidecar_restore(
                     let api =
                         crate::transport::auth::authed_api_ready(&base_url, credential.clone())
                             .await?;
-                    let view = api
-                        .sdk_http_client()?
-                        .sidecar_get(&candidate.id)
-                        .await?;
-                    crate::sidecar::validate_sidecar_view(&view)?;
+                    let view = garth::sidecar_query::get(
+                        &api.sdk_http_client()?, &authority, &candidate.id, Some(&realm_id),
+                    ).await?;
                     fence.check()?;
-                    anyhow::ensure!(
-                        view.sidecar.id == candidate.id
-                            && view.sidecar.source_realm_id.as_str() == realm_id
-                            && view.sidecar.controller_account_id == authority,
-                        "Sidecar restore read changed its controller or native identity"
-                    );
                     if generation.get_untracked() != next {
                         return Ok::<(), anyhow::Error>(());
                     }

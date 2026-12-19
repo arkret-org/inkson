@@ -1143,43 +1143,24 @@ pub(super) async fn refresh_sidecars<F: Fn() -> bool>(
     is_active: &F,
     _current: &mut OwnStationReplica,
 ) -> garth::Result<()> {
-    let mut query = arkret_wire::cursor::PageQuery::default();
-    let mut seen = BTreeSet::new();
-    while is_active() {
+    let sidecar = garth::sidecar_query::project_directory(
+        http,
+        client.session()?.account_id(),
+        realm,
+        || {
+            client.check_session()?;
+            Ok(is_active())
+        },
+    )
+    .await?;
+    if let Some(id) = sidecar {
+        if !is_active() {
+            return Ok(());
+        }
         client.check_session()?;
-        let page = http
-            .sidecar_page(Some(realm), &query)
-            .await
-            .map_err(protocol)?;
-        client.check_session()?;
-        for view in page.sidecars {
-            if !is_active() {
-                return Ok(());
-            }
-            if &view.sidecar.source_realm_id != realm
-                || &view.sidecar.controller_account_id != client.session()?.account_id()
-            {
-                return Err(protocol(
-                    "Private directory returned another project or owner",
-                ));
-            }
-            if read_sidecar(client, &view.sidecar.id, &projector.state_store, is_active).await? {
-                projector
-                    .realm_live_epoch
-                    .update(|v| *v = v.wrapping_add(1));
-            }
+        if read_sidecar(client, &id, &projector.state_store, is_active).await? {
+            projector.realm_live_epoch.update(|v| *v = v.wrapping_add(1));
         }
-        if !page.has_more {
-            break;
-        }
-        let cursor = page
-            .next_cursor
-            .ok_or_else(|| protocol("Missing private directory cursor"))?
-            .to_string();
-        if !seen.insert(cursor.clone()) {
-            return Err(protocol("Private directory did not advance"));
-        }
-        query.cursor = Some(cursor);
     }
     Ok(())
 }
@@ -3919,7 +3900,7 @@ pub(super) mod tests {
         let first = rows.first().unwrap().commit();
         let last = rows.last().unwrap().commit();
         let realm = snapshot.realm_id.clone();
-        let (private_cut, _) = super::sidecar_tests::private_cut(1);
+        let (private_cut, _) = super::sidecar_tests::private_cut(2);
         let mut private_head = private_cut.visible_stream_heads[0].clone();
         let private = private_head.stream_ref.clone();
         private_head.stream_position = 5;

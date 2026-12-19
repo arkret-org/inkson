@@ -40,7 +40,7 @@ fn fixture() -> (
             .as_str(),
         device.as_str(),
     );
-    let (snapshot, rows) = crate::realm_events_engine::private_cut(1);
+    let (snapshot, rows) = crate::realm_events_engine::private_cut(2);
     let (_, definition) = snapshot.sidecar_history_definition().unwrap();
     let sidecar: arkret_sdk::Sidecar = serde_json::from_value(definition.clone()).unwrap();
     let realm = sidecar.source_realm_id;

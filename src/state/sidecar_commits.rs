@@ -4,28 +4,9 @@ use std::collections::BTreeMap;
 
 use arkret_models_collaboration::sidecar::SidecarAudienceState;
 use arkret_sdk::{CommittedEventView, RealmStateSnapshot, StreamRef};
+use garth::sidecar_exchange::private_stream;
 
 use super::LocalStateStore;
-
-fn private_stream(snapshot: &RealmStateSnapshot) -> Result<&arkret_sdk::RealmId, String> {
-    let [head] = snapshot.visible_stream_heads.as_slice() else {
-        return Err("Private snapshot must have one stream".into());
-    };
-    let StreamRef::Realm {
-        realm_id: sidecar_id,
-    } = &head.stream_ref
-    else {
-        return Err("Private snapshot requires a Sidecar Realm stream".into());
-    };
-    if &snapshot.realm_id != sidecar_id
-        || snapshot.governance_generation != 0
-        || snapshot.sidecar_history_definition().is_err()
-        || !matches!(snapshot.retention_and_history_floor.stream_floors.as_slice(), [floor] if floor.stream_ref == head.stream_ref)
-    {
-        return Err("Private snapshot is not bound to a single independent stream".into());
-    }
-    Ok(sidecar_id)
-}
 
 #[derive(Clone, Default)]
 pub(super) struct LivePrivateReplicas {
@@ -543,64 +524,17 @@ impl LocalStateStore {
         head: &arkret_sdk::CommitStreamHead,
         collect_rows: bool,
     ) -> anyhow::Result<Vec<arkret_sdk::CommittedEventFullView>> {
-        anyhow::ensure!(
-            matches!(head.stream_ref, StreamRef::Realm { .. }) && private_stream(snapshot).is_ok(),
-            "Sidecar prefix has another scope"
-        );
-        let cap = snapshot
-            .visible_stream_heads
-            .iter()
-            .find(|cap| cap.stream_ref == head.stream_ref)
-            .ok_or_else(|| anyhow::anyhow!("Sidecar prefix is absent from current"))?;
-        anyhow::ensure!(
-            head.stream_position <= cap.stream_position
-                && (head.stream_position != cap.stream_position || head.commit_id == cap.commit_id),
-            "Sidecar prefix exceeds or forks current"
-        );
-        anyhow::ensure!(
-            snapshot
-                .retention_and_history_floor
-                .stream_floors
-                .iter()
-                .find(|floor| floor.stream_ref == head.stream_ref)
-                .is_some_and(|floor| floor.oldest_position == 0),
-            "Complete Sidecar prefix is below the current readable floor"
-        );
         self.with_unoverlaid_account_fields(|state| {
             let key = serde_json::to_string(&head.stream_ref)?;
             let rows = state.verified_sidecar_history.get(&key).ok_or_else(|| {
                 anyhow::anyhow!("Sidecar exchange current requires verified Sidecar Commit history")
             })?;
-            let mut full_rows = Vec::new();
-            let mut previous = None;
-            let mut last_position = None;
-            for (position, row) in rows.iter().enumerate() {
-                if row.commit().stream_position > head.stream_position {
-                    break;
-                }
-                let CommittedEventView::Full(full) = row else {
-                    anyhow::bail!("Sidecar exchange history contains an undisclosed Event");
-                };
-                anyhow::ensure!(
-                    full.commit.stream_ref == head.stream_ref
-                        && full.commit.stream_position == u64::try_from(position)?
-                        && full.commit.previous_commit_ref == previous
-                        && full.commit.event_ref == full.event.event_id
-                        && full.event.stream_ref()? == head.stream_ref,
-                    "Sidecar exchange history is not a complete native Commit chain"
-                );
-                previous = Some(full.commit.commit_id.clone());
-                last_position = Some(full.commit.stream_position);
-                if collect_rows {
-                    full_rows.push(full.clone());
-                }
-            }
-            anyhow::ensure!(
-                previous.as_ref() == Some(&head.commit_id)
-                    && last_position == Some(head.stream_position),
-                "Sidecar exchange history and signed current head differ"
-            );
-            Ok(full_rows)
+            Ok(garth::sidecar_exchange::history_prefix(
+                snapshot,
+                head,
+                rows,
+                collect_rows,
+            )?)
         })
     }
 
@@ -634,9 +568,9 @@ mod tests {
         let mut store = LocalStateStore::with_path(path.clone());
         store.switch_active_account(&account).unwrap();
         use crate::realm_events_engine::private_cut;
-        let (initial, _) = private_cut(2);
-        let (lower, _) = private_cut(1);
-        let (forward, _) = private_cut(3);
+        let (initial, _) = private_cut(3);
+        let (lower, _) = private_cut(2);
+        let (forward, _) = private_cut(4);
         let sidecar_stream = initial.visible_stream_heads[0].stream_ref.clone();
         let sidecar = private_stream(&initial).unwrap().clone();
         let mut fork = initial.clone();

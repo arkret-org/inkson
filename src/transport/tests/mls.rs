@@ -125,13 +125,17 @@ fn keypackage_claim_request_carries_required_capabilities() {
     assert!(wire.get("claim_nonce").is_none());
 
     let endpoint = arkret_sdk::MlsEndpointIdentity::agent_runtime(
-        arkret_sdk::DidCoreId::new("ak:did_core:web:agent.example").unwrap(),
-        arkret_sdk::DidUrl::new("did:web:agent.example#runtime").unwrap(),
+        arkret_sdk::DidCoreId::new(
+            "ak:did_core:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG",
+        )
+        .unwrap(),
+        arkret_sdk::DidUrl::new("did:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG#runtime")
+            .unwrap(),
         requester_device_authorize_event_id.clone(),
     )
     .unwrap();
     let agent_body = mls_api_helpers::build_mls_keypackage_claim_request(
-        "ak:did_core:web:agent.example",
+        "ak:did_core:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG",
         &scope,
         "ak:did_core:web:bob.example",
         requester_device_id,
@@ -150,7 +154,7 @@ fn keypackage_claim_request_carries_required_capabilities() {
     assert!(agent_body.target_device_ids.is_empty());
     assert_eq!(
         agent_body.target_agent_id.as_ref().unwrap().as_str(),
-        "ak:did_core:web:agent.example"
+        "ak:did_core:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG"
     );
     assert_eq!(
         agent_body
@@ -158,7 +162,7 @@ fn keypackage_claim_request_carries_required_capabilities() {
             .as_ref()
             .unwrap()
             .as_str(),
-        "did:web:agent.example#runtime"
+        "did:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG#runtime"
     );
     assert_eq!(
         agent_body.target_agent_key_authorize_event_id.as_ref(),

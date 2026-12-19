@@ -454,9 +454,15 @@ mod tests {
 
     #[test]
     fn winning_agent_leg_selects_its_authorized_runtime_leaf() {
-        let agent = crate::mls_api_helpers::principal_core_id("did:web:agent.example").unwrap();
+        let agent = crate::mls_api_helpers::principal_core_id(
+            "did:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG",
+        )
+        .unwrap();
         let station = crate::mls_api_helpers::principal_core_id("did:web:station.example").unwrap();
-        let method = arkret_sdk::DidUrl::new("did:web:agent.example#runtime-1").unwrap();
+        let method = arkret_sdk::DidUrl::new(
+            "did:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG#runtime-1",
+        )
+        .unwrap();
         let leg = Leg {
             actor: ActorId::account(AccountId::new(agent.clone(), station)),
             endpoint: EndpointId::AgentRuntime {

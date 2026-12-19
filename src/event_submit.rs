@@ -4117,11 +4117,9 @@ impl EventSubmitter {
                     .ok_or_else(|| {
                         anyhow::anyhow!("Private request awaits its original recipient selection")
                     })?;
-                let view = self.http.sidecar_get(sidecar_id).await?;
-                view.validate()?;
+                let view = garth::sidecar_query::get(&self.http, owner, sidecar_id, None).await?;
                 anyhow::ensure!(
-                    view.sidecar.id == *sidecar_id
-                        && event.actor_id.as_account_id() == Some(owner)
+                    event.actor_id.as_account_id() == Some(owner)
                         && original.matches(&view)
                         && state.read(|store| crate::sidecar::host_ready(store, &view)),
                     "Private recipients or protection changed. The original request cannot be replayed."
@@ -4711,18 +4709,15 @@ impl EventSubmitter {
         } = &scope_ref
             && state_store.read(|store| store.is_known_sidecar(sidecar_id.as_str()))
         {
-            let view = self.http.sidecar_get(sidecar_id).await?;
-            view.validate()?;
+            let view = garth::sidecar_query::get(&self.http, authority, sidecar_id, None).await?;
             let target = &view.participant_authority;
             anyhow::ensure!(
-                &view.sidecar.id == sidecar_id
-                    && &target.controller_account_id == authority
-                    && state_store.read(|store| store
-                        .live_sidecar_audience(sidecar_id.as_str())
-                        .is_some_and(|audience| crate::sidecar::same_audience(
-                            audience,
-                            &view.audience_state
-                        )))
+                state_store.read(|store| store
+                    .live_sidecar_audience(sidecar_id.as_str())
+                    .is_some_and(|audience| crate::sidecar::same_audience(
+                        audience,
+                        &view.audience_state
+                    )))
                     && state_store
                         .read(|store| store.confirmed_call_audience(sidecar_id.as_str()))
                         .as_ref()

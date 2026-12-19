@@ -346,15 +346,15 @@ mod tests {
             generation_ref: "2-QmCurrent".to_owned(),
         };
         let first = AuthoringGeneration::agent(
-            "ak:did_core:webvh:example",
+            "ak:did_core:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG",
             &controller,
-            "did:webvh:example:agent#controller",
+            "did:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG#controller",
         )
         .unwrap();
         let second = AuthoringGeneration::agent(
-            "ak:did_core:webvh:example",
+            "ak:did_core:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG",
             &controller,
-            "did:webvh:example:agent#different-controller",
+            "did:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG#different-controller",
         )
         .unwrap();
         assert_eq!(first.authority_model, AuthoringAuthorityModel::Agent);

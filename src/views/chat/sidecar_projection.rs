@@ -44,16 +44,10 @@ pub(super) fn sidecar_timeline_projection(
                 .is_ok()
                 .then(|| SidecarCloseCutFence::capture(store, &authority, &device, &realm))
                 .flatten();
-            let private_event_ids = projections
-                .iter()
-                .flat_map(|projection| {
-                    std::iter::once(projection.private_request_event_id.to_string()).chain(
-                        projection
-                            .user_facing_response_event_ids
-                            .iter()
-                            .map(ToString::to_string),
-                    )
-                })
+            let echoes = garth::sidecar_exchange::timeline::echoes(projections);
+            let private_event_ids = echoes
+                .keys()
+                .cloned()
                 .collect::<std::collections::BTreeSet<_>>();
             let messages = if current.is_ok() {
                 store
@@ -63,13 +57,8 @@ pub(super) fn sidecar_timeline_projection(
                     .and_then(|id| store.verified_sidecar_inputs(&id).ok())
                     .into_iter()
                     .flat_map(|(_, histories)| histories.into_values().flatten())
-                    .filter(|full| private_event_ids.contains(full.event.event_id.as_str()))
                     .filter_map(|full| {
-                        let projection = projections.iter().find(|p| {
-                            p.private_request_event_id == full.event.event_id
-                                || p.user_facing_response_event_ids
-                                    .contains(&full.event.event_id)
-                        })?;
+                        let projection = echoes.get(full.event.event_id.as_str())?;
                         crate::views::chat::model::private_exchange_message(
                             &full.event,
                             projection,

@@ -585,28 +585,6 @@ const SIDECAR_EXCHANGE_REQUEST_FACT_PREFIX: &str = "sidecar_exchange_request_fac
 const SIDECAR_AUTO_CLOSE_INTENT_PREFIX: &str = "sidecar_exchange_auto_close_intent";
 /// Older local locator records are privacy-scanned but never trusted as current.
 const SIDECAR_CONTEXT_LOCATOR_PREFIX: &str = "sidecar_context_locator";
-/// Install a typed exchange binding in encrypted message metadata.
-pub(crate) fn set_sidecar_exchange_binding(
-    metadata: &mut arkret_sdk::MessageMetadata,
-    binding: &arkret_sdk::SidecarEventExchangeBinding,
-) -> anyhow::Result<()> {
-    binding.validate_shape()?;
-    if metadata.sidecar_exchange_binding.is_some() {
-        anyhow::bail!("Sidecar exchange metadata already carries a binding");
-    }
-    metadata.sidecar_exchange_binding = Some(binding.clone());
-    Ok(())
-}
-
-/// Decode the canonical encrypted-metadata binding. Unknown/malformed shapes
-/// fail closed to non-echo.
-pub(crate) fn sidecar_exchange_binding(
-    metadata: &arkret_sdk::MessageMetadata,
-) -> Option<arkret_sdk::SidecarEventExchangeBinding> {
-    let binding = metadata.sidecar_exchange_binding.clone()?;
-    binding.validate_shape().ok()?;
-    Some(binding)
-}
 
 /// No exchange projection is exposed until it is rebuilt from a verified
 /// contiguous Sidecar Commit stream through its authenticated head.
@@ -877,66 +855,7 @@ fn collect_sidecar_private_identifiers(
     }
 }
 
-/// Local authorization at the explicit send action. Replay compares this
-/// complete cut to a fresh, bound view without rebuilding the signed Event.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct PrivateSendAccess {
-    // A queued operation cannot survive an intervening removal and re-add
-    // even if the final roster and protection look identical.
-    #[serde(default)]
-    audience_revision: Option<u64>,
-    authority: arkret_models_collaboration::sidecar::SidecarParticipantAuthorityPreimage,
-    protection: arkret_sdk::SidecarEncryptionMode,
-    genesis: Option<arkret_sdk::EventId>,
-    endpoints: Vec<arkret_models_collaboration::sidecar::SidecarEffectiveEndpoint>,
-}
-impl PrivateSendAccess {
-    pub(crate) fn capture(view: &arkret_sdk::SidecarView) -> Self {
-        Self {
-            audience_revision: Some(view.audience_state.audience_revision),
-            authority: view.participant_authority.clone(),
-            protection: view.sidecar.encryption_mode,
-            genesis: view
-                .mls_context
-                .as_ref()
-                .map(|group| group.genesis_event_ref.clone()),
-            endpoints: view.effective_endpoints.clone(),
-        }
-    }
-    pub(crate) fn matches(&self, view: &arkret_sdk::SidecarView) -> bool {
-        self.audience_revision == Some(view.audience_state.audience_revision)
-            && !view.audience_state.confirmation_pending
-            && self.authority == view.participant_authority
-            && self.protection == view.sidecar.encryption_mode
-            && self.genesis.as_ref()
-                == view
-                    .mls_context
-                    .as_ref()
-                    .map(|group| &group.genesis_event_ref)
-            && self.endpoints.len() == view.effective_endpoints.len()
-            && view
-                .effective_endpoints
-                .iter()
-                .all(|endpoint| self.endpoints.contains(endpoint))
-    }
-}
-/// Client-local pre-submission state for one source-routed request intent.
-/// Never a wire object: a rejected/failed submit keeps this record so a
-/// future verified retry can reuse the same `exchange_id`. It is not a
-/// committed exchange or a local current projection.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct PendingSidecarSubmission {
-    pub access: Option<PrivateSendAccess>,
-    pub controller_account_id: arkret_sdk::AccountId,
-    pub sidecar_id: arkret_sdk::RealmId,
-    pub source_strand_id: String,
-    pub exchange_id: String,
-    pub request_context: arkret_sdk::SidecarExchangeRequestContext,
-    /// Message id of the latest submit attempt (used to recognise the
-    /// accepted request Event in the synced timeline after a crash).
-    pub message_id: String,
-    pub local_operation_id: String,
-}
+pub(crate) use garth::sidecar_send::{PendingSidecarSubmission, PrivateSendAccess};
 
 /// In-flight submission registry (F-7): one live submit per
 /// `(controller, private Strand, intent)` so a double-click cannot author two
@@ -1013,15 +932,19 @@ pub(crate) fn load_pending_sidecar_submission(
     controller_principal_id: &str,
     source_strand_id: &str,
     intent_digest: &str,
-) -> Option<PendingSidecarSubmission> {
+) -> anyhow::Result<Option<PendingSidecarSubmission>> {
     let key =
         pending_sidecar_submission_key(controller_principal_id, source_strand_id, intent_digest);
-    let raw = store.load_plain_local_data(&key)?;
-    serde_json::from_str::<PendingSidecarSubmission>(&raw)
-        .ok()
-        .filter(|pending| {
-            pending.controller_account_id.principal_id.as_str() == controller_principal_id
-        })
+    let Some(raw) = store.load_plain_local_data(&key) else {
+        return Ok(None);
+    };
+    let pending: PendingSidecarSubmission = serde_json::from_str(&raw)?;
+    anyhow::ensure!(
+        pending.controller_account_id.principal_id.as_str() == controller_principal_id
+            && pending.source_strand_id == source_strand_id,
+        "Private send journal belongs to a different source"
+    );
+    Ok(Some(pending))
 }
 
 pub(crate) fn save_pending_sidecar_submission(
@@ -1214,7 +1137,7 @@ mod tests {
             .as_ref()
             .unwrap();
         let mut metadata = arkret_sdk::MessageMetadata::default();
-        set_sidecar_exchange_binding(&mut metadata, &binding).unwrap();
+        garth::sidecar_exchange::set_binding(&mut metadata, &binding).unwrap();
         let content = arkret_sdk::ContentBlock::markdown_text("Summarize the open questions");
         let intent = crate::views::chat::model::chat_message_authoring_intent(
             track.strand_id.as_str(),
@@ -1304,9 +1227,9 @@ mod tests {
     fn exchange_binding_survives_the_canonical_metadata_member() {
         let binding = request_binding();
         let mut metadata = arkret_sdk::MessageMetadata::default();
-        set_sidecar_exchange_binding(&mut metadata, &binding).unwrap();
+        garth::sidecar_exchange::set_binding(&mut metadata, &binding).unwrap();
 
-        assert_eq!(sidecar_exchange_binding(&metadata), Some(binding));
+        assert_eq!(garth::sidecar_exchange::binding(&metadata), Some(binding));
         assert!(metadata.fields.is_empty());
         assert!(metadata.sidecar_exchange_binding.is_some());
     }
@@ -1552,9 +1475,23 @@ mod tests {
             &session.source_strand_id,
             &intent,
         )
+        .unwrap()
         .unwrap();
         assert_eq!(reloaded.exchange_id, pending.exchange_id);
         assert_eq!(reloaded.request_context, pending.request_context);
+        let key =
+            pending_sidecar_submission_key(EXCHANGE_ACCOUNT, &session.source_strand_id, &intent);
+        store.save_plain_local_data(key, "{".to_owned());
+        assert!(
+            load_pending_sidecar_submission(
+                &store,
+                EXCHANGE_ACCOUNT,
+                &session.source_strand_id,
+                &intent
+            )
+            .is_err()
+        );
+        save_pending_sidecar_submission(&mut store, &intent, &pending).unwrap();
 
         // A different intent (different body) does NOT reuse the record.
         let other_intent = sidecar_submission_intent_digest(
@@ -1569,6 +1506,7 @@ mod tests {
                 &session.source_strand_id,
                 &other_intent,
             )
+            .unwrap()
             .is_none()
         );
 

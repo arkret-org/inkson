@@ -133,14 +133,16 @@ pub(crate) async fn save_private_access(
     let scope = arkret_sdk::ScopeRef::Realm {
         realm_id: selection.sidecar.clone(),
     };
-    let view = http.sidecar_get(&selection.sidecar).await?;
-    view.validate()?;
+    let view = garth::sidecar_query::get(
+        http,
+        &selection.owner,
+        &selection.sidecar,
+        Some(&selection.project),
+    )
+    .await?;
     fence.check()?;
     anyhow::ensure!(
         view.sidecar.state == arkret_sdk::SidecarState::Active
-            && view.sidecar.controller_account_id == selection.owner
-            && view.sidecar.id == selection.sidecar
-            && view.sidecar.source_realm_id.as_str() == selection.project
             && view.participant_authority == selection.audience.participant_authority
             && view.sidecar.encryption_mode == selection.audience.encryption_mode
             && view.mls_context.as_ref().map(|c| &c.genesis_event_ref)
@@ -165,12 +167,16 @@ pub(crate) async fn save_private_access(
             continue;
         }
         grant.validate()?;
-        let latest = http.sidecar_get(&selection.sidecar).await?;
-        latest.validate()?;
+        let latest = garth::sidecar_query::get(
+            http,
+            &selection.owner,
+            &selection.sidecar,
+            Some(&selection.project),
+        )
+        .await?;
         fence.check()?;
         anyhow::ensure!(
-            latest.sidecar.id == view.sidecar.id
-                && latest.sidecar.state == view.sidecar.state
+            latest.sidecar.state == view.sidecar.state
                 && latest.sidecar.encryption_mode == view.sidecar.encryption_mode
                 && latest.participant_authority == view.participant_authority
                 && latest.mls_context.as_ref().map(|c| &c.genesis_event_ref)

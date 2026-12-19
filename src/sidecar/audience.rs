@@ -57,9 +57,7 @@ impl VerifiedAudience {
             if garth::check_sidecar_audience_successor(previous, state).is_err() {
                 // A skipped revision needs independent current access. A newer
                 // View cannot be mixed with this window or authorize its cursor.
-                let view = http.sidecar_get(&state.realm_id).await?;
-                view.validate()
-                    .map_err(|e| garth::Error::Protocol(e.to_string()))?;
+                let view = garth::sidecar_query::get(http, owner, &state.realm_id, None).await?;
                 garth::verify_sidecar_audience_state(
                     &view.audience_state,
                     stream,
@@ -67,9 +65,7 @@ impl VerifiedAudience {
                     &resolution,
                     None,
                 )?;
-                if &view.sidecar.controller_account_id != owner
-                    || !same_audience(&view.audience_state, state)
-                {
+                if !same_audience(&view.audience_state, state) {
                     return Err(garth::Error::AuthorityCutBehind);
                 }
                 proof.refreshed = true;
@@ -150,7 +146,7 @@ mod tests {
         let main = arkret_sdk::StrandId::from_event_id(&realm.event_id());
         let binding = crate::sidecar::tests::request_binding();
         let message = |audience| {
-            crate::views::chat::model::sidecar_plaintext_message_intent(
+            garth::sidecar_send::plaintext_intent(
                 &main,
                 arkret_sdk::ContentBlock::text("private"),
                 binding.clone(),

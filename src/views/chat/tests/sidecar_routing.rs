@@ -412,17 +412,14 @@ fn routed_request_binding_travels_only_in_encrypted_metadata_plaintext() {
     };
     binding.validate_shape().unwrap();
     let mut metadata = arkret_sdk::MessageMetadata::default();
-    crate::sidecar::set_sidecar_exchange_binding(&mut metadata, &binding).unwrap();
+    garth::sidecar_exchange::set_binding(&mut metadata, &binding).unwrap();
 
     // The encrypted_metadata plaintext is exactly the MessageMetadata JSON
     // with the binding under the spec key.
     let plaintext = serde_json::to_value(&metadata).unwrap();
     assert!(plaintext.get("sidecar_exchange_binding").is_some());
     let parsed: arkret_sdk::MessageMetadata = serde_json::from_value(plaintext).unwrap();
-    assert_eq!(
-        crate::sidecar::sidecar_exchange_binding(&parsed),
-        Some(binding)
-    );
+    assert_eq!(garth::sidecar_exchange::binding(&parsed), Some(binding));
 
     // The content block on the encrypted send path never carries the binding.
     let chat_content = chat_content_block_for_body("hi @assistant").unwrap();
@@ -709,8 +706,19 @@ fn ten_thousand_sidecar_streams_visit_only_changed_heads() {
             row
         })
         .collect();
-    timeline_projection::WEAVE_HEAD_VISITS.with(|count| count.set(0));
-    let merged = timeline_projection::interleave_private_timeline_rows(rows, &lookup);
+    let visits = std::cell::Cell::new(0_usize);
+    let merged = garth::sidecar_exchange::timeline::merge(
+        rows,
+        &lookup,
+        |row: &ChatMessage| {
+            visits.set(visits.get() + 1);
+            &row.id
+        },
+        |row| {
+            visits.set(visits.get() + 1);
+            row.created_at.map(|at| at.as_millisecond())
+        },
+    );
     assert_eq!(merged.len(), 10_000);
     assert_eq!(
         merged.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
@@ -719,8 +727,5 @@ fn ten_thousand_sidecar_streams_visit_only_changed_heads() {
             .map(|projection| projection.private_request_event_id.as_str())
             .collect::<Vec<_>>()
     );
-    assert_eq!(
-        timeline_projection::WEAVE_HEAD_VISITS.with(|count| count.get()),
-        20_000
-    );
+    assert_eq!(visits.get(), 20_000);
 }

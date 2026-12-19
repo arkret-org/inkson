@@ -28,14 +28,16 @@ pub(super) fn mount(
         let token = load_context.token.get();
         let realm = load_realm.clone();
         let actor = load_context
-            .principal_id
+            .active_account
             .get()
-            .map(|value| value.to_string())
-            .unwrap_or_default();
+            .map(|account| account.authority);
         let _ = load_context.session_generation.get();
         let _ = load_context.owned_agents_rev.get();
         let epoch = crate::identity::device_directory::session_cache_epoch();
         async move {
+            let Some(actor) = actor else {
+                return Ok(Vec::new());
+            };
             if token.trim().is_empty() {
                 return Ok(Vec::new());
             }

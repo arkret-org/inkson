@@ -328,13 +328,13 @@ mod dedup_key_tests {
             ),
             (
                 serde_json::json!({
-                "sender_agent_id": "ak:did_core:webvh:z6mkfixtureagent",
+                "sender_agent_id": "ak:did_core:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG",
                 "sender_agent_verification_method":
-                    "did:webvh:z6mkfixtureagent:agent.example#agent-key-1",
+                    "did:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG#agent-key-1",
                 "sender_agent_key_authorize_event_id":
                     "ak:event:AfAnsJqSlM9bHVI7P1QBMOEW3p5P1PNQu7BBMpiSnD_e"
                 }),
-                "agent:ak:did_core:webvh:z6mkfixtureagent|ak:device_message:0196419b-0000-7000-8000-000000000071",
+                "agent:ak:did_core:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG|ak:device_message:0196419b-0000-7000-8000-000000000071",
             ),
             (
                 serde_json::json!({
@@ -365,7 +365,7 @@ mod dedup_key_tests {
         .unwrap();
         let sender = |method: &str, event_id: &str| {
             serde_json::from_value::<arkret_sdk::DeviceMessageSender>(serde_json::json!({
-                "sender_agent_id": "ak:did_core:webvh:z6mkfixtureagent",
+                "sender_agent_id": "ak:did_core:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG",
                 "sender_agent_verification_method": method,
                 "sender_agent_key_authorize_event_id": event_id
             }))
@@ -375,14 +375,14 @@ mod dedup_key_tests {
         assert_eq!(
             to_device_sender_dedup_key(
                 &sender(
-                    "did:webvh:z6mkfixtureagent:agent.example#agent-key-1",
+                    "did:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG#agent-key-1",
                     "ak:event:AfAnsJqSlM9bHVI7P1QBMOEW3p5P1PNQu7BBMpiSnD_e"
                 ),
                 &message_id
             ),
             to_device_sender_dedup_key(
                 &sender(
-                    "did:webvh:z6mkfixtureagent:agent.example#agent-key-2",
+                    "did:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG#agent-key-2",
                     "ak:event:ASeIBHNVQyeIcU4aBIt2t2BF_ikuVMH0kNru_HgO_gG1"
                 ),
                 &message_id

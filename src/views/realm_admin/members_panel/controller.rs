@@ -62,13 +62,13 @@ pub(super) fn local_realm_member_capabilities(
 pub(super) async fn fetch_owned_agent_rows(
     http: &arkret_sdk::http_client::Client,
     realm: &str,
-    fallback_controller_principal_id: &str,
+    controller: &arkret_sdk::AccountId,
     session: u64,
 ) -> anyhow::Result<Vec<MemberAgentRow>> {
     let list = garth::agent_runtime::owned_agents(http).await?;
     let mut rows = Vec::<MemberAgentRow>::new();
     for value in list {
-        let Some(mut row) = member_agent_row_from_value(value, fallback_controller_principal_id)
+        let Some(mut row) = member_agent_row_from_value(value, controller.principal_id.as_str())
         else {
             continue;
         };
@@ -78,11 +78,11 @@ pub(super) async fn fetch_owned_agent_rows(
         }
         match crate::identity::agent_participation::view(http, &row.agent_id, session).await {
             Some(outcome) => {
-                let (policy, selection, expected_version) =
-                    mention_state_from_entries(&outcome.participation_entries, realm);
+                let (policy, selection, replace_input) =
+                    mention_state_from_view(controller, &outcome, realm);
                 row.mention_policy = policy;
                 row.selection = selection;
-                row.expected_version = expected_version;
+                row.replace_input = replace_input;
             }
             None => {
                 row.mention_policy = AgentMentionPolicy::Unknown;
@@ -164,7 +164,7 @@ pub(super) fn spawn_set_agent_realm_behavior(
     realm: String,
     agent_id: String,
     selection: ParticipationBits,
-    expected_version: u64,
+    replace_input: garth::agent_participation::ReplaceInput,
     owned_agents: Cage<Vec<MemberAgentRow>>,
     status_msg: Cage<String>,
     pending: Cage<BTreeSet<String>>,
@@ -210,16 +210,21 @@ pub(super) fn spawn_set_agent_realm_behavior(
                     let agent_id = agent_id.clone();
                     let controller = account.as_ref().map(|active| &active.authority);
                     async move {
-                        anyhow::ensure!(
-                            current() && controller == Some(submitter.authority()?),
-                            "Participation session changed"
-                        );
                         crate::transport::account::set_agent_participation(
                             &submitter,
                             &agent_id,
                             scope,
-                            selection,
-                            expected_version,
+                            garth::agent_participation::Change::Replace {
+                                selection,
+                                replace_input,
+                            },
+                            || {
+                                anyhow::ensure!(
+                                    current() && controller == Some(submitter.authority()?),
+                                    "Participation session changed"
+                                );
+                                Ok(())
+                            },
                         )
                         .await
                     }
@@ -229,47 +234,40 @@ pub(super) fn spawn_set_agent_realm_behavior(
             if !current() {
                 return;
             }
+            use garth::agent_participation::Outcome;
+            let invalidate = matches!(
+                &result,
+                Ok(Outcome::Accepted(None) | Outcome::Conflict(None))
+            );
             let (view, message) = match result {
-                Ok(None) => (
+                Ok(Outcome::Unchanged) => (None, "Realm behavior unchanged.".to_owned()),
+                Ok(Outcome::Accepted(None)) => (
                     None,
                     "Realm behavior accepted. Refresh to see current settings.".to_owned(),
                 ),
-                Ok(Some(outcome)) => {
+                Ok(Outcome::Accepted(Some(outcome))) => {
                     let message = format!(
                         "Realm behavior updated for {}",
                         short_protocol_id(&outcome.agent_id)
                     );
                     (Some(std::sync::Arc::new(outcome)), message)
                 }
-                Err(error) => {
-                    let message = format!("Realm behavior update failed: {}", error.display());
-                    let conflict = crate::api_error::api_error_status_and_envelope(error.inner())
-                        .is_some_and(|(status, _)| status.as_u16() == 409);
-                    let refreshed = if conflict {
-                        crate::transport::auth::with_authed_sdk_client(&base, api_token, |http| {
-                            let agent_id = agent_id.clone();
-                            async move {
-                                Ok(crate::identity::agent_participation::view(
-                                    &http, &agent_id, session,
-                                )
-                                .await)
-                            }
-                        })
-                        .await
-                        .ok()
-                        .flatten()
-                    } else {
-                        None
-                    };
-                    (refreshed, message)
-                }
+                Ok(Outcome::Conflict(refreshed)) => (
+                    refreshed.map(std::sync::Arc::new),
+                    "Realm behavior changed elsewhere. Review current settings before retrying."
+                        .to_owned(),
+                ),
+                Err(error) => (
+                    None,
+                    format!("Realm behavior update failed: {}", error.display()),
+                ),
             };
             if !current() {
                 return;
             }
-            if let Some(view) = view {
+            if let (Some(view), Some(active)) = (view, account.as_ref()) {
                 let (policy, bits, version) =
-                    mention_state_from_entries(&view.participation_entries, &realm);
+                    mention_state_from_view(&active.authority, &view, &realm);
                 owned_agents.revise(|rows| {
                     if let Some(row) = rows
                         .iter_mut()
@@ -277,7 +275,14 @@ pub(super) fn spawn_set_agent_realm_behavior(
                     {
                         row.mention_policy = policy;
                         row.selection = bits;
-                        row.expected_version = version;
+                        row.replace_input = version;
+                    }
+                });
+            } else if invalidate {
+                owned_agents.revise(|rows| {
+                    if let Some(row) = rows.iter_mut().find(|row| row.agent_id == agent_id) {
+                        row.replace_input = None;
+                        row.mention_policy = AgentMentionPolicy::Unknown;
                     }
                 });
             }

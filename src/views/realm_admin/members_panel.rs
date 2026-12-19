@@ -4,9 +4,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 #[cfg(test)]
-use arkret_models_kernel::governance::agent_participation::ParticipationNextReplaceInput;
 use arkret_models_kernel::governance::agent_participation::{
-    AgentParticipationView, ParticipationBits, ParticipationScope,
+    AgentParticipationView, ParticipationNextReplaceInput,
+};
+use arkret_models_kernel::governance::agent_participation::{
+    ParticipationBits, ParticipationScope,
 };
 use arkret_wire::{CapabilityActionId, event_kind_str};
 use glory::ui::Widget;
@@ -1233,7 +1235,7 @@ fn owned_agent(scope: &Scope, state: &MembersPage, agent: MemberAgentRow) -> Vie
             },
         ));
     }
-    let replaceable = agent.expected_version.is_some();
+    let replaceable = agent.replace_input.is_some();
     let behavior_enabled = scope.bond(move || replaceable && enabled.get());
     let mut behavior = Vec::new();
     for (index, label) in [
@@ -1268,7 +1270,7 @@ fn owned_agent(scope: &Scope, state: &MembersPage, agent: MemberAgentRow) -> Vie
                 else {
                     return;
                 };
-                let Some(expected_version) = current.expected_version else {
+                let Some(replace_input) = current.replace_input else {
                     return;
                 };
                 let mut selection = current.selection;
@@ -1285,7 +1287,7 @@ fn owned_agent(scope: &Scope, state: &MembersPage, agent: MemberAgentRow) -> Vie
                     command.realm.clone(),
                     id.clone(),
                     selection,
-                    expected_version,
+                    replace_input,
                     command.controller.owned_agents,
                     command.controller.status_msg,
                     command.agent_pending,

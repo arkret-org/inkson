@@ -866,16 +866,11 @@ pub(crate) async fn build_sidecar_exchange_control_send(
             .map_err(|e| e.to_string())?,
         crate::mls::send_gate::MlsSendGate::Plaintext
     ) {
-        let view = api
-            .sdk_http_client()
-            .map_err(|e| e.to_string())?
-            .sidecar_get(&sidecar_id)
+        let http = api.sdk_http_client().map_err(|e| e.to_string())?;
+        let view = garth::sidecar_query::get(&http, authority, &sidecar_id, Some(realm_id))
             .await
             .map_err(|e| e.to_string())?;
-        view.validate().map_err(|e| e.to_string())?;
-        if view.sidecar.id != sidecar_id
-            || &view.sidecar.controller_account_id != authority
-            || !crate::sidecar::is_plaintext(&view)
+        if !crate::sidecar::is_plaintext(&view)
             || !crate::sidecar::same_audience(&audience, &view.audience_state)
             || !state_store.read(|store| crate::sidecar::host_ready(store, &view))
         {

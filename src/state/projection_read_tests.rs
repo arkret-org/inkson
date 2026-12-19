@@ -85,7 +85,7 @@ fn signed_link() -> LocallyAuthenticatedIdentityLink {
 }
 
 fn install_private_cut(store: &mut LocalStateStore) -> String {
-    let (cut, rows) = crate::realm_events_engine::private_cut(1);
+    let (cut, rows) = crate::realm_events_engine::private_cut(2);
     let stream = &cut.visible_stream_heads[0].stream_ref;
     let arkret_sdk::StreamRef::Realm {
         realm_id: sidecar_id,
@@ -226,7 +226,7 @@ fn admitted_sidecar_cut_reads_do_not_copy_other_account_history() {
     for _ in 0..100 {
         let (snapshot, histories) = store.verified_sidecar_inputs(&sidecar).unwrap();
         assert_eq!(snapshot, expected);
-        assert_eq!(histories[&sidecar].len(), 2);
+        assert_eq!(histories[&sidecar].len(), 3);
     }
     assert_eq!(FULL_STATE_READ_COPIES.with(|count| count.get()), 0);
     store.invalidate_sidecar_current(Some(&sidecar));

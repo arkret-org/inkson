@@ -431,23 +431,39 @@ fn preferred_account_secret_requires_recovery_public_key() {
     assert!(select_preferred_mls_account_secret_backup(&passphrase_only).is_none());
 }
 
+/// Selection tests need real links. Changing the sequence on a genesis
+/// without the predecessor ID and digest makes the SDK reject it outright.
+fn account_secret_successors() -> (Value, Value) {
+    let genesis: arkret_sdk::KeyBackup = serde_json::from_value(wrap()).unwrap();
+    let kek = derive_vault_kek(PASSPHRASE).unwrap();
+    let successor = |id: &str, previous: &arkret_sdk::KeyBackup, version| {
+        build_mls_account_secret_backup_successor_body_with_kek_and_version(
+            id,
+            previous,
+            DEVICE,
+            &kek,
+            ACCOUNT_SECRET,
+            version,
+            &test_auth(),
+            &test_sign,
+            Some(backup_source_commit_ref()),
+        )
+        .unwrap()
+    };
+    let first = successor(
+        "ak:backup:01964137-0000-7000-8000-00000000bee1",
+        &genesis,
+        2,
+    );
+    let tail = successor("ak:backup:01964137-0000-7000-8000-00000000bee2", &first, 3);
+    verify_series_chain(&tail, &[genesis, first.clone(), tail.clone()]).unwrap();
+    (key_backup_wire(&first), key_backup_wire(&tail))
+}
+
 #[test]
 fn select_account_secret_prefers_highest_series_seq() {
-    let mut older = wrap();
-    older["backup_id"] = serde_json::json!("ak:backup:01964137-0000-7000-8000-00000000bee1");
-    older["series_sequence"] = serde_json::json!(1);
-    older["series_id"] = serde_json::json!(ACTIVE_SECRET_STORAGE_SERIES);
-    let mut newer = wrap();
-    newer["backup_id"] = serde_json::json!("ak:backup:01964137-0000-7000-8000-00000000bee2");
-    newer["series_sequence"] = serde_json::json!(2);
-    newer["series_id"] = serde_json::json!(ACTIVE_SECRET_STORAGE_SERIES);
-    let payload = serde_json::json!({
-        "active_series": current_series(vec![
-            active_series_pointer("secret_storage", ACTIVE_SECRET_STORAGE_SERIES)
-        ]),
-        "backups": [newer.clone(), older]
-    });
-
+    let (older, newer) = account_secret_successors();
+    let payload = payload_with_current_series(vec![newer.clone(), older]);
     let found = select_mls_account_secret_backup(&payload).expect("account secret present");
 
     assert_eq!(found["backup_id"], newer["backup_id"]);
@@ -835,23 +851,13 @@ fn backup_prompt_not_required_when_server_backup_present() {
 fn select_account_secret_prefers_tail_seq_over_newer_timestamp() {
     // P1 rollback guard: within one active series, a low-sequence
     // link with a NEWER created_at MUST NOT beat the true higher-sequence tail.
-    let series = "ak:backup_series:01964137-0000-7000-8000-0000000000e0";
-    let mut tail = wrap();
-    tail["backup_id"] = serde_json::json!("ak:backup:01964137-0000-7000-8000-0000000000e2");
-    tail["series_id"] = serde_json::json!(series);
-    tail["series_sequence"] = serde_json::json!(2);
+    let (mut stale, mut tail) = account_secret_successors();
     tail["created_at"] = serde_json::json!("2026-01-01T00:00:00.000Z");
-    // A resurrected old sequence=1 with a LATER timestamp (server injection).
-    let mut stale = wrap();
-    stale["backup_id"] = serde_json::json!("ak:backup:01964137-0000-7000-8000-0000000000e1");
-    stale["series_id"] = serde_json::json!(series);
-    stale["series_sequence"] = serde_json::json!(1);
+    // The server presents the older link with a later timestamp.
     stale["created_at"] = serde_json::json!("2026-12-31T23:59:59.000Z");
-
-    let payload = serde_json::json!({
-        "active_series": current_series(vec![active_series_pointer("secret_storage", series)]),
-        "backups": [stale, tail.clone()]
-    });
+    let payload = payload_with_current_series(vec![stale, tail.clone()]);
+    assert!(is_mls_account_secret_backup(&payload["backups"][0]));
+    assert!(is_mls_account_secret_backup(&payload["backups"][1]));
     let found = select_mls_account_secret_backup(&payload).expect("account secret present");
     assert_eq!(
         found["backup_id"], tail["backup_id"],

@@ -558,7 +558,8 @@ mod tests {
 
     #[test]
     fn agent_claim_is_preserved_as_a_agent_endpoint() {
-        let principal = principal_core_id("did:web:agent.example").unwrap();
+        let principal =
+            principal_core_id("did:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG").unwrap();
         let device =
             arkret_sdk::DeviceId::new("ak:device:01964137-0000-7000-8000-000000000002".to_owned())
                 .unwrap();
@@ -571,7 +572,10 @@ mod tests {
         )
         .unwrap();
         let record = identity.key_package_record().unwrap();
-        let method = arkret_sdk::DidUrl::new("did:web:agent.example#runtime-key").unwrap();
+        let method = arkret_sdk::DidUrl::new(
+            "did:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG#runtime-key",
+        )
+        .unwrap();
         let mut claim = claim_for(&record, method.as_str());
         claim.device_id = None;
         claim.device_authorize_event_id = None;

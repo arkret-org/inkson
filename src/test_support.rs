@@ -554,10 +554,6 @@ pub(crate) fn key_backup_envelope_fixture(
         "series_id": series,
         "series_sequence": sequence,
         "created_at": format!("2026-05-{:02}T00:00:00.000Z", sequence + 1),
-        "encryption": {
-            "recipient_kind": recipient_method,
-            "aead": {"name": "chacha20_poly1305", "nonce": "AAAAAAAAAAAAAAAA"}
-        },
         "contents": [{"item_kind": item_kind, "secret_id": "test_secret"}],
         "ciphertext": "AA",
         "signature_proof": {
@@ -568,6 +564,51 @@ pub(crate) fn key_backup_envelope_fixture(
             "device_authorize_event_id": "ak:event:AcIMom-0qqAXx_hmDJfxxaUJb_oJ64S3ARW1-WKFDCoD"
         }
     });
+    value["encryption"] = match recipient_method {
+        "secret_storage_key" => serde_json::json!({
+            "recipient_kind": recipient_method,
+            "recipient_key_ref": "local-test-key",
+            "aead": {"name": "chacha20_poly1305", "nonce": arkret_canonical::base64url_encode(&[1; 12])}
+        }),
+        "passphrase_kdf" => serde_json::json!({
+            "recipient_kind": recipient_method,
+            "kdf": {
+                "name": "argon2id",
+                "salt": arkret_canonical::base64url_encode(&[2; 16]),
+                "parameters": {"memory_kib": 65536, "iterations": 3, "parallelism": 1}
+            },
+            "key_commitment": arkret_canonical::sha256_digest(&[3; 32]),
+            "aead": {
+                "name": "xchacha20_poly1305",
+                "nonce": arkret_canonical::base64url_encode(&[4; 24]),
+                "nonce_salt": arkret_canonical::base64url_encode(&[5; 16])
+            }
+        }),
+        "recovery_public_key" => {
+            value["recovery_policy_ref"] = serde_json::json!({
+                "policy_id": "ak:policy:01964137-0000-7000-8000-0000000000a1",
+                "policy_revision": 1
+            });
+            serde_json::json!({
+                "recipient_kind": recipient_method,
+                "recipient_key_ref": "did:web:alice.example#recovery",
+                "aead": {"name": "chacha20_poly1305", "enc": arkret_canonical::base64url_encode(&[6; 32])}
+            })
+        }
+        _ => panic!("unsupported backup fixture recipient: {recipient_method}"),
+    };
+    if let Some(previous) = sequence.checked_sub(1) {
+        let prior: arkret_sdk::KeyBackup = serde_json::from_value(key_backup_envelope_fixture(
+            previous,
+            series,
+            item_kind,
+            recipient_method,
+        ))
+        .unwrap();
+        value["supersedes_id"] = serde_json::json!(prior.backup_id);
+        value["supersedes_digest"] =
+            serde_json::json!(garth::mls::backup_series::series_supersedes_digest(&prior).unwrap());
+    }
     if item_kind == "mls_account_secret" {
         value["contents"][0]["key_ref"] = serde_json::json!(
             arkret_models_crypto::core_item_key_ref_mls_account_secret(&[7; 32])

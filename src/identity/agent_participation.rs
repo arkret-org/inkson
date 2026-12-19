@@ -45,9 +45,8 @@ pub(crate) async fn view(
     };
     let (_, response) = slot
         .get_or_init(|| async {
-            let (ms, response) = match http.agent_participation_get(agent).await {
-                Ok(view) if view.agent_id.as_str() == agent => (60_000, Some(Arc::new(view))),
-                Ok(_) => (30_000, None),
+            let (ms, response) = match garth::agent_participation::get(http, agent).await {
+                Ok(view) => (60_000, Some(Arc::new(view))),
                 Err(error) => {
                     let error = anyhow::Error::from(error);
                     let retry = crate::api_error::retry_floor_ms(&error).unwrap_or(u64::MAX);

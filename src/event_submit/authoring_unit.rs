@@ -55,6 +55,14 @@ pub(super) fn validate_authored_unit_shape(
         .map(arkret_sdk::AuthoredEvent::event)
         .cloned()
         .collect::<Vec<_>>();
+    if events[0].is_sidecar_genesis() {
+        let [create, main] = events.as_slice() else {
+            anyhow::bail!("Private creation requires one Realm and one main discussion");
+        };
+        return Ok(
+            arkret_models_collaboration::sidecar_operations::validate_founding_unit(create, main)?,
+        );
+    }
     if events.len() == 2 && events[1].kind == arkret_sdk::EventKind::DeviceAuthorize {
         arkret_wire::PcrGenesisUnit::new(events[0].clone(), events[1].clone())
             .map(|_| ())
@@ -95,26 +103,14 @@ pub(crate) fn author_event_unit_for_test(
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
+    use crate::event_submit::tests::{REALM, message_intent};
 
     fn realm_intent() -> EventIntent {
-        let actor_id = arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
-            arkret_sdk::DidCoreId::new("ak:did_core:web:alice.example").unwrap(),
-            arkret_sdk::DidCoreId::new("ak:did_core:web:principal.example").unwrap(),
-        ));
-        serde_json::from_value(json!({
-            "kind": "ak.message.send",
-            "scope_ref": {
-                "kind": "realm",
-                "realm_id": "ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19"
-            },
-            "actor_id": actor_id,
-            "created_at": "2026-05-19T00:00:00.000Z",
-            "payload": {}
-        }))
-        .unwrap()
+        message_intent(
+            REALM,
+            "ak:strand:AT3p9polsnQ_WOix32QZimMdE2zPe62HptJu2PaO3V1h",
+        )
     }
 
     #[test]

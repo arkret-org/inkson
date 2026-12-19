@@ -593,54 +593,33 @@ async fn save_agent_reply(
             submitter.authority()? == &account,
             "Reply preference controller changed"
         );
-        let existing = submitter
-            .http()
-            .agent_participation_get(agent.principal_id.as_str())
-            .await?;
-        fence.check()?;
-        let permitted = context.state_store.read(|state| {
-            let direct = state
-                .direct_message_context(&realm, &arkret_sdk::ActorId::account(account.clone()));
-            direct.is_some_and(|direct| {
-                direct.authority_source
-                    == arkret_wire::AuthoritySourceId::DirectConversationParticipantV1
-            }) && state
-                .direct_conversation_peer(&realm)
-                .as_ref()
-                .and_then(|peer| owned_direct_agent(peer, &account))
-                .as_ref()
-                == Some(&agent)
-        });
-        anyhow::ensure!(permitted, "Direct Conversation ownership is pending");
-        anyhow::ensure!(
-            existing.agent_id == agent.principal_id,
-            "Participation belongs to another Agent"
-        );
-        let entry = existing
-            .participation_entries
-            .iter()
-            .find(|entry| entry.target_scope == target);
-        let (mut selection, expected_version) =
-            crate::transport::account::participation_edit_state(entry);
-        selection.message_creation_allowed = true;
-        let expected_version = expected_version
-            .ok_or_else(|| anyhow::anyhow!("Reply preference has no next version"))?;
-        let current = crate::transport::account::set_agent_participation(
+        crate::transport::account::set_agent_participation(
             &submitter,
             agent.principal_id.as_str(),
-            target.clone(),
-            selection,
-            expected_version,
+            target,
+            garth::agent_participation::Change::EnableReplies,
+            || {
+                fence.check()?;
+                let permitted = context.state_store.read(|state| {
+                    let direct = state.direct_message_context(
+                        &realm,
+                        &arkret_sdk::ActorId::account(account.clone()),
+                    );
+                    direct.is_some_and(|direct| {
+                        direct.authority_source
+                            == arkret_wire::AuthoritySourceId::DirectConversationParticipantV1
+                    }) && state
+                        .direct_conversation_peer(&realm)
+                        .as_ref()
+                        .and_then(|peer| owned_direct_agent(peer, &account))
+                        .as_ref()
+                        == Some(&agent)
+                });
+                anyhow::ensure!(permitted, "Direct Conversation ownership is pending");
+                Ok(())
+            },
         )
         .await?;
-        fence.check()?;
-        anyhow::ensure!(
-            current.is_none_or(|accepted| accepted
-                .participation_entries
-                .iter()
-                .any(|entry| entry.target_scope == target && entry.selection == selection)),
-            "Reply preference was superseded"
-        );
         Ok(())
     })
     .await

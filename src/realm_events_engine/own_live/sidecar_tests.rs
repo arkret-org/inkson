@@ -64,12 +64,11 @@ impl PrivateFixture {
                         }
                     ),
             });
-        if end > 0 {
-            let row = self.rows[..=end]
-                .iter()
-                .rev()
-                .find(|r| r.event.kind == arkret_sdk::EventKind::SidecarContextAttach)
-                .unwrap();
+        if let Some(row) = self.rows[..=end]
+            .iter()
+            .rev()
+            .find(|r| r.event.kind == arkret_sdk::EventKind::SidecarContextAttach)
+        {
             let payload: arkret_sdk::SidecarContextAttachPayload =
                 serde_json::from_value(serde_json::to_value(&row.event.payload).unwrap()).unwrap();
             snapshot
@@ -252,10 +251,29 @@ fn fixture_with_mode(
     };
     let stream = StreamRef::from_scope(&scope, None).unwrap();
     let mut rows = Vec::<arkret_sdk::CommittedEventFullView>::new();
-    for position in 0..4 {
+    // The private founding unit occupies positions 0 and 1. The first
+    // source-context attachment starts its own version chain at position 2.
+    for position in 0..5 {
         let event = if position == 0 {
             create.clone()
-        } else if plaintext && position >= 2 {
+        } else if position == 1 {
+            let created_at = fixture_time(4);
+            let main = arkret_models_collaboration::sidecar_operations::main_strand(
+                sidecar_id.clone(),
+                actor.clone(),
+                created_at,
+            );
+            SignedEventFixtureBuilder::new(
+                "ak.strand.create",
+                scope.clone(),
+                actor.clone(),
+                serde_json::json!({"object":main}),
+            )
+            .with_created_at(created_at)
+            .sign_verifiable(&signer)
+            .unwrap()
+            .expect_verifiable()
+        } else if plaintext && position >= 3 {
             let owner = actor.as_account_id().unwrap().clone();
             let agent = SidecarParticipantAuthorityAgent {
                 agent_account_id: arkret_sdk::AccountId::new(
@@ -281,7 +299,7 @@ fn fixture_with_mode(
                 )),
                 desired_agents: Some(vec![agent.clone()]),
             };
-            let (kind, payload) = if position == 2 {
+            let (kind, payload) = if position == 3 {
                 (
                     "ak.sidecar.audience.confirm",
                     serde_json::json!(SidecarAudienceConfirmPayload {
@@ -321,8 +339,8 @@ fn fixture_with_mode(
                 .expect_verifiable()
         } else {
             let mut payload = serde_json::json!({
-            "source_context_ref":{"kind":"strand","strand_id":strand_id},"version":position});
-            if position > 1 {
+            "source_context_ref":{"kind":"strand","strand_id":strand_id},"version":position - 1});
+            if position > 2 {
                 payload["predecessor_event_id"] =
                     serde_json::json!(rows.last().unwrap().event.event_id);
             }
@@ -412,6 +430,50 @@ fn local_store(path: &std::path::Path) -> Arc<Mutex<crate::state::LocalStateStor
 }
 
 #[tokio::test]
+async fn private_fold_requires_the_founding_discussion_in_both_protection_modes() {
+    let _scope = DeviceSeedScopeTestGuard::replace(None);
+    let (_, _, key) = content_burst_fixture();
+    for plaintext in [false, true] {
+        let fixture = fixture_with_mode(44, 45, &key, plaintext);
+        let controller = fixture.rows[0].event.actor_id.as_account_id().unwrap();
+        let (client, _, server) = http_for_account_observed(
+            fixture.reads(None, 2, false),
+            controller.clone(),
+            None,
+            None,
+        );
+        let directory = tempfile::tempdir().unwrap();
+        let store = local_store(&directory.path().join("private-founding.json"));
+        fixture.read(&client, &store).await.unwrap();
+        server.join().unwrap();
+        let mut store = store.lock().unwrap();
+        let rebuild = |store: &crate::state::LocalStateStore| {
+            crate::sidecar_fold::rebuild(store, controller, fixture.project.as_str())
+        };
+        assert!(rebuild(&store).unwrap().is_empty());
+
+        // Keep all three accepted rows. The signed cut at zero cannot borrow
+        // the discussion from the retained suffix to complete the founding unit.
+        let mut state = store.load();
+        state
+            .verified_sidecar_current
+            .insert(fixture.sidecar.to_string(), fixture.snapshot(0).into());
+        store.save(state);
+        let (_, histories) = store
+            .verified_sidecar_inputs(fixture.sidecar.as_str())
+            .unwrap();
+        assert_eq!(histories[fixture.sidecar.as_str()].len(), 1);
+        let error = rebuild(&store).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("missing its founding discussion"),
+            "{error}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn ten_legal_sidecars_only_the_changed_stream_reads_one_tail_row() {
     let _scope = DeviceSeedScopeTestGuard::replace(None);
     let (_, _, key) = content_burst_fixture();
@@ -419,13 +481,13 @@ async fn ten_legal_sidecars_only_the_changed_stream_reads_one_tail_row() {
     let fixtures = (30..40).map(|seed| fixture(seed, &key)).collect::<Vec<_>>();
     let mut bodies = fixtures
         .iter()
-        .flat_map(|fixture| fixture.reads(None, 1, false))
+        .flat_map(|fixture| fixture.reads(None, 2, false))
         .collect::<Vec<_>>();
-    bodies.extend(fixtures[0].reads(Some(1), 2, false));
+    bodies.extend(fixtures[0].reads(Some(2), 3, false));
     bodies.extend(
         fixtures[1..]
             .iter()
-            .map(|fixture| serde_json::to_value(fixture.snapshot(1)).unwrap()),
+            .map(|fixture| serde_json::to_value(fixture.snapshot(2)).unwrap()),
     );
     let observed = Arc::new(Mutex::new(Vec::new()));
     let account = fixtures[0].rows[0]
@@ -444,7 +506,7 @@ async fn ten_legal_sidecars_only_the_changed_stream_reads_one_tail_row() {
     let before = observed.lock().unwrap().len();
     for (index, fixture) in fixtures.iter().enumerate() {
         fixture.read(&client, &store).await.unwrap();
-        let expected = &fixture.rows[if index == 0 { 2 } else { 1 }].commit;
+        let expected = &fixture.rows[if index == 0 { 3 } else { 2 }].commit;
         assert_eq!(
             fixture
                 .replica(&store)
@@ -508,13 +570,13 @@ async fn one_account_refreshes_busy_sixty_fifth_and_new_private_streams() {
         .clone();
     let mut bodies: Vec<_> = fixtures[..64]
         .iter()
-        .flat_map(|f| f.reads(None, 1, false))
+        .flat_map(|f| f.reads(None, 2, false))
         .collect();
     for (i, f) in fixtures.iter().enumerate() {
         match i {
-            0 | 63 => bodies.extend(f.reads(Some(1), 2, false)),
-            64 => bodies.extend(f.reads(None, 1, false)),
-            _ => bodies.push(serde_json::to_value(f.snapshot(1)).unwrap()),
+            0 | 63 => bodies.extend(f.reads(Some(2), 3, false)),
+            64 => bodies.extend(f.reads(None, 2, false)),
+            _ => bodies.push(serde_json::to_value(f.snapshot(2)).unwrap()),
         }
     }
     let observed = Arc::new(Mutex::new(Vec::new()));
@@ -528,7 +590,7 @@ async fn one_account_refreshes_busy_sixty_fifth_and_new_private_streams() {
     let before = observed.lock().unwrap().len();
     for (index, f) in fixtures.iter().enumerate() {
         f.read(&client, &store).await.unwrap();
-        let expected = &f.rows[if matches!(index, 0 | 63) { 2 } else { 1 }].commit;
+        let expected = &f.rows[if matches!(index, 0 | 63) { 3 } else { 2 }].commit;
         let replica = f.replica(&store);
         let head = replica.head(&expected.stream_ref).unwrap();
         assert_eq!(head.commit_id, expected.commit_id);
@@ -566,8 +628,8 @@ async fn cold_private_recovery_reaccepts_originals_instead_of_reusing_persistent
     let _scope = DeviceSeedScopeTestGuard::replace(None);
     let (_, _, key) = content_burst_fixture();
     let fixture = fixture(41, &key);
-    let mut bodies = fixture.reads(None, 1, false);
-    bodies.extend(fixture.reads(None, 1, false));
+    let mut bodies = fixture.reads(None, 2, false);
+    bodies.extend(fixture.reads(None, 2, false));
     let account = fixture.rows[0]
         .event
         .actor_id
@@ -632,13 +694,13 @@ async fn private_tail_failure_never_advances_the_durable_cut_and_retries_indepen
         "superseded",
     ] {
         let fixture = fixture(42, &key);
-        let mut bodies = fixture.reads(None, 1, false);
-        let mut rejected = fixture.snapshot(2);
+        let mut bodies = fixture.reads(None, 2, false);
+        let mut rejected = fixture.snapshot(3);
         if refusal.starts_with("floor") {
             rejected.retention_and_history_floor.stream_floors[0].oldest_position = 1;
         }
         if refusal == "fork" {
-            rejected = fixture.snapshot(1);
+            rejected = fixture.snapshot(2);
             let wrong = arkret_sdk::StreamCommitId::from_digest([99; 32]);
             rejected.visible_stream_heads[0].commit_id = wrong.clone();
             rejected.history_basis.as_mut().unwrap().anchor_commit_ref = wrong.clone();
@@ -648,11 +710,11 @@ async fn private_tail_failure_never_advances_the_durable_cut_and_retries_indepen
         }
         seal_current_snapshot(&mut rejected);
         if refusal == "superseded" {
-            bodies.push(serde_json::to_value(fixture.snapshot(3)).unwrap());
+            bodies.push(serde_json::to_value(fixture.snapshot(4)).unwrap());
         }
         bodies.push(serde_json::to_value(rejected).unwrap());
         if !matches!(refusal, "floor" | "floor_flush" | "fork") {
-            bodies.push(fixture.scan(Some(1), 2, refusal == "withheld"));
+            bodies.push(fixture.scan(Some(2), 3, refusal == "withheld"));
             if refusal != "withheld" {
                 bodies.push(serde_json::json!({"__signer_key":key}));
             }
@@ -660,7 +722,7 @@ async fn private_tail_failure_never_advances_the_durable_cut_and_retries_indepen
             bodies.push(serde_json::json!({"__signer_key":key}));
         }
         if !matches!(refusal, "superseded" | "floor" | "floor_flush") {
-            bodies.extend(fixture.reads(Some(1), 2, false));
+            bodies.extend(fixture.reads(Some(2), 3, false));
         }
         let account = fixture.rows[0]
             .event
@@ -698,7 +760,7 @@ async fn private_tail_failure_never_advances_the_durable_cut_and_retries_indepen
                 .unwrap();
         }
         assert!(fixture.read(&client, &store).await.is_err(), "{refusal}");
-        let head = &fixture.rows[1].commit;
+        let head = &fixture.rows[2].commit;
         assert_eq!(
             replica.head(&head.stream_ref).unwrap().commit_id,
             head.commit_id,
@@ -755,7 +817,7 @@ async fn private_tail_failure_never_advances_the_durable_cut_and_retries_indepen
                     .head(&head.stream_ref)
                     .unwrap()
                     .stream_position,
-                2
+                3
             );
         }
         server.join().unwrap();
@@ -774,7 +836,7 @@ pub(in crate::realm_events_engine) async fn verified_prefix() -> (
 ) {
     let (_, _, key) = content_burst_fixture();
     let f = fixture(70, &key);
-    let native = &f.rows[..3];
+    let native = &f.rows[..4];
     let scope = native[1].event.scope_ref.clone();
     let stream = native[0].commit.stream_ref.clone();
     let mls_current = arkret_wire::MlsGroupValue {
@@ -808,10 +870,10 @@ pub(in crate::realm_events_engine) async fn verified_prefix() -> (
         seal_current_snapshot(&mut cut);
         cut
     };
-    let (first, next, missing) = (make_cut(1), make_cut(2), make_cut(3));
-    let mut bodies = f.reads(None, 1, false);
+    let (first, next, missing) = (make_cut(2), make_cut(3), make_cut(4));
+    let mut bodies = f.reads(None, 2, false);
     bodies[0] = serde_json::to_value(&first).unwrap();
-    let mut after = f.reads(Some(1), 2, false);
+    let mut after = f.reads(Some(2), 3, false);
     after[0] = serde_json::to_value(&next).unwrap();
     bodies.extend(after);
     let (client, _, server) = http_for_account_observed(
@@ -873,8 +935,8 @@ async fn cold_plaintext_sidecar_recovers_audience_and_permission_for_the_same_ad
     let _scope = DeviceSeedScopeTestGuard::replace(None);
     let (_, _, key) = content_burst_fixture();
     let f = fixture_with_mode(48, 49, &key, true);
-    let mut bodies = f.reads(None, 3, false);
-    bodies.extend(f.reads(None, 3, false));
+    let mut bodies = f.reads(None, 4, false);
+    bodies.extend(f.reads(None, 4, false));
     let account = f.rows[0].event.actor_id.as_account_id().unwrap().clone();
     let (client, _, server) = http_for_account_observed(bodies, account, None, None);
     let tmp = tempfile::tempdir().unwrap();
@@ -888,7 +950,7 @@ async fn cold_plaintext_sidecar_recovers_audience_and_permission_for_the_same_ad
         .unwrap();
     f.read(&client, &store).await.unwrap();
     server.join().unwrap();
-    let audience:arkret_models_collaboration::events_payloads::sidecar::SidecarAudienceConfirmPayload=serde_json::from_value(serde_json::to_value(&f.rows[2].event.payload).unwrap()).unwrap();
+    let audience:arkret_models_collaboration::events_payloads::sidecar::SidecarAudienceConfirmPayload=serde_json::from_value(serde_json::to_value(&f.rows[3].event.payload).unwrap()).unwrap();
     let unsigned = arkret_models_collaboration::sidecar::SidecarAudienceUnsigned {
         realm_id: audience.participant_authority.realm_id.clone(),
         participant_authority_digest: audience.participant_authority.digest().unwrap(),
@@ -900,7 +962,7 @@ async fn cold_plaintext_sidecar_recovers_audience_and_permission_for_the_same_ad
             .controller_account_id
             .station_id
             .clone(),
-        issued_at: f.rows[2].event.created_at,
+        issued_at: f.rows[3].event.created_at,
     };
     let mut view = arkret_sdk::SidecarView {
         audience_state: unsigned
@@ -914,7 +976,7 @@ async fn cold_plaintext_sidecar_recovers_audience_and_permission_for_the_same_ad
         main_strand_id: arkret_sdk::StrandId::from_event_id(&f.rows[1].event.event_id),
         project_resume_candidate: None,
         sidecar: serde_json::from_value(
-            f.snapshot(3)
+            f.snapshot(4)
                 .sidecar_history_definition()
                 .unwrap()
                 .1
@@ -951,7 +1013,7 @@ async fn cold_plaintext_sidecar_recovers_audience_and_permission_for_the_same_ad
     assert!(restored.permissions[0].reply_allowed);
     assert_eq!(
         restored.permissions[0].expected_commit_id.as_ref(),
-        Some(&f.rows[3].commit.commit_id)
+        Some(&f.rows[4].commit.commit_id)
     );
     view.participant_authority.desired_agents.as_mut().unwrap()[0].admission_generation += 1;
     view.audience_state.participant_authority_digest = view.participant_authority.digest().unwrap();
