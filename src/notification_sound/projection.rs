@@ -3,12 +3,190 @@ use serde_json::Value;
 
 use crate::state::{ClientLocalState, StoredNotification};
 
-pub(crate) fn unread_notification_count(snapshot: &ClientLocalState) -> usize {
+#[cfg(test)]
+fn unread_notification_count(snapshot: &ClientLocalState) -> usize {
+    alert_count(snapshot, None)
+}
+
+pub(crate) fn unread_alert_count(store: &crate::state::LocalStateStore) -> usize {
+    alert_count(&store.load(), Some(store))
+}
+
+fn alert_count(
+    snapshot: &ClientLocalState,
+    store: Option<&crate::state::LocalStateStore>,
+) -> usize {
     snapshot
         .notification_projection
         .iter()
-        .filter(|value| notification_unread(value, snapshot))
+        .filter(|value| {
+            notification_unread(value, snapshot) && permits_alert(value, snapshot, store)
+        })
         .count()
+}
+
+fn alert_body(store: Option<&crate::state::LocalStateStore>, block: &Value) -> Option<String> {
+    let inline = block.get("body")?.as_str()?;
+    if block.get("kind").and_then(Value::as_str) == Some(arkret_sdk::CONTENT_KIND_LONG_TEXT)
+        && let Some(blob) = block.get("blob_ref").and_then(Value::as_str)
+        && let Some(text) = store.and_then(|store| crate::content::loaded_long_text(store, blob))
+    {
+        return Some(text);
+    }
+    Some(inline.to_owned())
+}
+
+// Push policy controls alerting only. Never mark a notification read because
+// it was muted, and never substitute an unverified gateway preview for a body.
+fn decrypted_alert_body(
+    store: &crate::state::LocalStateStore,
+    event: &arkret_sdk::Event,
+) -> Option<String> {
+    let realm = event.require_realm_id().ok()?;
+    let grant = store.session_grant()?;
+    if store.active_authority().as_ref() != Some(&grant.account_id)
+        || grant
+            .grant_expires_at
+            .is_some_and(|expiry| expiry <= arkret_canonical::Timestamp::now())
+    {
+        return None;
+    }
+    let domain = crate::identity::committed_sender::verified_chat_sender_domain_for_realm(
+        realm.as_str(),
+        &serde_json::to_value(event).ok()?,
+        Some(store),
+        Some((
+            &grant.account_id,
+            grant.account_id.principal_id.as_str(),
+            &grant.device_id,
+        )),
+    )?;
+    let block = crate::views::chat::model::decrypt_chat_encrypted_content_value(
+        store,
+        realm.as_str(),
+        &grant.account_id,
+        &grant.device_id,
+        event,
+        event.payload.get("encrypted_content")?,
+        Some(&domain),
+    )?;
+    alert_body(Some(store), &block)
+}
+
+fn permits_alert(
+    value: &StoredNotification,
+    state: &ClientLocalState,
+    store: Option<&crate::state::LocalStateStore>,
+) -> bool {
+    let realm_watch_level = value
+        .realm_id()
+        .and_then(|id| state.realm_watch_levels.get(id).copied());
+    if realm_watch_level == Some(crate::notification_rules::WatchLevel::Muted) {
+        return false;
+    }
+    if state.notification_push_rules.is_none()
+        && state.notification_dnd_settings.is_none()
+        && state.client_blocklist.is_empty()
+    {
+        return true;
+    }
+    let StoredNotification::Event { notification, .. } = value else {
+        return true;
+    };
+    let source = value.source_event_id().and_then(|id| {
+        state.verified_poll_inputs.iter().find(|row| {
+            row.event.event_id.as_str() == id
+                && row
+                    .event
+                    .require_realm_id()
+                    .ok()
+                    .as_ref()
+                    .map(|r| r.as_str())
+                    == value.realm_id()
+        })
+    });
+    let mut context = chime::NotificationEvalContext {
+        realm_watch_level,
+        notification_kind: crate::state::projection::notifications::notification_kind_wire(
+            &notification.notification_kind,
+        )
+        .to_owned(),
+        mentions_actor: Some(
+            notification.notification_kind == arkret_sdk::NotificationKind::Mention,
+        ),
+        is_direct_message: value
+            .realm_id()
+            .map(|id| state.direct_conversation_peers.contains_key(id)),
+        ..Default::default()
+    };
+    if let Some(row) = source {
+        let event = &row.event;
+        context.event_kind = event.kind.as_str().to_owned();
+        context.sender_actor_id = Some(event.actor_id.clone());
+        context.scope_ref = Some(event.scope_ref.clone());
+        context.strand_id = event
+            .payload
+            .get("strand_id")
+            .and_then(Value::as_str)
+            .and_then(|s| arkret_sdk::StrandId::new(s).ok());
+        context.strand_track = event
+            .payload
+            .get("track_name")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        if matches!(
+            event.kind,
+            arkret_sdk::EventKind::MessageCreate | arkret_sdk::EventKind::MessageRevise
+        ) {
+            let message = arkret_sdk::MessageId::from_event_id(&event.event_id);
+            let target = event
+                .payload
+                .get("message_id")
+                .and_then(Value::as_str)
+                .unwrap_or(message.as_str());
+            let redacted = state.verified_poll_inputs.iter().any(|other| {
+                other.event.kind == arkret_sdk::EventKind::MessageRedact
+                    && other.event.scope_ref == event.scope_ref
+                    && other
+                        .event
+                        .payload
+                        .get("message_id")
+                        .and_then(Value::as_str)
+                        == Some(target)
+            });
+            if !redacted {
+                context.is_e2ee = event.payload.get("encrypted_content").is_some();
+                if context.is_e2ee {
+                    context.body = store.and_then(|store| decrypted_alert_body(store, event));
+                    context.local_decrypted = context.body.is_some();
+                } else {
+                    context.body = event
+                        .payload
+                        .get("content")
+                        .and_then(|block| alert_body(store, block));
+                }
+            }
+        }
+    }
+    if let Some(body) = context.body.as_deref() {
+        use arkret_models_collaboration::objects::productivity::AccountBlocklistSurface;
+        let mut surfaces = vec![AccountBlocklistSurface::Notifications];
+        if context.mentions_actor == Some(true) {
+            surfaces.push(AccountBlocklistSurface::Mentions);
+        }
+        if context.is_direct_message == Some(true) {
+            surfaces.push(AccountBlocklistSurface::Dm);
+        }
+        if crate::account_data::suppresses_keyword(&state.client_blocklist, body, &surfaces) {
+            return false;
+        }
+    }
+    chime::evaluate_notification(
+        state.notification_push_rules.as_ref(),
+        state.notification_dnd_settings.as_ref(),
+        &context,
+    )
+    .should_notify
 }
 
 pub(crate) fn notification_unread(value: &StoredNotification, snapshot: &ClientLocalState) -> bool {
@@ -160,6 +338,27 @@ pub(crate) fn notification_suppressed(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn alert_rules_never_match_unverified_preview_or_change_read_state() {
+        let value = crate::state::projection::notifications::test_event_notification(
+            1,
+            arkret_sdk::NotificationKind::Message,
+            "ak:realm:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-",
+            None,
+            serde_json::json!({"event_kind":"ak.message.create", "body":"urgent"}),
+        );
+        let snapshot = ClientLocalState {
+            notification_projection: vec![value.clone()].into(),
+            notification_push_rules: Some(chime::parse_push_rules(&serde_json::json!({"rules":[{
+                "rule_id":"alert","kind":"content","enabled":true,"evaluation_locus":"client",
+                "conditions":[{"kind":"contains_keyword","keywords":["urgent"]}],"actions":["notify"]
+            }]})).unwrap()),
+            ..Default::default()
+        };
+        assert_eq!(unread_notification_count(&snapshot), 0);
+        assert!(notification_unread(&value, &snapshot));
+    }
+
     #[test]
     fn unread_notification_count_ignores_read_and_archived_items() {
         let realm_id = "ak:realm:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-";

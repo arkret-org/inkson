@@ -862,6 +862,7 @@ fn singleton_private_account_data_uses_registered_encrypted_carrier() {
     for key in [
         arkret_sdk::AccountDataKey::ACCOUNT_BLOCKLIST,
         arkret_sdk::AccountDataKey::DND_SCHEDULE,
+        arkret_sdk::AccountDataKey::PUSH_RULES,
         arkret_sdk::AccountDataKey::CLIENT_UI_STATE,
     ] {
         let op = build_account_data_set(

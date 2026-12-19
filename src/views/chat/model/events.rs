@@ -926,7 +926,7 @@ pub(crate) fn chat_message_from_event(realm_id: &str, event: &Value) -> Option<C
     chat_message_from_event_with_sidecar(realm_id, event, None, None)
 }
 
-pub(super) fn decrypt_chat_encrypted_content_value(
+pub(crate) fn decrypt_chat_encrypted_content_value(
     state_store: &LocalStateStore,
     realm_id: &str,
     authority: &arkret_sdk::AccountId,

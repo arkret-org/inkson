@@ -376,7 +376,7 @@ pub(crate) async fn reconfirm_device(
         authorized_by: DeviceOrPrincipalRef::DeviceId(cert.issuer_device_id.clone()),
         scopes: None,
         not_before: cert.not_before,
-        expires_at: Some(Some(cert.expires_at)),
+        expires_at: Some(cert.expires_at),
         authorization_binding_kind: DeviceAuthorizationBindingKind::Reconfirmation,
         authorized_generation_ref: cert.device_generation,
         device_signature: SignatureMaterial::NonEmptyString(

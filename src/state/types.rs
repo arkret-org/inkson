@@ -951,6 +951,8 @@ pub struct ClientLocalState {
     /// plaintext preference.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notification_dnd_settings: Option<DndSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notification_push_rules: Option<arkret_push::PushRulesConfiguration>,
     /// Read receipt preferences (spec
     /// `discovery/client-preferences.md` §3.6, account-data key
     /// `ak.read_receipt.preferences`).
@@ -1504,6 +1506,7 @@ impl Default for ClientLocalState {
             realm_watch_levels: imbl::OrdMap::new(),
             muted_notification_kinds: imbl::OrdMap::new(),
             notification_dnd_settings: None,
+            notification_push_rules: None,
             read_receipt_default_send: true,
             read_receipt_default_display: true,
             read_receipt_realm_overrides: imbl::OrdMap::new(),

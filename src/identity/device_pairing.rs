@@ -421,7 +421,7 @@ pub async fn author_pairing_request_body(
     let principal_actor = arkret_sdk::project_did_to_core_id(&principal)?;
     let authorize_payload = arkret_sdk::DeviceAuthorizePayload {
         account_generation_cert: None,
-        expires_at: Some(Some(cert.expires_at)),
+        expires_at: Some(cert.expires_at),
         endpoint_capability_cert: Some(cert),
         device_id: attestation.device_id.clone(),
         device_public_key_did: arkret_wire::DidKey::new(

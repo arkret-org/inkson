@@ -732,9 +732,7 @@ mod tests {
                 &signer,
             )
             .unwrap();
-            payload.expires_at = Some(Some(
-                bodies[0].created_at + jiff::SignedDuration::from_secs(1),
-            ));
+            payload.expires_at = Some(bodies[0].created_at + jiff::SignedDuration::from_secs(1));
             let input = payload.device_possession_signature_input(account).unwrap();
             payload.device_signature = arkret_sdk::SignatureMaterial::NonEmptyString(
                 arkret_sdk::NonEmptyString::new(
@@ -757,7 +755,7 @@ mod tests {
             "optional source checkpoint is not invented"
         );
         assert!(
-            authorization.expires_at.flatten().unwrap()
+            authorization.expires_at.unwrap()
                 < bodies[0].created_at + jiff::SignedDuration::from_hours((1) * 24)
         );
         verify(&bodies[0], &authorization)

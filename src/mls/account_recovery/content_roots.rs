@@ -879,7 +879,7 @@ mod tests {
             backup_id: original.backup_id,
             actor_id: original.actor_id,
             created_at: original.created_at,
-            expires_at: original.expires_at.flatten(),
+            expires_at: original.expires_at,
             author: ContentRootBackupAuthor::Device {
                 binding: arkret_crypto::backup::KeyBackupAuthorizationBinding {
                     device_id: original.signature_proof.device_id.unwrap(),

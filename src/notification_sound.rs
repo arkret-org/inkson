@@ -1,6 +1,6 @@
 mod projection;
 pub(crate) use projection::{
-    cursor_covers, notification_suppressed, notification_unread, unread_notification_count,
+    cursor_covers, notification_suppressed, notification_unread, unread_alert_count,
 };
 
 use crate::state::LocalStateStore;

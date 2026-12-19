@@ -529,6 +529,22 @@ impl LocalStateStore {
             .unwrap_or(true)
     }
 
+    pub(crate) fn install_verified_push_rules(
+        &mut self,
+        rules: Option<arkret_push::PushRulesConfiguration>,
+    ) -> anyhow::Result<()> {
+        if let Some(rules) = &rules {
+            rules.validate().map_err(anyhow::Error::msg)?;
+        }
+        self.ensure_cached_loaded();
+        let previous = std::mem::replace(&mut self.cached.notification_push_rules, rules);
+        if let Err(error) = self.flush() {
+            self.cached.notification_push_rules = previous;
+            return Err(error);
+        }
+        Ok(())
+    }
+
     pub fn notification_dnd_settings(&self) -> Option<crate::notification_rules::DndSettings> {
         self.load().notification_dnd_settings
     }

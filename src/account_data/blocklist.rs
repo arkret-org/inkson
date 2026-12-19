@@ -330,6 +330,22 @@ pub(crate) fn hides_typing(
     })
 }
 
+pub(crate) fn suppresses_keyword(
+    list: &[AccountBlocklistEntry],
+    body: &str,
+    surfaces: &[AccountBlocklistSurface],
+) -> bool {
+    let now = arkret_canonical::Timestamp::now();
+    list.iter().any(|entry| {
+        matches!(&entry.target, AccountBlocklistTarget::Value(target)
+            if target.kind == AccountBlocklistValueTargetKind::Keyword
+            && arkret_push::contains_keyword(body, &[target.value.as_str().to_owned()]))
+            && surfaces
+                .iter()
+                .any(|surface| entry_filters_surface(entry, *surface, true, now))
+    })
+}
+
 pub fn suppresses_notifications(
     list: &[AccountBlocklistEntry],
     actor_id: &str,

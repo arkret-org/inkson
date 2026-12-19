@@ -237,6 +237,20 @@ pub fn rate_limited_retry_after(error: &anyhow::Error) -> Option<u64> {
     {
         return None;
     }
+    for cause in error.chain() {
+        let hint = if let Some(e) = cause.downcast_ref::<arkret_sdk::http_client::Error>() {
+            e.retry_after_hint()
+        } else if let Some(e) = cause.downcast_ref::<arkret_sdk::Error>() {
+            e.retry_after_hint()
+        } else if let Some(e) = cause.downcast_ref::<garth::Error>() {
+            e.retry_after_hint()
+        } else {
+            continue;
+        };
+        if let Some(explicit) = hint {
+            return explicit.delay_ms();
+        }
+    }
     Some(envelope.retry_after_ms().unwrap_or(0))
 }
 

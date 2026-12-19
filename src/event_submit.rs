@@ -339,6 +339,24 @@ impl Drop for OutboundWriterTrace {
 /// queue again, for failures the engine does not classify for us.
 #[cfg(test)]
 fn outbound_retry_delay(error: &anyhow::Error) -> Option<Duration> {
+    for cause in error.chain() {
+        let hint = if let Some(e) = cause.downcast_ref::<arkret_sdk::http_client::Error>() {
+            e.retry_hint()
+        } else if let Some(e) = cause.downcast_ref::<arkret_sdk::Error>() {
+            e.retry_hint()
+        } else if let Some(e) = cause.downcast_ref::<garth::Error>() {
+            e.retry_hint()
+        } else {
+            continue;
+        };
+        match hint {
+            arkret_wire::problem_details::RetryHint::MalformedOrOverflow => return None,
+            arkret_wire::problem_details::RetryHint::FloorMs(ms) => {
+                return Some(Duration::from_millis(ms.max(1000)));
+            }
+            _ => {}
+        }
+    }
     let rendered = format!("{error:#}");
     if crate::api_error::is_auth_expired_error(error)
         || rendered.contains("no active signer configured")
@@ -2992,6 +3010,7 @@ impl EventSubmitter {
         check()?;
         let options =
             arkret_sdk::http_client::ClientRequestOptions::new().request_id(event_id.to_string());
+        let retry_started = web_time::Instant::now();
         let mut interactive_retries = 0_u8;
         loop {
             check()?;
@@ -3061,6 +3080,7 @@ impl EventSubmitter {
                     item,
                     error,
                     problem,
+                    retry_after,
                 } if item.event_id() == &event_id => {
                     check()?;
                     self.settle_outbound_item(&outbound, &item);
@@ -3088,7 +3108,7 @@ impl EventSubmitter {
                         Some(problem) => anyhow::Error::new(arkret_sdk::http_client::Error::Api {
                             status: problem.status,
                             error: problem,
-                            retry_after: None,
+                            retry_after,
                         })
                         .context(context),
                         None => anyhow::anyhow!("{context}: {error}"),
@@ -3167,7 +3187,13 @@ impl EventSubmitter {
                     delay
                 }
             };
-            let delay = delay.saturating_add(Duration::from_millis(25));
+            if delay > arkret_retry::SPEC_RETRY_WINDOW.saturating_sub(retry_started.elapsed()) {
+                return Err(DurablyQueuedError {
+                    operation_id: local_operation_id,
+                    reason: Some("retry delay exceeds the remaining interactive budget".into()),
+                }
+                .into());
+            }
             writer.wait_for_retry(delay).await;
             check()?;
             // A second writer can settle our frozen request during backoff.
