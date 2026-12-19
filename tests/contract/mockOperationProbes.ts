@@ -40,8 +40,8 @@ export async function operationProbe(operation: MockOperation, handler: Handler)
     headers: { ...(directory ? {} : { authorization: "Bearer sx:e2e-token" }) },
   };
   if (directory) {
-    if (path.endsWith("/search-realms")) request.postData = { query: "demo", limit: 1 };
-    if (path.endsWith("/resolve-realm")) request.postData = { realm_id: DEMO_REALM };
+    if (path.endsWith("/realms/search")) request.postData = { query: "demo", limit: 1 };
+    if (path.endsWith("/realms/resolve")) request.postData = { realm_id: DEMO_REALM };
     return request;
   }
   switch (operation.operation_id) {
@@ -72,7 +72,7 @@ export async function operationProbe(operation: MockOperation, handler: Handler)
     }
     case "ak.self.rtc.ice_configuration.read.resolve.v1":
       request.postData = { scope_ref: {kind:"realm",realm_id:DEMO_REALM}, call_id: "ak:call:AbhvODyrIRCskAIoS9IXLjMfD-Zsr8lwDpiCU_zLR4it",
-        actor_id: CURRENT_ACCOUNT_ACTOR_ID, endpoint: {kind:"device",device_id: "ak:device:01964137-0000-7000-8000-0000000000a1"}, mode: "p2p" };
+        actor_id: CURRENT_ACCOUNT_ACTOR_ID, endpoint: {kind:"device",device_id: "ak:device:01964137-0000-7000-8000-0000000000a1"}, ice_transport_kind: "p2p" };
       validateMockSchema("schemas/media-operations.schema.json#/$defs/media_ice_configuration_request_body", request.postData);
       break;
     case "ak.self.invite_receive_policy.resource.replace.v1":
@@ -80,7 +80,17 @@ export async function operationProbe(operation: MockOperation, handler: Handler)
       validateMockSchema("schemas/invite-receive-policy.schema.json", request.postData);
       break;
     case "ak.open.invite_locator.read.resolve.v1": request.postData = { locator_token: "e2e_invite_locator_token_00000001" }; break;
-    case "ak.self.invite_locator.command.issue.v1": request.postData = { ttl_ms: 900_000, single_use: false }; break;
+    case "ak.self.invite_locator.command.issue.v1":
+      request.postData = { ttl_ms: 900_000, single_use: false };
+      request.headers = { ...request.headers, "idempotency-key": "01964137-0000-7000-8000-0000000000a1" }; break;
+    case "ak.self.invites.command.dispatch.v1":
+      request.headers = { ...request.headers, "idempotency-key": "01964137-0000-7000-8000-0000000000a1" }; break;
+    case "ak.self.contact.prestate.read.resolve.v1":
+      request.postData = { trust_domain: "ak:trust_domain:server.local", peer: { kind: "human", account_id: BOB_ACCOUNT_ID } }; break;
+    case "ak.self.realm_state_snapshot.head.read.resolve.v1":
+      request.postData = {stream_ref: {kind: "realm", realm_id: DEMO_REALM}}; break;
+    case "ak.self.signal.command.send.v1":
+      request.postData = {signals: []}; break;
     case "ak.self.keys.read.lookup.v1": request.postData = { device_keys: [{ account_id: CURRENT_ACCOUNT_ID, device_ids: ["ak:device:01964137-0000-7000-8000-0000000000a1"] }] }; break;
     case "ak.self.direct_conversation.read.resolve.v1": request.postData = { peer: { kind: "human", account_id: BOB_ACCOUNT_ID } }; break;
     case "ak.self.account.current_principal.resource.get.v1": break;

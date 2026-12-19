@@ -35,7 +35,7 @@ async function install(): Promise<Handler> {
 async function driveSnapshot(handler: Handler, path: string, realm_id: string): Promise<Response> {
   const stream_ref = { kind: "realm", realm_id };
   const head = path === "head";
-  const url = BASE + (head ? "/head/resolve" : "/" + path + "?stream_ref=" + encodeURIComponent(JSON.stringify(stream_ref)));
+  const url = BASE + (head ? "/head/resolve" : "/" + path);
   let fulfilled: Response | undefined;
   await handler({
     request: () => ({
@@ -117,7 +117,7 @@ test("Snapshot unavailable validation rejects status, registry, content type and
     expect(() => validate(503, canonical, "text/plain")).toThrow("application/problem+json");
     expect(() => validate(503, undefined)).toThrow();
   }
-  const unrelated = operations.find((operation) => operation.operation_id !== HEAD && operation.operation_id !== BY_REF && !operation.responses["503"] && !operation.responses.default)!;
+  const unrelated = operations.find((operation) => operation.operation_id === "ak.self.read_cursor.read.list.v1")!;
   expect(unrelated).toBeDefined();
   expect(() => validateMockResponseForOperation(unrelated, 503, canonical, "application/problem+json")).toThrow("registered error surface");
 });

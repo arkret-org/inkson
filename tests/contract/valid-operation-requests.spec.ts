@@ -35,8 +35,16 @@ for (const [index, install] of MOCK_INSTALLS.entries()) {
         const accepted = original?.body as { event: unknown; commit: unknown };
         expect(accepted.event).toEqual(body.event);
         expect(response?.body).toEqual({ status: "duplicate", commit: accepted.commit });
-      } else if (id.includes("ice_config")) expect(response?.body).toMatchObject({ realm_id: body.realm_id, call_id: body.call_id, actor_id: body.actor_id, device_id: body.device_id });
-      else expect(response?.body).toEqual(request.postData);
+      } else if (id === "ak.self.current_state.read.exact.v1") {
+        expect(response?.body).toMatchObject({ status: "never_written", selector: body.selector, effective_stream_head: { stream_ref: body.stream_ref } });
+      } else if (id === "ak.gate.account.device_pairing.command.create.v1") {
+        expect(response?.body).toMatchObject({ device_pairing_request_id: expect.any(String), pairing_code: expect.any(String), expires_at: expect.any(String), gate_audience_uri: body.target_proof.gate_audience_uri });
+      } else if (id.includes("ice_config")) {
+        expect(response?.body).toMatchObject({ scope_ref: body.scope_ref, call_id: body.call_id, actor_id: body.actor_id, endpoint: body.endpoint });
+      } else if (id === "ak.self.invite_receive_policy.resource.replace.v1") {
+        expect(response?.body).toEqual({ revision: 1, updated_at: expect.any(String) });
+        expect((await driveOnce(captured.handler(), { method: "GET", url: request.url }))?.body).toEqual(request.postData);
+      } else expect(response?.body).toEqual(request.postData);
     });
   }
 }

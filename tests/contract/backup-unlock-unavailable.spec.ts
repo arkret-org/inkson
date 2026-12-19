@@ -82,7 +82,7 @@ test("review keeps the native unlock challenge uncovered", () => {
 test("a different backup in the seeded scenario refuses without minting authority or changing summaries", async () => {
   const before = await driveOnce(seeded, { method: "GET", url: BACKUPS });
   const response = await driveOnce(seeded, gateLogoutRequest({
-    target: { operation: OPERATION, url: `${BACKUPS}/ak:backup:01964137-0000-7000-8000-0000000000b1/unlock-challenge` },
+    target: { operation: OPERATION, url: `${BACKUPS}/ak:backup:01964137-0000-7000-8000-0000000000b1/unlock-challenges` },
     body: { request_id: "ak:request:019a6aa0-0000-7000-8000-000000000001" },
   }));
   expect(response!.status).toBe(501);

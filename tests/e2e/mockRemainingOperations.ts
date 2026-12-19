@@ -77,7 +77,7 @@ export function remainingOperationMock(context: Context) {
         || (operation === "ak.server.read.describe.v1" && url.hostname === "applet.example")) {
       if (url.hostname !== "applet.example") return fail("not_found", "Applet metadata belongs to its own Service");
       const resolution = context.appletResolution();
-      if (operation.endsWith("protocol_metadata.v1")) {
+      if (operation === "ak.edge.applet.protocol.resource.get.v1") {
         if (decodeURIComponent(url.pathname.split("/").at(-1)!) !== "contract") return fail("not_found", "protocol not found");
         return respond({ protocol: "contract", display_name: "Contract protocol",
           field_definitions: { external_id: { field_required: true, value_kind: "string" } } });
@@ -100,7 +100,7 @@ export function remainingOperationMock(context: Context) {
     }
 
     if (operation === "ak.self.account_data.read.list.v1") {
-      return respond({ account_data_entries: [...liveEntries().values()].sort((a, b) => a.account_data_key.localeCompare(b.account_data_key)) });
+      return respond({ account_data_entries: [...liveEntries().values()].sort((a, b) => a.account_data_key.localeCompare(b.account_data_key)), has_more: false });
     }
     if (operation === "ak.self.account_data.resource.get.v1") {
       const key = decodeURIComponent(url.pathname.split("/").at(-1)!);
@@ -161,7 +161,7 @@ export function remainingOperationMock(context: Context) {
       const watch = operation === "ak.peer.current_state.read.exact.v1";
       context.validate(watch ? "schemas/exact-current-state-read.schema.json#/$defs/peer_exact_current_state_read_request_body"
         : "schemas/authority-commit-operations.schema.json#/$defs/stream_scan_request_body", request);
-      const fixture = knownRealm(request.realm_id);
+      const fixture = knownRealm(watch ? request.realm_id : request.stream_ref.realm_id);
       if (!fixture) return fail("not_found", "Realm not found");
       if (watch) {
         if (canonical(request.requester_account_id) !== canonical(context.accountId) || request.selector.kind !== "strand_watch" || canonical(request.selector.watcher_actor_id) !== canonical(context.actor)) return fail("not_found", "watcher not found");
@@ -171,8 +171,7 @@ export function remainingOperationMock(context: Context) {
       const producer_signer_facts = scan.committed_events.filter((full: any) => full.commit.producer_signer_fact_digest != null).map((full: any) => {
         const fact = fixture.signer_facts.find((fact: any) => fact.event_id === full.event.event_id);
         if (!fact) throw new Error("native peer fixture is missing its original signer fact");
-        return { target: { event_id: full.event.event_id, commit_id: full.commit.commit_id,
-          stream_ref: full.commit.stream_ref, stream_position: full.commit.stream_position }, producer_signer_fact: fact };
+        return fact;
       });
       return respond({ ...scan, producer_signer_facts });
     }
@@ -185,7 +184,7 @@ export function remainingOperationMock(context: Context) {
         await route.fulfill({ status: 404, contentType: "application/problem+json" }); return true;
       }
       const bytes = encoded ? Buffer.from(encoded, "base64url") : Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
-      await route.fulfill({ status: 200, headers: { "content-length": String(bytes.length), "content-type": encoded ? "application/octet-stream" : "image/png" } });
+      await route.fulfill({ status: 200, headers: { "content-length": String(bytes.length), "content-type": encoded ? "application/octet-stream" : "image/png", "cache-control": "private, no-store", "content-disposition": encoded ? "attachment" : "inline" } });
       return true;
     }
 
@@ -202,9 +201,9 @@ export function remainingOperationMock(context: Context) {
       if (operation === "ak.self.realm_link.read.list.v1") {
         const direction = url.searchParams.get("direction") ?? "both";
         if (!["outbound", "inbound", "both"].includes(direction)) return fail("param_invalid", "unknown link direction");
-        return respond({ realm_id: realmId, direction, links: [], has_more: false });
+        return respond({ links: [], has_more: false });
       }
-      if (operation === "ak.self.realm_organization.read.list.v1") return respond({ realm_id: realmId, relationships: [], declared_organization_hint_ids: [], has_more: false });
+      if (operation === "ak.self.realm_organization.read.list.v1") return respond({ relationships: [], declared_organization_hint_ids: [], has_more: false });
     }
     if (operation === "ak.self.committed_event.delivery_status.resource.get.v1") {
       const eventId = decodeURIComponent(url.pathname.split("/").at(-2)!);

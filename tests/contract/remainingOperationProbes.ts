@@ -72,7 +72,7 @@ export async function additionalOperationProbe(operation: MockOperation, handler
     request.headers = { "source-service-id": CURRENT_ACCOUNT_ID.station_id, "destination-service-id": CURRENT_ACCOUNT_ID.station_id };
     request.postData = id === "ak.peer.current_state.read.exact.v1" ? { realm_id: DEMO_REALM,
       requester_account_id: CURRENT_ACCOUNT_ID, selector: { kind: "strand_watch", strand_id: remainingFixture().ids.review, watcher_actor_id: CURRENT_ACCOUNT_ACTOR_ID } }
-      : { realm_id: DEMO_REALM, stream_ref: remainingFixture().committed_events[0].commit.stream_ref, after_position: null, limit: 100 };
+      : { stream_ref: remainingFixture().committed_events[0].commit.stream_ref, after_position: null, limit: 100 };
     validateMockSchema(id === "ak.peer.current_state.read.exact.v1" ? "schemas/exact-current-state-read.schema.json#/$defs/peer_exact_current_state_read_request_body"
       : "schemas/authority-commit-operations.schema.json#/$defs/stream_scan_request_body", request.postData);
     return request;
@@ -96,7 +96,7 @@ export async function additionalOperationProbe(operation: MockOperation, handler
     }
     return request;
   }
-  if (id === "ak.self.blob.resource.head.v1") { request.url += `?blob_ref=${encodeURIComponent(AVATAR)}`; return request; }
+  if (id === "ak.self.blob.resource.head.v1") { request.url = request.url.replace("{blob_ref}", encodeURIComponent(AVATAR)); return request; }
   if (id === "ak.self.committed_event.delivery_status.resource.get.v1") {
     const eventId = remainingFixture().committed_events[0].event.event_id;
     validateMockSchema("schemas/common-ids.schema.json#/$defs/event_id", eventId);

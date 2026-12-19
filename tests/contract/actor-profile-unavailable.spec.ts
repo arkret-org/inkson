@@ -31,7 +31,7 @@ test("live profile lookup accounts for every actor without inventing accepted pr
   });
   expect(emitted).toBe(1);
   expect(response).toEqual({ status: 200, contentType: "application/json", body: {
-    profiles: [], failures: actors.map(actor_id => ({ actor_id, reason: "profile_unavailable" })),
+    profiles: [], failures: actors.map(actor_id => ({ actor_id, reason_code: "profile_unavailable" })),
   } });
 });
 
@@ -94,11 +94,11 @@ test("ordinary Actor Profile reads refuse without borrowing archival profile aut
   await expect(driveOnce(captured.handler(), { ...request, method: "GET", postData: undefined })).rejects.toThrow();
 });
 
-test("Actor Profile refusal preserves the fourteen exact native archival replay contracts", async () => {
+test("Actor Profile refusal preserves the twelve exact native archival replay contracts", async () => {
   const review = JSON.parse(readFileSync(new URL("./mock-operation-review.json", import.meta.url), "utf8"));
   expect(review.operations.find((row: any) => row.operation_id === OPERATION)).toMatchObject({ verification_need: "native_fixture_replay" });
   expect(IMPLEMENTED_REMAINING_OPERATIONS.has(OPERATION)).toBe(false);
-  expect(NATIVE_READ_OPERATIONS.size).toBe(13);
+  expect(NATIVE_READ_OPERATIONS.size).toBe(12);
   expect(NATIVE_READ_OPERATIONS.has(OPERATION)).toBe(true);
   const captured = captureRouteHandler();
   await mockArkretApi(captured.page as never, { nativeReadEvidence: true });

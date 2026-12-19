@@ -16,13 +16,14 @@ for (const binding of ["missing", "mismatched"] as const) {
     const response = await driveOnce(handler(), {
       url: ASSISTANT_URL, method: "GET",
     });
-    expect(response?.status).toBe(200);
     const body = response?.body as Record<string, any>;
-    expect(body.agent.agent_id).toBe(ASSISTANT_ID);
-    expect(body.agent.lifecycle).toBe("active");
     if (binding === "missing") {
-      expect(body.key_state).toBeUndefined();
+      expect(response?.status).toBe(503);
+      expect(body.type).toContain("temporarily_unavailable");
     } else {
+      expect(response?.status).toBe(200);
+      expect(body.agent.agent_id).toBe(ASSISTANT_ID);
+      expect(body.agent.lifecycle).toBe("active");
       expect(body.key_state.agent_id).not.toBe(ASSISTANT_ID);
     }
   });

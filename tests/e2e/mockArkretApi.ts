@@ -150,6 +150,7 @@ type MockArkretApiOptions = {
   beforeInvitePreviewResponse?: (page: Page) => Promise<void>;
   contactRequestOutcome?: "failed" | "tampered";
   contactCeremony?: Record<string, any>;
+  includeDemoContacts?: boolean;
   deviceProjectionValidityMs?: number;
   deviceAuthorizationValidityMs?: number;
 };
@@ -501,7 +502,7 @@ export const GATE_LOGOUT_FIXTURE = Object.freeze({
 
 export const PRESEEDED_BACKUP_UNLOCK_FIXTURE = Object.freeze({
   operation: "ak.self.keys.backup.unlock_challenge.command.issue.v1",
-  url: "https://local.host/_arkret/self/keys/backups/ak:backup:019a6aa0-0000-7000-8000-000000000002/unlock-challenge",
+  url: "https://local.host/_arkret/self/keys/backups/ak:backup:019a6aa0-0000-7000-8000-000000000002/unlock-challenges",
   backupId: "ak:backup:019a6aa0-0000-7000-8000-000000000002",
   requestSchema: "schemas/keys-operations.schema.json#/$defs/keys_backups_issue_unlock_challenge_request_body",
 });
@@ -696,6 +697,9 @@ export function validateMockTransportResponse(operation: MockOperationInventoryR
   const headers = Object.fromEntries(Object.entries(response.headers ?? {}).map(([name, value]) => [name.toLowerCase(), value]));
   const mediaType = (response.contentType ?? headers["content-type"] ?? (response.json !== undefined ? "application/json" : "")).split(";", 1)[0].trim().toLowerCase();
   if (response.contentType && headers["content-type"] && response.contentType.toLowerCase() !== headers["content-type"].toLowerCase()) throw new Error("mock response violates conflicting Content-Type declarations");
+  if (!headers["content-type"] && (response.contentType || response.json !== undefined)) {
+    headers["content-type"] = response.contentType ?? "application/json";
+  }
   if (response.path !== undefined || response.response !== undefined) throw new Error("mock response violates uninspected file/APIResponse body");
   if (response.body !== undefined && response.json !== undefined) throw new Error("mock response violates ambiguous body/json fields");
   const contract = operation.responses[String(status)] ?? operation.responses.default;
@@ -710,9 +714,13 @@ export function validateMockTransportResponse(operation: MockOperationInventoryR
       continue;
     }
     const schema = header.schema;
-    const supported = new Set(["type", "$ref", "const", "enum", "pattern", "minLength", "maxLength", "description", "title", "default"]);
+    const supported = new Set(["type", "$ref", "const", "enum", "pattern", "minLength", "maxLength", "minimum", "maximum", "description", "title", "default"]);
     if (Object.keys(schema).some(key => !supported.has(key) && !key.startsWith("x-"))) throw new Error(`mock response violates unsupported header constraint for ${name}`);
-    if (schema.type && schema.type !== "string") throw new Error(`mock response violates unsupported header type for ${name}`);
+    if (schema.type === "integer") {
+      if (!/^(0|[1-9][0-9]*)$/.test(value)) throw new Error(`mock response violates header ${name} integer`);
+      const number = Number(value);
+      if (!Number.isSafeInteger(number) || (schema.minimum !== undefined && number < schema.minimum) || (schema.maximum !== undefined && number > schema.maximum)) throw new Error(`mock response violates header ${name} integer bounds`);
+    } else if (schema.type && schema.type !== "string") throw new Error(`mock response violates unsupported header type for ${name}`);
     if (schema.minLength !== undefined && [...value].length < schema.minLength) throw new Error(`mock response violates header ${name} minLength`);
     if (schema.maxLength !== undefined && [...value].length > schema.maxLength) throw new Error(`mock response violates header ${name} maxLength`);
     if (schema.const !== undefined && value !== schema.const) throw new Error(`mock response violates header ${name} const`);
@@ -1064,6 +1072,7 @@ export async function mockArkretApi(
   // through this one value rather than spelling the shape again.
   const accountActorId = { kind: "account", account_id: accountId };
   let savedInviteReceivePolicy: Record<string, unknown> | undefined;
+  let inviteReceivePolicyRevision = 0;
   const accountActorIdFor = (principalCoreId: string) => ({
     kind: "account" as const,
     account_id: { principal_id: principalCoreId, station_id: CURRENT_STATION_ID },
@@ -1103,7 +1112,6 @@ export async function mockArkretApi(
       source_event_ids: [],
       proofs: [
         {
-          kind: "detached_jws",
           verification_method: `${CURRENT_STATION_DID}#handle-claim-key`,
           payload_digest: `sha256:${"0".repeat(64)}`,
           created_at: "2026-04-28T12:00:00.000Z",
@@ -1112,7 +1120,6 @@ export async function mockArkretApi(
           jws: "e30..c2ln",
         },
         {
-          kind: "detached_jws",
           verification_method: `${CURRENT_STATION_DID}#handle-claim-key`,
           payload_digest: `sha256:${"0".repeat(64)}`,
           created_at: "2026-04-28T12:00:00.000Z",
@@ -1128,15 +1135,7 @@ export async function mockArkretApi(
     verified_at: "2026-04-28T12:00:00.000Z",
     revocation: null,
     cache_expires_at: "2099-04-28T12:00:00.000Z",
-    status_proof: {
-      kind: "detached_jws",
-      verification_method: `${CURRENT_STATION_DID}#handle-claim-key`,
-      payload_digest: `sha256:${"0".repeat(64)}`,
-      created_at: "2026-04-28T12:00:00.000Z",
-      domain: "ak.handle_claim_status.v1",
-      proof_purpose: "status_attestation",
-      jws: "e30..c2ln",
-    },
+
   });
 
   // Native Contact fixtures retain exact holder/source signatures and both directions.
@@ -1403,12 +1402,10 @@ export async function mockArkretApi(
       ? {
           policy_id: seededRecoveryPolicyId,
           account_id: accountId,
-          version: 1,
-           acceptance_basis_commit_id: mockCommitId(seededRecoveryPolicyId),
+          policy_revision: 1,
+          acceptance_basis_commit_id: mockCommitId(seededRecoveryPolicyId),
           trust_domain: "ak:trust_domain:coland.local",
           methods: [{ kind: "did_root" }],
-          supersedes_id: null,
-          expires_at: null,
           issued_at: "2026-07-29T00:00:00.000Z",
           accepted_at: "2026-07-29T00:00:01.000Z",
         }
@@ -1430,6 +1427,7 @@ export async function mockArkretApi(
       },
       series_id: "ak:backup_series:019a6aa0-0000-7000-8000-000000000003",
       series_sequence: 0,
+      contents: [{ item_kind: "private_account_state", secret_id: "e2e-preseeded-state" }],
     });
   }
   const lifecycleCommits = new Map<string, { request: string; commit: Record<string, any> }>();
@@ -1450,9 +1448,7 @@ export async function mockArkretApi(
     const ks = personalAgentKeyStates.get(agentId);
     const keyed = Boolean(
       ks &&
-      (ks.authorized_event_id ||
-        (Array.isArray(ks.active_authorizations) &&
-          ks.active_authorizations.length > 0)),
+      Array.isArray(ks.active_authorizations) && ks.active_authorizations.length > 0,
     );
     return { lifecycle, runtime_state: keyed ? "ready" : "pending_runtime_key" };
   };
@@ -1483,7 +1479,20 @@ export async function mockArkretApi(
     controller_account_id: accountId,
     principal_control_realm_id: demoNative.managed_agent.principal_control_realm_id,
     requested_scope: demoNative.managed_agent.requested_scope,
-    authorized_event_id: demoNative.managed_agent.runtime_authorization.event.event_id,
+    control_commit_id: demoNative.managed_agent.runtime_authorization.commit.commit_id,
+    current_key_authorization: demoNative.managed_agent.runtime_authorization,
+    current_signer_evidence: {
+      authenticated_signer_evidence: {
+        signer_kind: "agent",
+        subject_id: activeAssistantId,
+        verification_method: demoNative.managed_agent.runtime_authorization.event.payload.verification_method,
+        public_key_jwk: {
+          kty: "OKP", crv: "Ed25519", x: demoNative.managed_agent.runtime_authorization.event.payload.public_key.key,
+        },
+        authority_commit_id: demoNative.managed_agent.runtime_authorization.commit.commit_id,
+        resolved_at: demoNative.managed_agent.runtime_authorization.commit.committed_at,
+      },
+    },
     active_authorizations: [
       {
         key_id: demoNative.managed_agent.runtime_authorization.event.payload.key_id,
@@ -1544,6 +1553,7 @@ export async function mockArkretApi(
       controller_account_id: accountId,
       principal_control_realm_id: unkeyedRealmId,
       requested_scope: unkeyedScope,
+      control_commit_id: mockCommitId([unkeyedRealmId, "agent-control-genesis"]),
     });
     personalAgentGrants.set(unkeyedAgentId, []);
   }
@@ -1908,7 +1918,6 @@ export async function mockArkretApi(
         return row ? { ...space, rank: row.value.rank } : space;
       });
       return json(route, {
-        realm_id: realmId,
         total_count: spaces.length,
         spaces,
         has_more: false,
@@ -1932,7 +1941,6 @@ export async function mockArkretApi(
           summary: row.value.metadata?.summary, default_strand: row.selector.strand_id === demoNative.ids.chat_general });
       }
       return json(route, {
-        realm_id: realmId,
         total_count: strands.length,
         strands: strands.map(
           ({ fields: _fields, ...strand }) => strand,
@@ -2231,7 +2239,7 @@ export async function mockArkretApi(
       return json(route, mimiProviderDirectory());
     }
 
-    if (url.pathname.startsWith("/_arkret/open/mimi/") && route.request().method() === "POST") {
+    if ((url.pathname.startsWith("/_arkret/open/mimi/") || url.pathname.startsWith("/_arkret/peer/mimi/")) && route.request().method() === "POST") {
       // This browser fixture has account credentials, never a provider Service
       // signer. Provider authority and MLS/claim results need the native SUT.
       throw new Error("provider-only MIMI POST requires a native authenticated provider fixture");
@@ -2960,7 +2968,7 @@ export async function mockArkretApi(
         contacts: [
           ...ceremonyRows(),
           ...outgoingContactRows,
-          {
+          ...(options.includeDemoContacts !== false && (!ceremony || canonicalJson(ceremony.requester.account_id) !== canonicalJson(BOB_ACCOUNT_ID)) ? [{
             peer: {
               kind: "human",
               account_id: BOB_ACCOUNT_ID,
@@ -3003,8 +3011,8 @@ export async function mockArkretApi(
                 },
               },
             ],
-          },
-          {
+          }] : []),
+          ...(options.includeDemoContacts !== false ? [{
             peer: {
               kind: "human",
               account_id: {
@@ -3018,7 +3026,7 @@ export async function mockArkretApi(
             granted_to_peer_scopes: ["invite"],
             granted_by_peer_scopes: [],
             bidirectional_scopes: [],
-          },
+          }] : []),
         ],
         has_more: false,
       });
@@ -3082,12 +3090,11 @@ export async function mockArkretApi(
       url.pathname === "/_arkret/self/invite-receive-policy" &&
       route.request().method() === "PUT"
     ) {
-      // The real coland handler echoes the stored policy back verbatim;
-      // mirror that so the client's `trusted_*` lists round-trip intact.
+      // The write response acknowledges the server revision; GET returns the policy.
       const body = await route.request().postDataJSON();
         validateMockSchema("schemas/invite-receive-policy.schema.json", body);
         savedInviteReceivePolicy = structuredClone(body);
-      return json(route, body);
+      return json(route, { revision: ++inviteReceivePolicyRevision, updated_at: new Date().toISOString() });
     }
     if (
       url.pathname === "/_arkret/self/invite-receive-policy" &&
@@ -3167,7 +3174,7 @@ export async function mockArkretApi(
             : foreignAgent ? "ak:event:ARhOgV4T1qZleEVITbO4iNd_ggoy771-VwFQBRHzRm4x"
               : "ak:event:AQmnyvvBmKOWOEOSD2rAYsVBQn6vJ_wdbdUY8CKUGB5c",
         },
-        group_state_ref: ownedAgent
+        group_state_event_id: ownedAgent
           ? "ak:event:ASxjW4aTY3IHG1S2ppEjlCLLjAWhegQuSyKadYw7T3oh"
           : "ak:event:AfR_M7E56E86OkxTne77vQ9fmdFkzpnxO_TBqB4ymjKV",
         send_blockers: [],
@@ -3430,6 +3437,7 @@ export async function mockArkretApi(
         controller_account_id: accountId,
         principal_control_realm_id: principalControlRealmId,
         requested_scope: body.requested_scope,
+        control_commit_id: mockCommitId([principalControlRealmId, "agent-control-genesis"]),
       };
       if (!previous) {
         personalAgents.set(agentId, agent);
@@ -3458,17 +3466,17 @@ export async function mockArkretApi(
         return mockProblem(route, "not_found", "agent not found");
       }
       const savedKeyState = personalAgentKeyStates.get(agentId);
-      const storedKeyState =
-        agentId === activeAssistantId && options.assistantKeyBinding === "missing"
-          ? undefined
-          : agentId === activeAssistantId &&
-              options.assistantKeyBinding === "mismatched" && savedKeyState
-            ? { ...savedKeyState, agent_id: "ak:did_core:web:agents.example:other" }
-            : savedKeyState;
+      if (!savedKeyState || (agentId === activeAssistantId && options.assistantKeyBinding === "missing")) {
+        return mockProblem(route, "temporarily_unavailable", "Agent key binding is unavailable");
+      }
+      const storedKeyState = agentId === activeAssistantId && options.assistantKeyBinding === "mismatched"
+        ? { ...savedKeyState, agent_id: "ak:did_core:web:agents.example:other" }
+        : savedKeyState;
       return json(route, {
+        projection_kind: "controller",
         agent: projectAgent(agentId),
         grants: personalAgentGrants.get(agentId) ?? [],
-        ...(storedKeyState ? { key_state: storedKeyState } : {}),
+        key_state: storedKeyState,
       });
     }
 
@@ -3550,7 +3558,6 @@ export async function mockArkretApi(
       return json(route, {
         deliveries: [],
         acknowledgement_token: "mock-device-messages-ack",
-        next_cursor: "ak:cursor:devmsg-1",
         has_more: false,
       });
     }
@@ -3585,11 +3592,18 @@ export async function mockArkretApi(
       route.request().method() === "POST"
     ) {
       const body = await route.request().postDataJSON();
+      try {
+        validateMockSchema("schemas/service-operation-dtos.schema.json#/$defs/SignalBatchSubmitRequestBody", body);
+      } catch {
+        return mockProblem(route, "schema_violation", "Invalid Signal batch");
+      }
       return json(route, {
-        accepted: true,
-        scope_ref: body.scope_ref,
-        envelope_digest: body.proof.envelope_digest,
-        dispatched_recipient_count: 0,
+        outcomes: body.signals.map((signal: Record<string, any>) => ({
+          accepted: true,
+          scope_ref: signal.scope_ref,
+          envelope_digest: signal.proof.envelope_digest,
+          dispatched_recipient_count: 0,
+        })),
         server_received_at: new Date().toISOString(),
       });
     }
@@ -3651,10 +3665,10 @@ export async function mockArkretApi(
       const reference = decodeURIComponent(url.pathname.split("/").at(-1) ?? "");
       const encoded = reference ? demoNative.public_blobs?.[reference] : undefined;
       if (encoded) {
-        return route.fulfill({ status: 200, contentType: "application/octet-stream", body: Buffer.from(encoded, "base64url") });
+        return route.fulfill({ status: 200, contentType: "application/octet-stream", headers: { "cache-control": "private, no-store", "content-disposition": "attachment" }, body: Buffer.from(encoded, "base64url") });
       }
       if (reference !== DEMO_BLOB_REF) return mockProblem(route, "not_found", "Blob not found");
-      return route.fulfill({ status: 200, contentType: "image/png", body: Buffer.from(DEMO_AVATAR_PNG_BASE64, "base64") });
+      return route.fulfill({ status: 200, contentType: "image/png", headers: { "cache-control": "private, no-store", "content-disposition": "inline" }, body: Buffer.from(DEMO_AVATAR_PNG_BASE64, "base64") });
     }
 
     // Preseeded policy projections have no underlying Authority authentication
@@ -3676,7 +3690,7 @@ export async function mockArkretApi(
     }
 
     if (
-      /^\/_arkret\/self\/keys\/backups\/[^/]+\/unlock-challenge$/.test(url.pathname) &&
+      /^\/_arkret\/self\/keys\/backups\/[^/]+\/unlock-challenges$/.test(url.pathname) &&
       route.request().method() === "POST"
     ) {
       // Backup summaries do not provide the native challenge or one-use ledger.
@@ -3697,7 +3711,7 @@ export async function mockArkretApi(
         if (typeof ciphertext !== "string" ||
             Buffer.from(ciphertext, "base64url").toString("base64url") !== ciphertext ||
             "backup_kind" in body || "ciphertext_digest" in body || "domain_separation" in body) {
-          return mockProblem(route, "invalid_request", "Invalid key backup envelope");
+          return mockProblem(route, "schema_violation", "Invalid key backup envelope");
         }
         const digest = "sha256:" + createHash("sha256").update(Buffer.from(ciphertext, "base64url")).digest("hex");
         const backupId = decodeURIComponent(keyBackupMatch[1]);
@@ -3776,7 +3790,7 @@ export async function mockArkretApi(
       // No live accepted Profile Event/Commit closure is authored by this mock.
       return json(route, {
         profiles: [],
-        failures: body.actor_ids.map(actor_id => ({ actor_id, reason: "profile_unavailable" })),
+        failures: body.actor_ids.map(actor_id => ({ actor_id, reason_code: "profile_unavailable" })),
       });
     }
 

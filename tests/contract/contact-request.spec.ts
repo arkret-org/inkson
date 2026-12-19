@@ -8,7 +8,7 @@ const DEVICE = "ak:device:01964137-0000-7000-8000-0000000000a1";
 // A separate native WebVH/PCR anchor for the explicitly addressed peer.
 // This fixture does not claim remote Station admission or a bilateral round.
 const peerAnchor = inksonWire<Record<string, any>>("mock-realm-fixture", {
-  salt: 10, title: "Contact peer anchor", seed_b64url: Buffer.alloc(32, 4).toString("base64url"),
+  salt: 10, title: "Contact peer anchor", directed_invite: true, seed_b64url: Buffer.alloc(32, 4).toString("base64url"),
 });
 const intent = {
   holder: CURRENT_ACCOUNT_ID, realm_id: PRINCIPAL_CONTROL_REALM, holder_did: CURRENT_PRINCIPAL_DID, device_id: DEVICE,
@@ -20,7 +20,7 @@ const intent = {
 const sign = (seed_b64url=SEED) => inksonWire<any>("contact-request-sign", { ...intent, seed_b64url });
 async function fixture(options: Parameters<typeof mockArkretApi>[1] = {}) {
   const { page, handler } = captureRouteHandler();
-  await mockArkretApi(page as never, { currentDeviceSigningSeedB64url: SEED, ...options });
+  await mockArkretApi(page as never, { currentDeviceSigningSeedB64url: SEED, includeDemoContacts: false, ...options });
   const query = {trust_domain:"ak:trust_domain:server.local",peer:intent.peer};
   const prestate = async () => (await driveOnce(handler(), {url:"https://local.host/_arkret/self/contacts/prestate/resolve",method:"POST",postData:query}))?.body;
   expect(await prestate()).toEqual({...query,state:"never_written"});

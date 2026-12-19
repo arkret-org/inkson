@@ -6,8 +6,9 @@ import { captureRouteHandler, driveOnce, mockOperations } from "./mockShapeDrive
 const readCursors = { method: "GET", url: "https://local.host/_arkret/self/read-cursors" };
 const stream = { method: "POST", url: "https://local.host/_arkret/self/committed-events/subscribe" };
 const blob = { method: "GET", url: "https://local.host/_arkret/self/blobs/ak:blob:sha256:431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460" };
+const blobHeaders = { "cache-control": "private, no-store", "content-disposition": "attachment" };
 const signal = { method: "GET", url: "https://local.host/_arkret/self/signals/subscribe" };
-const validJson = { status: 200, contentType: "application/json", body: JSON.stringify({ markers: [] }) };
+const validJson = { status: 200, contentType: "application/json", body: JSON.stringify({ markers: [], has_more: false }) };
 
 test("Account fixture observation preserves the exact validated NDJSON delivery", async () => {
   const captured = captureRouteHandler();
@@ -86,9 +87,9 @@ test("raw fulfill validates every NDJSON frame, delimiters and media", async () 
 });
 
 test("raw fulfill separates binary responses, no-content responses and Problems", async () => {
-  expect((await emit(blob, { status: 200, contentType: "image/png", body: Buffer.from([137, 80, 78, 71]) })).emitted).toBe(1);
-  expect((await emit(blob, { status: 200, contentType: "application/json", body: Buffer.from('{"file_content":true}') })).emitted).toBe(1);
-  await expect(emit(blob, { status: 200, contentType: "image/png", body: "not binary" })).rejects.toThrow();
+  expect((await emit(blob, { status: 200, contentType: "image/png", headers: blobHeaders, body: Buffer.from([137, 80, 78, 71]) })).emitted).toBe(1);
+  expect((await emit(blob, { status: 200, contentType: "application/json", headers: blobHeaders, body: Buffer.from('{"file_content":true}') })).emitted).toBe(1);
+  await expect(emit(blob, { status: 200, contentType: "image/png", headers: blobHeaders, body: "not binary" })).rejects.toThrow();
   await expect(emit(blob, { status: 200, body: Buffer.from([1]) })).rejects.toThrow();
   const unregister = { method: "POST", url: "https://local.host/_arkret/edge/push/device-registrations/unregister" };
   expect((await emit(unregister, { status: 204 })).emitted).toBe(1);
@@ -102,7 +103,7 @@ test("raw fulfill separates binary responses, no-content responses and Problems"
 test("locator bearer responses require exact cache prevention at the raw boundary", async () => {
   const captured = captureRouteHandler();
   await mockArkretApi(captured.page as never);
-  const request = { method: "POST", url: "https://local.host/_arkret/self/invite-locators", postData: { ttl_ms: 900_000, single_use: false } };
+  const request = { method: "POST", url: "https://local.host/_arkret/self/invite-locators", postData: { ttl_ms: 900_000, single_use: false }, headers: { "idempotency-key": "01964137-0000-7000-8000-0000000000a1" } };
   const response = await driveOnce(captured.handler(), request);
   expect(response?.headers?.["cache-control"]).toBe("private, no-store");
   const operation = mockOperations().find(op => op.operation_id === "ak.self.invite_locator.command.issue.v1")!;
@@ -125,7 +126,7 @@ test("later Page route overrides remain behind the same response gate", async ()
   let emitted = 0;
   await expect(driveOnce(captured.handler(), { ...readCursors, onFulfill: () => { emitted += 1; } })).rejects.toThrow();
   expect(emitted).toBe(0);
-  await (captured.page as any).route("**/_arkret/self/read-cursors", (route: any) => route.fulfill({ json: { markers: [] } }));
+  await (captured.page as any).route("**/_arkret/self/read-cursors", (route: any) => route.fulfill({ json: { markers: [], has_more: false } }));
   expect((await driveOnce(captured.handler(), readCursors))?.status).toBe(200);
 });
 
