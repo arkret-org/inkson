@@ -805,6 +805,16 @@ pub fn english_translations() -> TranslationDict {
         "settings.notifications.configured_count",
         "{count} configured",
     );
+    dict.set("settings.recovery_policy.title", "Account recovery policy");
+    dict.set("settings.recovery_policy.description", "If recovery was disabled, enter the previously authorized recovery key. Approving here signs a new policy with this device and the recovery key.");
+    dict.set(
+        "settings.recovery_policy.republish",
+        "Approve recovery policy republication",
+    );
+    dict.set(
+        "settings.recovery_policy.republished",
+        "Recovery policy restored.",
+    );
     dict.set(
         "settings.mls_recovery.authority_missing",
         "Account recovery details are unavailable. Refresh your account and try again.",

@@ -154,7 +154,7 @@ pub(crate) fn kanban_inventory_from_current(
             CurrentSelector::Relation {
                 primary_conflict_domain,
             } => {
-                let relation = arkret_wire::relation::Relation::from_current_value(
+                let relation = arkret_wire::relation::Relation::from_materialized_current_value(
                     value,
                     &realm,
                     primary_conflict_domain,
@@ -1004,9 +1004,7 @@ mod tests {
                 target,
             )
             .unwrap();
-            let relation = relation
-                .to_current_value(&relation.realm_id, &domain)
-                .unwrap();
+            let relation = serde_json::to_value(relation).unwrap();
             view.entries.push(row(
                 CurrentSelector::Relation {
                     primary_conflict_domain: domain,

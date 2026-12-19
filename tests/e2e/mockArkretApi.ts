@@ -2121,7 +2121,8 @@ export async function mockArkretApi(
             && row.selector.space_id === spaceId,
         );
         const object = current?.value;
-        if (!object || object.id !== spaceId || !hasAcceptedCurrentRevision(current)) {
+        if (!object || Object.hasOwn(object, "id") || Object.hasOwn(object, "realm_id")
+          || !hasAcceptedCurrentRevision(current)) {
           throw new Error("Space display projection requires its accepted current object");
         }
         const parent = accepted.fixture.snapshot.current_state_entries.find(
@@ -2134,7 +2135,7 @@ export async function mockArkretApi(
         if (!boardSpaceContainers.some((row) => row.space_id === spaceId)) {
           boardSpaceContainers.push({
             space_id: spaceId,
-            realm_id: object.realm_id,
+            realm_id: realmId,
             kind: object.kind,
             title: object.title ?? spaceId,
             state: object.state,
@@ -2346,6 +2347,7 @@ export async function mockArkretApi(
                 state_at_window_start: {
                   actor_profiles: [],
                   realm_metadata: {
+                    purpose: "collaboration",
                     title: realm.title,
                     summary: realm.summary,
                   },
@@ -2364,10 +2366,6 @@ export async function mockArkretApi(
           ...(options.includePrincipalControlRealm
             ? {
                 [PRINCIPAL_CONTROL_REALM]: {
-                  state_at_window_start: {
-                    actor_profiles: [],
-                    realm_metadata: {},
-                  },
                   summary: { joined_member_count: 1 },
                   committed_events: [],
                   unread_notifications: {
@@ -2383,6 +2381,7 @@ export async function mockArkretApi(
                   state_at_window_start: {
                     actor_profiles: [],
                     realm_metadata: {
+                      purpose: "collaboration",
                       title: "Arkret Demo Realm",
                       summary: "Shared demo Realm served by mocked server",
                     },
@@ -2415,6 +2414,7 @@ export async function mockArkretApi(
                   state_at_window_start: {
                     actor_profiles: [],
                     realm_metadata: {
+                      purpose: "collaboration",
                       title: "Launch Realm",
                       summary: "Board and discussion scope",
                     },
@@ -2430,6 +2430,7 @@ export async function mockArkretApi(
                   state_at_window_start: {
                     actor_profiles: [],
                     realm_metadata: {
+                      purpose: "collaboration",
                       title: "Launch Deep Realm",
                       summary: "Related scope fixture",
                     },
@@ -2449,6 +2450,7 @@ export async function mockArkretApi(
                   state_at_window_start: {
                     actor_profiles: [],
                     realm_metadata: {
+                      purpose: "collaboration",
                       title: "Low floor fixture Realm",
                       summary:
                         "Mocks the live first-account PCR floor advisory condition",
@@ -2486,7 +2488,13 @@ export async function mockArkretApi(
       };
       for (const [realmId, entry] of Object.entries(frame.realms)) {
         const fixture = nativeFixtures.get(realmId);
-        if (fixture) Object.assign(entry, structuredClone(fixture.account_entry));
+        if (fixture) {
+          Object.assign(entry, structuredClone(fixture.account_entry));
+          const purpose = fixture.committed_events[0]?.event.payload?.object?.purpose;
+          if (entry.state_at_window_start?.realm_metadata && ["collaboration", "direct_conversation"].includes(purpose)) {
+            entry.state_at_window_start.realm_metadata.purpose = purpose;
+          }
+        }
       }
       const realmList = inksonWire("mock-realm-list", {
         fixtures: Array.from(nativeFixtures.values()).filter(nativeReadable)
@@ -2871,8 +2879,10 @@ export async function mockArkretApi(
       return fixture && nativeReadable(fixture) ? json(route, fixture.snapshot) : snapshotUnavailable(route);
     }
     if (/^\/_arkret\/self\/realm-state-snapshots\/[^/]+$/.test(url.pathname) && route.request().method() === "GET") {
-      const fixture = nativeFixtures.get(JSON.parse(url.searchParams.get("stream_ref") ?? "{}").realm_id);
-      return fixture && nativeReadable(fixture) && fixture.snapshot.snapshot_id === decodeURIComponent(url.pathname.split("/").at(-1) ?? "") ? json(route, fixture.snapshot) : snapshotUnavailable(route);
+      if (url.search) return mockProblem(route, "param_invalid", "snapshot ref does not accept a query");
+      const snapshotId = decodeURIComponent(url.pathname.split("/").at(-1) ?? "");
+      const fixture = Array.from(nativeFixtures.values()).find(candidate => candidate.snapshot.snapshot_id === snapshotId);
+      return fixture && nativeReadable(fixture) ? json(route, fixture.snapshot) : snapshotUnavailable(route);
     }
     if (url.pathname === "/_arkret/self/signer-keys/resolve" && route.request().method() === "POST") {
       const request = await route.request().postDataJSON();
@@ -2890,7 +2900,7 @@ export async function mockArkretApi(
         return mockProblem(route, "not_found", "not found");
       }
       if ("recipient_account_id" in request || "recipient_actor_id" in request) {
-        return mockProblem(route, "invalid_request", "Signer recipients are bound by the authenticated invocation");
+        return mockProblem(route, "schema_violation", "Signer recipients are bound by the authenticated invocation");
       }
       if (!nativeSignerRecipientMatches(fixture, CURRENT_ACCOUNT_ID)) {
         return mockProblem(route, "capability_denied", "Signer key query is not authorized for this recipient");

@@ -23,6 +23,8 @@ use serde_json::Value;
 
 use crate::transport::TransportClient;
 
+static POLICY_PUBLICATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 pub(crate) fn endpoint_policy_core(
     policy: &RecoveryPolicy,
 ) -> anyhow::Result<arkret_wire::EndpointRecoveryPolicyCore> {
@@ -397,8 +399,7 @@ pub async fn ensure_active_recovery_policy(
     }
     // Serialize the read/issue/send sequence so a second setup attempt
     // cannot replace an in-flight approval with another Event.
-    static PUBLICATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _publication = PUBLICATION.lock().await;
+    let _publication = POLICY_PUBLICATION.lock().await;
     let pending_key = format!(
         "recovery-policy.{}",
         arkret_sdk::canonical::canonical_sha256(account_id)?
@@ -480,15 +481,16 @@ pub async fn ensure_active_recovery_policy(
             endpoint_policy_core(&policy)? == cert.initial_recovery_policy,
             "recovery policy differs from the registration commitment"
         );
-        let body = serde_json::to_value(policy)?;
         prepare_recovery_policy(
             api,
             principal_did,
             account_id,
-            device_id,
             principal_control_realm_id,
-            accepted_pcr_genesis_unit,
-            body,
+            arkret_sdk::RecoveryPolicySetPayload {
+                policy_id: policy.policy_id.clone(),
+                value: policy,
+                recovery_policy_cert: None,
+            },
         )
         .await?
     };
@@ -506,21 +508,13 @@ async fn prepare_recovery_policy(
     api: &TransportClient,
     principal_did: &arkret_sdk::Did,
     account_id: &arkret_sdk::AccountId,
-    _device_id: &arkret_sdk::DeviceId,
     principal_control_realm_id: &arkret_sdk::RealmId,
-    _accepted_pcr_genesis_unit: &arkret_wire::PcrGenesisUnit,
-    policy_value: Value,
+    recovery_payload: arkret_sdk::RecoveryPolicySetPayload,
 ) -> anyhow::Result<arkret_wire::EventAdmissionSubmission> {
     if arkret_sdk::project_did_to_core_id(principal_did)? != account_id.principal_id {
         anyhow::bail!("recovery policy principal projection does not match account authority");
     }
-    let policy: RecoveryPolicy = serde_json::from_value(policy_value)?;
-    policy.validate_shape()?;
-    let recovery_payload = arkret_sdk::RecoveryPolicySetPayload {
-        recovery_policy_cert: None,
-        policy_id: policy.policy_id.clone(),
-        value: policy,
-    };
+    recovery_payload.value.validate_shape()?;
     recovery_payload.validate_shape()?;
     let payload = arkret_sdk::PolicySetStatePayload {
         recovery_policy_cert: recovery_payload.recovery_policy_cert,
@@ -546,6 +540,318 @@ async fn prepare_recovery_policy(
         .next()
         .ok_or_else(|| anyhow::anyhow!("recovery policy authoring produced no submission"))?;
     Ok(submission)
+}
+
+/// Publish a same-generation successor using a recovery key authorized by the
+/// verified policy history. The device signs the policy and Event locally; a
+/// republication after revocation also requires its independent approval.
+pub async fn publish_recovery_policy_successor(
+    api: &TransportClient,
+    principal_did: &arkret_sdk::Did,
+    device_id: &arkret_wire::DeviceId,
+    principal_control_realm_id: &arkret_wire::RealmId,
+    mut policy: RecoveryPolicy,
+    recovery_keys: &arkret_sdk::identity_root::IdentityRecoveryKeyMaterial,
+) -> anyhow::Result<RecoveryPolicySummary> {
+    use arkret_signatures::endpoint_auth::{
+        recovery_policy_certificate_input, republication_device_approval_input, sign_endpoint_input,
+    };
+    use arkret_wire::{
+        EndpointAuthorityMethod, EndpointAuthorityProof, RecoveryPolicyCert,
+        RepublicationDeviceApproval,
+    };
+
+    let _publication = POLICY_PUBLICATION.lock().await;
+    let account = policy.account_id.clone();
+    anyhow::ensure!(
+        arkret_sdk::project_did_to_core_id(principal_did)? == account.principal_id,
+        "recovery policy principal does not match the account"
+    );
+    let signer = crate::event_signer::active_signer()
+        .ok_or_else(|| anyhow::anyhow!("an authorized local device is required"))?;
+    let method = format!("{principal_did}#{device_id}");
+    anyhow::ensure!(
+        signer.device_id() == Some(device_id.as_str()) && signer.verification_method() == method,
+        "recovery publication signer differs from session device"
+    );
+    policy.signature_proof.verification_method = DidUrl::new(method).map_err(anyhow::Error::msg)?;
+    policy.signature_proof.signature_algorithm = RecoverySignatureAlgorithm::Ed25519;
+    policy.signature_proof.signature = arkret_wire::Base64UrlString::new(
+        B64.encode(
+            signer
+                .sign_raw(
+                    &arkret_models_crypto::recovery_policy_signature_transcript_bytes(&policy)?,
+                )
+                .map_err(|error| anyhow::anyhow!("policy signature: {error:?}"))?,
+        ),
+    )
+    .map_err(anyhow::Error::msg)?;
+    policy.validate_shape()?;
+    let pending_key = format!(
+        "recovery-policy.{}",
+        arkret_sdk::canonical::canonical_sha256(&account)?
+    );
+    let store = crate::secure_key_store::default_secure_key_store("inkson");
+    let context = api.context();
+    let holder = context
+        .dpop
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("recovery policy requires a DPoP holder"))?;
+    let grant_binding = arkret_sdk::canonical::canonical_sha256(&(
+        api.base_url().as_str(),
+        &context.credential,
+        holder.jkt(),
+        device_id,
+    ))?;
+    let submission = if let Some(saved) = store.get_secret(&pending_key)? {
+        let (binding, saved): (String, arkret_wire::EventAdmissionSubmission) =
+            serde_json::from_str(&saved)?;
+        let payload: arkret_sdk::RecoveryPolicySetPayload =
+            serde_json::from_value(serde_json::to_value(&saved.event.payload)?)?;
+        anyhow::ensure!(
+            binding == grant_binding
+                && saved.event.require_realm_id()? == *principal_control_realm_id
+                && payload.value == policy
+                && payload.recovery_policy_cert.is_some(),
+            "another recovery publication is pending; finish its original submission first"
+        );
+        saved
+    } else {
+        let current = fetch_active_recovery_policy(api)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("no accepted preceding recovery policy"))?;
+        let previous = current
+            .policy
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("preceding accepted policy body unavailable"))?;
+        // The directory independently verifies the signed endpoint chain against
+        // Garth's durable account pins before any new authority is exercised.
+        let outcome = crate::transport::keys::query_keys(
+            &api.sdk_http_client()?,
+            &account,
+            device_id.as_str(),
+        )
+        .await?;
+        let now = crate::clock::now_utc_canonical();
+        let entry = garth::endpoint_auth::verified_directory_device(
+            store.as_ref(),
+            &account,
+            device_id,
+            &outcome,
+            now,
+        )
+        .await?;
+        let generation = entry
+            .bundle
+            .generation_entries
+            .last()
+            .ok_or_else(|| anyhow::anyhow!("current generation missing"))?;
+        let current_core = generation
+            .policy_updates
+            .last()
+            .map_or(&generation.certificate.initial_recovery_policy, |update| {
+                &update.policy
+            });
+        anyhow::ensure!(
+            endpoint_policy_core(previous)? == *current_core
+                && previous.account_id == account
+                && policy.supersedes_id.as_ref() == Some(&previous.policy_id)
+                && previous.policy_revision.checked_add(1) == Some(policy.policy_revision),
+            "successor does not extend the verified accepted policy"
+        );
+        let next_core = endpoint_policy_core(&policy)?;
+        let at = next_core.not_before;
+        anyhow::ensure!(at <= now, "successor cannot be authorized in the future");
+        let republication = current_core.methods.is_empty() && !next_core.methods.is_empty();
+        let authority_source = if republication {
+            anyhow::ensure!(
+                now.duration_since(at) <= jiff::SignedDuration::from_secs(60),
+                "republication approval is outside the acceptance window"
+            );
+            generation
+                .policy_updates
+                .iter()
+                .rev()
+                .map(|update| &update.policy)
+                .chain(std::iter::once(
+                    &generation.certificate.initial_recovery_policy,
+                ))
+                .find(|core| !core.methods.is_empty())
+                .ok_or_else(|| anyhow::anyhow!("no previously accepted nonempty recovery policy"))?
+        } else {
+            current_core
+        };
+        anyhow::ensure!(
+            authority_source.not_before <= at
+                && authority_source
+                    .expires_at
+                    .is_none_or(|expires| at < expires),
+            "preceding recovery policy is inactive"
+        );
+        let eligible: Vec<_> = authority_source
+            .methods
+            .iter()
+            .filter_map(|method| {
+                if let arkret_sdk::RecoveryMethod::RecoveryUnlock { keys } = method {
+                    Some(keys)
+                } else {
+                    None
+                }
+            })
+            .flatten()
+            .filter(|key| {
+                key.signature_algorithm == RecoverySignatureAlgorithm::Ed25519
+                    && key.public_key_multibase == recovery_keys.recovery_proof_public_key_multikey
+                    && key.not_before <= at
+                    && at < key.expires_at
+                    && key.revoked_at.is_none_or(|revoked| revoked > at)
+            })
+            .collect();
+        let [recovery_key] = eligible.as_slice() else {
+            anyhow::bail!("the supplied recovery key does not identify one authorized proof key");
+        };
+        let mut cert = RecoveryPolicyCert {
+            account_id: account.clone(),
+            device_generation: generation.certificate.device_generation,
+            previous_policy_digest: arkret_wire::Hash::new(arkret_canonical::canonical_sha256(
+                current_core,
+            )?)?,
+            policy: next_core,
+            authority_proof: EndpointAuthorityProof {
+                method: EndpointAuthorityMethod::RecoveryUnlock,
+                signer_kids: vec![recovery_key.verification_method.clone()],
+                device_witnesses: vec![],
+                recovery_service_audience: None,
+                signatures: vec![],
+            },
+            republication_device_approval: republication.then(|| RepublicationDeviceApproval {
+                approver_device_id: device_id.clone(),
+                capability_path: entry.bundle.capability_certificates.clone(),
+                signature: arkret_wire::Base64UrlString::new(B64.encode([0u8; 64]))
+                    .expect("fixed base64url"),
+            }),
+        };
+        if republication {
+            let bytes = republication_device_approval_input(&cert)?;
+            let signature = signer
+                .sign_raw(&bytes)
+                .map_err(|error| anyhow::anyhow!("device approval: {error:?}"))?;
+            cert.republication_device_approval
+                .as_mut()
+                .expect("republication approval")
+                .signature = arkret_wire::Base64UrlString::new(B64.encode(signature))
+                .map_err(anyhow::Error::msg)?;
+        }
+        cert.authority_proof.signatures = vec![sign_endpoint_input(
+            &recovery_policy_certificate_input(&cert)?,
+            &recovery_keys.recovery_proof_seed,
+        )?];
+        prepare_recovery_policy(
+            api,
+            principal_did,
+            &account,
+            principal_control_realm_id,
+            arkret_sdk::RecoveryPolicySetPayload {
+                policy_id: policy.policy_id.clone(),
+                value: policy.clone(),
+                recovery_policy_cert: Some(cert),
+            },
+        )
+        .await?
+    };
+    api.put_recovery_policy(submission, store.as_ref(), &pending_key, &grant_binding)
+        .await?;
+    let accepted = fetch_active_recovery_policy(api)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("accepted successor policy unavailable"))?;
+    anyhow::ensure!(
+        accepted.policy.as_ref() == Some(&policy),
+        "accepted successor differs from the locally signed policy"
+    );
+    Ok(accepted)
+}
+
+/// Explicit user-initiated restoration of a revoked recovery-unlock policy.
+/// A pending request is resumed with its original signed policy and certificate.
+pub async fn republish_recovery_unlock_policy(
+    api: &TransportClient,
+    account: &crate::config::ActiveAccountContext,
+    recovery_words: &str,
+) -> anyhow::Result<RecoveryPolicySummary> {
+    let keys = arkret_sdk::identity_root::derive_identity_recovery_key_material_from_bip39(
+        recovery_words,
+        "",
+        0,
+    )?;
+    let pending_key = format!(
+        "recovery-policy.{}",
+        arkret_sdk::canonical::canonical_sha256(&account.authority)?
+    );
+    let store = crate::secure_key_store::default_secure_key_store("inkson");
+    let current = fetch_active_recovery_policy(api)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("no accepted recovery policy"))?;
+    let previous = current
+        .policy
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("accepted recovery policy body missing"))?;
+    anyhow::ensure!(
+        current.account_id == account.authority && previous.account_id == account.authority,
+        "recovery policy belongs to a different account"
+    );
+    let policy = if let Some(saved) = store.get_secret(&pending_key)? {
+        let (_, submission): (String, arkret_wire::EventAdmissionSubmission) =
+            serde_json::from_str(&saved)?;
+        let payload: arkret_sdk::RecoveryPolicySetPayload =
+            serde_json::from_value(serde_json::to_value(&submission.event.payload)?)?;
+        let cert = payload
+            .recovery_policy_cert
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("an unrelated policy publication is pending"))?;
+        let expected_signature = arkret_signatures::endpoint_auth::sign_endpoint_input(
+            &arkret_signatures::endpoint_auth::recovery_policy_certificate_input(cert)?,
+            &keys.recovery_proof_seed,
+        )?;
+        anyhow::ensure!(
+            cert.republication_device_approval.is_some()
+                && cert.authority_proof.signatures == [expected_signature]
+                && payload.value.account_id == account.authority,
+            "pending recovery publication uses different authority"
+        );
+        validate_recovery_key_pair(&payload.value, &keys, arkret_canonical::Timestamp::now())?;
+        payload.value
+    } else {
+        anyhow::ensure!(
+            previous.revokes_recovery(),
+            "recovery policy is already enabled"
+        );
+        let now = crate::clock::now_utc_canonical();
+        let mut policy = arkret_sdk::identity_root::initial_recovery_policy_draft(
+            account.did(),
+            &account.authority,
+            previous.trust_domain.clone(),
+            &keys,
+            &format!("{}#{}", account.did(), account.device_id),
+            PolicyId::new(format!("ak:policy:{}", crate::operation::uuid_v7()))?,
+            now,
+        )?;
+        policy.policy_revision = previous
+            .policy_revision
+            .checked_add(1)
+            .ok_or_else(|| anyhow::anyhow!("recovery policy revision exhausted"))?;
+        policy.supersedes_id = Some(previous.policy_id.clone());
+        policy.cooldown_ms = previous.cooldown_ms;
+        policy
+    };
+    publish_recovery_policy_successor(
+        api,
+        account.did(),
+        &account.device_id,
+        &account.principal_control_realm_id,
+        policy,
+        &keys,
+    )
+    .await
 }
 
 fn validate_policy_key_material_at(

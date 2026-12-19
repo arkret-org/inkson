@@ -1182,6 +1182,10 @@ pub fn chinese_translations() -> TranslationDict {
         "settings.notifications.configured_count",
         "已配置 {count} 个",
     );
+    dict.set("settings.recovery_policy.title", "账号恢复策略");
+    dict.set("settings.recovery_policy.description", "恢复策略被停用后，请输入此前获授权的恢复密钥。在此批准，会由当前设备和恢复密钥分别签署后继策略。");
+    dict.set("settings.recovery_policy.republish", "批准重新发布恢复策略");
+    dict.set("settings.recovery_policy.republished", "恢复策略已恢复。");
     dict.set(
         "settings.mls_recovery.authority_missing",
         "账号恢复信息暂不可用。请刷新账号后重试。",
