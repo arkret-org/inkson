@@ -128,7 +128,6 @@ arkret-models-kernel = { version = "0.3.0", path = "../arkret-rust-sdk/crates/mo
 arkret-push.workspace = true
 web-time = "1.1.0"
 kurbo = "0.13.1"
-rand_chacha = "0.10"
 # R31: derive `std::error::Error` + `Display` for the crate's `*Error`
 # enums via `#[derive(thiserror::Error)]` instead of hand-rolled impls.
 # Pure derive-macro crate, zero runtime, wasm-friendly. Pinned to the

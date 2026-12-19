@@ -15,7 +15,7 @@
 //! invalidation. This keeps refresh policy in one place without turning
 //! auth failures into a spawn/exit/render loop.
 //!
-//! The protocol loop runs through `garth::ArkretClient::run_account_steps`.
+//! Garth owns the shared protocol types used by the synchronization loop.
 //! `InksonAccountCommitter` atomically persists the typed raw step and cursor;
 //! `InksonAccountPostCommit` retains product-only invite, MLS, call and
 //! to-device work after that durability boundary.
