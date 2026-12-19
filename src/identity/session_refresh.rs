@@ -986,6 +986,11 @@ fn persisted_session_grant_from_state(
         .device_id
         .as_ref()
         .context("session grant state has no device_id")?;
+    let public = device_handle.canonical_session_public_jwk()?;
+    anyhow::ensure!(
+        state.dpop_jkt == device_handle.jkt() && state.session_public_key == public.as_str(),
+        "issued session grant differs from the secure holder key"
+    );
     let session_private_key_pem = device_handle
         .session_signing_key_pkcs8_pem()
         .map_err(|error| anyhow::anyhow!("export device session key: {error}"))?;
