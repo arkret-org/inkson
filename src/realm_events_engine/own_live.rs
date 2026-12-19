@@ -2536,7 +2536,7 @@ pub(super) mod tests {
         let (client, _, server) = http_for_account(
             vec![
                 serde_json::to_value(snapshot).unwrap(),
-                serde_json::json!({"committed_events":[original],"readable_floor":null,"truncated":true}),
+                serde_json::json!({"committed_events":[original],"truncated":true}),
             ],
             account.clone(),
             Some(expected.clone()),
@@ -2583,7 +2583,7 @@ pub(super) mod tests {
         let (client, _, server) = http_for_account(
             vec![
                 serde_json::to_value(&snapshot).unwrap(),
-                serde_json::json!({"committed_events":[row.clone()],"readable_floor":null,"truncated":true}),
+                serde_json::json!({"committed_events":[row.clone()],"truncated":true}),
             ],
             account,
             Some(head.clone()),
@@ -2649,7 +2649,7 @@ pub(super) mod tests {
         let (client, _, server) = http_for_account(
             vec![
                 serde_json::to_value(&later).unwrap(),
-                serde_json::json!({"committed_events":[row],"readable_floor":null,"truncated":true}),
+                serde_json::json!({"committed_events":[row],"truncated":true}),
                 serde_json::json!({"committed_events":[next.clone()],"readable_floor":{
                     "oldest_position":3,"floor_commit_id":arkret_sdk::StreamCommitId::from_digest([43;32]),
                     "floor_reason_code":"membership_join"},"truncated":false}),
@@ -2694,7 +2694,7 @@ pub(super) mod tests {
         let (client, _, server) = http_for_account(
             vec![
                 serde_json::to_value(&snapshot).unwrap(),
-                serde_json::json!({"committed_events":[rows.last().unwrap()],"readable_floor":null,"truncated":true}),
+                serde_json::json!({"committed_events":[rows.last().unwrap()],"truncated":true}),
             ],
             account.authority.clone(),
             Some(head.clone()),
@@ -2735,7 +2735,7 @@ pub(super) mod tests {
         let (client, _, server) = http_for_account(
             vec![
                 serde_json::to_value(&snapshot).unwrap(),
-                serde_json::json!({"committed_events":[rows[rows.len()-2]],"readable_floor":null,"truncated":true}),
+                serde_json::json!({"committed_events":[rows[rows.len()-2]],"truncated":true}),
                 serde_json::json!({"committed_events":[rows.last().unwrap()],"readable_floor":{
                 "oldest_position":0,"floor_commit_id":rows[0].commit().commit_id,"floor_reason_code":"stream_start"},"truncated":false}),
             ],
@@ -2814,7 +2814,7 @@ pub(super) mod tests {
         let (client, _, server) = http_for_account(
             vec![
                 serde_json::to_value(&snapshot).unwrap(),
-                serde_json::json!({"committed_events":[row.clone()],"readable_floor":null,"truncated":true}),
+                serde_json::json!({"committed_events":[row.clone()],"truncated":true}),
             ],
             account.authority.clone(),
             Some(head.clone()),
@@ -2929,7 +2929,7 @@ pub(super) mod tests {
         let (client, _, server) = http_for_account(
             vec![
                 serde_json::to_value(&later).unwrap(),
-                serde_json::json!({"committed_events":[row],"readable_floor":null,"truncated":true}),
+                serde_json::json!({"committed_events":[row],"truncated":true}),
                 serde_json::json!({"committed_events":[next.clone()],"readable_floor":{
                     "oldest_position":3,"floor_commit_id":arkret_sdk::StreamCommitId::from_digest([43;32]),
                     "floor_reason_code":"membership_join"},"truncated":false}),

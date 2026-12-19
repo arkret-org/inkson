@@ -259,9 +259,11 @@ pub(crate) fn space_container_views_from_current(
             if parent.len() != 1 {
                 return None;
             }
-            let mut joined = value.clone();
-            joined["parent_space_id"] = parent.get("parent_space_id")?.clone();
-            let space: arkret_sdk::Space = serde_json::from_value(joined).ok()?;
+            // The required sibling uses null for a root. Space itself only
+            // permits an absent parent or a concrete SpaceId.
+            let mut space: arkret_sdk::Space = serde_json::from_value(value.clone()).ok()?;
+            space.parent_space_id =
+                serde_json::from_value(parent.get("parent_space_id")?.clone()).ok()?;
             if space.id.as_ref() != Some(space_id) || space.realm_id.as_str() != realm_id {
                 return None;
             }

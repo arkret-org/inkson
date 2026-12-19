@@ -1955,7 +1955,7 @@ pub(crate) mod tests {
         not_before: Option<arkret_canonical::Timestamp>,
         expires_at: Option<arkret_canonical::Timestamp>,
     ) -> arkret_models_kernel::governance::operation_wire::Policy {
-        let policy: arkret_models_kernel::governance::operation_wire::Policy =
+        let mut policy: arkret_models_kernel::governance::operation_wire::Policy =
             serde_json::from_value(json!({
                 "id":"ak:policy:0198ff00-0000-7000-8000-000000000001",
                 "schema":"ak.schema.policy.v1", "realm_id":original.event.require_realm_id().unwrap(),
@@ -1963,9 +1963,9 @@ pub(crate) mod tests {
                 "rules":[{"rule_id":"read","kind":"action","effect":"deny","actions":["ak.strand.read"]}],
                 "created_by":original.event.actor_id,
                 "created_at":arkret_sdk::canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_hours(1)),
-                "not_before":not_before.map(arkret_sdk::canonical::format_timestamp_canonical),
-                "expires_at":expires_at.map(arkret_sdk::canonical::format_timestamp_canonical),
             })).unwrap();
+        policy.not_before = not_before;
+        policy.expires_at = expires_at;
         policy.validate().unwrap();
         policy
     }
