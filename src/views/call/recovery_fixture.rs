@@ -61,23 +61,74 @@ pub fn observe_call_recovery_epoch(json: &str) -> Result<(), JsValue> {
     })
 }
 
-#[wasm_bindgen(js_name = installCallRecoveryEpoch)]
-pub fn install_call_recovery_epoch(json: &str, key: Vec<u8>) -> Result<(), JsValue> {
-    let key = zeroize::Zeroizing::new(key);
-    let next = read_group(json)?;
+/// Resume from a synthetic *pending* checkpoint. No accepted epoch or
+/// replacement frame material is supplied by the JavaScript host.
+#[wasm_bindgen(js_name = syncCallRecovery)]
+pub async fn sync_call_recovery(base: String, packet: Vec<u8>) -> Result<(), JsValue> {
+    use arkret_crypto::sframe::{FrameKeyContext, derive_frame_key};
+    use arkret_sdk::{ArkretMlsGroup, CommittedEventFullView, MlsEndpointIdentity};
+    let pending = CUT.with_borrow(Clone::clone).ok_or("missing group")?;
+    if pending.covered_key_access_revision >= pending.current_key_access_revision {
+        return Err("missing pending exclusion".into());
+    }
+    let (first, checkpoint, participant_id, focus_id): (
+        CommittedEventFullView,
+        arkret_models_crypto::MlsGroupStateRecord,
+        arkret_wire::RtcParticipantId,
+        String,
+    ) = serde_json::from_slice(&zeroize::Zeroizing::new(packet))
+        .map_err(|_| "invalid pending fixture")?;
+    let ScopeRef::Call {
+        parent_scope,
+        call_id,
+    } = &pending.effective_scope
+    else {
+        return Err("expected call".into());
+    };
+    let MlsEndpointIdentity::HumanDevice { device_id, .. } = &checkpoint.endpoint else {
+        return Err("expected sender device".into());
+    };
+    let mut group = ArkretMlsGroup::restore_from_state_record(&checkpoint)
+        .map_err(|_| "cannot reopen pending group")?;
+    if !group.has_pending_commit()
+        || group.scope() != &pending.effective_scope
+        || group.epoch() != pending.epoch
+        || first.event.event_id != pending.current_mls_commit_event_ref
+    {
+        return Err("wrong pending checkpoint".into());
+    }
+    let (accepted, next) = crate::mls::runtime::browser_call_rotation_sync(&base, &first, &pending)
+        .await
+        .map_err(|message| JsValue::from_str(&format!("call sync rejected: {message}")))?;
+    group
+        .install_accepted_commit(&accepted, &pending)
+        .map_err(|_| "cannot install synchronized commit")?;
+    let tree = group
+        .ratchet_tree()
+        .map_err(|_| "cannot read installed tree")?;
+    let bytes = arkret_sdk::base64url_decode(&tree).map_err(|_| "invalid installed tree")?;
+    if group.epoch() != next.epoch
+        || arkret_sdk::BlobRef::from_bytes(&bytes) != next.public_tree_ref
+    {
+        return Err("installed group differs from verified current".into());
+    }
+    let key = derive_frame_key(
+        &group,
+        &FrameKeyContext::Focus {
+            scope_ref: parent_scope.as_ref().clone(),
+            call_id: call_id.clone(),
+            focus_id,
+            epoch_id: next.epoch,
+            participant_id,
+            endpoint: arkret_wire::EndpointId::Device {
+                device_id: device_id.clone(),
+            },
+        },
+    )
+    .map_err(|_| "cannot export synchronized frame key")?;
     CUT.with_borrow_mut(|slot| {
-        let old = slot.as_ref().ok_or("missing group")?;
-        if key.len() != 32
-            || old.covered_key_access_revision >= old.current_key_access_revision
-            || next.effective_scope != old.effective_scope
-            || next.genesis_event_ref != old.genesis_event_ref
-            || next.cipher_suite != old.cipher_suite
-            || next.epoch <= old.epoch
-            || next.current_mls_commit_event_ref == old.current_mls_commit_event_ref
-            || next.current_key_access_revision != old.current_key_access_revision
-            || next.covered_key_access_revision != next.current_key_access_revision
-        {
-            return Err(JsValue::from_str("invalid synchronized group"));
+        if slot.as_ref() != Some(&pending) {
+            return Err("obsolete call recovery".into());
         }
         NEXT.with_borrow_mut(|material| *material = Some(key));
         *slot = Some(next);

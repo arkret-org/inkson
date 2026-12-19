@@ -1471,11 +1471,143 @@ fn install_staged_outbound_commit(
     )
 }
 
+#[cfg(any(
+    all(test, not(target_arch = "wasm32")),
+    all(target_arch = "wasm32", feature = "web", feature = "spec-conformance")
+))]
+mod rotation_fixture {
+    use arkret_sdk::http_client::own_station_results::{
+        OwnStationSessionSnapshot, OwnStationStateClient,
+    };
+
+    use super::*;
+
+    pub(super) fn authority() -> arkret_sdk::AccountId {
+        arkret_sdk::AccountId::new(
+            arkret_sdk::DidCoreId::new("ak:did_core:web:alice.example").unwrap(),
+            arkret_sdk::DidCoreId::new("ak:did_core:web:station.example").unwrap(),
+        )
+    }
+
+    pub(super) struct RecoverySource(pub(super) std::sync::Mutex<OwnStationSessionSnapshot>);
+    impl arkret_sdk::http_client::own_station_results::OwnStationSessionSource for RecoverySource {
+        fn snapshot(&self) -> arkret_sdk::http_client::Result<OwnStationSessionSnapshot> {
+            Ok(self.0.lock().unwrap().clone())
+        }
+    }
+
+    pub(super) fn connect(
+        base: &str,
+    ) -> Result<(OwnStationStateClient, std::sync::Arc<RecoverySource>), String> {
+        let url = url::Url::parse(base).map_err(describe)?;
+        if url.scheme() != "http"
+            || url.host_str() != Some("127.0.0.1")
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.path() != "/"
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return Err("Call rotation fixture requires a loopback origin".into());
+        }
+        let binding = arkret_sdk::StationConnectionBinding {
+            service_id: authority().station_id.clone(),
+            base_url: url.to_string(),
+            trust_domain: arkret_sdk::TrustDomainId::new("ak:trust_domain:station.example")
+                .unwrap(),
+            authentication_metadata: arkret_sdk::AuthenticationMetadata::minimal(),
+        };
+        let session = OwnStationSessionSnapshot::new(
+            binding.clone(),
+            authority(),
+            authority().station_id,
+            arkret_wire::SessionGrantRef::new(
+                (authority().station_id).clone(),
+                arkret_wire::SessionGrantId::new(
+                    "ak:session_grant:01904100-0000-7000-8000-000000000003",
+                )
+                .unwrap(),
+            ),
+            0,
+            "fixture-grant".into(),
+        )
+        .map_err(describe)?
+        .with_provider_identity(Default::default());
+        let source = std::sync::Arc::new(RecoverySource(std::sync::Mutex::new(session)));
+        let raw = arkret_sdk::http_client::ClientBuilder::new(url)
+            .allow_insecure_localhost()
+            .auth(arkret_sdk::http_client::Auth::Bearer(
+                "fixture-grant".into(),
+            ))
+            .build()
+            .map_err(describe)?;
+
+        let client = OwnStationStateClient::new(raw, binding, source.clone()).map_err(describe)?;
+        Ok((client, source))
+    }
+
+    // Both native and browser probes consume the production authenticated tail.
+    // Pin its exact original and the single successor expected by this fixture.
+    pub(super) async fn sync(
+        client: OwnStationStateClient,
+        first: &CommittedEventFullView,
+        basis: &arkret_wire::MlsGroupValue,
+    ) -> Result<(CommittedEventFullView, arkret_wire::MlsGroupValue), String> {
+        let tail = own_recovery_tail(
+            client,
+            &basis.effective_scope,
+            &basis.current_mls_commit_event_ref,
+        )
+        .await?;
+        let rows = tail.full_rows()?;
+        let [original, next] = rows.as_slice() else {
+            return Err("Call rotation requires exactly one successor".into());
+        };
+        let payload = |row: &CommittedEventFullView| {
+            serde_json::to_value(&row.event.payload)
+                .and_then(serde_json::from_value::<arkret_sdk::MlsCommitPayload>)
+                .map_err(describe)
+        };
+        let before = payload(original)?;
+        let after = payload(next)?;
+        if original != first
+            || accepted_mls_transition(original)?.next_epoch != basis.epoch
+            || before.ratchet_tree_ref() != &basis.public_tree_ref
+            || before.covers_key_access_revision() != basis.covered_key_access_revision
+            || accepted_mls_transition(next)?.previous_epoch != basis.epoch
+            || after.base_group_state_ref() != &first.event.event_id
+            || after.covers_key_access_revision() != basis.current_key_access_revision
+        {
+            return Err("Call rotation differs from the installed base or revision".into());
+        }
+        let mut expected = basis.clone();
+        expected.current_mls_commit_event_ref = next.event.event_id.clone();
+        expected.epoch = after.next_epoch();
+        expected.public_tree_ref = after.ratchet_tree_ref().clone();
+        expected.covered_key_access_revision = after.covers_key_access_revision();
+        if tail.current != expected {
+            return Err("Call rotation current differs from the accepted Commit".into());
+        }
+        Ok((next.clone(), tail.current))
+    }
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "web", feature = "spec-conformance"))]
+pub(crate) async fn browser_call_rotation_sync(
+    base: &str,
+    first: &CommittedEventFullView,
+    basis: &arkret_wire::MlsGroupValue,
+) -> Result<(CommittedEventFullView, arkret_wire::MlsGroupValue), String> {
+    let (client, _source) = rotation_fixture::connect(base)?;
+    rotation_fixture::sync(client, first, basis).await
+}
+
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use tests::{call_rotation_base, call_rotation_sync, recovery_realm_id};
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
+    use super::rotation_fixture::{RecoverySource, authority};
     use super::*;
 
     const REALM: &str = "ak:realm:AQSS_m6w3ODdIeq8Yzac2ghmcQVOGLXWA5PXFcSnVcgN";
@@ -1487,13 +1619,6 @@ mod tests {
     fn device_id() -> arkret_sdk::DeviceId {
         arkret_sdk::DeviceId::new("ak:device:01904100-0000-7000-8000-000000000001".to_owned())
             .unwrap()
-    }
-
-    fn authority() -> arkret_sdk::AccountId {
-        arkret_sdk::AccountId::new(
-            arkret_sdk::DidCoreId::new("ak:did_core:web:alice.example").unwrap(),
-            arkret_sdk::DidCoreId::new("ak:did_core:web:station.example").unwrap(),
-        )
     }
 
     fn welcome_delivery(recipient: arkret_wire::EndpointId) -> arkret_wire::MlsWelcomeDelivery {
@@ -2075,19 +2200,6 @@ mod tests {
             .is_err()
         );
     }
-    struct RecoverySource(
-        std::sync::Mutex<arkret_sdk::http_client::own_station_results::OwnStationSessionSnapshot>,
-    );
-    impl arkret_sdk::http_client::own_station_results::OwnStationSessionSource for RecoverySource {
-        fn snapshot(
-            &self,
-        ) -> arkret_sdk::http_client::Result<
-            arkret_sdk::http_client::own_station_results::OwnStationSessionSnapshot,
-        > {
-            Ok(self.0.lock().unwrap().clone())
-        }
-    }
-
     // Closed transport fixture only: these bytes are never passed to RFC processing.
     pub(crate) fn recovery_realm_id() -> arkret_sdk::RealmId {
         crate::test_support::committed_event::verified_realm_fixture_as(
@@ -2339,7 +2451,11 @@ mod tests {
         first: &CommittedEventFullView,
         next: &CommittedEventFullView,
         basis: &arkret_wire::MlsGroupValue,
-    ) -> (CommittedEventFullView, arkret_wire::MlsGroupValue) {
+    ) -> (
+        CommittedEventFullView,
+        arkret_wire::MlsGroupValue,
+        Vec<serde_json::Value>,
+    ) {
         let rows = recovery_signed_rows(
             [first, next]
                 .into_iter()
@@ -2365,15 +2481,11 @@ mod tests {
             .unwrap()
             .block_on(async {
                 let (client, _source, server) = recovery_http(bodies, first);
-                let tail = own_recovery_tail(client, &basis.effective_scope, &first.event.event_id)
-                    .await
-                    .unwrap();
-                tail.check_session().unwrap();
-                let installed = tail.full_rows().unwrap();
-                assert_eq!(installed, expected);
-                assert_eq!(tail.current, current);
-                server.join().unwrap();
-                (installed[1].clone(), tail.current.clone())
+                let (installed, group) =
+                    rotation_fixture::sync(client, first, basis).await.unwrap();
+                assert_eq!(installed, expected[1]);
+                assert_eq!(group, current);
+                (installed, group, server.join().unwrap())
             })
     }
 
@@ -2447,47 +2559,17 @@ mod tests {
     ) -> (
         arkret_sdk::http_client::own_station_results::OwnStationStateClient,
         std::sync::Arc<RecoverySource>,
-        std::thread::JoinHandle<()>,
+        std::thread::JoinHandle<Vec<serde_json::Value>>,
     ) {
         use std::io::{Read, Write};
 
-        use arkret_sdk::http_client::own_station_results::*;
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}/", listener.local_addr().unwrap());
-        let binding = arkret_sdk::StationConnectionBinding {
-            service_id: authority().station_id.clone(),
-            base_url: base.clone(),
-            trust_domain: arkret_sdk::TrustDomainId::new("ak:trust_domain:station.example")
-                .unwrap(),
-            authentication_metadata: arkret_sdk::AuthenticationMetadata::minimal(),
-        };
-        let session = OwnStationSessionSnapshot::new(
-            binding.clone(),
-            authority(),
-            authority().station_id,
-            arkret_wire::SessionGrantRef::new(
-                (authority().station_id).clone(),
-                arkret_wire::SessionGrantId::new(
-                    "ak:session_grant:01904100-0000-7000-8000-000000000003",
-                )
-                .unwrap(),
-            ),
-            0,
-            "fixture-grant".into(),
-        )
-        .unwrap()
-        .with_provider_identity(Default::default());
-        let source = std::sync::Arc::new(RecoverySource(std::sync::Mutex::new(session)));
-        let raw = arkret_sdk::http_client::ClientBuilder::new(url::Url::parse(&base).unwrap())
-            .allow_insecure_localhost()
-            .auth(arkret_sdk::http_client::Auth::Bearer(
-                "fixture-grant".into(),
-            ))
-            .build()
-            .unwrap();
+        let (client, source) = rotation_fixture::connect(&base).unwrap();
         let (original_key, original_accepted_at) =
             recovery_original_source(&original.event, &original.commit);
         let server = std::thread::spawn(move || {
+            let mut sent = Vec::with_capacity(bodies.len());
             for body in bodies {
                 let (mut socket, _) = listener.accept().unwrap();
                 socket
@@ -2550,13 +2632,11 @@ mod tests {
                 let bytes = serde_json::to_vec(&body).unwrap();
                 write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",bytes.len()).unwrap();
                 socket.write_all(&bytes).unwrap();
+                sent.push(body);
             }
+            sent
         });
-        (
-            OwnStationStateClient::new(raw, binding, source.clone()).unwrap(),
-            source,
-            server,
-        )
+        (client, source, server)
     }
 
     #[tokio::test]

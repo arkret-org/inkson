@@ -1994,8 +1994,8 @@ mod tests {
         remove_basis.current_key_access_revision = 1;
 
         #[cfg(not(target_arch = "wasm32"))]
-        fn write_group(input: &mut impl std::io::Write, group: &arkret_wire::MlsGroupValue) {
-            let bytes = serde_json::to_vec(group).unwrap();
+        fn write_packet(input: &mut impl std::io::Write, data: &impl serde::Serialize) {
+            let bytes = zeroize::Zeroizing::new(serde_json::to_vec(data).unwrap());
             input
                 .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
                 .unwrap();
@@ -2021,8 +2021,8 @@ mod tests {
             let input = child.stdin.as_mut().unwrap();
             let mut initial = remove_basis.clone();
             initial.current_key_access_revision = initial.covered_key_access_revision;
-            write_group(input, &initial);
-            write_group(input, &remove_basis);
+            write_packet(input, &initial);
+            write_packet(input, &remove_basis);
             input.write_all(&key_alice_recomputed_by_bob).unwrap();
             let mut output = std::io::BufReader::new(child.stdout.as_mut().unwrap());
             loop {
@@ -2134,11 +2134,19 @@ mod tests {
             public_material,
         );
         #[cfg(not(target_arch = "wasm32"))]
-        let (winning_remove, synchronized_group) = crate::mls::runtime::call_rotation_sync(
-            &accepted_commit,
-            &winning_remove,
-            &remove_basis,
-        );
+        let (winning_remove, synchronized_group, responses) =
+            crate::mls::runtime::call_rotation_sync(
+                &accepted_commit,
+                &winning_remove,
+                &remove_basis,
+            );
+        // Save only the synthetic sender's pre-acceptance state. The browser
+        // must fetch the accepted Commit before it can resume the transport.
+        #[cfg(not(target_arch = "wasm32"))]
+        let staged = browser
+            .as_ref()
+            .filter(|_| std::env::var("INKSON_JOINT_PANEL").as_deref() == Ok("1"))
+            .map(|_| alice_group.export_state_record().unwrap());
         alice_group
             .install_accepted_commit(&winning_remove, &remove_basis)
             .unwrap();
@@ -2209,8 +2217,16 @@ mod tests {
             use std::io::Write as _;
             let mut input = child.stdin.take().unwrap();
             assert_eq!(synchronized_group.epoch, next_exporter_epoch);
-            write_group(&mut input, &synchronized_group);
-            input.write_all(&next_key).unwrap();
+            if let Some(staged) = staged {
+                assert_eq!(staged.epoch, remove_basis.epoch);
+                write_packet(&mut input, &responses);
+                write_packet(
+                    &mut input,
+                    &(&accepted_commit, staged, ALICE_IDENTITY, &focus_id),
+                );
+            } else {
+                input.write_all(&next_key).unwrap();
+            }
             input.write_all(&receiver_key).unwrap();
             drop(input);
             std::io::copy(&mut child.stdout.take().unwrap(), &mut std::io::stdout()).unwrap();

@@ -30,10 +30,13 @@ async function readBytes(count) {
   pending = pending.subarray(count);
   return value;
 }
-async function readGroup() {
+async function readPacket() {
   const length = (await readBytes(4)).readUInt32BE();
-  assert(length > 0 && length <= 65536);
-  return JSON.parse((await readBytes(length)).toString("utf8"));
+  assert(length > 0 && length <= 8 * 1024 * 1024);
+  return await readBytes(length);
+}
+async function readGroup() {
+  return JSON.parse((await readPacket()).toString("utf8"));
 }
 const firstGroup = await readGroup();
 const pendingGroup = await readGroup();
@@ -63,8 +66,21 @@ function token(identity, publishes) {
 }
 const files = new Set(["/assets/livekit_shim.js", "/assets/livekit_vendor.js",
   "/assets/vendor/livekit-client.e2ee.worker.js"]);
+let responses = [];
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://127.0.0.1").pathname;
+  if (panel && req.headers.authorization === "Bearer fixture-grant") {
+    const body = responses.shift();
+    if (!body) return res.writeHead(409).end();
+    if (body.resolutions) {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      // Each historical key query has a fresh request ID.
+      body.request_id = JSON.parse(Buffer.concat(chunks)).request_id;
+    }
+    return res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" })
+      .end(JSON.stringify(body));
+  }
   if (path === "/") {
     res.writeHead(200, { "Content-Type": "text/html" }).end('<div id="app"></div><div class="call-remote-media"></div>');
   } else if (files.has(path) || (panel && /^\/assets\/pkg\/[\w.\/-]+\.(js|wasm)$/.test(path) && !path.includes(".."))) {
@@ -203,7 +219,7 @@ try {
         original_key: oldKey, group: firstGroup,
       }));
       window.observeEpoch = app.observeCallRecoveryEpoch;
-      window.installEpoch = app.installCallRecoveryEpoch;
+      window.syncCall = app.syncCallRecovery;
       window.observeCapture = app.observeCallCaptureFixture;
     }, { signal, credential: token("sender", true), oldKey, firstGroup });
   } else {
@@ -271,21 +287,25 @@ try {
     await survivor.waitForFunction(() => !document.querySelector(".call-remote-media audio"));
   }
   console.log("AWAITING_CALL_SYNC");
-  const group = await readGroup();
-  assert.deepEqual(group.effective_scope, firstGroup.effective_scope);
-  assert.equal(group.covered_key_access_revision, pendingGroup.current_key_access_revision);
-  assert.notEqual(group.current_mls_commit_event_id, firstGroup.current_mls_commit_event_id);
-  const epoch = Number(group.epoch);
-  assert.equal(epoch, firstEpoch + 1);
-  const senderKey = [...await readBytes(32)];
+  const bodies = panel ? await readGroup() : null;
+  const staged = panel ? await readPacket() : null;
+  const senderKey = panel ? null : [...await readBytes(32)];
   const survivorKey = [...await readBytes(32)];
   if (panel) {
-    const install = state => sender.evaluate(({ state, key }) =>
-      window.installEpoch(JSON.stringify(state), new Uint8Array(key)), { state, key: senderKey });
-    await assert.rejects(install(firstGroup), /invalid synchronized group/);
-    await assert.rejects(install({ ...group, covered_key_access_revision: "0" }), /invalid synchronized group/);
-    await assert.rejects(install({ ...group, genesis_event_id: group.current_mls_commit_event_id }), /invalid synchronized group/);
-    await install(group);
+    const sync = () => sender.evaluate(async data => {
+      const packet = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+      try { await window.syncCall(location.origin + "/", packet); }
+      finally { packet.fill(0); }
+    }, staged.toString("base64"));
+    // A broken authority response must not resume publication.
+    responses = [{}];
+    await assert.rejects(sync(), /call sync rejected/);
+    assert.equal(responses.length, 0);
+    assert.equal(await hasAudio(survivor), false);
+    responses = bodies;
+    try { await sync(); } finally { staged.fill(0); }
+    assert.equal(responses.length, 0);
+    console.log("Inkson WASM verified the HTTP tail, installed the accepted Remove and derived the replacement key locally");
     await sender.getByRole("status").filter({ hasText: "waiting for a verified MLS epoch" }).waitFor({ state: "hidden" });
   } else {
     const updatedSender = await endpoint("sender", senderKey);
