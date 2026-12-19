@@ -116,7 +116,7 @@ pub(in crate::views::chat::composer) async fn observations(
     );
     let current = policies(snapshot).ok();
     let mut result = Vec::new();
-    let agents = http.agent_list().await?;
+    let agents = garth::agent_runtime::owned_agents(http).await?;
     for agent in agents {
         fence.check()?;
         let id = AccountId::new(agent.agent_id, owner.station_id.clone());

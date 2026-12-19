@@ -497,7 +497,7 @@ pub(super) fn card_detail(
                     return Err("authenticated Agent inventory is unavailable".into());
                 }
                 with_authed_sdk_client(&base, credential, |http| async move {
-                    let response = http.agent_list().await?;
+                    let response = garth::agent_runtime::owned_agents(&http).await?;
                     Ok(crate::views::agents::mentionable_owned_agent_slugs(
                         response,
                     ))

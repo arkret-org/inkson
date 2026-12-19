@@ -565,7 +565,7 @@ async move {
                                 &base,
                                 api_token.clone(),
                                 |http| async move {
-                                    let list = http.agent_list().await?;
+                                    let list = garth::agent_runtime::owned_agents(&http).await?;
                                     Ok::<_, anyhow::Error>(
                                         crate::views::agents::mentionable_owned_agent_slugs(
                                             list,

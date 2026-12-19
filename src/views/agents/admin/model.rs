@@ -42,16 +42,6 @@ pub(super) use garth::agent_scope::{
     requested_scope_matches_content_preset, requested_scope_matches_service_preset,
 };
 
-pub(super) fn agent_view_runtime_state(agent: &AgentView) -> AgentRuntimeState {
-    agent
-        .key_state
-        .as_ref()
-        .map(key_state_runtime_state)
-        .unwrap_or_else(|| {
-            crate::views::agents::model::agent_projection_runtime_state(&agent.agent)
-        })
-}
-
 pub(super) fn upsert_agent_view(rows: &mut Vec<AgentView>, view: AgentView) {
     let id = agent_id(&view);
     if id.is_empty() {
@@ -61,17 +51,6 @@ pub(super) fn upsert_agent_view(rows: &mut Vec<AgentView>, view: AgentView) {
         *existing = view;
     } else {
         rows.push(view);
-    }
-}
-
-pub(super) fn apply_agent_detail_read(
-    rows: &mut Vec<AgentView>,
-    view: AgentView,
-    request_epoch: u64,
-    current_epoch: u64,
-) {
-    if request_epoch == current_epoch {
-        upsert_agent_view(rows, view);
     }
 }
 
@@ -100,30 +79,13 @@ pub(super) fn apply_provisioned_agent_view(
     {
         return Err("created Agent details do not match the committed controller and PCR binding");
     }
-    // The authoritative read may already have consumed, expired or renewed
-    // the pairing returned by Complete. Install that current SDK view verbatim;
-    // the provision result must never resurrect the original pairing handle.
+    // Install the fresh Station view in case authorization changed after provision.
     let selected_id = agent_id(&view);
     upsert_agent_view(rows, view);
     Ok(selected_id)
 }
 
-pub(super) fn replace_agent_directory(rows: &mut Vec<AgentView>, directory_rows: Vec<AgentView>) {
-    let previous_rows = std::mem::take(rows);
-    *rows = directory_rows
-        .into_iter()
-        .map(|mut directory_row| {
-            if let Some(previous) = previous_rows
-                .iter()
-                .find(|row| agent_id(row) == agent_id(&directory_row))
-            {
-                directory_row.grants = previous.grants.clone();
-                directory_row.key_state = previous.key_state.clone();
-            }
-            directory_row
-        })
-        .collect();
-}
+pub(super) use garth::agent_runtime::replace_agent_directory;
 
 pub(super) fn update_agent_status(rows: &mut [AgentView], id: &str, status: AgentLifecycleState) {
     for row in rows.iter_mut() {
@@ -244,7 +206,12 @@ pub(super) fn build_agent_admin_view(
     // Prefer current active authorizations to the directory summary.
     let selected_runtime_state = selected_agent
         .as_ref()
-        .map(|agent| agent_runtime_state_wire(agent_view_runtime_state(agent)).to_owned())
+        .map(|agent| {
+            agent_runtime_state_wire(crate::views::agents::model::agent_projection_runtime_state(
+                &agent.agent,
+            ))
+            .to_owned()
+        })
         .unwrap_or_default();
     let deactivate_status = selected_agent
         .as_ref()

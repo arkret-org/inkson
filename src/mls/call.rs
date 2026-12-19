@@ -333,8 +333,11 @@ async fn admit_next(
                             .any(|a| &a.agent_account_id == peer))),
                     "Private Call recipient is no longer admitted"
                 );
-                super::admission_reconcile::current_owned_agent_endpoint(
-                    &http, &leg.actor, authority,
+                garth::agent_runtime::current_owned_agent_endpoint(
+                    &http,
+                    &leg.actor,
+                    authority,
+                    &garth::SystemClock,
                 )
                 .await?
                 .context("Private Call requires the owner's current Agent runtime")?

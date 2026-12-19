@@ -1,3 +1,5 @@
+use arkret_sdk::AgentRuntimeState;
+
 use super::*;
 #[test]
 fn newly_created_agent_selection_survives_directory_refresh_and_follows_filter_changes() {
@@ -118,11 +120,10 @@ fn directory_refresh_updates_status_without_dropping_loaded_details() {
         .into(),
         key_state: None,
     }];
-    let directory_rows = vec![AgentView {
-        agent: test_agent_projection(AgentLifecycleState::Active, AgentRuntimeState::Ready),
-        grants: Default::default(),
-        key_state: None,
-    }];
+    let directory_rows = vec![test_agent_projection(
+        AgentLifecycleState::Active,
+        AgentRuntimeState::Ready,
+    )];
 
     replace_agent_directory(&mut rows, directory_rows);
 

@@ -4,10 +4,8 @@
 //! Agent administration surfaces.
 
 use arkret_models_collaboration::agent_operations::{
-    AgentLifecycleState, AgentProjection, AgentReadinessBlocker, AgentReadinessState,
-    AgentRuntimeState, AgentView,
+    AgentLifecycleState, AgentProjection, AgentRuntimeState,
 };
-use arkret_sdk::KeyState;
 pub use garth::agent_scope::{
     AgentGrantPreset, AgentServiceScopePreset, content_actions_for_presets,
     requested_scope_for_presets, service_actions_for_presets,
@@ -220,32 +218,7 @@ impl ActionRequestNonceStatus {
     }
 }
 
-pub(crate) fn agent_view_from_directory_row(row: AgentProjection) -> Option<AgentView> {
-    if row.agent_id.as_str().trim().is_empty() {
-        return None;
-    }
-    Some(AgentView {
-        agent: row,
-        grants: Vec::new().into(),
-        key_state: None,
-    })
-}
-
-pub(crate) fn agent_projection_runtime_state(row: &AgentProjection) -> AgentRuntimeState {
-    if row.readiness.state == AgentReadinessState::Ready {
-        return AgentRuntimeState::Ready;
-    }
-    let key_missing = row
-        .readiness
-        .blockers
-        .contains(&AgentReadinessBlocker::RuntimeKeyMissing);
-    AgentRuntimeState::derive(!key_missing)
-}
-
-pub(crate) fn key_state_runtime_state(key_state: &KeyState) -> AgentRuntimeState {
-    let has_active_authorization = !key_state.active_authorizations.is_empty();
-    AgentRuntimeState::derive(has_active_authorization)
-}
+pub(crate) use garth::agent_runtime::agent_projection_runtime_state;
 
 /// Wire string for the lifecycle intent axis (`status`, schema `agent_status`).
 pub(crate) fn agent_lifecycle_wire(status: AgentLifecycleState) -> &'static str {

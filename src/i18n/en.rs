@@ -3441,7 +3441,6 @@ pub fn english_translations() -> TranslationDict {
         "Awaiting replacement runtime",
     );
     dict.set("realm_admin.roster.agent_active", "Active");
-    dict.set("realm_admin.roster.agent_expired", "Pairing expired");
     dict.set("realm_admin.roster.agent_paused", "Paused");
     dict.set("realm_admin.roster.agent_deactivated", "Deactivated");
     dict.set("realm_admin.roster.in_realm", "in Realm");
@@ -3518,10 +3517,6 @@ pub fn english_translations() -> TranslationDict {
     dict.set("agents.enabled", "Agent enabled");
     dict.set("agents.setup_incomplete", "Setup incomplete");
     dict.set("agents.expired", "Expired");
-    dict.set(
-        "agents.pairing_expired_help",
-        "Pair again to get a new code and QR link.",
-    );
     dict.set(
         "agents.services_required",
         "Choose at least one runtime service.",
@@ -4204,11 +4199,7 @@ fn add_contacts_keys(dict: &mut BuiltinTranslationDict) {
 /// the new error codes. Sub-grouped into agent FSM, media binding,
 /// handle wire-level enforce, and recovery proof.
 fn add_r3_error_keys(dict: &mut BuiltinTranslationDict) {
-    // Agent FSM + pairing.
-    dict.set(
-        "error.agent.pairing_request_expired",
-        "Pairing request expired — start a fresh pairing flow and re-scan.",
-    );
+    // Agent authorization.
     dict.set(
         "error.agent.proof_invalid",
         "Proof signature did not verify — re-sign the request and retry.",
@@ -5449,129 +5440,6 @@ fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
     );
     dict.set("device_pair.reject", "Reject");
     dict.set("device_pair.approve", "Approve");
-    dict.set(
-        "agent_runtime.aria_label",
-        "An agent runtime is requesting access to your account",
-    );
-    dict.set("agent_runtime.title", "Connect agent");
-    dict.set("agent_runtime.subtitle", "Agent pairing");
-    dict.set(
-        "agent_runtime.body",
-        "Confirm the eight-digit code matches the agent app, then approve this connection.",
-    );
-    dict.set(
-        "agent_runtime.replacement_warning",
-        "This replaces the runtime key of an active or paused agent.",
-    );
-    dict.set("agent_runtime.slug", "Slug: {slug}");
-    dict.set(
-        "agent_runtime.compare_code",
-        "Compare this code before approving",
-    );
-    dict.set("agent_runtime.permissions", "Requested permissions");
-    dict.set("agent_runtime.scope_ceiling", "Access is limited to conversations and content you separately authorize. Any resource restrictions are listed in details.");
-    dict.set(
-        "agent_runtime.until_revoked",
-        "This connection stays authorized until you revoke it.",
-    );
-    dict.set("agent_runtime.technical_details", "Technical details");
-    dict.set("agent_runtime.error_details", "Error details");
-    dict.set("agent_runtime.agent_id", "Agent identity");
-    dict.set("agent_runtime.station", "Server identity");
-    dict.set("agent_runtime.verification_method", "Key identifier");
-    dict.set("agent_runtime.requested_scope", "Complete permission scope");
-    dict.set(
-        "agent_runtime.replaced_authorizations",
-        "Replaced connections",
-    );
-    dict.set("agent_runtime.permission_read", "Read authorized content");
-    dict.set(
-        "agent_runtime.permission_metadata",
-        "Read authorized object metadata",
-    );
-    dict.set(
-        "agent_runtime.permission_post",
-        "Send messages in authorized conversations",
-    );
-    dict.set("agent_runtime.permission_react", "React to messages");
-    dict.set(
-        "agent_runtime.permission_draft",
-        "Propose drafts and actions for your approval",
-    );
-    dict.set(
-        "agent_runtime.permission_organize",
-        "Organize conversations and relationships",
-    );
-    dict.set(
-        "agent_runtime.permission_discover_realms",
-        "See which Realms this Agent has joined",
-    );
-    dict.set(
-        "agent_runtime.permission_sync",
-        "Receive updates and catch up after reconnecting",
-    );
-    dict.set(
-        "agent_runtime.permission_submit",
-        "Submit authorized events",
-    );
-    dict.set(
-        "agent_runtime.permission_encrypted",
-        "Exchange encrypted messages and manage messaging keys",
-    );
-    dict.set(
-        "agent_runtime.permission_presence",
-        "Send live activity signals",
-    );
-    dict.set(
-        "agent_runtime.permission_resources",
-        "Fetch resources attached to authorized content",
-    );
-    dict.set(
-        "agent_runtime.permission_other",
-        "Additional permission: {action}",
-    );
-    dict.set(
-        "agent_runtime.error_network",
-        "Couldn't reach the pairing service. Check the connection and retry.",
-    );
-    dict.set("agent_runtime.error_pending", "Approval was submitted and activation is still pending. Wait for the agent to connect before starting a new pairing.");
-    dict.set("agent_runtime.error_failed", "Couldn't complete pairing. Open error details for the service's response before starting a new pairing.");
-    dict.set(
-        "agent_runtime.permission_review",
-        "Actions on your behalf require your approval",
-    );
-    dict.set("agent_runtime.runtime_key", "Runtime key");
-    dict.set("agent_runtime.pairing_expires", "Code expires at {time}");
-    dict.set(
-        "agent_runtime.rejecting",
-        "Rejecting request and rotating the pairing code…",
-    );
-    dict.set(
-        "agent_runtime.rejected",
-        "Request rejected and pairing code rotated.",
-    );
-    dict.set(
-        "agent_runtime.err_rotate_failed",
-        "Couldn't rotate the pairing code. {error}",
-    );
-    dict.set("agent_runtime.reject_rotate", "Reject and rotate code");
-    dict.set("agent_runtime.dismiss", "Dismiss");
-    dict.set("agent_runtime.err_no_account", "Sign in before approving.");
-    dict.set(
-        "agent_runtime.err_invalid_request",
-        "The runtime key request is invalid. {error}",
-    );
-    dict.set("agent_runtime.approving", "Approving agent runtime…");
-    dict.set(
-        "agent_runtime.approved_current",
-        "Runtime key approved ({id}).",
-    );
-    dict.set(
-        "agent_runtime.err_approval_failed",
-        "Couldn't approve the runtime key. {error}",
-    );
-    dict.set("agent_runtime.approving_button", "Approving…");
-    dict.set("agent_runtime.approve", "Approve");
     dict.set("manage.realms_title", "Manage Realms");
     dict.set("manage.realms_start_title", "Create or join a Realm");
     dict.set(

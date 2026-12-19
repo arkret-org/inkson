@@ -36,33 +36,21 @@ new work right now.
 **Will I lose data?** No. Pause is reversible; nothing you queued
 before the pause is lost. Resume the agent and pending work continues.
 
-## `pairing_request_expired`
+## Agent runtime signature could not be verified
 
-**What you see:** pairing a new agent fails with a message like
-"pairing request expired" or "the pairing window has closed".
+**Sign & authorize** remains disabled when the signed response is invalid,
+expired or for a different request.
 
-**What it means:** the 10-minute window between starting agent pairing
-and completing it elapsed before you finished. The pairing handshake is
-deliberately short-lived to limit the risk of a stale pairing being
-hijacked.
-
-**What to do:**
-
-1. Start the pairing flow again from **Settings → Agents → Add new
-   agent**.
-2. This time, complete each step without leaving the screen for long.
-3. If you're consistently hitting the timeout, check your device
-   clock. The pairing flow needs your device clock to be within ~5
-   minutes of real time; if your clock is wrong, every pairing will
-   fail. On macOS: **System Settings → General → Date & Time → Set
-   automatically**. On Windows: **Settings → Time & language → Date &
-   time → Set time automatically**.
-4. If the clock is fine but pairing still fails, capture the
-   timestamps from both your client and the agent's client and share
-   them with support.
-
-**Will I lose data?** No. An expired pairing produces no side effects;
-you can simply retry.
+1. Open **Settings → Agents** and select the intended Agent. Check the account,
+   Station and runtime key fingerprint.
+2. Paste the runtime's current public key claim. Select the content permissions
+   and runtime services you want to grant.
+3. Send the displayed request to that runtime. Paste the complete signed
+   response into the same form. Changing the selection creates a new request,
+   so obtain a fresh signature after any change.
+4. Review the verified response and the keys this authorization will replace
+   before selecting **Sign & authorize**. If the Agent changed while you were
+   reviewing it, refresh the details and check the current permissions again.
 
 ## `handle_homograph_forbidden`
 
@@ -120,8 +108,8 @@ three common causes:
 
 1. Leave the call cleanly (don't just close the window) and rejoin.
    The rejoin issues a fresh token bound to the current focus.
-2. If rejoin fails the same way, check your device clock as described
-   under `pairing_request_expired` above.
+2. If rejoin fails the same way, check that your device uses automatic
+   date and time settings.
 3. If both rejoin and clock are fine, the realm may have a media
    service configuration issue — contact your realm admin and provide
    the timestamp and call ID.

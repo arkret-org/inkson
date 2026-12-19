@@ -3,7 +3,7 @@
 //! Every write the panel can issue lives here as one named method on
 //! [`AgentAdminController`], the bundle of Signals those writes fold their
 //! outcome back into. The rsx above keeps the synchronous half of each click —
-//! read the form, refuse a second in-flight pairing action, set the in-progress
+//! read the form, refuse a second in-flight key action, set the in-progress
 //! phase — and hands the command a value; it no longer carries a hundred-line
 //! `async move` block inside an `onclick`.
 
@@ -84,8 +84,8 @@ pub(super) struct AgentAdminController {
     /// one: every refresh claims the next epoch and drops its own result once
     /// the epoch has moved on.
     pub(super) refresh_epoch: Cage<u64>,
-    /// Invalidates older detail reads when a newer read or accepted pairing
-    /// operation owns the row. Directory refreshes preserve loaded details.
+    /// Invalidates older detail reads when a newer read or accepted key
+    /// operation owns the row. A directory refresh may invalidate old details.
     pub(super) detail_refresh_epoch: Cage<u64>,
     pub(super) selected_agent_id: Cage<String>,
     pub(super) create_mode: Cage<bool>,
@@ -98,10 +98,6 @@ pub(super) struct AgentAdminController {
     pub(super) deactivate_dialog_open: Cage<bool>,
     pub(super) deactivate_confirm: Cage<String>,
     pub(super) key_auth_state: Cage<RuntimeKeyOpState>,
-    /// The one Agent a pairing action is in flight for. Non-empty means every
-    /// other pairing button on the panel is refused, so two renewals can never
-    /// race for the same runtime key.
-
     /// Bumped so the Contacts sidebar re-pulls `agent_page`.
     pub(super) owned_agents_rev: Cage<u64>,
     pub(super) state_store: SharedStateStore,
@@ -151,9 +147,10 @@ fn bump_owned_agents_rev(owned_agents_rev: Cage<u64>) {
 }
 
 impl AgentAdminController {
-    /// Re-pull the Agent directory, keeping any detail already loaded.
+    /// Refresh the directory and re-read the selection against the same session.
     pub(super) fn refresh_agents(self, base: String, api_token: String) {
-        let _context = self.context.clone();
+        let generation = self.context.session_generation.get_untracked();
+        let account = self.context.active_account.get_untracked();
         let owner = self.owner.clone();
         let Self {
             agents,
@@ -172,52 +169,45 @@ impl AgentAdminController {
             list_status.revise(String::clear);
             {
                 let _ = scope.owner().spawn(async move {
+                    let current = || {
+                        self.context.session_matches(generation, &account)
+                            && refresh_epoch.is_alive()
+                            && refresh_epoch.get_untracked() == request_epoch
+                    };
                     crate::runtime_helpers::sleep_for(Duration::from_millis(1)).await;
-                    if api_token.trim().is_empty() {
-                        if refresh_epoch.get_untracked() != request_epoch {
-                            return;
-                        }
-                        list_phase.revise(|phase| *phase = AgentListPhase::SignInRequired);
-                        list_status.revise(|value| {
-                            let next = "Sign in to load your agents.".to_owned();
-                            *value = next;
-                        });
+                    if !current() {
                         return;
                     }
-                    match with_authed_sdk_client(&base, api_token, |http| async move {
-                        http.agent_list().await.map_err(anyhow::Error::from)
-                    })
-                    .await
-                    {
+                    if api_token.trim().is_empty() {
+                        list_phase.revise(|phase| *phase = AgentListPhase::SignInRequired);
+                        list_status.revise(|value| *value = "Sign in to load your agents.".into());
+                        return;
+                    }
+                    let response =
+                        with_authed_sdk_client(&base, api_token.clone(), |http| async move {
+                            garth::agent_runtime::owned_agents(&http)
+                                .await
+                                .map_err(anyhow::Error::from)
+                        })
+                        .await;
+                    if !current() {
+                        return;
+                    }
+                    match response {
                         Ok(resp) => {
-                            if refresh_epoch.get_untracked() != request_epoch {
-                                return;
-                            }
-                            let total = resp.len();
-                            let rows: Vec<AgentView> = resp
-                                .into_iter()
-                                .filter_map(agent_view_from_directory_row)
-                                .collect();
-                            let skipped = total.saturating_sub(rows.len());
-                            if skipped > 0 {
-                                list_status.revise(|value| {
-                                    let next =
-                                        format!("Skipped {} invalid agent row(s).", skipped,);
-                                    *value = next;
-                                });
-                            } else {
-                                list_status.revise(|value| {
-                                    let next = String::new();
-                                    *value = next;
-                                });
-                            }
-                            agents.revise(|current| replace_agent_directory(current, rows));
+                            let selected = self.selected_agent_id.get_untracked();
+                            let reload = resp.iter().any(|row| row.agent_id.as_str() == selected);
+                            agents.revise(|current| replace_agent_directory(current, resp));
                             list_phase.revise(|phase| *phase = AgentListPhase::Ready);
+                            if reload {
+                                self.load_agent_details(base, api_token, selected);
+                            } else {
+                                self.detail_refresh_epoch
+                                    .revise(|epoch| *epoch = epoch.saturating_add(1));
+                                self.runtime_target.revise(|target| *target = None);
+                            }
                         }
                         Err(err) => {
-                            if refresh_epoch.get_untracked() != request_epoch {
-                                return;
-                            }
                             list_phase.revise(|phase| *phase = AgentListPhase::Failed);
                             list_status.revise(|value| {
                                 let next = format!("Failed to load agents: {}", err.display());
@@ -230,73 +220,84 @@ impl AgentAdminController {
         };
     }
 
-    /// Load the authoritative detail row for one Agent and upsert it.
+    /// Publish details only while the same device, session and selection own this read.
     pub(super) fn load_agent_details(self, base: String, api_token: String, id: String) {
         let context = self.context.clone();
-        let Some(controller) = context.active_account.get_untracked() else {
+        let generation = context.session_generation.get_untracked();
+        let account = context.active_account.get_untracked();
+        if account.is_none() || id.is_empty() || self.selected_agent_id.get_untracked() != id {
+            return;
+        }
+        let Some(scope) = self.owner.upgrade() else {
             return;
         };
-        let owner = self.owner.clone();
-        let Self {
-            agents,
-            last_op_status,
-            detail_refresh_epoch,
-            ..
-        } = self.clone();
-        let request_epoch = (detail_refresh_epoch.get_untracked()).saturating_add(1);
-        detail_refresh_epoch.revise(|value| {
-            let next = request_epoch;
-            *value = next;
-        });
-        if let Some(scope) = owner.upgrade() {
-            {
-                let _ = scope.owner().spawn(async move {
-                    if id.trim().is_empty() {
-                        return;
-                    }
-                    match fetch_agent_details(&base, &api_token, &controller.authority, &id).await {
-                        Ok(view) => {
-                            if let Some(account) = context.active_account.get_untracked()
-                                && let Ok(vault) = crate::outbound_store::InksonOutboundStore::open(
-                                    &account.authority,
-                                    crate::outbound_store::OutboundLane::Standard,
-                                )
-                                && let Ok(target) = vault
-                                    .agent_runtime_target(&account.authority, &base, &id)
-                                    .await
-                            {
-                                let target = trusted_runtime_target(&base, target.as_ref()).await;
-                                if detail_refresh_epoch.get_untracked() == request_epoch
-                                    && context.active_account.get_untracked().is_some_and(
-                                        |current| current.authority == account.authority,
-                                    )
-                                {
-                                    self.runtime_target.revise(|value| *value = target);
-                                }
-                            }
-                            agents.revise(|rows| {
-                                apply_agent_detail_read(
-                                    rows,
-                                    view,
-                                    request_epoch,
-                                    detail_refresh_epoch.get_untracked(),
-                                )
-                            });
-                        }
-                        Err(err) => {
-                            if detail_refresh_epoch.get_untracked() != request_epoch {
-                                return;
-                            }
-                            last_op_status.revise(|value| {
-                                let next =
-                                    format!("Failed to load agent details: {}", err.display());
-                                *value = next;
-                            })
-                        }
-                    }
-                });
+        let epoch = self.detail_refresh_epoch;
+        let request = epoch.get_untracked().saturating_add(1);
+        epoch.revise(|value| *value = request);
+        self.runtime_target.revise(|value| *value = None);
+        let _ = scope.owner().spawn(async move {
+            let Some(controller) = account.as_ref() else {
+                return;
             };
-        };
+            let current = || {
+                context.session_matches(generation, &account)
+                    && epoch.is_alive()
+                    && epoch.get_untracked() == request
+                    && self.selected_agent_id.get_untracked() == id
+            };
+            if !current() {
+                return;
+            }
+            let result = fetch_agent_details(&base, &api_token, &controller.authority, &id).await;
+            if !current() {
+                return;
+            }
+            let view = match result {
+                Ok(view) => view,
+                Err(err) => {
+                    self.last_op_status.revise(|value| {
+                        *value = format!("Failed to load agent details: {}", err.display());
+                    });
+                    return;
+                }
+            };
+            let mut target = None;
+            if let Ok(vault) = crate::outbound_store::InksonOutboundStore::open(
+                &controller.authority,
+                crate::outbound_store::OutboundLane::Standard,
+            ) && let Ok(receipt) = vault
+                .agent_runtime_target(&controller.authority, &base, &id)
+                .await
+                && current()
+            {
+                target = trusted_runtime_target(&base, receipt.as_ref()).await;
+            }
+            if !current() {
+                return;
+            }
+            self.agents.revise(|rows| {
+                if let Some(row) = rows.iter_mut().find(|row| agent_id(row) == id) {
+                    *row = view;
+                }
+            });
+            self.runtime_target.revise(|value| *value = target);
+        });
+    }
+
+    fn invalidate_key_details(&self, id: &str) {
+        self.refresh_epoch
+            .revise(|epoch| *epoch = epoch.saturating_add(1));
+        if self.selected_agent_id.get_untracked() == id {
+            self.detail_refresh_epoch
+                .revise(|epoch| *epoch = epoch.saturating_add(1));
+            self.runtime_target.revise(|target| *target = None);
+        }
+        self.agents.revise(|rows| {
+            if let Some(row) = rows.iter_mut().find(|row| agent_id(row) == id) {
+                row.key_state = None;
+            }
+        });
+        bump_owned_agents_rev(self.owned_agents_rev);
     }
 
     /// Pause or resume an Agent. The lifecycle Event rides its own request
@@ -1032,7 +1033,6 @@ impl AgentAdminController {
         let owner = self.owner.clone();
         let Self {
             last_op_status,
-            owned_agents_rev,
             key_auth_state,
             ..
         } = self.clone();
@@ -1114,8 +1114,7 @@ impl AgentAdminController {
                     last_op_status.revise(|v| {
                         *v = format!("Authorized runtime key ({fingerprint}).");
                     });
-                    bump_owned_agents_rev(owned_agents_rev);
-                    refresh.load_agent_details(base, api_token, id);
+                    refresh.invalidate_key_details(&id);
                 }
                 Err(error) => {
                     let msg = error.display();
@@ -1138,7 +1137,6 @@ impl AgentAdminController {
         let owner = self.owner.clone();
         let Self {
             last_op_status,
-            owned_agents_rev,
             key_auth_state,
             ..
         } = self.clone();
@@ -1175,8 +1173,7 @@ impl AgentAdminController {
                 Ok(()) => {
                     key_auth_state.revise(|v| *v = RuntimeKeyOpState::Idle);
                     last_op_status.revise(|v| *v = format!("Revoked key {}.", key_id.as_str()));
-                    bump_owned_agents_rev(owned_agents_rev);
-                    refresh.load_agent_details(base, api_token, id);
+                    refresh.invalidate_key_details(&id);
                 }
                 Err(error) => {
                     let msg = error.display();

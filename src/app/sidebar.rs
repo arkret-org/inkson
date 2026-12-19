@@ -106,25 +106,7 @@ pub(super) fn sidebar_text_matches_query(normalized_query: &str, values: &[&str]
             .any(|value| value.to_ascii_lowercase().contains(normalized_query))
 }
 
-/// The Contacts sidebar is a chat surface: only lifecycle-active agents with
-/// an effective runtime key belong here. A replacement pairing keeps the
-/// existing authorization effective, while bootstrap-pending and expired
-/// agents stay in Settings → My Agents. Keeping this filter in one place
-/// ensures the initial load and the `owned_agents_rev`-driven reload agree.
-pub(crate) fn active_agents_only(
-    agents: Vec<arkret_sdk::AgentProjection>,
-) -> Vec<arkret_sdk::AgentProjection> {
-    agents
-        .into_iter()
-        .filter(|agent| {
-            matches!(agent.lifecycle, arkret_sdk::AgentLifecycleState::Active)
-                && matches!(
-                    crate::views::agents::model::agent_projection_runtime_state(agent),
-                    arkret_sdk::AgentRuntimeState::Ready
-                )
-        })
-        .collect()
-}
+pub(crate) use garth::agent_runtime::active_agents_only;
 
 /// Re-pull only the signed-in account's owned agents for the Contacts sidebar,
 /// leaving human contacts untouched. Driven by `SessionContext::owned_agents_rev`
@@ -150,7 +132,9 @@ pub(super) fn load_own_agents_for_sidebar(
     let owner = scope.downgrade();
     if let Err(error) = scope.spawn(async move {
         match crate::transport::auth::with_authed_sdk_client(&base, api_token, |http| async move {
-            http.agent_list().await.map_err(anyhow::Error::from)
+            garth::agent_runtime::owned_agents(&http)
+                .await
+                .map_err(anyhow::Error::from)
         })
         .await
         {

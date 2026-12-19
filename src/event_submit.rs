@@ -2353,7 +2353,10 @@ impl EventSubmitter {
         if let Some(strand) = store.completed_creator_discussion(realm).await? {
             return Ok(strand);
         }
-        let actor = intent.owner_actor_id().require_signing_principal_id()?.as_str();
+        let actor = intent
+            .owner_actor_id()
+            .require_signing_principal_id()?
+            .as_str();
         let mut strand_id: Option<String> = None;
         for step in [CreatorDiscussionStep::Create, CreatorDiscussionStep::Select] {
             let submission =
@@ -4949,7 +4952,7 @@ fn account_authority_http_client(
         // Account enrollment and refresh already use the same exception. It is
         // restricted by the SDK to loopback hosts, so production HTTP origins
         // remain rejected while the joint local stack can complete the
-        // controller-approved Agent runtime pairing flow.
+        // controller-approved Agent runtime authorization.
         .allow_insecure_localhost()
         .build()
         .map_err(anyhow::Error::from)

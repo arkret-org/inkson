@@ -1,22 +1,19 @@
 //! Agent settings panel.
 //!
 //! This view is deliberately limited to settings backed by live server
-//! calls: the agent directory row, runtime pairing/key state, lifecycle,
+//! calls: the agent directory row, runtime key state, lifecycle,
 //! capability grants, and lifecycle controls. Per-Realm participation is
 //! configured from that Realm's Members area.
 
 use std::rc::Rc;
 use std::time::Duration;
 
-use arkret_models_collaboration::agent_operations::{
-    AgentLifecycleState, AgentRuntimeState, AgentView, KeyState,
-};
+use arkret_models_collaboration::agent_operations::{AgentLifecycleState, AgentView, KeyState};
 use glory::{Cage, Scope};
 
 use super::model::{
     AgentGrantPreset, AgentServiceScopePreset, PresetLabel, agent_lifecycle_wire,
-    agent_runtime_state_wire, agent_view_from_directory_row, key_state_runtime_state,
-    requested_scope_for_presets,
+    agent_runtime_state_wire, requested_scope_for_presets,
 };
 use crate::presentation::{InksonContext, SharedStateStore, View};
 use crate::routes::Route;
@@ -148,19 +145,42 @@ fn session_page(
     let refresh_context = context.clone();
     let previous = Rc::new(std::cell::RefCell::new(None));
     scope.effect(move || {
-        let key = (
+        let session = (
+            refresh_context.session_generation.get(),
+            refresh_context.base_url.get(),
             refresh_context.token.get(),
-            refresh_context.owned_agents_rev.get(),
+            refresh_context
+                .active_account
+                .get()
+                .map(|a| (a.authority, a.device_id)),
         );
+        let key = (session.clone(), refresh_context.owned_agents_rev.get());
         if previous.borrow().as_ref() == Some(&key) {
             return;
         }
-        *previous.borrow_mut() = Some(key.clone());
-        if !key.0.trim().is_empty() {
+        let changed = previous
+            .replace(Some(key))
+            .is_some_and(|(old, _)| old != session);
+        if changed {
+            refresh.agents.revise(Vec::clear);
+            refresh.selected_agent_id.revise(String::clear);
+            refresh.runtime_target.revise(|target| *target = None);
             refresh
-                .clone()
-                .refresh_agents(refresh_context.base_url.get(), key.0);
+                .detail_refresh_epoch
+                .revise(|value| *value = value.saturating_add(1));
         }
+        let (_, base, token, account) = session;
+        if token.trim().is_empty() || account.is_none() {
+            refresh
+                .refresh_epoch
+                .revise(|value| *value = value.saturating_add(1));
+            refresh
+                .list_phase
+                .revise(|phase| *phase = AgentListPhase::SignInRequired);
+            refresh.list_status.revise(String::clear);
+            return;
+        }
+        refresh.clone().refresh_agents(base, token);
     });
     let query = scope.cage(String::new());
     let search = scope.bond(move || query.get().trim().to_lowercase());
@@ -185,7 +205,6 @@ fn session_page(
     });
     let detail_context = context.clone();
     scope.effect(move || {
-        let _ = detail_context.owned_agents_rev.get();
         let id = details.selected_agent_id.get();
         if !id.is_empty() {
             details.clone().load_agent_details(

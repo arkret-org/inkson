@@ -8,10 +8,6 @@ use super::{BuiltinTranslationDict, TranslationDict, UiLocale};
 fn add_r3_error_keys_zh(dict: &mut BuiltinTranslationDict) {
     dict.set("app.switch_view", "切换视图");
     dict.set(
-        "error.agent.pairing_request_expired",
-        "配对请求已过期 — 请重新发起配对并重新扫描。",
-    );
-    dict.set(
         "error.agent.proof_invalid",
         "证明签名验证失败 — 请重新签名后再试。",
     );
@@ -2995,7 +2991,6 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("realm_admin.roster.agent_ready", "就绪");
     dict.set("realm_admin.roster.agent_replacing", "等待替换运行时");
     dict.set("realm_admin.roster.agent_active", "活跃");
-    dict.set("realm_admin.roster.agent_expired", "配对已过期");
     dict.set("realm_admin.roster.agent_paused", "已暂停");
     dict.set("realm_admin.roster.agent_deactivated", "已停用");
     dict.set("realm_admin.roster.in_realm", "已在 Realm 中");
@@ -3073,10 +3068,6 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("agents.enabled", "启用 Agent");
     dict.set("agents.setup_incomplete", "设置未完成");
     dict.set("agents.expired", "已过期");
-    dict.set(
-        "agents.pairing_expired_help",
-        "重新配对以获取新的配对码和二维码。",
-    );
     dict.set("agents.services_required", "请至少选择一项运行端服务。");
     dict.set("agents.slug", "Agent 名称（标识）");
     dict.set(
@@ -4603,108 +4594,6 @@ fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("device_pair.err_approval_failed", "无法批准该设备:{error}");
     dict.set("device_pair.reject", "拒绝");
     dict.set("device_pair.approve", "批准");
-    dict.set(
-        "agent_runtime.aria_label",
-        "有代理运行时正在请求访问你的账户",
-    );
-    dict.set("agent_runtime.title", "连接代理");
-    dict.set("agent_runtime.subtitle", "代理配对");
-    dict.set(
-        "agent_runtime.body",
-        "核对代理应用中的 8 位数字，然后批准此连接。",
-    );
-    dict.set(
-        "agent_runtime.replacement_warning",
-        "这将替换一个处于活跃或暂停状态的代理的运行时密钥。",
-    );
-    dict.set("agent_runtime.slug", "标识:{slug}");
-    dict.set("agent_runtime.compare_code", "批准前请比对此代码");
-    dict.set("agent_runtime.permissions", "请求的权限");
-    dict.set(
-        "agent_runtime.scope_ceiling",
-        "仅限你另外授权的对话和内容；具体资源限制见详情。",
-    );
-    dict.set(
-        "agent_runtime.until_revoked",
-        "连接授权持续有效，直到你撤销。",
-    );
-    dict.set("agent_runtime.technical_details", "技术详情");
-    dict.set("agent_runtime.error_details", "错误详情");
-    dict.set("agent_runtime.agent_id", "代理身份");
-    dict.set("agent_runtime.station", "服务器身份");
-    dict.set("agent_runtime.verification_method", "密钥标识");
-    dict.set("agent_runtime.requested_scope", "完整权限范围");
-    dict.set("agent_runtime.replaced_authorizations", "被替换的连接");
-    dict.set("agent_runtime.permission_read", "读取已授权的内容");
-    dict.set(
-        "agent_runtime.permission_metadata",
-        "读取已授权对象的元数据",
-    );
-    dict.set("agent_runtime.permission_post", "在已授权的对话中发送消息");
-    dict.set("agent_runtime.permission_react", "回应消息");
-    dict.set("agent_runtime.permission_draft", "提交草稿和操作供你批准");
-    dict.set("agent_runtime.permission_organize", "组织对话和关联");
-    dict.set(
-        "agent_runtime.permission_discover_realms",
-        "查看此 Agent 已加入的 Realm",
-    );
-    dict.set(
-        "agent_runtime.permission_sync",
-        "接收更新并在重连后补齐消息",
-    );
-    dict.set("agent_runtime.permission_submit", "提交已授权的操作");
-    dict.set(
-        "agent_runtime.permission_encrypted",
-        "收发加密消息并管理消息密钥",
-    );
-    dict.set("agent_runtime.permission_presence", "发送在线活动信号");
-    dict.set(
-        "agent_runtime.permission_resources",
-        "读取已授权内容附带的资源",
-    );
-    dict.set("agent_runtime.permission_other", "额外权限：{action}");
-    dict.set(
-        "agent_runtime.error_network",
-        "无法连接配对服务。请检查连接后重试。",
-    );
-    dict.set(
-        "agent_runtime.error_pending",
-        "批准已提交，正在等待激活。请先等待代理连接，无需重新配对。",
-    );
-    dict.set(
-        "agent_runtime.error_failed",
-        "无法完成配对。请展开错误详情查看实际原因。",
-    );
-    dict.set(
-        "agent_runtime.permission_review",
-        "代你执行的操作需要你逐次批准",
-    );
-    dict.set("agent_runtime.runtime_key", "运行时密钥");
-    dict.set("agent_runtime.pairing_expires", "配对码于 {time} 过期");
-    dict.set("agent_runtime.rejecting", "正在拒绝请求并更换配对代码…");
-    dict.set("agent_runtime.rejected", "已拒绝请求并更换配对代码。");
-    dict.set(
-        "agent_runtime.err_rotate_failed",
-        "无法更换配对代码。{error}",
-    );
-    dict.set("agent_runtime.reject_rotate", "拒绝并更换代码");
-    dict.set("agent_runtime.dismiss", "忽略");
-    dict.set("agent_runtime.err_no_account", "请先登录,再批准。");
-    dict.set(
-        "agent_runtime.err_invalid_request",
-        "运行时密钥请求无效。{error}",
-    );
-    dict.set("agent_runtime.approving", "正在批准代理运行时…");
-    dict.set(
-        "agent_runtime.approved_current",
-        "运行时密钥已批准（{id}）。",
-    );
-    dict.set(
-        "agent_runtime.err_approval_failed",
-        "无法批准运行时密钥。{error}",
-    );
-    dict.set("agent_runtime.approving_button", "正在批准…");
-    dict.set("agent_runtime.approve", "批准");
     dict.set("manage.realms_title", "管理 Realm");
     dict.set("manage.realms_start_title", "新建或加入 Realm");
     dict.set(

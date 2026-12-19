@@ -481,40 +481,17 @@ async fn reconcile_existing_sidecar_leaves(
             recipient.agent_account_id.station_id == authority.station_id,
             "Sidecar Agent has another home Station"
         );
-        let agent = &recipient.agent_account_id.principal_id;
-        let detail = http.agent_get(agent.as_str()).await?;
+        let actor = arkret_sdk::ActorId::account(recipient.agent_account_id.clone());
+        let endpoint = garth::agent_runtime::current_owned_agent_endpoint(
+            &http,
+            &actor,
+            authority,
+            &garth::SystemClock,
+        )
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("Sidecar Agent is unavailable"))?;
         guard()?;
-        anyhow::ensure!(
-            detail.agent.lifecycle == arkret_sdk::AgentLifecycleState::Active,
-            "Sidecar desired Agent is not active"
-        );
-        let keys = detail
-            .key_state
-            .ok_or_else(|| anyhow::anyhow!("Sidecar desired Agent has no runtime authorization"))?;
-        anyhow::ensure!(
-            keys.controller_account_id == *authority && keys.agent_id == *agent,
-            "Sidecar runtime authorization changed its complete controller"
-        );
-        let key = keys
-            .active_authorizations
-            .iter()
-            .find(|key| {
-                key.expires_at
-                    .is_none_or(|expiry| expiry > crate::clock::now_utc())
-            })
-            .ok_or_else(|| anyhow::anyhow!("Sidecar runtime key is not current"))?;
-        expected.push((
-            arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
-                agent.clone(),
-                authority.station_id.clone(),
-            )),
-            arkret_sdk::MlsEndpointIdentity::agent_runtime(
-                agent.clone(),
-                key.verification_method.clone(),
-                key.authorized_event_ref.clone(),
-            )?,
-            None,
-        ));
+        expected.push((actor, endpoint, None));
     }
     trace_preparation_stage("roster_signed_current_started");
     let (current, current_source) = sidecar_snapshot_read(
@@ -892,34 +869,20 @@ async fn reconcile_sidecar_mls_attempt(
             }) {
                 continue;
             }
-            let agent_view = http.agent_get(agent.as_str()).await?;
-            guard()?;
-            anyhow::ensure!(
-                agent_view.agent.lifecycle == arkret_sdk::AgentLifecycleState::Active,
-                "Sidecar desired Agent is no longer active"
-            );
-            let keys = agent_view
-                .key_state
-                .ok_or_else(|| anyhow::anyhow!("Sidecar Agent runtime key is unavailable"))?;
-            anyhow::ensure!(
-                keys.controller_account_id == *authority && keys.agent_id == agent,
-                "Sidecar Agent runtime belongs to another controller or principal"
-            );
-            let key = keys
-                .active_authorizations
-                .iter()
-                .find(|key| {
-                    key.expires_at
-                        .is_none_or(|expiry| expiry > crate::clock::now_utc())
-                })
-                .ok_or_else(|| {
-                    anyhow::anyhow!("Sidecar Agent has no current authorized runtime key")
-                })?;
-            arkret_sdk::MlsEndpointIdentity::agent_runtime(
+            let actor = arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
                 agent.clone(),
-                key.verification_method.clone(),
-                key.authorized_event_ref.clone(),
-            )?
+                authority.station_id.clone(),
+            ));
+            let endpoint = garth::agent_runtime::current_owned_agent_endpoint(
+                &http,
+                &actor,
+                authority,
+                &garth::SystemClock,
+            )
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("Sidecar Agent is unavailable"))?;
+            guard()?;
+            endpoint
         };
         let checkpoint = state
             .read(|store| store.mls_checkpoint_for_scope_and_group(&scope, group_id.as_str()))

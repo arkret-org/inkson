@@ -180,10 +180,15 @@ async fn join_basis(
     session_matches(&context, controller)?;
     // This registered self-resource operation is scoped to verified ownership;
     // a roster display's fallback controller is never authority material.
-    let resource = http.agent_get(agent.principal_id.as_str()).await?;
     anyhow::ensure!(
-        resource.agent.agent_id == agent.principal_id
-            && resource.agent.lifecycle != arkret_sdk::AgentLifecycleState::Deactivated,
+        agent.station_id == controller.station_id,
+        "Agent belongs to another Station"
+    );
+    let resource =
+        garth::agent_runtime::controller_view(http, controller, agent.principal_id.as_str())
+            .await?;
+    anyhow::ensure!(
+        resource.agent.lifecycle != arkret_sdk::AgentLifecycleState::Deactivated,
         "Agent ownership/lifecycle is unavailable"
     );
     // Since-join members need not read the old create Event. The authenticated

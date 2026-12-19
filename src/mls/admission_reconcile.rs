@@ -78,7 +78,13 @@ async fn submit_mls_admission_for_invitee(
     // Direct Conversations; it has no human invite-accepting device route.
     let target_agent = if target_device_id_override.is_none() {
         let http = api.sdk_http_client()?;
-        current_owned_agent_endpoint(&http, &invitee_actor, &account.authority).await?
+        garth::agent_runtime::current_owned_agent_endpoint(
+            &http,
+            &invitee_actor,
+            &account.authority,
+            &garth::SystemClock,
+        )
+        .await?
     } else {
         None
     };
@@ -282,50 +288,6 @@ async fn submit_mls_admission_for_invitee(
         "submitted MLS admission for accepted Commit and Welcome delivery"
     );
     Ok(Some(next_epoch))
-}
-
-/// Resolve the current authorized runtime, never a stale local Agent projection.
-pub(super) async fn current_owned_agent_endpoint(
-    http: &arkret_sdk::http_client::Client,
-    invitee_actor: &arkret_sdk::ActorId,
-    controller: &arkret_sdk::AccountId,
-) -> anyhow::Result<Option<arkret_sdk::MlsEndpointIdentity>> {
-    Ok(
-        match http
-            .agent_get(invitee_actor.require_signing_principal_id()?.as_str())
-            .await
-        {
-            Ok(view) => {
-                anyhow::ensure!(
-                    view.agent.lifecycle == arkret_sdk::AgentLifecycleState::Active,
-                    "Agent is not active"
-                );
-                let keys = view
-                    .key_state
-                    .context("Agent runtime key state is unavailable")?;
-                anyhow::ensure!(
-                    keys.controller_account_id == *controller
-                        && invitee_actor.fixed_route_service_id() == Some(&controller.station_id),
-                    "Agent claim does not belong to the current controller Account"
-                );
-                let key = keys
-                    .active_authorizations
-                    .iter()
-                    .find(|key| {
-                        key.expires_at
-                            .is_none_or(|expiry| expiry > crate::clock::now_utc())
-                    })
-                    .context("Agent has no current authorized runtime key")?;
-                Some(arkret_sdk::MlsEndpointIdentity::agent_runtime(
-                    keys.agent_id,
-                    key.verification_method.clone(),
-                    key.authorized_event_ref.clone(),
-                )?)
-            }
-            Err(arkret_sdk::http_client::Error::Api { status: 404, .. }) => None,
-            Err(error) => return Err(error.into()),
-        },
-    )
 }
 
 /// The authenticated Contact list supplies the peer endpoint for a founding membership,
@@ -831,9 +793,14 @@ pub(crate) async fn reconcile_mls_admissions_for_realm(
         } = &peer
             && *controller_account_id == account.authority
         {
-            let current = current_owned_agent_endpoint(&http, peer_actor, &account.authority)
-                .await?
-                .context("owned Agent has no current runtime endpoint")?;
+            let current = garth::agent_runtime::current_owned_agent_endpoint(
+                &http,
+                peer_actor,
+                &account.authority,
+                &garth::SystemClock,
+            )
+            .await?
+            .context("owned Agent has no current runtime endpoint")?;
             if !group_endpoints.contains(&current) {
                 let peer_actor = peer_actor.to_string();
                 if !pending.iter().any(|(actor, _)| actor == &peer_actor) {
