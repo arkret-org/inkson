@@ -393,11 +393,11 @@ jobs:
         working-directory: inkson
         env:
           PLAYWRIGHT_HTML_OPEN: never
-          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report-preflight
+          PLAYWRIGHT_HTML_OUTPUT_DIR: artifacts/playwright/html-preflight
         # These are the same five regressions in the complete suite below.
         # Fail promptly with diagnostics, then require the complete suite when they pass.
         run: >-
-          npm run e2e -- --reporter=line,html --output=test-results-preflight
+          npm run e2e -- --reporter=line,html --output=artifacts/playwright/e2e-preflight
           --grep ' (?:invite preview disclosed stays loading then visible and only Accept joins|directory search refuses unindexed Realms and exposes only public Realm metadata|realm sidebar separates contact-based direct chats|dashboard summarizes unread notifications from sync projection|configured recovery session can create a Realm)$'
 
       - name: Browser end-to-end tests
@@ -405,6 +405,7 @@ jobs:
         working-directory: inkson
         env:
           PLAYWRIGHT_HTML_OPEN: never
+          PLAYWRIGHT_HTML_OUTPUT_DIR: artifacts/playwright/html
         # Print each failed assertion immediately while the remaining suite runs.
         run: npm run e2e -- --reporter=line,html
 
@@ -414,8 +415,5 @@ jobs:
         with:
           name: inkson-e2e-diagnostics-${{ github.run_id }}
           path: |
-            inkson/test-results/
-            inkson/playwright-report/
-            inkson/test-results-preflight/
-            inkson/playwright-report-preflight/
+            inkson/artifacts/playwright/
           if-no-files-found: ignore

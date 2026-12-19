@@ -8,7 +8,7 @@ const rect = async (locator: Locator) => locator.evaluate((el) => {
   return { x, y, width, height, top, right, bottom, left };
 });
 
-test("short message keeps the trigger inside its header and the menu beside it", async ({ page }) => {
+test("short message keeps the trigger inside its header and the menu beside it", async ({ page }, testInfo) => {
   await mountMessageMenuFixture(page);
   const trigger = page.getByRole("button", { name: "消息操作" });
   const button = await rect(trigger);
@@ -29,7 +29,7 @@ test("short message keeps the trigger inside its header and the menu beside it",
     return [r.left + 4, r.right - 4].every(x => document.elementFromPoint(x, r.top + r.height / 2) === el);
   });
   expect(hits).toBe(true);
-  await page.screenshot({ path: "test-results/layout/message-menu-desktop.png" });
+  await page.screenshot({ path: testInfo.outputPath("message-menu-desktop.png") });
 });
 
 test("the first and only message can open upwards near the feed bottom", async ({ page }) => {
@@ -49,7 +49,7 @@ test("a long message still opens below its header, independent of bubble height"
   expect((await rect(page.getByRole("menu"))).top).toBe((await rect(trigger)).bottom + 6);
 });
 
-test("narrow touch layout preserves badges and usable menu rows", async ({ browser }) => {
+test("narrow touch layout preserves badges and usable menu rows", async ({ browser }, testInfo) => {
   const context = await browser.newContext({ viewport: { width: 360, height: 640 }, isMobile: true, hasTouch: true });
   const mobile = await context.newPage();
   await mountMessageMenuFixture(mobile, { badges: true });
@@ -63,7 +63,7 @@ test("narrow touch layout preserves badges and usable menu rows", async ({ brows
   expect(menu.left).toBeGreaterThanOrEqual(32);
   expect(menu.right).toBeLessThanOrEqual(328);
   expect((await rect(mobile.getByRole("menuitem", { name: "回复", exact: true }))).height).toBeGreaterThanOrEqual(44);
-  await mobile.screenshot({ path: "test-results/layout/message-menu-mobile.png" });
+  await mobile.screenshot({ path: testInfo.outputPath("message-menu-mobile.png") });
   await context.close();
 });
 

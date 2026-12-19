@@ -9,7 +9,7 @@ export default defineConfig({
   testDir: "./tests/contract",
   // Its own output directory, so running it while an e2e run is in flight does
   // not have the two clobbering each other's artifacts.
-  outputDir: "./test-results-contract",
+  outputDir: "./artifacts/playwright/contract",
   timeout: 120_000,
   fullyParallel: false,
   workers: 1,

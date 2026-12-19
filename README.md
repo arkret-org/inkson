@@ -32,29 +32,6 @@ The friendly UI strings live under the `friendly.realm.*` / `friendly.space.*`
 i18n keys in `src/i18n/` (`en.rs` / `zh.rs`); protocol-level identifiers stay reachable via
 **Show technical details** on every actor / object surface.
 
-## Round R4 (protocol review closures)
-
-Spec round 4 (`arkret` range `2a4d39b..a77b995`, 8 commits) brings
-several client-visible changes. The canonical wire-breaking list is this
-section plus the protocol spec history in `../arkret/spec/v1/`.
-
-- **`ak.call.signal` v2** — 13 signal types, required device `proof`,
-  per-`(realm, call, actor, device)` monotonic `sequence`. Seq rollback
-  aborts the call.
-- **Typed `EventsSubscribe` frames** — NDJSON parser switched to
-  `EventsSubscribeFrame`; `dropped` resumes from the embedded cursor,
-  `resync_required` triggers full re-sync, `epoch_rotation` refreshes
-  session keys.
-- **`ServiceDescribe` v2 consumer** — registration requires 17 fields;
-  `trust_domain` mismatch fails the handshake; missing
-  `plaintext_visibility` is treated as untrusted.
-- **`observed_dots` consent revoke UI** — the dot list is rendered;
-  revoking is an explicit user action (no implicit cascade).
-- **`SnapshotBootstrap`** — query response with snapshot hint is
-  accepted; full chunked import is staged.
-- **Late-recovery banner** — sourced from
-  `late_recovery_original_event_id`.
-
 ## User-facing protocol surfaces
 
 See the protocol spec tree (`../arkret/spec/v1/`) for the normative source.

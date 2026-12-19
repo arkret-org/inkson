@@ -33,6 +33,7 @@ const browserProjects = (process.env.INKSON_E2E_BROWSERS ?? "chromium")
 
 export default defineConfig({
   testDir: "./tests/e2e",
+  outputDir: "./artifacts/playwright/e2e",
   timeout: 180_000,
   expect: {
     timeout: 20_000,

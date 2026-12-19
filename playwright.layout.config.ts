@@ -2,7 +2,7 @@ import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
   testDir: "./tests/layout",
-  outputDir: "./test-results/layout",
+  outputDir: "./artifacts/playwright/layout",
   timeout: 30_000,
   workers: 1,
   reporter: "list",
