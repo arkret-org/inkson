@@ -2,6 +2,7 @@
 use std::rc::Rc;
 
 use glory::prelude::*;
+#[cfg(target_arch = "wasm32")]
 use sha2::{Digest, Sha256};
 
 use crate::presentation::widgets::paragraph;
@@ -121,28 +122,47 @@ pub fn realm_security_indicator(
     key: &str,
 ) -> View {
     let state = EncryptionState::from_verified(encrypted);
-    let hint_key = format!(
-        "realm-encryption-{}-{}",
-        scope.id().slot(),
-        &hex::encode(Sha256::digest(key.as_bytes()))[..20]
-    );
-    let mut visual = Some(
-        badge(
-            scope,
-            &context,
-            state,
-            compact,
-            "realm-encryption-indicator",
+    // Apace cannot mount tooltip layers. Keep the same visible badge and
+    // accessible name on native, as on the web trigger.
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = key;
+        Box::new(
+            badge(
+                scope,
+                &context,
+                state,
+                compact,
+                "realm-encryption-indicator",
+            )
+            .name(context.translated(scope, state.title_key())),
         )
-        .name(context.translated(scope, state.title_key())),
-    );
-    Box::new(
-        sapid::tooltip(hint_key)
-            .unstyled()
-            .class("security-state-tooltip")
-            .label(context.translated(scope, state.label_key()))
-            .name(context.translated(scope, state.title_key()))
-            .text(context.translated(scope, state.title_key()))
-            .target(move |target| target.view(visual.take().unwrap_or_else(glory::ui::view))),
-    )
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let hint_key = format!(
+            "realm-encryption-{}-{}",
+            scope.id().slot(),
+            &hex::encode(Sha256::digest(key.as_bytes()))[..20]
+        );
+        let mut visual = Some(
+            badge(
+                scope,
+                &context,
+                state,
+                compact,
+                "realm-encryption-indicator",
+            )
+            .name(context.translated(scope, state.title_key())),
+        );
+        Box::new(
+            sapid::tooltip(hint_key)
+                .unstyled()
+                .class("security-state-tooltip")
+                .label(context.translated(scope, state.label_key()))
+                .name(context.translated(scope, state.title_key()))
+                .text(context.translated(scope, state.title_key()))
+                .target(move |target| target.view(visual.take().unwrap_or_else(glory::ui::view))),
+        )
+    }
 }

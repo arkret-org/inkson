@@ -977,3 +977,6 @@ mod tests {
         assert!(!StationFeature::Discussion.ready(Some(&description)));
     }
 }
+
+#[cfg(all(windows, feature = "spec-conformance", feature = "desktop"))]
+pub(crate) mod workspace_login;

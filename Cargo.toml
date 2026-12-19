@@ -245,6 +245,7 @@ arkret-egress-reqwest = { version = "0.3.0", path = "../arkret-rust-sdk/crates/e
 arkret-sdk = { workspace = true, features = ["client", "mls", "signer", "tls-rustls", "keystore-macos", "keystore-linux", "keystore-windows"] }
 fs2 = "0.4.3"
 garth = { version = "0.3.0", path = "../garth", default-features = false, features = ["native", "public-mls-history"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs"] }
 reqwest = { workspace = true, default-features = false, features = ["json", "multipart", "rustls", "stream", "form"] }
 rusqlite = { version = "0.40.2", features = ["bundled"] }
 sentry = { workspace = true, default-features = false, features = ["backtrace", "contexts", "panic", "reqwest", "rustls"] }

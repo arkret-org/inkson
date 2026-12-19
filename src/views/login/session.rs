@@ -573,6 +573,14 @@ impl PreparedOidcAuthorization {
         let expected = state.clone();
         let (tx, rx) = tokio::sync::oneshot::channel();
         std::thread::spawn(move || {
+            #[cfg(all(windows, feature = "spec-conformance", feature = "desktop"))]
+            if crate::conformance::workspace_login::enabled() {
+                let _ = tx.send(crate::conformance::workspace_login::authorize(
+                    &self.authorize_url,
+                    &expected,
+                ));
+                return;
+            }
             let _ = tx.send(crate::identity::account_auth::loopback::receive(
                 &self.authorize_url,
                 &expected,

@@ -29,6 +29,14 @@ fn start(source: &str) -> anyhow::Result<Player> {
         .context("Ogg required")?;
     ensure!(encoded.len() <= 2_796_204);
     let audio = zeroize::Zeroizing::new(base64::engine::general_purpose::STANDARD.decode(encoded)?);
+    #[cfg(all(windows, feature = "spec-conformance", feature = "desktop"))]
+    if crate::conformance::workspace_login::enabled() {
+        println!(
+            "INKSON_WORKSPACE_AUDIO={}",
+            arkret_canonical::sha256_hex(&audio)
+        );
+        return start_audio(&audio, true);
+    }
     start_audio(&audio, false)
 }
 

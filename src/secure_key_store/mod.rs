@@ -391,6 +391,13 @@ impl Drop for DefaultSecureKeyStoreTestGuard {
 /// default to the IndexedDB + SubtleCrypto-non-extractable tier before
 /// signer bootstrap.
 pub fn default_secure_key_store(service_name: &str) -> Arc<dyn SecureKeyStore + Send + Sync> {
+    #[cfg(all(windows, feature = "spec-conformance", feature = "desktop"))]
+    if crate::conformance::workspace_login::enabled() {
+        static STORE: std::sync::OnceLock<Arc<MemorySecureKeyStore>> = std::sync::OnceLock::new();
+        return STORE
+            .get_or_init(|| Arc::new(MemorySecureKeyStore::default()))
+            .clone();
+    }
     #[cfg(test)]
     if let Some(store) = TEST_SECURE_KEY_STORE.with(|current| current.borrow().clone()) {
         return store;

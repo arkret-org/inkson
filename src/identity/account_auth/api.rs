@@ -109,7 +109,12 @@ fn bound_sessions_url(
 pub async fn fetch_oidc_discovery(discovery_url: &str) -> anyhow::Result<OidcDiscoveryDocument> {
     let url = Url::parse(discovery_url)
         .with_context(|| format!("invalid OIDC discovery URL: {discovery_url}"))?;
+    #[cfg(target_arch = "wasm32")]
     let client = Client::new();
+    #[cfg(not(target_arch = "wasm32"))]
+    let client = arkret_egress_reqwest::apply_explicit_tls_roots(Client::builder())
+        .map_err(anyhow::Error::msg)?
+        .build()?;
     let mut total_wait = Duration::ZERO;
     let mut attempt = 0_u32;
 

@@ -146,6 +146,8 @@ pub fn run_native() -> Result<(), Box<dyn std::error::Error>> {
     use glory::apace::shell::{Shell, WindowApp, WindowAttributes};
     use glory::ui::Widget;
 
+    #[cfg(all(windows, feature = "spec-conformance", feature = "desktop"))]
+    crate::conformance::workspace_login::prepare()?;
     let loader = Arc::new(Loader::new(LoadConfig {
         mounts: BTreeMap::from([("inkson".to_owned(), asset_directory()?.canonicalize()?)]),
         ..Default::default()

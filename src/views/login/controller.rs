@@ -247,6 +247,11 @@ impl LoginController {
                     None => (None, None),
                 }
             };
+            #[cfg(all(windows, feature = "spec-conformance", feature = "desktop"))]
+            let (expected_principal,expected_device) = match crate::conformance::workspace_login::DEVICE.get() {
+                Some(device) => (Some(device.principal.clone()),Some(device.device.clone())),
+                None => (expected_principal,expected_device),
+            };
             let pending_store =
                 crate::secure_key_store::PendingLocalStore::new(pending_device_id.clone());
             if !resume_account_handoff {

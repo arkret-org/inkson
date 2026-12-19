@@ -567,6 +567,10 @@ pub(crate) fn panel(scope: &Scope, context: Rc<InksonContext>, parent: ScopeRef)
                 if monitor.await.is_err() && weak.upgrade().is_some()
                     && matches!(selection.get_untracked(), Selection::Open(ref item, opened) if opened == epoch && **item == row)
                 {
+                    #[cfg(all(windows, feature = "spec-conformance", feature = "desktop"))]
+                    if crate::conformance::workspace_login::enabled() {
+                        eprintln!("Inkson workspace monitor invalidated selection");
+                    }
                     selection.revise(|item| *item = Selection::Revoked);
                 }
             });
@@ -599,6 +603,11 @@ pub(crate) fn panel(scope: &Scope, context: Rc<InksonContext>, parent: ScopeRef)
                     widgets::paragraph("muted", tr("call.history_empty"))
                 }
                 Output::List(rows) => history_rows(rows, move |row| {
+                    #[cfg(all(windows, feature = "spec-conformance", feature = "desktop"))]
+                    if crate::conformance::workspace_login::enabled() {
+                        let CurrentState::Value { revision, .. } = &row;
+                        println!("INKSON_WORKSPACE_SELECTED={}", revision.commit_id);
+                    }
                     selection.revise(|next| *next = Selection::Open(Box::new(row), current_epoch));
                 }),
             },

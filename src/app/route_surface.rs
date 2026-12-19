@@ -217,13 +217,29 @@ pub(super) fn surface(
         Route::RealmMembers { .. } | Route::RealmAdmin { .. } | Route::RealmAdminSection { .. } => {
             crate::views::realm_admin::page(scope, context.clone(), route.clone())
         }
-        Route::Realm { realm_id } => crate::views::kanban::page(
-            scope,
-            context.clone(),
-            surface
-                .unwrap_or(RealmSurface::Board)
-                .route(realm_id.clone()),
-        ),
+        Route::Realm { realm_id } => {
+            let board = crate::views::kanban::page(
+                scope,
+                context.clone(),
+                surface
+                    .unwrap_or(RealmSurface::Board)
+                    .route(realm_id.clone()),
+            );
+            match arkret_sdk::RealmId::new(realm_id.clone()) {
+                Ok(realm_id) => crate::presentation::widgets::stack(
+                    "realm-with-history",
+                    vec![
+                        crate::views::call::capture_history(
+                            scope,
+                            context.clone(),
+                            arkret_sdk::ScopeRef::Realm { realm_id },
+                        ),
+                        board,
+                    ],
+                ),
+                Err(_) => board,
+            }
+        }
         Route::Kanban
         | Route::KanbanRealm { .. }
         | Route::KanbanBoard { .. }
