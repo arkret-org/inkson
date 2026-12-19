@@ -4490,6 +4490,11 @@ mod tests {
         // replacement while the checkpoint future is pending.
         for variant in 0..7 {
             let (mut projector, _) = retired_account_attempt();
+            // This checkpoint follows a completed cursor bootstrap. The offline
+            // projection fixture has no Station to serve an initial cursor list.
+            projector
+                .read_cursor_baseline
+                .store(true, std::sync::atomic::Ordering::Release);
             let generation = Rc::new(std::cell::Cell::new(1));
             let read_generation = generation.clone();
             projector.generation = ValueReader::new(move || read_generation.get());

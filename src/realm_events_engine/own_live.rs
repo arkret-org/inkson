@@ -1521,7 +1521,7 @@ pub(super) mod tests {
 
     fn content_burst_fixture_with(
         member: bool,
-        last_content: Option<serde_json::Value>,
+        last_envelope: Option<serde_json::Value>,
     ) -> (
         Vec<CommittedEventView>,
         arkret_sdk::RealmStateSnapshot,
@@ -1583,15 +1583,18 @@ pub(super) mod tests {
             ));
         }
         let text = |number| serde_json::json!({"kind":"ak.content.text","body":format!("Content {number}")});
-        let last = last_content.unwrap_or_else(|| text(19));
-        for content in (0..19).map(text).chain(std::iter::once(last)) {
-            entries.push((
-                "ak.message.create".to_owned(),
-                serde_json::json!({
-                    "strand_id":strand_id,"track_name":"discussion",
-                    "content":content
-                }),
-            ));
+        for number in 0..20 {
+            let mut payload = serde_json::json!({
+                "strand_id":strand_id,"track_name":"discussion",
+            });
+            if number == 19
+                && let Some(envelope) = &last_envelope
+            {
+                payload["encrypted_content"] = envelope.clone();
+            } else {
+                payload["content"] = text(number);
+            }
+            entries.push(("ak.message.create".to_owned(), payload));
         }
         let (bundle, _, mut items) = verified_realm_fixture_from_genesis(
             &station,
@@ -1696,7 +1699,11 @@ pub(super) mod tests {
             let item = &part["attachment"];
             assert!(item.get("nonce").is_none() && item.get("nonce_prefix").is_none());
         }
-        let (rows, snapshot, key) = content_burst_fixture_with(false, Some(attachment));
+        // The protected attachment belongs inside the encrypted parent. The
+        // missing-baseline check runs before the client can open that parent.
+        let envelope =
+            fixture["attachment_key_receive"]["original"]["payload"]["encrypted_content"].clone();
+        let (rows, snapshot, key) = content_burst_fixture_with(false, Some(envelope));
         let realm = snapshot.realm_id.clone();
         let CommittedEventView::Full(plain) = &rows[2] else {
             panic!("fixture requires a text message");
@@ -1775,11 +1782,12 @@ pub(super) mod tests {
             &snapshot,
         )
         .await
-        .expect_err("an attachment cannot recover a key without a durable MLS baseline");
+        .expect_err("an encrypted parent cannot recover a key without a durable MLS baseline");
         assert!(
             error
                 .to_string()
-                .contains("requires an installed Realm baseline")
+                .contains("requires an installed Realm baseline"),
+            "unexpected history reconciliation error: {error:#}"
         );
         {
             let requests = observed.lock().unwrap();
