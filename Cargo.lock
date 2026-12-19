@@ -2922,7 +2922,6 @@ dependencies = [
 name = "garth"
 version = "0.3.0"
 dependencies = [
- "arkret",
  "arkret-canonical",
  "arkret-crypto",
  "arkret-event-draft",
@@ -2930,6 +2929,7 @@ dependencies = [
  "arkret-identifiers",
  "arkret-identity",
  "arkret-keystore",
+ "arkret-mls",
  "arkret-models-applet",
  "arkret-models-collaboration",
  "arkret-models-crypto",
