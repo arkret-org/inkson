@@ -857,7 +857,7 @@ pub fn authorization_cases() -> Vec<SearchAuthorizationCase> {
             }
             "wrong_station" => {
                 requester = ActorId::account(AccountId::new(
-                    fixture.actor.signing_principal_id().clone(),
+                    fixture.actor.signing_principal_id().unwrap().clone(),
                     "ak:did_core:web:other-station.example".parse().unwrap(),
                 ));
             }
