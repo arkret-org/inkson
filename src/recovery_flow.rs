@@ -523,6 +523,7 @@ async fn prepare_recovery_policy(
     };
     recovery_payload.validate_shape()?;
     let payload = arkret_sdk::PolicySetStatePayload {
+        recovery_policy_cert: recovery_payload.recovery_policy_cert,
         policy_id: recovery_payload.policy_id.clone(),
         expected_commit_id: None,
         value: arkret_sdk::PolicySetValue::Recovery(Box::new(recovery_payload.value)),
