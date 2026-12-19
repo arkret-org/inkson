@@ -561,6 +561,32 @@ pub(crate) struct PreparedOidcAuthorization {
 }
 
 impl PreparedOidcAuthorization {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) async fn native_sign_in(
+        self,
+        store: &crate::presentation::SharedStateStore,
+    ) -> Result<String, String> {
+        store
+            .write(|store| store.bind_login_redirect(&self.device, self.state.clone()))
+            .map_err(|error| error.to_string())?;
+        let state = self.state;
+        let expected = state.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::identity::account_auth::loopback::receive(
+                &self.authorize_url,
+                &expected,
+            ));
+        });
+        match rx.await {
+            Ok(Ok(url)) => Ok(url),
+            _ => {
+                let _ = clear_persisted_oidc_scaffold(&state);
+                Err("Could not receive the browser sign-in response on 127.0.0.1:80.".to_owned())
+            }
+        }
+    }
+
     pub(crate) fn launch(
         self,
         store: &crate::presentation::SharedStateStore,
@@ -598,6 +624,12 @@ pub(crate) async fn prepare_oidc_authorization(
         .await
         .map_err(|error| format!("OIDC discovery failed: {error}"))?;
     let redirect_uri = crate::identity::account_auth::current_oidc_redirect_uri();
+    #[cfg(not(target_arch = "wasm32"))]
+    let redirect_uri = if entry_point == OidcEntryPoint::SignIn {
+        crate::identity::account_auth::loopback::REDIRECT.to_owned()
+    } else {
+        redirect_uri
+    };
     let bundle = build_oidc_authorize_scaffold(
         &discovery,
         &method,

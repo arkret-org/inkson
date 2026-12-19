@@ -6,6 +6,8 @@ mod authorize;
 mod callback;
 pub mod grant_dpop;
 mod handoff;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod loopback;
 mod onboarding;
 pub mod transition;
 mod util;
@@ -96,8 +98,6 @@ pub enum OidcEntryPoint {
     SignIn,
 }
 
-/// Only the wasm32 browser build persists the OIDC scaffold; a native build
-/// compiles no reader, so the key namespace carries the same gate rather than
-/// an allow that would also hide a real regression.
+/// Only the web build uses localStorage. Native sign-in keeps one in-memory transaction.
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) const OIDC_SCAFFOLD_STORAGE_KEY_PREFIX: &str = "inkson.oidc_scaffold.v1.";

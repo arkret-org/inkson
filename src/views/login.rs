@@ -52,7 +52,7 @@ struct LoginState {
     connection_change: Cage<Option<crate::station_connection::ConnectionTrustChange>>,
 }
 
-async fn complete_callback(context: Rc<InksonContext>, state: LoginState) {
+async fn complete_callback(context: Rc<InksonContext>, state: LoginState, native: Option<String>) {
     let auth_status = state.status;
     let is_busy = state.busy;
     let pending_device_id = state.pending_device;
@@ -67,7 +67,10 @@ async fn complete_callback(context: Rc<InksonContext>, state: LoginState) {
     let device_id = context.device_id;
     let token = context.token;
     let locale = context.locale;
-    let callback_url = match capture_current_browser_callback_url() {
+    let callback_url = match native
+        .map(Ok)
+        .unwrap_or_else(capture_current_browser_callback_url)
+    {
         Ok(url) => url,
         Err(error) => {
             auth_status
@@ -392,7 +395,7 @@ fn launch_sign_in(context: Rc<InksonContext>, state: LoginState, owner: glory::u
         context.locale.get_untracked().code().to_owned(),
         returning,
         config.active_account,
-        context.state_store.clone(),
+        context.clone(),
     );
 }
 
@@ -469,7 +472,7 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, route: Route) -> View {
     });
     if callback {
         let context = context.clone();
-        if let Err(error) = scope.spawn(complete_callback(context, state)) {
+        if let Err(error) = scope.spawn(complete_callback(context, state, None)) {
             scope.report_error(error);
         }
     }
