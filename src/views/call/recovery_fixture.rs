@@ -10,7 +10,7 @@ use serde::Deserialize;
 use wasm_bindgen::prelude::*;
 
 use super::media::{
-    SfuMediaControls, connect_recovered_sfu, prepare_sfu_epoch_change, wait_for_media,
+    MediaControls, connect_recovered_sfu, prepare_sfu_epoch_change, wait_for_media,
 };
 use super::surface::{CallSurface, Callbacks};
 use super::types::CallStage;
@@ -188,7 +188,7 @@ fn fixture(scope: &Scope, options: Options) -> crate::presentation::View {
     let mic_muted = scope.cage(false);
     let camera_on = scope.cage(false);
     let screen_sharing = scope.cage(false);
-    let controls = SfuMediaControls {
+    let controls = MediaControls {
         active_call,
         stage,
         status,
@@ -325,7 +325,7 @@ fn fixture(scope: &Scope, options: Options) -> crate::presentation::View {
 
 async fn run(
     transport: super::types::SharedTransport,
-    controls: SfuMediaControls,
+    controls: MediaControls,
     mut session: JoinedMediaSession,
 ) -> Result<(), crate::media::rtc::RtcClientError> {
     {
@@ -369,18 +369,30 @@ async fn run(
             continue;
         };
         next.frame_key = key;
+        // The user requested both tracks, but the replacement grant permits
+        // only audio. The camera must not resume or remain marked as active.
+        next.desired_media.video = true;
+        controls.camera_on.revise(|value| *value = true);
         if connect_recovered_sfu(
             &transport,
             &controls,
             &next,
             |_| {},
             || {
-                CUT.with_borrow(|slot| slot.as_ref() == Some(&cut))
-                    && controls.active_call.try_get().is_ok()
+                (CUT.with_borrow(|slot| slot.as_ref() == Some(&cut))
+                    && controls.active_call.try_get().is_ok())
+                .then_some(arkret_sdk::CallInvitationMedia {
+                    audio: true,
+                    video: false,
+                    screen: false,
+                })
             },
         )
         .await?
+        .is_some()
         {
+            assert!(!controls.camera_on.get(), "revoked camera remained enabled");
+            assert!(!controls.mic_muted.get(), "retained audio was muted");
             next.frame_key.zeroize();
             session = next;
             barrier.connected();

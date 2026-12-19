@@ -255,17 +255,29 @@ impl WebRtcTransport {
     /// via the shim) and return `true`. Returns `false` when there is no SFU
     /// room (1:1 P2P path), so the caller falls back to the local track
     /// enable/disable. `kind` = "audio" | "video" | "screen".
-    fn drive_sfu_mute(&self, kind: &str, muted: bool) -> bool {
-        let handle = match self.room.borrow().clone() {
-            Some(h) => h,
-            None => return false,
+    fn drive_sfu_mute(&self, kind: &str, muted: bool) -> Result<bool, RtcClientError> {
+        let Some(handle) = self.room.borrow().clone() else {
+            return Ok(false);
         };
-        if let Ok(promise) = livekit_shim::set_muted(&handle, kind, muted) {
-            spawn_local(async move {
-                let _ = JsFuture::from(promise).await;
-            });
-        }
-        true
+        let promise = livekit_shim::set_muted(&handle, kind, muted)
+            .map_err(|_| RtcClientError::FocusUnavailableForClient)?;
+        let state = self.state.clone();
+        let room = self.room.clone();
+        spawn_local(async move {
+            // A rejected disable must not leave the old publisher running.
+            // A late failure belongs to the exact room that issued it.
+            if JsFuture::from(promise).await.is_err()
+                && muted
+                && room.borrow().as_ref() == Some(&handle)
+                && *state.borrow() != TransportState::Closed
+            {
+                *state.borrow_mut() = TransportState::Failed;
+                if let Ok(left) = livekit_shim::leave(&handle) {
+                    let _ = JsFuture::from(left).await;
+                }
+            }
+        });
+        Ok(true)
     }
 }
 
@@ -308,7 +320,7 @@ impl MediaTransport for WebRtcTransport {
 
     fn set_audio_muted(&mut self, muted: bool) -> Result<bool, RtcClientError> {
         // SFU path: drive the real LiveKit localParticipant publish toggle.
-        if self.drive_sfu_mute("audio", muted) {
+        if self.drive_sfu_mute("audio", muted)? {
             self.local.audio_muted = muted;
             return Ok(muted);
         }
@@ -325,7 +337,7 @@ impl MediaTransport for WebRtcTransport {
     }
 
     fn set_video_muted(&mut self, muted: bool) -> Result<bool, RtcClientError> {
-        if self.drive_sfu_mute("video", muted) {
+        if self.drive_sfu_mute("video", muted)? {
             self.local.video_muted = muted;
             return Ok(muted);
         }
@@ -343,7 +355,7 @@ impl MediaTransport for WebRtcTransport {
     fn set_screen_share(&mut self, enabled: bool) -> Result<bool, RtcClientError> {
         // SFU path: drive the real LiveKit screen-share publish via the shim
         // (`localParticipant.setScreenShareEnabled`).
-        self.drive_sfu_mute("screen", !enabled);
+        self.drive_sfu_mute("screen", !enabled)?;
         self.desired_screen = enabled;
         self.local.screen_captured = enabled;
         // On the P2P path getDisplayMedia capture is driven by the platform
@@ -537,6 +549,9 @@ impl MediaTransport for WebRtcTransport {
                 }
             }
 
+            if *state.borrow() != TransportState::Connecting {
+                return;
+            }
             // Publish local mic/cam per desired_media (real SDK toggles).
             let media = js_sys::Object::new();
             let _ = js_sys::Reflect::set(
@@ -553,6 +568,9 @@ impl MediaTransport for WebRtcTransport {
                 Ok(promise) => JsFuture::from(promise).await.is_ok(),
                 Err(_) => false,
             };
+            if *state.borrow() != TransportState::Connecting {
+                return;
+            }
             if !published {
                 if let Ok(promise) = livekit_shim::leave(&handle) {
                     let _ = JsFuture::from(promise).await;

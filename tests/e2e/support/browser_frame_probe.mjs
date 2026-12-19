@@ -210,6 +210,16 @@ try {
   if (panel) {
     sender.on("pageerror", error => console.error("panel error", error.message.slice(0, 180)));
     sender.on("response", r => { if (!r.ok()) console.error("panel resource", new URL(r.url()).pathname, r.status()); });
+    await sender.addInitScript(() => {
+      const devices = navigator.mediaDevices;
+      const capture = devices.getUserMedia.bind(devices);
+      window.captureAttempts = { audio: 0, video: 0 };
+      devices.getUserMedia = constraints => {
+        if (constraints.audio) window.captureAttempts.audio++;
+        if (constraints.video) window.captureAttempts.video++;
+        return capture(constraints);
+      };
+    });
     await sender.goto(origin + "/?__inkson_fixture=call-recovery");
     await sender.evaluate(async ({ signal, credential, oldKey, firstGroup }) => {
       const app = await import("/assets/pkg/inkson.js");
@@ -325,6 +335,12 @@ try {
   }
   await survivor.evaluate(key => window.probe.setRemoteKey(key), survivorKey);
   await waitFor(() => hasAudio(survivor), "authorized browser could not decode fresh encrypted audio");
+  if (panel) {
+    const { audio, video } = await sender.evaluate(() => window.captureAttempts);
+    assert(audio >= 2, "expected microphone capture on the original and replacement transports");
+    assert.equal(video, 0, "replacement transport attempted to capture a revoked camera");
+    console.log("Recovered grant allowed audio only: microphone reacquired, zero camera requests");
+  }
   console.log(panel
     ? "Inkson call panel and LiveKit: automatic pause, pending exclusion stayed silent, and the recovered track decrypted only with the new key"
     : "Bundled Inkson LiveKit browser transport: actual audio stopped on revocation, old bearer denied, and only the new MLS sender-bound key decoded new frames");

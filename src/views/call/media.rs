@@ -1,7 +1,11 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use arkret_sdk::CallInvitationMedia;
+use garth::call_media_lease::{LeaseEffect, MediaLeg as CoreMediaLeg, permitted_tracks};
+
 use super::types::{CallStage, SharedTransport};
+use crate::identity::device_directory::session_cache_epoch;
 use crate::media::rtc::{
     JoinedMediaSession, MediaJoinRequest, PerSenderFrameKeys, RtcClientError,
     VerifiedFocusCredentials,
@@ -434,7 +438,39 @@ async fn read_peer_ice(
         .map_err(media_error_label)
 }
 
-pub(super) struct SfuMediaControls {
+fn requested_tracks(media: crate::media::rtc::DesiredMedia) -> CallInvitationMedia {
+    CallInvitationMedia {
+        audio: media.audio,
+        video: media.video,
+        screen: media.screen,
+    }
+}
+
+fn apply_lease_effect(
+    media: &mut dyn crate::rtc_transport::MediaTransport,
+    effect: LeaseEffect,
+) -> bool {
+    match effect {
+        LeaseEffect::Keep => return true,
+        LeaseEffect::Stop(tracks) => {
+            // An in-flight connection may already have copied the original
+            // capture intent. Close it before it can publish a revoked track.
+            if media.state() == crate::rtc_transport::TransportState::Connected
+                && (!tracks.audio || matches!(media.set_audio_muted(true), Ok(true)))
+                && (!tracks.video || matches!(media.set_video_muted(true), Ok(true)))
+                && (!tracks.screen || matches!(media.set_screen_share(false), Ok(false)))
+            {
+                return true;
+            }
+        }
+        LeaseEffect::Close => {}
+    }
+    media.close();
+    false
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct MediaControls {
     pub active_call: glory::prelude::Cage<String>,
     pub stage: glory::prelude::Cage<CallStage>,
     pub status: glory::prelude::Cage<String>,
@@ -443,7 +479,22 @@ pub(super) struct SfuMediaControls {
     pub screen_sharing: glory::prelude::Cage<bool>,
 }
 
-impl SfuMediaControls {
+impl MediaControls {
+    fn enforce(&self, transport: &SharedTransport, effect: LeaseEffect) -> bool {
+        if let LeaseEffect::Stop(tracks) = &effect {
+            if tracks.audio {
+                self.mic_muted.revise(|v| *v = true);
+            }
+            if tracks.video {
+                self.camera_on.revise(|v| *v = false);
+            }
+            if tracks.screen {
+                self.screen_sharing.revise(|v| *v = false);
+            }
+        }
+        apply_lease_effect(transport.borrow_mut().as_mut(), effect)
+    }
+
     pub(super) fn pause(&self, transport: &SharedTransport, status: &str) {
         let mut guard = transport.borrow_mut();
         guard.close();
@@ -456,16 +507,20 @@ impl SfuMediaControls {
         &self,
         transport: &SharedTransport,
         mut replacement: Box<dyn crate::rtc_transport::MediaTransport>,
-        session: &JoinedMediaSession,
+        permitted: &CallInvitationMedia,
     ) -> Result<(), RtcClientError> {
         if let Err(err) = replacement
-            .set_audio_muted(!session.desired_media.audio || self.mic_muted.get())
-            .and_then(|_| {
-                replacement.set_video_muted(!session.desired_media.video || !self.camera_on.get())
-            })
+            .set_audio_muted(!permitted.audio || self.mic_muted.get())
+            .and_then(|_| replacement.set_video_muted(!permitted.video || !self.camera_on.get()))
         {
             replacement.close();
             return Err(err);
+        }
+        if !permitted.audio {
+            self.mic_muted.revise(|v| *v = true);
+        }
+        if !permitted.video {
+            self.camera_on.revise(|v| *v = false);
         }
         *transport.borrow_mut() = replacement;
         self.status.revise(|value| *value = "connected".to_owned());
@@ -479,14 +534,14 @@ use garth::call_recovery::{
 
 pub(super) async fn connect_recovered_sfu(
     transport: &SharedTransport,
-    controls: &SfuMediaControls,
+    controls: &MediaControls,
     next: &JoinedMediaSession,
     configure: impl FnOnce(&mut dyn crate::rtc_transport::MediaTransport),
-    still_authorized: impl Fn() -> bool,
-) -> Result<bool, RtcClientError> {
+    current_grant: impl Fn() -> Option<CallInvitationMedia>,
+) -> Result<Option<CallInvitationMedia>, RtcClientError> {
     use crate::rtc_transport::TransportState;
-    if !still_authorized() {
-        return Ok(false);
+    if current_grant().is_none() {
+        return Ok(None);
     }
     let mut capture = next.clone();
     capture.desired_media.audio = false;
@@ -499,28 +554,29 @@ pub(super) async fn connect_recovered_sfu(
     // The panel retains the closed transport until the accepted cut is
     // rechecked after connection. Controls cannot publish on this candidate.
     let connection = wait_for_media_state(|| {
-        if still_authorized() {
+        if current_grant().is_some() {
             replacement.state()
         } else {
             TransportState::Closed
         }
     })
     .await;
-    if !still_authorized() {
+    let Some(grant) = current_grant() else {
         replacement.close();
-        return Ok(false);
-    }
+        return Ok(None);
+    };
     if let Err(err) = connection {
         replacement.close();
         return Err(err);
     }
-    controls.attach_recovered(transport, replacement, next)?;
-    Ok(true)
+    let permitted = permitted_tracks(&requested_tracks(next.desired_media), &grant);
+    controls.attach_recovered(transport, replacement, &permitted)?;
+    Ok(Some(grant))
 }
 
 pub(super) fn prepare_sfu_epoch_change(
     transport: &SharedTransport,
-    controls: &SfuMediaControls,
+    controls: &MediaControls,
     barrier: &mut EpochBarrier,
     installed_epoch: u64,
     candidate: &arkret_wire::MlsGroupValue,
@@ -577,7 +633,7 @@ pub(super) async fn renew_sfu_credentials(
     join: &MediaJoinRequest,
     store: &crate::runtime::input::StateStoreHandle,
     leg: &MediaLeg,
-    controls: &SfuMediaControls,
+    controls: &MediaControls,
 ) -> Result<(), String> {
     // The transport already owns its installed key. Retain only the lease
     // metadata during renewal, including while the closed leg waits for sync.
@@ -779,9 +835,11 @@ pub(super) async fn renew_sfu_credentials(
                     leg.current(store, &join.realm_id, &join.call_id).is_some()
                         && call_media_epoch_cut(store, &session).is_some_and(|latest| {
                             latest.authority() == expected.authority()
-                                && leg.commit.borrow().as_ref().is_some_and(|commit| {
-                                    latest.accepted_join(focus_leg(&session), commit).is_some()
-                                })
+                                && leg.0.borrow().join(session_cache_epoch()).is_some_and(
+                                    |commit| {
+                                        latest.accepted_join(focus_leg(&session), commit).is_some()
+                                    },
+                                )
                         })
                 })
         };
@@ -882,7 +940,7 @@ pub(super) async fn renew_sfu_credentials(
 #[allow(clippy::too_many_arguments)]
 async fn finish_sfu_refresh(
     transport: &SharedTransport,
-    controls: &SfuMediaControls,
+    controls: &MediaControls,
     store: &StateStoreHandle,
     leg: &MediaLeg,
     expected: &CallMediaEpochCut,
@@ -904,7 +962,7 @@ async fn finish_sfu_refresh(
                 s,
                 &next.realm_id,
                 &next.call_id,
-                leg.epoch,
+                leg.0.borrow().session_epoch(),
                 &commit,
             );
             let decision = pending.decide(
@@ -925,17 +983,27 @@ async fn finish_sfu_refresh(
         }
         let connected =
             transport.borrow().state() == crate::rtc_transport::TransportState::Connected;
-        let (decision, latest, _) = observe(connected);
+        let (decision, latest, grant) = observe(connected);
         match decision {
             RefreshDecision::Wait => {
                 crate::runtime_helpers::sleep_for(std::time::Duration::from_millis(100)).await;
             }
             RefreshDecision::Discard => return Ok(false),
             RefreshDecision::UpdateCredentials => {
-                leg.adopt_verified(commit.clone());
+                let Some(grant) = grant else { return Ok(false) };
+                if !leg.adopt_verified(controls, transport, commit.clone(), grant) {
+                    return Ok(false);
+                }
                 let refresh = transport.borrow_mut().update_sfu_credentials(next);
                 refresh.await.map_err(media_error_label)?;
-                return Ok(still_active() && observe(true).0 == RefreshDecision::UpdateCredentials);
+                if !still_active() {
+                    return Ok(false);
+                }
+                let (decision, _, grant) = observe(
+                    transport.borrow().state() == crate::rtc_transport::TransportState::Connected,
+                );
+                return Ok(decision == RefreshDecision::UpdateCredentials
+                    && leg.enforce(controls, transport, grant));
             }
             RefreshDecision::Reconnect => {
                 let Some(latest) = latest else {
@@ -973,27 +1041,21 @@ async fn finish_sfu_refresh(
         },
         || {
             if !still_active() {
-                return false;
+                return None;
             }
             let (decision, latest, grant) = observe(false);
-            decision == RefreshDecision::Reconnect
-                && grant.is_some_and(|grant| {
-                    (!next.desired_media.audio || grant.audio)
-                        && (!next.desired_media.video || grant.video)
-                        && (!next.desired_media.screen || grant.screen)
-                })
-                && latest.is_some_and(|latest| {
-                    latest.roster().last_source.source_commit.commit_id
-                        == refreshed.roster().last_source.source_commit.commit_id
-                })
+            if decision != RefreshDecision::Reconnect
+                || latest?.roster().last_source.source_commit.commit_id
+                    != refreshed.roster().last_source.source_commit.commit_id
+            {
+                return None;
+            }
+            grant
         },
     )
     .await
     .map_err(media_error_label)?;
-    if replaced {
-        leg.adopt_verified(commit);
-    }
-    Ok(replaced)
+    Ok(replaced.is_some_and(|grant| leg.adopt_verified(controls, transport, commit, grant)))
 }
 
 fn next_sfu_renewal(session: &JoinedMediaSession) -> arkret_canonical::Timestamp {
@@ -1183,22 +1245,15 @@ pub(super) fn media_error_label(err: RtcClientError) -> String {
 /// A transport and its watchdog follow only explicit, verified refreshes of
 /// the join that established this leg. A new dial gets a separate binding.
 #[derive(Clone)]
-pub(super) struct MediaLeg {
-    epoch: u64,
-    commit: Rc<RefCell<Option<arkret_wire::StreamCommitId>>>,
-}
+pub(super) struct MediaLeg(Rc<RefCell<CoreMediaLeg>>);
 
 impl MediaLeg {
     pub(super) fn new(epoch: u64, commit: arkret_wire::StreamCommitId) -> Self {
-        Self {
-            epoch,
-            commit: Rc::new(RefCell::new(Some(commit))),
-        }
+        Self(Rc::new(RefCell::new(CoreMediaLeg::new(epoch, commit))))
     }
 
     fn live(&self) -> bool {
-        self.commit.borrow().is_some()
-            && self.epoch == crate::identity::device_directory::session_cache_epoch()
+        self.0.borrow().join(session_cache_epoch()).is_some()
     }
 
     pub(super) fn current(
@@ -1206,13 +1261,14 @@ impl MediaLeg {
         store: &crate::state::LocalStateStore,
         realm: &str,
         call: &str,
-    ) -> Option<arkret_sdk::CallInvitationMedia> {
+    ) -> Option<CallInvitationMedia> {
+        let leg = self.0.borrow();
         crate::call_media_lease::current_bound(
             store,
             realm,
             call,
-            self.epoch,
-            self.commit.borrow().as_ref()?,
+            leg.session_epoch(),
+            leg.join(session_cache_epoch())?,
         )
     }
 
@@ -1227,15 +1283,33 @@ impl MediaLeg {
             .ok_or_else(|| "Call leg is no longer authorized".to_owned())
     }
 
-    fn adopt_verified(&self, commit: arkret_wire::StreamCommitId) {
-        if let Some(current) = self.commit.borrow_mut().as_mut() {
-            *current = commit;
-        }
+    fn adopt_verified(
+        &self,
+        controls: &MediaControls,
+        transport: &SharedTransport,
+        commit: arkret_wire::StreamCommitId,
+        grant: CallInvitationMedia,
+    ) -> bool {
+        let effect = self
+            .0
+            .borrow_mut()
+            .adopt_verified(session_cache_epoch(), commit, grant);
+        controls.enforce(transport, effect)
+    }
+
+    fn enforce(
+        &self,
+        controls: &MediaControls,
+        transport: &SharedTransport,
+        grant: Option<CallInvitationMedia>,
+    ) -> bool {
+        let effect = self.0.borrow_mut().observe(session_cache_epoch(), grant);
+        controls.enforce(transport, effect)
     }
 
     pub(super) fn replace(slot: &mut Option<Self>, next: Option<Self>) {
         if let Some(previous) = slot.take() {
-            previous.commit.borrow_mut().take();
+            previous.0.borrow_mut().retire();
         }
         *slot = next;
     }
@@ -1249,22 +1323,22 @@ pub(super) async fn bind_media_lease(
     join: &MediaJoinRequest,
     conference: bool,
     leg: &MediaLeg,
+    controls: MediaControls,
 ) -> Result<(), String> {
     let realm = join.realm_id.clone();
     let call = join.call_id.clone();
     let requested = join.desired_media;
     let store = store.clone();
-    let initial = |grant: &arkret_sdk::CallInvitationMedia| {
-        (!requested.audio || grant.audio)
-            && (!requested.video || grant.video)
-            && (!requested.screen || grant.screen)
-    };
     for _ in 0..120 {
         if !leg.live() {
             return Err("Session changed before media admission".into());
         }
         if let Some(grant) = store.read(|s| leg.current(s, &realm, &call)) {
-            if !initial(&grant) {
+            if !leg
+                .0
+                .borrow_mut()
+                .admit(session_cache_epoch(), &requested_tracks(requested), grant)
+            {
                 return Err("Media lease does not cover the requested capture".into());
             }
             let weak = Rc::downgrade(transport);
@@ -1273,34 +1347,17 @@ pub(super) async fn bind_media_lease(
                 crate::presentation::require_current_context().map_err(|e| e.to_string())?;
             context
                 .spawn(async move {
-                    let mut prior = grant;
                     loop {
                         crate::runtime_helpers::sleep_for(std::time::Duration::from_millis(100))
                             .await;
                         let Some(transport) = weak.upgrade() else {
                             return;
                         };
-                        let mut media = transport.borrow_mut();
-                        let Some(grant) = store.read(|s| leg.current(s, &realm, &call)) else {
-                            media.close();
-                            if conference && leg.live() {
-                                continue;
-                            }
-                            return;
-                        };
-                        if (prior.audio && !grant.audio && media.set_audio_muted(true).is_err())
-                            || (prior.video && !grant.video && media.set_video_muted(true).is_err())
-                            || (prior.screen
-                                && !grant.screen
-                                && media.set_screen_share(false).is_err())
+                        let grant = store.read(|s| leg.current(s, &realm, &call));
+                        if !leg.enforce(&controls, &transport, grant) && !(conference && leg.live())
                         {
-                            media.close();
-                            if conference && leg.live() {
-                                continue;
-                            }
                             return;
                         }
-                        prior = grant;
                     }
                 })
                 .map_err(|_| "Media lease watchdog unavailable".to_owned())?;
@@ -1320,13 +1377,23 @@ mod rekey_and_capture_ui_tests {
         let leg = super::MediaLeg::new(7, first.clone());
         let watcher = leg.clone();
         let redial = super::MediaLeg::new(7, first.clone());
-        leg.adopt_verified(second.clone());
-        assert_eq!(*watcher.commit.borrow(), Some(second.clone()));
+        let grant = arkret_sdk::CallInvitationMedia {
+            audio: true,
+            video: false,
+            screen: false,
+        };
+        leg.0
+            .borrow_mut()
+            .adopt_verified(7, second.clone(), grant.clone());
+        assert_eq!(watcher.0.borrow().join(7), Some(&second));
         let mut slot = Some(leg.clone());
         super::MediaLeg::replace(&mut slot, Some(redial.clone()));
-        leg.adopt_verified(second);
-        assert!(watcher.commit.borrow().is_none());
-        assert_eq!(*redial.commit.borrow(), Some(first));
+        assert_eq!(
+            leg.0.borrow_mut().adopt_verified(7, second, grant),
+            super::LeaseEffect::Close
+        );
+        assert!(watcher.0.borrow().join(7).is_none());
+        assert_eq!(redial.0.borrow().join(7), Some(&first));
     }
 
     #[test]

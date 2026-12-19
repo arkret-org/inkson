@@ -86,6 +86,14 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
         scope.cage(Option::<(String, String, arkret_sdk::AccountId, u64)>::None);
     let mut participants = scope.cage((Vec::<CallParticipantView>::new)());
     let active_call_id = scope.cage(call_id.clone());
+    let media_controls = super::media::MediaControls {
+        active_call: active_call_id,
+        stage,
+        status,
+        mic_muted,
+        camera_on,
+        screen_sharing,
+    };
     let call_seq = scope.cage(0_u64);
     let active_realm = scope.cage(selected_realm_id.clone());
     let accepted_origin = scope.cage(None::<(String, String)>);
@@ -760,8 +768,15 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                         let (shared, ice) =
                             super::media::peer_transport(&base, &api_token, &join).await?;
                         let leg = super::media::MediaLeg::new(epoch, local_join);
-                        super::media::bind_media_lease(&shared, &signal_store, &join, false, &leg)
-                            .await?;
+                        super::media::bind_media_lease(
+                            &shared,
+                            &signal_store,
+                            &join,
+                            false,
+                            &leg,
+                            media_controls,
+                        )
+                        .await?;
                         shared
                             .borrow_mut()
                             .start_local_capture()
@@ -969,6 +984,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                     &join,
                                     true,
                                     &leg,
+                                    media_controls,
                                 )
                                 .await
                                 {
@@ -1031,14 +1047,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                         &join,
                                         &signal_store,
                                         &leg,
-                                        &super::media::SfuMediaControls {
-                                            active_call: active_call_id,
-                                            stage,
-                                            status,
-                                            mic_muted,
-                                            camera_on,
-                                            screen_sharing,
-                                        },
+                                        &media_controls,
                                     )
                                     .await
                                     {
@@ -1606,6 +1615,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                 &join,
                                 false,
                                 &leg,
+                                media_controls,
                             )
                             .await?;
                             shared
@@ -1746,6 +1756,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                 &join,
                                 true,
                                 &leg,
+                                media_controls,
                             )
                             .await
                             {
@@ -1810,14 +1821,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                         &join,
                                         &signal_store,
                                         &leg,
-                                        &super::media::SfuMediaControls {
-                                            active_call: active_call_id,
-                                            stage,
-                                            status,
-                                            mic_muted,
-                                            camera_on,
-                                            screen_sharing,
-                                        },
+                                        &media_controls,
                                     )
                                     .await
                                     {
