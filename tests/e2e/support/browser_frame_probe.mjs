@@ -18,13 +18,21 @@ const sfubinary = process.env.INKSON_JOINT_LIVEKIT;
 assert(sfubinary, "Set INKSON_JOINT_LIVEKIT to the patched LiveKit 1.13.10 executable");
 assert.match(execFileSync(sfubinary, ["--version"], { encoding: "utf8" }), /\b1\.13\.10\b/);
 await mkdir(dir, { recursive: true });
-const input = [];
-for await (const chunk of process.stdin) input.push(chunk);
-const keys = Buffer.concat(input);
-assert.equal(keys.length, 96);
-const oldKey = [...keys.subarray(0, 32)];
-const senderKey = [...keys.subarray(32, 64)];
-const survivorKey = [...keys.subarray(64)];
+const input = process.stdin[Symbol.asyncIterator]();
+let pending = Buffer.alloc(0);
+async function readBytes(count) {
+  while (pending.length < count) {
+    const chunk = await input.next();
+    assert(!chunk.done, "media driver closed before the expected sync boundary");
+    pending = Buffer.concat([pending, chunk.value]);
+  }
+  const value = pending.subarray(0, count);
+  pending = pending.subarray(count);
+  return value;
+}
+const firstEpoch = Number((await readBytes(8)).readBigUInt64BE());
+assert.equal(firstEpoch, 1);
+const oldKey = [...await readBytes(32)];
 const room = process.env.INKSON_JOINT_ROOM ?? "ak_call_2128dec11e2e003";
 const victim = process.env.INKSON_JOINT_RECEIVER_ID ?? "old";
 const station = process.env.INKSON_JOINT_AUTHORITY_URL;
@@ -180,16 +188,17 @@ try {
     sender.on("pageerror", error => console.error("panel error", error.message.slice(0, 180)));
     sender.on("response", r => { if (!r.ok()) console.error("panel resource", new URL(r.url()).pathname, r.status()); });
     await sender.goto(origin + "/?__inkson_fixture=call-recovery");
-    await sender.evaluate(async ({ signal, credential, oldKey, senderKey }) => {
+    await sender.evaluate(async ({ signal, credential, oldKey }) => {
       const app = await import("/assets/pkg/inkson.js");
       await app.default();
       app.mountCallRecoveryFixture(document.querySelector("#app"), JSON.stringify({
         url: "ws://127.0.0.1:" + signal, token: credential, participant: "sender",
-        original_key: oldKey, recovered_key: senderKey,
+        original_key: oldKey,
       }));
       window.observeEpoch = app.observeCallRecoveryEpoch;
+      window.installEpoch = app.installCallRecoveryEpoch;
       window.observeCapture = app.observeCallCaptureFixture;
-    }, { signal, credential: token("sender", true), oldKey, senderKey });
+    }, { signal, credential: token("sender", true), oldKey });
   } else {
     await sender.evaluate(() => window.probe.publish());
   }
@@ -249,11 +258,19 @@ try {
     await sender.evaluate(() => window.observeEpoch(2, false));
     await delay(700);
     assert.equal(await hasAudio(survivor), false, "panel published while the exclusion was unproven");
-    await sender.evaluate(() => window.observeEpoch(2, true));
-    await sender.getByRole("status").filter({ hasText: "waiting for a verified MLS epoch" }).waitFor({ state: "hidden" });
   } else {
     await sender.evaluate(() => window.probe.close());
     await survivor.waitForFunction(() => !document.querySelector(".call-remote-media audio"));
+  }
+  console.log("AWAITING_CALL_SYNC");
+  const epoch = Number((await readBytes(8)).readBigUInt64BE());
+  assert.equal(epoch, firstEpoch + 1);
+  const senderKey = [...await readBytes(32)];
+  const survivorKey = [...await readBytes(32)];
+  if (panel) {
+    await sender.evaluate(({ epoch, key }) => window.installEpoch(epoch, new Uint8Array(key)), { epoch, key: senderKey });
+    await sender.getByRole("status").filter({ hasText: "waiting for a verified MLS epoch" }).waitFor({ state: "hidden" });
+  } else {
     const updatedSender = await endpoint("sender", senderKey);
     await updatedSender.evaluate(() => window.probe.publish());
   }

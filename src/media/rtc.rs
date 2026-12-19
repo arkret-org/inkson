@@ -1683,14 +1683,16 @@ mod tests {
     // determinism tests, this is a genuine *cross-member* recomputation: two
     // different groups, same exporter secret.
 
+    #[cfg(target_arch = "wasm32")]
     const ALICE_ACTOR: &str = "did:web:alice.example";
-    const ALICE_DEVICE: &str = "ak:device:01904100-0000-7000-8000-00000000000a";
+    const ALICE_DEVICE: &str = "ak:device:0196419b-0000-7000-8000-000000000001";
     const ALICE_IDENTITY: &str = "ak:rtc_participant:0198c2f4-0000-7000-8000-00000000000a";
     const BOB_ACTOR: &str = "did:web:bob.example";
     const BOB_DEVICE: &str = "ak:device:01904100-0000-7000-8000-00000000000b";
     const BOB_IDENTITY: &str = "ak:rtc_participant:0198c2f4-0000-7000-8000-00000000000b";
     const CAROL_ACTOR: &str = "did:web:carol.example";
     const CAROL_DEVICE: &str = "ak:device:01904100-0000-7000-8000-00000000000c";
+    #[cfg(target_arch = "wasm32")]
     const INTEROP_REALM: &str = "ak:realm:AQdmOQIzsGDs6LjeW5Icy92GXh1n9_6SGgVCJJ_2a3FV";
     const INTEROP_CALL: &str = "ak:call:AYf05kF8z4cSo8r6qmqXgu4KPuv2YtKBlsE00FOmblaz";
 
@@ -1701,12 +1703,11 @@ mod tests {
     fn exporter_from_group(
         store: &crate::secure_key_store::MemorySecureKeyStore,
         group: &arkret_sdk::ArkretMlsGroup,
-        actor: &str,
         device: &str,
     ) -> CallMlsExporter {
         let secret = crate::mls::runtime::load_or_create_account_mls_secret(
             store,
-            &fixture::authority(actor),
+            group.identity().actor_id.as_account_id().unwrap(),
         )
         .unwrap();
         let record = group.export_state_record().unwrap();
@@ -1722,7 +1723,7 @@ mod tests {
         CallMlsExporter::for_call(
             Some(envelope),
             store,
-            &fixture::authority(actor),
+            group.identity().actor_id.as_account_id().unwrap(),
             &fixture::device_id(device),
         )
         .unwrap()
@@ -1741,7 +1742,22 @@ mod tests {
     fn verify_media_rotation(surviving_actor: &str) {
         use arkret_sdk::{ArkretMlsIdentity, DeviceId};
 
-        let alice_actor = crate::test_support::account_actor(ALICE_ACTOR);
+        #[cfg(not(target_arch = "wasm32"))]
+        let (alice_actor, realm_id) = (
+            arkret_sdk::ActorId::account(crate::test_support::authority_at_station(
+                crate::test_support::committed_event::endpoint_anchor()
+                    .resolution
+                    .did
+                    .as_str(),
+                "ak:did_core:web:station.example",
+            )),
+            crate::mls::runtime::recovery_realm_id(),
+        );
+        #[cfg(target_arch = "wasm32")]
+        let (alice_actor, realm_id) = (
+            crate::test_support::account_actor(ALICE_ACTOR),
+            RealmId::new(INTEROP_REALM.to_owned()).unwrap(),
+        );
         let bob_actor = crate::test_support::account_actor(BOB_ACTOR);
         let carol_actor = crate::test_support::account_actor(surviving_actor);
         let alice_identity = ArkretMlsIdentity::new_test_human_device(
@@ -1771,7 +1787,7 @@ mod tests {
         let bob_endpoint = bob_identity.endpoint_identity();
         let carol_endpoint = carol_identity.endpoint_identity();
 
-        let effective_scope = call_scope(INTEROP_REALM, INTEROP_CALL).unwrap();
+        let effective_scope = call_scope(realm_id.as_str(), INTEROP_CALL).unwrap();
         let mut alice_group = alice_identity.create_group(&effective_scope).unwrap();
         let base_event_ref =
             arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [0x41; 32]);
@@ -1799,6 +1815,9 @@ mod tests {
                 .pending_public_group_state_bytes(&add.commit, &transition_binding)
                 .unwrap(),
         );
+        #[cfg(not(target_arch = "wasm32"))]
+        let accepted_commit = crate::mls::runtime::call_rotation_base(&accepted_commit);
+        assert_eq!(accepted_commit.event.actor_id, alice_actor);
         let delivery = crate::test_support::accepted_mls_welcome(
             &add.welcomes[0],
             bob_actor.clone(),
@@ -1864,11 +1883,9 @@ mod tests {
         // Restore each member's exporter through the production path.
         let alice_store = crate::secure_key_store::MemorySecureKeyStore::new();
         let bob_store = crate::secure_key_store::MemorySecureKeyStore::new();
-        let alice_exporter =
-            exporter_from_group(&alice_store, &alice_group, ALICE_ACTOR, ALICE_DEVICE);
-        let bob_exporter = exporter_from_group(&bob_store, &bob_group, BOB_ACTOR, BOB_DEVICE);
+        let alice_exporter = exporter_from_group(&alice_store, &alice_group, ALICE_DEVICE);
+        let bob_exporter = exporter_from_group(&bob_store, &bob_group, BOB_DEVICE);
 
-        let realm_id = RealmId::new(INTEROP_REALM.to_owned()).unwrap();
         let call_id = CallId::new(INTEROP_CALL.to_owned()).unwrap();
         let focus_id = "fra-1".to_owned();
 
@@ -1965,6 +1982,42 @@ mod tests {
                 .unwrap()
         );
 
+        // Do not even author the Remove until the real old track has
+        // stopped. No replacement key is available to the browser yet.
+        #[cfg(not(target_arch = "wasm32"))]
+        let browser = if let (Some(python), Some(probe)) = (
+            std::env::var_os("INKSON_TEST_FRAME_PROBE_PYTHON"),
+            std::env::var_os("INKSON_TEST_FRAME_PROBE_SCRIPT"),
+        ) {
+            use std::io::{BufRead as _, Write as _};
+            use std::process::{Command, Stdio};
+            let mut child = Command::new(python)
+                .arg("-B")
+                .arg(probe)
+                .arg("--stdin")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let input = child.stdin.as_mut().unwrap();
+            input.write_all(&epoch.to_be_bytes()).unwrap();
+            input.write_all(&key_alice_recomputed_by_bob).unwrap();
+            let mut output = std::io::BufReader::new(child.stdout.as_mut().unwrap());
+            loop {
+                let mut line = String::new();
+                assert!(
+                    output.read_line(&mut line).unwrap() > 0,
+                    "browser stopped before rekey"
+                );
+                if line.trim() == "AWAITING_CALL_SYNC" {
+                    break;
+                }
+                print!("{line}");
+            }
+            Some(child)
+        } else {
+            None
+        };
         let mut remove_basis = base_current;
         remove_basis.current_mls_commit_event_ref = accepted_commit.event.event_id.clone();
         remove_basis.epoch = epoch;
@@ -2009,6 +2062,12 @@ mod tests {
             0x43,
             public_material,
         );
+        #[cfg(not(target_arch = "wasm32"))]
+        let winning_remove = crate::mls::runtime::call_rotation_sync(
+            &accepted_commit,
+            &winning_remove,
+            &remove_basis,
+        );
         alice_group
             .install_accepted_commit(&winning_remove, &remove_basis)
             .unwrap();
@@ -2020,9 +2079,10 @@ mod tests {
             .install_test_leaf_bindings(remaining.clone())
             .unwrap();
         carol_group.install_test_leaf_bindings(remaining).unwrap();
-        let next_exporter =
-            exporter_from_group(&alice_store, &alice_group, ALICE_ACTOR, ALICE_DEVICE);
+        let next_exporter = exporter_from_group(&alice_store, &alice_group, ALICE_DEVICE);
         assert_eq!(next_exporter.epoch(), epoch + 1);
+        #[cfg(not(target_arch = "wasm32"))]
+        let next_exporter_epoch = next_exporter.epoch();
         assert!(
             next_exporter
                 .excludes_call_endpoints(&removed_endpoint)
@@ -2048,8 +2108,7 @@ mod tests {
         };
         let next_key = derive_frame_key(&next_exporter, &new_context).unwrap();
         let carol_store = crate::secure_key_store::MemorySecureKeyStore::new();
-        let carol_exporter =
-            exporter_from_group(&carol_store, &carol_group, surviving_actor, CAROL_DEVICE);
+        let carol_exporter = exporter_from_group(&carol_store, &carol_group, CAROL_DEVICE);
         assert!(
             carol_exporter
                 .excludes_call_endpoints(&removed_endpoint)
@@ -2075,25 +2134,14 @@ mod tests {
         );
 
         #[cfg(not(target_arch = "wasm32"))]
-        if let (Some(python), Some(probe)) = (
-            std::env::var_os("INKSON_TEST_FRAME_PROBE_PYTHON"),
-            std::env::var_os("INKSON_TEST_FRAME_PROBE_SCRIPT"),
-        ) {
+        if let Some(mut child) = browser {
             use std::io::Write as _;
-            use std::process::{Command, Stdio};
-
-            let mut child = Command::new(python)
-                .arg("-B")
-                .arg(probe)
-                .arg("--stdin")
-                .stdin(Stdio::piped())
-                .spawn()
-                .unwrap();
             let mut input = child.stdin.take().unwrap();
-            for key in [key_alice_recomputed_by_bob, next_key, receiver_key] {
-                input.write_all(&key).unwrap();
-            }
+            input.write_all(&next_exporter_epoch.to_be_bytes()).unwrap();
+            input.write_all(&next_key).unwrap();
+            input.write_all(&receiver_key).unwrap();
             drop(input);
+            std::io::copy(&mut child.stdout.take().unwrap(), &mut std::io::stdout()).unwrap();
             assert!(child.wait().unwrap().success(), "SFU frame probe failed");
         }
     }

@@ -645,6 +645,10 @@ pub(super) async fn renew_sfu_credentials(
     store: &crate::runtime::input::StateStoreHandle,
     controls: &SfuMediaControls,
 ) -> Result<(), String> {
+    // The transport already owns its installed key. Retain only the lease
+    // metadata during renewal, including while the closed leg waits for sync.
+    use zeroize::Zeroize as _;
+    session.frame_key.zeroize();
     let mut request = join.clone();
     request.join_context = Some(arkret_sdk::CallMediaJoinContext::Refresh(
         arkret_sdk::CallRefreshJoinContext {
@@ -913,6 +917,7 @@ pub(super) async fn renew_sfu_credentials(
                     }
                     renew_at = next_sfu_renewal(&next);
                     session = next;
+                    session.frame_key.zeroize();
                     exclusions.clear();
                     paused = false;
                 }

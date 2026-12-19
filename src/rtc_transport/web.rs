@@ -456,7 +456,7 @@ impl MediaTransport for WebRtcTransport {
         // `room.connect` leaves the state out of `Connected` (fail-closed).
         let connect_url = session.connect_url.clone();
         let backend_token = session.backend_token.clone();
-        let frame_key = self.frame_key.clone();
+        let frame_key = zeroize::Zeroizing::new(self.frame_key.clone());
         let local_identity = self.local_identity.clone();
         let desired_audio = self.desired_audio;
         let desired_video = self.desired_video;
@@ -680,6 +680,16 @@ impl MediaTransport for WebRtcTransport {
 
     fn close(&mut self) {
         self.clear_frame_keys();
+        self.backend_token.zeroize();
+        #[cfg(feature = "spec-conformance")]
+        assert!(
+            self.frame_key.is_empty()
+                && !self.frame_key_installed
+                && self.remote_keys.borrow().is_none()
+                && self.identity_to_device.borrow().is_empty()
+                && self.backend_token.is_empty(),
+            "closed WebRTC leg retained frame or credential material"
+        );
         // Tear down the LiveKit room (SFU path) if one is live.
         if let Some(handle) = self.room.borrow_mut().take()
             && let Ok(promise) = livekit_shim::leave(&handle)

@@ -25,6 +25,7 @@ pub fn observe_call_capture_fixture(event: &str) -> bool {
 thread_local! {
     static CAPTURE: RefCell<Option<CaptureObserver>> = const { RefCell::new(None) };
     static APP: RefCell<Option<glory::web::WebApp>> = const { RefCell::new(None) };
+    static NEXT: RefCell<Option<zeroize::Zeroizing<Vec<u8>>>> = const {RefCell::new(None)};
     static CUT: Cell<MediaCut> = const { Cell::new(MediaCut { epoch: 1, covered: true }) };
 }
 
@@ -41,15 +42,30 @@ struct Options {
     token: String,
     participant: String,
     original_key: Vec<u8>,
-    recovered_key: Vec<u8>,
 }
 
 #[wasm_bindgen(js_name = observeCallRecoveryEpoch)]
 pub fn observe_call_recovery_epoch(epoch: u32, covered: bool) {
+    assert!(!covered, "covered cuts require synchronized frame material");
+    NEXT.with(|slot| slot.borrow_mut().take());
     CUT.set(MediaCut {
         epoch: u64::from(epoch),
         covered,
     });
+}
+
+#[wasm_bindgen(js_name = installCallRecoveryEpoch)]
+pub fn install_call_recovery_epoch(epoch: u32, key: Vec<u8>) -> Result<(), JsValue> {
+    let pending = CUT.get();
+    if pending.covered || pending.epoch != u64::from(epoch) || key.len() != 32 {
+        return Err(JsValue::from_str("unexpected recovery epoch or key length"));
+    }
+    NEXT.with(|slot| *slot.borrow_mut() = Some(zeroize::Zeroizing::new(key)));
+    CUT.set(MediaCut {
+        covered: true,
+        ..pending
+    });
+    Ok(())
 }
 
 #[wasm_bindgen(js_name = mountCallRecoveryFixture)]
@@ -65,6 +81,7 @@ pub fn mount_call_recovery_fixture(root: web_sys::Element, options: &str) -> Res
         ));
     }
     APP.with(|app| app.borrow_mut().take());
+    NEXT.with(|slot| slot.borrow_mut().take());
     CUT.set(MediaCut {
         epoch: 1,
         covered: true,
@@ -168,7 +185,7 @@ fn fixture(scope: &Scope, options: Options) -> crate::presentation::View {
     let actor_id = session.actor_id.to_string();
     let device_id = session.device_id.clone();
     wasm_bindgen_futures::spawn_local(async move {
-        if let Err(error) = run(transport, controls, session, options.recovered_key).await
+        if let Err(error) = run(transport, controls, session).await
             && last_error.try_get().is_ok()
         {
             last_error.revise(|value| *value = format!("{error:?}"));
@@ -210,7 +227,6 @@ async fn run(
     transport: super::types::SharedTransport,
     controls: SfuMediaControls,
     mut session: JoinedMediaSession,
-    recovered_key: Vec<u8>,
 ) -> Result<(), crate::media::rtc::RtcClientError> {
     {
         let mut original = transport.borrow_mut();
@@ -221,6 +237,8 @@ async fn run(
         )?;
         original.connect_sfu(&session)?;
     }
+    use zeroize::Zeroize as _;
+    session.frame_key.zeroize();
     wait_for_media(&transport).await?;
     controls.stage.revise(|value| *value = CallStage::Active);
     controls
@@ -246,7 +264,10 @@ async fn run(
         }
         let mut next = session.clone();
         next.epoch_id = cut.epoch;
-        next.frame_key = zeroize::Zeroizing::new(recovered_key.clone());
+        let Some(key) = NEXT.with(|slot| slot.borrow_mut().take()) else {
+            continue;
+        };
+        next.frame_key = key;
         if connect_recovered_sfu(
             &transport,
             &controls,
@@ -256,6 +277,7 @@ async fn run(
         )
         .await?
         {
+            next.frame_key.zeroize();
             session = next;
             paused = false;
         }
