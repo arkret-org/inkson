@@ -152,10 +152,8 @@ impl crate::transport::TransportClient {
                 self.base_url().as_str(),
             )
             .await?;
-            let base =
-                crate::identity::session_refresh::sdk_base_url_from_gate_account_base_url(&gate)?;
             let approval = http
-                .with_base_url(base)?
+                .with_account_gate(&gate)?
                 .issue_recovery_policy_approval(&target)
                 .await?;
             anyhow::ensure!(
