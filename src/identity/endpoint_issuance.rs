@@ -319,7 +319,7 @@ async fn prior_authorization(
         cert.endpoint_subject.clone()
     };
     source.check_session()?;
-    Ok((subject, payload.authorized_generation_ref))
+    Ok((subject, payload.authorized_device_generation))
 }
 
 pub(crate) async fn reconfirm_device(
@@ -378,7 +378,7 @@ pub(crate) async fn reconfirm_device(
         not_before: cert.not_before,
         expires_at: Some(cert.expires_at),
         authorization_binding_kind: DeviceAuthorizationBindingKind::Reconfirmation,
-        authorized_generation_ref: cert.device_generation,
+        authorized_device_generation: cert.device_generation,
         device_signature: SignatureMaterial::NonEmptyString(
             NonEmptyString::new(cert.candidate_pop_signature.to_string())
                 .map_err(anyhow::Error::msg)?,

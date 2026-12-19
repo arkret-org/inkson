@@ -290,7 +290,7 @@ pub(super) fn build_agent_admin_view(
     AgentAdminView {
         selected_grants: selected_agent
             .as_ref()
-            .map(|agent| agent.grants.clone())
+            .map(|agent| agent.grants.clone().into_value())
             .unwrap_or_default(),
         selected_title,
         selected_status,

@@ -54,7 +54,7 @@ impl AuthorityResolver {
             gate_account_base_url,
             principal_audience,
             principal_trust_domain: description.trust_domain.clone(),
-            methods: metadata.methods.clone(),
+            methods: metadata.methods.to_vec(),
         })
     }
 

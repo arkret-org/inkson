@@ -161,7 +161,7 @@ impl RuleDraft {
             review_requirement: (effect == PolicyEffect::RequireReview)
                 .then(|| review(&self.approvers, &self.min_approver_count, &self.max_age))
                 .transpose()?,
-            priority: self.priority.parse()?,
+            priority: Some(self.priority.parse()?),
             actions: words(&self.actions),
             resources: (!resources.is_empty()).then_some(resources),
             servers: None,
@@ -179,7 +179,7 @@ impl RuleDraft {
         );
         let mut form = Self {
             id: rule.rule_id.clone(),
-            priority: rule.priority.to_string(),
+            priority: rule.priority.unwrap_or_default().to_string(),
             effect: serialized_enum(&rule.effect)?,
             operations: rule
                 .agent_operations

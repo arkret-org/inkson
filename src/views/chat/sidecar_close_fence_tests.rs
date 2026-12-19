@@ -55,7 +55,7 @@ fn fixture() -> (
             .unwrap(),
             hpke_key: arkret_sdk::NonEmptyString::new("hpke-test").unwrap(),
             device_authorize_event_id: bundle.genesis_event.event_id,
-            authorized_generation_ref: 0,
+            authorized_device_generation: 0,
             device_status: arkret_models_crypto::DeviceStatus::Active,
             authorization_window: arkret_models_crypto::DeviceAuthorizationWindow {
                 not_before: fixture_time(0),

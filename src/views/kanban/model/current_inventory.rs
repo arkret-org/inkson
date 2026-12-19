@@ -986,7 +986,7 @@ mod tests {
                 from_ref: strand.to_string().into(),
                 to_ref: target.clone().into(),
                 rank: None,
-                fields: BTreeMap::new(),
+                fields: Default::default(),
                 state: Some(if index == 2 {
                     arkret_sdk::RelationState::Tombstoned
                 } else {

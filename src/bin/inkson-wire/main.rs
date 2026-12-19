@@ -375,7 +375,7 @@ fn contact_request_commit(input: Value) -> Result<Value> {
         granted_by_peer_scopes: Vec::new(),
         bidirectional_scopes: Vec::new(),
         direct_conversation: None,
-        contact_agent_projections: Vec::new(),
+        contact_agents: Vec::new(),
         peer_endpoint: None,
     };
     contact_view.validate_shape()?;

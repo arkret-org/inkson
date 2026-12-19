@@ -168,12 +168,16 @@ fn station_review_rerenders_retained_changes_without_translating_original_values
         })).unwrap();
     let mut second = previous.authentication_metadata.methods[0].clone();
     second.client_id = Some("unchanged-client".to_owned());
-    previous.authentication_metadata.methods.push(second);
+    previous
+        .authentication_metadata
+        .methods
+        .make_present()
+        .push(second);
     let mut candidate = previous.clone();
     candidate.service_id = arkret_sdk::DidCoreId::new("ak:did_core:webvh:z6mkchanged").unwrap();
     candidate.trust_domain =
         arkret_sdk::TrustDomainId::new("ak:trust_domain:new-station.example").unwrap();
-    candidate.authentication_metadata.methods[0].client_id =
+    candidate.authentication_metadata.methods.make_present()[0].client_id =
         Some("{index} {method} / 原文".to_owned());
     let change = crate::station_connection::ConnectionTrustChange {
         previous,

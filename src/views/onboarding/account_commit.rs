@@ -37,6 +37,7 @@ pub(super) fn load_valid_retained_recovery_key(
         Some(
             arkret_sdk::IdentityCreationLeaseState::Reserved
             | arkret_sdk::IdentityCreationLeaseState::DidPublished
+            | arkret_sdk::IdentityCreationLeaseState::DidValidated
             | arkret_sdk::IdentityCreationLeaseState::PcrAccepted
             | arkret_sdk::IdentityCreationLeaseState::AccountBound,
         ) => crate::identity::principal_registration::validate_reserved_identity_recovery_key(

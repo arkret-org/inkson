@@ -264,7 +264,7 @@ pub(crate) fn event_route(
             .iter()
             .flat_map(|row| {
                 row.direct_conversation.iter().chain(
-                    row.contact_agent_projections
+                    row.contact_agents
                         .iter()
                         .filter_map(|agent| agent.direct_conversation.as_ref()),
                 )

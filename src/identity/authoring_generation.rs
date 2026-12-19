@@ -183,7 +183,7 @@ fn resolve_principal_authoring_generation_from_keys(
                     "authoring_device_not_active".to_owned(),
                 ));
             }
-            if attested.authorized_generation_ref != generation.current_device_generation_ref {
+            if attested.authorized_device_generation != generation.current_device_generation {
                 return Ok(PrincipalGenerationResolution::Quarantine(
                     "authoring_generation_superseded".to_owned(),
                 ));
@@ -191,7 +191,7 @@ fn resolve_principal_authoring_generation_from_keys(
             Ok(PrincipalGenerationResolution::Active(AuthoringGeneration {
                 authority_model: AuthoringAuthorityModel::AcceptedDevice,
                 authority_principal_id: account_id.principal_id.clone(),
-                generation_ref: generation.current_device_generation_ref.to_string(),
+                generation_ref: generation.current_device_generation.to_string(),
             }))
         }
         None => Ok(PrincipalGenerationResolution::Quarantine(
@@ -313,13 +313,14 @@ mod tests {
                 account_id: account_id.clone(),
                 device_keys: BTreeMap::from([(device.clone(), record)]),
             }],
-            failures: Vec::new(),
+            failures: Default::default(),
             device_generations: vec![arkret_models_crypto::AccountDeviceGenerationEntry {
                 account_id: account_id.clone(),
                 generation_state: arkret_models_crypto::DeviceGenerationState {
-                    current_device_generation_ref: 7,
+                    current_device_generation: 7,
                 },
-            }],
+            }]
+            .into(),
         };
 
         let resolution = resolve_principal_authoring_generation_from_keys(

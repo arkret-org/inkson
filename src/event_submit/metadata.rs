@@ -174,7 +174,7 @@ impl EventSubmitter {
                         .unwrap_or_default()
                         .into_iter()
                         .filter(|(key, _)| !machine_field(key))
-                        .collect();
+                        .collect::<std::collections::BTreeMap<_, _>>();
                     Ok(serde_json::to_value(SpaceMetadata {
                         title: value
                             .get("title")
@@ -185,13 +185,13 @@ impl EventSubmitter {
                             .get("summary")
                             .and_then(Value::as_str)
                             .map(str::to_owned),
-                        labels: serde_json::from_value(
-                            value
-                                .get("labels")
-                                .cloned()
-                                .unwrap_or_else(|| serde_json::json!([])),
-                        )?,
-                        fields,
+                        labels: value
+                            .get("labels")
+                            .cloned()
+                            .map(serde_json::from_value)
+                            .transpose()?
+                            .unwrap_or_default(),
+                        fields: fields.into(),
                         avatar_blob_ref: serde_json::from_value(
                             value.get("avatar_blob_ref").cloned().unwrap_or(Value::Null),
                         )?,
@@ -353,11 +353,14 @@ async fn seal_metadata(
                     .iter()
                     .filter(|(key, _)| !machine_field(key))
                     .map(|(key, value)| (key.clone(), value.clone()))
-                    .collect(),
+                    .collect::<std::collections::BTreeMap<_, _>>()
+                    .into(),
                 avatar_blob_ref: object.avatar_blob_ref.take(),
             };
             metadata.validate()?;
-            object.fields.retain(|key, _| machine_field(key));
+            if let Some(fields) = object.fields.as_option_mut() {
+                fields.retain(|key, _| machine_field(key));
+            }
             object.encrypted_metadata = Some(seal(&serde_json::to_value(metadata)?).await?);
             replace_payload::<event_spec::SpaceCreate>(intent, payload)
         }
@@ -717,14 +720,16 @@ mod tests {
         object.parent_space_id = Some(arkret_sdk::SpaceId::new(SPACE).unwrap());
         object.rank = Some("U".to_owned());
         object.summary = Some("Private summary".to_owned());
-        object.labels = vec!["Private label".to_owned()];
+        object.labels = vec!["Private label".to_owned()].into();
         object
             .fields
+            .make_present()
             .insert("custom".to_owned(), serde_json::json!("Private extension"));
         object
             .fields
+            .make_present()
             .insert("max_active_strand_count".to_owned(), serde_json::json!(3));
-        object.fields.insert(
+        object.fields.make_present().insert(
             "active_strand_count_enforcement".to_owned(),
             serde_json::json!("reject"),
         );
@@ -744,7 +749,7 @@ mod tests {
                 metadata.validate()?;
                 assert_eq!(metadata.title, "Private title");
                 assert_eq!(metadata.summary.as_deref(), Some("Private summary"));
-                assert_eq!(metadata.labels, ["Private label"]);
+                assert_eq!(metadata.labels.as_slice(), ["Private label"]);
                 assert_eq!(metadata.fields.len(), 1);
                 assert_eq!(metadata.fields["custom"], "Private extension");
                 Ok(encrypt(intent.kind().as_str(), value))

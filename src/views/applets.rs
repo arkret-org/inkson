@@ -257,7 +257,7 @@ fn build_formal_applet_install_events(
             )),
             actions: vec![action.to_owned()],
             resources: vec![resource.clone()],
-            constraints: vec![constraint.clone()],
+            constraints: vec![constraint.clone()].into(),
             // The installing owner issues these under the Realm authority
             // root, which is what `issuer_authority_refs` now records.
             issuer_authority_refs: vec![arkret_sdk::IssuerAuthorityRef::RealmRoot {
@@ -688,7 +688,7 @@ impl AppletPage {
                                                            authored_package.applet_id.clone(),
                                                            arkret_sdk::ActorId::service(authored_package.service_id.clone()),
                                                            authored_package.registration_epoch.clone(),
-                                                       )],
+                                                       )].into(),
                                                    }).collect();
                                                    let body = AppletInstallPrepareRequestBody {
                                                        applet_package: authored_package.clone(),

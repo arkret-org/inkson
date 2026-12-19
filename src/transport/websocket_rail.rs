@@ -816,11 +816,11 @@ mod tests {
     #[test]
     fn account_wait_targets_have_distinct_channel_identity() {
         let first = WebSocketOpenParameters::Account(WebSocketAccountOpenParameters {
-            wait_for: Some("ak:cursor:01".into()),
+            wait_for: Some("ak:cursor:MDE".into()),
             ..Default::default()
         });
         let second = WebSocketOpenParameters::Account(WebSocketAccountOpenParameters {
-            wait_for: Some("ak:cursor:02".into()),
+            wait_for: Some("ak:cursor:MDI".into()),
             ..Default::default()
         });
         assert_ne!(
@@ -865,7 +865,7 @@ mod tests {
         let WebSocketOpenParameters::Events(mut resumed) = events() else {
             unreachable!()
         };
-        resumed.after = Some("ak:cursor:resumed".into());
+        resumed.after = Some("ak:cursor:cmVzdW1lZA".into());
         resumed.catchup = Some(true);
         let resumed = WebSocketOpenParameters::Events(resumed);
         assert!(!connection.can_open(&resumed));
@@ -1102,7 +1102,7 @@ mod tests {
             },
         );
         let request = AccountSubscribeParameters {
-            after: Some("ak:cursor:before-upgrade".into()),
+            after: Some("ak:cursor:YmVmb3JlLXVwZ3JhZGU".into()),
             catchup: Some(false),
             filter: Some(
                 serde_json::from_value(serde_json::json!({
@@ -1160,7 +1160,7 @@ mod tests {
             .unwrap();
         let frame = Box::new(
             serde_json::from_value(
-                serde_json::json!({"kind": kind, "cursor":"ak:cursor:after-upgrade"}),
+                serde_json::json!({"kind": kind, "cursor":"ak:cursor:YWZ0ZXItdXBncmFkZQ"}),
             )
             .unwrap(),
         );
@@ -1185,7 +1185,7 @@ mod tests {
         let AccountSubscribeReadAction::Batch(batch) = result else {
             panic!("a preferred transport handoff must not request backoff or cursor reset");
         };
-        assert_eq!(batch.cursor, "ak:cursor:after-upgrade");
+        assert_eq!(batch.cursor, "ak:cursor:YWZ0ZXItdXBncmFkZQ");
         assert_eq!(
             batch.frames.len(),
             usize::from(kind == AccountSubscribeFrameKind::Delta)

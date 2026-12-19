@@ -272,7 +272,7 @@ fn direct_contact_retains_state_and_complete_recipient_identity_without_enabling
         granted_by_peer_scopes: vec![],
         bidirectional_scopes: vec![arkret_sdk::contact_operations::ContactScope::DirectMessage],
         direct_conversation: None,
-        contact_agent_projections: vec![],
+        contact_agents: vec![],
         peer_endpoint: None,
     };
     let peer = contact.peer.contact_actor_id().to_string();
@@ -372,7 +372,7 @@ fn navigation_notifications_update_on_processing_without_remounting_the_rail() {
         granted_by_peer_scopes: vec![],
         bidirectional_scopes: vec![],
         direct_conversation: None,
-        contact_agent_projections: vec![],
+        contact_agents: vec![],
         peer_endpoint: None,
     };
     context.contact_rows.revise(|rows| *rows = vec![contact]);

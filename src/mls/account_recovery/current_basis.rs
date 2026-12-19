@@ -245,8 +245,8 @@ pub(super) fn verify_envelope_authorization(
         .map_err(|error| anyhow!("backup authorization possession: {error}"))?;
     if let Some(checkpoint) = body.source_commit_ref.as_ref() {
         anyhow::ensure!(
-            checkpoint.device_generation_ref == authorization.authorized_generation_ref
-                && authorization.authorized_generation_ref > 0,
+            checkpoint.device_generation_ref == authorization.authorized_device_generation
+                && authorization.authorized_device_generation > 0,
             "backup envelope historical generation differs from its original authorization"
         );
     }

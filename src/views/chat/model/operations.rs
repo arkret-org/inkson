@@ -504,7 +504,7 @@ pub(crate) fn chat_message_authoring_intent(
         strand_id: strand_id_value(strand_id)?,
         track_name: arkret_sdk::MessageTrackName::Discussion,
         content,
-        blob_refs,
+        blob_refs: blob_refs.into(),
         reply_to_id,
     };
     // The closed SDK intent has no independent validator. Its payload is
@@ -718,7 +718,7 @@ pub(crate) async fn send_ordinary_chat_message_with_blob_refs(
         for reference in &blob_refs {
             arkret_sdk::BlobRef::new(reference.clone()).map_err(|e| refused(e.into()))?;
         }
-        intent.blob_refs = blob_refs;
+        intent.blob_refs = blob_refs.into();
     }
     if let Some(metadata) = &sealed_metadata {
         intent.sidecar_exchange_binding = metadata.sidecar_exchange_binding.clone();

@@ -536,7 +536,7 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, _route: Route) -> View {
             store
                 .realm_remarks()
                 .into_iter()
-                .filter_map(|(id, remark)| remark.pinned.then_some(id))
+                .filter_map(|(id, remark)| remark.pinned.unwrap_or_default().then_some(id))
                 .collect()
         });
         let nodes = crate::realm_tree::realm_tree_items_with_pinned_realms(&nodes, &pinned)
@@ -1135,7 +1135,7 @@ mod tests {
                     .unwrap(),
                     state: arkret_sdk::DirectConversationSummaryState::Found,
                 }),
-                contact_agent_projections: Vec::new(),
+                contact_agents: Vec::new(),
                 peer_endpoint: None,
             }
         }

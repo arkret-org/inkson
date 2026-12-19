@@ -122,6 +122,7 @@ pub(super) fn onboarding_surface(
             arkret_sdk::IdentityCreationLeaseState::Active
             | arkret_sdk::IdentityCreationLeaseState::Reserved
             | arkret_sdk::IdentityCreationLeaseState::DidPublished
+            | arkret_sdk::IdentityCreationLeaseState::DidValidated
             | arkret_sdk::IdentityCreationLeaseState::PcrAccepted
             | arkret_sdk::IdentityCreationLeaseState::AccountBound => {
                 OnboardingSurface::IdentityCreation

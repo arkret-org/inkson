@@ -170,7 +170,7 @@ fn chat_rows(
             None,
             contact.direct_conversation.as_ref(),
         );
-        for agent in &contact.contact_agent_projections {
+        for agent in &contact.contact_agents {
             add(
                 ContactPeer::Agent {
                     actor_id: agent.actor_id.clone(),
@@ -286,8 +286,10 @@ pub(super) fn list(
             let remarks = context.snapshot().contact_remarks;
             rows.sort_by_cached_key(|row| {
                 let pinned = remarks
-                    .get(crate::models::actor_presentation_id(&row.peer.contact_actor_id()).as_str())
-                    .is_some_and(|remark| remark.pinned);
+                    .get(
+                        crate::models::actor_presentation_id(&row.peer.contact_actor_id()).as_str(),
+                    )
+                    .is_some_and(|remark| remark.pinned.unwrap_or_default());
                 let recent = activity
                     .get(&row.realm)
                     .and_then(|items| items.first())

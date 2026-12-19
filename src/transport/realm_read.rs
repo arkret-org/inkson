@@ -189,7 +189,7 @@ mod tests {
         let path = realm_projection_path(
             arkret_sdk::ServiceOperationId::SelfStrandReadListV1,
             &realm_id,
-            Some("ak:cursor:opaque+value"),
+            Some("ak:cursor:b3BhcXVl+value"),
         )
         .unwrap();
         let url = url::Url::parse(&format!("https://station.example{path}")).unwrap();
@@ -204,6 +204,6 @@ mod tests {
             .query_pairs()
             .collect::<std::collections::BTreeMap<_, _>>();
         assert_eq!(query.get("limit").unwrap(), "500");
-        assert_eq!(query.get("cursor").unwrap(), "ak:cursor:opaque+value");
+        assert_eq!(query.get("cursor").unwrap(), "ak:cursor:b3BhcXVl+value");
     }
 }

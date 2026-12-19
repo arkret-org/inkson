@@ -932,7 +932,7 @@ fn remarks(scope: &Scope, context: Rc<InksonContext>) -> View {
             ));
         }
         for (realm, remark) in remarks {
-            let value = scope.cage(remark.local_name.clone());
+            let value = scope.cage(remark.local_name.clone().into_value());
             let save_context = context.clone();
             let pin_context = context.clone();
             let delete_context = context.clone();
@@ -941,7 +941,7 @@ fn remarks(scope: &Scope, context: Rc<InksonContext>) -> View {
             let delete_id = realm.clone();
             let existing = remark.clone();
             let pin_existing = remark.clone();
-            let pinned = !remark.pinned;
+            let pinned = !remark.pinned.unwrap_or_default();
             rows.push(line(
                 "actions realm-remark-row",
                 vec![
@@ -958,7 +958,7 @@ fn remarks(scope: &Scope, context: Rc<InksonContext>) -> View {
                         scope,
                         context.clone(),
                         "realm-remark-pin-toggle",
-                        if remark.pinned {
+                        if remark.pinned.unwrap_or_default() {
                             "realm.unpin"
                         } else {
                             "realm.pin"
@@ -1000,7 +1000,7 @@ fn remarks(scope: &Scope, context: Rc<InksonContext>) -> View {
                         true,
                         move || {
                             let mut next = existing.clone();
-                            next.local_name = value.get().trim().to_owned();
+                            next.local_name = value.get().trim().to_owned().into();
                             next.updated_at = Some(arkret_canonical::Timestamp::now());
                             save_context.state_store.write(|store| {
                                 store.set_realm_remark(save_id.clone(), next.clone())
@@ -1100,7 +1100,7 @@ fn remarks(scope: &Scope, context: Rc<InksonContext>) -> View {
                     let id = realm.to_string();
                     let now = arkret_canonical::Timestamp::now();
                     let mut remark = crate::account_data::RealmRemark::new(realm, now);
-                    remark.local_name = local_name;
+                    remark.local_name = local_name.into();
                     remark.updated_at = Some(now);
                     add_context
                         .state_store

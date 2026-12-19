@@ -132,13 +132,12 @@ fn inkson_accepts_server_contract_payloads() {
             "did_document": {
                 "id": "did:web:alice.example"
             },
-            "key_log_head": null,
             "sequence": 0,
             "receipts": []
         }))
         .unwrap();
     assert_eq!(
-        resolved_identity.did_document["id"],
+        resolved_identity.did_document.id.as_str(),
         "did:web:alice.example"
     );
 
@@ -179,7 +178,7 @@ fn inkson_accepts_server_contract_payloads() {
     let frame: arkret_models_collaboration::sync_frames::account_subscribe::AccountSubscribeFrame =
         serde_json::from_value(json!({
             "kind": "delta",
-            "cursor": "ak:cursor:contract-sync",
+            "cursor": "ak:cursor:Y29udHJhY3Qtc3luYw",
             "realms": {
                 "ak:realm:AZQnaSleDidYaYIvfwYy3au5gnd_DSinxyUHEl7ewtxk": {
                     "committed_events": []
@@ -188,9 +187,11 @@ fn inkson_accepts_server_contract_payloads() {
         }))
         .unwrap();
     frame.validate().expect("formal account delta frame");
-    let sync =
-        inkson::models::AccountSyncStep::from_frame("ak:cursor:contract-sync".to_owned(), &frame)
-            .unwrap();
+    let sync = inkson::models::AccountSyncStep::from_frame(
+        "ak:cursor:Y29udHJhY3Qtc3luYw".to_owned(),
+        &frame,
+    )
+    .unwrap();
     assert!(
         sync.realm_projections
             .contains_key("ak:realm:AZQnaSleDidYaYIvfwYy3au5gnd_DSinxyUHEl7ewtxk")
@@ -619,7 +620,7 @@ fn inkson_accepts_v1_sync_buckets_and_subscribe_ndjson_contract() {
     let frame: arkret_models_collaboration::sync_frames::account_subscribe::AccountSubscribeFrame =
         serde_json::from_value(json!({
             "kind": "delta",
-            "cursor": "ak:cursor:v1-bucket",
+            "cursor": "ak:cursor:djEtYnVja2V0",
             "realms": {
                 "ak:realm:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-": {
                     "committed_events": []
@@ -631,9 +632,9 @@ fn inkson_accepts_v1_sync_buckets_and_subscribe_ndjson_contract() {
         .unwrap();
     frame.validate().expect("formal account delta frame");
     let sync =
-        inkson::models::AccountSyncStep::from_frame("ak:cursor:v1-bucket".to_owned(), &frame)
+        inkson::models::AccountSyncStep::from_frame("ak:cursor:djEtYnVja2V0".to_owned(), &frame)
             .unwrap();
-    assert_eq!(sync.cursor, "ak:cursor:v1-bucket");
+    assert_eq!(sync.cursor, "ak:cursor:djEtYnVja2V0");
     assert!(
         sync.realm_projections
             .contains_key("ak:realm:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-")
@@ -705,13 +706,16 @@ fn local_remarks_do_not_leak_into_event_push_search_log_or_directory_surfaces() 
         secret,
         arkret_canonical::Timestamp::now(),
     );
-    assert_eq!(contact_remark.petname, secret);
+    assert_eq!(
+        contact_remark.petname.as_option().map(String::as_str),
+        Some(secret)
+    );
     let realm_id = "ak:realm:ATEG2QCavtpxeXB5vkEeQqzkPjtieb9NlGtUvdteawYZ";
     let mut realm_remark = RealmRemark::new(
         arkret_sdk::RealmId::new(realm_id.to_owned()).unwrap(),
         arkret_canonical::Timestamp::now(),
     );
-    realm_remark.local_name = secret.to_owned();
+    realm_remark.local_name = secret.to_owned().into();
 
     let event = TypedOperationBuilder::new::<arkret_sdk::event_spec::MessageCreate>(
         realm_id,

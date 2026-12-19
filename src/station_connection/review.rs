@@ -214,8 +214,9 @@ mod tests {
     fn authentication_change_only_shows_changed_fields() {
         let previous = binding();
         let mut candidate = previous.clone();
-        candidate.authentication_metadata.methods[0].client_id = Some("new-client".into());
-        candidate.authentication_metadata.methods[0].provider_uri =
+        candidate.authentication_metadata.methods.make_present()[0].client_id =
+            Some("new-client".into());
+        candidate.authentication_metadata.methods.make_present()[0].provider_uri =
             Some("https://provider.example/".into());
         let details = connection_changes(&ConnectionTrustChange {
             previous,
@@ -234,7 +235,11 @@ mod tests {
         let previous = binding();
         let mut candidate = previous.clone();
         candidate.authentication_metadata.account_authority = None;
-        candidate.authentication_metadata.methods.clear();
+        candidate
+            .authentication_metadata
+            .methods
+            .make_present()
+            .clear();
         let details = connection_changes(&ConnectionTrustChange {
             previous,
             candidate,
@@ -262,10 +267,19 @@ mod tests {
         let mut previous = binding();
         let mut second_method = previous.authentication_metadata.methods[0].clone();
         second_method.client_id = Some("second-client".into());
-        previous.authentication_metadata.methods.push(second_method);
+        previous
+            .authentication_metadata
+            .methods
+            .make_present()
+            .push(second_method);
         let mut candidate = previous.clone();
-        candidate.authentication_metadata.methods[0].client_id = Some("third-client".into());
-        candidate.authentication_metadata.methods.swap(0, 1);
+        candidate.authentication_metadata.methods.make_present()[0].client_id =
+            Some("third-client".into());
+        candidate
+            .authentication_metadata
+            .methods
+            .make_present()
+            .swap(0, 1);
         let details = connection_changes(&ConnectionTrustChange {
             previous,
             candidate,

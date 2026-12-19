@@ -267,7 +267,7 @@ fn build_recovery_public_key_backup_body_for_items_and_index_in_series(
         actor_id: actor_id.clone(),
         device_id: device_id.clone(),
         backup_kind: class,
-        mixed_secret_storage: None,
+        secret_storage_mixed: None,
         backup_version: "kb_1".to_owned(),
         created_at,
         updated_at: None,

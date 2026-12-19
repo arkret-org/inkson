@@ -69,7 +69,7 @@ async fn check_device(http: &arkret_sdk::http_client::Client, device: &Device) -
         directory::projection_observation_is_fresh(projection, now)
             && directory::projection_authorization_window_contains(projection, now)
             && projection.device_authorize_event_id == device.device_authorize_event_id
-            && projection.authorized_generation_ref == device.authorized_generation_ref
+            && projection.authorized_device_generation == device.authorized_device_generation
             && arkret_sdk::base64url_encode(key.ed25519_bytes()?)
                 == device.public_key_base64url.as_str(),
         "device changed"
@@ -148,7 +148,7 @@ impl Exchange {
             )
             .map_err(anyhow::Error::msg)?,
             device_authorize_event_id: local.device_projection.device_authorize_event_id,
-            authorized_generation_ref: local.device_projection.authorized_generation_ref,
+            authorized_device_generation: local.device_projection.authorized_device_generation,
         };
         local.validate()?;
         Ok(Self {

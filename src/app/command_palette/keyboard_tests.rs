@@ -215,7 +215,7 @@ fn realm_results_follow_sidebar_names_and_exclude_spaces_and_direct_realms() {
         arkret_sdk::RealmId::new(realm_id.to_owned()).unwrap(),
         arkret_canonical::Timestamp::now(),
     );
-    remark.local_name = "My team".into();
+    remark.local_name = "My team".to_owned().into();
     context
         .state_store
         .write(|store| store.set_realm_remark(realm_id.to_owned(), remark));

@@ -119,9 +119,9 @@ pub fn sign_recovery_create(
         new_device_id: session.requesting_device_id.clone(),
         identity_model: session.identity_model,
         recovery_authority_kind: arkret_sdk::RecoveryAuthorityKind::PcrPolicy,
-        previous_model_generation_ref: session.current_device_generation_ref,
-        new_model_generation_ref: session
-            .current_device_generation_ref
+        previous_device_generation: session.current_device_generation,
+        new_device_generation: session
+            .current_device_generation
             .checked_add(1)
             .ok_or_else(|| anyhow::anyhow!("Recovery generation overflow"))?,
         proof_summary: observation.proof_summary,

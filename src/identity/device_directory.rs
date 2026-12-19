@@ -219,7 +219,7 @@ fn projection_version(
     projection: &arkret_models_crypto::VerifiedDeviceProjection,
 ) -> Option<VerifiedProjectionVersion> {
     Some(VerifiedProjectionVersion {
-        generation_ref: projection.authorized_generation_ref,
+        generation_ref: projection.authorized_device_generation,
         attested_at: projection.attested_at,
         projection_digest: arkret_sdk::canonical::canonical_sha256(&serde_json::json!({
             "account_id": account_id,
@@ -248,7 +248,7 @@ pub(crate) fn restore_persisted_device_authoring_authority(
     if projection.device_status != arkret_models_crypto::DeviceStatus::Active
         || projection.attested_at >= projection.expires_at
         || !projection_authorization_window_contains(projection, arkret_canonical::Timestamp::now())
-        || projection.authorized_generation_ref.to_string()
+        || projection.authorized_device_generation.to_string()
             != persisted.authoring_generation.generation_ref
         || persisted.authoring_generation.authority_model
             != crate::identity::authoring_generation::AuthoringAuthorityModel::AcceptedDevice
@@ -316,7 +316,8 @@ pub(crate) fn persisted_device_authoring_authority_from_outcome(
     let now = arkret_canonical::Timestamp::now();
     if !projection_observation_is_fresh(projection, now)
         || !projection_authorization_window_contains(projection, now)
-        || projection.authorized_generation_ref.to_string() != authoring_generation.generation_ref
+        || projection.authorized_device_generation.to_string()
+            != authoring_generation.generation_ref
     {
         return None;
     }
@@ -417,7 +418,7 @@ pub(crate) async fn authenticated_device_authoring_authority(
             fresh_observation = projection_observation_is_fresh(projection, now),
             authorized_now = projection_authorization_window_contains(projection, now),
             matching_generation =
-                projection.authorized_generation_ref.to_string() == generation.generation_ref,
+                projection.authorized_device_generation.to_string() == generation.generation_ref,
             "device authoring evidence unavailable"
         );
     }
@@ -734,7 +735,7 @@ mod verification_method_controller_tests {
                 "ak:event:AfAnsJqSlM9bHVI7P1QBMOEW3p5P1PNQu7BBMpiSnD_e",
             )
             .unwrap(),
-            authorized_generation_ref: 7,
+            authorized_device_generation: 7,
             device_status: arkret_models_crypto::DeviceStatus::Active,
             authorization_window: arkret_models_crypto::DeviceAuthorizationWindow {
                 not_before: now,
@@ -929,9 +930,8 @@ mod verification_method_controller_tests {
             arkret_canonical::Timestamp::now(),
         );
         let mut outcome = crate::test_support::committed_event::anchor_directory(now);
-        outcome
-            .device_generations
-            .push(outcome.device_generations[0].clone());
+        let duplicate = outcome.device_generations[0].clone();
+        outcome.device_generations.make_present().push(duplicate);
         let store = garth::MemorySecureKeyStore::default();
         assert!(
             garth::endpoint_auth::verified_directory_device(
@@ -1062,9 +1062,9 @@ mod verification_method_controller_tests {
         assert!(
             super::accepted_device_evidence(&outcome, &account, other_device.as_str()).is_none()
         );
-        outcome.device_generations[0]
+        outcome.device_generations.make_present()[0]
             .generation_state
-            .current_device_generation_ref = 8;
+            .current_device_generation = 8;
         assert!(super::accepted_device_evidence(&outcome, &account, device.as_str()).is_none());
         assert!(
             super::persisted_device_authoring_authority_from_outcome(
@@ -1088,9 +1088,9 @@ mod verification_method_controller_tests {
             )
             .is_none()
         );
-        outcome.device_generations[0]
+        outcome.device_generations.make_present()[0]
             .generation_state
-            .current_device_generation_ref = 1;
+            .current_device_generation = 1;
         // A closed authorization window fences the device even while the
         // Station's observation of the projection is still fresh.
         let closed_window = arkret_models_crypto::VerifiedDeviceProjection {

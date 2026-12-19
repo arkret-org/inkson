@@ -163,6 +163,7 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
                     return Ok(());
                 }
                 let mut retry_after = None;
+                let mut blocked = false;
                 let status = match result {
                     Ok(response) => {
                         failures = 0;
@@ -190,7 +191,8 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
                             direct_contact_rows.revise(Vec::clear);
                             state_store.write(|store| store.replace_accepted_human_contacts(&[]));
                         }
-                        retry_after = problem.and_then(|(_, problem)| problem.retry_after_ms());
+                        retry_after = crate::api_error::retry_floor_ms(error.inner());
+                        blocked = retry_after.is_none();
                         Err(error.display())
                     }
                 };
@@ -208,6 +210,9 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
                 });
                 #[cfg(not(target_arch = "wasm32"))]
                 let background = false;
+                if blocked {
+                    return Ok(());
+                }
                 crate::runtime_helpers::sleep_for(contact_poll_delay(
                     failures,
                     background,

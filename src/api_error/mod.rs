@@ -32,6 +32,37 @@ pub struct TransportClientError {
     pub error: Problem,
 }
 
+/// Preserve the SDK's precedence and stop on an invalid header, even when
+/// a different delay is present in the problem body.
+pub(crate) fn retry_hint(error: &anyhow::Error) -> arkret_sdk::http_client::RetryHint {
+    use arkret_sdk::http_client::RetryHint;
+    for cause in error.chain() {
+        if let Some(e) = cause.downcast_ref::<TransportClientError>() {
+            return RetryHint::from_problem(e.status.as_u16(), Some(&e.error));
+        }
+        if let Some(e) = cause.downcast_ref::<arkret_sdk::Error>() {
+            return e.retry_hint();
+        }
+        if let Some(e) = cause.downcast_ref::<arkret_sdk::http_client::Error>() {
+            return e.retry_hint();
+        }
+        if let Some(e) = cause.downcast_ref::<garth::Error>() {
+            return e.retry_hint();
+        }
+    }
+    RetryHint::Absent
+}
+
+/// None means automatic replay is forbidden. Some(0) keeps local backoff.
+pub(crate) fn retry_floor_ms(error: &anyhow::Error) -> Option<u64> {
+    use arkret_sdk::http_client::RetryHint;
+    match retry_hint(error) {
+        RetryHint::Absent => Some(0),
+        RetryHint::FloorMs(ms) => Some(ms),
+        RetryHint::MalformedOrOverflow => None,
+    }
+}
+
 pub(crate) fn api_error_status_and_envelope(
     error: &anyhow::Error,
 ) -> Option<(StatusCode, &Problem)> {

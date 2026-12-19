@@ -134,7 +134,7 @@ impl EventSubmitter {
         };
         content.validate_media_carrier(true)?;
         anyhow::ensure!(
-            message.blob_refs == content.referenced_blobs()?,
+            message.blob_refs.as_slice() == content.referenced_blobs()?,
             "attachment refs changed"
         );
         let draft = arkret_sdk::EventContentDraft::<arkret_sdk::event_spec::MessageCreate>::new(
@@ -525,7 +525,7 @@ mod tests {
         expired.device_projection.authorization_window.expires_at =
             Some(now - jiff::SignedDuration::from_secs(1));
         let mut replaced = native.clone();
-        replaced.device_projection.authorized_generation_ref += 1;
+        replaced.device_projection.authorized_device_generation += 1;
         let mut substituted = native.clone();
         substituted.device_projection.hpke_key = arkret_sdk::NonEmptyString::new(
             crate::identity::did_key::encode_x25519_multibase(&[62; 32]),

@@ -135,7 +135,7 @@ pub(crate) fn is_direct(state: &ClientLocalState, contacts: &[ContactView], real
             row.direct_conversation
                 .iter()
                 .chain(
-                    row.contact_agent_projections
+                    row.contact_agents
                         .iter()
                         .filter_map(|agent| agent.direct_conversation.as_ref()),
                 )

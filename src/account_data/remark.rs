@@ -66,17 +66,17 @@ impl ContactRemarkEdit {
             }
             Self::Petname(petname) => {
                 let mut next = touched(principal_id, current, now);
-                next.petname = petname.clone();
+                next.petname = petname.clone().into();
                 next
             }
             Self::Note(note) => {
                 let mut next = touched(principal_id, current, now);
-                next.note = note.clone();
+                next.note = note.clone().into();
                 next
             }
             Self::Tags(tags) => {
                 let mut next = touched(principal_id, current, now);
-                next.tags = tags.clone();
+                next.tags = tags.clone().into();
                 next
             }
         }

@@ -267,7 +267,7 @@ pub(crate) fn test_invite(ordinal: u64, realm_id: &str) -> Invite {
             b"test invitation introduction",
         ))
         .unwrap(),
-        capability_grant_refs: Vec::new(),
+        capability_grant_refs: Default::default(),
         state: arkret_sdk::InviteState::Pending,
         expires_at: "2027-05-29T00:00:00.000Z"
             .parse::<arkret_canonical::Timestamp>()

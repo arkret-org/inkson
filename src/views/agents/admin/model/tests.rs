@@ -9,7 +9,7 @@ fn newly_created_agent_selection_survives_directory_refresh_and_follows_filter_c
         projection.slug = slug.to_owned();
         AgentView {
             agent: projection,
-            grants: Vec::new(),
+            grants: Vec::new().into(),
             key_state: None,
         }
     }
@@ -114,12 +114,13 @@ fn directory_refresh_updates_status_without_dropping_loaded_details() {
             .unwrap(),
             grant_digest: None,
             expires_at: None,
-        }],
+        }]
+        .into(),
         key_state: None,
     }];
     let directory_rows = vec![AgentView {
         agent: test_agent_projection(AgentLifecycleState::Active, AgentRuntimeState::Ready),
-        grants: Vec::new(),
+        grants: Default::default(),
         key_state: None,
     }];
 
@@ -256,7 +257,7 @@ fn test_agent_view(status: AgentLifecycleState, runtime_state: AgentRuntimeState
     };
     AgentView {
         agent: test_agent_projection(status, runtime_state),
-        grants: Vec::new(),
+        grants: Vec::new().into(),
         key_state: Some(KeyState {
             agent_id,
             controller_account_id: arkret_sdk::AccountId::new(
@@ -268,7 +269,7 @@ fn test_agent_view(status: AgentLifecycleState, runtime_state: AgentRuntimeState
             )
             .unwrap(),
             requested_scope: scope,
-            active_authorizations,
+            active_authorizations: active_authorizations.into(),
             current_signer_evidence: None,
             current_key_authorization: None,
             control_commit_id: arkret_sdk::StreamCommitId::from_digest([1; 32]),

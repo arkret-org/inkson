@@ -55,7 +55,7 @@ fn realm_snapshot_is_one_complete_inline_response_without_paging() {
     assert_eq!(snapshot.current_state_entries.len(), 1);
 
     let mut private_paging_dialect = snapshot_payload();
-    private_paging_dialect["next_cursor"] = json!("ak:cursor:private");
+    private_paging_dialect["next_cursor"] = json!("ak:cursor:cHJpdmF0ZQ");
     assert!(
         serde_json::from_value::<arkret_sdk::RealmStateSnapshot>(private_paging_dialect).is_err()
     );

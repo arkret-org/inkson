@@ -50,9 +50,7 @@ pub(crate) async fn view(
                 Ok(_) => (30_000, None),
                 Err(error) => {
                     let error = anyhow::Error::from(error);
-                    let retry = crate::api_error::api_error_status_and_envelope(&error)
-                        .and_then(|(_, problem)| problem.retry_after_ms())
-                        .unwrap_or(0);
+                    let retry = crate::api_error::retry_floor_ms(&error).unwrap_or(u64::MAX);
                     (retry.max(30_000), None)
                 }
             };

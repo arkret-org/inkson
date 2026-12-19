@@ -948,7 +948,7 @@ fn contact_row(
         petname_context.state_store.read(|store| {
             store
                 .contact_remark(&petname_principal)
-                .map(|remark| remark.petname)
+                .map(|remark| remark.petname.into_value())
                 .unwrap_or_default()
         })
     });
@@ -1826,7 +1826,7 @@ fn contacts_panel_with_header(
                 });
             }
             for contact in &rows {
-                for agent in &contact.contact_agent_projections {
+                for agent in &contact.contact_agents {
                     let id = agent.actor_id.to_string();
                     agents.push(ContactListAgent {
                         key: format!("agent:{id}"),
@@ -2213,7 +2213,7 @@ mod feedback_tests {
             granted_by_peer_scopes: vec![],
             bidirectional_scopes: vec![],
             direct_conversation: None,
-            contact_agent_projections: vec![],
+            contact_agents: vec![],
             peer_endpoint: None,
         };
         let scope = app.scope();

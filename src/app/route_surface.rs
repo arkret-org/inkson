@@ -28,7 +28,7 @@ pub(crate) fn direct_conversation_actor(
         {
             return Some(contact.peer.contact_actor_id());
         }
-        if let Some(agent) = contact.contact_agent_projections.iter().find(|agent| {
+        if let Some(agent) = contact.contact_agents.iter().find(|agent| {
             agent
                 .direct_conversation
                 .as_ref()

@@ -359,7 +359,7 @@ pub(crate) fn calendar_event_fields_from_draft(
         recurrence: recurrence_from_card(draft)?,
         location: location_value_from_card(draft)?,
         call_id: parse_calendar_call_id(&draft.call_id)?,
-        attendees: parse_calendar_attendees(&draft.attendees_json)?,
+        attendees: parse_calendar_attendees(&draft.attendees_json)?.into(),
         occurrence_overrides: if draft.occurrence_overrides_json.trim().is_empty() {
             None
         } else {

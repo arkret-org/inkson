@@ -242,18 +242,18 @@ async fn execute_pending_logout_with<
                         crate::identity::account_auth::grant_dpop::AuthDpopError::PersistedSeed(_)
                     )
                 });
-            let outcome =
-                if invalid_holder || sdk_error.is_some_and(account_logout_error_requires_repair) {
-                    LogoutRunOutcome::Blocked
-                } else {
-                    LogoutRunOutcome::Retain
-                };
-            let retry_after = sdk_error.and_then(|error| match error {
-                arkret_sdk::http_client::Error::Api { error, .. } => {
-                    error.retry_after_ms().map(std::time::Duration::from_millis)
-                }
-                _ => None,
-            });
+            let hint = sdk_error
+                .map(|e| e.retry_hint())
+                .unwrap_or(arkret_sdk::http_client::RetryHint::Absent);
+            let outcome = if invalid_holder
+                || sdk_error.is_some_and(account_logout_error_requires_repair)
+                || hint == arkret_sdk::http_client::RetryHint::MalformedOrOverflow
+            {
+                LogoutRunOutcome::Blocked
+            } else {
+                LogoutRunOutcome::Retain
+            };
+            let retry_after = hint.delay_ms().map(std::time::Duration::from_millis);
             attempt.finish(
                 outcome,
                 now.max(arkret_canonical::Timestamp::now()),

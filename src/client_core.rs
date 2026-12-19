@@ -550,7 +550,7 @@ mod tests {
                 .unwrap();
 
         let account_checkpoint = garth::AccountCursorCheckpoint {
-            cursor: "ak:cursor:account".to_owned(),
+            cursor: "ak:cursor:YWNjb3VudA".to_owned(),
             station_cas: garth::StationCasProjection::default(),
         };
         adapter
@@ -569,7 +569,7 @@ mod tests {
                 .await
                 .unwrap()
                 .as_deref(),
-            Some("ak:cursor:account")
+            Some("ak:cursor:YWNjb3VudA")
         );
         assert_eq!(
             adapter
