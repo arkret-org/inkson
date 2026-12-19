@@ -450,7 +450,7 @@ pub(super) fn build_roster(
         if !ids.insert(actor_id.clone()) {
             continue;
         }
-        let display_name = short_protocol_id(complete.signing_principal_id().as_str());
+        let display_name = short_protocol_id(&crate::models::actor_presentation_id(&complete));
         if let Some(devices) = actor_devices.get(&actor_id)
             && !devices.is_empty()
         {
@@ -511,7 +511,7 @@ pub(super) fn reconcile_authoritative_roster(
             Some(account) if local_account == Some(account) => crate::i18n::tr("call.control.you"),
             Some(account) => call_account_name(store, realm_id, account)
                 .unwrap_or_else(|| short_protocol_id(account.principal_id.as_str())),
-            None => short_protocol_id(entry.actor_id.signing_principal_id().as_str()),
+            None => short_protocol_id(&crate::models::actor_presentation_id(&entry.actor_id)),
         };
         roster.push(CallParticipantView {
             actor_id,

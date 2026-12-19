@@ -251,7 +251,7 @@ impl MemberProfile {
 
 pub(super) fn member_identity_fallback_label(did: &str) -> String {
     serde_json::from_str::<arkret_sdk::ActorId>(did)
-        .map(|actor| short_protocol_id(actor.signing_principal_id().as_str()))
+        .map(|actor| short_protocol_id(&crate::models::actor_presentation_id(&actor)))
         .unwrap_or_else(|_| short_protocol_id(did))
 }
 

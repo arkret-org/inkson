@@ -33,7 +33,7 @@ async fn submit_mls_admission_for_invitee(
     let authoring_lock = mls_admission_authoring_lock(&realm_id);
     let _authoring_guard = authoring_lock.lock().await;
     let invitee_actor: arkret_sdk::ActorId = serde_json::from_str(&invitee_id)?;
-    let invitee_principal = invitee_actor.signing_principal_id().as_str();
+    let invitee_principal = invitee_actor.require_signing_principal_id()?.as_str();
     let session = crate::transport::auth::AuthoringSessionFence::capture()?;
     anyhow::ensure!(
         session.belongs_to_account(&account.authority)
@@ -292,7 +292,7 @@ pub(super) async fn current_owned_agent_endpoint(
 ) -> anyhow::Result<Option<arkret_sdk::MlsEndpointIdentity>> {
     Ok(
         match http
-            .agent_get(invitee_actor.signing_principal_id().as_str())
+            .agent_get(invitee_actor.require_signing_principal_id()?.as_str())
             .await
         {
             Ok(view) => {

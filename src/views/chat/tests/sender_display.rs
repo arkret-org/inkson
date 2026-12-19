@@ -213,7 +213,7 @@ fn current_only_self_participant_keeps_the_account_viewer_handle_without_leaking
     let realm = "ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19";
     let own = crate::mls_api_helpers::local_account_actor_id(principal).unwrap();
     let remote = arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
-        own.signing_principal_id().clone(),
+        own.signing_principal_id().unwrap().clone(),
         arkret_sdk::DidCoreId::new("ak:did_core:web:remote-station.example").unwrap(),
     ));
     let account = crate::test_support::AccountFixture::new(principal)

@@ -127,7 +127,7 @@ fn operation_builder_generates_valid_envelope() {
         "ak:realm:AXKJvMpMFIFTD9GYNEzOeImU-2ytvLCtsCq3Mrq9-Ci8"
     );
     assert_eq!(
-        op.actor_id().signing_principal_id().as_str(),
+        op.actor_id().signing_principal_id().unwrap().as_str(),
         "ak:did_core:web:alice"
     );
     assert_eq!(op.kind().as_str(), "ak.message.create");
@@ -192,7 +192,7 @@ fn operation_builder_can_emit_signed_authorization_binding() {
         op.intent()
             .executed_by()
             .as_ref()
-            .map(|actor| actor.signing_principal_id().as_str()),
+            .map(|actor| actor.signing_principal_id().unwrap().as_str()),
         Some("ak:did_core:web:agent.example")
     );
     assert_eq!(
@@ -268,7 +268,7 @@ fn event_envelope_accepts_current_optional_top_level_fields_and_rejects_removed_
         parsed
             .executed_by
             .as_ref()
-            .map(|actor| actor.signing_principal_id().as_str()),
+            .map(|actor| actor.signing_principal_id().unwrap().as_str()),
         Some("ak:did_core:web:agent.example")
     );
     assert_eq!(

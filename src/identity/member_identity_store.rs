@@ -328,7 +328,7 @@ fn verify_member_identity_proof(identity: &MemberIdentity) -> bool {
     let Ok(controller_core_id) = arkret_sdk::project_did_to_core_id(&controller_did) else {
         return false;
     };
-    if &controller_core_id != identity.actor_id.signing_principal_id() {
+    if Some(&controller_core_id) != identity.actor_id.signing_principal_id() {
         return false;
     }
     let device_id = fragment.trim();
@@ -484,11 +484,11 @@ mod tests {
                 &crate::mls_api_helpers::local_account_actor_id(actor_id.as_str()).unwrap(),
             )
             .expect("resolved");
-        assert_eq!(identity.subject_actor_id.signing_principal_id(), &actor_id);
+        assert_eq!(identity.subject_actor_id.signing_principal_id(), Some(&actor_id));
         assert_eq!(identity.display_profile.display_name, "Alice v1");
         assert!(!store.is_decryption_pending(TEST_REALM, &identity.actor_id));
         crate::identity::device_directory::invalidate_actor(
-            identity.actor_id.signing_principal_id().as_str(),
+            identity.actor_id.signing_principal_id().unwrap().as_str(),
         );
     }
 
@@ -535,11 +535,11 @@ mod tests {
         let principal = "did:web:identity-station-isolation.example";
         let first = crate::mls_api_helpers::local_account_actor_id(principal).unwrap();
         let second = arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
-            first.signing_principal_id().clone(),
+            first.signing_principal_id().unwrap().clone(),
             arkret_sdk::DidCoreId::new("ak:did_core:web:other-station.example").unwrap(),
         ));
         let signer = SigningKey::from_bytes(&[91u8; 32]);
-        seed_directory(first.signing_principal_id().as_str(), TEST_DEVICE, &signer);
+        seed_directory(first.signing_principal_id().unwrap().as_str(), TEST_DEVICE, &signer);
         let event = json!({
             "event_id": "ak:event:ATOz4l-vKJUCGZDmS_knGS9TjZ64pkOzx-HNGAgY5RGJ",
             "kind": "ak.member.identity.update",
@@ -559,7 +559,7 @@ mod tests {
                 .resolved_member_identity(TEST_REALM, &second)
                 .is_none()
         );
-        crate::identity::device_directory::invalidate_actor(first.signing_principal_id().as_str());
+        crate::identity::device_directory::invalidate_actor(first.signing_principal_id().unwrap().as_str());
     }
 
     #[test]

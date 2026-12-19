@@ -148,7 +148,7 @@ pub(super) fn card_assignment_mutations(
         let current_basis = current_by_actor.get(assignee_id).ok_or_else(|| {
             format!(
                 "assignment for {} lacks a verified exact current result",
-                short_protocol_id(assignee_id.signing_principal_id().as_str())
+                short_protocol_id(&crate::models::actor_presentation_id(&assignee_id))
             )
         })?;
         let operation = crate::operation::ak_ops::relation_tombstone_for_actor(
@@ -177,7 +177,7 @@ pub(super) fn card_assignment_mutations(
         let current_basis = current_by_actor.get(assignee_id).ok_or_else(|| {
             format!(
                 "assignment for {} lacks a verified exact current result",
-                short_protocol_id(assignee_id.signing_principal_id().as_str())
+                short_protocol_id(&crate::models::actor_presentation_id(&assignee_id))
             )
         })?;
         let operation = crate::operation::ak_ops::relation_create_for_actor(

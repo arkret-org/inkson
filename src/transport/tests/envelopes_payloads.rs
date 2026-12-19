@@ -329,7 +329,7 @@ fn member_state_ban_event_uses_realm_scoped_member_payload() {
     let member_id: arkret_sdk::ActorId =
         serde_json::from_value(event.payload()["member_actor_id"].clone()).unwrap();
     assert_eq!(
-        member_id.signing_principal_id().as_str(),
+        member_id.signing_principal_id().unwrap().as_str(),
         "ak:did_core:web:bob.example"
     );
     assert_eq!(event.payload()["membership"], "ban");

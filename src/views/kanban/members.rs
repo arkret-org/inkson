@@ -164,7 +164,7 @@ pub(super) fn member_display_label_for_actor(
             // than a full ActorId, but an ambiguous principal must never pick
             // an arbitrary Station's identity profile.
             let mut matches = context.member_rows.iter().filter(|row| {
-                row.actor_id.signing_principal_id().as_str() == actor_id
+                row.actor_id.signing_principal_id().map(|id| id.as_str()) == Some(actor_id)
                     || row
                         .subject_principal_id()
                         .is_some_and(|subject| subject == actor_id)
@@ -238,7 +238,7 @@ pub(super) fn assignee_label_for_actor(
                 .label
         })
         .unwrap_or_else(|| {
-            actor_display_label(state_store, actor_id.signing_principal_id().as_str())
+            actor_display_label(state_store, &crate::models::actor_presentation_id(actor_id))
         })
 }
 

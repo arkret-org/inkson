@@ -414,7 +414,7 @@ fn recovery_gate_cache_key(
     let authority_principal = intent
         .executed_by()
         .unwrap_or_else(|| intent.actor_id())
-        .signing_principal_id()
+        .signing_principal_id()?
         .as_str();
     let signer = crate::event_signer::active_signer()?;
     let device_id = signer.device_id()?;
@@ -2346,7 +2346,7 @@ impl EventSubmitter {
         if let Some(strand) = store.completed_creator_discussion(realm).await? {
             return Ok(strand);
         }
-        let actor = intent.owner_actor_id().signing_principal_id().as_str();
+        let actor = intent.owner_actor_id().require_signing_principal_id()?.as_str();
         let mut strand_id: Option<String> = None;
         for step in [CreatorDiscussionStep::Create, CreatorDiscussionStep::Select] {
             let submission =
@@ -4845,7 +4845,7 @@ fn generation_decision_for_signer(
         .as_ref()
         .unwrap_or(&event.actor_id)
         .signing_principal_id();
-    if authoring_principal != signer_principal {
+    if authoring_principal != Some(signer_principal) {
         return GenerationFenceDecision::Current;
     }
     let Some(proof) = event.producer_proof.as_ref() else {

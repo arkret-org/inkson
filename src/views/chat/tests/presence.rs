@@ -27,7 +27,7 @@ fn presence_roster_keeps_station_identity_through_projection_and_render_lookup()
             &mut roster,
             actor,
             SpaceParticipantRole::Member,
-            me.signing_principal_id().as_str(),
+            me.signing_principal_id().unwrap().as_str(),
             None,
             None,
         );
@@ -90,7 +90,7 @@ fn presence_and_typing_require_the_canonical_actor_projection() {
             .actors
             .is_empty()
     );
-    body["actor_id"] = json!(alice.signing_principal_id());
+    body["actor_id"] = json!(alice.signing_principal_id().unwrap());
     assert!(sync_presence_actor(&body).is_none());
     assert!(
         typing_actor_snapshot_from_signals(&[body], strand, &other_station.to_string())

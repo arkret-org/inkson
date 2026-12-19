@@ -901,7 +901,7 @@ fn seal_signal_envelope_with_signer(
             .ok_or_else(|| anyhow::anyhow!("signal signer method has no controller"))?
             .to_owned(),
     )?;
-    if &arkret_sdk::project_did_to_core_id(&signer_did)?
+    if Some(&arkret_sdk::project_did_to_core_id(&signer_did)?)
         != header.sender_actor_id.signing_principal_id()
     {
         anyhow::bail!("signal signer does not control sender_actor_id");

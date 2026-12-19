@@ -304,7 +304,7 @@ impl InksonEventSigner {
             .map_err(|error| EventSignerError::Encoding(error.to_string()))?;
         let projected = arkret_sdk::project_did_to_core_id(&did)
             .map_err(|error| EventSignerError::Encoding(error.to_string()))?;
-        if &projected != actor_id.signing_principal_id() {
+        if Some(&projected) != actor_id.signing_principal_id() {
             return Err(EventSignerError::Encoding(
                 "active signer did does not project to Event actor_id".to_owned(),
             ));
@@ -364,7 +364,7 @@ impl InksonEventSigner {
             self.signer_did().to_owned(),
         )?)?;
         anyhow::ensure!(
-            &principal == actor.signing_principal_id(),
+            Some(&principal) == actor.signing_principal_id(),
             "producer signing context differs from the captured actor"
         );
         Ok(arkret_sdk::ProducerVerificationContext {
@@ -1537,7 +1537,7 @@ mod tests {
             format!("did:web:alice.example#{TEST_DEVICE_ID}")
         );
         assert_eq!(
-            event.actor_id.signing_principal_id().as_str(),
+            event.actor_id.signing_principal_id().unwrap().as_str(),
             "ak:did_core:web:alice.example"
         );
     }
@@ -1573,7 +1573,7 @@ mod tests {
             format!("did:web:controller.example#{TEST_DEVICE_ID}")
         );
         assert_eq!(
-            event.actor_id.signing_principal_id().as_str(),
+            event.actor_id.signing_principal_id().unwrap().as_str(),
             "ak:did_core:web:agent.example"
         );
         assert_eq!(
@@ -1581,7 +1581,7 @@ mod tests {
                 .executed_by
                 .as_ref()
                 .unwrap()
-                .signing_principal_id()
+                .signing_principal_id().unwrap()
                 .as_str(),
             "ak:did_core:web:controller.example"
         );

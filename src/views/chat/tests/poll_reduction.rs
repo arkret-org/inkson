@@ -305,7 +305,7 @@ fn verified_poll_revote_survives_reverse_replay_and_durable_reopen() {
     .unwrap();
     let operation = crate::messaging::polls::build_poll_vote_op_with_heads(
         realm.as_str(),
-        actor.signing_principal_id().as_str(),
+        actor.signing_principal_id().unwrap().as_str(),
         STRAND,
         cards[0].poll_ref.as_ref().unwrap().as_str(),
         &["yes".to_owned()],

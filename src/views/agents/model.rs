@@ -551,7 +551,7 @@ pub fn approval_publication(request: &Value) -> anyhow::Result<arkret_sdk::Event
     publication.validate_proof_bindings_with_digest_suite(digest_suite)?;
     anyhow::ensure!(
         request.get("agent_id").and_then(Value::as_str)
-            == Some(publication.actor_id.signing_principal_id().as_str()),
+            == publication.actor_id.signing_principal_id().map(|id| id.as_str()),
         "approval publication does not belong to the requested Agent"
     );
     Ok(publication)

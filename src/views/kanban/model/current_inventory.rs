@@ -119,13 +119,13 @@ pub(crate) fn kanban_inventory_from_current(
                     schedule_revision_source: None,
                     rsvps: Vec::new(),
                     state: strand.state.unwrap_or(arkret_sdk::ObjectState::Active),
-                    created_by: Some(strand.created_by.signing_principal_id().to_string()),
+                    created_by: Some(crate::models::actor_presentation_id(&strand.created_by)),
                     created_at: Some(arkret_sdk::canonical::format_timestamp_canonical(
                         strand.created_at,
                     )),
                     updated_by: strand
                         .updated_by
-                        .map(|actor| actor.signing_principal_id().to_string()),
+                        .map(|actor| crate::models::actor_presentation_id(&actor)),
                     updated_at: strand
                         .updated_at
                         .map(arkret_sdk::canonical::format_timestamp_canonical),

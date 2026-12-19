@@ -273,7 +273,7 @@ impl MlsEndpoints<'_> {
             verification_method: arkret_wire::DidUrl::new(signer.verification_method())
                 .map_err(anyhow::Error::msg)?,
         };
-        if first.actor_id.signing_principal_id() != &principal_id {
+        if first.actor_id.signing_principal_id() != Some(&principal_id) {
             anyhow::bail!("KeyPackage actor does not match endpoint");
         }
         let authority = first

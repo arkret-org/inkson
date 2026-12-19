@@ -21,6 +21,9 @@ fn consent_peer_label(peer: &arkret_sdk::ConsentPeer) -> String {
             "consent.peer_service",
             &[("service", service_id.to_string())],
         ),
+        arkret_sdk::ActorId::Ghost { realm_ghost_id } => {
+            format!("{} @ {}", realm_ghost_id.ghost_id, realm_ghost_id.realm_id)
+        }
     }
 }
 

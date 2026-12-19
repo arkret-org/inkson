@@ -743,7 +743,7 @@ mod tests {
             "ak:did_core:web:station.example".parse().unwrap(),
         ));
         let foreign = ActorId::account(AccountId::new(
-            owner.signing_principal_id().clone(),
+            owner.signing_principal_id().unwrap().clone(),
             "ak:did_core:web:foreign.example".parse().unwrap(),
         ));
         let root = entry(

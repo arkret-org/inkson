@@ -356,7 +356,7 @@ pub(super) fn page(
                                 AppletConfigurationSelection::ExistingRealmActor { actor_id } => {
                                     existing.revise(|v| *v = true);
                                     actor.revise(|v| {
-                                        *v = actor_id.signing_principal_id().to_string()
+                                        *v = crate::models::actor_presentation_id(&actor_id)
                                     });
                                 }
                             }

@@ -246,7 +246,7 @@ pub(super) fn filter_and_sort_direct_contacts(
                 sidebar_text_matches_query(
                     query,
                     &[
-                        agent.actor_id.signing_principal_id().as_str(),
+                        &crate::models::actor_presentation_id(&agent.actor_id),
                         agent.display_name.as_deref().unwrap_or_default(),
                         agent.agent_slug.as_deref().unwrap_or_default(),
                     ],

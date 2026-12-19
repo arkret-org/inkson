@@ -125,7 +125,7 @@ fn sign_chat_fixture_collecting(value: &mut Value, remaps: &mut Vec<(String, Str
                 .get("event_id")
                 .and_then(Value::as_str)
                 .map(str::to_owned);
-            let actor_core_id = actor_id.signing_principal_id().clone();
+            let actor_core_id = actor_id.signing_principal_id().unwrap().clone();
             // Proof fixtures need an exact DID for their verification
             // URL. These fixtures use reversible did:web ids only; production
             // code never performs this core-to-full reconstruction.
@@ -244,7 +244,7 @@ fn signed_chat_event_in_scope(
 ) -> Value {
     let actor_id = serde_json::from_value::<arkret_sdk::ActorId>(actor_id).unwrap();
     let signer_did = actor_id
-        .signing_principal_id()
+        .signing_principal_id().unwrap()
         .as_str()
         .strip_prefix("ak:did_core:web:")
         .map(|suffix| format!("did:web:{suffix}"))

@@ -301,11 +301,11 @@ fn apply_reorder_to_view(
 fn operation_actor_principal_id(record: &RawOperationRecord) -> Option<String> {
     let actor = record.payload.get("actor_id")?;
     if let Ok(actor) = serde_json::from_value::<arkret_sdk::ActorId>(actor.clone()) {
-        return Some(actor.signing_principal_id().as_str().to_owned());
+        return actor.signing_principal_id().map(|id| id.as_str().to_owned());
     }
     let actor = actor.as_str()?.trim();
     if let Ok(actor) = serde_json::from_str::<arkret_sdk::ActorId>(actor) {
-        return Some(actor.signing_principal_id().as_str().to_owned());
+        return actor.signing_principal_id().map(|id| id.as_str().to_owned());
     }
     arkret_sdk::DidCoreId::new(actor.to_owned())
         .ok()

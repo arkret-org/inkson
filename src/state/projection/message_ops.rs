@@ -70,7 +70,7 @@ pub(crate) fn first_string_in_candidates<'a>(
 pub(crate) fn actor_principal_from_value(value: &Value) -> Option<String> {
     serde_json::from_value::<arkret_sdk::ActorId>(value.clone())
         .ok()
-        .map(|actor| actor.signing_principal_id().as_str().to_owned())
+        .map(|actor| crate::models::actor_presentation_id(&actor))
 }
 
 pub(crate) fn message_actor_from_candidates(candidates: &[&Value]) -> Option<String> {

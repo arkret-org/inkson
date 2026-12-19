@@ -23,7 +23,7 @@ fn is_agent_pcr_control(event: &arkret_sdk::Event) -> bool {
     arkret_sdk::Did::new(controller.to_owned())
         .ok()
         .and_then(|did| arkret_sdk::project_did_to_core_id(&did).ok())
-        .is_some_and(|core_id| core_id == *event.actor_id.signing_principal_id())
+        .is_some_and(|core_id| Some(&core_id) == event.actor_id.signing_principal_id())
 }
 
 /// The `ak.realm.create` that opens an Agent's PCR.

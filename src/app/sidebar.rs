@@ -379,6 +379,9 @@ pub(super) fn delete_sidebar_contact(
             arkret_sdk::ActorId::Realm { realm_actor_id } => state_store.read(|store| {
                 crate::views::helpers::actor_display_label(store, &realm_actor_id.to_string())
             }),
+            actor @ arkret_sdk::ActorId::Ghost { .. } => state_store.read(|store| {
+                crate::views::helpers::actor_display_label(store, &actor.to_string())
+            }),
         })
         .unwrap_or_else(|_| crate::views::helpers::short_protocol_id(&peer));
     crate::components::feedback::toast_info(

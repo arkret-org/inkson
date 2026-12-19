@@ -508,7 +508,7 @@ pub async fn direct_conversation_resolve(
                 api,
                 &authority,
                 epoch,
-                peer_actor.signing_principal_id().as_str(),
+                peer_actor.require_signing_principal_id()?.as_str(),
                 &outcome,
             )
             .await,

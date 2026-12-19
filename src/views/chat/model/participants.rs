@@ -10,7 +10,7 @@ fn participant_membership_identity_and_self_badge_are_station_scoped() {
     let principal = "ak:did_core:web:chat-roster-isolation.example";
     let own = crate::mls_api_helpers::local_account_actor_id(principal).unwrap();
     let remote = arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
-        own.signing_principal_id().clone(),
+        own.signing_principal_id().unwrap().clone(),
         arkret_sdk::DidCoreId::new("ak:did_core:web:remote-station.example").unwrap(),
     ));
     let projection = serde_json::json!({"member_roster_entries": [
@@ -83,7 +83,7 @@ fn owned_agent_mention_uses_complete_joined_account_without_display_roster() {
     let agent = "ak:did_core:web:joined-agent.example";
     let local = crate::mls_api_helpers::local_account_actor_id(agent).unwrap();
     let remote = arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
-        local.signing_principal_id().clone(),
+        local.signing_principal_id().unwrap().clone(),
         arkret_sdk::DidCoreId::new("ak:did_core:web:remote-station.example").unwrap(),
     ));
     let unowned =
@@ -191,7 +191,7 @@ pub(crate) fn upsert_participant(
     display_name: Option<(String, u8)>,
     handle_label: Option<String>,
 ) {
-    let principal_id = actor_id.signing_principal_id().clone();
+    let Some(principal_id) = actor_id.signing_principal_id().cloned() else { return; };
     let is_self = crate::mls_api_helpers::local_account_actor_id(own_principal_id)
         .is_ok_and(|own_actor| own_actor == *actor_id);
     if let Some(existing) = participants
@@ -441,7 +441,7 @@ pub(crate) fn display_label_for_actor(
             Some(account) => crate::views::helpers::account_display_label(state_store, account),
             None => crate::views::helpers::actor_display_label(
                 state_store,
-                actor.signing_principal_id().as_str(),
+                &crate::models::actor_presentation_id(&actor),
             ),
         };
     }
@@ -488,7 +488,7 @@ fn presence_live_labels_remain_scoped_to_the_complete_actor() {
     )
     .unwrap();
     let remote = arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
-        local.signing_principal_id().clone(),
+        local.signing_principal_id().unwrap().clone(),
         arkret_sdk::DidCoreId::new("ak:did_core:web:remote-station.example").unwrap(),
     ));
     let key = |actor: &arkret_sdk::ActorId| {
@@ -909,8 +909,9 @@ pub(crate) fn act_on_behalf_agent_label(
     participants: &[SpaceParticipant],
 ) -> Option<String> {
     let executed_by = executed_by?;
+    let executor_principal = executed_by.signing_principal_id()?.as_str();
     if actor_id.is_some_and(|actor| actor == executed_by)
-        || (actor_id.is_none() && executed_by.signing_principal_id().as_str() == sender.trim())
+        || (actor_id.is_none() && executor_principal == sender.trim())
     {
         return None;
     }
@@ -921,7 +922,7 @@ pub(crate) fn act_on_behalf_agent_label(
             participants.iter().find(|participant| {
                 participant.actor_id.is_none()
                     && participant.principal_id.as_str()
-                        == executed_by.signing_principal_id().as_str()
+                        == executor_principal
             })
         });
     match executor_participant {
@@ -930,11 +931,11 @@ pub(crate) fn act_on_behalf_agent_label(
         // ("via ...") so render their display label rather than suppressing it.
         Some(participant) => {
             Some(participant_sender_label(participant).unwrap_or_else(|| {
-                short_principal_label(executed_by.signing_principal_id().as_str())
+                short_principal_label(executor_principal)
             }))
         }
         None => Some(short_principal_label(
-            executed_by.signing_principal_id().as_str(),
+            executor_principal,
         )),
     }
 }
@@ -946,7 +947,7 @@ fn complete_membership_enriches_own_handle_without_reviving_departed_accounts() 
     let realm = "ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19";
     let own = crate::mls_api_helpers::local_account_actor_id(principal).unwrap();
     let remote = arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
-        own.signing_principal_id().clone(),
+        own.signing_principal_id().unwrap().clone(),
         arkret_sdk::DidCoreId::new("ak:did_core:web:remote-station.example").unwrap(),
     ));
     let directory = tempfile::tempdir().unwrap();

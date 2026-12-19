@@ -1830,7 +1830,7 @@ fn contacts_panel_with_header(
                     let id = agent.actor_id.to_string();
                     agents.push(ContactListAgent {
                         key: format!("agent:{id}"),
-                        identity: agent.actor_id.signing_principal_id().to_string(),
+                        identity: crate::models::actor_presentation_id(&agent.actor_id),
                         label: agent
                             .display_name
                             .clone()

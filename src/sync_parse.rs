@@ -120,7 +120,7 @@ pub fn accepted_human_event_signing_device(event: &Event) -> Option<DeviceId> {
     let (controller, fragment) = proof.verification_method.as_str().split_once('#')?;
     let controller = Did::new(controller.to_owned()).ok()?;
     let controller = project_did_to_core_id(&controller).ok()?;
-    if &controller != event.actor_id.signing_principal_id() {
+    if Some(&controller) != event.actor_id.signing_principal_id() {
         return None;
     }
     DeviceId::new(fragment.to_owned()).ok()

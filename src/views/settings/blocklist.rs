@@ -65,6 +65,11 @@ fn actor_fields(actor: &ActorId) -> (&'static str, &str, &str) {
             realm_actor_id.principal_id.as_str(),
             realm_actor_id.realm_id.as_str(),
         ),
+        ActorId::Ghost { realm_ghost_id } => (
+            "ghost",
+            realm_ghost_id.ghost_id.as_str(),
+            realm_ghost_id.realm_id.as_str(),
+        ),
     }
 }
 
@@ -78,6 +83,13 @@ fn form_target(
     if kind == "domain" {
         return super::is_likely_valid_domain(identity)
             .then(|| (BlocklistUiTargetKind::Domain, identity.to_owned()));
+    }
+    if kind == "ghost" {
+        let actor = ActorId::ghost(arkret_sdk::RealmGhostId {
+            ghost_id: identity.parse().ok()?,
+            realm_id: location.parse().ok()?,
+        });
+        return Some((BlocklistUiTargetKind::Actor, actor.to_string()));
     }
     let principal = crate::mls_api_helpers::principal_core_id(identity).ok()?;
     let actor = match kind {
@@ -301,12 +313,16 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>) -> View {
                         "block-target-kind",
                         "settings.privacy.blocklist.target_type",
                         target_type,
-                        ["actor", "service", "realm", "domain"]
+                        ["actor", "service", "realm", "ghost", "domain"]
                             .into_iter()
                             .map(|kind| {
                                 (
                                     kind.to_owned(),
-                                    context.tr(&format!("settings.privacy.blocklist.kind.{kind}")),
+                                    if kind == "ghost" {
+                                        context.tr("realm_admin.roster.keyless_ghost")
+                                    } else {
+                                        context.tr(&format!("settings.privacy.blocklist.kind.{kind}"))
+                                    },
                                 )
                             })
                             .collect(),
@@ -327,6 +343,7 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>) -> View {
                                 "actor" => "settings.privacy.blocklist.target.actor",
                                 "service" => "settings.privacy.blocklist.target.service",
                                 "realm" => "settings.privacy.blocklist.target.realm_actor",
+                                "ghost" => "realm.review.ghost",
                                 _ => "settings.privacy.blocklist.target.domain",
                             };
                             let mut fields = vec![field(
@@ -353,7 +370,7 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>) -> View {
                                     }
                                 },
                             )];
-                            if kind == "actor" || kind == "realm" {
+                            if kind == "actor" || kind == "realm" || kind == "ghost" {
                                 fields.push(input(
                                     scope,
                                     context.clone(),

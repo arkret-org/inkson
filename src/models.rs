@@ -61,12 +61,12 @@ pub fn direct_conversation_binding_state_wire(
     }
 }
 
-pub fn contact_peer_id(contact: &ContactView) -> arkret_sdk::DidCoreId {
-    contact
-        .peer
-        .contact_actor_id()
-        .signing_principal_id()
-        .clone()
+pub fn actor_presentation_id(actor: &arkret_sdk::ActorId) -> String {
+    actor.signing_principal_id().map(ToString::to_string).unwrap_or_else(|| actor.to_string())
+}
+
+pub fn contact_peer_id(contact: &ContactView) -> String {
+    actor_presentation_id(&contact.peer.contact_actor_id())
 }
 
 /// The peer's exact account, for surfaces that address a Contact as a
@@ -76,7 +76,7 @@ pub fn contact_peer_id(contact: &ContactView) -> arkret_sdk::DidCoreId {
 pub fn contact_peer_account_id(contact: &ContactView) -> Option<arkret_sdk::AccountId> {
     match contact.peer.contact_actor_id() {
         arkret_sdk::ActorId::Account { account_id } => Some(account_id),
-        arkret_sdk::ActorId::Service { .. } | arkret_sdk::ActorId::Realm { .. } => None,
+        _ => None,
     }
 }
 

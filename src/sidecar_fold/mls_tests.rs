@@ -313,7 +313,7 @@ impl MlsFixture {
                 target_ref: target_ref.clone(),
                 accepted_event: event.clone(),
                 agent_actor_id: self.agent.clone(),
-                agent_id: self.agent.signing_principal_id().clone(),
+                agent_id: self.agent.signing_principal_id().unwrap().clone(),
                 verification_method: method.clone(),
                 receiver_id: self.controller.station_id.clone(),
                 indexed_at_unix_ms: position,
@@ -365,7 +365,7 @@ impl MlsFixture {
             &self.controller,
             event,
             envelope,
-            &[self.agent.signing_principal_id().clone()],
+            &[self.agent.signing_principal_id().unwrap().clone()],
             cache,
             secure,
         )

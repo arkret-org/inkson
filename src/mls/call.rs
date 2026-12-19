@@ -28,7 +28,7 @@ impl Leg {
                     principal_id,
                     device_id: installed,
                 },
-            ) => self.actor.signing_principal_id() == principal_id && installed == device_id,
+            ) => self.actor.signing_principal_id() == Some(principal_id) && installed == device_id,
             (
                 EndpointId::AgentRuntime {
                     verification_method,
@@ -38,7 +38,7 @@ impl Leg {
                     verification_method: installed,
                     ..
                 },
-            ) => self.actor.signing_principal_id() == agent_id && installed == verification_method,
+            ) => self.actor.signing_principal_id() == Some(agent_id) && installed == verification_method,
             _ => false,
         }
     }

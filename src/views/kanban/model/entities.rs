@@ -131,7 +131,7 @@ pub(crate) fn assignee_value_from_actor_ids(actor_ids: &BTreeSet<arkret_sdk::Act
     } else {
         actor_ids
             .iter()
-            .map(|actor| actor.signing_principal_id().as_str())
+            .map(crate::models::actor_presentation_id)
             .collect::<Vec<_>>()
             .join(", ")
     }

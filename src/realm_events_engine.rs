@@ -136,7 +136,7 @@ pub(crate) fn accepted_direct_message_final<'a>(
     let method = event.producer_proof.as_ref()?.verification_method.as_str();
     let (controller, device) = method.rsplit_once('#')?;
     let controller = crate::mls_api_helpers::principal_core_id(controller).ok()?;
-    if &controller != event.actor_id.signing_principal_id() {
+    if Some(&controller) != event.actor_id.signing_principal_id() {
         return None;
     }
     let device = arkret_sdk::DeviceId::new(device.to_owned()).ok()?;
@@ -4253,7 +4253,7 @@ mod tests {
             accepted_direct_message_final(&event, arkret_sdk::DigestSuite::Sha256, &store)
                 .expect("direct final is bindable");
         assert_eq!(
-            final_event.actor_id.signing_principal_id().as_str(),
+            final_event.actor_id.signing_principal_id().unwrap().as_str(),
             ACTOR_ID
         );
         assert_eq!(

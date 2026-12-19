@@ -237,7 +237,7 @@ pub(crate) fn member_lookup_subject(
         .and_then(principal_core_subject)
         .or_else(|| {
             identity.and_then(|identity| {
-                principal_core_subject(identity.subject_actor_id.signing_principal_id().as_str())
+                identity.subject_actor_id.signing_principal_id().and_then(|id| principal_core_subject(id.as_str()))
             })
         })
 }
@@ -413,7 +413,7 @@ pub(crate) fn resolve_member_display_with_policies(
     // Station's account.
     let cached_handle = [
         subject_id.as_deref(),
-        Some(row.actor_id.signing_principal_id().as_str()),
+        row.actor_id.signing_principal_id().map(|id| id.as_str()),
     ]
     .into_iter()
     .flatten()
@@ -446,7 +446,7 @@ pub(crate) fn resolve_member_display_with_policies(
         Some(realm_id),
         cached_handle.as_ref(),
         display_name.as_deref(),
-        &short_protocol_id(row.actor_id.signing_principal_id().as_str()),
+        &short_protocol_id(&crate::models::actor_presentation_id(&row.actor_id)),
     );
     let collision_public_display = display_name
         .as_ref()
@@ -597,7 +597,7 @@ pub(crate) fn owned_agent_slug<'a>(
         return None;
     }
     owned_agent_slugs
-        .get(row.actor_id.signing_principal_id().as_str())
+        .get(row.actor_id.signing_principal_id()?.as_str())
         .or_else(|| {
             row.subject_principal_id()
                 .and_then(|subject| owned_agent_slugs.get(subject))

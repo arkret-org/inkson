@@ -88,9 +88,9 @@ fn decode_capability_row(
             .first()
             .and_then(|resource| serde_json::to_string(resource).ok())
             .unwrap_or_default(),
-        issuer_id: grant.issuer_id.signing_principal_id().as_str().to_owned(),
+        issuer_id: crate::models::actor_presentation_id(&grant.issuer_id),
         subject: match &grant.subject {
-            CapabilitySubject::Actor(actor) => actor.signing_principal_id().to_string(),
+            CapabilitySubject::Actor(actor) => crate::models::actor_presentation_id(actor),
             CapabilitySubject::Condition(selector) => {
                 serde_json::to_string(selector).unwrap_or_else(|_| "condition".to_owned())
             }

@@ -795,7 +795,7 @@ mod tests {
             "native producer verification accepted initial_resolution from another registration head"
         );
         let other_actor = arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
-            actor.signing_principal_id().clone(),
+            actor.signing_principal_id().unwrap().clone(),
             arkret_sdk::DidCoreId::new("ak:did_core:web:other.arkret.org").unwrap(),
         ));
         assert!(

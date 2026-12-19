@@ -26,7 +26,7 @@ pub(crate) async fn ghost_producer(
     event: &Event,
 ) -> anyhow::Result<arkret_sdk::ProducerVerificationContext> {
     ghost_creation_realm(event)?;
-    let service = event.actor_id.signing_principal_id();
+    let service = event.actor_id.require_signing_principal_id()?;
     let proof = event
         .producer_proof
         .as_ref()

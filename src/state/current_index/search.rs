@@ -2433,7 +2433,7 @@ pub(crate) mod tests {
             crate::views::chat::model::MessageCryptoState::Plaintext
         );
         let other = arkret_sdk::ActorId::account(AccountId::new(
-            actor.signing_principal_id().clone(),
+            actor.signing_principal_id().unwrap().clone(),
             "ak:did_core:web:other.example".parse().unwrap(),
         ));
         assert!(

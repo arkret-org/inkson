@@ -1078,7 +1078,7 @@ pub(crate) fn calendar_rsvp_display_with_decrypt(
             .map(|response| rsvp_status_text(response.status));
         let actor_principal_id = serde_json::from_str::<arkret_sdk::ActorId>(actor_id)
             .ok()
-            .map(|actor| actor.signing_principal_id().as_str().to_owned())
+            .map(|actor| crate::models::actor_presentation_id(&actor))
             .unwrap_or_else(|| actor_id.trim().to_owned());
         if actor_principal_id == self_actor_id.trim() {
             display.own_status = status.clone();
@@ -1368,7 +1368,7 @@ pub(crate) fn decrypt_rsvp_winner_with_secure_store(
     };
     let cell_actor = serde_json::from_str::<arkret_sdk::ActorId>(&cell.actor_id)
         .ok()
-        .map(|actor| actor.signing_principal_id().to_string())
+        .map(|actor| crate::models::actor_presentation_id(&actor))
         .unwrap_or_else(|| cell.actor_id.clone());
     let occurrence = match event.payload.get("occurrence") {
         Some(Value::Null) => None,
@@ -1382,7 +1382,7 @@ pub(crate) fn decrypt_rsvp_winner_with_secure_store(
         || event.scope_ref != scope
         || event.event_id.as_str() != winner.source_event_id
         || event.event_id.event_digest().as_str() != winner.source_event_digest
-        || event.actor_id.signing_principal_id().as_str() != cell_actor
+        || event.actor_id.signing_principal_id().map(|id| id.as_str()) != Some(cell_actor.as_str())
         || event.payload.get("event_strand_id")?.as_str()? != strand_id
         || occurrence != cell.occurrence.as_deref()
         || event.payload.get("entry")? != &winner.entry

@@ -286,7 +286,7 @@ pub(super) fn list(
             let remarks = context.snapshot().contact_remarks;
             rows.sort_by_cached_key(|row| {
                 let pinned = remarks
-                    .get(row.peer.contact_actor_id().signing_principal_id().as_str())
+                    .get(crate::models::actor_presentation_id(&row.peer.contact_actor_id()).as_str())
                     .is_some_and(|remark| remark.pinned);
                 let recent = activity
                     .get(&row.realm)

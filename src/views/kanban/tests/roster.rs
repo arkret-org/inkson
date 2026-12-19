@@ -360,7 +360,7 @@ fn realm_member_roster_reads_r32_wire_shape() {
         .iter()
         .find(|row| {
             row.actor_id
-                .signing_principal_id()
+                .signing_principal_id().unwrap()
                 .as_str()
                 .contains("alice")
         })
@@ -382,7 +382,7 @@ fn realm_member_roster_reads_r32_wire_shape() {
         .iter()
         .find(|row| {
             row.actor_id
-                .signing_principal_id()
+                .signing_principal_id().unwrap()
                 .as_str()
                 .starts_with("ak:did_core:webvh:")
         })
@@ -436,7 +436,7 @@ fn realm_member_roster_reads_only_root_members() {
     let rows = realm_member_roster(Some(&projection));
     assert_eq!(rows.len(), 1);
     assert_eq!(
-        rows[0].actor_id.signing_principal_id().as_str(),
+        rows[0].actor_id.signing_principal_id().unwrap().as_str(),
         "ak:did_core:web:canonical.example"
     );
 }

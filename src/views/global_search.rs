@@ -66,7 +66,7 @@ pub fn result_actor_id(result: &Value) -> String {
     result
         .get("actor_id")
         .and_then(|actor| serde_json::from_value::<arkret_sdk::ActorId>(actor.clone()).ok())
-        .map(|actor| actor.signing_principal_id().to_string())
+        .map(|actor| crate::models::actor_presentation_id(&actor))
         .or_else(|| string_field(result, &["actor_id", "source_actor_id"]))
         .unwrap_or_default()
 }

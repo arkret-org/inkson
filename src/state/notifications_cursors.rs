@@ -199,6 +199,7 @@ impl LocalStateStore {
             .and_then(|value| value.parse::<arkret_canonical::Timestamp>().ok())
             .map(|value| value)
             .unwrap_or_else(arkret_canonical::Timestamp::now);
+        let Some(principal) = actor_id.signing_principal_id() else { return false; };
         let marker = ReadMarkerRecord {
             body: ReadMarkerBody {
                 schema: SchemaId::READ_CURSOR_V1.to_owned(),
@@ -206,7 +207,7 @@ impl LocalStateStore {
                 read_scope: read_scope.clone(),
                 position,
             },
-            actor: actor_id.signing_principal_id().as_str().to_owned(),
+            actor: principal.as_str().to_owned(),
             device_id: device_id.to_owned(),
             updated_at,
         };

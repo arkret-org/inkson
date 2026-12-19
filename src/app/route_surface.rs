@@ -6,7 +6,7 @@ pub(crate) fn direct_conversation_peer_id(
     strand_id: &str,
 ) -> String {
     direct_conversation_actor(contacts, realm_id, strand_id)
-        .map(|actor| actor.signing_principal_id().to_string())
+        .map(|actor| crate::models::actor_presentation_id(&actor))
         .unwrap_or_default()
 }
 

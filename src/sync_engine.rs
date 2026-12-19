@@ -5459,7 +5459,7 @@ mod tests {
         let actor_id: arkret_sdk::ActorId =
             serde_json::from_value(state.raw_operations[0].payload["actor_id"].clone()).unwrap();
         assert_eq!(
-            actor_id.signing_principal_id().as_str(),
+            actor_id.signing_principal_id().unwrap().as_str(),
             "ak:did_core:web:bob.example"
         );
         assert_eq!(state.raw_operations[0].payload["write_state"], "synced");

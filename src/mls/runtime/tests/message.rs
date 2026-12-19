@@ -2673,7 +2673,7 @@ fn rsvp_original_survives_a_cold_empty_tail_and_rejects_header_rebinding() {
     };
     let cell = crate::state::projection_views::RsvpCellProjectionView {
         occurrence: None,
-        actor_id: event.actor_id.signing_principal_id().to_string(),
+        actor_id: event.actor_id.signing_principal_id().unwrap().to_string(),
         winner: Some(winner.clone()),
         retained_writes: vec![],
     };

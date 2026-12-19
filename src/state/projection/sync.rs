@@ -193,7 +193,7 @@ pub fn projection_events_from_sync_realms(
                 // Envelope attribution uses `actor_id`; derived notification
                 // projections use the role-explicit `sender_actor_id`.
                 sender: sender_id,
-                sender_display: short_protocol_id(sender.signing_principal_id().as_str()),
+                sender_display: short_protocol_id(&crate::models::actor_presentation_id(&sender)),
                 body,
                 timestamp: event
                     .get("created_at")

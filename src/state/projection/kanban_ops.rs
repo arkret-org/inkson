@@ -298,7 +298,7 @@ pub(crate) fn sdk_events_from_values(values: &[serde_json::Value]) -> Vec<arkret
             let mut event = arkret_wire::test_support::raw_event(
                 kind.as_str(),
                 arkret_sdk::ScopeRef::Realm { realm_id },
-                actor_id.signing_principal_id().clone(),
+                actor_id.signing_principal_id().unwrap().clone(),
                 actor_id.fixed_route_service_id()?.clone(),
                 payload,
             )

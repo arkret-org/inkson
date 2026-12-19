@@ -278,7 +278,7 @@ fn validate_claim_receipt_for_admission(
     // The receipt names the requester as a complete account; it is compared as
     // one value, never by principal alone.
     if claim.claim_attestation.requester_actor_id.as_account_id() != Some(authority)
-        || claim.claim_attestation.actor_id.signing_principal_id() != &claim.principal_id
+        || claim.claim_attestation.actor_id.signing_principal_id() != Some(&claim.principal_id)
         || &claim.claim_attestation.intended_scope != effective_scope
         || claim.claim_attestation.claim_request_id.as_str() != claim_request_id
     {

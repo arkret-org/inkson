@@ -393,7 +393,7 @@ pub fn read_receipt_indicator(
                     scope,
                     context.clone(),
                     crate::components::IdentityAvatarProps {
-                        seed: actor.signing_principal_id().to_string(),
+                        seed: crate::models::actor_presentation_id(&actor),
                         alt_text: actor.to_string(),
                         blob_ref: None,
                         class: "read-receipt-avatar avatar-img".into(),

@@ -185,13 +185,13 @@ impl From<arkret_sdk::StrandView> for StrandProjectionView {
             state: row.state,
             created_by: row
                 .created_by
-                .map(|actor| actor.signing_principal_id().as_str().to_owned()),
+                .map(|actor| crate::models::actor_presentation_id(&actor)),
             created_at: row
                 .created_at
                 .map(arkret_sdk::canonical::format_timestamp_canonical),
             updated_by: row
                 .updated_by
-                .map(|actor| actor.signing_principal_id().as_str().to_owned()),
+                .map(|actor| crate::models::actor_presentation_id(&actor)),
             updated_at: row
                 .updated_at
                 .map(arkret_sdk::canonical::format_timestamp_canonical),

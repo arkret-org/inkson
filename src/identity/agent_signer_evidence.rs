@@ -362,7 +362,7 @@ mod historical_result_tests {
             committed_at: event.producer_proof.as_ref().unwrap().created_at,
             stream_ref: event.stream_ref().unwrap(),
             agent_actor_id: event.actor_id.clone(),
-            agent_id: event.actor_id.signing_principal_id().clone(),
+            agent_id: event.actor_id.signing_principal_id().unwrap().clone(),
             verification_method: DidUrl::new("did:web:agent.example#agent-key").unwrap(),
             target_ref,
             receiver_id: recipient.station_id.clone(),

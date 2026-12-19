@@ -66,7 +66,7 @@ pub(crate) fn strand_projection_assignee(
         strand
             .assigned_actor_ids
             .iter()
-            .map(|actor| actor.signing_principal_id().as_str())
+            .map(crate::models::actor_presentation_id)
             .collect::<Vec<_>>()
             .join(", "),
     )
