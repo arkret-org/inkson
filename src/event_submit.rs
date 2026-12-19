@@ -339,23 +339,12 @@ impl Drop for OutboundWriterTrace {
 /// queue again, for failures the engine does not classify for us.
 #[cfg(test)]
 fn outbound_retry_delay(error: &anyhow::Error) -> Option<Duration> {
-    for cause in error.chain() {
-        let hint = if let Some(e) = cause.downcast_ref::<arkret_sdk::http_client::Error>() {
-            e.retry_hint()
-        } else if let Some(e) = cause.downcast_ref::<arkret_sdk::Error>() {
-            e.retry_hint()
-        } else if let Some(e) = cause.downcast_ref::<garth::Error>() {
-            e.retry_hint()
-        } else {
-            continue;
-        };
-        match hint {
-            arkret_wire::problem_details::RetryHint::MalformedOrOverflow => return None,
-            arkret_wire::problem_details::RetryHint::FloorMs(ms) => {
-                return Some(Duration::from_millis(ms.max(1000)));
-            }
-            _ => {}
+    match crate::api_error::retry_hint(error) {
+        arkret_wire::problem_details::RetryHint::MalformedOrOverflow => return None,
+        arkret_wire::problem_details::RetryHint::FloorMs(ms) => {
+            return Some(Duration::from_millis(ms.max(1000)));
         }
+        arkret_wire::problem_details::RetryHint::Absent => {}
     }
     let rendered = format!("{error:#}");
     if crate::api_error::is_auth_expired_error(error)

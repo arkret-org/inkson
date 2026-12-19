@@ -237,7 +237,10 @@ pub(crate) fn member_lookup_subject(
         .and_then(principal_core_subject)
         .or_else(|| {
             identity.and_then(|identity| {
-                identity.subject_actor_id.signing_principal_id().and_then(|id| principal_core_subject(id.as_str()))
+                identity
+                    .subject_actor_id
+                    .signing_principal_id()
+                    .and_then(|id| principal_core_subject(id.as_str()))
             })
         })
 }
@@ -669,7 +672,7 @@ mod petname_tests {
             granted_by_peer_scopes: Vec::new(),
             bidirectional_scopes: Vec::new(),
             direct_conversation: None,
-            contact_agent_projections: Vec::new(),
+            contact_agents: Vec::new(),
             peer_endpoint: None,
         }
     }
@@ -755,7 +758,8 @@ mod petname_tests {
     fn realm_ghost_is_classified_as_keyless_and_not_owned_agent_account() {
         let creation = arkret_wire::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [14; 32]);
         let ghost = arkret_wire::RealmGhostId::from_creation(
-            arkret_wire::RealmId::from_event_id(&creation), &creation,
+            arkret_wire::RealmId::from_event_id(&creation),
+            &creation,
         );
         let row = RealmMemberRow {
             actor_id: arkret_sdk::ActorId::ghost(ghost),

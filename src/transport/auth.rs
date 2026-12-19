@@ -437,11 +437,12 @@ pub(crate) fn read_retry_hint(error: &anyhow::Error) -> Option<Option<std::time:
             || (status == reqwest::StatusCode::SERVICE_UNAVAILABLE
                 && problem.code() == "temporarily_unavailable")
         {
-            return Some(
-                problem
-                    .retry_after_ms()
-                    .map(std::time::Duration::from_millis),
-            );
+            use arkret_sdk::http_client::RetryHint;
+            return match crate::api_error::retry_hint(error) {
+                RetryHint::Absent => Some(None),
+                RetryHint::FloorMs(ms) => Some(Some(std::time::Duration::from_millis(ms))),
+                RetryHint::MalformedOrOverflow => None,
+            };
         }
         return None;
     }

@@ -62,7 +62,10 @@ pub fn direct_conversation_binding_state_wire(
 }
 
 pub fn actor_presentation_id(actor: &arkret_sdk::ActorId) -> String {
-    actor.signing_principal_id().map(ToString::to_string).unwrap_or_else(|| actor.to_string())
+    actor
+        .signing_principal_id()
+        .map(ToString::to_string)
+        .unwrap_or_else(|| actor.to_string())
 }
 
 pub fn contact_peer_id(contact: &ContactView) -> String {
@@ -647,7 +650,7 @@ mod tests {
                     }}, "membership": "join"}
                 ],
                 "has_more": true,
-                "next_cursor": "ak:cursor:roster-next"
+                "next_cursor": "ak:cursor:cm9zdGVyLW5leHQ"
             }
         }))
         .unwrap();
@@ -655,7 +658,7 @@ mod tests {
             sidecar_windows: None,
             sidecar_admissions: None,
             kind: arkret_sdk::sync::AccountSubscribeFrameKind::Delta,
-            cursor: Some("ak:cursor:account".to_owned()),
+            cursor: Some("ak:cursor:YWNjb3VudA".to_owned()),
             realms: Some(arkret_sdk::sync::AccountSubscribeRealms {
                 entries: std::collections::BTreeMap::from([(realm_id.as_str().to_owned(), entry)]),
             }),
@@ -671,7 +674,7 @@ mod tests {
             baseline: None,
             realm_invalidations: None,
         };
-        let step = AccountSyncStep::from_frame("ak:cursor:account".to_owned(), &frame).unwrap();
+        let step = AccountSyncStep::from_frame("ak:cursor:YWNjb3VudA".to_owned(), &frame).unwrap();
 
         let projection = &step.realm_projections[realm_id.as_str()];
         assert!(
@@ -681,7 +684,7 @@ mod tests {
         assert_eq!(projection["member_roster_entries_limited"], true);
         assert_eq!(
             projection["member_roster_entries_next_cursor"],
-            "ak:cursor:roster-next"
+            "ak:cursor:cm9zdGVyLW5leHQ"
         );
         let rows = crate::views::member_display::realm_member_roster(Some(projection));
         assert_eq!(
@@ -859,7 +862,7 @@ mod tests {
         });
         let decoded: arkret_sdk::ContactPage = serde_json::from_value(value).unwrap();
         assert_eq!(decoded.contacts.len(), 1);
-        assert_eq!(decoded.contacts[0].contact_agent_projections.len(), 1);
+        assert_eq!(decoded.contacts[0].contact_agents.len(), 1);
     }
 
     #[test]
@@ -955,7 +958,7 @@ mod tests {
             granted_by_peer_scopes: vec![ContactScope::Invite],
             bidirectional_scopes: Vec::new(),
             direct_conversation: None,
-            contact_agent_projections: Vec::new(),
+            contact_agents: Vec::new(),
             peer_endpoint: None,
         };
         assert!(super::contact_grants_me_invite(&row));

@@ -237,21 +237,7 @@ pub fn rate_limited_retry_after(error: &anyhow::Error) -> Option<u64> {
     {
         return None;
     }
-    for cause in error.chain() {
-        let hint = if let Some(e) = cause.downcast_ref::<arkret_sdk::http_client::Error>() {
-            e.retry_after_hint()
-        } else if let Some(e) = cause.downcast_ref::<arkret_sdk::Error>() {
-            e.retry_after_hint()
-        } else if let Some(e) = cause.downcast_ref::<garth::Error>() {
-            e.retry_after_hint()
-        } else {
-            continue;
-        };
-        if let Some(explicit) = hint {
-            return explicit.delay_ms();
-        }
-    }
-    Some(envelope.retry_after_ms().unwrap_or(0))
+    super::retry_floor_ms(error)
 }
 
 /// The current MLS send-gate refusal carried by one Station answer, if any.
@@ -330,10 +316,10 @@ mod tests {
     #[test]
     fn wait_for_is_one_opaque_token() {
         assert_eq!(
-            super::normalize_wait_for_sync_token("ak:cursor:01"),
-            Some("ak:cursor:01".into())
+            super::normalize_wait_for_sync_token("ak:cursor:MDE"),
+            Some("ak:cursor:MDE".into())
         );
-        assert!(super::normalize_wait_for_sync_token("ak:cursor:01,ak:cursor:02").is_none());
+        assert!(super::normalize_wait_for_sync_token("ak:cursor:MDE,ak:cursor:MDI").is_none());
     }
     use super::{
         is_pcr_genesis_already_accepted_error, is_realm_bootstrap_temporarily_unavailable_detail,

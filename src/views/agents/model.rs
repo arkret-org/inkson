@@ -226,7 +226,7 @@ pub(crate) fn agent_view_from_directory_row(row: AgentProjection) -> Option<Agen
     }
     Some(AgentView {
         agent: row,
-        grants: Vec::new(),
+        grants: Vec::new().into(),
         key_state: None,
     })
 }
@@ -301,7 +301,7 @@ pub fn approval_publication(request: &Value) -> anyhow::Result<arkret_sdk::Event
     // An Agent confirmation binds the complete pre-signed Event, but does
     // not grant its authorization. The governing Station still runs that
     // Event's own schema, grant and governance admission after approval.
-    arkret_schema::validate_event_for_submit(&publication)?;
+    arkret_event_draft::validate_event_for_submit(&publication)?;
     let digest_suite = publication.event_id.digest_suite_code().digest_suite();
     publication.verify_event_id_matches_content_with_digest_suite(digest_suite)?;
     publication.validate_proof_bindings_with_digest_suite(digest_suite)?;

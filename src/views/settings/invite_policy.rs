@@ -403,7 +403,10 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>) -> View {
                         enabled,
                         move || {
                             policy.revise(|value| {
-                                value.denied_actor_ids.retain(|value| value != &actor)
+                                value
+                                    .denied_actor_ids
+                                    .make_present()
+                                    .retain(|value| value != &actor)
                             });
                             feedback.revise(|value| {
                                 *value = ("invite_policy.unblocked_hint", vec![]);
@@ -449,8 +452,8 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>) -> View {
                 .and_then(|allow| Ok((allow, parse_list(&denied.get())?)))
             {
                 Ok((allow, deny)) => {
-                    to_save.allowed_handle_domains = allow;
-                    to_save.denied_handle_domains = deny;
+                    to_save.allowed_handle_domains = allow.into();
+                    to_save.denied_handle_domains = deny.into();
                 }
                 Err(error) => {
                     feedback.revise(|value| {

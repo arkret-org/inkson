@@ -381,7 +381,7 @@ pub async fn author_pairing_request_body(
     if signer.device_id() != Some(active_scope.device_id.as_str()) {
         anyhow::bail!("active pairing signer does not match the active device");
     }
-    let authorized_generation_ref =
+    let authorized_device_generation =
         verified_current_pairing_generation(&active_scope.authority, &active_scope.device_id)?;
     let authorizing_device = active_scope.device_id;
     let device_signature = match &attestation.device_signature {
@@ -396,7 +396,7 @@ pub async fn author_pairing_request_body(
         payload.proposal.account_id == active_scope.authority
             && payload.proposal.issuer_device_id == authorizing_device
             && payload.proposal.endpoint_subject == subject
-            && payload.proposal.device_generation == authorized_generation_ref,
+            && payload.proposal.device_generation == authorized_device_generation,
         "candidate binding mismatch"
     );
     let http = api.sdk_http_client()?;
@@ -413,7 +413,7 @@ pub async fn author_pairing_request_body(
     )
     .await?;
     anyhow::ensure!(
-        cert.device_generation == authorized_generation_ref
+        cert.device_generation == authorized_device_generation
             && cert.issuer_device_id == authorizing_device,
         "pairing authorization changed"
     );
@@ -436,7 +436,7 @@ pub async fn author_pairing_request_body(
         scopes: None,
         not_before: created_at,
         authorization_binding_kind: arkret_sdk::DeviceAuthorizationBindingKind::AcceptedDevice,
-        authorized_generation_ref,
+        authorized_device_generation,
         device_signature: arkret_sdk::SignatureMaterial::NonEmptyString(
             arkret_sdk::NonEmptyString::new(device_signature.into_string())
                 .map_err(anyhow::Error::msg)?,

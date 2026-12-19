@@ -9,7 +9,7 @@ fn parses_committed_event_subscribe_ndjson_control_frames() {
     // cursor, while heartbeat is deliberately positionless.
     let frames = [
         r#"{"kind":"heartbeat"}"#,
-        r#"{"cursor":"ak:cursor:checkpoint","kind":"checkpoint"}"#,
+        r#"{"cursor":"ak:cursor:Y2hlY2twb2ludA","kind":"checkpoint"}"#,
         r#"{"cursor":"ak:cursor:live","kind":"catchup_complete"}"#,
     ]
     .into_iter()

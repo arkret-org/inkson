@@ -7,7 +7,7 @@ fn test_realm_remark(realm_id: &str, local_name: &str) -> crate::account_data::R
         arkret_sdk::RealmId::new(realm_id.to_owned()).unwrap(),
         arkret_canonical::Timestamp::now(),
     );
-    remark.local_name = local_name.to_owned();
+    remark.local_name = local_name.to_owned().into();
     remark
 }
 
@@ -64,7 +64,9 @@ fn realm_remark_remove_clears_only_target_realm() {
     store.remove_realm_remark(a);
     assert!(store.realm_remark(a).is_none());
     assert_eq!(
-        store.realm_remark(b).map(|r| r.local_name),
+        store
+            .realm_remark(b)
+            .and_then(|r| r.local_name.into_option()),
         Some("B".to_owned()),
         "removing one Realm remark must not touch the other"
     );
@@ -109,7 +111,7 @@ fn contact_remark_set_tombstone_and_display_name() {
         granted_by_peer_scopes: Vec::new(),
         bidirectional_scopes: Vec::new(),
         direct_conversation: None,
-        contact_agent_projections: Vec::new(),
+        contact_agents: Vec::new(),
         peer_endpoint: None,
     };
     store.replace_accepted_human_contacts(std::slice::from_ref(&accepted));
@@ -305,7 +307,7 @@ fn cold_reload_restores_private_contact_labels_without_redelivering_the_cursor()
         if variant == "matching" {
             assert_eq!(reopened.contact_remark(peer.as_str()), Some(remark.clone()));
             let mut newer = remark.clone();
-            newer.petname = "Newer local accepted value".to_owned();
+            newer.petname = "Newer local accepted value".to_owned().into();
             reopened.set_contact_remark(peer.to_string(), newer.clone());
             assert_eq!(
                 reopened.restore_contact_remarks_from_retained_account_data(&authority),

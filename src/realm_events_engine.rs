@@ -3292,7 +3292,7 @@ mod tests {
                 .save_account_checkpoint(
                     &checkpoint_scope,
                     garth::AccountCursorCheckpoint {
-                        cursor: "ak:cursor:sidecar-position-2".into(),
+                        cursor: "ak:cursor:c2lkZWNhci1wb3NpdGlvbi0y".into(),
                         station_cas: garth::StationCasProjection::default(),
                     },
                 )
@@ -3436,7 +3436,7 @@ mod tests {
                 .save_account_checkpoint(
                     &account_scope(),
                     garth::AccountCursorCheckpoint {
-                        cursor: "ak:cursor:sidecar-position-1".into(),
+                        cursor: "ak:cursor:c2lkZWNhci1wb3NpdGlvbi0x".into(),
                         station_cas: garth::StationCasProjection::default(),
                     },
                 )
@@ -3491,7 +3491,7 @@ mod tests {
                 .save_account_checkpoint(
                     &account_scope(),
                     garth::AccountCursorCheckpoint {
-                        cursor: "ak:cursor:sidecar-position-1".into(),
+                        cursor: "ak:cursor:c2lkZWNhci1wb3NpdGlvbi0x".into(),
                         station_cas: garth::StationCasProjection::default(),
                     },
                 )
@@ -3512,7 +3512,7 @@ mod tests {
         );
         assert_eq!(
             atomic_reload.load().sync_cursor.as_deref(),
-            Some("ak:cursor:sidecar-position-1")
+            Some("ak:cursor:c2lkZWNhci1wb3NpdGlvbi0x")
         );
         println!(
             "SYNC_CHECKPOINT_CASE {}",

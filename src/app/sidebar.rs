@@ -21,7 +21,7 @@ pub(super) fn pinned_realm_ids_from_store(store: &LocalStateStore) -> BTreeSet<S
     store
         .realm_remarks()
         .into_iter()
-        .filter_map(|(realm_id, remark)| remark.pinned.then_some(realm_id))
+        .filter_map(|(realm_id, remark)| remark.pinned.unwrap_or_default().then_some(realm_id))
         .collect()
 }
 
@@ -1069,7 +1069,10 @@ fn realm_rows(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> 
                     context.translated(scope, "app.sidebar.remark"),
                 ));
             }
-            if remark.as_ref().is_some_and(|remark| remark.pinned) {
+            if remark
+                .as_ref()
+                .is_some_and(|remark| remark.pinned.unwrap_or_default())
+            {
                 badges.push(block(
                     "pill muted xs realm-pin-badge",
                     vec![crate::components::ui_icon("pin")],
@@ -1199,7 +1202,9 @@ fn realm_rows(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> 
                     let context = menu_context.clone();
                     let id = id.clone();
                     let existing = remark.clone();
-                    let next = !existing.as_ref().is_some_and(|remark| remark.pinned);
+                    let next = !existing
+                        .as_ref()
+                        .is_some_and(|remark| remark.pinned.unwrap_or_default());
                     actions.push(realm_menu_button(
                         "sidebar-row-menu-item",
                         context.translated(scope, if next { "realm.pin" } else { "realm.unpin" }),
@@ -1706,7 +1711,7 @@ fn direct_button(
                         .content(context.translated(scope, "app.sidebar.remark")),
                 ));
             }
-            if remark.pinned {
+            if remark.pinned.unwrap_or_default() {
                 children.push(Box::new(
                     text()
                         .class("pill muted xs realm-pin-badge contact-sidebar-pinned-badge")
@@ -1960,8 +1965,8 @@ fn contacts(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> Vi
                 )];
                 let key = peer.clone();
                 let selected = ui.expanded_contacts;
-                if !contact.contact_agent_projections.is_empty() {
-                    let count = contact.contact_agent_projections.len();
+                if !contact.contact_agents.is_empty() {
+                    let count = contact.contact_agents.len();
                     children.push(Box::new(
                         sapid::button()
                             .unstyled()
@@ -2015,7 +2020,9 @@ fn contacts(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> Vi
                         let context = menu_context.clone();
                         let id = principal.clone();
                         let existing = context.state_store.read(|store| store.contact_remark(&id));
-                        let next = !existing.as_ref().is_some_and(|remark| remark.pinned);
+                        let next = !existing
+                            .as_ref()
+                            .is_some_and(|remark| remark.pinned.unwrap_or_default());
                         actions.push(action(
                             "sidebar-row-menu-item",
                             context.translated(
@@ -2062,7 +2069,7 @@ fn contacts(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> Vi
                         .fill(vec![contact_menu_button, contact_menu]),
                 ));
                 let mut group = vec![block(
-                    if contact.contact_agent_projections.is_empty() {
+                    if contact.contact_agents.is_empty() {
                         "sidebar-row contact-sidebar-action-row"
                     } else {
                         "sidebar-row contact-sidebar-action-row has-contact-agents"
@@ -2081,7 +2088,7 @@ fn contacts(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellState>) -> Vi
                     }
                     .unwrap_or_default();
                     let agents = contact
-                        .contact_agent_projections
+                        .contact_agents
                         .iter()
                         .map(|agent| {
                             let id = agent.actor_id.to_string();

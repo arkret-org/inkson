@@ -137,7 +137,7 @@ fn manage_rows_prefer_the_local_remark_over_the_public_title() {
         crate::test_support::realm_id(REALM_A),
         "2026-06-01T00:00:00.000Z".parse().unwrap(),
     );
-    remark.local_name = "My name".to_owned();
+    remark.local_name = "My name".to_owned().into();
     remarks.insert(REALM_A.to_owned(), remark);
     let model = build_realm_navigation(navigation_input(
         &loaded,
@@ -325,7 +325,7 @@ fn contact_row(principal: &str) -> crate::models::ContactView {
         granted_by_peer_scopes: Vec::new(),
         bidirectional_scopes: vec![arkret_sdk::contact_operations::ContactScope::DirectMessage],
         direct_conversation: None,
-        contact_agent_projections: Vec::new(),
+        contact_agents: Vec::new(),
         peer_endpoint: None,
     }
 }
@@ -439,7 +439,7 @@ fn pinned_remark(principal: &str) -> ContactRemark {
         String::new(),
         "2026-06-01T00:00:00.000Z".parse().unwrap(),
     );
-    remark.pinned = true;
+    remark.pinned = Some(true);
     remark
 }
 

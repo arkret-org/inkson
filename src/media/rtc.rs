@@ -697,7 +697,7 @@ pub async fn home_ice_config(
             .expires_at()
             .map_err(|_| RtcClientError::ParticipantBindingInvalid)?
             <= arkret_canonical::Timestamp::now()
-        || (mode == MediaIceMode::Turn && !response.turn_required)
+        || (mode == MediaIceMode::Turn && response.turn_required != Some(true))
     {
         return Err(RtcClientError::ParticipantBindingInvalid);
     }

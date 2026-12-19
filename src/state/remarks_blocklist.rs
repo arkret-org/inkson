@@ -239,7 +239,7 @@ impl LocalStateStore {
                     .as_ref()
                     != Some(&peer);
             }
-            for agent in &contact.contact_agent_projections {
+            for agent in &contact.contact_agents {
                 if let Some(summary) = &agent.direct_conversation {
                     let peer = arkret_sdk::contact_operations::ContactPeer::Agent {
                         actor_id: agent.actor_id.clone(),
@@ -840,7 +840,7 @@ mod blocklist_freshness_tests {
             }
             let mut folder = arkret_sdk::AccountSubscribeFolder::for_request(&request);
             folder.push(serde_json::from_value(serde_json::json!({"kind":"delta","cursor":"ak:cursor:repair-delta","account_data":{"events":[entry.clone()]}})).unwrap()).unwrap();
-            folder.push(serde_json::from_value(serde_json::json!({"kind":"catchup_complete","cursor":"ak:cursor:repair-complete"})).unwrap()).unwrap();
+            folder.push(serde_json::from_value(serde_json::json!({"kind":"catchup_complete","cursor":"ak:cursor:cmVwYWlyLWNvbXBsZXRl"})).unwrap()).unwrap();
             let AccountSubscribeReadAction::Batch(batch) = folder.finish().unwrap() else {
                 panic!("validated batch required")
             };

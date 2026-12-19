@@ -175,7 +175,7 @@ impl From<arkret_sdk::StrandView> for StrandProjectionView {
                 .list_space_id
                 .map(|space_id| space_id.as_str().to_owned()),
             rank: row.rank,
-            assigned_actor_ids: row.assigned_actor_ids,
+            assigned_actor_ids: row.assigned_actor_ids.into_value(),
             assigned_to_relations: row
                 .assigned_to_relations
                 .into_iter()

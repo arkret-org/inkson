@@ -1250,7 +1250,7 @@ mod durable_inbox_tests {
         let delivery_id = LocalStateStore::with_path(&path)
             .commit_client_delivery(
                 scope.clone(),
-                Some("ak:cursor:realm-committed".to_owned()),
+                Some("ak:cursor:cmVhbG0tY29tbWl0dGVk".to_owned()),
                 vec![event],
             )
             .unwrap()
@@ -1259,7 +1259,7 @@ mod durable_inbox_tests {
         let mut restarted = LocalStateStore::with_path(&path);
         assert_eq!(
             restarted.load_client_cursor(&scope).unwrap().as_deref(),
-            Some("ak:cursor:realm-committed")
+            Some("ak:cursor:cmVhbG0tY29tbWl0dGVk")
         );
         let pending = restarted.pending_client_deliveries(10).unwrap();
         assert_eq!(pending.len(), 1);

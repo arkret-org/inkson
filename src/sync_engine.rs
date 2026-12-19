@@ -4548,7 +4548,7 @@ mod tests {
                 device_id: projector.ctx.account.device_id.clone(),
             };
             let request = AccountSubscribeParameters {
-                after: Some("ak:cursor:before-empty-checkpoint".into()),
+                after: Some("ak:cursor:YmVmb3JlLWVtcHR5LWNoZWNrcG9pbnQ".into()),
                 catchup: Some(false),
                 filter: projector.request_filter.clone(),
                 realm_list_parameters: None,
@@ -4898,7 +4898,7 @@ mod tests {
     #[test]
     fn pending_mls_binding_retries_on_empty_account_poll_until_resolved() {
         let realm_id = "ak:realm:AfbvDP-Jqz3hzfK3cKfuiVdW52Ok5br5hib19xfECd7t";
-        let response = empty_response("ak:cursor:mls-retry");
+        let response = empty_response("ak:cursor:bWxzLXJldHJ5");
         let mut store = temp_store("mls-remove-empty-poll-retry");
 
         assert!(scope_rotate_realm_ids(&response, &store).is_empty());
@@ -4957,7 +4957,7 @@ mod tests {
         folder
             .push(
                 serde_json::from_value(
-                    json!({"kind":"delta","cursor":"ak:cursor:blocklist-delta"}),
+                    json!({"kind":"delta","cursor":"ak:cursor:YmxvY2tsaXN0LWRlbHRh"}),
                 )
                 .unwrap(),
             )
@@ -4965,7 +4965,7 @@ mod tests {
         folder
             .push(
                 serde_json::from_value(
-                    json!({"kind":"catchup_complete","cursor":"ak:cursor:blocklist-complete"}),
+                    json!({"kind":"catchup_complete","cursor":"ak:cursor:YmxvY2tsaXN0LWNvbXBsZXRl"}),
                 )
                 .unwrap(),
             )
@@ -5076,7 +5076,7 @@ mod tests {
                 .unwrap(),
         };
         let checkpoint = garth::AccountCursorCheckpoint {
-            cursor: "ak:cursor:verified-account-batch".to_owned(),
+            cursor: "ak:cursor:dmVyaWZpZWQtYWNjb3VudC1iYXRjaA".to_owned(),
             station_cas: garth::StationCasProjection::default(),
         };
         let failed: Result<(), String> = store.verified_projection_transaction(|store| {
@@ -5113,7 +5113,7 @@ mod tests {
         let durable_bytes = store.conformance_account_checkpoint_token().unwrap();
         store.conformance_fail_account_commit(true).unwrap();
         let newer = garth::AccountCursorCheckpoint {
-            cursor: "ak:cursor:newer-undurable-account-batch".to_owned(),
+            cursor: "ak:cursor:bmV3ZXItdW5kdXJhYmxlLWFjY291bnQtYmF0Y2g".to_owned(),
             ..checkpoint.clone()
         };
         let failed = store.verified_projection_transaction(|store| {
@@ -5151,7 +5151,7 @@ mod tests {
 
     #[tokio::test]
     async fn empty_account_delta_projects_only_batch_context() {
-        let response = empty_response("ak:cursor:account-context");
+        let response = empty_response("ak:cursor:YWNjb3VudC1jb250ZXh0");
         let projector = AccountClientEventProjector::default();
         let events = garth::account_frame_to_client_events(&response.frame, false)
             .expect("formal empty account delta projects");
@@ -5214,7 +5214,7 @@ mod tests {
         );
         let frame: AccountSubscribeFrame = serde_json::from_value(json!({
             "kind": "delta",
-            "cursor": "ak:cursor:account-adapter",
+            "cursor": "ak:cursor:YWNjb3VudC1hZGFwdGVy",
             "realms": {
                 realm_id.as_str(): {
                     "committed_events": accepted.into_iter().map(arkret_sdk::CommittedEventView::Full).collect::<Vec<_>>()
@@ -5222,7 +5222,7 @@ mod tests {
             }
         })).expect("formal account frame with committed Realm stream");
         frame.validate().expect("committed account frame validates");
-        let response = AccountFrameStep::new(frame, "ak:cursor:account-adapter".to_owned())
+        let response = AccountFrameStep::new(frame, "ak:cursor:YWNjb3VudC1hZGFwdGVy".to_owned())
             .expect("account frame step");
         let projector = AccountClientEventProjector::default();
         let events = garth::account_frame_to_client_events(&response.frame, false)
@@ -5358,14 +5358,14 @@ mod tests {
 
         for (line, kind, cursor) in [
             (
-                r#"{"kind":"checkpoint","cursor":"ak:cursor:checkpoint"}"#,
+                r#"{"kind":"checkpoint","cursor":"ak:cursor:Y2hlY2twb2ludA"}"#,
                 CommittedEventSubscribeFrameKind::Checkpoint,
-                Some("ak:cursor:checkpoint"),
+                Some("ak:cursor:Y2hlY2twb2ludA"),
             ),
             (
-                r#"{"kind":"catchup_complete","cursor":"ak:cursor:catchup"}"#,
+                r#"{"kind":"catchup_complete","cursor":"ak:cursor:Y2F0Y2h1cA"}"#,
                 CommittedEventSubscribeFrameKind::CatchupComplete,
-                Some("ak:cursor:catchup"),
+                Some("ak:cursor:Y2F0Y2h1cA"),
             ),
             (
                 r#"{"kind":"heartbeat"}"#,
@@ -5381,7 +5381,7 @@ mod tests {
         }
         assert!(
             CommittedEventSubscribeFrame::from_ndjson_line(
-                r#"{"kind":"heartbeat","cursor":"ak:cursor:forbidden"}"#
+                r#"{"kind":"heartbeat","cursor":"ak:cursor:Zm9yYmlkZGVu"}"#
             )
             .is_err(),
             "heartbeat cannot advance the committed-event cursor"
@@ -5425,7 +5425,7 @@ mod tests {
                 "payload": {"commit": accepted.commit, "event": accepted.event}
             }),
             json!({ "kind": "catchup_complete", "stream_ref":accepted.commit.stream_ref,
-                "cursor": "ak:cursor:realmframe1" }),
+                "cursor": "ak:cursor:cmVhbG1mcmFtZTE" }),
             json!({ "kind": "heartbeat" }),
         );
         let frames = ndjson
@@ -5603,7 +5603,7 @@ mod tests {
             },
         }]);
         let response = |membership: &str| {
-            let mut response = empty_response("ak:cursor:invite-membership");
+            let mut response = empty_response("ak:cursor:aW52aXRlLW1lbWJlcnNoaXA");
             let realm_id = arkret_sdk::RealmId::new(realm_id).unwrap();
             let entry = serde_json::from_value::<
                 arkret_models_collaboration::sync_frames::account_subscribe::RealmSyncEntry,

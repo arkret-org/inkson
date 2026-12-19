@@ -383,8 +383,8 @@ mod tests {
                     reason_code: None,
                 },
             )],
-            revoked_refs: Vec::new(),
-            rejections: Vec::new(),
+            revoked_refs: Default::default(),
+            rejections: Default::default(),
         });
         let partial = store.retain_applet_audit(record.clone()).await.unwrap();
         assert!(partial.pending());
@@ -397,7 +397,7 @@ mod tests {
             if let arkret_models_applet::AppletRevokeStep::LocalEffect(step) = &mut outcome.steps[0]
             {
                 step.status = arkret_models_applet::AppletRevokeLocalEffectStatus::Accepted;
-                outcome.revoked_refs.push(
+                outcome.revoked_refs.make_present().push(
                     arkret_models_applet::AppletRevokeEffectRef::TypedResource(
                         step.effect_ref.clone(),
                     ),

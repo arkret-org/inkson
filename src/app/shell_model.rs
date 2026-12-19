@@ -242,7 +242,7 @@ pub(super) fn filter_and_sort_direct_contacts(
                 .map(|scope| crate::models::contact_scope_wire(*scope))
                 .collect::<Vec<_>>()
                 .join(" ");
-            let agent_match = contact.contact_agent_projections.iter().any(|agent| {
+            let agent_match = contact.contact_agents.iter().any(|agent| {
                 sidebar_text_matches_query(
                     query,
                     &[
@@ -270,10 +270,10 @@ pub(super) fn filter_and_sort_direct_contacts(
         let right_peer = crate::models::contact_peer_id(right);
         let left_pinned = contact_remarks
             .get(left_peer.as_str())
-            .is_some_and(|remark| remark.pinned);
+            .is_some_and(|remark| remark.pinned.unwrap_or_default());
         let right_pinned = contact_remarks
             .get(right_peer.as_str())
-            .is_some_and(|remark| remark.pinned);
+            .is_some_and(|remark| remark.pinned.unwrap_or_default());
         let left_label =
             crate::views::helpers::contact_peer_label(store, left).to_ascii_lowercase();
         let right_label =

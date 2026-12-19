@@ -329,7 +329,7 @@ impl Builder {
             not_before: at(0),
             expires_at: None,
             authorization_binding_kind: DeviceAuthorizationBindingKind::RegistrationAnchor,
-            authorized_generation_ref: 1,
+            authorized_device_generation: 1,
             device_signature: SignatureMaterial::NonEmptyString(
                 NonEmptyString::new("pending").map_err(anyhow::Error::msg)?,
             ),
@@ -765,7 +765,7 @@ impl Builder {
             issued_at: at(5),
             expires_at: Some(proposal.expires_at),
             expected_control_commit_id: genesis.commit.commit_id.clone(),
-            supersedes: vec![],
+            supersedes: Default::default(),
             revocation_check_ref: None,
             runtime_attestation: None,
         };

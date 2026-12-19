@@ -166,7 +166,7 @@ async fn prepare_pcr_policy_recovery(
     let prior = garth::endpoint_auth::recovery_generation(
         secure_store.as_ref(),
         &session.account_id,
-        session.current_device_generation_ref,
+        session.current_device_generation,
         &core,
         &session.current_endpoint_auth_bundle,
         crate::clock::now_utc(),
@@ -223,7 +223,7 @@ async fn prepare_verified_pcr_policy_recovery(
         anyhow::bail!("recovery session is not the verified PCR-policy snapshot");
     }
 
-    let previous_device_generation = verified_session.current_device_generation_ref;
+    let previous_device_generation = verified_session.current_device_generation;
     let result_device_generation = next_recovery_device_generation(previous_device_generation)?;
 
     let scope_ref = verified_session
@@ -342,7 +342,7 @@ async fn prepare_verified_pcr_policy_recovery(
         not_before: created_at,
         expires_at: None,
         authorization_binding_kind: DeviceAuthorizationBindingKind::PcrRecovery,
-        authorized_generation_ref: result_device_generation,
+        authorized_device_generation: result_device_generation,
         device_signature: SignatureMaterial::NonEmptyString(non_empty("AA".to_owned())?),
         recovery_session_id: Some(verified_session.recovery_session_id.clone()),
         pairing_challenge_transcript_digest: None,
@@ -616,7 +616,7 @@ mod tests {
         let prior = garth::endpoint_auth::recovery_generation(
             &store,
             &session.account_id,
-            session.current_device_generation_ref,
+            session.current_device_generation,
             &core,
             &session.current_endpoint_auth_bundle,
             session.created_at,
@@ -630,7 +630,7 @@ mod tests {
             garth::endpoint_auth::recovery_generation(
                 &store,
                 &session.account_id,
-                session.current_device_generation_ref,
+                session.current_device_generation,
                 &core,
                 &forged,
                 session.created_at
@@ -661,12 +661,12 @@ mod tests {
         assert!(receipt.unlocked_backups.is_empty());
         assert_eq!(receipt.welcome_count, 0);
         assert_eq!(
-            receipt.previous_model_generation_ref,
-            session.current_device_generation_ref
+            receipt.previous_device_generation,
+            session.current_device_generation
         );
         assert_eq!(
-            receipt.new_model_generation_ref,
-            session.current_device_generation_ref + 1
+            receipt.new_device_generation,
+            session.current_device_generation + 1
         );
         assert_eq!(receipt.account_id, session.account_id);
         assert_eq!(receipt.new_device_id, session.requesting_device_id);
@@ -678,7 +678,7 @@ mod tests {
         key.verify_strict(&receipt.signature_transcript_bytes().unwrap(), &signature)
             .unwrap();
         let mut rebound = receipt.clone();
-        rebound.new_model_generation_ref += 1;
+        rebound.new_device_generation += 1;
         assert!(
             rebound.validate().is_err(),
             "native Event/R generation binding must reject changed generation before signing"

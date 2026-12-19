@@ -1002,7 +1002,7 @@ pub(crate) fn recovery_unlock_transcript(
         policy_revision: session.policy_revision,
         recovery_session_id: session.recovery_session_id.clone(),
         identity_model: session.identity_model,
-        model_generation_ref: session.current_device_generation_ref,
+        device_generation: session.current_device_generation,
         publication_authority_context_digest: session.publication_authority_context_digest.clone(),
         challenge: session.challenge.clone(),
         expires_at: session.expires_at,

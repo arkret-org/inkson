@@ -103,7 +103,7 @@ fn grant_snapshot(
         subject: arkret_sdk::CapabilitySubject::Actor(subject),
         actions: vec![action.as_str().to_owned()],
         resources: vec![arkret_sdk::WireResourceSelector::realm(realm())],
-        constraints: vec![],
+        constraints: Default::default(),
         issuer_authority_refs: vec![arkret_sdk::IssuerAuthorityRef::RealmRoot {
             realm_id: realm(),
             authority_event_ref: root_event.clone(),

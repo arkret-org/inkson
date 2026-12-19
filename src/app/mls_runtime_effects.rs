@@ -1196,7 +1196,7 @@ mod tests {
         assert_eq!(starts.get(), 1);
         context
             .sync_cursor
-            .revise(|cursor| *cursor = "ak:cursor:account-data-only".into());
+            .revise(|cursor| *cursor = "ak:cursor:YWNjb3VudC1kYXRhLW9ubHk".into());
         app.flush().unwrap();
         assert_eq!(
             starts.get(),
@@ -1221,7 +1221,7 @@ mod tests {
         );
         context
             .sync_cursor
-            .revise(|cursor| *cursor = "ak:cursor:another-preference".into());
+            .revise(|cursor| *cursor = "ak:cursor:YW5vdGhlci1wcmVmZXJlbmNl".into());
         app.flush().unwrap();
         assert_eq!(starts.get(), 3);
     }

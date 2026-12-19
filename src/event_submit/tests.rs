@@ -298,6 +298,7 @@ async fn device_authoring_requeries_only_across_a_same_session_device_refresh() 
         unavailable.endpoint_auth_bundles.clear();
         unavailable
             .failures
+            .make_present()
             .push(arkret_models_crypto::QueryFailure {
                 account_id: Some(account.clone()),
                 device_id: Some(device.clone()),

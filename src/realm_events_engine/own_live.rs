@@ -2021,7 +2021,7 @@ pub(super) mod tests {
         let head = &snapshot.visible_stream_heads[0];
         let realm = head.stream_ref.realm_id().unwrap();
         let mut frame: HintFrame = serde_json::from_value(serde_json::json!({
-            "kind":"checkpoint", "cursor":"ak:cursor:resume", "stream_heads":[head]
+            "kind":"checkpoint", "cursor":"ak:cursor:cmVzdW1l", "stream_heads":[head]
         }))
         .unwrap();
         let hints = boundary_hints(&frame, realm).unwrap();
@@ -2045,11 +2045,11 @@ pub(super) mod tests {
         let mut state = SubscriptionState::default();
         let stream = withheld(0, None).commit().stream_ref.clone();
         let dropped: HintFrame = serde_json::from_value(serde_json::json!({
-            "kind":"dropped", "stream_ref":stream, "cursor":"ak:cursor:resume", "reconnect_after_ms":120000,
+            "kind":"dropped", "stream_ref":stream, "cursor":"ak:cursor:cmVzdW1l", "reconnect_after_ms":120000,
         })).unwrap();
         dropped.validate().unwrap();
         assert_eq!(state.reconnect(&dropped), Some(Duration::from_secs(120)));
-        assert_eq!(state.cursor.as_deref(), Some("ak:cursor:resume"));
+        assert_eq!(state.cursor.as_deref(), Some("ak:cursor:cmVzdW1l"));
         let resync: HintFrame = serde_json::from_value(serde_json::json!({
             "kind":"resync_required", "reconnect_after_ms":90000,
         }))
@@ -2610,7 +2610,7 @@ pub(super) mod tests {
             .station("ak:did_core:web:station.example")
             .build();
         local.switch_active_account(&fixture).unwrap();
-        local.save_sync_cursor("ak:cursor:unchanged-account");
+        local.save_sync_cursor("ak:cursor:dW5jaGFuZ2VkLWFjY291bnQ");
         let store = Arc::new(Mutex::new(local));
         let projector = test_projector(store.clone(), &snapshot.realm_id);
         install_live_current_snapshot(
@@ -2637,7 +2637,7 @@ pub(super) mod tests {
         );
         assert_eq!(
             store.lock().unwrap().sync_cursor().as_deref(),
-            Some("ak:cursor:unchanged-account")
+            Some("ak:cursor:dW5jaGFuZ2VkLWFjY291bnQ")
         );
         // A later route starts from the join-time durable head, even if a new
         // Commit was accepted before the user first opened that route.
@@ -2823,7 +2823,7 @@ pub(super) mod tests {
         let path = directory.path().join("link-join-start.json");
         let mut local = crate::state::LocalStateStore::with_path(&path);
         local.switch_active_account(&account).unwrap();
-        local.save_sync_cursor("ak:cursor:unchanged-account");
+        local.save_sync_cursor("ak:cursor:dW5jaGFuZ2VkLWFjY291bnQ");
         let store = Arc::new(Mutex::new(local));
         let projector = test_projector(store.clone(), &snapshot.realm_id);
         let http = client.http_client().unwrap();
@@ -2902,7 +2902,7 @@ pub(super) mod tests {
         assert_eq!(saved, Some(head.clone()));
         assert_eq!(
             cold.sync_cursor().as_deref(),
-            Some("ak:cursor:unchanged-account")
+            Some("ak:cursor:dW5jaGFuZ2VkLWFjY291bnQ")
         );
         assert!(
             cold.load().raw_operations.is_empty(),
@@ -2973,7 +2973,7 @@ pub(super) mod tests {
         let mut local =
             crate::state::LocalStateStore::with_path(directory.path().join("late.json"));
         local.switch_active_account(&account).unwrap();
-        local.save_sync_cursor("ak:cursor:unchanged-account");
+        local.save_sync_cursor("ak:cursor:dW5jaGFuZ2VkLWFjY291bnQ");
         let (client, _, server) = http(vec![serde_json::to_value(&older).unwrap()]);
         let inflight = client
             .snapshot_head(&arkret_sdk::StreamRef::Realm {
@@ -3052,7 +3052,7 @@ pub(super) mod tests {
         let mut local =
             crate::state::LocalStateStore::with_path(directory.path().join("late.json"));
         local.switch_active_account(&account).unwrap();
-        local.save_sync_cursor("ak:cursor:unchanged-account");
+        local.save_sync_cursor("ak:cursor:dW5jaGFuZ2VkLWFjY291bnQ");
         let (client, _, server) = http(vec![serde_json::to_value(&older).unwrap()]);
         let inflight = client
             .snapshot_head(&arkret_sdk::StreamRef::Realm {
@@ -3114,7 +3114,7 @@ pub(super) mod tests {
         let mut local =
             crate::state::LocalStateStore::with_path(directory.path().join("join.json"));
         local.switch_active_account(&account).unwrap();
-        local.save_sync_cursor("ak:cursor:unchanged-account");
+        local.save_sync_cursor("ak:cursor:dW5jaGFuZ2VkLWFjY291bnQ");
         let fence = local.realm_list_read_fence(realm.as_str());
         let (client, _, server) = http(vec![
             serde_json::to_value(&snapshot).unwrap(),
@@ -3166,7 +3166,7 @@ pub(super) mod tests {
         assert_eq!(local.current_generation(), 3);
         assert_eq!(
             local.sync_cursor().as_deref(),
-            Some("ak:cursor:unchanged-account")
+            Some("ak:cursor:dW5jaGFuZ2VkLWFjY291bnQ")
         );
         assert_eq!(
             local
@@ -3319,7 +3319,7 @@ pub(super) mod tests {
             .build();
         let mut local = crate::state::LocalStateStore::with_path(&path);
         local.switch_active_account(&account).unwrap();
-        local.save_sync_cursor("ak:cursor:unchanged-account");
+        local.save_sync_cursor("ak:cursor:dW5jaGFuZ2VkLWFjY291bnQ");
         let store = Arc::new(Mutex::new(local));
         let realm = first.commit().require_realm_id().unwrap().clone();
         let stream = first.commit().stream_ref.clone();
@@ -3383,7 +3383,7 @@ pub(super) mod tests {
                 let local = store.lock().unwrap();
                 assert_eq!(
                     local.sync_cursor().as_deref(),
-                    Some("ak:cursor:unchanged-account")
+                    Some("ak:cursor:dW5jaGFuZ2VkLWFjY291bnQ")
                 );
                 assert_eq!(
                     local
@@ -3429,7 +3429,7 @@ pub(super) mod tests {
         );
         assert_eq!(
             reopened.sync_cursor().as_deref(),
-            Some("ak:cursor:unchanged-account")
+            Some("ak:cursor:dW5jaGFuZ2VkLWFjY291bnQ")
         );
         let index = crate::state::CurrentIndex::open_committed(
             &account.authority,
@@ -4069,7 +4069,7 @@ pub(super) mod tests {
             .station("ak:did_core:web:station.example")
             .build();
         local.switch_active_account(&active).unwrap();
-        local.save_sync_cursor("ak:cursor:unchanged-account");
+        local.save_sync_cursor("ak:cursor:dW5jaGFuZ2VkLWFjY291bnQ");
         let store = Arc::new(Mutex::new(local));
         let projector = test_projector(store.clone(), &snapshot.realm_id);
         let result = drain(
@@ -4099,7 +4099,7 @@ pub(super) mod tests {
         assert!(local.current_product_view().is_none());
         assert_eq!(
             local.sync_cursor().as_deref(),
-            Some("ak:cursor:unchanged-account")
+            Some("ak:cursor:dW5jaGFuZ2VkLWFjY291bnQ")
         );
         assert_eq!(projector.realm_live_epoch.get(), 0);
     }

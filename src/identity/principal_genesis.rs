@@ -54,7 +54,7 @@ pub fn build_founding_authorize_payload(
         not_before: created_at,
         expires_at: None,
         authorization_binding_kind: arkret_sdk::DeviceAuthorizationBindingKind::RegistrationAnchor,
-        authorized_generation_ref: 1,
+        authorized_device_generation: 1,
         device_signature: arkret_sdk::SignatureMaterial::NonEmptyString(non_empty(
             "pending".to_owned(),
         )?),
@@ -292,7 +292,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(payload.account_generation_cert.as_ref(), Some(&certificate));
-        assert_eq!(payload.authorized_generation_ref, 1);
+        assert_eq!(payload.authorized_device_generation, 1);
         assert_eq!(
             serde_json::to_value(payload).unwrap()["authorized_device_generation"],
             serde_json::json!(1)

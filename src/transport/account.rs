@@ -51,7 +51,7 @@ impl ViewerLabels {
                 .and_then(|profile| profile.avatar_blob_ref.as_ref())
                 .map(ToString::to_string),
             primary_handle: primary_handle_from_viewer(viewer),
-            is_server_admin: viewer.is_server_admin,
+            is_server_admin: viewer.is_server_admin.unwrap_or_default(),
         }
     }
 }
@@ -297,7 +297,7 @@ pub async fn update_profile(
             agent_slug: None,
             avatar_blob_ref,
             accountable_principal_ids: None,
-            profile_fields,
+            profile_fields: profile_fields.into(),
         };
         crate::operation::ak_ops::account_profile_create(
             &principal_control_realm_id,

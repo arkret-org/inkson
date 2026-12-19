@@ -8,7 +8,7 @@ fn test_realm_remark(value: &str, local_name: &str) -> RealmRemark {
         fixture::realm_id(value),
         "2026-06-01T00:00:00.000Z".parse().unwrap(),
     );
-    remark.local_name = local_name.to_owned();
+    remark.local_name = local_name.to_owned().into();
     remark
 }
 
@@ -210,14 +210,15 @@ fn realm_remark_pinned_builder_preserves_private_fields() {
             kind: "realm".to_owned(),
             id: fixture::realm_id(realm_id),
         },
-        local_name: "Acme Eng".to_owned(),
-        note: "Private note".to_owned(),
-        tags: vec!["work".to_owned()],
-        pinned: false,
+        local_name: "Acme Eng".to_owned().into(),
+        note: "Private note".to_owned().into(),
+        tags: vec!["work".to_owned()].into(),
+        pinned: None,
         verified_title_at_save: Some("Engineering".to_owned()),
         verified_owning_organization_at_save_ids: vec![
             crate::mls_api_helpers::principal_core_id("did:web:acme.example").unwrap(),
-        ],
+        ]
+        .into(),
         saved_at: "2026-06-01T00:00:00.000Z".parse().unwrap(),
         updated_at: Some("2026-06-01T00:00:00.000Z".parse().unwrap()),
     };
@@ -229,7 +230,7 @@ fn realm_remark_pinned_builder_preserves_private_fields() {
         "2026-06-06T00:00:00.000Z".parse().unwrap(),
     );
 
-    assert!(next.pinned);
+    assert!(next.pinned.unwrap_or_default());
     assert_eq!(next.local_name, existing.local_name);
     assert_eq!(next.note, existing.note);
     assert_eq!(next.tags, existing.tags);
@@ -263,7 +264,7 @@ fn realm_remark_unpin_builder_can_tombstone_empty_remark() {
         "2026-06-06T00:01:00.000Z".parse().unwrap(),
     );
 
-    assert!(!next.pinned);
+    assert!(!next.pinned.unwrap_or_default());
     assert_eq!(next.subject.id.as_str(), realm_id);
     assert!(next.is_empty());
 }
@@ -288,11 +289,11 @@ fn contact_remark_serialises_minimal_private_payload() {
             kind: "human".to_owned(),
             principal_id: actor_id,
         },
-        petname: " ".to_owned(),
+        petname: " ".to_owned().into(),
         confirmed_display_name: None,
-        note: String::new(),
-        tags: Vec::new(),
-        pinned: false,
+        note: Default::default(),
+        tags: Default::default(),
+        pinned: None,
         verified_handle_at_save: None,
         saved_at,
         updated_at: None,
@@ -310,11 +311,11 @@ fn contact_remark_pinned_builder_preserves_private_fields() {
             kind: "human".to_owned(),
             principal_id: actor_id.clone(),
         },
-        petname: "Alice from Ops".to_owned(),
+        petname: "Alice from Ops".to_owned().into(),
         confirmed_display_name: None,
-        note: "met at launch".to_owned(),
-        tags: vec!["ops".to_owned()],
-        pinned: false,
+        note: "met at launch".to_owned().into(),
+        tags: vec!["ops".to_owned()].into(),
+        pinned: None,
         verified_handle_at_save: Some("alice:example.com".to_owned()),
         saved_at: "2026-06-05T00:00:00.000Z".parse().unwrap(),
         updated_at: Some("2026-06-05T00:00:00.000Z".parse().unwrap()),
@@ -327,7 +328,7 @@ fn contact_remark_pinned_builder_preserves_private_fields() {
         "2026-06-06T00:00:00.000Z".parse().unwrap(),
     );
 
-    assert!(next.pinned);
+    assert!(next.pinned.unwrap_or_default());
     assert_eq!(next.petname, existing.petname);
     assert_eq!(next.note, existing.note);
     assert_eq!(next.tags, existing.tags);
@@ -354,11 +355,11 @@ fn every_contact_remark_edit_preserves_the_fields_it_did_not_touch() {
             kind: "human".to_owned(),
             principal_id: principal_id.clone(),
         },
-        petname: "Alice from Ops".to_owned(),
+        petname: "Alice from Ops".to_owned().into(),
         confirmed_display_name: Some("Alice Zhang".to_owned()),
-        note: "met at launch".to_owned(),
-        tags: vec!["ops".to_owned()],
-        pinned: true,
+        note: "met at launch".to_owned().into(),
+        tags: vec!["ops".to_owned()].into(),
+        pinned: Some(true),
         verified_handle_at_save: Some("alice:example.com".to_owned()),
         saved_at,
         updated_at: Some(saved_at),
@@ -383,22 +384,22 @@ fn every_contact_remark_edit_preserves_the_fields_it_did_not_touch() {
         );
         match &edit {
             ContactRemarkEdit::Petname(petname) => {
-                assert_eq!(&next.petname, petname);
+                assert_eq!(next.petname.as_option(), Some(petname));
                 assert_eq!(next.note, existing.note);
                 assert_eq!(next.tags, existing.tags);
                 assert_eq!(next.pinned, existing.pinned);
             }
             ContactRemarkEdit::Note(note) => {
-                assert_eq!(&next.note, note);
+                assert_eq!(next.note.as_option(), Some(note));
                 assert_eq!(next.petname, existing.petname);
             }
             ContactRemarkEdit::Tags(tags) => {
-                assert_eq!(&next.tags, tags);
+                assert_eq!(next.tags.as_option(), Some(tags));
                 assert_eq!(next.petname, existing.petname);
                 assert_eq!(next.note, existing.note);
             }
             ContactRemarkEdit::Pinned(pinned) => {
-                assert_eq!(next.pinned, *pinned);
+                assert_eq!(next.pinned.unwrap_or_default(), *pinned);
                 assert_eq!(next.petname, existing.petname);
                 assert_eq!(next.note, existing.note);
                 assert_eq!(next.tags, existing.tags);
@@ -415,7 +416,7 @@ fn an_explicit_confirmation_refreshes_only_the_baseline() {
     let later: arkret_canonical::Timestamp = "2026-06-06T00:00:00.000Z".parse().unwrap();
     let mut existing = ContactRemark::new(principal_id.clone(), "Alice from Ops", saved_at);
     existing.confirmed_display_name = Some("Alice Zhang".to_owned());
-    existing.note = "met at launch".to_owned();
+    existing.note = "met at launch".to_owned().into();
 
     let next = ContactRemarkEdit::ConfirmDisplayName("Alice C.".to_owned()).apply(
         principal_id.clone(),

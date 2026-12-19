@@ -112,7 +112,7 @@ pub fn realm_media_service_set(
         region: None,
         token_endpoint: token_endpoint.trim().to_owned(),
         connect_url: connect_url.trim().to_owned(),
-        capabilities: Vec::new(),
+        capabilities: Default::default(),
         health_url: None,
         cascade_group: None,
     };

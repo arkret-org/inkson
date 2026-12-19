@@ -82,7 +82,7 @@ pub fn capability_grant_owned_agent(
         subject: arkret_sdk::CapabilitySubject::Actor(arkret_sdk::ActorId::account(agent.clone())),
         actions: actions.iter().map(|action| (*action).to_owned()).collect(),
         resources: vec![resource],
-        constraints: vec![arkret_sdk::GrantConstraint::authority_control(0, false)],
+        constraints: vec![arkret_sdk::GrantConstraint::authority_control(0, false)].into(),
         issuer_authority_refs: vec![arkret_sdk::IssuerAuthorityRef::OwnedAgent {
             realm_id: realm.clone(),
             controller_account_id: controller.clone(),
@@ -315,7 +315,7 @@ pub fn capability_grant_actions_with_resources(
         )),
         actions: actions.iter().map(|action| (*action).to_owned()).collect(),
         resources,
-        constraints: constraints_typed,
+        constraints: constraints_typed.into(),
         // The Station resolves and locks current authority at acceptance. The
         // signed payload carries only closed semantic lineage.
         issuer_authority_refs: vec![arkret_sdk::IssuerAuthorityRef::RealmRoot {

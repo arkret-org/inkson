@@ -164,9 +164,8 @@ pub(crate) async fn refresh(
                 {
                     directory.rows.forget_realm(&realm_id);
                 }
-                let delay = wire
-                    .and_then(|(_, problem)| problem.retry_after_ms())
-                    .unwrap_or(0)
+                let delay = crate::api_error::retry_floor_ms(error.inner())
+                    .unwrap_or(u64::MAX)
                     .max(30_000);
                 let deadline = arkret_canonical::Timestamp::now()
                     .checked_add(jiff::SignedDuration::from_millis(
