@@ -1472,6 +1472,9 @@ fn install_staged_outbound_commit(
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use tests::{call_rotation_base, call_rotation_sync, recovery_realm_id};
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
 
@@ -2085,7 +2088,7 @@ mod tests {
     }
 
     // Closed transport fixture only: these bytes are never passed to RFC processing.
-    fn recovery_realm_id() -> arkret_sdk::RealmId {
+    pub(crate) fn recovery_realm_id() -> arkret_sdk::RealmId {
         crate::test_support::committed_event::verified_realm_fixture_as(
             realm_id(),
             Vec::new(),
@@ -2275,7 +2278,6 @@ mod tests {
         withheld: bool,
         floor: u64,
     ) -> (Vec<serde_json::Value>, Vec<CommittedEventFullView>) {
-        use serde_json::json;
         let scope = arkret_sdk::ScopeRef::Realm {
             realm_id: recovery_realm_id(),
         };
@@ -2319,6 +2321,70 @@ mod tests {
             ))
             .unwrap(),
         };
+        recovery_responses(rows, current, fork, withheld, floor)
+    }
+
+    pub(crate) fn call_rotation_base(first: &CommittedEventFullView) -> CommittedEventFullView {
+        recovery_signed_rows(vec![(
+            first.event.kind.as_str().into(),
+            serde_json::json!(first.event.payload),
+        )])
+        .remove(0)
+    }
+
+    // Use the same authenticated HTTP snapshot, exact base scan and continuous
+    // stream replay as reconnect. Only the origin is a loopback fixture.
+    pub(crate) fn call_rotation_sync(
+        first: &CommittedEventFullView,
+        next: &CommittedEventFullView,
+        basis: &arkret_wire::MlsGroupValue,
+    ) -> CommittedEventFullView {
+        let rows = recovery_signed_rows(
+            [first, next]
+                .into_iter()
+                .map(|item| {
+                    (
+                        item.event.kind.as_str().into(),
+                        serde_json::json!(item.event.payload),
+                    )
+                })
+                .collect(),
+        );
+        assert_eq!(&rows[0], first);
+        let mut current = basis.clone();
+        current.epoch += 1;
+        current.current_mls_commit_event_ref = rows[1].event.event_id.clone();
+        current.covered_key_access_revision = current.current_key_access_revision;
+        current.public_tree_ref =
+            serde_json::from_value(rows[1].event.payload["ratchet_tree_ref"].clone()).unwrap();
+        let (bodies, expected) = recovery_responses(rows, current.clone(), false, false, 1);
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let (client, _source, server) = recovery_http(bodies, first);
+                let tail = own_recovery_tail(client, &basis.effective_scope, &first.event.event_id)
+                    .await
+                    .unwrap();
+                tail.check_session().unwrap();
+                let installed = tail.full_rows().unwrap();
+                assert_eq!(installed, expected);
+                assert_eq!(tail.current, current);
+                server.join().unwrap();
+                installed[1].clone()
+            })
+    }
+
+    fn recovery_responses(
+        rows: Vec<CommittedEventFullView>,
+        current: arkret_wire::MlsGroupValue,
+        fork: bool,
+        withheld: bool,
+        floor: u64,
+    ) -> (Vec<serde_json::Value>, Vec<CommittedEventFullView>) {
+        use serde_json::json;
+        let scope = current.effective_scope.clone();
         let stream = rows[0].commit.stream_ref.clone();
         let mut snapshot = arkret_wire::RealmStateSnapshot {
             purpose: arkret_wire::RealmSnapshotPurpose::FullRecovery,

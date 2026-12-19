@@ -25,7 +25,7 @@ def source_files():
         "arkret-rust-sdk/Cargo.lock",
         "arkret-rust-sdk/crates/models-applet/src/applet_models.rs",
         "arkret-rust-sdk/crates/http-client/src/endpoints/applet.rs",
-        "arkret-rust-sdk/crates/sdk/src/mls_roster_authority.rs",
+        "arkret-rust-sdk/crates/mls/src/roster_authority.rs",
         "arkret-rust-sdk/crates/identity/src/service_resolution_evidence.rs",
         "bridges/crates/runtime/src/web.rs",
         "coland/crates/storage-postgres/tests/realm_actor_control.rs",

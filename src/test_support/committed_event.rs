@@ -341,7 +341,18 @@ pub(crate) fn verified_realm_fixture_from_genesis(
         realm_id: realm_id.clone(),
     };
     let signed = |kind: &str, payload: Value, at| {
-        SignedEventFixtureBuilder::new(kind, scope.clone(), actor.clone(), payload)
+        // A Call MLS Commit is carried by the parent Realm stream, but the
+        // producer signs the dedicated Call scope.
+        let event_scope = if kind == EventKind::MlsCommit.as_str()
+            && let Some(value) = payload.pointer("/governance_binding/effective_scope")
+            && let Ok(call @ ScopeRef::Call { .. }) = serde_json::from_value(value.clone())
+        {
+            assert_eq!(call.authority_scope(), &scope);
+            call
+        } else {
+            scope.clone()
+        };
+        SignedEventFixtureBuilder::new(kind, event_scope, actor.clone(), payload)
             .with_created_at(at)
             .sign_verifiable(&event_signer)
             .unwrap()

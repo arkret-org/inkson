@@ -331,12 +331,21 @@ async fn load(
         opening.capture_producer,
         arkret_models_collaboration::events_payloads::call::CaptureProducer::MediaService { .. }
     ) {
-        ensure!(!transcript && mime == "audio/ogg");
+        use arkret_models_collaboration::events_payloads::call::RecordingCaptureKind;
+        let purpose = if transcript {
+            ensure!(mime == "text/plain" || mime == "text/plain;charset=utf-8");
+            RecordingCaptureKind::Transcript
+        } else {
+            ensure!(mime == "audio/ogg");
+            RecordingCaptureKind::Recording
+        };
+        ensure!(opening.capture_kind == purpose);
         let segment = vault
             .capture_segment(&coords)
             .await?
             .context("segment no longer available")?;
-        garth::mls::content_roots::open_disclosed_service_recording(
+        garth::mls::content_roots::open_disclosed_service_capture(
+            purpose,
             &pages,
             [start, stop, published],
             &ciphertext,

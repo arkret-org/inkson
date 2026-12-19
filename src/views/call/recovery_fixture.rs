@@ -15,8 +15,17 @@ use super::types::{CallStage, RecordingState, TranscriptionState};
 use crate::media::rtc::{DesiredMedia, JoinedMediaSession};
 use crate::presentation::{BootState, InksonContext, SharedStateStore};
 
+type CaptureObserver = Box<dyn Fn(&str) -> bool>;
+
+#[wasm_bindgen(js_name = observeCallCaptureFixture)]
+pub fn observe_call_capture_fixture(event: &str) -> bool {
+    CAPTURE.with(|slot| slot.borrow().as_ref().is_some_and(|observe| observe(event)))
+}
+
 thread_local! {
+    static CAPTURE: RefCell<Option<CaptureObserver>> = const { RefCell::new(None) };
     static APP: RefCell<Option<glory::web::WebApp>> = const { RefCell::new(None) };
+    static NEXT: RefCell<Option<zeroize::Zeroizing<Vec<u8>>>> = const {RefCell::new(None)};
     static CUT: Cell<MediaCut> = const { Cell::new(MediaCut { epoch: 1, covered: true }) };
 }
 
@@ -33,15 +42,30 @@ struct Options {
     token: String,
     participant: String,
     original_key: Vec<u8>,
-    recovered_key: Vec<u8>,
 }
 
 #[wasm_bindgen(js_name = observeCallRecoveryEpoch)]
 pub fn observe_call_recovery_epoch(epoch: u32, covered: bool) {
+    assert!(!covered, "covered cuts require synchronized frame material");
+    NEXT.with(|slot| slot.borrow_mut().take());
     CUT.set(MediaCut {
         epoch: u64::from(epoch),
         covered,
     });
+}
+
+#[wasm_bindgen(js_name = installCallRecoveryEpoch)]
+pub fn install_call_recovery_epoch(epoch: u32, key: Vec<u8>) -> Result<(), JsValue> {
+    let pending = CUT.get();
+    if pending.covered || pending.epoch != u64::from(epoch) || key.len() != 32 {
+        return Err(JsValue::from_str("unexpected recovery epoch or key length"));
+    }
+    NEXT.with(|slot| *slot.borrow_mut() = Some(zeroize::Zeroizing::new(key)));
+    CUT.set(MediaCut {
+        covered: true,
+        ..pending
+    });
+    Ok(())
 }
 
 #[wasm_bindgen(js_name = mountCallRecoveryFixture)]
@@ -57,6 +81,7 @@ pub fn mount_call_recovery_fixture(root: web_sys::Element, options: &str) -> Res
         ));
     }
     APP.with(|app| app.borrow_mut().take());
+    NEXT.with(|slot| slot.borrow_mut().take());
     CUT.set(MediaCut {
         epoch: 1,
         covered: true,
@@ -102,11 +127,65 @@ fn fixture(scope: &Scope, options: Options) -> crate::presentation::View {
     };
     let cleanup = transport.clone();
     let _ = scope.on_cleanup(move || cleanup.borrow_mut().close());
+    // The loopback fixture supplies capture acknowledgements. It does not
+    // grant capture permissions or submit events on a user's behalf.
+    let recording = scope.cage(RecordingState::Off);
+    let transcription = scope.cage(TranscriptionState::Off);
+    let pending_capture = scope.cage(None::<String>);
+    let mut callbacks = Callbacks::default();
+    callbacks.add("call-record-button", move || {
+        if recording.get().is_active_capture() {
+            recording.revise(|state| *state = RecordingState::Stopped);
+        } else {
+            pending_capture.revise(|kind| *kind = Some("recording".into()));
+        }
+    });
+    callbacks.add("call-transcribe-button", move || {
+        if transcription.get().is_active_capture() {
+            transcription.revise(|state| *state = TranscriptionState::Stopped);
+        } else {
+            pending_capture.revise(|kind| *kind = Some("transcript".into()));
+        }
+    });
+    callbacks.add("call-capture-cancel-button", move || {
+        pending_capture.revise(|kind| *kind = None)
+    });
+    callbacks.add("call-capture-confirm-button", move || {
+        match pending_capture.get().as_deref() {
+            Some("recording") => recording.revise(|state| *state = RecordingState::Pending),
+            Some("transcript") => {
+                transcription.revise(|state| *state = TranscriptionState::Pending)
+            }
+            _ => return,
+        }
+        pending_capture.revise(|kind| *kind = None);
+    });
+    CAPTURE.with(|slot| {
+        *slot.borrow_mut() = Some(Box::new(move |event| {
+            match event {
+                "recording" if recording.get() == RecordingState::Pending => {
+                    recording.revise(|state| *state = RecordingState::Recording)
+                }
+                "transcript" if transcription.get() == TranscriptionState::Pending => {
+                    transcription.revise(|state| *state = TranscriptionState::Transcribing)
+                }
+                "ready" if recording.get() == RecordingState::Stopped => {
+                    recording.revise(|state| *state = RecordingState::Ready)
+                }
+                "failed" if transcription.get() == TranscriptionState::Stopped => {
+                    transcription.revise(|state| *state = TranscriptionState::Failed)
+                }
+                _ => return false,
+            }
+            true
+        }))
+    });
+    let _ = scope.on_cleanup(|| CAPTURE.with(|slot| *slot.borrow_mut() = None));
     let realm_id = session.realm_id.clone();
     let actor_id = session.actor_id.to_string();
     let device_id = session.device_id.clone();
     wasm_bindgen_futures::spawn_local(async move {
-        if let Err(error) = run(transport, controls, session, options.recovered_key).await
+        if let Err(error) = run(transport, controls, session).await
             && last_error.try_get().is_ok()
         {
             last_error.revise(|value| *value = format!("{error:?}"));
@@ -125,9 +204,9 @@ fn fixture(scope: &Scope, options: Options) -> crate::presentation::View {
             mic_muted,
             camera_on,
             screen_sharing,
-            recording: scope.cage(RecordingState::Off),
-            transcription: scope.cage(TranscriptionState::Off),
-            pending_capture: scope.cage(None),
+            recording,
+            transcription,
+            pending_capture,
             participants: scope.cage(vec![]),
             active_call_id: active_call,
             active_realm: scope.cage(realm_id),
@@ -137,7 +216,7 @@ fn fixture(scope: &Scope, options: Options) -> crate::presentation::View {
             media_plaintext_confirmed: scope.cage(false),
             call_seq: scope.cage(0),
         },
-        Callbacks::default(),
+        callbacks,
         scope.bond(|| false),
         actor_id,
         device_id,
@@ -148,7 +227,6 @@ async fn run(
     transport: super::types::SharedTransport,
     controls: SfuMediaControls,
     mut session: JoinedMediaSession,
-    recovered_key: Vec<u8>,
 ) -> Result<(), crate::media::rtc::RtcClientError> {
     {
         let mut original = transport.borrow_mut();
@@ -159,6 +237,8 @@ async fn run(
         )?;
         original.connect_sfu(&session)?;
     }
+    use zeroize::Zeroize as _;
+    session.frame_key.zeroize();
     wait_for_media(&transport).await?;
     controls.stage.revise(|value| *value = CallStage::Active);
     controls
@@ -184,7 +264,10 @@ async fn run(
         }
         let mut next = session.clone();
         next.epoch_id = cut.epoch;
-        next.frame_key = zeroize::Zeroizing::new(recovered_key.clone());
+        let Some(key) = NEXT.with(|slot| slot.borrow_mut().take()) else {
+            continue;
+        };
+        next.frame_key = key;
         if connect_recovered_sfu(
             &transport,
             &controls,
@@ -194,6 +277,7 @@ async fn run(
         )
         .await?
         {
+            next.frame_key.zeroize();
             session = next;
             paused = false;
         }
