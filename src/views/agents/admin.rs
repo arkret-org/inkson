@@ -1366,7 +1366,10 @@ fn runtime_key_section(scope: &Scope, state: &AgentPage, key_state: KeyState, id
                                             "agent-key-authorize-submit",
                                             "agents.key.sign_authorize",
                                             "primary",
-                                            scope.bond(move || !busy.get()),
+                                            scope.bond(move || {
+                                                !busy.get()
+                                                    && !signed_response.get().trim().is_empty()
+                                            }),
                                             move || {
                                                 submit_state
                                                     .controller
