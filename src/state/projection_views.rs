@@ -188,12 +188,14 @@ impl From<arkret_sdk::StrandView> for StrandProjectionView {
                 .map(|actor| crate::models::actor_presentation_id(&actor)),
             created_at: row
                 .created_at
+                .flatten()
                 .map(arkret_sdk::canonical::format_timestamp_canonical),
             updated_by: row
                 .updated_by
                 .map(|actor| crate::models::actor_presentation_id(&actor)),
             updated_at: row
                 .updated_at
+                .flatten()
                 .map(arkret_sdk::canonical::format_timestamp_canonical),
         }
     }
