@@ -5,6 +5,11 @@
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "desktop"))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // The media and HTTP stacks can enable both ring and AWS-LC. Pick the
+    // process default before any background WebSocket opens a TLS connection.
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    }
     if std::env::args_os()
         .nth(1)
         .is_some_and(|argument| argument == "--inkson-media-host")

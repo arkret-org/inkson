@@ -625,7 +625,97 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>) -> View {
                     status(scope.bond(move || refill_status.get().text())),
                 ],
             ),
+            recovery_policy_card(scope, context.clone()),
             backup_series_card(scope, context),
+        ],
+    )
+}
+
+/// Separate recovery-policy approval from routine backup-key generation.
+fn recovery_policy_card(scope: &Scope, context: Rc<InksonContext>) -> View {
+    let words = scope.cage(String::new());
+    let busy = scope.cage(false);
+    let feedback = scope.cage(String::new());
+    let owner = scope.downgrade();
+    let approval_context = context.clone();
+    let approve = action(
+        scope,
+        context.clone(),
+        "settings-recovery-policy-republish",
+        "settings.recovery_policy.republish",
+        "secondary",
+        scope.bond(move || !busy.get() && !words.get().trim().is_empty()),
+        move || {
+            let Some(scope) = owner.upgrade() else {
+                return;
+            };
+            let Some(account) = approval_context.active_account.get() else {
+                return;
+            };
+            let Some(secret) = normalize_recovery_key_input(&words.get()) else {
+                feedback.revise(|value| {
+                    *value = crate::i18n::tr("mls_unlock.status.invalid_recovery_key")
+                });
+                return;
+            };
+            let secret = zeroize::Zeroizing::new(secret);
+            words.revise(String::clear);
+            busy.revise(|value| *value = true);
+            let ctx = approval_context.clone();
+            let generation = ctx.session_generation.get();
+            let base = account.server_url.to_string();
+            let token = ctx.token.get();
+            let approved_account = account.clone();
+            spawn(&scope, async move {
+                let result = with_authed_api(&base, token, |api| async move {
+                    crate::recovery_flow::republish_recovery_unlock_policy(
+                        &api,
+                        &approved_account,
+                        &secret,
+                    )
+                    .await
+                })
+                .await;
+                if !ctx.session_matches(generation, &Some(account)) {
+                    return;
+                }
+                feedback.revise(|value| {
+                    *value = match result {
+                        Ok(_) => crate::i18n::tr("settings.recovery_policy.republished"),
+                        Err(error) => error.display(),
+                    };
+                });
+                busy.revise(|value| *value = false);
+            });
+        },
+    );
+    stack(
+        "workflow-form",
+        vec![
+            heading(
+                3,
+                "",
+                context.translated(scope, "settings.recovery_policy.title"),
+            ),
+            paragraph(
+                "muted",
+                context.translated(scope, "settings.recovery_policy.description"),
+            ),
+            Box::new(
+                sapid::field("settings-recovery-policy-words")
+                    .unstyled()
+                    .label(context.translated(scope, "mls_unlock.placeholder"))
+                    .control(move |field| {
+                        sapid::password_input()
+                            .unstyled()
+                            .class("input")
+                            .field(field)
+                            .value(words)
+                            .on_value_change(move |value| words.revise(|stored| *stored = value))
+                    }),
+            ),
+            approve,
+            status(feedback),
         ],
     )
 }

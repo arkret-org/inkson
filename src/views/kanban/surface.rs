@@ -1718,11 +1718,16 @@ fn maintenance(scope: &Scope, board: Board, archived: bool) -> View {
 
 fn archive_drawer(scope: &Scope, board: Board) -> View {
     let state = board.controller.board_popover;
+    let id = format!("board-archive-{}", scope.id().slot());
+    #[cfg(target_arch = "wasm32")]
+    let panel = sapid::drawer(id).side(sapid::DrawerSide::Right);
+    // Apace supports centered dialogs but rejects side placement even while hidden.
+    #[cfg(not(target_arch = "wasm32"))]
+    let panel = sapid::dialog(id);
     Box::new(
-        sapid::drawer(format!("board-archive-{}", scope.id().slot()))
+        panel
             .unstyled()
             .class("board-archive-drawer")
-            .side(sapid::DrawerSide::Right)
             .show_trigger(false)
             .title(board.app.translated(scope, "kanban.archive.open"))
             .close_label(board.app.translated(scope, "common.close"))

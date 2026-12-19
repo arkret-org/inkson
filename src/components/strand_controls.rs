@@ -119,7 +119,7 @@ pub fn read_strand_workflow_snapshot(
                 ..
             } => {
                 if let Ok(realm) = arkret_sdk::RealmId::new(realm_id)
-                    && let Ok(rel) = arkret_sdk::Relation::from_current_value(
+                    && let Ok(rel) = arkret_sdk::Relation::from_materialized_current_value(
                         value,
                         &realm,
                         primary_conflict_domain,

@@ -573,7 +573,7 @@ test("New Root bootstrap registers its native Realm before exact historical read
   const other = inksonWire<Fixture>("mock-realm-fixture", { salt: 11, title: "Unregistered Realm" });
   for (const [bad, status] of [
     [{ ...keyRequest, stream_ref: other.committed_events[0].commit.stream_ref }, 404],
-    [{ ...keyRequest, recipient_account_id: { ...fixture.identity.account_id, station_id: "ak:did_core:web:other.example" } }, 400],
+    [{ ...keyRequest, recipient_account_id: { ...fixture.identity.account_id, station_id: "ak:did_core:web:other.example" } }, 422],
   ] as const) {
     const rejected = await driveOnce(route, {
       url: "https://local.host/_arkret/self/signer-keys/resolve", method: "POST", postData: bad,
@@ -642,14 +642,17 @@ test("Exact current read rejects foreign Realm, Agent Account, selector and alte
 
 test("Mock read routes preserve the native snapshot, original Event and exact signer query", async () => {
   const { fixture, route } = await mockReadFixture();
-  const realmQuery = `?stream_ref=${encodeURIComponent(JSON.stringify(fixture.committed_events[0].commit.stream_ref))}`;
-  for (const path of ["head", encodeURIComponent(fixture.snapshot.snapshot_id)]) {
-    const response = await driveOnce(route, {
-      url: `https://local.host/_arkret/self/realm-state-snapshots/${path}${realmQuery}`, method: "GET",
-    });
-    expect(response?.status).toBe(200);
-    expect(response?.body).toEqual(fixture.snapshot);
-  }
+  const resolved = await driveOnce(route, {
+    url: "https://local.host/_arkret/self/realm-state-snapshots/head/resolve", method: "POST",
+    postData: { stream_ref: fixture.committed_events[0].commit.stream_ref },
+  });
+  expect(resolved?.status).toBe(200);
+  expect(resolved?.body).toEqual(fixture.snapshot);
+  const response = await driveOnce(route, {
+    url: `https://local.host/_arkret/self/realm-state-snapshots/${encodeURIComponent(fixture.snapshot.snapshot_id)}`, method: "GET",
+  });
+  expect(response?.status).toBe(200);
+  expect(response?.body).toEqual(fixture.snapshot);
   const scanned = await driveOnce(route, {
     url: "https://local.host/_arkret/self/streams/scan", method: "POST", postData: scanRequest(fixture),
   });
@@ -666,13 +669,12 @@ test("Mock read routes preserve the native snapshot, original Event and exact si
   });
   expect(queried?.status).toBe(200);
   expect((queried?.body as any).resolutions[0]).toMatchObject({ status: "resolved", key: fixture.signer_facts[1].key });
-  const request = { request_id: "ak:request:01904100-0000-7000-8000-000000000002", account_id: fixture.identity.account_id };
   const principal = await driveOnce(route, {
-    url: "https://local.host/_arkret/self/account/current-principal", method: "POST", postData: request,
+    url: "https://local.host/_arkret/self/account/current-principal", method: "GET",
   });
   expect(principal?.status).toBe(200);
   expect(principal?.body).toEqual({
-    ...request, principal_control_realm_id: fixture.identity.principal_control_realm_id,
+    principal_control_realm_id: fixture.identity.principal_control_realm_id,
     resolution_projection: fixture.identity.resolution,
   });
 });

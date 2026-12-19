@@ -320,6 +320,23 @@ async fn complete_callback(context: Rc<InksonContext>, state: LoginState, native
             );
             auth_status
                 .revise(|current| *current = "Signed in on this authorized device.".to_owned());
+            #[cfg(all(windows, feature = "spec-conformance", feature = "desktop"))]
+            if let Some(device) = crate::conformance::workspace_login::DEVICE.get() {
+                if account.authority != device.account || account.device_id != device.device {
+                    auth_status.revise(|s| *s = "Unexpected Device".to_owned());
+                    return;
+                }
+                // This isolated returning profile has seen the optional setup
+                // reminder. Do not generate recovery words during UI capture.
+                context.state_store.write(|store| {
+                    store.save_plain_local_data(crate::app::RECOVERY_AUTO_PROMPT_SHOWN_KEY, "1");
+                });
+                println!("INKSON_WORKSPACE_SESSION");
+                context.navigate(Route::Realm {
+                    realm_id: device.realm.to_string(),
+                });
+                return;
+            }
             context.navigate(Route::Dashboard);
         }
         Ok(OidcCallbackOutcome::Onboarding { preferred_locale }) => {
