@@ -548,38 +548,8 @@ impl CallCurrentView {
     ) -> anyhow::Result<
         Option<arkret_models_collaboration::events_payloads::call::CallRosterCurrentValue>,
     > {
-        use arkret_models_collaboration::events_payloads::call::CallRosterCurrentValue;
-        let Some(CurrentState::Value {
-            value: lifecycle, ..
-        }) = entry_for(
-            &self.entries,
-            &CurrentSelector::CallState {
-                call_id: call.clone(),
-            },
-        )
-        else {
-            return Ok(None);
-        };
-        let call_stream =
-            arkret_sdk::StreamRef::from_scope(&self.scope, self.scope.realm_id().cloned())?;
-        let lifecycle: arkret_sdk::CallStateCurrentValue =
-            serde_json::from_value(lifecycle.clone())?;
-        lifecycle.validate().map_err(anyhow::Error::msg)?;
-        let Some(CurrentState::Value {
-            revision, value, ..
-        }) = entry_for(
-            &self.entries,
-            &CurrentSelector::CallRoster {
-                call_id: call.clone(),
-            },
-        )
-        else {
-            return Ok(None);
-        };
-        let roster: CallRosterCurrentValue = serde_json::from_value(value.clone())?;
-        roster.validate_sources(&call_stream, revision)?;
-        arkret_sdk::verify_call_roster_bindings(&self.scope, call, &roster)?;
-        Ok(Some(roster))
+        Ok(garth::call_media_lease::current_roster(&self.scope, call, &self.entries)?
+            .map(|(_, roster)| roster))
     }
 
     pub(crate) fn media_service(

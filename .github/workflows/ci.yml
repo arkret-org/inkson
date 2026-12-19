@@ -255,6 +255,11 @@ jobs:
             inkson
             coland
 
+      - name: Check shared client dependencies and Inkson adapters
+        run: |
+          python garth/scripts/test_check_layering.py
+          python garth/scripts/check_layering.py --inkson-root inkson
+
       - name: Install Node
         uses: actions/setup-node@v7
         with:

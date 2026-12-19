@@ -118,6 +118,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
     // Transport handle — `None` until a media session is joined.
     let transport = scope.cage(Option::<SharedTransport>::None);
     let transport_handle = transport;
+    let active_leg = scope.cage(Option::<super::media::MediaLeg>::None);
 
     {
         let store = state_store.clone();
@@ -431,6 +432,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
             last_error.revise(String::clear);
             let (abort, registration) = futures_util::future::AbortHandle::new_pair();
             pending_start.replace(Some(abort));
+            let epoch = crate::identity::device_directory::session_cache_epoch();
             let outgoing = async move {
                 // The Call is named by `retype(create.event_id)`, so the durable
                 // genesis must be ACCEPTED before anything — participant state,
@@ -757,7 +759,8 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                         .map_err(|e| e.to_string())?;
                         let (shared, ice) =
                             super::media::peer_transport(&base, &api_token, &join).await?;
-                        super::media::bind_media_lease(&shared, &signal_store, &join, false)
+                        let leg = super::media::MediaLeg::new(epoch, local_join);
+                        super::media::bind_media_lease(&shared, &signal_store, &join, false, &leg)
                             .await?;
                         shared
                             .borrow_mut()
@@ -772,6 +775,9 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                             video: want_video,
                             screen: Some(false),
                         };
+                        active_leg.revise(|slot| {
+                            super::media::MediaLeg::replace(slot, Some(leg.clone()))
+                        });
                         transport_handle.revise(|value| *value = Some(shared.clone()));
                         relay_local_signals(
                             &shared,
@@ -792,10 +798,12 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                         super::media::wait_for_media(&shared)
                             .await
                             .map_err(media_error_label)?;
+                        leg.require(&signal_store, &join)?;
                         stage.revise(|v| *v = CallStage::Active);
                         status.revise(|v| *v = "connected".to_owned());
                         super::media::renew_peer_ice(
                             &shared,
+                            &leg,
                             ice,
                             &base,
                             &api_token,
@@ -909,6 +917,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                     call_state_participant_device_map(s, &realm_id, &call),
                                 )
                             });
+                        let leg = super::media::MediaLeg::new(epoch, local_join);
                         match mode {
                             CallStartMode::Sfu => {
                                 let focus_sequence = call_seq.get() + 1;
@@ -959,6 +968,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                     &signal_store,
                                     &join,
                                     true,
+                                    &leg,
                                 )
                                 .await
                                 {
@@ -986,10 +996,16 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                         }
                         stage.revise(|value| *value = CallStage::Connecting);
                         status.revise(|value| *value = "awaiting answer".to_owned());
+                        active_leg.revise(|slot| {
+                            super::media::MediaLeg::replace(slot, Some(leg.clone()))
+                        });
                         transport_handle.revise(|value| *value = Some(shared.clone()));
                         if mode == CallStartMode::Sfu {
                             for _ in 0..480 {
-                                if stage.get() != CallStage::Connecting {
+                                if stage.get() != CallStage::Connecting
+                                    || leg.require(&signal_store, &join).is_err()
+                                {
+                                    shared.borrow_mut().close();
                                     return;
                                 }
                                 if shared.borrow().state()
@@ -1014,6 +1030,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                         &api_token,
                                         &join,
                                         &signal_store,
+                                        &leg,
                                         &super::media::SfuMediaControls {
                                             active_call: active_call_id,
                                             stage,
@@ -1427,6 +1444,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                     abort.abort();
                 }
                 if !active_call_id.get_untracked().is_empty() {
+                    active_leg.revise(|slot| super::media::MediaLeg::replace(slot, None));
                     end_call(
                         &transport,
                         &base,
@@ -1485,6 +1503,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                     let next_value = "answering".to_owned();
                     status.revise(|value| *value = next_value);
                 };
+                let epoch = crate::identity::device_directory::session_cache_epoch();
                 call_task(context.clone(), Some(task_scope.clone()), async move {
                     // Evaluator-produced route material — same
                     // fail-closed gate as the outgoing path.
@@ -1620,25 +1639,43 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                 &delivery.invitation,
                             )
                             .map_err(|e| e.to_string())?;
-                            super::media::submit_peer_leg(&base, &api_token, &join, Some(proof))
-                                .await?;
+                            let local_join = super::media::submit_peer_leg(
+                                &base,
+                                &api_token,
+                                &join,
+                                Some(proof),
+                            )
+                            .await?;
                             let (shared, ice) =
                                 super::media::peer_transport(&base, &api_token, &join).await?;
-                            super::media::bind_media_lease(&shared, &signal_store, &join, false)
-                                .await?;
+                            let leg = super::media::MediaLeg::new(epoch, local_join);
+                            super::media::bind_media_lease(
+                                &shared,
+                                &signal_store,
+                                &join,
+                                false,
+                                &leg,
+                            )
+                            .await?;
                             shared
                                 .borrow_mut()
                                 .start_local_capture()
                                 .map_err(media_error_label)?;
+                            active_leg.revise(|slot| {
+                                super::media::MediaLeg::replace(slot, Some(leg.clone()))
+                            });
                             transport_handle.revise(|v| *v = Some(shared.clone()));
                             super::media::wait_for_media(&shared)
                                 .await
                                 .map_err(media_error_label)?;
+                            leg.require(&signal_store, &join)?;
                             super::media::finish_peer_answer(&base, &api_token, &join).await?;
+                            leg.require(&signal_store, &join)?;
                             stage.revise(|v| *v = CallStage::Active);
                             status.revise(|v| *v = "connected".to_owned());
                             super::media::renew_peer_ice(
                                 &shared,
+                                &leg,
                                 ice,
                                 &base,
                                 &api_token,
@@ -1680,7 +1717,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                         .await
                     }
                     .await;
-                    let (credentials, _) = match admission {
+                    let (credentials, local_join) = match admission {
                         Ok(result) => result,
                         Err(error) => {
                             last_error.revise(|v| *v = error);
@@ -1751,9 +1788,15 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                 per_sender_keys.clone(),
                                 known_participant_devices.clone(),
                             );
-                            if let Err(error) =
-                                super::media::bind_media_lease(&shared, &signal_store, &join, true)
-                                    .await
+                            let leg = super::media::MediaLeg::new(epoch, local_join);
+                            if let Err(error) = super::media::bind_media_lease(
+                                &shared,
+                                &signal_store,
+                                &join,
+                                true,
+                                &leg,
+                            )
+                            .await
                             {
                                 shared.borrow_mut().close();
                                 last_error.revise(|value| *value = error);
@@ -1763,12 +1806,19 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                             let connect_result = { shared.borrow_mut().connect_sfu(&session) };
                             match connect_result {
                                 Ok(()) => {
+                                    active_leg.revise(|slot| {
+                                        super::media::MediaLeg::replace(slot, Some(leg.clone()))
+                                    });
                                     transport_handle.revise(|v| *v = Some(shared.clone()));
                                     if let Err(reason) = super::media::wait_for_media(&shared).await
                                     {
                                         shared.borrow_mut().close();
                                         last_error.revise(|v| *v = media_error_label(reason));
                                         stage.revise(|v| *v = CallStage::Ended);
+                                        return;
+                                    }
+                                    if leg.require(&signal_store, &join).is_err() {
+                                        shared.borrow_mut().close();
                                         return;
                                     }
                                     if first_answer
@@ -1789,6 +1839,10 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                         shared.borrow_mut().close();
                                         return;
                                     }
+                                    if leg.require(&signal_store, &join).is_err() {
+                                        shared.borrow_mut().close();
+                                        return;
+                                    }
                                     {
                                         let next_value = CallStage::Active;
                                         stage.revise(|value| *value = next_value);
@@ -1804,6 +1858,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                         &api_token,
                                         &join,
                                         &signal_store,
+                                        &leg,
                                         &super::media::SfuMediaControls {
                                             active_call: active_call_id,
                                             stage,
@@ -1894,12 +1949,12 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                 let next = !mic_muted.get();
                 if !next
                     && !signal_store.read(|s| {
-                        crate::call_media_lease::current(
-                            s,
-                            &active_realm.get(),
-                            &active_call_id.get(),
-                        )
-                        .is_some_and(|m| m.audio)
+                        active_leg
+                            .get()
+                            .and_then(|leg| {
+                                leg.current(s, &active_realm.get(), &active_call_id.get())
+                            })
+                            .is_some_and(|m| m.audio)
                     })
                 {
                     return;
@@ -1946,7 +2001,9 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
             let next = !camera_on.get();
             if next
                 && !_state_store.read(|s| {
-                    crate::call_media_lease::current(s, &active_realm.get(), &active_call_id.get())
+                    active_leg
+                        .get()
+                        .and_then(|leg| leg.current(s, &active_realm.get(), &active_call_id.get()))
                         .is_some_and(|m| m.video)
                 })
             {
@@ -1980,12 +2037,12 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                 let next = !screen_sharing.get();
                 if next
                     && !signal_store.read(|s| {
-                        crate::call_media_lease::current(
-                            s,
-                            &active_realm.get(),
-                            &active_call_id.get(),
-                        )
-                        .is_some_and(|m| m.screen)
+                        active_leg
+                            .get()
+                            .and_then(|leg| {
+                                leg.current(s, &active_realm.get(), &active_call_id.get())
+                            })
+                            .is_some_and(|m| m.screen)
                     })
                 {
                     return;
@@ -2102,6 +2159,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                         )
                     })
                 });
+                active_leg.revise(|slot| super::media::MediaLeg::replace(slot, None));
                 end_call(
                     &transport,
                     &base,
@@ -2184,6 +2242,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                 let next_value = Vec::new();
                 participants.revise(|value| *value = next_value);
             };
+            active_leg.revise(|slot| super::media::MediaLeg::replace(slot, None));
             transport_handle.revise(|value| *value = None);
             {
                 let next_value = None;

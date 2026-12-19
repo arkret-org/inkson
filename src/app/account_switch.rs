@@ -108,8 +108,6 @@ impl AccountSessionRoot {
         self.context
             .secure_store_bootstrap
             .revise(|state| *state = super::SecureStoreBootstrap::Opening);
-        crate::identity::device_directory::reset_session_cache();
-        crate::identity::contact_profile::reset_session_cache();
         self.services.projection_sink.install(std::rc::Rc::new(
             crate::runtime::projection::NoopProjectionSink,
         ));

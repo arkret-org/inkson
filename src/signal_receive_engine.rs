@@ -1673,6 +1673,7 @@ async fn run_signal_receive_attempt(
     sink: &InksonSignalSink,
     healthy_progress: &mut bool,
 ) -> garth::Result<SignalStreamStopReason> {
+    let receiver_epoch = crate::identity::device_directory::session_cache_epoch();
     let client = crate::identity::session_refresh::provide_authenticated_sdk_client(
         ctx.account.server_url.as_str(),
     )
@@ -1774,7 +1775,7 @@ async fn run_signal_receive_attempt(
             }
             lease @ arkret_models_collaboration::SignalStreamFrame::CallMediaLease { .. } => {
                 if signal_engine_is_active(ctx, generation, start_generation, start_profile_id) {
-                    crate::call_media_lease::observe(ctx, lease);
+                    crate::call_media_lease::observe(ctx, receiver_epoch, lease);
                 }
             }
             arkret_models_collaboration::SignalStreamFrame::Heartbeat => {

@@ -198,6 +198,7 @@ pub struct LocalStateStore {
     /// the root index is the small localStorage/root-file blob itself — read
     /// through [`Self::read_root`] and updated atomically through
     /// [`Self::mutate_root`] so every clone observes one shared source of truth.
+    pub(crate) call_leases: Arc<Mutex<garth::call_media_lease::MediaLeases>>,
     cached: ClientLocalState,
     account_checkpoints: Mutex<imbl::OrdMap<String, Arc<account_store::CachedCheckpoint>>>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -312,6 +313,7 @@ impl Clone for LocalStateStore {
     )]
     fn clone(&self) -> Self {
         Self {
+            call_leases: self.call_leases.clone(),
             cached: self.cached.clone(),
             account_checkpoints: Mutex::new(self.account_checkpoints.lock().unwrap().clone()),
             #[cfg(not(target_arch = "wasm32"))]
@@ -395,6 +397,7 @@ fn realm_tree_projection_has_retired_minimal_metadata_marker(body: &Value) -> bo
 impl Default for LocalStateStore {
     fn default() -> Self {
         Self {
+            call_leases: Default::default(),
             cached: ClientLocalState::default(),
             account_checkpoints: Mutex::new(imbl::OrdMap::new()),
             #[cfg(not(target_arch = "wasm32"))]
@@ -728,6 +731,7 @@ impl LocalStateStore {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn with_path(path: impl Into<PathBuf>) -> Self {
         Self {
+            call_leases: Default::default(),
             cached: ClientLocalState::default(),
             account_checkpoints: Mutex::new(imbl::OrdMap::new()),
             #[cfg(not(target_arch = "wasm32"))]

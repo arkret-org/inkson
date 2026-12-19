@@ -16,17 +16,17 @@ pub(super) fn capture_start_available(
         .call_product_view(realm)
         .ok_or_else(|| anyhow::anyhow!("Capture requires a complete trusted current Call view"))?;
     let call = arkret_sdk::CallId::new(call.to_owned())?;
-    crate::transport::media::capture_key(&view.scope, &call, &view.entries)?;
+    garth::call_capture::capture_key(&view.scope, &call, &view.entries)?;
     let service = view.scope.realm_id().is_some_and(|id| {
         media_service_decrypts_enabled(store, realm)
-            && crate::transport::media::call_capture_source(id, &call, &view.entries, kind).is_ok()
+            && garth::call_capture::call_capture_source(id, &call, &view.entries, kind).is_ok()
     });
     anyhow::ensure!(
         service || crate::call_media_lease::current(store, realm, call.as_str()).is_some(),
         "Capture needs the current device lease or an authorized media service"
     );
     anyhow::ensure!(
-        crate::transport::media::active_capture_segments(&view.scope, &call, &view.entries, kind)?
+        garth::call_capture::active_capture_segments(&view.scope, &call, &view.entries, kind)?
             .is_empty(),
         "A native capture segment is already active; use its Stop action"
     );
@@ -42,7 +42,7 @@ pub(super) fn current_capture_segment(
     let view = store
         .call_product_view(realm)
         .ok_or_else(|| anyhow::anyhow!("Capture segment has no complete trusted current view"))?;
-    let ids = crate::transport::media::active_capture_segments(
+    let ids = garth::call_capture::active_capture_segments(
         &view.scope,
         &arkret_sdk::CallId::new(call.to_owned())?,
         &view.entries,
@@ -65,13 +65,13 @@ pub(super) fn current_capture_stopped(
     let view = store
         .call_product_view(realm)
         .ok_or_else(|| anyhow::anyhow!("Capture Stop has no complete trusted current view"))?;
-    crate::transport::media::capture_segment_is_stopped(
+    Ok(garth::call_capture::capture_segment_is_stopped(
         &view.scope,
         &arkret_sdk::CallId::new(call.to_owned())?,
         &view.entries,
         segment,
         kind,
-    )
+    )?)
 }
 
 pub(super) fn current_capture_artifact_status(
@@ -85,37 +85,12 @@ pub(super) fn current_capture_artifact_status(
         .call_product_view(realm)
         .ok_or_else(|| anyhow::anyhow!("Capture artifact has no complete trusted current view"))?;
     let call_id = arkret_sdk::CallId::new(call.to_owned())?;
-    for arkret_sdk::CurrentState::Value {
-        selector, value, ..
-    } in &view.entries
-    {
-        match (kind, selector) {
-            (
-                arkret_sdk::RecordingCaptureKind::Recording,
-                arkret_sdk::CurrentSelector::CallRecordingArtifact {
-                    call_id: c,
-                    recording_id: r,
-                },
-            ) if c == &call_id && r == segment => {
-                let current: arkret_sdk::CallRecordingArtifactCurrentValue =
-                    serde_json::from_value(value.clone())?;
-                return Ok(Some(current.status));
-            }
-            (
-                arkret_sdk::RecordingCaptureKind::Transcript,
-                arkret_sdk::CurrentSelector::CallTranscriptArtifact {
-                    call_id: c,
-                    recording_id: r,
-                },
-            ) if c == &call_id && r == segment => {
-                let current: arkret_sdk::CallTranscriptArtifactCurrentValue =
-                    serde_json::from_value(value.clone())?;
-                return Ok(Some(current.status));
-            }
-            _ => {}
-        }
-    }
-    Ok(None)
+    Ok(garth::call_capture::artifact_status(
+        &view.entries,
+        &call_id,
+        segment,
+        kind,
+    )?)
 }
 
 /// Read the anchored descriptor from the same verified current view as Call state.

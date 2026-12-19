@@ -22,6 +22,7 @@ pub struct EffectKey {
 #[derive(Debug)]
 struct EffectState {
     cancelled: AtomicBool,
+    cancel_notify: Notify,
     finished: AtomicBool,
     finished_notify: Notify,
 }
@@ -38,6 +39,7 @@ impl EffectHandle {
             key,
             state: Arc::new(EffectState {
                 cancelled: AtomicBool::new(false),
+                cancel_notify: Notify::new(),
                 finished: AtomicBool::new(false),
                 finished_notify: Notify::new(),
             }),
@@ -49,7 +51,16 @@ impl EffectHandle {
     }
 
     pub fn cancel(&self) {
-        self.state.cancelled.store(true, Ordering::Release);
+        if !self.state.cancelled.swap(true, Ordering::AcqRel) {
+            self.state.cancel_notify.notify_waiters();
+        }
+    }
+
+    pub(crate) async fn cancelled(&self) {
+        let notified = self.state.cancel_notify.notified();
+        if !self.is_cancelled() {
+            notified.await;
+        }
     }
 
     pub fn is_cancelled(&self) -> bool {
@@ -63,8 +74,9 @@ impl EffectHandle {
     }
 
     pub async fn wait_finished(&self) {
-        while !self.state.finished.load(Ordering::Acquire) {
-            self.state.finished_notify.notified().await;
+        let notified = self.state.finished_notify.notified();
+        if !self.state.finished.load(Ordering::Acquire) {
+            notified.await;
         }
     }
 }
@@ -176,12 +188,12 @@ mod tests {
         });
         let worker = handle.clone();
         tokio::spawn(async move {
-            while !worker.is_cancelled() {
-                tokio::task::yield_now().await;
-            }
+            worker.cancelled().await;
             worker.finish();
         });
         registry.cancel_all().await;
         assert!(handle.is_cancelled());
+        handle.cancelled().await;
+        handle.wait_finished().await;
     }
 }

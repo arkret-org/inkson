@@ -78,7 +78,11 @@ pub async fn run_websocket_rail_engine(
         if !is_active() {
             return;
         }
-        let upgrade = connector.connect(&base_url).await;
+        let upgrade = tokio::select! {
+            biased;
+            _ = ctx.effect.cancelled() => return,
+            result = connector.connect(&base_url) => result,
+        };
         if !is_active() {
             return;
         }
@@ -336,12 +340,21 @@ where
                 };
                 connection.set_ready(false);
                 let refreshed = crate::identity::session_refresh::refresh_authenticated_session_after_unauthorized(&ctx.base_url.get()).await;
+                if !is_active() {
+                    return (WebSocketCloseCode::Normal, reconnect);
+                }
                 if refreshed.is_err() || *expires_at <= crate::clock::now_utc() {
                     return (WebSocketCloseCode::PolicyViolation, reconnect);
                 }
                 let Some(fresh_connector) = connector_for(ctx).await else {
                     return (WebSocketCloseCode::PolicyViolation, reconnect);
                 };
+                if !is_active() {
+                    return (WebSocketCloseCode::Normal, reconnect);
+                }
+                if *expires_at <= crate::clock::now_utc() {
+                    return (WebSocketCloseCode::PolicyViolation, reconnect);
+                }
                 let Some(auth) =
                     authenticate_frame(&fresh_connector, base_url, connection_id, nonce).await
                 else {
