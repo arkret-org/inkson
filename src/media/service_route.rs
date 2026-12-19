@@ -387,8 +387,8 @@ async fn fetch_current_service_material(
                     super::http_fetch::fetch_did_bytes(http, &log_url, ROUTE_FETCH_MAX_BYTES)
                         .await
                         .context("did:webvh current log fetch failed")?;
-                let discovered =
-                    arkret_identity::discover_webvh_current_did(&expected_core, &log_body)?;
+                let (discovered, log) =
+                    arkret_identity::discover_webvh_current_log(&expected_core, &log_body)?;
                 if discovered != current_did {
                     current_did = discovered;
                     continue;
@@ -402,11 +402,14 @@ async fn fetch_current_service_material(
                 .await
                 .context("did:webvh current document fetch failed")?;
                 let mut resolver = DidWebvhResolver::new();
-                let witness_url = DidWebvhResolver::witness_url(did)?;
-                let witness =
-                    super::http_fetch::fetch_did_bytes(http, &witness_url, ROUTE_FETCH_MAX_BYTES)
+                let witness = if log.requires_witnesses()? {
+                    let url = DidWebvhResolver::witness_url(did)?;
+                    super::http_fetch::fetch_did_bytes(http, &url, ROUTE_FETCH_MAX_BYTES)
                         .await
-                        .map(|(_, body)| body);
+                        .map(|(_, body)| body)
+                } else {
+                    None
+                };
                 let (entries, witnesses) = resolver.insert_verified(
                     did,
                     arkret_identity::DidWebvhDocumentHttpResponse {
