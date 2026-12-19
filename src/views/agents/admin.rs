@@ -75,6 +75,19 @@ pub(crate) fn page_with_header(
     route: Route,
     header: crate::presentation::widgets::WorkspaceHeader,
 ) -> View {
+    // Replacing a login also retires its pending confirmation controls,
+    // cached controller projections and scoped async work.
+    crate::presentation::widgets::reactive_distinct(context.session_generation, move |scope, _| {
+        session_page(scope, context.clone(), route.clone(), header.clone())
+    })
+}
+
+fn session_page(
+    scope: &Scope,
+    context: Rc<InksonContext>,
+    route: Route,
+    header: crate::presentation::widgets::WorkspaceHeader,
+) -> View {
     let filter = match route {
         Route::SettingsSection { section, filter } if section == "agents" => {
             normalize_agent_filter(&filter).to_owned()
@@ -136,7 +149,6 @@ pub(crate) fn page_with_header(
     scope.effect(move || {
         let key = (
             refresh_context.token.get(),
-            refresh_context.session_generation.get(),
             refresh_context.owned_agents_rev.get(),
         );
         if previous.borrow().as_ref() == Some(&key) {
@@ -1682,6 +1694,55 @@ mod retained_creation_tests {
     use std::cell::RefCell;
 
     use super::*;
+
+    #[test]
+    fn replacing_the_session_retires_the_agent_page_even_for_the_same_route() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = glory::App::memory();
+        let route = Route::SettingsSection {
+            section: "agents".into(),
+            filter: "all".into(),
+        };
+        let context = InksonContext::new(
+            app.scope(),
+            crate::presentation::BootState {
+                config_store: crate::config::LocalConfigStore::with_path(
+                    dir.path().join("config.json"),
+                ),
+                config: crate::config::ClientConfig::default(),
+                state_store: SharedStateStore::new(crate::state::LocalStateStore::with_path(
+                    dir.path().join("state.json"),
+                )),
+                initial_credential: String::new(),
+                realm_tree_nodes: Vec::new(),
+            },
+            route.clone(),
+            |_| Box::pin(std::future::pending()),
+        );
+        let owners = Rc::new(RefCell::new(Vec::new()));
+        let rendered = owners.clone();
+        let header = Rc::new(move |owner: &Scope| {
+            rendered.borrow_mut().push(owner.downgrade());
+            empty()
+        });
+        app.mount(page_with_header(
+            app.scope(),
+            context.clone(),
+            route,
+            header,
+        ))
+        .unwrap();
+        let first = owners.borrow()[0].clone();
+        context.owned_agents_rev.revise(|rev| *rev += 1);
+        app.flush().unwrap();
+        assert!(first.upgrade().is_some());
+        context
+            .session_generation
+            .revise(|generation| *generation += 1);
+        app.flush().unwrap();
+        assert!(first.upgrade().is_none());
+        assert!(owners.borrow().last().unwrap().upgrade().is_some());
+    }
 
     #[test]
     fn unrelated_agent_refresh_retains_the_live_creation_owner() {

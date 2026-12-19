@@ -92,6 +92,8 @@ pub(crate) async fn issue(
         frozen.account_id == *account && frozen.endpoint_subject == subject,
         "target or authorization scope changed"
     );
+    let fence = crate::transport::auth::AuthoringSessionFence::capture()?;
+    ensure!(fence.belongs_to_account(account), "issuer account changed");
     let epoch = super::device_directory::cache_epoch();
     let directory =
         crate::transport::keys::query_keys(http, account, frozen.issuer_device_id.as_str()).await?;
@@ -107,8 +109,8 @@ pub(crate) async fn issue(
     let now = arkret_canonical::Timestamp::now();
     frozen.validate_exchange(now, current.device_generation)?;
     let input = proof.issuer_signing_input(frozen, now)?;
-    let signer =
-        crate::event_signer::active_signer().ok_or_else(|| anyhow!("issuer unavailable"))?;
+    fence.check()?;
+    let signer = &fence.signer;
     ensure!(
         signer.device_id() == Some(frozen.issuer_device_id.as_str())
             && signer.public_key_base64url().as_deref() == Some(key.as_str()),

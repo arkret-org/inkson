@@ -134,12 +134,13 @@ pub(super) struct ProvisionAgentRequest {
 async fn fetch_agent_details(
     base: &str,
     api_token: &str,
+    controller: &arkret_sdk::AccountId,
     id: &str,
 ) -> Result<AgentView, crate::transport::auth::ApiCallError> {
     let id = id.to_owned();
-    with_authed_sdk_client(base, api_token.to_owned(), move |http| {
-        let id = id.clone();
-        async move { http.agent_get(&id).await.map_err(anyhow::Error::from) }
+    let controller = controller.clone();
+    with_authed_sdk_client(base, api_token.to_owned(), move |http| async move {
+        Ok(garth::agent_runtime::controller_view(&http, &controller, &id).await?)
     })
     .await
 }
@@ -237,7 +238,10 @@ impl AgentAdminController {
 
     /// Load the authoritative detail row for one Agent and upsert it.
     pub(super) fn load_agent_details(self, base: String, api_token: String, id: String) {
-        let _context = self.context.clone();
+        let context = self.context.clone();
+        let Some(controller) = context.active_account.get_untracked() else {
+            return;
+        };
         let owner = self.owner.clone();
         let Self {
             agents,
@@ -256,9 +260,9 @@ impl AgentAdminController {
                     if id.trim().is_empty() {
                         return;
                     }
-                    match fetch_agent_details(&base, &api_token, &id).await {
+                    match fetch_agent_details(&base, &api_token, &controller.authority, &id).await {
                         Ok(view) => {
-                            if let Some(account) = _context.active_account.get_untracked()
+                            if let Some(account) = context.active_account.get_untracked()
                                 && let Ok(vault) = crate::outbound_store::InksonOutboundStore::open(
                                     &account.authority,
                                     crate::outbound_store::OutboundLane::Standard,
@@ -269,7 +273,7 @@ impl AgentAdminController {
                             {
                                 let target = trusted_runtime_target(&base, target.as_ref()).await;
                                 if detail_refresh_epoch.get_untracked() == request_epoch
-                                    && _context.active_account.get_untracked().is_some_and(
+                                    && context.active_account.get_untracked().is_some_and(
                                         |current| current.authority == account.authority,
                                     )
                                 {
@@ -911,7 +915,8 @@ impl AgentAdminController {
             ..
         } = self.clone();
         let agent_id = outcome.agent_id.clone();
-        let details = fetch_agent_details(&base, &api_token, agent_id.as_str()).await;
+        let details =
+            fetch_agent_details(&base, &api_token, &record.authority, agent_id.as_str()).await;
         let target = trusted_runtime_target(&base, Some(&outcome)).await;
         if fence.check().is_err()
             || provision_operation_id.get_untracked().as_ref() != Some(&record.operation_id)
@@ -990,6 +995,36 @@ impl AgentAdminController {
         self.clone().refresh_agents(base, api_token);
     }
 
+    fn begin_key_action(
+        &self,
+        state: &KeyState,
+    ) -> Option<crate::transport::auth::AuthoringSessionFence> {
+        if matches!(
+            self.key_auth_state.get_untracked(),
+            RuntimeKeyOpState::Submitting
+        ) {
+            return None;
+        }
+        let fence = crate::transport::auth::AuthoringSessionFence::capture()
+            .ok()
+            .filter(|fence| {
+                fence.belongs_to_account(&state.controller_account_id)
+                    && self
+                        .context
+                        .active_account
+                        .get_untracked()
+                        .is_some_and(|account| account.authority == state.controller_account_id)
+            });
+        self.key_auth_state.revise(|value| {
+            *value = if fence.is_some() {
+                RuntimeKeyOpState::Submitting
+            } else {
+                RuntimeKeyOpState::Rejected("Active controller session changed".to_owned())
+            };
+        });
+        fence
+    }
+
     /// Directly sign and submit `ak.agent.key.authorize` with a locally
     /// verified `AgentRuntimeKeyClaim` (`0940`).
     pub(super) fn authorize_agent_runtime_key(
@@ -1000,7 +1035,6 @@ impl AgentAdminController {
         key_state: KeyState,
         command: RuntimeAuthorization,
     ) {
-        let context = self.context.clone();
         let owner = self.owner.clone();
         let Self {
             last_op_status,
@@ -1008,16 +1042,12 @@ impl AgentAdminController {
             key_auth_state,
             ..
         } = self.clone();
-        if matches!(
-            key_auth_state.get_untracked(),
-            RuntimeKeyOpState::Submitting
-        ) {
-            return;
-        }
         let Some(scope) = owner.upgrade() else {
             return;
         };
-        key_auth_state.revise(|value| *value = RuntimeKeyOpState::Submitting);
+        let Some(fence) = self.begin_key_action(&key_state) else {
+            return;
+        };
         let refresh = self.clone();
         let _ = scope.owner().spawn(async move {
             let (claim, fingerprint) = match &command {
@@ -1029,12 +1059,17 @@ impl AgentAdminController {
             };
             let submitted =
                 crate::transport::auth::with_authed_sdk_client(&base, api_token.clone(), {
-                    let key_state = key_state.clone();
+                    let fence = fence.clone();
                     move |http| async move {
+                        fence.check()?;
+                        let key_state =
+                            garth::agent_runtime::refresh_reviewed_state(&http, &key_state).await?;
+                        fence.check()?;
                         let (verified, proposal, response) = match command {
                             RuntimeAuthorization::Claim(data) => *data,
                             RuntimeAuthorization::Reconfirm(key) => {
-                                return reconfirm_authorization(&http, &key_state, &key).await;
+                                return reconfirm_authorization(&http, &key_state, &key, &fence)
+                                    .await;
                             }
                         };
                         let arkret_wire::EndpointSubject::OwnedAgentRuntime { key_id, .. } =
@@ -1065,6 +1100,9 @@ impl AgentAdminController {
                 })
                 .await
                 .map_err(|error| error.display());
+            if fence.check().is_err() {
+                return;
+            }
             let intent = match submitted {
                 Ok(intent) => intent,
                 Err(error) => {
@@ -1072,21 +1110,17 @@ impl AgentAdminController {
                     return;
                 }
             };
-            let controller_account_id = key_state.controller_account_id.clone();
             let operation = crate::operation::LocalOperation::new(intent);
-
+            let submit_fence = fence.clone();
             let result =
                 with_event_submitter(&base, api_token.clone(), move |submitter| async move {
-                    let account = context.active_account.get().ok_or_else(|| {
-                        anyhow::anyhow!("active controller account is unavailable")
-                    })?;
-                    anyhow::ensure!(
-                        account.authority == controller_account_id,
-                        "active controller authority changed before key authorization"
-                    );
+                    submit_fence.check()?;
                     submit_agent_key_authorize_event(&submitter, &operation, claim).await
                 })
                 .await;
+            if fence.check().is_err() {
+                return;
+            }
             match result {
                 Ok(event_id) => {
                     key_auth_state.revise(|v| {
@@ -1116,7 +1150,6 @@ impl AgentAdminController {
         key_state: KeyState,
         key_id: arkret_wire::NonEmptyString,
     ) {
-        let context = self.context.clone();
         let owner = self.owner.clone();
         let Self {
             last_op_status,
@@ -1124,44 +1157,35 @@ impl AgentAdminController {
             key_auth_state,
             ..
         } = self.clone();
-        if matches!(
-            key_auth_state.get_untracked(),
-            RuntimeKeyOpState::Submitting
-        ) {
-            return;
-        }
         let Some(scope) = owner.upgrade() else {
             return;
         };
-        key_auth_state.revise(|value| *value = RuntimeKeyOpState::Submitting);
+        let Some(fence) = self.begin_key_action(&key_state) else {
+            return;
+        };
         let refresh = self.clone();
         let _ = scope.owner().spawn(async move {
-            let revoked_at = crate::clock::now_utc_millis();
-            let controller_account_id = key_state.controller_account_id.clone();
-            let intent = match garth::agent_runtime::revoke_runtime_key(
-                &key_state,
-                key_id.clone(),
-                revoked_at,
-            ) {
-                Ok(intent) => intent,
-                Err(error) => {
-                    key_auth_state.revise(|v| *v = RuntimeKeyOpState::Rejected(error.to_string()));
-                    return;
-                }
-            };
-            let operation = crate::operation::LocalOperation::new(intent);
+            let submit_fence = fence.clone();
+            let selected = key_id.clone();
             let result =
                 with_event_submitter(&base, api_token.clone(), move |submitter| async move {
-                    let account = context.active_account.get().ok_or_else(|| {
-                        anyhow::anyhow!("active controller account is unavailable")
-                    })?;
-                    anyhow::ensure!(
-                        account.authority == controller_account_id,
-                        "active controller authority changed before key revocation"
-                    );
+                    submit_fence.check()?;
+                    let current =
+                        garth::agent_runtime::refresh_reviewed_state(submitter.http(), &key_state)
+                            .await?;
+                    submit_fence.check()?;
+                    let intent = garth::agent_runtime::revoke_runtime_key(
+                        &current,
+                        selected,
+                        crate::clock::now_utc_millis(),
+                    )?;
+                    let operation = crate::operation::LocalOperation::new(intent);
                     submit_lifecycle_event(&submitter, &operation).await
                 })
                 .await;
+            if fence.check().is_err() {
+                return;
+            }
             match result {
                 Ok(()) => {
                     key_auth_state.revise(|v| *v = RuntimeKeyOpState::Idle);

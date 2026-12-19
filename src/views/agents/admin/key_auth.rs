@@ -16,6 +16,7 @@ pub(super) async fn reconfirm_authorization(
     http: &arkret_sdk::http_client::Client,
     state: &KeyState,
     selected: &str,
+    fence: &crate::transport::auth::AuthoringSessionFence,
 ) -> anyhow::Result<arkret_event_draft::EventIntent> {
     let renewal = garth::agent_runtime::prepare_reconfirmation(state, selected)?;
     let subject = renewal.subject().clone();
@@ -26,6 +27,7 @@ pub(super) async fn reconfirm_authorization(
         renewal.generation(),
     )
     .await?;
+    fence.check()?;
     let cert = crate::identity::endpoint_issuance::issue(
         http,
         &state.controller_account_id,
