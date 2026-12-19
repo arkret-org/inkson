@@ -4,7 +4,7 @@ use arkret_event_draft::EventPayloadExt as _;
 use arkret_models_crypto::{
     ContentCleanupInventory, ContentEndpoint, ContentRecoveryBinding,
     ContentRecoveryInventoryEntry, ContentRecoveryScopeCleanupRequestBody,
-    ContentRecoveryScopeCleanupResponseBody, ContentRecoveryScopeCleanupSelfResponseBody,
+    ContentRecoveryScopeCleanupSelfDelivery, ContentRecoveryScopeCleanupSelfResponseBody,
     ContentScopeCleanup, ContentScopeRetirementProof,
 };
 use arkret_sdk::http_client::own_station_results::OwnStationStateClient;
@@ -181,7 +181,7 @@ fn verify_retired_response(
     verified_at: arkret_canonical::Timestamp,
 ) -> Result<ContentScopeCleanup> {
     response.validate_for_request(request)?;
-    let ContentRecoveryScopeCleanupResponseBody::Retired(retired) = response.delivery else {
+    let ContentRecoveryScopeCleanupSelfDelivery::Retired(retired) = response.delivery else {
         anyhow::bail!("retirement proof delivery is still pending");
     };
     let attestor_key = response
@@ -189,77 +189,26 @@ fn verify_retired_response(
         .as_ref()
         .context("retirement attestor signing key missing")?;
     let proof = &retired.cleanup.retirement_proof;
-    let delivery = &retired.delivery_attestation;
-    let delivery_ttl = delivery.expires_at.duration_since(delivery.attested_at);
     ensure!(
-        delivery_ttl > jiff::SignedDuration::ZERO
-            && delivery_ttl <= jiff::SignedDuration::from_secs(300)
-            && verified_at >= delivery.attested_at
-            && verified_at < delivery.expires_at,
-        "retirement delivery attestation expired or outside bounded validity window"
+        replacement
+            .actor_id
+            .as_account_id()
+            .is_some_and(|account| &account.station_id == home_station_id),
+        "retirement proof targets another Station"
     );
-    ensure!(
-        &delivery.recipient_service_id == home_station_id,
-        "retirement delivery targets another Station"
-    );
-    let expected_entry_digest =
-        arkret_sdk::Hash::new(arkret_sdk::canonical::canonical_sha256(entry)?)?;
-    let (
-        proof_replacement,
-        proof_digest,
-        proof_entry_digest,
-        proof_scope,
-        proof_genesis,
-        proof_sig,
-    ) = match proof {
-        ContentScopeRetirementProof::Removed {
-            replacement,
-            inventory_digest,
-            inventory_entry_digest,
-            effective_scope,
-            genesis_event_ref,
-            remaining_old_leaf_count,
-            signature,
-            ..
-        } => {
-            ensure!(
-                *remaining_old_leaf_count == 0,
-                "removed proof retains displaced endpoint leaves"
-            );
-            (
-                replacement,
-                inventory_digest,
-                inventory_entry_digest,
-                effective_scope,
-                genesis_event_ref,
-                signature,
-            )
-        }
-        ContentScopeRetirementProof::Terminated {
-            replacement,
-            inventory_digest,
-            inventory_entry_digest,
-            effective_scope,
-            genesis_event_ref,
-            signature,
-            ..
-        } => (
-            replacement,
-            inventory_digest,
-            inventory_entry_digest,
-            effective_scope,
-            genesis_event_ref,
-            signature,
-        ),
+    let proof_attested_at = match proof {
+        ContentScopeRetirementProof::Removed { attested_at, .. }
+        | ContentScopeRetirementProof::Terminated { attested_at, .. } => *attested_at,
     };
     ensure!(
-        proof_replacement == replacement
-            && proof_digest == inventory_digest
-            && *proof_entry_digest == expected_entry_digest
-            && proof_scope == &entry.effective_scope
-            && proof_genesis == &entry.genesis_event_ref,
-        "retirement proof differs from frozen inventory entry"
+        proof_attested_at <= verified_at,
+        "retirement proof is from the future"
     );
+    proof.validate_binding(replacement, entry, inventory_digest)?;
+    let proof_sig = match proof {
+        ContentScopeRetirementProof::Removed { signature, .. }
+        | ContentScopeRetirementProof::Terminated { signature, .. } => signature,
+    };
     let attestor_bytes = decode_ed25519_key(attestor_key.public_key_base64url.as_str())?;
     let proof_signing_bytes = proof.signing_bytes()?;
     ensure!(
@@ -389,7 +338,7 @@ pub(super) async fn verify(
 mod tests {
     use arkret_models_crypto::{
         ContentRecoveryScopeCleanupAuthorization, ContentRecoveryScopeCleanupPending,
-        ContentRecoveryScopeCleanupResponseBody, ContentRecoveryScopeCleanupSelfResponseBody,
+        ContentRecoveryScopeCleanupSelfDelivery, ContentRecoveryScopeCleanupSelfResponseBody,
         ContentScopeCleanupPendingState,
     };
     use ed25519_dalek::{Signer as _, SigningKey};
@@ -412,6 +361,11 @@ mod tests {
         let mut raw_removed = f["self_deliveries"]["removed"].clone();
         if let Some(obj) = raw_removed.as_object_mut() {
             obj.remove("delivery_signing_key");
+            obj.get_mut("delivery")
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .remove("delivery_attestation");
         }
         let mut response: ContentRecoveryScopeCleanupSelfResponseBody =
             serde_json::from_value(raw_removed).unwrap();
@@ -424,7 +378,7 @@ mod tests {
         };
         if terminated {
             let signing_key = SigningKey::from_bytes(&[0x31; 32]);
-            let ContentRecoveryScopeCleanupResponseBody::Retired(mut retired) = response.delivery
+            let ContentRecoveryScopeCleanupSelfDelivery::Retired(mut retired) = response.delivery
             else {
                 unreachable!();
             };
@@ -486,19 +440,12 @@ mod tests {
                 arkret_sdk::Hash::new(arkret_sdk::canonical::canonical_sha256(&proof).unwrap())
                     .unwrap();
             retired.cleanup.retirement_proof = proof;
-            retired.delivery_attestation.proof_digest = proof_digest.clone();
-            let deliv_sig =
-                signing_key.sign(&retired.delivery_attestation.signing_bytes().unwrap());
-            retired.delivery_attestation.signature.signature = arkret_sdk::Base64UrlString::new(
-                arkret_sdk::canonical::base64url_encode(deliv_sig.to_bytes()),
-            )
-            .unwrap();
             let pk_b64 = arkret_sdk::Base64UrlString::new(arkret_sdk::canonical::base64url_encode(
                 signing_key.verifying_key().to_bytes(),
             ))
             .unwrap();
             response = ContentRecoveryScopeCleanupSelfResponseBody {
-                delivery: ContentRecoveryScopeCleanupResponseBody::Retired(retired),
+                delivery: ContentRecoveryScopeCleanupSelfDelivery::Retired(retired),
                 attestor_signing_key: Some(
                     arkret_models_crypto::ContentScopeRetirementSigningKey {
                         proof_digest,
@@ -522,12 +469,7 @@ mod tests {
                 .unwrap()
                 .station_id
                 .clone();
-            let attested_at = match &response.delivery {
-                ContentRecoveryScopeCleanupResponseBody::Retired(retired) => {
-                    retired.delivery_attestation.attested_at
-                }
-                ContentRecoveryScopeCleanupResponseBody::Pending(_) => unreachable!(),
-            };
+            let attested_at = source.expires_at - jiff::SignedDuration::from_secs(1);
             let cleanup = verify_retired_response(
                 response,
                 &request,
@@ -552,13 +494,8 @@ mod tests {
             .unwrap()
             .station_id
             .clone();
-        let attested_at = match &response.delivery {
-            ContentRecoveryScopeCleanupResponseBody::Retired(retired) => {
-                retired.delivery_attestation.attested_at
-            }
-            ContentRecoveryScopeCleanupResponseBody::Pending(_) => unreachable!(),
-        };
-        if let ContentRecoveryScopeCleanupResponseBody::Retired(ref mut retired) = response.delivery
+        let attested_at = source.expires_at - jiff::SignedDuration::from_secs(1);
+        if let ContentRecoveryScopeCleanupSelfDelivery::Retired(ref mut retired) = response.delivery
             && let ContentScopeRetirementProof::Removed { signature, .. } =
                 &mut retired.cleanup.retirement_proof
         {
@@ -579,27 +516,21 @@ mod tests {
             )
             .is_err()
         );
-        let (expired_response, ..) = test_self_retirement(false);
-        let expired_at = match &expired_response.delivery {
-            ContentRecoveryScopeCleanupResponseBody::Retired(retired) => {
-                retired.delivery_attestation.expires_at
-            }
-            ContentRecoveryScopeCleanupResponseBody::Pending(_) => unreachable!(),
-        };
+        let (historical_response, ..) = test_self_retirement(false);
         assert!(
             verify_retired_response(
-                expired_response,
+                historical_response,
                 &request,
                 &source.replacement,
                 &source.inventory_entry,
                 &source.inventory_digest,
                 &home_station_id,
-                expired_at,
+                source.expires_at + jiff::SignedDuration::from_hours(24),
             )
-            .is_err()
+            .is_ok()
         );
         let pending = ContentRecoveryScopeCleanupSelfResponseBody {
-            delivery: ContentRecoveryScopeCleanupResponseBody::Pending(
+            delivery: ContentRecoveryScopeCleanupSelfDelivery::Pending(
                 ContentRecoveryScopeCleanupPending {
                     state: ContentScopeCleanupPendingState::Pending,
                 },
