@@ -6,6 +6,47 @@
 
 use super::*;
 
+/// Re-evaluate local evidence on every projection. A Station winner remains
+/// valid even if the receiving device cannot fetch its target.
+#[derive(Debug, PartialEq, Eq)]
+enum ReadTarget {
+    TargetMissing,
+    Redacted,
+    Visible(u64),
+}
+
+fn discussion_read_target(
+    state: &ClientLocalState,
+    marker: &ReadMarkerRecord,
+    stream: &arkret_sdk::StreamRef,
+    scope: &arkret_sdk::ScopeRef,
+    strand: &arkret_sdk::StrandId,
+) -> ReadTarget {
+    let target = &marker.body.position.event_id;
+    let message = arkret_sdk::MessageId::from_event_id(target);
+    if state.verified_poll_inputs.iter().any(|row| {
+        row.event.kind == arkret_sdk::EventKind::MessageRedact
+            && &row.accepted_ref.stream_ref == stream
+            && &row.event.scope_ref == scope
+            && row.event.payload.get("message_id").and_then(Value::as_str) == Some(message.as_str())
+    }) {
+        return ReadTarget::Redacted;
+    }
+    state
+        .verified_message_commits
+        .iter()
+        .find(|input| {
+            &input.accepted_ref.event_id == target
+                && &input.accepted_ref.stream_ref == stream
+                && &input.scope_ref == scope
+                && &input.strand_id == strand
+                && input.track_name == "discussion"
+        })
+        .map_or(ReadTarget::TargetMissing, |input| {
+            ReadTarget::Visible(input.accepted_ref.stream_position)
+        })
+}
+
 fn merge_verified_message_commits(
     next: &mut Vec<VerifiedMessageCommit>,
     pending: Vec<VerifiedMessageCommit>,
@@ -590,16 +631,10 @@ impl LocalStateStore {
             let cut = match marker {
                 None => None,
                 Some(marker) => {
-                    let Some(input) = snapshot.verified_message_commits.iter().find(|input| {
-                        input.accepted_ref.event_id == marker.body.position.event_id
-                            && input.accepted_ref.stream_ref == stream
-                            && input.scope_ref == scope
-                            && input.strand_id == *strand
-                            && input.track_name == "discussion"
-                    }) else {
-                        continue;
-                    };
-                    Some(input.accepted_ref.stream_position)
+                    match discussion_read_target(&snapshot, marker, &stream, &scope, strand) {
+                        ReadTarget::Visible(position) => Some(position),
+                        ReadTarget::TargetMissing | ReadTarget::Redacted => continue,
+                    }
                 }
             };
             cuts.insert(strand.clone(), cut);
@@ -1456,6 +1491,7 @@ mod tests {
             .apply_read_cursor_outcome((
                 actor.clone(),
                 arkret_sdk::ReadCursorMarker {
+                    winner_sequence: 1,
                     realm_id: realm.clone(),
                     device_id: arkret_sdk::DeviceId::new(
                         "ak:device:0196419b-0000-7000-8000-000000000001",

@@ -252,18 +252,28 @@ pub(crate) fn content_for_attachment(
     } else {
         ContentBlockKind::File
     };
-    let mut content = arkret_sdk::ContentBlock::new(kind, filename)
-        .with_field("blob_ref", serde_json::to_value(blob_ref)?)
-        .with_field(
-            "mime_type",
-            serde_json::Value::String(media_type.to_owned()),
-        )
-        .with_field("filename", serde_json::Value::String(filename.to_owned()))
-        .with_field("size_bytes", serde_json::Value::from(size));
-    if let Some(descriptor) = descriptor {
-        content = content.with_field("attachments", serde_json::to_value([descriptor])?);
+    let mut content = arkret_sdk::ContentBlock::new(kind, filename);
+    if content.kind == ContentBlockKind::File {
+        content = content.with_field("filename", serde_json::Value::String(filename.to_owned()));
     }
-    content.referenced_blobs()?;
+    if let Some(descriptor) = descriptor {
+        anyhow::ensure!(
+            descriptor.blob_ref() == blob_ref
+                && descriptor.media_type() == media_type
+                && descriptor.size_bytes() == size,
+            "attachment metadata differs from descriptor"
+        );
+        content = content.with_field("attachment", serde_json::to_value(descriptor)?);
+    } else {
+        content = content
+            .with_field("blob_ref", serde_json::to_value(blob_ref)?)
+            .with_field(
+                "media_type",
+                serde_json::Value::String(media_type.to_owned()),
+            )
+            .with_field("size_bytes", serde_json::Value::from(size));
+    }
+    content.validate_media_carrier(descriptor.is_some())?;
     Ok(content)
 }
 

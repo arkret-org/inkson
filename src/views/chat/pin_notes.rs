@@ -1,4 +1,4 @@
-//! Plaintext Pin notes retain their exact accepted source and review target.
+//! Pin notes retain their exact accepted source and review target.
 use super::native::{block, button, field};
 use super::*;
 use crate::presentation::widgets::{empty, paragraph, reactive_distinct};
@@ -45,7 +45,7 @@ fn source_note(
     realm: &str,
     scope: &SharedPinScope,
     target: &str,
-) -> anyhow::Result<Option<String>> {
+) -> anyhow::Result<arkret_sdk::PinAddPayload> {
     anyhow::ensure!(
         full.event.scope_ref.effective_scope_key()? == realm
             && full.event.event_id == source.event_id
@@ -64,7 +64,7 @@ fn source_note(
         scope.matches_wire(&payload.pin_scope) && payload.target_ref == target,
         "pin note original belongs to another target"
     );
-    Ok(payload.note)
+    Ok(*payload)
 }
 
 pub(super) fn controls(
@@ -143,6 +143,7 @@ pub(super) fn controls(
         selected.revise(|v| *v = Some(draft));
         controller.close_message_menu();
     });
+    let reader = app.state_store.handle();
     let source_app = app.clone();
     let form = reactive_distinct(selected, move |scope, draft| {
         let Some(draft) = draft else { return empty() };
@@ -280,6 +281,7 @@ pub(super) fn controls(
         Some((message.realm_id, pin_scope, target, source))
     });
     let displayed = reactive_distinct(note_source, move |scope, target| {
+        let reader = reader.clone();
         let Some((realm, pin_scope, target, source)) = target else {
             return empty();
         };
@@ -306,7 +308,24 @@ pub(super) fn controls(
                 )
                 .await?;
                 fence.check_session_identity()?;
-                source_note(original.full()?, &source, &realm, &pin_scope, &target)
+                let full = original.full()?;
+                let payload = source_note(full, &source, &realm, &pin_scope, &target)?;
+                let Some(envelope) = payload.encrypted_note else {
+                    return Ok::<_, anyhow::Error>(payload.note);
+                };
+                let signed = serde_json::to_value(&full.event)?;
+                let bytes = reader.read(|store| {
+                    let domain = crate::identity::committed_sender::verified_chat_sender_domain_for_realm(
+                        &realm, &signed, Some(store),
+                        Some((&command.authority, command.principal_id.as_str(), &command.device_id)),
+                    )?;
+                    super::model::decrypt_verified_chat_content(
+                        store, &realm, &command.authority, &command.device_id,
+                        &full.event, &envelope, Some(&domain),
+                    )
+                }).ok_or_else(|| anyhow::anyhow!("pin note is unavailable"))?;
+                fence.check_session_identity()?;
+                Ok(Some(arkret_sdk::PinAddPayload::decode_note_text(&bytes)?.to_owned()))
             }
             .await;
             let text = match result {
@@ -347,7 +366,9 @@ mod tests {
             stream_position: full.commit.stream_position,
         };
         assert_eq!(
-            source_note(&full, &source, realm.as_str(), &scope, &target).unwrap(),
+            source_note(&full, &source, realm.as_str(), &scope, &target)
+                .unwrap()
+                .note,
             Some("<plain note>".into())
         );
         let mut stale = source.clone();

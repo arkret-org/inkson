@@ -270,6 +270,8 @@ pub struct ReadMarkerBody {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReadMarkerRecord {
+    /// Zero is reserved for an unsubmitted local candidate.
+    pub winner_sequence: u64,
     pub body: ReadMarkerBody,
     pub actor: String,
     pub device_id: String,

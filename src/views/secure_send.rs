@@ -449,11 +449,15 @@ pub(crate) fn run_local_mls_encrypt(
     content_material: arkret_models_crypto::EventContentMaterial,
     metadata_material: Option<arkret_models_crypto::EventContentMaterial>,
 ) -> Result<LocalMlsEncryptResult, crate::mls::runtime::MlsRuntimeError> {
-    serde_json::from_slice::<arkret_sdk::ContentBlock>(plaintext_bytes).map_err(|error| {
-        crate::mls::runtime::MlsRuntimeError::Serialize(format!(
-            "message plaintext is not a ContentBlock: {error}"
-        ))
-    })?;
+    let block =
+        serde_json::from_slice::<arkret_sdk::ContentBlock>(plaintext_bytes).map_err(|error| {
+            crate::mls::runtime::MlsRuntimeError::Serialize(format!(
+                "message plaintext is not a ContentBlock: {error}"
+            ))
+        })?;
+    block
+        .validate_media_carrier(true)
+        .map_err(|error| crate::mls::runtime::MlsRuntimeError::Serialize(error.to_string()))?;
     if let Some(metadata) = metadata_plaintext_bytes {
         serde_json::from_slice::<arkret_sdk::MessageMetadata>(metadata).map_err(|error| {
             crate::mls::runtime::MlsRuntimeError::Serialize(format!(

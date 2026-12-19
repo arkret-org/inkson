@@ -946,10 +946,12 @@ pub(super) fn decrypt_chat_encrypted_content_value(
         &envelope,
         verified_sender_domain,
     )?;
-    serde_json::from_slice(&plaintext).ok()
+    let block: arkret_sdk::ContentBlock = serde_json::from_slice(&plaintext).ok()?;
+    block.validate_media_carrier(true).ok()?;
+    block.to_value().ok()
 }
 
-pub(super) fn decrypt_verified_chat_content(
+pub(in crate::views::chat) fn decrypt_verified_chat_content(
     state_store: &LocalStateStore,
     realm_id: &str,
     authority: &arkret_sdk::AccountId,

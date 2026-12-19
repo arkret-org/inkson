@@ -76,7 +76,7 @@ pub(super) fn render_protocol_content(
     if let Some(reference) = content.blob_ref() {
         let mime = content
             .extra
-            .get("mime_type")
+            .get("media_type")
             .and_then(Value::as_str)
             .unwrap_or("application/octet-stream")
             .to_owned();
@@ -405,7 +405,8 @@ pub(super) fn attachment_on_demand(
     use arkret_sdk::ContentBlockKind;
 
     use crate::presentation::widgets::{paragraph, reactive_distinct};
-    let kind = content.kind;
+    let kind = content.kind.clone();
+    let is_image = kind == ContentBlockKind::Image;
     let requested = scope.cage(false);
     let name = content
         .extra
@@ -414,8 +415,7 @@ pub(super) fn attachment_on_demand(
         .unwrap_or("attachment")
         .to_owned();
     let prefix = (kind == ContentBlockKind::LongText).then(|| content.body.clone());
-    let demand = scope
-        .bond(move || requested.get() || (kind == ContentBlockKind::Image && image_visible.get()));
+    let demand = scope.bond(move || requested.get() || (is_image && image_visible.get()));
     reactive_distinct(demand, move |scope, loading| {
         if loading {
             return render(scope, requested);

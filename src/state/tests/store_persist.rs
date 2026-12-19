@@ -373,6 +373,7 @@ fn local_state_store_persists_canonical_read_cursor_outcome() {
     let path = temp_state_path("read-cursor-outcome");
     let mut store = LocalStateStore::with_path(path.clone());
     let outcome = arkret_sdk::ReadCursorMarker {
+        winner_sequence: 1,
         realm_id: arkret_sdk::RealmId::new("ak:realm:AV56KkeEaMSR4caEiVYFp1MtJk3sQ_Zn0VETrzEWQlU3")
             .unwrap(),
         device_id: arkret_sdk::DeviceId::new("ak:device:01964137-0000-7000-8000-000000000001")
@@ -393,6 +394,24 @@ fn local_state_store_persists_canonical_read_cursor_outcome() {
             .unwrap(),
     };
 
+    let actor = crate::mls_api_helpers::local_account_actor_id("did:web:alice.example").unwrap();
+    let mut stale = outcome.clone();
+    let mut outcome = outcome;
+    outcome.winner_sequence = 2;
+    store
+        .apply_read_cursor_outcome((actor.clone(), outcome.clone()))
+        .unwrap();
+    assert_eq!(
+        store
+            .apply_read_cursor_outcome((actor.clone(), stale.clone()))
+            .unwrap()
+            .winner_sequence,
+        2
+    );
+    stale.winner_sequence = 2;
+    stale.updated_at = "2026-07-30T01:00:00.000Z".parse().unwrap();
+    assert!(store.apply_read_cursor_outcome((actor, stale)).is_err());
+    assert!(store.read_cursor_refresh_requested);
     store
         .apply_read_cursor_outcome((
             crate::mls_api_helpers::local_account_actor_id("did:web:alice.example").unwrap(),
@@ -426,32 +445,52 @@ fn journal_message(
     ])
 }
 
+fn bind_cursor_session(store: &mut LocalStateStore) {
+    store.switch_test_account("did:web:alice.example");
+    let account_id = store.active_authority().unwrap();
+    store.set_session_grant(Some(PersistedSessionGrant {
+        session_grant: crate::identity::account_auth::grant_dpop::test_session_grant_secret(
+            "grant.jwt",
+        ),
+        session_private_key_pem: "PEM".to_owned(),
+        grant_ref: crate::identity::account_auth::grant_dpop::test_session_grant_ref(
+            account_id.station_id.clone(),
+        ),
+        audience_id: account_id.station_id.clone(),
+        granted_scope: Vec::new(),
+        account_id,
+        device_id: arkret_sdk::DeviceId::new("ak:device:01904100-0000-7000-8000-000000000001")
+            .unwrap(),
+        station_url: url::Url::parse("https://test-server.example").unwrap(),
+        grant_expires_at: None,
+        stored_at: arkret_canonical::Timestamp::now(),
+        pending_refresh: None,
+    }));
+}
+
 #[test]
 fn local_state_store_ingests_read_cursor_update_to_device() {
     let path = temp_state_path("read-cursor-update");
     let mut store = LocalStateStore::with_path(path.clone());
+    bind_cursor_session(&mut store);
     journal_message(
         &mut store,
         serde_json::from_value(serde_json::json!({
             "device_message_id": "ak:device_message:01904100-0000-7000-8000-000000000005",
             "kind": "ak.read_cursor.update",
-            "sender_account_id": {
-                "principal_id": "ak:did_core:webvh:z6mkfixture:alice.example",
-                "station_id": "ak:did_core:webvh:z6mkfixture:station.example"
-            },
-            "sender_device_id": "ak:device:01904100-0000-7000-8000-000000000001",
+            "sender_station_id": "ak:did_core:web:test-server.example",
             "recipient_account_id": {
-                "principal_id": "ak:did_core:webvh:z6mkfixture:alice.example",
-                "station_id": "ak:did_core:webvh:z6mkfixture:station.example"
+                "principal_id": "ak:did_core:web:alice.example",
+                "station_id": "ak:did_core:web:test-server.example"
             },
             "recipient_device_id": "ak:device:01904100-0000-7000-8000-000000000001",
             "sent_at": "2026-06-24T00:00:00.000Z",
             "expires_at": "2099-06-25T00:00:00.000Z",
             "content": {
-                "schema": "ak.schema.read_cursor.v1",
+                "schema": "ak.schema.read_cursor_update.v1",
                 "actor_id": {"kind":"account","account_id":{
                     "principal_id":"ak:did_core:web:alice.example",
-                    "station_id":"ak:did_core:web:principal.example"
+                    "station_id":"ak:did_core:web:test-server.example"
                 }},
                 "device_id": "ak:device:01904100-0000-7000-8000-000000000001",
                 "realm_id": "ak:realm:ASeIBHNVQyeIcU4aBIt2t2BF_ikuVMH0kNru_HgO_gG1",
@@ -464,6 +503,7 @@ fn local_state_store_ingests_read_cursor_update_to_device() {
                     "event_id": "ak:event:ARELvWOpF6BRrks3DlbQy-9XIE6aAQQumDQp7fA4ApeM",
                     "hlc": "019041000000-0001-deadbeef"
                 },
+                "winner_sequence": "1",
                 "updated_at": "2026-06-24T00:00:00.000Z"
             }
         }))
@@ -478,7 +518,7 @@ fn local_state_store_ingests_read_cursor_update_to_device() {
         Some("ak:strand:AcsFZ3o2tOdN3EFpNceeLV-aI3jZkB9S34_4YIwJ5DLy"),
     )
     .expect("read cursor update persisted");
-    assert_eq!(marker.actor, "ak:did_core:web:alice.example");
+    assert_eq!(marker.winner_sequence, 1);
     assert_eq!(
         marker.body.position.event_id.as_str(),
         "ak:event:ARELvWOpF6BRrks3DlbQy-9XIE6aAQQumDQp7fA4ApeM"
@@ -489,6 +529,7 @@ fn local_state_store_ingests_read_cursor_update_to_device() {
 fn local_state_store_accepts_server_read_cursor_winner_with_lower_hlc() {
     let path = temp_state_path("read-cursor-server-winner");
     let mut store = LocalStateStore::with_path(path.clone());
+    bind_cursor_session(&mut store);
     let envelope = |message_suffix: &str, event_suffix: &str, hlc: &str, sent_at: &str| {
         let event_seed = u8::from_str_radix(&event_suffix[event_suffix.len() - 2..], 16).unwrap();
         let event_id = arkret_sdk::EventId::from_digest(
@@ -500,23 +541,19 @@ fn local_state_store_accepts_server_read_cursor_winner_with_lower_hlc() {
                 "ak:device_message:01904100-0000-7000-8000-{message_suffix}"
             ),
             "kind": "ak.read_cursor.update",
-            "sender_account_id": {
-                "principal_id": "ak:did_core:webvh:z6mkfixture:alice.example",
-                "station_id": "ak:did_core:webvh:z6mkfixture:station.example"
-            },
-            "sender_device_id": "ak:device:01904100-0000-7000-8000-000000000001",
+            "sender_station_id": "ak:did_core:web:test-server.example",
             "recipient_account_id": {
-                "principal_id": "ak:did_core:webvh:z6mkfixture:alice.example",
-                "station_id": "ak:did_core:webvh:z6mkfixture:station.example"
+                "principal_id": "ak:did_core:web:alice.example",
+                "station_id": "ak:did_core:web:test-server.example"
             },
             "recipient_device_id": "ak:device:01904100-0000-7000-8000-000000000001",
             "sent_at": sent_at,
             "expires_at": "2099-06-25T00:00:00.000Z",
             "content": {
-                "schema": "ak.schema.read_cursor.v1",
+                "schema": "ak.schema.read_cursor_update.v1",
                 "actor_id": {"kind":"account","account_id":{
                     "principal_id":"ak:did_core:web:alice.example",
-                    "station_id":"ak:did_core:web:principal.example"
+                    "station_id":"ak:did_core:web:test-server.example"
                 }},
                 "device_id": "ak:device:01904100-0000-7000-8000-000000000001",
                 "realm_id": "ak:realm:ASeIBHNVQyeIcU4aBIt2t2BF_ikuVMH0kNru_HgO_gG1",
@@ -529,6 +566,7 @@ fn local_state_store_accepts_server_read_cursor_winner_with_lower_hlc() {
                     "event_id": event_id,
                     "hlc": hlc
                 },
+                "winner_sequence": event_seed.to_string(),
                 "updated_at": sent_at
             }
         }))

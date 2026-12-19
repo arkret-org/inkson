@@ -46,7 +46,9 @@ pub(crate) async fn read_attachment_key(
                 None,
             )
             .await?;
-            blocks.push((slot.content_path, serde_json::from_slice(&plaintext)?));
+            let block: arkret_sdk::ContentBlock = serde_json::from_slice(&plaintext)?;
+            block.validate_media_carrier(true)?;
+            blocks.push((slot.content_path, block));
         }
     }
     let mut selected_path = None;
