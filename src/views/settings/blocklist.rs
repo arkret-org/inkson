@@ -101,7 +101,7 @@ fn form_target(
         "realm" => ActorId::realm(arkret_wire::RealmActorId::new(
             location.parse().ok()?,
             principal,
-        )),
+        ).ok()?),
         _ => return None,
     };
     actor.validate().ok()?;

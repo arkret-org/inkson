@@ -97,10 +97,10 @@ impl ConfigurationState {
                     let label = name.get().trim().to_owned();
                     let selection = if self.existing.get() {
                         AppletConfigurationSelection::ExistingRealmActor {
-                            actor_id: arkret_sdk::ActorId::realm(arkret_wire::RealmActorId {
-                                realm_id: scope.require_realm_id()?.clone(),
-                                principal_id: self.actor.get().trim().parse()?,
-                            }),
+                            actor_id: arkret_sdk::ActorId::realm(arkret_wire::RealmActorId::new(
+                                scope.require_realm_id()?.clone(),
+                                self.actor.get().trim().parse()?,
+                            )?),
                         }
                     } else {
                         AppletConfigurationSelection::NewBot {

@@ -577,10 +577,8 @@ pub(crate) fn public_display_conflicts_with_other_contact(
     })
 }
 
-/// Keyless bridged Realm Ghost principals (`ActorId::Realm`) never own
-/// independent device keys and must never be displayed as key-holding devices.
 pub(crate) fn is_keyless_realm_ghost(row: &RealmMemberRow) -> bool {
-    matches!(row.actor_id, arkret_sdk::ActorId::Realm { .. })
+    row.actor_id.as_realm_ghost_id().is_some()
 }
 
 pub(crate) fn owned_agent_slug<'a>(
@@ -755,13 +753,12 @@ mod petname_tests {
 
     #[test]
     fn realm_ghost_is_classified_as_keyless_and_not_owned_agent_account() {
-        let realm_actor = arkret_sdk::RealmActorId::new(
-            arkret_sdk::RealmId::new("ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19")
-                .unwrap(),
-            arkret_sdk::DidCoreId::new("ak:did_core:web:ghost.example").unwrap(),
+        let creation = arkret_wire::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [14; 32]);
+        let ghost = arkret_wire::RealmGhostId::from_creation(
+            arkret_wire::RealmId::from_event_id(&creation), &creation,
         );
         let row = RealmMemberRow {
-            actor_id: arkret_sdk::ActorId::realm(realm_actor),
+            actor_id: arkret_sdk::ActorId::ghost(ghost),
             membership: None,
             identity_event_ids: Vec::new(),
             member_display_state_digest: None,
