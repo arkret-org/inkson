@@ -69,7 +69,7 @@ Temporary missing Current data hides and makes the retained composer inert.
 Official file reads wait for availability between bounded 64 KiB chunks and
 fail closed when the owner or target retires.
 
-The Glory 0.11.0 host API does not expose a media widget or a file-drop wrapper
+The Glory host API does not expose a media widget or a file-drop wrapper
 around interactive children. Browser audio/video uses an owner-scoped media
 leaf; native audio/video attachments provide validated download/external playback. File
 selection uses the official FileController; dropping anywhere in the composer

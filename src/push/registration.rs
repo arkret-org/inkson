@@ -570,7 +570,6 @@ fn build_request(
         platform: Some(platform),
         app_id: Some("inkson"),
         domestic_app_id: None,
-        registration_id: None,
         display_name: Some("inkson"),
         visible_notification_opt_in: false,
         request_id: None,

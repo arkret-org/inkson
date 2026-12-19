@@ -720,8 +720,14 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("chat.scheduled_send.message", "消息");
     dict.set("chat.scheduled_send.pending", "正在同步定时消息…");
     dict.set("chat.scheduled_send.failed", "未确认定时消息更改。");
-    dict.set("chat.scheduled_send.frozen", "消息已进入发送队列，无法再更改。");
-    dict.set("chat.scheduled_send.changed", "计划已变更，请检查最新内容。");
+    dict.set(
+        "chat.scheduled_send.frozen",
+        "消息已进入发送队列，无法再更改。",
+    );
+    dict.set(
+        "chat.scheduled_send.changed",
+        "计划已变更，请检查最新内容。",
+    );
     dict.set("chat.scheduled_send.created", "已创建定时消息。");
     dict.set("chat.scheduled_send.updated", "定时消息已更新。");
     dict.set("chat.scheduled_send.cancelled", "定时消息已取消。");

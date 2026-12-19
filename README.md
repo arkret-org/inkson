@@ -12,7 +12,7 @@ After cloning, enable the project's pre-commit hooks:
 git config core.hooksPath .githooks
 ```
 
-The hook runs `cargo fmt --all -- --check` and `cargo clippy --all-targets
+The hook runs `cargo +nightly fmt --all -- --check` and `cargo clippy --all-targets
 --no-deps -- -D warnings` on staged Rust changes (matching CI's
 `--all-targets` clippy scope). If `.githooks/pre-commit` is missing on
 a branch, copy it from
@@ -48,11 +48,6 @@ See the protocol spec tree (`../arkret/spec/v1/`) for the normative source.
 - **Realm destroyed banner** — destroyed Realms surface a permanent
   "This realm has been permanently retired" banner; composer + Send
   are disabled.
-
-## Cross-project task tracking
-
-Per-project task lists are consolidated upstream — see
-the arkret-work specs for the active cross-project task plan.
 
 ## Targets
 
@@ -182,15 +177,16 @@ The Connect action probes server discovery first. Authenticated sync, directory,
 
 ## Product Shell
 
-Unauthenticated users see only the login or registration entry screen. After a real server session is established, the client shell includes:
+Inkson uses Glory and Sapid 0.13.0 for the web and desktop shells. Sign-in
+uses Station discovery and the Account Authority's authorization flow. The
+authenticated shell includes Realm conversations, Kanban boards, calendars,
+device management and push registration.
 
-- Space list and exact directory resolve.
-- Timeline/composer surface with plaintext development mode and encrypted payload preservation.
-- Sync status, device queue count, Event Envelope audit status, directory browser, settings, devices, and push registration.
-- Server-owned OIDC/coauth sign-in and registration. The client opens the authorization URL from server discovery and completes the callback into a Station session.
-
----
-
-Applet 安装已同步正式 Service-only 合同：管理员原签 registration／grants，Station preview 返回 plan，确认时提交原 basis 与 plan_digest；安装不向 Applet author 一个默认 Bot。独立 Bot／Ghost 创建、管理审批产品流程仍需后续接线。已有客户端原生 MLS／Welcome／Blob 路径保持独立，Applet HTTPS base_url 不接收群内容。
+The client uses Garth to maintain session and queue state, the Arkret Rust SDK
+for v1 wire models and MLS operations, and Chime for push requests. Durable
+events follow the Authority Commit flow. The UI tracks pending submissions
+until the Station confirms their outcome. Applet installation uses a signed
+registration and grants, a Station preview and confirmation of the preview
+digest. Cross-service acceptance scenarios live in `cotest`.
 
 Migration validation and original/new screenshots: [Glory/Sapid migration](docs/glory-migration-validation.md).

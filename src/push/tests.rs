@@ -20,7 +20,6 @@ fn build_register_request_with_gateway(
         platform: Some(current_platform()),
         app_id: Some(APP_ID),
         domestic_app_id: None,
-        registration_id: None,
         display_name: Some("inkson"),
         visible_notification_opt_in: false,
         request_id: None,
@@ -95,17 +94,21 @@ fn builds_persistable_registration_state() {
 
 #[test]
 fn builds_unregister_request_from_existing_state() {
-    let request = build_register_request("dev_inkson").unwrap();
+    let device_id = "ak:device:01904100-0000-7000-8000-000000000004";
+    let mut request = build_register_request(device_id).unwrap();
+    request.account_id = Some(arkret_wire::AccountId::new(
+        arkret_wire::DidCoreId::new("ak:did_core:web:alice.example").unwrap(),
+        arkret_wire::DidCoreId::new("ak:did_core:web:station.example").unwrap(),
+    ));
     let response = register_outcome("registration-test-inkson-001");
     let state = registration_state_from_response(&request, &response);
-    let unregister = build_unregister_request("dev_inkson", Some(&state)).unwrap();
+    let unregister = build_unregister_request(device_id, Some(&state)).unwrap();
 
-    assert_eq!(unregister.device_id, "dev_inkson");
+    assert_eq!(unregister.device_id, device_id);
     assert_eq!(
-        unregister.registration_id.as_deref(),
-        Some("registration-test-inkson-001")
+        unregister.registration_id.as_str(),
+        "registration-test-inkson-001"
     );
-    assert_eq!(unregister.app_id.as_deref(), Some("inkson"));
 }
 
 #[test]

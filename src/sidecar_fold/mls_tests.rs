@@ -306,7 +306,7 @@ impl MlsFixture {
         self.store
             .index_historical_agent_event_candidate(crate::state::HistoricalAgentEventCandidate {
                 authority_chain_verified: true,
-                committed_at: Some(accepted_at),
+                committed_at: accepted_at,
                 producer_signer_fact_digest: None,
                 recipient_account_id: self.controller.clone(),
                 stream_ref: event.stream_ref().unwrap(),
@@ -321,7 +321,7 @@ impl MlsFixture {
             .unwrap();
         self.store
             .store_historical_agent_signer_key(crate::state::CachedHistoricalAgentSignerKey {
-                endpoint_auth_bundle: Some(agent_bundle()),
+                endpoint_auth_bundle: agent_bundle(),
                 recipient_account_id: self.controller.clone(),
                 stream_ref: event.stream_ref().unwrap(),
                 target_ref,

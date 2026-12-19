@@ -1,8 +1,9 @@
 //! Native sign-in. Bind the registered loopback origin before launching the browser.
-use anyhow::{Result, ensure};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::time::{Duration, Instant};
+
+use anyhow::{Result, ensure};
 use url::Url;
 
 pub(crate) const REDIRECT: &str = "http://127.0.0.1/auth/callback";

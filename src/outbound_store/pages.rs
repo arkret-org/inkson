@@ -1,12 +1,10 @@
 //! A root and its owned pages change together under the account/lane CAS.
-//! Legacy single-record queues migrate on their first actual mutation.
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::*;
 
 const WIDTH: usize = 8;
-const INLINE_METADATA_LIMIT: usize = 2048;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -48,9 +46,7 @@ pub(super) async fn decode(
     raw: &str,
     owner: Option<&arkret_sdk::AccountId>,
 ) -> garth::Result<(DurableOutboundState, bool)> {
-    let Ok(root) = serde_json::from_str::<Root>(raw) else {
-        return creator_quarantine::decode_for_recovery(Some(raw), owner);
-    };
+    let root: Root = serde_json::from_str(raw)?;
     let metadata = checked_bytes(store, &format!("{storage_key}.metadata"), &root.metadata).await?;
     let mut state: serde_json::Value = serde_json::from_slice(metadata.as_slice())?;
     if state.get("commit_position").and_then(|v| v.as_u64()) != Some(0)
@@ -105,12 +101,6 @@ pub(super) async fn encode(
     metadata: Vec<u8>,
     repaired: bool,
 ) -> garth::Result<Replacement> {
-    if original.is_none() && state.items.len() <= WIDTH && metadata.len() <= INLINE_METADATA_LIMIT {
-        return Ok(Replacement {
-            root: serde_json::to_vec(state)?,
-            records: vec![],
-        });
-    }
     let mut records = Vec::new();
     let metadata_hash = digest(&metadata);
     if original

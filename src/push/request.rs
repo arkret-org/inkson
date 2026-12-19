@@ -6,46 +6,31 @@
 
 use arkret_push::PushRegisterDeviceResponseBody;
 use chime::{
-    ChimePushRegisterDeviceRequest, ChimePushUnregisterDeviceRequest, PushDeviceConfig,
-    PushRegistrationState, build_registration_state, build_unregister_device_request,
+    ChimePushRegisterDeviceRequest, ChimePushUnregisterDeviceRequest, PushRegistrationState,
+    build_registration_state, build_unregister_device_request,
 };
-
-use super::APP_ID;
-use super::token_source::{current_platform, default_gateway_binding, push_preferences};
 
 pub fn build_unregister_request(
     device_id: &str,
     existing: Option<&PushRegistrationState>,
 ) -> anyhow::Result<ChimePushUnregisterDeviceRequest> {
-    let platform = current_platform();
-    let registration_id = existing.and_then(|state| state.registration_id.as_deref());
-    let app_id = existing
-        .and_then(|state| state.app_id.as_deref())
-        .unwrap_or(APP_ID);
-    let account_id = existing.and_then(|state| state.account_id.clone());
-    let config = PushDeviceConfig {
+    let state = existing.ok_or_else(|| anyhow::anyhow!("missing push registration"))?;
+    anyhow::ensure!(
+        state.device_id == device_id,
+        "push registration belongs to another device"
+    );
+    let account_id = state
+        .account_id
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("missing push account"))?;
+    let registration_id = state
+        .registration_id
+        .as_deref()
+        .ok_or_else(|| anyhow::anyhow!("missing push registration ID"))?;
+    Ok(build_unregister_device_request(
         account_id,
         device_id,
-        push_key: None,
-        platform: Some(platform),
-        app_id: Some(app_id),
-        domestic_app_id: None,
         registration_id,
-        display_name: None,
-        visible_notification_opt_in: false,
-        request_id: None,
-    };
-
-    // P4 hygiene: reuse `push_preferences()` (with
-    // `allow_insecure_loopback_push_gateway=true`) so the dev /
-    // localhost gateway path validates the same way `build_register_request`
-    // does. The previous `PushPreferences::default()` had loopback
-    // off, which rejected the `http://localhost:…` gateway introduced
-    // by `floria_gateway_url`.
-    Ok(build_unregister_device_request(
-        &config,
-        &default_gateway_binding(),
-        &push_preferences(),
     )?)
 }
 

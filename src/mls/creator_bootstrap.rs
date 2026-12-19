@@ -1040,7 +1040,7 @@ mod tests {
             group_state_event_id: None,
             salt_hex: "00".repeat(16),
             ciphertext_hex: "11".repeat(32),
-            mac_hex: "22".repeat(12),
+            nonce_hex: "22".repeat(12),
             recorded_at: arkret_canonical::Timestamp::now(),
             epoch_started_at: arkret_canonical::Timestamp::now(),
             app_messages_observed: 0,

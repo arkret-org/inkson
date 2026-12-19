@@ -51,7 +51,6 @@ pub(crate) fn strand_projection_labels(
             .filter(|label| !label.is_empty())
             .map(ToOwned::to_owned)
             .collect(),
-        Some(Value::String(labels)) => parse_card_labels(labels),
         _ => Vec::new(),
     }
 }

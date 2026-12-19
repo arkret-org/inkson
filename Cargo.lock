@@ -682,7 +682,6 @@ dependencies = [
  "arkret-canonical",
  "arkret-crypto",
  "arkret-event-draft",
- "arkret-http-client",
  "arkret-identifiers",
  "arkret-identity",
  "arkret-models-collaboration",

@@ -185,7 +185,7 @@ fn dummy_mls_checkpoint(realm_id: &str) -> garth::mls::checkpoint::MlsLocalCheck
         group_state_event_id: None,
         salt_hex: String::new(),
         ciphertext_hex: String::new(),
-        mac_hex: String::new(),
+        nonce_hex: String::new(),
         recorded_at: arkret_canonical::Timestamp::now(),
         epoch_started_at: arkret_canonical::Timestamp::now(),
         app_messages_observed: 0,

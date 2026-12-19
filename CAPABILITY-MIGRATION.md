@@ -80,7 +80,7 @@ This section originally tracked SDK surfaces that failed to compile during the
 2026-09-17 Authority-Commit migration. Every row below has been re-verified
 against the current `arkret/spec/v1/` artifacts, `arkret-rust-sdk` exports, and
 `inkson` product entry points (together with active cross-repo tasks `1156`,
-`0927`, `2000`, and `2128` in `arkret-work/tasks/impl-active/`):
+`0927`, `2000`, and `2128` in `cowork/tasks/impl-active/`):
 
 | Historical missing SDK surface | Spec source | Current status (2026-12-11) | Current SDK / Inkson evidence & named task |
 | --- | --- | --- | --- |
@@ -93,7 +93,7 @@ against the current `arkret/spec/v1/` artifacts, `arkret-rust-sdk` exports, and
 | `MAX_PEER_RESOLVE_RESPONSE_BYTES` (`peer resolve response bound`) | `events-resolve` ceiling | **Retired** | Removed from `arkret/spec/v1/`, `arkret-rust-sdk`, and `inkson`; bounded resolution uses `MAX_EVENT_RESOLVE`, `PeerStreamScanResponseBody`, and SDK HTTP bounds. |
 | `CommandResponseBody` / `command_unit_outcome` / `server_command_unit_outcome` | retired `command-unit.schema.json` | **Retired & Replaced** | `command-unit.schema.json` no longer exists in `arkret/spec/v1/artifacts/schemas/`; operations use domain-specific response DTOs (`AuthoritySubmitResponseBody`, `ConsentPrivateCommandResponseBody`, `PeerKeyPackagesClaimCommandResponseBody`, `SecurityTransaction`). |
 | `BackupSeriesErase{Outcome,RequestBody}` (`backup series erase`) | `keys-operations.schema.json` (`keys_backups_delete_*`, `backup_series_erase_confirmation`) | **Replaced & Wired** | Replaced by `http_client::KeyBackupClient::{issue_key_backup_delete_challenge, delete_key_backup}` and `arkret_models_crypto::BackupSeriesEraseConfirmation`; wired through `src/mls/account_recovery/rotation_transaction.rs::execute_device_revoke_security_rotation`. |
-| `DeviceReanchorPayload` (`fresh-device recovery re-anchor`) | `event-payload.schema.json#/$defs/device_reanchor_payload` | **Wired (Acceptance Tracked in `1156`)** | `arkret_sdk::{DeviceReanchorPayload, event_spec::DeviceReanchor}` exported and wired in `src/mls/account_recovery/recovery_transaction.rs::exact_device_reanchor_payload` (`execute_pcr_policy_recovery`). End-to-end 24-word encrypted content recovery and cross-station old-device exclusion acceptance remain tracked in `arkret-work/tasks/impl-active/2026-11-08-1156-recoverable-content-production.md` (`1156`). |
+| `DeviceReanchorPayload` (`fresh-device recovery re-anchor`) | `event-payload.schema.json#/$defs/device_reanchor_payload` | **Wired (Acceptance Tracked in `1156`)** | `arkret_sdk::{DeviceReanchorPayload, event_spec::DeviceReanchor}` exported and wired in `src/mls/account_recovery/recovery_transaction.rs::exact_device_reanchor_payload` (`execute_pcr_policy_recovery`). End-to-end 24-word encrypted content recovery and cross-station old-device exclusion acceptance remain tracked in `cowork/tasks/impl-active/2026-11-08-1156-recoverable-content-production.md` (`1156`). |
 | `RecoveryPreparedPlan`, `UnsignedClientStepAttestation`, `RecoveryBackupClassUnlocked`, `build_recovery_unlock_proof`, `signed_event_digest_claim`, `build_self_principal_pcr_genesis_unit`, `agent_inception_notary`, `CORE_REDUCER_PROFILE` | `recovery-session.schema.json`, `security-transaction.schema.json`, `agent-operations.schema.json` | **Retired/Replaced & Wired (Tracked in `1156` / `0927` / `2000`)** | Old prototype symbols are retired. Replaced by: `arkret_bootstrap::build_pcr_genesis_unit` (`src/identity/principal_genesis.rs`), `arkret_models_crypto::{RecoveryTransactionCreateRequestBody, RecoveryUnit, RecoveryBackupUnlocked, RecoveryProofSummary}` + `src/recovery_flow.rs::build_recovery_unlock_proof_from_words` (`src/mls/account_recovery/recovery_transaction.rs`), and `arkret_sdk::managed_actor_authoring::prepare_agent_inception` (`src/agent_identity.rs`). Remaining work: content history recovery (`1156`), MLS admission/rejoin claim attestation (`0927`), and `0940` direct pubkey Agent authorization UI selector + joint E2E (`2000`, `2026-12-07-2000-final-rulings-downstream-sync.md`). |
 
 `ProofSummary` was removed from this table: it was a misdiagnosis. The type
@@ -190,7 +190,7 @@ removed from `inkson/src/`:
 ## Active named tasks & remaining client boundaries (2026-12-11)
 
 Remaining un-signed-off protocol/product items for `inkson` are tracked by named
-cross-project tasks in `arkret-work/tasks/impl-active/`:
+cross-project tasks in `cowork/tasks/impl-active/`:
 
 - **`1156`** (`2026-11-08-1156-recoverable-content-production.md`): 24-word encrypted content history recovery, `ak.mls.history_grant` end-to-end attachment/partial-epoch reads, old-device exclusion, and incomplete-recovery status UI acceptance.
 - **`0927`** (`2026-11-30-0927-mls-admission-claim-attestation.md`): MLS post-join claim attestation, cross-station Welcome delivery & queue fault isolation, and full cross-repo gate sign-off.

@@ -26,7 +26,6 @@ use crate::secure_key_store::{SecureKeyStore, SecureKeyStoreError};
 const ACCOUNT_MLS_SECRET_PREFIX: &str = "inkson.mls_snapshot.account_secret";
 const ACCOUNT_MLS_SECRET_VERIFIED_MARKER: &str = "verified";
 pub const ACCOUNT_MLS_SECRET_CURRENT_VERSION: u64 = 1;
-const ACCOUNT_MLS_SECRET_LEGACY_SCAN_VERSION: u64 = 32;
 const ACCOUNT_MLS_SECRET_MAX_ACTIVE_GENERATIONS: usize = 62;
 const MLS_KEY_PACKAGE_IDENTITY_STATE_PREFIX: &str = "inkson.mls_key_package.identity_state.v1";
 const MLS_KEY_PACKAGE_CONSUME_REQUEST_PREFIX: &str = "inkson.mls_key_package.consume_request.v1";
@@ -134,7 +133,7 @@ fn known_account_secret_versions(
         }
         Ok(versions)
     } else {
-        Ok((1..=ACCOUNT_MLS_SECRET_LEGACY_SCAN_VERSION).collect())
+        Ok(Vec::new())
     }
 }
 
@@ -310,28 +309,22 @@ pub fn store_account_mls_secret_version(
     }
     validate_account_secret(secret)?;
     let reference = account_secret_reference(secret).ok();
-    let catalog = if reference.is_some() {
-        Some(encode_account_secret_catalog(
-            load_account_mls_secret_versions(store, authority)?
-                .into_iter()
-                .map(|item| item.version)
-                .chain([version]),
-        )?)
-    } else {
-        None
-    };
+    let catalog = encode_account_secret_catalog(
+        known_account_secret_versions(store, authority)?
+            .into_iter()
+            .chain([version]),
+    )?;
     store.store_secret(
         &account_mls_secret_key_for_version(authority, version)?,
         secret,
     )?;
-    if let (Some(reference), Some(catalog)) = (reference, catalog) {
+    if let Some(reference) = reference {
         store.store_secret(
             &account_mls_secret_reference_key(authority, &reference)?,
             &version.to_string(),
         )?;
-        store.store_secret(&account_mls_secret_catalog_key(authority)?, &catalog)?;
     }
-    Ok(())
+    store.store_secret(&account_mls_secret_catalog_key(authority)?, &catalog)
 }
 
 /// Store (or overwrite) the current account-scoped MLS checkpoint secret.
@@ -1123,7 +1116,13 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        let high = account_mls_secret_key_for_version(&authority, 32).unwrap();
+        store
+            .store_secret(
+                &account_mls_secret_catalog_key(&authority).unwrap(),
+                "[1,7,64]",
+            )
+            .unwrap();
+        let high = account_mls_secret_key_for_version(&authority, 64).unwrap();
         let middle = account_mls_secret_key_for_version(&authority, 7).unwrap();
         let low = account_mls_secret_key_for_version(&authority, 1).unwrap();
         store.store_secret(&high, " \t").unwrap();

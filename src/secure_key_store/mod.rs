@@ -176,13 +176,6 @@ pub(crate) fn is_wasm_ed25519_seed_key(key: &str) -> bool {
         || key.ends_with(&format!(".{GRANT_BINDING_SEED_KEY}"))
 }
 
-/// SecureKeyStore key prefix for one scope/group's device-local
-/// `local_authoritative` history records. The value is the closed SDK record
-/// map keyed by epoch; raw exporter material therefore remains coupled to its
-/// exact durable local-state reference and winning transition tuple.
-#[cfg(any(test, target_arch = "wasm32"))]
-pub(crate) const MLS_HISTORY_SECRET_KEY_PREFIX: &str = "inkson.mls_history_secret.v1.";
-
 /// Account-scoped cache for decrypted MLS application plaintext and the
 /// author's private plaintext sidecar. On wasm this key is IndexedDB-only so
 /// neither the plaintext nor a decryptable mirror can enter localStorage.
@@ -237,7 +230,6 @@ pub(crate) fn is_wasm_indexeddb_required_secret_key(key: &str) -> bool {
             crate::identity::account_auth::PENDING_IDENTITY_CREATION_RECOVERY_KEY_PREFIX,
         )
         || key.starts_with("inkson.mls_snapshot.account_secret.")
-        || key.starts_with("inkson_mls_account_secret")
         || key.starts_with("inkson.mls_key_package.identity_state.")
         || key.starts_with("inkson.mls_key_package.consume_request.")
         || key.starts_with("coauth.session_credential.")
@@ -246,11 +238,6 @@ pub(crate) fn is_wasm_indexeddb_required_secret_key(key: &str) -> bool {
         || key == "auth.session_grant.v1"
         || key.ends_with(".auth.session_grant.v1")
         || key.starts_with("inkson.device_hpke_x25519.private.")
-        || key.starts_with("inkson.history_request_hpke_x25519.private.")
-        || key.starts_with(MLS_HISTORY_SECRET_KEY_PREFIX)
-        || key.starts_with("arkret/history-candidate/v1/")
-        || key.starts_with("arkret/history-response-capability/v1/")
-        || key.starts_with("arkret/history-source-outbox/v1/")
         || key.starts_with(E2EE_PLAINTEXT_CACHE_KEY_PREFIX)
         || key.starts_with(ACCOUNT_LOCAL_STATE_KEY_PREFIX)
         || key.starts_with(crate::outbound_store::OUTBOUND_QUEUE_KEY_PREFIX)

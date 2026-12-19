@@ -297,9 +297,6 @@ fn wasm_indexeddb_required_key_classifier_covers_high_value_secrets() {
         "inkson.mls_snapshot.account_secret.v1.did:example:alice"
     ));
     assert!(is_wasm_indexeddb_required_secret_key(
-        "inkson_mls_account_secret"
-    ));
-    assert!(is_wasm_indexeddb_required_secret_key(
         "coauth.session_credential.did:example:alice"
     ));
     assert!(is_wasm_indexeddb_required_secret_key(
@@ -326,9 +323,6 @@ fn wasm_indexeddb_required_key_classifier_covers_high_value_secrets() {
     assert!(is_wasm_indexeddb_required_secret_key(
         "inkson.local_state.v1.account.anonymous"
     ));
-    assert!(is_wasm_indexeddb_required_secret_key(
-        "arkret/history-source-outbox/v1/sha256:test"
-    ));
 
     assert!(!is_wasm_indexeddb_required_secret_key(
         "push.fcm.registration_token.device-a"
@@ -349,9 +343,6 @@ fn wasm_test_downgrade_is_limited_to_device_signing_seed_fixtures() {
     ));
     assert!(!is_wasm_test_downgrade_fixture_key(
         "inkson.e2ee_plaintext_cache.v1.account-digest"
-    ));
-    assert!(!is_wasm_test_downgrade_fixture_key(
-        "inkson.mls_history_secret.v1.realm-digest"
     ));
     assert!(!is_wasm_test_downgrade_fixture_key(
         "inkson.mls_snapshot.account_secret.v1.did:example:alice"

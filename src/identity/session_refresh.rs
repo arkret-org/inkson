@@ -100,7 +100,7 @@ impl InksonAuthenticatedTransportFactory {
     fn configure_restored_refresh_transport(&self, state: &SessionGrantState) -> garth::Result<()> {
         if state.grant_ref.issuer_id != state.audience_id
             || state.account_id.station_id != state.audience_id
-            || state.dpop_jkt.as_deref() != Some(self.device_handle.jkt())
+            || state.dpop_jkt != self.device_handle.jkt()
         {
             return Err(garth::Error::Protocol(
                 "restored refresh transport differs from the captured issuer or holder".into(),
@@ -121,7 +121,7 @@ impl InksonAuthenticatedTransportFactory {
             && self.station_url.fragment().is_none()
         {
             let host = self.station_url.host_str().unwrap_or_default();
-            let namespace = ["localhost", "local.host", "arkret_local"]
+            let namespace = ["localhost", "local.host"]
                 .into_iter()
                 .find(|namespace| {
                     host == *namespace
@@ -322,24 +322,12 @@ impl SessionGrantStore for PersistedSessionGrantStore {
         };
         let persisted: PersistedSessionGrant = serde_json::from_slice(&previous)
             .map_err(|error| garth::Error::Storage(error.to_string()))?;
-        let mut actual = session_grant_state_from_persisted(
+        let actual = session_grant_state_from_persisted(
             &persisted,
             &self.device_handle,
             arkret_canonical::Timestamp::now(),
         )
         .map_err(|error| garth::Error::Storage(error.to_string()))?;
-        // The holder's public JWK is optional local state; if retained, it
-        // must be exactly the key this already-bound host actually holds.
-        if let Some(public) = &expected.session_public_key {
-            let held = self
-                .device_handle
-                .canonical_session_public_jwk()
-                .map_err(|error| garth::Error::Protocol(error.to_string()))?;
-            if public != held.as_str() {
-                return Err(garth::Error::OwnStationSessionChanged);
-            }
-            actual.session_public_key = Some(public.clone());
-        }
         if actual != *expected {
             session_grant_runtime().reset();
             return Err(garth::Error::OwnStationSessionChanged);
@@ -1037,12 +1025,8 @@ fn session_grant_state_from_persisted(
         expires_at,
         audience_id: grant.audience_id.clone(),
         granted_scope: grant.granted_scope.clone(),
-        // Reconstructed-from-persistence state: the client persistence layer does
-        // not retain the session public key, and garth's refresh flow never reads
-        // it (only the wire refresh outcome supplies the rotated key). Pass `None`
-        // rather than a placeholder string.
-        session_public_key: None,
-        dpop_jkt: Some(device_handle.jkt().to_owned()),
+        session_public_key: device_handle.canonical_session_public_jwk()?.into_string(),
+        dpop_jkt: device_handle.jkt().to_owned(),
         pending_refresh: grant.pending_refresh.clone(),
     })
 }
@@ -1396,8 +1380,11 @@ mod tests {
             )
             .unwrap(),
             granted_scope: Vec::new(),
-            session_public_key: None,
-            dpop_jkt: None,
+            session_public_key: test_device_handle()
+                .canonical_session_public_jwk()
+                .unwrap()
+                .into_string(),
+            dpop_jkt: test_device_handle().jkt().to_owned(),
             pending_refresh: None,
         }
     }
@@ -1703,7 +1690,7 @@ mod tests {
             device_handle: test_device_handle(),
             refresh_transport: ReplaceableSessionTransport::default(),
         };
-        for namespace in ["localhost", "local.host", "arkret_local"] {
+        for namespace in ["localhost", "local.host"] {
             factory.station_url =
                 Url::parse(&format!("https://coland-server1.{namespace}:24630/")).unwrap();
             #[cfg(feature = "wasm-localstorage-secrets-test")]

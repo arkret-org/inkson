@@ -687,7 +687,9 @@ async fn mutate_authenticated_state_in_store<R>(
         read_validated_queue(store, storage_key, authority).await?;
     let mut state = (*baseline).clone();
     let expected = stored_bytes.as_ref().map(arkret_sdk::KeyBytes::as_slice);
-    let root = expected.and_then(|bytes| serde_json::from_slice::<pages::Root>(bytes).ok());
+    let root = expected
+        .map(serde_json::from_slice::<pages::Root>)
+        .transpose()?;
     let before = match &root {
         Some(root) => root.metadata.clone(),
         None => pages::digest(&pages::metadata(&mut state)?),
@@ -2180,10 +2182,31 @@ mod tests {
         let owner = intent.owner_actor_id().as_account_id().unwrap().clone();
         let mut state = DurableOutboundState::default();
         state.freeze_creator_intent(intent, submission).unwrap();
-        let raw = encode_snapshot(&state).unwrap();
         let store = crate::secure_key_store::MemorySecureKeyStore::new();
         let key = "validated-vault-test";
-        store.store_secret_bytes(key, raw.as_bytes()).unwrap();
+        let metadata = pages::metadata(&mut state).unwrap();
+        let replacement = pages::encode(
+            &store,
+            key,
+            None,
+            &DurableOutboundState::default(),
+            &state,
+            metadata,
+            false,
+        )
+        .await
+        .unwrap();
+        assert!(
+            store
+                .compare_exchange_records_durable(
+                    key,
+                    None,
+                    &replacement.root,
+                    &replacement.records
+                )
+                .await
+                .unwrap()
+        );
         let (_, first, _) = read_validated_queue(&store, key, Some(&owner))
             .await
             .unwrap();
@@ -2200,8 +2223,8 @@ mod tests {
                 .await
                 .is_err()
         );
-        let mut damaged: serde_json::Value = serde_json::from_str(&raw).unwrap();
-        damaged["items"] = serde_json::json!([]);
+        let mut damaged: serde_json::Value = serde_json::from_slice(&replacement.root).unwrap();
+        damaged["pages"] = serde_json::json!([]);
         store
             .store_secret_bytes(key, damaged.to_string().as_bytes())
             .unwrap();
@@ -4930,15 +4953,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn legacy_queue_migrates_atomically_and_damaged_pages_cannot_be_overwritten() {
+    async fn damaged_pages_cannot_be_overwritten() {
         let store = garth::MemorySecureKeyStore::new();
         let key = "inkson.outbound.v1::page-test.standard";
-        let mut queue = garth::SendQueue::default();
-        enqueue_items(&mut queue, 24);
-        let old = queue.snapshot();
-        store
-            .store_secret_bytes(key, &serde_json::to_vec(&old).unwrap())
-            .unwrap();
+        let old = mutate_queue_in_store(&store, key, |queue| {
+            enqueue_items(queue, 24);
+            Ok(queue.snapshot())
+        })
+        .await
+        .unwrap();
         mutate_queue_in_store(&store, key, |queue| {
             queue.enqueue(fixture_submission(24), crate::clock::now_utc())?;
             Ok(())

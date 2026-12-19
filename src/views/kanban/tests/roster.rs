@@ -360,7 +360,8 @@ fn realm_member_roster_reads_r32_wire_shape() {
         .iter()
         .find(|row| {
             row.actor_id
-                .signing_principal_id().unwrap()
+                .signing_principal_id()
+                .unwrap()
                 .as_str()
                 .contains("alice")
         })
@@ -382,7 +383,8 @@ fn realm_member_roster_reads_r32_wire_shape() {
         .iter()
         .find(|row| {
             row.actor_id
-                .signing_principal_id().unwrap()
+                .signing_principal_id()
+                .unwrap()
                 .as_str()
                 .starts_with("ak:did_core:webvh:")
         })
@@ -476,8 +478,7 @@ fn realm_member_roster_drops_undisclosed_rows_carrying_claim_evidence() {
 
 #[test]
 fn member_display_label_uses_identity_name_when_no_verified_handle_exists() {
-    use arkret_sdk::{
-        DisplayProfile, MemberIdentity, MemberIdentityProof, };
+    use arkret_sdk::{DisplayProfile, MemberIdentity, MemberIdentityProof};
 
     // `MemberIdentity` discloses the subject account + display_profile
     // only. A materialized DID path is not itself verified handle evidence.

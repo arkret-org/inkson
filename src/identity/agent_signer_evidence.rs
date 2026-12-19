@@ -150,7 +150,7 @@ fn index_verified_committed_event(
     };
     store.index_historical_agent_event_candidate(HistoricalAgentEventCandidate {
         authority_chain_verified: true,
-        committed_at: Some(commit.committed_at),
+        committed_at: commit.committed_at,
         producer_signer_fact_digest: commit.producer_signer_fact_digest.clone(),
         recipient_account_id: recipient,
         stream_ref: selector.stream_ref,
@@ -369,12 +369,12 @@ mod historical_result_tests {
             accepted_event: event,
         };
         let entry = CachedHistoricalAgentSignerKey {
-            endpoint_auth_bundle: Some(crate::test_support::committed_event::agent_endpoint(
+            endpoint_auth_bundle: crate::test_support::committed_event::agent_endpoint(
                 selector.agent_id.clone(),
                 selector.verification_method.clone(),
                 [31; 32],
                 selector.committed_at,
-            )),
+            ),
             recipient_account_id: recipient,
             stream_ref: selector.stream_ref.clone(),
             target_ref: selector.target_ref.clone(),
@@ -683,7 +683,7 @@ mod historical_result_tests {
             assert!(request.recipient_actor_id.is_none());
             request.recipient_account_id = Some(recipient);
             assert_eq!(request.queries, vec![expected_selector.clone()]);
-            let bundle = entry.endpoint_auth_bundle.unwrap();
+            let bundle = entry.endpoint_auth_bundle;
             let outcome = arkret_sdk::SignerKeyQueryResponseBody {
                 endpoint_auth_bundles: vec![bundle.clone()],
                 recipient_actor_id: None,
@@ -909,54 +909,6 @@ mod historical_result_tests {
         store.switch_test_account("did:web:reader.example");
         assert!(index_verified_committed_event(&mut store, &view).is_err());
         assert!(store.historical_agent_event_candidates().is_empty());
-    }
-
-    #[test]
-    fn legacy_shape_only_candidates_and_cached_keys_are_not_trusted() {
-        let (selector, mut entry, _) = fixture();
-        let mut store = crate::state::isolated_store_for_tests("legacy-agent-candidate");
-        store.switch_test_account("did:web:reader.example");
-        let recipient = store.active_authority().unwrap();
-        entry.recipient_account_id = recipient.clone();
-        entry.receiver_id = recipient.station_id.clone();
-        index_verified_committed_event(&mut store, &committed_view(&selector)).unwrap();
-        store.store_historical_agent_signer_key(entry).unwrap();
-        let mut legacy = store.load();
-        let keys = legacy
-            .historical_agent_event_candidates
-            .keys()
-            .cloned()
-            .collect::<Vec<_>>();
-        for key in keys {
-            let candidate = legacy
-                .historical_agent_event_candidates
-                .get_mut(&key)
-                .unwrap();
-            let mut old_value = serde_json::to_value(&*candidate).unwrap();
-            old_value
-                .as_object_mut()
-                .unwrap()
-                .remove("authority_chain_verified");
-            *candidate = serde_json::from_value(old_value).unwrap();
-            assert!(!candidate.authority_chain_verified);
-        }
-        store.save(legacy);
-        assert!(store.historical_agent_event_candidates().is_empty());
-        assert!(
-            store
-                .historical_agent_signer_keys_for_realm(
-                    selector.stream_ref.require_realm_id().unwrap().as_str()
-                )
-                .is_empty()
-        );
-        assert_eq!(
-            verify_cached_event(
-                &serde_json::to_value(selector.accepted_event).unwrap(),
-                &store,
-                None,
-            ),
-            CachedAgentEventVerdict::Unresolved
-        );
     }
 
     #[test]

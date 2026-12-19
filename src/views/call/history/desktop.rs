@@ -1,9 +1,10 @@
 //! Scoped Windows playback for authorized Ogg recordings. Never export the clear file.
-use super::*;
 use std::cell::RefCell;
 use std::io::Write;
 use std::os::windows::process::CommandExt;
 use std::process::{Child, Command, Stdio};
+
+use super::*;
 
 struct Player(Child);
 
