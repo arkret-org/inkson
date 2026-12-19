@@ -70,7 +70,7 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, route: Route) -> View {
 }
 
 pub(crate) fn page_with_header(
-    scope: &Scope,
+    _scope: &Scope,
     context: Rc<InksonContext>,
     route: Route,
     header: crate::presentation::widgets::WorkspaceHeader,
