@@ -973,7 +973,10 @@ pub fn english_translations() -> TranslationDict {
     dict.set("content.attachment.load_video", "Load video: {name}");
     dict.set("content.forwarded.snapshot", "Forwarded snapshot");
     dict.set("content.forwarded.by", "Snapshot forwarded by {actor}");
-    dict.set("content.forwarded.claim", "Claimed source (unverified): {label}");
+    dict.set(
+        "content.forwarded.claim",
+        "Claimed source (unverified): {label}",
+    );
     dict.set("content.attachment.load_image", "Load image: {name}");
     dict.set(
         "content.attachment.waiting_material",
@@ -3478,6 +3481,10 @@ pub fn english_translations() -> TranslationDict {
     dict.set("agents.key.fingerprint", "Fingerprint");
     dict.set("agents.key.revoke", "Revoke");
     dict.set("agents.key.confirm_revoke", "Confirm revoke");
+    dict.set(
+        "agents.key.choose_scope",
+        "Select runtime services for this key. Previous permissions are not copied.",
+    );
     dict.set("agents.key.claim_label", "AgentRuntimeKeyClaim JSON");
     dict.set("agents.key.verified", "PoP and target verified");
     dict.set(

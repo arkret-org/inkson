@@ -11,12 +11,12 @@ use std::time::Duration;
 use arkret_models_collaboration::agent_operations::{
     AgentLifecycleState, AgentRuntimeState, AgentView, KeyState,
 };
-use arkret_models_collaboration::events_payloads::agent::AgentKeyScope;
 use glory::{Cage, Scope};
 
 use super::model::{
-    AgentGrantPreset, AgentServiceScopePreset, agent_lifecycle_wire, agent_runtime_state_wire,
-    agent_view_from_directory_row, key_state_runtime_state, requested_scope_for_presets,
+    AgentGrantPreset, AgentServiceScopePreset, PresetLabel, agent_lifecycle_wire,
+    agent_runtime_state_wire, agent_view_from_directory_row, key_state_runtime_state,
+    requested_scope_for_presets,
 };
 use crate::presentation::{InksonContext, SharedStateStore, View};
 use crate::routes::Route;
@@ -29,6 +29,7 @@ mod key_auth;
 mod model;
 
 use controller::*;
+use garth::agent_runtime::{VerifiedAgentKeyClaim, runtime_subject, verify_imported_agent_claim};
 use key_auth::*;
 use model::*;
 
@@ -593,44 +594,7 @@ fn creation(scope: &Scope, state: &AgentPage) -> View {
             preview_seed.into(),
         )
     });
-    let mut content = Vec::new();
-    for preset in AgentGrantPreset::ALL {
-        let checked = scope.bond(move || presets.get().contains(&preset));
-        content.push(capability_row(
-            format!("agent-create-content-{}", preset.preset_name()),
-            preset.label(),
-            preset.help(),
-            checked,
-            enabled,
-            Some(Rc::new(move |checked| {
-                presets.revise(|values| {
-                    values.retain(|value| *value != preset);
-                    if checked {
-                        values.push(preset);
-                    }
-                })
-            })),
-        ));
-    }
-    let mut service = Vec::new();
-    for preset in AgentServiceScopePreset::ALL {
-        let checked = scope.bond(move || services.get().contains(&preset));
-        service.push(capability_row(
-            format!("agent-create-service-{}", preset.preset_name()),
-            preset.label(),
-            preset.help(),
-            checked,
-            enabled,
-            Some(Rc::new(move |checked| {
-                services.revise(|values| {
-                    values.retain(|value| *value != preset);
-                    if checked {
-                        values.push(preset);
-                    }
-                })
-            })),
-        ));
-    }
+    let (content, service) = scope_choices(scope, "agent-create", presets, services, enabled);
     let principal = context.principal_id;
     let provision = state.clone();
     let cancel = state.controller.clone();
@@ -1039,7 +1003,6 @@ fn runtime_key_section(scope: &Scope, state: &AgentPage, key_state: KeyState, id
             context.translated(scope, "agents.key.none"),
         ));
     } else {
-        let full_digest: Option<String> = None;
         for entry in &key_state.active_authorizations {
             let key_id_str = entry.key_id.as_str().to_owned();
             let method_str = entry.verification_method.as_str().to_owned();
@@ -1055,7 +1018,10 @@ fn runtime_key_section(scope: &Scope, state: &AgentPage, key_state: KeyState, id
             let key_state_for_revoke = key_state.clone();
             let state_for_revoke = state.clone();
             let agent_id_for_revoke = id.clone();
-            let fp_digest = full_digest.clone();
+            let fp_digest = garth::agent_runtime::prepare_reconfirmation(&key_state, &key_id_str)
+                .and_then(|renewal| renewal.fingerprint())
+                .ok()
+                .map(|digest| digest.to_string());
             let row_head = line(
                 "event-head agent-key-row",
                 vec![
@@ -1222,6 +1188,15 @@ fn runtime_key_section(scope: &Scope, state: &AgentPage, key_state: KeyState, id
             if !open {
                 return empty();
             }
+            let presets = scope.cage(Vec::new());
+            let services = scope.cage(Vec::new());
+            let (content, service) = scope_choices(
+                scope,
+                "agent-key",
+                presets,
+                services,
+                scope.bond(move || !busy.get()),
+            );
             let verify_state = key_state.clone();
             let verify_ctx = context.clone();
             let verified = scope.bond(move || {
@@ -1229,10 +1204,17 @@ fn runtime_key_section(scope: &Scope, state: &AgentPage, key_state: KeyState, id
                 let Some(account) = verify_ctx.active_account.get() else {
                     return Err("Active controller account is unavailable.".to_owned());
                 };
+                let selected_scope = requested_scope_for_presets(
+                    &account.authority.principal_id,
+                    &presets.get(),
+                    &services.get(),
+                )
+                .ok_or_else(|| crate::i18n::tr("agents.key.choose_scope").to_string())?;
                 verify_imported_agent_claim(
                     &raw,
                     &verify_state,
                     &account.authority,
+                    selected_scope,
                     crate::clock::now_utc_millis(),
                 )
             });
@@ -1270,28 +1252,28 @@ fn runtime_key_section(scope: &Scope, state: &AgentPage, key_state: KeyState, id
                         let mut detail_items = vec![
                             paragraph(
                                 "mono muted",
-                                format!("Agent: {}", valid.claim.agent_account_id),
+                                format!("Agent: {}", valid.claim().agent_account_id),
                             ),
                             paragraph(
                                 "mono muted",
-                                format!("Controller: {}", valid.claim.controller_account_id),
+                                format!("Controller: {}", valid.claim().controller_account_id),
                             ),
                             paragraph(
                                 "mono muted",
-                                format!("PCR: {}", valid.claim.principal_control_realm_id),
+                                format!("PCR: {}", valid.claim().principal_control_realm_id),
                             ),
                             paragraph(
                                 "mono muted",
-                                format!("SHA-256: {}", valid.public_key_digest),
+                                format!("SHA-256: {}", valid.public_key_digest()),
                             ),
                         ];
-                        if !valid.replaces_keys.is_empty() {
+                        if !valid.replaces_keys().is_empty() {
                             detail_items.push(paragraph(
                                 "muted",
                                 format!(
                                     "{}: {}",
                                     crate::i18n::tr("agents.key.replaces"),
-                                    valid.replaces_keys.join(", ")
+                                    valid.replaces_keys().join(", ")
                                 ),
                             ));
                         }
@@ -1302,6 +1284,7 @@ fn runtime_key_section(scope: &Scope, state: &AgentPage, key_state: KeyState, id
                         let submit_valid = valid.clone();
                         let runtime_key_id = format!("agent-key-{}", crate::operation::uuid_v7());
                         let proposal = match runtime_subject(&valid, &key_state, &runtime_key_id)
+                            .map_err(anyhow::Error::from)
                             .and_then(|subject| {
                                 crate::identity::endpoint_issuance::propose(
                                     &key_state.controller_account_id,
@@ -1311,13 +1294,33 @@ fn runtime_key_section(scope: &Scope, state: &AgentPage, key_state: KeyState, id
                             Ok(proposal) => proposal,
                             Err(error) => return paragraph("callout danger", error.to_string()),
                         };
+                        let exchange = match valid
+                            .candidate(&key_state, proposal.clone(), crate::clock::now_utc_millis())
+                            .map_err(anyhow::Error::from)
+                            .and_then(|candidate| Ok(serde_json::to_string(&candidate)?))
+                        {
+                            Ok(exchange) => exchange,
+                            Err(error) => return paragraph("callout danger", error.to_string()),
+                        };
                         let signed_response = scope.cage(String::new());
                         stack(
                             "agent-key-verified-box",
                             vec![
-                                paragraph("muted","Send this request to the Agent runtime. Paste its signed response below before authorizing the key."),
-                                paragraph("mono",serde_json::to_string(&arkret_signatures::endpoint_auth::candidate::EndpointAgentCandidate{candidate:proposal.clone(),agent_key_scope:key_state.requested_scope.clone()}).unwrap_or_default()),
-                                Box::new(sapid::text_field().unstyled().class("input mono agent-key-candidate").multiline(true).value(signed_response).on_value_change(move|next|signed_response.revise(|v|*v=next))),
+                                paragraph(
+                                    "muted",
+                                    "Send this request to the Agent runtime. Paste its signed response below before authorizing the key.",
+                                ),
+                                paragraph("mono", exchange),
+                                Box::new(
+                                    sapid::text_field()
+                                        .unstyled()
+                                        .class("input mono agent-key-candidate")
+                                        .multiline(true)
+                                        .value(signed_response)
+                                        .on_value_change(move |next| {
+                                            signed_response.revise(|v| *v = next)
+                                        }),
+                                ),
                                 line(
                                     "event-head",
                                     vec![
@@ -1325,7 +1328,10 @@ fn runtime_key_section(scope: &Scope, state: &AgentPage, key_state: KeyState, id
                                             "badge green",
                                             context.translated(scope, "agents.key.verified"),
                                         ),
-                                        paragraph("mono", valid.short_fingerprint),
+                                        paragraph(
+                                            "mono",
+                                            short_protocol_id(valid.public_key_digest().as_str()),
+                                        ),
                                     ],
                                 ),
                                 Box::new(
@@ -1370,7 +1376,11 @@ fn runtime_key_section(scope: &Scope, state: &AgentPage, key_state: KeyState, id
                                                         submit_state.context.token.get(),
                                                         submit_id.clone(),
                                                         submit_key_state.clone(),
-                                                        RuntimeAuthorization::Claim(Box::new((submit_valid.clone(),proposal.clone(),signed_response.get_untracked()))),
+                                                        RuntimeAuthorization::Claim(Box::new((
+                                                            submit_valid.clone(),
+                                                            proposal.clone(),
+                                                            signed_response.get_untracked(),
+                                                        ))),
                                                     );
                                             },
                                         ),
@@ -1383,7 +1393,22 @@ fn runtime_key_section(scope: &Scope, state: &AgentPage, key_state: KeyState, id
             });
             stack(
                 "nested-card agent-key-import-form",
-                vec![claim_field, preview],
+                vec![
+                    claim_field,
+                    heading(
+                        3,
+                        "agent-admin-section-head",
+                        context.translated(scope, "agents.content_capabilities"),
+                    ),
+                    stack("agent-admin-preset-list", content),
+                    heading(
+                        3,
+                        "agent-admin-section-head",
+                        context.translated(scope, "agents.runtime_services"),
+                    ),
+                    stack("agent-admin-preset-list", service),
+                    preview,
+                ],
             )
         }
     });
@@ -1442,6 +1467,54 @@ fn agent_icon_action(
             .fill(crate::components::ui_icon(icon))
             .on_press(handler),
     )
+}
+
+fn scope_choices(
+    scope: &Scope,
+    prefix: &str,
+    presets: Cage<Vec<AgentGrantPreset>>,
+    services: Cage<Vec<AgentServiceScopePreset>>,
+    enabled: glory::Bond<bool>,
+) -> (Vec<View>, Vec<View>) {
+    let mut content = Vec::new();
+    for preset in AgentGrantPreset::ALL {
+        let checked = scope.bond(move || presets.get().contains(&preset));
+        content.push(capability_row(
+            format!("{prefix}-content-{}", preset.preset_name()),
+            preset.label(),
+            preset.help(),
+            checked,
+            enabled,
+            Some(Rc::new(move |checked| {
+                presets.revise(|values| {
+                    values.retain(|value| *value != preset);
+                    if checked {
+                        values.push(preset);
+                    }
+                })
+            })),
+        ));
+    }
+    let mut service = Vec::new();
+    for preset in AgentServiceScopePreset::ALL {
+        let checked = scope.bond(move || services.get().contains(&preset));
+        service.push(capability_row(
+            format!("{prefix}-service-{}", preset.preset_name()),
+            preset.label(),
+            preset.help(),
+            checked,
+            enabled,
+            Some(Rc::new(move |checked| {
+                services.revise(|values| {
+                    values.retain(|value| *value != preset);
+                    if checked {
+                        values.push(preset);
+                    }
+                })
+            })),
+        ));
+    }
+    (content, service)
 }
 
 fn capability_row(

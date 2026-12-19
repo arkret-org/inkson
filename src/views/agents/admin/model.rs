@@ -38,50 +38,9 @@ pub(super) fn agent_slug_label(agent: &AgentView) -> String {
     }
 }
 
-pub(super) fn requested_scope_matches_content_preset(
-    scope: Option<&AgentKeyScope>,
-    preset: AgentGrantPreset,
-) -> bool {
-    let Some(scope) = scope else {
-        return false;
-    };
-    if !preset
-        .actions()
-        .iter()
-        .all(|action| scope.actions.iter().any(|candidate| candidate == action))
-    {
-        return false;
-    }
-    if preset != AgentGrantPreset::ActOnBehalf {
-        return true;
-    }
-    scope.constraints.iter().any(|constraint| {
-        constraint.constraint_kind == arkret_sdk::GrantConstraintKind::ClaimBased
-            && constraint.constraint_subkind == Some(arkret_sdk::GrantConstraintSubkind::Approval)
-            && constraint.effect == arkret_sdk::GrantConstraintEffect::RequireReview
-            && constraint.approval_required == Some(true)
-            && !constraint.approval_principal_ids.is_empty()
-            && constraint.approval_relation == Some(arkret_sdk::GrantApprovalRelation::Controller)
-            && (constraint.applies_to_actions.is_empty()
-                || constraint
-                    .applies_to_actions
-                    .iter()
-                    .any(|action| action == arkret_sdk::CapabilityActionId::MESSAGE_CREATE))
-    })
-}
-
-pub(super) fn requested_scope_matches_service_preset(
-    scope: Option<&AgentKeyScope>,
-    preset: AgentServiceScopePreset,
-) -> bool {
-    let Some(scope) = scope else {
-        return false;
-    };
-    preset
-        .actions()
-        .iter()
-        .all(|action| scope.actions.iter().any(|candidate| candidate == action))
-}
+pub(super) use garth::agent_scope::{
+    requested_scope_matches_content_preset, requested_scope_matches_service_preset,
+};
 
 pub(super) fn agent_view_runtime_state(agent: &AgentView) -> AgentRuntimeState {
     agent
@@ -291,7 +250,6 @@ pub(super) fn build_agent_admin_view(
         .as_ref()
         .map(|agent| agent.agent.lifecycle)
         .unwrap_or_default();
-    let _ = now_rfc3339;
     let selected_has_pcr_binding = selected_key_state.is_some();
     let selected_created_at = selected_agent
         .as_ref()
@@ -303,7 +261,13 @@ pub(super) fn build_agent_admin_view(
         .and_then(|agent| agent.agent.updated_at.as_ref())
         .map(|value| value.format_rfc3339(false))
         .unwrap_or_default();
-    let selected_scope = selected_key_state.map(|key_state| &key_state.requested_scope);
+    let authorized_scope = selected_key_state.and_then(|state| {
+        let now = now_rfc3339.parse().ok()?;
+        garth::agent_runtime::runtime_scope(state, now)
+            .ok()
+            .flatten()
+    });
+    let selected_scope = authorized_scope.as_ref();
     let selected_content_capabilities = AgentGrantPreset::ALL
         .into_iter()
         .map(|preset| {

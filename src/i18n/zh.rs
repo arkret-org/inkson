@@ -3036,6 +3036,10 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("agents.key.fingerprint", "查看指纹");
     dict.set("agents.key.revoke", "吊销");
     dict.set("agents.key.confirm_revoke", "确认吊销");
+    dict.set(
+        "agents.key.choose_scope",
+        "请为此密钥选择运行服务。原有权限不会自动沿用。",
+    );
     dict.set("agents.key.claim_label", "粘贴密钥声明（JSON）");
     dict.set("agents.key.verified", "持钥证明与目标已核验");
     dict.set("agents.key.details_toggle", "展开完整标识与指纹");

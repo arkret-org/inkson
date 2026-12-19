@@ -332,28 +332,28 @@ fn panel_view_drops_a_selection_the_active_filter_excludes() {
 }
 
 #[test]
-fn panel_view_projects_the_configured_capability_ceiling_onto_the_preset_rows() {
+fn panel_never_projects_birth_permissions_without_an_accepted_authorization() {
     let rows = vec![test_agent_view(
         AgentLifecycleState::Active,
         AgentRuntimeState::Ready,
     )];
     let view = build_agent_admin_view(&rows, &agent_id(&rows[0]), "all", &now_before_expiry());
 
-    // `test_agent_view` configures Read plus the default service scopes.
+    // The fixture requests Read and default services at birth but has no signed authorization.
     let content: Vec<_> = view
         .selected_content_capabilities
         .iter()
         .filter(|(_, on)| *on)
         .map(|(preset, _)| *preset)
         .collect();
-    assert_eq!(content, vec![AgentGrantPreset::Read]);
+    assert!(content.is_empty());
     let services: Vec<_> = view
         .selected_service_capabilities
         .iter()
         .filter(|(_, on)| *on)
         .map(|(preset, _)| *preset)
         .collect();
-    assert_eq!(services, AgentServiceScopePreset::ALL.to_vec());
+    assert!(services.is_empty());
 
     // With nothing selected every row must read off, not stay stuck on the
     // previous Agent's ceiling.

@@ -1021,9 +1021,10 @@ impl AgentAdminController {
         let refresh = self.clone();
         let _ = scope.owner().spawn(async move {
             let (claim, fingerprint) = match &command {
-                RuntimeAuthorization::Claim(data) => {
-                    (Some(data.0.claim.clone()), data.0.short_fingerprint.clone())
-                }
+                RuntimeAuthorization::Claim(data) => (
+                    Some(data.0.claim().clone()),
+                    short_protocol_id(data.0.public_key_digest().as_str()),
+                ),
                 RuntimeAuthorization::Reconfirm(key) => (None, short_protocol_id(key)),
             };
             let submitted =
@@ -1043,11 +1044,7 @@ impl AgentAdminController {
                         };
                         let key_id = arkret_wire::NonEmptyString::new(key_id.as_str())
                             .map_err(anyhow::Error::msg)?;
-                        arkret_signatures::agent::verify_agent_runtime_key_claim(
-                            &verified.claim,
-                            crate::clock::now_utc_millis(),
-                        )
-                        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+                        verified.check_current(&key_state, crate::clock::now_utc_millis())?;
                         let subject = runtime_subject(&verified, &key_state, key_id.as_str())?;
                         let certificate = crate::identity::endpoint_issuance::issue(
                             &http,
@@ -1057,41 +1054,25 @@ impl AgentAdminController {
                             serde_json::from_str(response.trim())?,
                         )
                         .await?;
-                        build_direct_authorize_payload(&verified, &key_state, key_id, certificate)
+                        Ok(garth::agent_runtime::authorize_runtime_key(
+                            &verified,
+                            &key_state,
+                            key_id,
+                            certificate,
+                            crate::clock::now_utc_millis(),
+                        )?)
                     }
                 })
                 .await
                 .map_err(|error| error.display());
-            let payload = match submitted {
-                Ok(payload) => payload,
-                Err(error) => {
-                    key_auth_state.revise(|v| *v = RuntimeKeyOpState::Rejected(error.to_string()));
-                    return;
-                }
-            };
-            let controller_account_id = key_state.controller_account_id.clone();
-            let agent_actor_id = arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
-                key_state.agent_id.clone(),
-                key_state.controller_account_id.station_id.clone(),
-            ));
-            let controller_actor_id = arkret_sdk::ActorId::account(controller_account_id.clone());
-            let issued_at = payload.issued_at;
-            let intent = match arkret_event_draft::build_agent_key_authorize_intent(
-                &payload,
-                arkret_sdk::ScopeRef::Realm {
-                    realm_id: key_state.principal_control_realm_id.clone(),
-                },
-                agent_actor_id,
-                controller_actor_id,
-                key_state.principal_control_realm_id.event_id(),
-                issued_at,
-            ) {
+            let intent = match submitted {
                 Ok(intent) => intent,
                 Err(error) => {
                     key_auth_state.revise(|v| *v = RuntimeKeyOpState::Rejected(error.to_string()));
                     return;
                 }
             };
+            let controller_account_id = key_state.controller_account_id.clone();
             let operation = crate::operation::LocalOperation::new(intent);
 
             let result =
@@ -1156,28 +1137,10 @@ impl AgentAdminController {
         let refresh = self.clone();
         let _ = scope.owner().spawn(async move {
             let revoked_at = crate::clock::now_utc_millis();
-            let payload = match build_direct_revoke_payload(&key_state, key_id.clone(), revoked_at)
-            {
-                Ok(payload) => payload,
-                Err(error) => {
-                    key_auth_state.revise(|v| *v = RuntimeKeyOpState::Rejected(error.to_string()));
-                    return;
-                }
-            };
             let controller_account_id = key_state.controller_account_id.clone();
-            let agent_actor_id = arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
-                key_state.agent_id.clone(),
-                key_state.controller_account_id.station_id.clone(),
-            ));
-            let controller_actor_id = arkret_sdk::ActorId::account(controller_account_id.clone());
-            let intent = match arkret_event_draft::build_agent_key_revoke_intent(
-                &payload,
-                arkret_sdk::ScopeRef::Realm {
-                    realm_id: key_state.principal_control_realm_id.clone(),
-                },
-                agent_actor_id,
-                controller_actor_id,
-                key_state.principal_control_realm_id.event_id(),
+            let intent = match garth::agent_runtime::revoke_runtime_key(
+                &key_state,
+                key_id.clone(),
                 revoked_at,
             ) {
                 Ok(intent) => intent,

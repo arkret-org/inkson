@@ -7,12 +7,10 @@ use arkret_models_collaboration::agent_operations::{
     AgentLifecycleState, AgentProjection, AgentReadinessBlocker, AgentReadinessState,
     AgentRuntimeState, AgentView,
 };
-use arkret_models_collaboration::events_payloads::agent::{
-    AgentKeyScope, AgentKeyScopeResource, AgentKeyScopeResourceKind,
-};
-use arkret_sdk::{
-    CapabilityActionId, GrantConstraint, GrantConstraintEffect, GrantConstraintKind,
-    GrantConstraintSubkind, KeyState, ServiceOperationId,
+use arkret_sdk::KeyState;
+pub use garth::agent_scope::{
+    AgentGrantPreset, AgentServiceScopePreset, content_actions_for_presets,
+    requested_scope_for_presets, service_actions_for_presets,
 };
 use serde_json::Value;
 
@@ -51,54 +49,13 @@ pub fn actor_kind_badge_class(actor_kind: Option<&str>) -> &'static str {
     }
 }
 
-// ─────────────────────────────────────────────────────────────────────
-// §4.7 — additive content grant presets. The five presets are
-// UI/SDK affordances only; the canonical content authorization is the
-// expanded `ak.capability.grant` object for each preset (actions +
-// resource selector + registered constraints + TTL). Runtime endpoint
-// access is selected separately through `AgentServiceScopePreset`; both
-// selections enter `requested_scope`, while effective content access still
-// requires the materialized grant, Realm membership, and participation.
-// ─────────────────────────────────────────────────────────────────────
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AgentGrantPreset {
-    /// `read` preset — agent subscribes/reads selected objects.
-    Read,
-    /// `draft` preset — agent proposes controller-private drafts.
-    Draft,
-    /// `reply_as_agent` — agent posts as itself.
-    ReplyAsAgent,
-    /// `acting_on_behalf_allowed` — controller is actor_id, agent is executed_by.
-    /// High risk: the expanded grant carries a controller-approval
-    /// constraint per §4.10.
-    ActOnBehalf,
-    /// `organizer` — agent creates/updates Strands and relations.
-    Organizer,
+pub(super) trait PresetLabel {
+    fn label(self) -> &'static str;
+    fn help(self) -> &'static str;
 }
 
-impl AgentGrantPreset {
-    pub const ALL: [AgentGrantPreset; 5] = [
-        Self::Read,
-        Self::Draft,
-        Self::ReplyAsAgent,
-        Self::ActOnBehalf,
-        Self::Organizer,
-    ];
-
-    /// The §4.7 preset name. Used only for UI labels and as a
-    /// `data-preset` attribute; never written to the canonical wire.
-    pub fn preset_name(self) -> &'static str {
-        match self {
-            Self::Read => "read",
-            Self::Draft => "draft",
-            Self::ReplyAsAgent => "reply_as_agent",
-            Self::ActOnBehalf => "acting_on_behalf_allowed",
-            Self::Organizer => "organizer",
-        }
-    }
-
-    pub fn label(self) -> &'static str {
+impl PresetLabel for AgentGrantPreset {
+    fn label(self) -> &'static str {
         match self {
             Self::Read => "Read",
             Self::Draft => "Draft",
@@ -108,7 +65,7 @@ impl AgentGrantPreset {
         }
     }
 
-    pub fn help(self) -> &'static str {
+    fn help(self) -> &'static str {
         match self {
             Self::Read => "Read payloads allowed by the Realm-scoped content grant.",
             Self::Draft => {
@@ -121,65 +78,10 @@ impl AgentGrantPreset {
             Self::Organizer => "Create and update Strands and relations, plus limited posting.",
         }
     }
-
-    /// Registered capability actions for this preset (agent spec §4.7 /
-    /// §4.9). Only actions present in `capability-action-registry.json`
-    /// are emitted so coland never fail-closes on an unknown action.
-    pub fn actions(self) -> &'static [&'static str] {
-        match self {
-            Self::Read => &[CapabilityActionId::EVENT_READ],
-            Self::Draft => &[CapabilityActionId::AGENT_ACTION_REQUEST],
-            Self::ReplyAsAgent => &[
-                CapabilityActionId::MESSAGE_CREATE,
-                CapabilityActionId::REACTION_ADD,
-            ],
-            Self::ActOnBehalf => &[CapabilityActionId::MESSAGE_CREATE],
-            Self::Organizer => &[
-                CapabilityActionId::STRAND_CREATE,
-                CapabilityActionId::STRAND_UPDATE,
-                CapabilityActionId::RELATION_CREATE,
-                CapabilityActionId::MESSAGE_CREATE,
-            ],
-        }
-    }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AgentServiceScopePreset {
-    SubscribeEvents,
-    ScanCatchUp,
-    SubmitEvents,
-    SecureMessaging,
-    ResolveResources,
-}
-
-impl AgentServiceScopePreset {
-    pub const ALL: [AgentServiceScopePreset; 5] = [
-        Self::SubscribeEvents,
-        Self::ScanCatchUp,
-        Self::SubmitEvents,
-        Self::SecureMessaging,
-        Self::ResolveResources,
-    ];
-
-    pub const DEFAULTS: [AgentServiceScopePreset; 4] = [
-        Self::SubscribeEvents,
-        Self::ScanCatchUp,
-        Self::SubmitEvents,
-        Self::SecureMessaging,
-    ];
-
-    pub fn preset_name(self) -> &'static str {
-        match self {
-            Self::SubscribeEvents => "subscribe_events",
-            Self::ScanCatchUp => "scan_catch_up",
-            Self::SubmitEvents => "submit_events",
-            Self::SecureMessaging => "secure_messaging",
-            Self::ResolveResources => "resolve_resources",
-        }
-    }
-
-    pub fn label(self) -> &'static str {
+impl PresetLabel for AgentServiceScopePreset {
+    fn label(self) -> &'static str {
         match self {
             Self::SubscribeEvents => "Subscribe events",
             Self::ScanCatchUp => "Scan catch-up",
@@ -189,7 +91,7 @@ impl AgentServiceScopePreset {
         }
     }
 
-    pub fn help(self) -> &'static str {
+    fn help(self) -> &'static str {
         match self {
             Self::SubscribeEvents => {
                 "Discover the Realms this Agent has joined and subscribe to authorized events."
@@ -204,154 +106,8 @@ impl AgentServiceScopePreset {
             Self::ResolveResources => "Fetch event resources referenced by allowed payloads.",
         }
     }
-
-    pub fn actions(self) -> &'static [&'static str] {
-        match self {
-            // Each preset declares only the operation it directly authors.
-            // The canonical registry selects capabilities from this draft and
-            // `service_actions_for_presets` completes the atomic runtime floor.
-            Self::SubscribeEvents => &[
-                ServiceOperationId::SELF_DIRECT_CONVERSATION_READ_RESOLVE_V1,
-                ServiceOperationId::SELF_ACCOUNT_STREAM_SUBSCRIBE_V1,
-                ServiceOperationId::SELF_COMMITTED_EVENT_STREAM_SUBSCRIBE_V1,
-            ],
-            Self::ScanCatchUp => &[
-                ServiceOperationId::SELF_COMMITTED_EVENT_READ_SCAN_V1,
-                ServiceOperationId::SELF_SIGNER_KEYS_READ_RESOLVE_V1,
-            ],
-            Self::SubmitEvents => &[ServiceOperationId::SELF_EVENTS_COMMAND_SUBMIT_V1],
-            Self::SecureMessaging => &[
-                ServiceOperationId::SELF_SIGNER_KEYS_READ_RESOLVE_V1,
-                ServiceOperationId::SELF_COMMITTED_EVENT_RESOURCE_GET_V1,
-                ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_CONSUME_V1,
-                ServiceOperationId::SELF_KEYS_KEYPACKAGE_CLAIM_READ_RESOLVE_V1,
-                ServiceOperationId::SELF_KEYS_KEYPACKAGE_DISPOSAL_READ_RESOLVE_V1,
-                ServiceOperationId::SELF_KEYS_BACKUPS_READ_LIST_V1,
-                ServiceOperationId::SELF_KEYS_BACKUPS_RESOURCE_REPLACE_V1,
-                ServiceOperationId::SELF_MLS_CONTENT_RECOVERY_RESOURCE_GET_V1,
-                ServiceOperationId::SELF_BLOB_RESOURCE_GET_V1,
-                ServiceOperationId::SELF_MLS_GROUP_STATE_MATERIAL_READ_RESOLVE_V1,
-                ServiceOperationId::SELF_MLS_ROSTER_AUTHORITY_READ_RESOLVE_V1,
-                ServiceOperationId::SELF_REALM_STATE_SNAPSHOT_HEAD_READ_RESOLVE_V1,
-                ServiceOperationId::SELF_DEVICE_MESSAGES_READ_LIST_V1,
-                ServiceOperationId::SELF_DEVICE_MESSAGES_COMMAND_ACK_V1,
-                ServiceOperationId::SELF_SIGNAL_COMMAND_SEND_V1,
-            ],
-            Self::ResolveResources => &[ServiceOperationId::SELF_COMMITTED_EVENT_RESOURCE_GET_V1],
-        }
-    }
 }
 
-fn push_unique_action(actions: &mut Vec<String>, action: &str) {
-    if !actions.iter().any(|existing| existing == action) {
-        actions.push(action.to_owned());
-    }
-}
-
-pub fn content_actions_for_presets(presets: &[AgentGrantPreset]) -> Vec<String> {
-    let mut actions = Vec::new();
-    for preset in presets {
-        for action in preset.actions() {
-            push_unique_action(&mut actions, action);
-        }
-    }
-    actions
-}
-
-pub fn service_actions_for_presets(
-    presets: &[AgentServiceScopePreset],
-) -> Result<Vec<String>, arkret_schema::agent_runtime_scope::AgentRuntimeScopeError> {
-    let mut actions = Vec::new();
-    for preset in presets {
-        for action in preset.actions() {
-            push_unique_action(&mut actions, action);
-        }
-    }
-    let mut completed = arkret_schema::agent_runtime_scope::complete_agent_runtime_scope(actions)?;
-    if completed.iter().any(|operation| {
-        operation == arkret_sdk::ServiceOperationId::SELF_COMMITTED_EVENT_READ_SCAN_V1
-    }) {
-        push_unique_action(
-            &mut completed,
-            arkret_sdk::ServiceOperationId::SELF_SIGNER_KEYS_READ_RESOLVE_V1,
-        );
-    }
-    Ok(completed)
-}
-
-/// Build the `requested_scope` (`AgentKeyScope`, the spec object
-/// `{actions, resources, constraints}`) for the provision call from the
-/// selected content presets and runtime service surface. This scope is the
-/// Agent's immutable birth commitment. Each later controller-authorized key
-/// has its own ceiling; grants and sessions remain bounded by that key.
-/// Service actions carry operation selectors; content resources come from grants.
-pub fn requested_scope_for_presets(
-    controller: &arkret_wire::DidCoreId,
-    content_presets: &[AgentGrantPreset],
-    service_presets: &[AgentServiceScopePreset],
-) -> Option<AgentKeyScope> {
-    let mut content_actions = content_actions_for_presets(content_presets);
-    // Snapshot/current bootstrap needs its own content action in the new
-    // initial key floor. Service operation selectors never imply this action.
-    if service_presets.contains(&AgentServiceScopePreset::SecureMessaging) {
-        push_unique_action(&mut content_actions, CapabilityActionId::OBJECT_READ);
-    }
-    let service_actions = match service_actions_for_presets(service_presets) {
-        Ok(actions) => actions,
-        Err(error) => {
-            tracing::error!(%error, "embedded Agent runtime scope registry is invalid");
-            return None;
-        }
-    };
-    if service_actions.is_empty() {
-        return None;
-    }
-    let mut actions: Vec<String> = Vec::new();
-    for action in &content_actions {
-        push_unique_action(&mut actions, action);
-    }
-    for action in &service_actions {
-        push_unique_action(&mut actions, action);
-    }
-    if actions.is_empty() {
-        return None;
-    }
-
-    let resources = service_actions
-        .into_iter()
-        .map(|action| AgentKeyScopeResource {
-            kind: AgentKeyScopeResourceKind::Operation,
-            realm_id: None,
-            resource_ref: None,
-            schema_ref: None,
-            operation: Some(action),
-            service_id: None,
-        })
-        .collect();
-    let constraints = if content_presets.contains(&AgentGrantPreset::ActOnBehalf) {
-        let mut constraint = GrantConstraint::new(
-            GrantConstraintKind::ClaimBased,
-            GrantConstraintEffect::RequireReview,
-        );
-        constraint.constraint_subkind = Some(GrantConstraintSubkind::Approval);
-        constraint.applies_to_actions = vec![CapabilityActionId::MESSAGE_CREATE.to_owned()];
-        constraint.approval_required = Some(true);
-        constraint.approval_principal_ids = vec![controller.clone()];
-        constraint.approval_relation = Some(arkret_sdk::GrantApprovalRelation::Controller);
-        vec![constraint]
-    } else {
-        Vec::new()
-    };
-    Some(AgentKeyScope {
-        actions,
-        resources,
-        constraints,
-    })
-}
-
-/// Builds a standard HTTPS Universal/App Link whose host is the
-/// deployment's `arkret_base_url` (a custom URI scheme is forbidden).
-/// The fragment carries only a short handoff token; runtimes resolve it through
 /// R3 spec sync (b47ff6ec) — UI label for an agent FSM state.
 ///
 /// `ak.agent.{pause,resume,deactivate}` uses sequenced domain transitions (terminal:
@@ -551,7 +307,10 @@ pub fn approval_publication(request: &Value) -> anyhow::Result<arkret_sdk::Event
     publication.validate_proof_bindings_with_digest_suite(digest_suite)?;
     anyhow::ensure!(
         request.get("agent_id").and_then(Value::as_str)
-            == publication.actor_id.signing_principal_id().map(|id| id.as_str()),
+            == publication
+                .actor_id
+                .signing_principal_id()
+                .map(|id| id.as_str()),
         "approval publication does not belong to the requested Agent"
     );
     Ok(publication)
