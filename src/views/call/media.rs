@@ -473,7 +473,7 @@ impl SfuMediaControls {
     }
 }
 
-type ExcludedEndpoint = (arkret_sdk::ActorId, Option<String>);
+use garth::call_recovery::{CallMediaEpochCut, ExcludedEndpoint, FocusLeg};
 
 pub(super) async fn connect_recovered_sfu(
     transport: &SharedTransport,
@@ -534,112 +534,32 @@ pub(super) fn prepare_sfu_epoch_change(
     *paused && authorization_covered && (!needs_epoch || candidate_epoch > installed_epoch)
 }
 
-struct CallMediaEpochCut {
-    group: arkret_wire::MlsGroupValue,
-    authorization_revisions: Vec<arkret_wire::StreamCommitId>,
-    roster: arkret_models_collaboration::events_payloads::call::CallRosterCurrentValue,
-    scope_members: std::collections::BTreeSet<arkret_sdk::ActorId>,
-}
-
-impl CallMediaEpochCut {
-    fn authority(&self) -> garth::call_media_lease::RefreshAuthority<'_> {
-        garth::call_media_lease::RefreshAuthority {
-            group: &self.group,
-            revisions: &self.authorization_revisions,
-            members: &self.scope_members,
-        }
+fn focus_leg(session: &JoinedMediaSession) -> FocusLeg<'_> {
+    FocusLeg {
+        actor: &session.actor_id,
+        device: &session.device_id,
+        participant: &session.participant_id,
+        focus: &session.focus_id,
+        binding: &session.participant_binding,
     }
-
-    fn accepted_join(
-        &self,
-        session: &JoinedMediaSession,
-        expected: &arkret_wire::StreamCommitId,
-    ) -> Option<&arkret_wire::StreamCommitId> {
-        self.roster
-            .entries
-            .iter()
-            .find(|entry| {
-                &entry.source_commit.commit_id == expected
-                    && roster_entry_matches(&entry.value, session)
-            })
-            .map(|entry| &entry.source_commit.commit_id)
-    }
-}
-
-fn roster_entry_matches(delta: &arkret_sdk::CallRosterDelta, session: &JoinedMediaSession) -> bool {
-    matches!(delta, arkret_sdk::CallRosterDelta::Join { participant }
-        if participant.actor_id == session.actor_id && matches!(&participant.endpoint, arkret_wire::EndpointId::Device {device_id} if device_id.as_str()==session.device_id)
-        && participant.participant_id.as_deref() == Some(session.participant_id.as_str())
-        && participant.focus_id.as_deref() == Some(session.focus_id.as_str()))
 }
 
 fn call_media_epoch_cut(
     store: &crate::state::LocalStateStore,
     session: &JoinedMediaSession,
 ) -> Option<CallMediaEpochCut> {
-    use arkret_wire::{CurrentSelector, CurrentState};
-
     let view = store.call_product_view(&session.realm_id)?;
-    let scope = view.scope.clone();
     let call_id = arkret_sdk::CallId::new(session.call_id.clone()).ok()?;
-    let group = crate::current_projection::current_mls_group(
-        &view.entries,
-        &crate::media::rtc::call_scope(&session.realm_id, &session.call_id)?,
-    )?;
-    let focus = view.call_focus(&call_id).ok()??;
-    if focus.session_focus.as_ref()?.as_str() != session.focus_id {
-        return None;
-    }
-    let roster = view.call_roster_current(&call_id).ok()??;
-    let scope_members = view
-        .complete_joined_members_for_call(&scope, &call_id)
+    let members = view
+        .complete_joined_members_for_call(&view.scope, &call_id)
         .ok()??;
-    if !scope_members.contains(&session.actor_id)
-        || !roster
-            .entries
-            .iter()
-            .any(|entry| roster_entry_matches(&entry.value, session))
-    {
-        return None;
-    }
-    let mut authorization_revisions = Vec::new();
-    for CurrentState::Value {
-        selector,
-        revision,
-        value,
-        ..
-    } in &view.entries
-    {
-        if matches!(selector,
-            CurrentSelector::CallState { call_id: id }
-            | CurrentSelector::CallFocus { call_id: id }
-            | CurrentSelector::CallModeration { call_id: id } if id == &call_id)
-            || matches!(
-                selector,
-                CurrentSelector::RealmMediaService | CurrentSelector::RealmPolicyBundle
-            )
-        {
-            if matches!(selector, CurrentSelector::CallState { .. })
-                && !matches!(
-                    serde_json::from_value::<arkret_sdk::CallStateCurrentValue>(value.clone())
-                        .ok()?
-                        .to,
-                    arkret_sdk::CallLifecycleState::Connecting
-                        | arkret_sdk::CallLifecycleState::Active
-                )
-            {
-                return None;
-            }
-            authorization_revisions.push(revision.commit_id.clone());
-        }
-    }
-    authorization_revisions.sort_unstable();
-    Some(CallMediaEpochCut {
-        group,
-        authorization_revisions,
-        roster,
-        scope_members,
-    })
+    CallMediaEpochCut::resolve(
+        &view.scope,
+        &call_id,
+        &view.entries,
+        members,
+        focus_leg(session),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -690,24 +610,16 @@ pub(super) async fn renew_sfu_credentials(
             paused = true;
         }
         if let Some(cut) = store.read(|store| call_media_epoch_cut(store, &session)) {
-            if let Some(old) = &previous
-                && cut.group.current_key_access_revision > old.group.current_key_access_revision
-            {
-                for actor in old.scope_members.difference(&cut.scope_members) {
-                    let target = (actor.clone(), None);
-                    if !exclusions.contains(&target) {
-                        exclusions.push(target);
-                    }
-                }
-                collect_roster_endpoint_exclusions(&old.roster, &cut.roster, &mut exclusions);
+            if let Some(old) = &previous {
+                cut.collect_exclusions_since(old, &mut exclusions);
             }
             let resume = prepare_sfu_epoch_change(
                 transport,
                 controls,
                 &mut paused,
                 session.epoch_id,
-                cut.group.epoch,
-                cut.group.current_key_access_revision == cut.group.covered_key_access_revision,
+                cut.group().epoch,
+                cut.group().current_key_access_revision == cut.group().covered_key_access_revision,
                 !exclusions.is_empty(),
             );
             if let Err(err) = rotation
@@ -716,8 +628,8 @@ pub(super) async fn renew_sfu_credentials(
                     token,
                     store,
                     join,
-                    &cut.roster.last_source.source_commit.commit_id,
-                    &cut.group,
+                    &cut.roster().last_source.source_commit.commit_id,
+                    cut.group(),
                 )
                 .await
             {
@@ -754,7 +666,7 @@ pub(super) async fn renew_sfu_credentials(
                         &device,
                     )
                     && exporter
-                        .current_governance_binding(&checkpoint, &cut.group)
+                        .current_governance_binding(&checkpoint, cut.group())
                         .is_ok()
                     && exporter
                         .excludes_call_endpoints(&exclusions)
@@ -781,7 +693,7 @@ pub(super) async fn renew_sfu_credentials(
                             continue;
                         }
                     };
-                    if next.epoch_id != cut.group.epoch
+                    if next.epoch_id != cut.group().epoch
                         || next.participant_id != session.participant_id
                         || next.connect_url != session.connect_url
                         || next.focus_id != session.focus_id
@@ -863,7 +775,7 @@ pub(super) async fn renew_sfu_credentials(
                         && call_media_epoch_cut(store, &session).is_some_and(|latest| {
                             latest.authority() == expected.authority()
                                 && leg.commit.borrow().as_ref().is_some_and(|commit| {
-                                    latest.accepted_join(&session, commit).is_some()
+                                    latest.accepted_join(focus_leg(&session), commit).is_some()
                                 })
                         })
                 })
@@ -994,7 +906,7 @@ async fn finish_sfu_refresh(
                 latest.as_ref().map(CallMediaEpochCut::authority),
                 latest
                     .as_ref()
-                    .and_then(|cut| cut.accepted_join(next, &commit)),
+                    .and_then(|cut| cut.accepted_join(focus_leg(next), &commit)),
                 grant.as_ref(),
                 connected,
             );
@@ -1029,7 +941,7 @@ async fn finish_sfu_refresh(
     };
     controls.pause(transport, "reconnecting with verified credentials");
     let devices = refreshed
-        .roster
+        .roster()
         .effective_participants()
         .map_err(|error| error.to_string())?
         .iter()
@@ -1065,8 +977,8 @@ async fn finish_sfu_refresh(
                         && (!next.desired_media.screen || grant.screen)
                 })
                 && latest.is_some_and(|latest| {
-                    latest.roster.last_source.source_commit.commit_id
-                        == refreshed.roster.last_source.source_commit.commit_id
+                    latest.roster().last_source.source_commit.commit_id
+                        == refreshed.roster().last_source.source_commit.commit_id
                 })
         },
     )
@@ -1391,40 +1303,6 @@ pub(super) async fn bind_media_lease(
         crate::runtime_helpers::sleep_for(std::time::Duration::from_millis(100)).await;
     }
     Err("No current media lease for this call leg".into())
-}
-
-/// Record exact departed device endpoints so single-device revocation in a
-/// multi-device account still enforces leaf exclusion before resuming media.
-fn collect_roster_endpoint_exclusions(
-    old_roster: &arkret_sdk::CallRosterCurrentValue,
-    next_roster: &arkret_sdk::CallRosterCurrentValue,
-    exclusions: &mut Vec<ExcludedEndpoint>,
-) {
-    let active_endpoints = |roster: &arkret_sdk::CallRosterCurrentValue| {
-        let mut set = std::collections::BTreeSet::<(String, String)>::new();
-        for entry in &roster.entries {
-            if let arkret_sdk::CallRosterDelta::Join { participant } = &entry.value
-                && let arkret_sdk::EndpointId::Device { device_id } = &participant.endpoint
-            {
-                set.insert((participant.actor_id.to_string(), device_id.to_string()));
-            }
-        }
-        set
-    };
-    let next_set = active_endpoints(next_roster);
-    for entry in &old_roster.entries {
-        if let arkret_sdk::CallRosterDelta::Join { participant } = &entry.value
-            && let arkret_sdk::EndpointId::Device { device_id } = &participant.endpoint
-        {
-            let key = (participant.actor_id.to_string(), device_id.to_string());
-            if !next_set.contains(&key) {
-                let target = (participant.actor_id.clone(), Some(device_id.to_string()));
-                if !exclusions.contains(&target) {
-                    exclusions.push(target);
-                }
-            }
-        }
-    }
 }
 
 #[cfg(test)]
