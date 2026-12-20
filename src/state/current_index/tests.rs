@@ -521,18 +521,25 @@ fn realm_frame(
         .as_ref()
         .map(|value| value["coverage"]["stream_heads"].clone())
         .unwrap_or_else(|| json!([]));
+    let mut entry = realm_delta_entry(realm, entries, stream_heads);
+    if let Some(baseline) = baseline {
+        entry["baseline"] = baseline;
+    }
+    serde_json::from_value(json!({"kind":"delta","cursor":"ak:cursor:YQ","realms":{realm:entry}}))
+        .unwrap()
+}
+fn realm_delta_entry(
+    realm: &str,
+    entries: Vec<CurrentState>,
+    stream_heads: serde_json::Value,
+) -> serde_json::Value {
     let current = arkret_models_collaboration::sync_frames::current_states::AccountStateView {
         realm_id: realm.parse().unwrap(),
         governance_generation: 1,
         stream_heads: serde_json::from_value(stream_heads).unwrap(),
         entries,
     };
-    let mut entry = json!({"current":current});
-    if let Some(baseline) = baseline {
-        entry["baseline"] = baseline;
-    }
-    serde_json::from_value(json!({"kind":"delta","cursor":"ak:cursor:YQ","realms":{realm:entry}}))
-        .unwrap()
+    json!({"current": current})
 }
 fn members_baseline(snapshot: &str, cut: u64, complete: bool) -> serde_json::Value {
     baseline(snapshot, cut, complete)
@@ -3359,12 +3366,7 @@ async fn current_index_capacity_for_one_hundred_and_thousand_realms() {
             .map(|realm| {
                 (
                     realm.clone(),
-                    json!({"current": {
-                        "realm_id": realm,
-                        "governance_generation": "1",
-                        "stream_heads": [],
-                        "entries": [row(1, false)]
-                    }}),
+                    realm_delta_entry(realm, vec![row(1, false)], json!([])),
                 )
             })
             .collect();
