@@ -266,19 +266,13 @@ pub(super) fn users_panel(
                             });
                             return;
                         };
-                        let Ok(operation) =
-                            super::sidecar_actions::build_explicit_context_attach_operation(
-                                arkret_sdk::ActorId::account(account.authority.clone()),
-                                session.sidecar_id.clone(),
-                                strand_id,
-                                None,
-                            )
-                        else {
-                            action_status.revise(|s| {
-                                *s = crate::i18n::tr("sidecar.action.attach_failed");
-                            });
+                        let generation = ctx.session_generation.get_untracked();
+                        let active = ctx.active_account.get_untracked();
+                        if account.authority != session.controller_account_id
+                            || !action_busy.is_alive()
+                        {
                             return;
-                        };
+                        }
                         action_busy.revise(|b| *b = true);
                         let base = ctx.base_url.get_untracked();
                         let token = ctx.token.get_untracked();
@@ -287,23 +281,67 @@ pub(super) fn users_panel(
                                 &base,
                                 token,
                                 move |submitter| async move {
-                                    let draft =
-                                        submitter.author_for_direct_submission(&operation).await?;
-                                    let submission = submitter
-                                        .prepare_initial_submissions(std::slice::from_ref(&draft))
-                                        .await?
-                                        .pop()
-                                        .ok_or_else(|| {
-                                            anyhow::anyhow!("missing Sidecar attach submission")
+                                    let fence =
+                                        crate::transport::auth::AuthoringSessionFence::capture()?;
+                                    let view = garth::sidecar_query::get(
+                                        submitter.http(),
+                                        &account.authority,
+                                        &session.sidecar_id,
+                                        Some(&session.source_realm_id),
+                                    )
+                                    .await?;
+                                    fence.check()?;
+                                    anyhow::ensure!(
+                                        action_busy.is_alive()
+                                            && ctx.session_matches(generation, &active)
+                                            && ctx.hosted_sidecar.get_untracked().as_ref()
+                                                == Some(&session)
+                                            && session.reviewed_audience.as_ref()
+                                                == Some(&view.participant_authority)
+                                            && session.reviewed_audience_revision
+                                                == Some(view.audience_state.audience_revision),
+                                        "Private audience changed before attaching this discussion"
+                                    );
+                                    let source =
+                                        arkret_sdk::RealmId::new(session.source_realm_id.clone())?;
+                                    let intent =
+                                        ctx.state_store.read(|store| -> anyhow::Result<_> {
+                                            anyhow::ensure!(
+                                                crate::sidecar::host_ready(store, &view),
+                                                "Private access is not ready"
+                                            );
+                                            let realm = session.sidecar_id.as_str();
+                                            let (_, histories) =
+                                                store.verified_sidecar_inputs(realm)?;
+                                            let rows = histories.get(realm).ok_or_else(|| {
+                                                anyhow::anyhow!("Private history unavailable")
+                                            })?;
+                                            Ok(garth::sidecar_founding::context_attachment(
+                                                &view,
+                                                &account.authority,
+                                                &source,
+                                                arkret_sdk::SidecarContextRef::Strand { strand_id },
+                                                rows.iter().map(|row| &row.event),
+                                                arkret_canonical::Timestamp::now(),
+                                            )?)
                                         })?;
-                                    let publication = submitter.verify_publication(submission)?;
-                                    let outcome =
-                                        submitter.http().submit_event(&publication).await?;
-                                    crate::ephemeral::ensure_authority_accepted(outcome)?;
+                                    let submitter = submitter
+                                        .with_authority(account.authority)
+                                        .with_state_store(ctx.state_store.handle());
+                                    let operation = crate::operation::LocalOperation::new(intent);
+                                    let result = submitter.submit_sdk_event(&operation).await?;
+                                    fence.check()?;
+                                    anyhow::ensure!(
+                                        result.is_committed(),
+                                        "Private attachment is pending"
+                                    );
                                     Ok(())
                                 },
                             )
                             .await;
+                            if !action_busy.is_alive() {
+                                return;
+                            }
                             action_busy.revise(|b| *b = false);
                             action_status.revise(|s| {
                                 *s = match res {

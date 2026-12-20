@@ -166,6 +166,14 @@ fn session_page(
             refresh.selected_agent_id.revise(String::clear);
             refresh.runtime_target.revise(|target| *target = None);
             refresh
+                .key_auth_state
+                .revise(|value| *value = RuntimeKeyOpState::Idle);
+            refresh
+                .deactivate_dialog_open
+                .revise(|value| *value = false);
+            refresh.deactivate_confirm.revise(String::clear);
+            refresh.last_op_status.revise(String::clear);
+            refresh
                 .detail_refresh_epoch
                 .revise(|value| *value = value.saturating_add(1));
         }
@@ -942,13 +950,17 @@ fn details_view(scope: &Scope, state: &AgentPage, view: AgentAdminView, id: Stri
                                 let Some(principal) = enable.context.principal_id.get() else {
                                     return;
                                 };
-                                enable.controller.clone().set_agent_enabled(
+                                enable.controller.clone().change_lifecycle(
                                     enable.context.base_url.get(),
                                     enable.context.token.get(),
                                     target.clone(),
                                     principal,
                                     key.clone(),
-                                    next,
+                                    if next {
+                                        garth::agent_runtime::LifecycleAction::Resume
+                                    } else {
+                                        garth::agent_runtime::LifecycleAction::Pause
+                                    },
                                 );
                             }),
                     ),
@@ -981,7 +993,10 @@ fn details_view(scope: &Scope, state: &AgentPage, view: AgentAdminView, id: Stri
     action(scope,context.clone(),"agent-admin-deactivate-confirm-button","Deactivate agent","destructive",scope.bond(move||text.get()=="DEACTIVATE"),move||{
      if text.get_untracked()!="DEACTIVATE"{return}
      let Some(principal)=confirm.context.principal_id.get()else{return};
-     confirm.controller.clone().deactivate_agent(confirm.context.base_url.get(),confirm.context.token.get(),target.clone(),principal,deactivate_state,key.clone());
+     confirm.controller.clone().change_lifecycle(
+         confirm.context.base_url.get(), confirm.context.token.get(), target.clone(), principal,
+         key.clone(), garth::agent_runtime::LifecycleAction::Deactivate(deactivate_state),
+     );
     }),
    ]),move||{open.revise(|value|*value=false);text.revise(|value|value.clear());})
   }));

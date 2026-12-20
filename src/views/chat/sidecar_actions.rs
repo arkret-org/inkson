@@ -1,52 +1,7 @@
-//! Explicit Sidecar context attachment (`ak.sidecar.context.attach`),
-//! and cross-device view-state
-//! synchronization (`ak.sidecar.view_state.v1`).
-
+//! Cross-device Sidecar view-state synchronization.
 use arkret_sdk::{
-    AccountId, ActorId, DeviceId, EventId, Hlc, RealmId, ScopeRef, SidecarContextAttachPayload,
-    SidecarContextRef, SidecarStrandContextRef, SidecarViewState, StrandId, event_spec,
+    AccountId, DeviceId, Hlc, RealmId, SidecarStrandContextRef, SidecarViewState, StrandId,
 };
-
-use crate::operation::{LocalOperation, TypedOperationBuilder};
-
-/// Build a versioned `ak.sidecar.context.attach` operation targeting an
-/// existing private Sidecar Realm.
-///
-/// - When `predecessor` is `None`, opens version `1`.
-/// - When `predecessor` is `Some((prev_version, prev_event_id))`, advances to `prev_version + 1`
-///   with `predecessor_event_ref = Some(prev_event_id)`.
-pub(super) fn build_explicit_context_attach_operation(
-    actor: ActorId,
-    sidecar_id: RealmId,
-    source_strand_id: StrandId,
-    predecessor: Option<(u64, EventId)>,
-) -> anyhow::Result<LocalOperation> {
-    let (version, predecessor_event_ref) = match predecessor {
-        None => (1, None),
-        Some((prev_version, prev_id)) => {
-            let next = prev_version
-                .checked_add(1)
-                .ok_or_else(|| anyhow::anyhow!("Sidecar context attach version overflow"))?;
-            (next, Some(prev_id))
-        }
-    };
-    let payload = SidecarContextAttachPayload {
-        source_context_ref: SidecarContextRef::Strand {
-            strand_id: source_strand_id,
-        },
-        version,
-        predecessor_event_ref,
-    };
-    payload.validate()?;
-    TypedOperationBuilder::new_for_actor::<event_spec::SidecarContextAttach>(
-        ScopeRef::Realm {
-            realm_id: sidecar_id,
-        },
-        actor,
-        payload,
-    )
-    .build_sdk_event("inkson")
-}
 
 /// Canonical encrypted account-data key for `ak.sidecar.view_state.v1`.
 #[cfg(test)]
@@ -99,50 +54,22 @@ pub(super) fn build_sidecar_view_state(
 mod tests {
     use super::*;
 
-    fn fixture_ids() -> (AccountId, ActorId, DeviceId, RealmId, RealmId, StrandId) {
+    fn fixture_ids() -> (AccountId, DeviceId, RealmId, StrandId) {
         let controller = AccountId::new(
             "ak:did_core:web:alice.example".parse().unwrap(),
             "ak:did_core:web:station.example".parse().unwrap(),
         );
-        let actor = ActorId::account(controller.clone());
         let device = DeviceId::new("ak:device:01904100-0000-7000-8000-0000000000a1").unwrap();
-        let sidecar =
-            RealmId::new("ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19").unwrap();
         let project =
             RealmId::new("ak:realm:AWea2MtI5dOI1LSRyI266_gQVrWUd0po0dxZiJNsH8kN").unwrap();
         let strand =
             StrandId::new("ak:strand:ARELvWOpF6BRhrks3DlbQy-9XIE6aAQQumDQp7fA4Ap1").unwrap();
-        (controller, actor, device, sidecar, project, strand)
-    }
-
-    #[test]
-    fn explicit_context_attach_chains_versions_and_validates() {
-        let (_, actor, _, sidecar, _, strand) = fixture_ids();
-        let v1 = build_explicit_context_attach_operation(
-            actor.clone(),
-            sidecar.clone(),
-            strand.clone(),
-            None,
-        )
-        .unwrap();
-        assert_eq!(v1.kind(), &arkret_sdk::EventKind::SidecarContextAttach);
-
-        let v2 = build_explicit_context_attach_operation(
-            actor,
-            sidecar,
-            strand,
-            Some((
-                1,
-                EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [5; 32]),
-            )),
-        )
-        .unwrap();
-        assert_eq!(v2.kind(), &arkret_sdk::EventKind::SidecarContextAttach);
+        (controller, device, project, strand)
     }
 
     #[test]
     fn sidecar_view_state_persists_and_restores_across_devices_via_lww() {
-        let (controller, _, dev_a, _, project, strand) = fixture_ids();
+        let (controller, dev_a, project, strand) = fixture_ids();
         let dev_b = DeviceId::new("ak:device:01904100-0000-7000-8000-0000000000b2").unwrap();
         let key = sidecar_view_state_key(&controller, &project, &strand);
         assert!(key.starts_with("ak.sidecar.view_state.v1:"));

@@ -679,12 +679,15 @@ async fn publish_fresh_local_mls_key_package_batch(
     // every advertised init key so an exact claimed Welcome remains joinable.
     // Only observed publication contributes to the local usable inventory.
     let (outcome, owner) = outcome.map_err(|error| error.display())?;
-    if outcome.accepted_count as usize != records.len() {
+    let accepted = garth::mls::key_package::accepted_key_package_refs(&records, &outcome)
+        .map_err(|error| error.to_string())?;
+    if accepted.is_empty() {
         return Err(format!(
             "MLS KeyPackage upload rejected: {:?}",
             outcome.rejections
         ));
     }
+    local_entries.retain(|entry| accepted.contains(entry.keypackage_ref.as_str()));
     for entry in &mut local_entries {
         entry.publication_owner = Some(owner.clone());
     }

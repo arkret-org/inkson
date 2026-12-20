@@ -282,19 +282,9 @@ fn audience_confirmed(
     let Ok((_, histories)) = store.verified_sidecar_inputs(id) else {
         return false;
     };
-    let Some(row) = histories.get(id).and_then(|rows| {
-        rows.iter()
-            .rev()
-            .find(|row| row.event.kind == arkret_sdk::EventKind::SidecarAudienceConfirm)
-    }) else {
-        return false;
-    };
-    row.event.actor_id.as_account_id() == Some(&view.sidecar.controller_account_id)
-        && row.event.executed_by.is_none()
-        && row.event.applet_id.is_none()
-        && serde_json::to_value(&row.event.payload)
-            .and_then(serde_json::from_value)
-            .is_ok_and(|payload| garth::sidecar_solo::matches_confirmation(view, &payload))
+    histories.get(id).is_some_and(|rows| {
+        garth::sidecar_send::solo_history_ready(view, rows.iter().map(|row| &row.event))
+    })
 }
 
 /// A cold start never enables plaintext by absence of local MLS keys.

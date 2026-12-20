@@ -2089,6 +2089,14 @@ impl EventSubmitter {
         self.refresh_direct_message_authority(&intent, None).await?;
         let local_operation_id = operation.local_operation_id().to_string();
         let mut writer = OutboundWriter::acquire().await;
+        if garth::sidecar_solo::is_audience_transition(intent.kind()) {
+            let snapshot = self.outbound(OutboundLane::Standard)?.snapshot().await?;
+            if let Some(retained) =
+                garth::sidecar_solo::retained_transition(&intent, &snapshot.items)
+            {
+                return settled_outbound_result(retained);
+            }
+        }
         if intent.kind() == &arkret_sdk::EventKind::DirectConversationBound {
             ensure_direct_confirmation_settled(
                 self.authority()?,

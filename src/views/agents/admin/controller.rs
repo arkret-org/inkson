@@ -26,14 +26,18 @@ async fn trusted_runtime_target(
 async fn submit_lifecycle_event(
     submitter: &crate::event_submit::EventSubmitter,
     operation: &crate::operation::LocalOperation,
+    check: impl Fn() -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
+    check()?;
     let draft = submitter.author_for_direct_submission(operation).await?;
+    check()?;
     let submission = submitter
         .prepare_initial_submissions(std::slice::from_ref(&draft))
         .await?
         .pop()
         .ok_or_else(|| anyhow::anyhow!("Agent lifecycle submission is missing"))?;
     let publication = submitter.verify_publication(submission)?;
+    check()?;
     let outcome = submitter.http().submit_event(&publication).await?;
     crate::ephemeral::ensure_authority_accepted(outcome)?;
     Ok(())
@@ -300,240 +304,104 @@ impl AgentAdminController {
         bump_owned_agents_rev(self.owned_agents_rev);
     }
 
-    /// Pause or resume an Agent. The lifecycle Event rides its own request
-    /// body, so it is authored against the accepted stream head here
-    /// rather than queued.
-    pub(super) fn set_agent_enabled(
+    /// Keep the reviewed selection and the authoring session through publication.
+    pub(super) fn change_lifecycle(
         self,
         base: String,
         api_token: String,
         id: String,
         controller_principal_id: arkret_sdk::DidCoreId,
         key_state: Option<KeyState>,
-        enabled: bool,
+        action: garth::agent_runtime::LifecycleAction,
     ) {
-        let context = self.context.clone();
-        let owner = self.owner.clone();
-        let Self {
-            agents,
-            last_op_status,
-            owned_agents_rev,
-            ..
-        } = self.clone();
-        if let Some(scope) = owner.upgrade() {
-            {
-                let _ = scope.owner().spawn( async move {
-                    if id.is_empty() {
-                        return;
-                    }
-                    let Some(key_state) = key_state else {
-                        last_op_status.revise(|value|{let next="Agent key binding is unavailable; refresh the Agent details and retry."
-                        .to_owned();*value=next;});
-                        return;
-                    };
-                    if !selected_agent_binding_matches(&id, &controller_principal_id, &key_state) {
-                        last_op_status.revise(|value|{let next="Agent key binding does not match the selected Agent and controller; refresh and retry."
-                            .to_owned();*value=next;});
-                        return;
-                    }
-                    let id_for_status = id.clone();
-                    let status_changed_at = crate::clock::now_utc_millis();
-                    let controller_account_id = key_state.controller_account_id.clone();
-                    let agent_actor_id = arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
-                        key_state.agent_id.clone(),
-                        key_state.controller_account_id.station_id.clone(),
-                    ));
-                    let controller_actor_id =
-                        arkret_sdk::ActorId::account(key_state.controller_account_id.clone());
-                    let intent = if enabled {
-                        arkret_event_draft::build_agent_resume_intent(
-                            agent_actor_id.clone(),
-                            controller_actor_id.clone(),
-                            arkret_sdk::ScopeRef::Realm {
-                                realm_id: key_state.principal_control_realm_id.clone(),
-                            },
-                            key_state.principal_control_realm_id.event_id(),
-                            status_changed_at,
-                        )
-                    } else {
-                        let pause_reason =
-                            match arkret_sdk::AuditReasonText::new("controller_paused") {
-                                Ok(reason) => reason,
-                                Err(error) => {
-                                    last_op_status.revise(|value|{let next=format!("Agent pause reason is invalid: {error}");*value=next;});
-                                    return;
-                                }
-                            };
-                        arkret_event_draft::build_agent_pause_intent(
-                            agent_actor_id.clone(),
-                            controller_actor_id,
-                            arkret_sdk::ScopeRef::Realm {
-                                realm_id: key_state.principal_control_realm_id.clone(),
-                            },
-                            key_state.principal_control_realm_id.event_id(),
-                            Some(pause_reason),
-                            status_changed_at,
-                        )
-                    };
-                    let operation = match intent {
-                        Ok(intent) => crate::operation::LocalOperation::new(intent),
-                        Err(error) => {
-                            last_op_status.revise(|value|{let next=format!("Agent lifecycle authoring failed: {error}");*value=next;});
-                            return;
-                        }
-                    };
-                    let result =
-                        with_event_submitter(&base, api_token, move |submitter| async move {
-                            let account = context.active_account.get().ok_or_else(|| {
-                                anyhow::anyhow!("active controller account is unavailable")
-                            })?;
-                            anyhow::ensure!(
-                                account.authority == controller_account_id,
-                                "active controller authority changed before lifecycle submission"
-                            );
-                            submit_lifecycle_event(&submitter, &operation).await?;
-                            Ok(if enabled { AgentLifecycleState::Active } else { AgentLifecycleState::Paused })
-                        })
-                        .await;
-                    match result {
-                        Ok(status) => {
-                            let status_wire = agent_lifecycle_wire(status);
-                            agents.revise(|rows| update_agent_status(rows, &id_for_status, status));
-                            bump_owned_agents_rev(owned_agents_rev);
-                            let message = if enabled {
-                                format!("Resumed. Status: {status_wire}.")
-                            } else {
-                                format!("Paused. Status: {status_wire}.")
-                            };
-                            last_op_status.revise(|value|{let next=message;*value=next;});
-                        }
-                        Err(err) => last_op_status.revise(|value|{let next=format!(
-                                "{} failed: {}",
-                                if enabled { "Resume" } else { "Pause" },
-                                err.display()
-                            );*value=next;}),
-                    }
-                });
-            };
+        let Some(scope) = self.owner.upgrade() else {
+            return;
         };
-    }
-
-    /// Deactivate an Agent permanently. Deactivation revokes the Agent key
-    /// and closes its principal-control Realm, so no Seal refresh follows.
-    pub(super) fn deactivate_agent(
-        self,
-        base: String,
-        api_token: String,
-        id: String,
-        controller_principal_id: arkret_sdk::DidCoreId,
-        status: AgentLifecycleState,
-        key_state: Option<KeyState>,
-    ) {
-        let context = self.context.clone();
-        let owner = self.owner.clone();
-        let Self {
-            agents,
-            last_op_status,
-            deactivate_dialog_open,
-            deactivate_confirm,
-            owned_agents_rev,
-            ..
-        } = self.clone();
-        if let Some(scope) = owner.upgrade() {
-            {
-                let _ = scope.owner().spawn( async move {
-                    if id.is_empty() {
-                        return;
-                    }
-                    let Some(key_state) = key_state else {
-                        last_op_status.revise(|value|{let next="Agent key binding is unavailable; refresh the Agent details and retry."
-                        .to_owned();*value=next;});
-                        return;
-                    };
-                    if !selected_agent_binding_matches(&id, &controller_principal_id, &key_state) {
-                        last_op_status.revise(|value|{let next="Agent key binding does not match the selected Agent and controller; refresh and retry."
-                            .to_owned();*value=next;});
-                        return;
-                    }
-                    if status == AgentLifecycleState::Deactivated {
-                        last_op_status
-                            .revise(|value|{let next="Agent is already deactivated.".to_owned();*value=next;});
-                        return;
-                    }
-
-                    let reason = match arkret_sdk::AuditReasonText::new("controller_deactivated") {
-                        Ok(reason) => reason,
-                        Err(error) => {
-                            last_op_status.revise(|value|{let next=format!("Agent deactivation reason is invalid: {error}");*value=next;});
-                            return;
-                        }
-                    };
-                    let changed_at = crate::clock::now_utc_millis();
-                    let controller_account_id = key_state.controller_account_id.clone();
-                    let agent_actor_id = arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
-                        key_state.agent_id.clone(),
-                        key_state.controller_account_id.station_id.clone(),
-                    ));
-                    let controller_actor_id =
-                        arkret_sdk::ActorId::account(key_state.controller_account_id.clone());
-                    if status == AgentLifecycleState::Deactivated {
-                        last_op_status
-                            .revise(|value|{let next="Agent is already deactivated".to_owned();*value=next;});
-                        return;
-                    }
-                    let operation = match arkret_event_draft::build_agent_deactivate_intent(
-                        agent_actor_id.clone(),
-                        controller_actor_id,
-                        arkret_sdk::ScopeRef::Realm {
-                            realm_id: key_state.principal_control_realm_id.clone(),
-                        },
-                        key_state.principal_control_realm_id.event_id(),
-                        status,
-                        Some(reason.clone()),
-                        changed_at,
-                    ) {
-                        Ok(intent) => crate::operation::LocalOperation::new(intent),
-                        Err(error) => {
-                            last_op_status.revise(|value|{let next=format!("Agent deactivation authoring failed: {error}");*value=next;});
-                            return;
-                        }
-                    };
-
-                    let id_for_status = id.clone();
-                    let refresh_api_token = api_token.clone();
-                    let result =
-                        with_event_submitter(&base, api_token, move |submitter| async move {
-                            let account = context.active_account.get().ok_or_else(|| {
-                                anyhow::anyhow!("active controller account is unavailable")
-                            })?;
-                            anyhow::ensure!(
-                                account.authority == controller_account_id,
-                                "active controller authority changed before lifecycle submission"
-                            );
-                            submit_lifecycle_event(&submitter, &operation).await?;
-                            Ok(AgentLifecycleState::Deactivated)
-                        })
-                        .await;
-
-                    match result {
-                        Ok(status) => {
-                            agents.revise(|rows| {
-                                update_agent_status(rows, &id_for_status, status)
-                            });
-                            bump_owned_agents_rev(owned_agents_rev);
-                            last_op_status.revise(|value|{let next="Agent deactivated permanently.".to_owned();*value=next;});
-                            deactivate_dialog_open.revise(|value|{let next=false;*value=next;});
-                            deactivate_confirm.revise(|value|{let next=String::new();*value=next;});
-                        }
-                        Err(error) => {
-                            last_op_status.revise(|value|{let next=format!("Deactivate failed: {}", error.display());*value=next;});
-                            self.clone()
-                                .load_agent_details(base, refresh_api_token, id_for_status);
-                        }
-                    }
-                });
-            };
+        let Some(reviewed) = key_state.filter(|state| {
+            self.selected_agent_id.get_untracked() == id
+                && selected_agent_binding_matches(&id, &controller_principal_id, state)
+        }) else {
+            self.last_op_status.revise(|status| {
+                *status = "Refresh the selected Agent before changing its status.".into();
+            });
+            return;
         };
+        let Some(fence) = self.begin_key_action(&reviewed) else {
+            return;
+        };
+        let generation = self.context.session_generation.get_untracked();
+        let account = self.context.active_account.get_untracked();
+        let detail_epoch = self.detail_refresh_epoch.get_untracked();
+        let _ = scope.owner().spawn(async move {
+            let current_session = || {
+                self.context.session_matches(generation, &account)
+                    && self.context.base_url.get_untracked() == base
+                    && self.context.token.get_untracked() == api_token
+                    && self.key_auth_state.is_alive()
+                    && fence.check().is_ok()
+            };
+            let current_selection = || {
+                self.detail_refresh_epoch.get_untracked() == detail_epoch
+                    && self.selected_agent_id.get_untracked() == id
+            };
+            let check = || {
+                anyhow::ensure!(
+                    current_session() && current_selection(),
+                    "Agent session or selection changed"
+                );
+                Ok(())
+            };
+            let result = with_event_submitter(&base, api_token.clone(), |submitter| async move {
+                check()?;
+                let (intent, status) = garth::agent_runtime::prepare_lifecycle_change(
+                    submitter.http(),
+                    &reviewed,
+                    action,
+                    &crate::event_submit::InksonHostClock,
+                )
+                .await?;
+                let operation = crate::operation::LocalOperation::new(intent);
+                submit_lifecycle_event(&submitter, &operation, check).await?;
+                Ok(status)
+            })
+            .await;
+            if !current_session() {
+                return;
+            }
+            self.key_auth_state
+                .revise(|value| *value = RuntimeKeyOpState::Idle);
+            if !current_selection() {
+                if result.is_ok() {
+                    self.invalidate_key_details(&id);
+                }
+                return;
+            }
+            match result {
+                Ok(status) => {
+                    self.agents
+                        .revise(|rows| update_agent_status(rows, &id, status));
+                    if status == AgentLifecycleState::Deactivated {
+                        self.deactivate_dialog_open.revise(|value| *value = false);
+                        self.deactivate_confirm.revise(String::clear);
+                    }
+                    self.last_op_status.revise(|value| {
+                        *value = match status {
+                            AgentLifecycleState::Active => "Resumed. Status: active.",
+                            AgentLifecycleState::Paused => "Paused. Status: paused.",
+                            AgentLifecycleState::Deactivated => "Agent deactivated permanently.",
+                        }
+                        .to_owned();
+                    });
+                    self.invalidate_key_details(&id);
+                }
+                Err(error) => {
+                    self.last_op_status.revise(|value| {
+                        *value = format!("Agent lifecycle change failed: {}", error.display());
+                    });
+                    self.load_agent_details(base, api_token, id);
+                }
+            }
+        });
     }
 
     /// Create the local Agent birth key, prepare the
@@ -1163,7 +1031,7 @@ impl AgentAdminController {
                         crate::clock::now_utc_millis(),
                     )?;
                     let operation = crate::operation::LocalOperation::new(intent);
-                    submit_lifecycle_event(&submitter, &operation).await
+                    submit_lifecycle_event(&submitter, &operation, || submit_fence.check()).await
                 })
                 .await;
             if fence.check().is_err() {

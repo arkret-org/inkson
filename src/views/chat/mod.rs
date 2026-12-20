@@ -643,6 +643,15 @@ async fn ensure_owned_sidecar(
                 }
             };
             fence.check()?;
+            if let Err(error) = garth::sidecar_founding::require_project(&view, &owner, &source_realm) {
+                let key = pending_native_sidecar_commit_key(owner.principal_id.as_str(), source_realm.as_str(), &source_channel);
+                let barrier = store.write(|s| {
+                    s.remove_plain_local_data(&key);
+                    s.begin_durable_flush()
+                })?;
+                barrier.wait().await?;
+                return Err(error.into());
+            }
             let id = view.sidecar.id.clone();
             let stream = arkret_sdk::StreamRef::Realm {realm_id: id.clone()};
             let client = crate::transport::own_station_results::client_for_http(&http).await?;
@@ -657,8 +666,8 @@ async fn ensure_owned_sidecar(
                 } if sidecar_id == &id && source_context_ref == &context_ref));
             if !attached {
                 let operation = crate::operation::LocalOperation::new(
-                    garth::sidecar_founding::initial_context(
-                        &owner, id.clone(), context_ref.clone(), arkret_canonical::Timestamp::now(),
+                    garth::sidecar_founding::context_attachment(
+                        &view, &owner, &source_realm, context_ref.clone(), std::iter::empty(), arkret_canonical::Timestamp::now(),
                     )?,
                 );
                 let outcome = submitter.submit_sdk_event(&operation).await?;
